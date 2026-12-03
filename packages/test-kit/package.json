@@ -19,7 +19,7 @@
     "@my-wife/config": "workspace:^",
     "@my-wife/contracts": "workspace:*",
     "mailauth": "^8.1.0",
-    "ws": "^8.18.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/ws": "^8.5.0",
