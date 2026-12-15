@@ -32,5 +32,7 @@
   "schedule.review.suggest_adjust_durations": "You went over your estimate on {count} tasks this week. Consider raising their planned durations to match the actual time.",
   "routine.taper.question": "You have kept {routineId} steady for {streakDays} days. Want to lower it from {from} to {to}? Nothing changes unless you accept.",
   "routine.taper.option.accept": "Lower it",
-  "routine.taper.option.keep": "Keep it as it is"
+  "routine.taper.option.keep": "Keep it as it is",
+  "schedule.leave_already_started": "Leave can only be requested before the block starts.",
+  "schedule.leave_limit_reached": "You have used all {limit} leave requests for this week."
 }

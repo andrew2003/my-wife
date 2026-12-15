@@ -43,8 +43,10 @@ import {
   type TemplateTask,
   type WeekTemplate,
 } from "./week-plan";
+import { createMemoryLeaveStore, requestLeave, type LeaveStore } from "./leave";
 import {
   createMemorySessionStore,
+  finishEarly,
   runSessionJob,
   startSession,
   stopSession,
@@ -119,6 +121,8 @@ export type ScheduleDeps = ServiceDeps & {
   planStore?: PlanStore;
   /** Session storage port; in memory until the Drizzle store lands. */
   sessionStore?: SessionStore;
+  /** Granted leave storage port; in memory until the Drizzle store lands. */
+  leaveStore?: LeaveStore;
   /** Fault and overspend ledger copies for the weekly review; in memory for now. */
   ledgerStore?: LedgerStore;
   /** `sleep_night` storage port; in memory until the Drizzle store lands. */
@@ -748,6 +752,46 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (res.ok) return { ok: true, data: { session: viewSession(res.session, now()) } };
     if (res.error === "not_in_plan") return fail(reply, 404, "schedule.task_not_in_plan");
     return fail(reply, 409, `schedule.session_${res.error}`);
+  });
+  /** "Finished early": ends the running block now; the remaining time is free and no fault arises. */
+  app.post("/tasks/:id/finish-early", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const res = await finishEarly(sessionDeps, userId, (req.params as { id: string }).id);
+    if (!res.ok) {
+      if (res.error === "not_in_plan") return fail(reply, 404, "schedule.task_not_in_plan");
+      return fail(reply, 409, `schedule.finish_early_${res.error}`);
+    }
+    return {
+      ok: true,
+      data: {
+        task: taskView(res.task),
+        session: res.session ? viewSession(res.session, now()) : null,
+      },
+    };
+  });
+  const leaveDeps = {
+    plan,
+    leaves: deps.leaveStore ?? createMemoryLeaveStore(),
+    readSettings: readSettings as (userId: string) => Promise<Record<string, unknown>>,
+  };
+  /** Ask for leave: only before the block starts; monitored blocks count against the weekly limit. */
+  app.post("/tasks/:id/leave", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const reason = (req.body as { reason?: unknown } | null)?.reason;
+    if (typeof reason !== "string") return fail(reply, 400, "schedule.invalid_request");
+    const res = await requestLeave(leaveDeps, userId, (req.params as { id: string }).id, reason);
+    if (res.ok) {
+      const { userId: _u, ...leave } = res.leave;
+      return {
+        ok: true,
+        data: { leave, task: taskView(plan.store.getTask(userId, res.leave.taskId)!) },
+      };
+    }
+    if (res.error === "not_in_plan") return fail(reply, 404, "schedule.task_not_in_plan");
+    if (res.error === "reason_required") return fail(reply, 400, "schedule.invalid_request");
+    return fail(reply, 409, `schedule.leave_${res.error}`);
   });
   /** Reload path: the running session of a task, so the countdown resumes from the stored end. */
   app.get("/sessions/active", async (req, reply) => {

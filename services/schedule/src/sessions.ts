@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope } from "@my-wife/contracts";
-import { startTask, type PlanDeps } from "./plan";
+import { completeTask, startTask, type PlanDeps, type PlanTask } from "./plan";
 import { planBreak, type BreakKind, type BreakPlan, type PomodoroSettings } from "./pomodoro";
 
 const MINUTE_MS = 60_000;
@@ -228,4 +228,27 @@ export async function runSessionJob(
     }
   }
   return result;
+}
+
+export type FinishEarlyResult =
+  | { ok: true; task: PlanTask; session: WorkSession | null }
+  | { ok: false; error: "not_in_plan" | "invalid_state" | "subtasks_open" };
+
+/**
+ * "Finished early": the running block ends now. The session (if any) ends at the server time,
+ * `task.ended` is emitted once and the rest of the time is free. No fault arises.
+ */
+export async function finishEarly(
+  deps: SessionDeps,
+  userId: string,
+  taskId: string,
+): Promise<FinishEarlyResult> {
+  const task = deps.plan.store.getTask(userId, taskId);
+  if (!task) return { ok: false, error: "not_in_plan" };
+  if (task.state !== "in_progress") return { ok: false, error: "invalid_state" };
+  const done = await completeTask(deps.plan, userId, taskId);
+  if (!done.ok) return done;
+  const active = deps.sessions.activeForTask(userId, taskId);
+  const stopped = active ? await stopSession(deps, userId, active.id) : null;
+  return { ok: true, task: done.task, session: stopped?.ok ? stopped.session : null };
 }

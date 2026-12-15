@@ -32,5 +32,7 @@
   "schedule.review.suggest_adjust_durations": "Tuần này bạn làm quá thời gian ước tính ở {count} việc. Hãy cân nhắc tăng thời lượng dự kiến cho sát với thực tế.",
   "routine.taper.question": "Bạn đã giữ {routineId} đều đặn {streakDays} ngày. Muốn hạ từ {from} xuống {to} không? Sẽ không có gì thay đổi nếu bạn không đồng ý.",
   "routine.taper.option.accept": "Hạ mức",
-  "routine.taper.option.keep": "Giữ nguyên"
+  "routine.taper.option.keep": "Giữ nguyên",
+  "schedule.leave_already_started": "Chỉ có thể xin nghỉ trước khi khối thời gian bắt đầu.",
+  "schedule.leave_limit_reached": "Bạn đã dùng hết {limit} lần xin nghỉ trong tuần này."
 }
