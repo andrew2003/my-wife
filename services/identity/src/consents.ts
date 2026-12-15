@@ -80,3 +80,18 @@ export function effectiveSupervisionLevel(
   if (cameraGranted) return requested;
   return requested === "full" || requested === "graduated" ? "no_camera" : requested;
 }
+
+/** Consents given in first-time setup that cannot be revoked while the account is active. */
+export const REQUIRED_CONSENTS: readonly ConsentKind[] = ["camera", "email", "bank"];
+
+export function isRequiredConsent(kind: ConsentKind): boolean {
+  return REQUIRED_CONSENTS.includes(kind);
+}
+
+/** Moments at which a consent is asked: the first evidence upload and raising wake-up to commit. */
+export const CONSENT_TRIGGERS = {
+  evidence_upload: "evidence",
+  wake_up_commit: "wake_photo",
+} as const satisfies Record<string, ConsentKind>;
+
+export type ConsentTrigger = keyof typeof CONSENT_TRIGGERS;

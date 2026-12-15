@@ -67,8 +67,8 @@ export type Priority = z.infer<typeof PrioritySchema>;
 
 export const ConsentKindSchema = z.enum([
   "camera",
-  "vision_frame",
   "wake_photo",
+  "evidence",
   "email",
   "bank",
   "google_sync",

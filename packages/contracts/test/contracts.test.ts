@@ -81,8 +81,8 @@ describe("enums", () => {
         "bank",
         "camera",
         "email",
+        "evidence",
         "google_sync",
-        "vision_frame",
         "wake_photo",
       ].sort(),
     );

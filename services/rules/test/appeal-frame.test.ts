@@ -9,8 +9,8 @@ describe("the vision frame store is removed from rules", () => {
     expect(Object.keys(rules).filter((k) => /frame/i.test(k))).toEqual([]);
   });
 
-  it("the rules package no longer needs the vision_frame consent", () => {
-    expect(ConsentKindSchema.options).toContain("vision_frame");
+  it("the vision_frame consent is gone from the contract", () => {
+    expect(ConsentKindSchema.options).not.toContain("vision_frame");
     expect(Object.keys(rules).filter((k) => /consent/i.test(k))).toEqual([]);
   });
 });

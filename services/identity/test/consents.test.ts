@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import type { EventEnvelope } from "@my-wife/contracts";
-import { createApp, createConsentStore, effectiveSupervisionLevel } from "../src/index";
+import { ConsentKindSchema, type EventEnvelope } from "@my-wife/contracts";
+import {
+  createApp,
+  createConsentStore,
+  createMemoryStore,
+  effectiveSupervisionLevel,
+} from "../src/index";
 
 const A = { "x-user-id": "ua" };
 const B = { "x-user-id": "ub" };
@@ -11,13 +16,15 @@ function setup(textVersions?: Record<string, number>) {
   const events: EventEnvelope[] = [];
   const consentStore = createConsentStore();
   const config = loadConfig({ SESSION_SECRET: "s".repeat(32) });
+  const store = createMemoryStore();
   const app = createApp(config, {
+    store,
     consentStore,
     consentTextVersions: textVersions,
     now: () => clock,
     publish: (e) => void events.push(e),
   });
-  return { app, events, consentStore, tick: (d: Date) => (clock = d) };
+  return { app, events, consentStore, store, tick: (d: Date) => (clock = d) };
 }
 type App = ReturnType<typeof setup>["app"];
 const grant = (app: App, kind: string, textVersion = 1, headers = A) =>
@@ -143,5 +150,89 @@ describe("effectiveSupervisionLevel", () => {
     ["checklist_only", false, "checklist_only"],
   ] as const)("%s with camera=%s gives %s", (requested, camera, expected) => {
     expect(effectiveSupervisionLevel(requested, camera)).toBe(expected);
+  });
+});
+
+describe("required consents", () => {
+  async function activeUser(store: ReturnType<typeof createMemoryStore>, state = "active") {
+    await store.saveUser({
+      id: "ua",
+      email: "a@example.com",
+      state: state as "active",
+      role: "user",
+      locale: "vi",
+      lastSeenAt: null,
+      activatedEventAt: null,
+    });
+  }
+
+  it.each(["camera", "email", "bank"])(
+    "cannot revoke %s while the account is active",
+    async (kind) => {
+      const { app, store, events } = setup();
+      await activeUser(store);
+      await grant(app, kind);
+      const res = await revoke(app, kind);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.code).toBe("identity.consent_required");
+      expect((await check(app, kind)).json().data.granted).toBe(true);
+      expect(events.map((e) => e.type)).toEqual(["consent.granted"]);
+    },
+  );
+
+  it("can still revoke a required consent while the account is onboarding", async () => {
+    const { app, store } = setup();
+    await activeUser(store, "onboarding");
+    await grant(app, "camera");
+    expect((await revoke(app, "camera")).statusCode).toBe(200);
+  });
+
+  it.each(["google_sync", "apple_calendar_sync"])(
+    "revoking %s stops the feature at once",
+    async (kind) => {
+      const { app, store, events } = setup();
+      await activeUser(store);
+      await grant(app, kind);
+      expect((await revoke(app, kind)).statusCode).toBe(200);
+      expect((await check(app, kind)).json().data).toMatchObject({
+        granted: false,
+        reason: "revoked",
+      });
+      expect(events.at(-1)?.type).toBe("consent.revoked");
+    },
+  );
+
+  it("the superseded vision_frame consent no longer exists", async () => {
+    const { app } = setup();
+    expect((await grant(app, "vision_frame")).statusCode).toBe(400);
+    expect(ConsentKindSchema.options).not.toContain("vision_frame");
+    expect(ConsentKindSchema.options).toContain("evidence");
+  });
+
+  const ask = (app: App, trigger: string) =>
+    app.inject({ method: "POST", url: "/consents/ask", headers: A, payload: { trigger } });
+
+  it("the first evidence upload asks for the evidence consent", async () => {
+    const { app } = setup();
+    expect((await ask(app, "evidence_upload")).json().data).toEqual({
+      kind: "evidence",
+      needed: true,
+    });
+    await grant(app, "evidence");
+    expect((await ask(app, "evidence_upload")).json().data).toEqual({
+      kind: "evidence",
+      needed: false,
+    });
+  });
+
+  it("raising wake-up to commit asks for the wake_photo consent", async () => {
+    const { app } = setup();
+    expect((await ask(app, "wake_up_commit")).json().data).toEqual({
+      kind: "wake_photo",
+      needed: true,
+    });
+    await grant(app, "wake_photo");
+    expect((await ask(app, "wake_up_commit")).json().data.needed).toBe(false);
+    expect((await ask(app, "bogus")).statusCode).toBe(400);
   });
 });
