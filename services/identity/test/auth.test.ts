@@ -104,3 +104,35 @@ describe("sessions", () => {
     expect(res.json().data.user.role).toBe("admin");
   });
 });
+
+describe("sign-out", () => {
+  async function signIn(app: ReturnType<typeof setup>["app"]) {
+    await allow(app, "a@x.com");
+    const res = await app.inject({
+      method: "POST",
+      url: "/auth/google",
+      payload: { idToken: "good:a@x.com" },
+    });
+    return res.json().data.sessionToken as string;
+  }
+  const verify = (app: ReturnType<typeof setup>["app"], token: string) =>
+    app.inject({ method: "POST", url: "/sessions/verify", payload: { token } });
+
+  it("ends the session server-side so it no longer verifies", async () => {
+    const { app } = setup();
+    const token = await signIn(app);
+    expect((await verify(app, token)).statusCode).toBe(200);
+    const out = await app.inject({ method: "POST", url: "/auth/sign-out", payload: { token } });
+    expect(out.statusCode).toBe(204);
+    expect((await verify(app, token)).statusCode).toBe(401);
+  });
+
+  it("answers 204 for a missing, malformed or already ended session", async () => {
+    const { app } = setup();
+    const token = await signIn(app);
+    for (const payload of [{}, { token: "junk" }, { token }, { token }]) {
+      const res = await app.inject({ method: "POST", url: "/auth/sign-out", payload });
+      expect(res.statusCode).toBe(204);
+    }
+  });
+});

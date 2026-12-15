@@ -91,6 +91,7 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/onboarding/setup-answers", "identity"),
   r("POST", "/api/onboarding/finish", "identity"),
   r("GET", "/api/auth/google", "identity"),
+  r("POST", "/api/auth/sign-out", "identity"),
   // ai
   r("GET", "/api/keys", "ai"),
   r("POST", "/api/keys", "ai"),
