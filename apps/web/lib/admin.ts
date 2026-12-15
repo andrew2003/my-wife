@@ -2,7 +2,6 @@ import {
   AuditLogEntrySchema,
   FeatureFlagSchema,
   IncidentSchema,
-  InvitationSchema,
   SenderMapEntryRequestSchema,
 } from "@my-wife/contracts";
 import { z } from "zod";
@@ -10,6 +9,18 @@ import { z } from "zod";
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 export type AdminIncident = z.infer<typeof IncidentSchema>;
+/**
+ * The invitation list shape. The identity invitation routes are gone (ADR 0024); the admin screen
+ * moves to the allowlist in the web issue that follows, until then this local shape keeps it
+ * compiling.
+ */
+const InvitationSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  expiresAt: z.string(),
+  usedAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+});
 export type AdminInvitation = z.infer<typeof InvitationSchema>;
 export type AdminAuditEntry = z.infer<typeof AuditLogEntrySchema>;
 export type SenderEntry = z.infer<typeof SenderMapEntryRequestSchema>;

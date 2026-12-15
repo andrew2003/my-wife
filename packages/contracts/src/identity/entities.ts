@@ -41,12 +41,14 @@ export const LlmKeyViewSchema = z
   .strict();
 export type LlmKeyView = z.infer<typeof LlmKeyViewSchema>;
 
-export const InvitationSchema = z.object({
-  id: IdSchema,
+/** One address on the sign-in allowlist (spec 40 section 1, spec 50 section 2). */
+export const AllowlistEntrySchema = z.object({
   email: z.string().email(),
-  expiresAt: IsoDateTimeSchema,
-  usedAt: IsoDateTimeSchema.nullable(),
-  revokedAt: IsoDateTimeSchema.nullable(),
+  addedAt: IsoDateTimeSchema,
+  /** True once the address has signed in and an account exists. */
+  signedIn: z.boolean(),
+  /** State of the account behind the address; null until the first sign-in. */
+  state: AccountStateSchema.nullable(),
 });
 
 export const IncidentSchema = z.object({

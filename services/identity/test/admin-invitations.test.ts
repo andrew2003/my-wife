@@ -9,97 +9,14 @@ const NOW = new Date("2026-11-27T10:00:00Z");
 
 function setup(extra: Partial<IdentityDeps> = {}) {
   const events: EventEnvelope[] = [];
-  const tokens: string[] = [];
   const app = createApp(loadConfig({ SESSION_SECRET: "s".repeat(32), LOG_LEVEL: "silent" }), {
     store: createMemoryStore(),
     now: () => NOW,
     publish: (e) => void events.push(e),
-    onInvitation: (_e, t) => void tokens.push(t),
     ...extra,
   });
-  const invite = async (email: string) =>
-    app.inject({ method: "POST", url: "/invitations", headers: ADMIN, payload: { email } });
-  return { app, events, tokens, invite };
+  return { app, events };
 }
-
-describe("invitation revocation", () => {
-  it("refuses a revoked invitation on accept", async () => {
-    const { app, tokens, invite } = setup();
-    const id = (await invite("a@x.com")).json().data.invitation.id;
-    const res = await app.inject({
-      method: "POST",
-      url: `/admin/invitations/${id}/revoke`,
-      headers: ADMIN,
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().data.invitation.revokedAt).toBe(NOW.toISOString());
-    const accept = await app.inject({
-      method: "POST",
-      url: "/invitations/accept",
-      payload: { token: tokens[0] },
-    });
-    expect(accept.statusCode).toBe(400);
-    expect(accept.json().error.code).toBe("identity.invitation_invalid");
-  });
-
-  it("emits invitation.revoked and audits it", async () => {
-    const { app, events, invite } = setup();
-    const id = (await invite("a@x.com")).json().data.invitation.id;
-    await app.inject({ method: "POST", url: `/admin/invitations/${id}/revoke`, headers: ADMIN });
-    expect(events.find((e) => e.type === "invitation.revoked")?.payload).toEqual({
-      invitationId: id,
-    });
-    const audit = (await app.inject({ method: "GET", url: "/admin/audit", headers: ADMIN })).json();
-    expect(audit.data.entries.map((e: { action: string }) => e.action)).toEqual([
-      "invitation.created",
-      "invitation.revoked",
-    ]);
-  });
-
-  it.each([
-    ["non-admin", USER, 403],
-    ["unknown id", ADMIN, 404],
-  ])("revoke by %s answers %i", async (_n, headers, code) => {
-    const { app } = setup();
-    const res = await app.inject({
-      method: "POST",
-      url: "/admin/invitations/nope/revoke",
-      headers,
-    });
-    expect(res.statusCode).toBe(code);
-  });
-
-  it("refuses to revoke a used invitation", async () => {
-    const { app, tokens, invite } = setup();
-    const id = (await invite("a@x.com")).json().data.invitation.id;
-    await app.inject({ method: "POST", url: "/invitations/accept", payload: { token: tokens[0] } });
-    const res = await app.inject({
-      method: "POST",
-      url: `/admin/invitations/${id}/revoke`,
-      headers: ADMIN,
-    });
-    expect(res.statusCode).toBe(409);
-  });
-
-  it("lists invitations with expiry and use, for admins only", async () => {
-    const { app, invite } = setup();
-    await invite("a@x.com");
-    const ok = await app.inject({ method: "GET", url: "/admin/invitations", headers: ADMIN });
-    expect(ok.json().data.invitations).toHaveLength(1);
-    expect(ok.json().data.invitations[0]).toMatchObject({ email: "a@x.com", usedAt: null });
-    const no = await app.inject({ method: "GET", url: "/admin/invitations", headers: USER });
-    expect(no.statusCode).toBe(403);
-  });
-
-  it("refuses to create an invitation once identity.max_users is reached", async () => {
-    const { app, tokens, invite } = setup({ settings: { "identity.max_users": 1 } });
-    await invite("a@x.com");
-    await app.inject({ method: "POST", url: "/invitations/accept", payload: { token: tokens[0] } });
-    const res = await invite("b@x.com");
-    expect(res.statusCode).toBe(403);
-    expect(res.json().error.code).toBe("identity.user_limit_reached");
-  });
-});
 
 describe("sender map curation", () => {
   const entry = { senderKey: "vcb", senderAddress: "NoReply@VCB.com.vn", dkimDomain: "vcb.com.vn" };

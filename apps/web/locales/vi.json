@@ -8,6 +8,7 @@
   "signin.google": "Tiếp tục với Google",
   "signin.magic_link": "Gửi liên kết đăng nhập qua email",
   "signin.invitation_only": "Chỉ đăng ký được khi có lời mời.",
+  "signin.not_allowed": "Địa chỉ này chưa có trong danh sách được phép. Hãy nhờ quản trị viên thêm vào.",
   "nav.label": "Điều hướng chính",
   "nav.home": "Trang chủ",
   "nav.schedule": "Lịch trình",

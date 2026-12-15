@@ -12,15 +12,12 @@ import {
   AuditLogEntrySchema,
   ConsentRecordSchema,
   IncidentSchema,
-  InvitationSchema,
+  AllowlistEntrySchema,
   LlmKeyViewSchema,
   UserFeatureFlagSchema,
   UserSchema,
 } from "./entities";
 import { FeatureFlagSchema, OnboardingStepSchema } from "./enums";
-
-export const AcceptInvitationRequestSchema = z.object({ token: z.string().min(1) });
-export const AcceptInvitationResponseSchema = okOrError(z.object({ user: UserSchema }));
 
 export const SessionResponseSchema = okOrError(
   z.object({ user: UserSchema, expiresAt: IsoDateTimeSchema }),
@@ -63,8 +60,14 @@ export const ExportResponseSchema = okOrError(
 );
 
 /** Admin API: gateway returns 403 for a non-admin session. */
-export const CreateInvitationRequestSchema = z.object({ email: z.string().email() });
-export const CreateInvitationResponseSchema = okOrError(z.object({ invitation: InvitationSchema }));
+export const AddAllowlistEntryRequestSchema = z.object({ email: z.string().email() });
+export const AddAllowlistEntryResponseSchema = okOrError(z.object({ entry: AllowlistEntrySchema }));
+export const ListAllowlistResponseSchema = okOrError(
+  z.object({ entries: z.array(AllowlistEntrySchema) }),
+);
+export const RemoveAllowlistEntryResponseSchema = okOrError(
+  z.object({ entry: AllowlistEntrySchema.pick({ email: true }) }),
+);
 export const DeclareIncidentRequestSchema = IncidentSchema.pick({
   startsAt: true,
   endsAt: true,

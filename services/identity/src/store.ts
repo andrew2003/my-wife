@@ -1,30 +1,22 @@
 export type UserRecord = {
   id: string;
   email: string;
-  state: "invited" | "active" | "closing" | "closed" | "suspended";
+  state: "allowed" | "onboarding" | "active" | "closing" | "closed" | "suspended";
   role: "user" | "admin";
   locale: "vi" | "en";
   lastSeenAt: string | null;
   /** Set once user.activated was published; unset means the event is still owed. */
   activatedEventAt: string | null;
+  /** Set once user.allowed was published; unset means the event is still owed. */
+  allowedEventAt?: string | null;
 };
 
-export type InvitationRecord = {
-  id: string;
+/** An address the admin allows to sign in (spec 40 section 1). Removing it deletes the row. */
+export type AllowlistEntryRecord = {
+  /** Lower-cased. */
   email: string;
-  tokenHash: string;
-  expiresAt: string;
-  usedAt: string | null;
-  revokedAt: string | null;
-  /** Set once user.invited was published; unset means the event is still owed. */
-  invitedEventAt: string | null;
-};
-
-export type LoginTokenRecord = {
-  tokenHash: string;
-  email: string;
-  expiresAt: string;
-  usedAt: string | null;
+  addedBy: string;
+  addedAt: string;
 };
 
 /** A persisted sign-in. The raw token is never stored; it carries only this id. */
@@ -75,13 +67,13 @@ export interface IdentityStore {
   /** Inserts a new user; false when the email is already taken (concurrent first sign-in). */
   insertUser(user: UserRecord): Promise<boolean>;
   saveUser(user: UserRecord): Promise<void>;
-  saveInvitation(invitation: InvitationRecord): Promise<void>;
-  findInvitationByTokenHash(hash: string): Promise<InvitationRecord | undefined>;
-  findInvitationById(id: string): Promise<InvitationRecord | undefined>;
-  listInvitations(): Promise<InvitationRecord[]>;
-  findOpenInvitationByEmail(email: string, now: Date): Promise<InvitationRecord | undefined>;
-  saveLoginToken(token: LoginTokenRecord): Promise<void>;
-  findLoginToken(hash: string): Promise<LoginTokenRecord | undefined>;
+  findAllowlistEntry(email: string): Promise<AllowlistEntryRecord | undefined>;
+  listAllowlist(): Promise<AllowlistEntryRecord[]>;
+  countAllowlist(): Promise<number>;
+  /** Inserts an entry; false when the address is already listed. */
+  insertAllowlistEntry(entry: AllowlistEntryRecord): Promise<boolean>;
+  /** Deletes an entry; false when it was not listed. */
+  deleteAllowlistEntry(email: string): Promise<boolean>;
   saveSession(session: SessionRecord): Promise<void>;
   findSession(id: string): Promise<SessionRecord | undefined>;
   listSessions(userId: string): Promise<SessionRecord[]>;
@@ -108,7 +100,7 @@ export interface IdentityStore {
   listUsersByState(state: UserRecord["state"]): Promise<UserRecord[]>;
   /**
    * Account deletion: removes the user's settings, setting history, onboarding steps, secrets and
-   * sessions, plus invitations and login tokens for the old email, and replaces the email on the
+   * sessions, and replaces the email on the
    * user row. The row itself stays (id and state) so the account state can still be read.
    */
   eraseUserData(userId: string, anonymisedEmail: string): Promise<void>;
@@ -116,8 +108,7 @@ export interface IdentityStore {
 
 export function createMemoryStore(): IdentityStore {
   const users = new Map<string, UserRecord>();
-  const invitations = new Map<string, InvitationRecord>();
-  const loginTokens = new Map<string, LoginTokenRecord>();
+  const allowlist = new Map<string, AllowlistEntryRecord>();
   const sessions = new Map<string, SessionRecord>();
   const settings = new Map<string, Record<string, unknown>>();
   const audit: SettingAuditRecord[] = [];
@@ -130,8 +121,6 @@ export function createMemoryStore(): IdentityStore {
     async eraseUserData(userId, anonymisedEmail) {
       const user = users.get(userId);
       if (!user) return;
-      for (const [k, v] of invitations) if (v.email === user.email) invitations.delete(k);
-      for (const [k, v] of loginTokens) if (v.email === user.email) loginTokens.delete(k);
       for (const [k, v] of sessions) if (v.userId === userId) sessions.delete(k);
       for (const [k, v] of steps) if (v.userId === userId) steps.delete(k);
       for (const [k, v] of secrets) if (v.userId === userId) secrets.delete(k);
@@ -195,28 +184,22 @@ export function createMemoryStore(): IdentityStore {
     async saveUser(user) {
       users.set(user.id, user);
     },
-    async saveInvitation(inv) {
-      invitations.set(inv.id, inv);
+    async findAllowlistEntry(email) {
+      return allowlist.get(email);
     },
-    async findInvitationByTokenHash(hash) {
-      return [...invitations.values()].find((i) => i.tokenHash === hash);
+    async listAllowlist() {
+      return [...allowlist.values()];
     },
-    async findInvitationById(id) {
-      return invitations.get(id);
+    async countAllowlist() {
+      return allowlist.size;
     },
-    async listInvitations() {
-      return [...invitations.values()];
+    async insertAllowlistEntry(entry) {
+      if (allowlist.has(entry.email)) return false;
+      allowlist.set(entry.email, entry);
+      return true;
     },
-    async findOpenInvitationByEmail(email, now) {
-      return [...invitations.values()].find(
-        (i) => i.email === email && !i.usedAt && !i.revokedAt && new Date(i.expiresAt) > now,
-      );
-    },
-    async saveLoginToken(t) {
-      loginTokens.set(t.tokenHash, t);
-    },
-    async findLoginToken(hash) {
-      return loginTokens.get(hash);
+    async deleteAllowlistEntry(email) {
+      return allowlist.delete(email);
     },
     async saveSession(session) {
       sessions.set(session.id, session);

@@ -4,7 +4,8 @@ import { ModelRoleSchema } from "../ai/enums";
 import { FeatureFlagSchema, OnboardingStepSchema } from "./enums";
 
 export const identityEvents = {
-  "user.invited": z.object({ invitationId: IdSchema, expiresAt: IsoDateTimeSchema }),
+  /** A listed address signed in for the first time and its account was created. */
+  "user.allowed": z.object({}),
   "user.activated": z.object({}),
   /** Carries only key names; consumers re-read values through the settings API. */
   "user.updated": z.object({ changedKeys: z.array(z.string().min(1)).min(1) }),
@@ -30,7 +31,7 @@ export const adminEvents = {
   "incident.ended": z.object({ incidentId: IdSchema, endsAt: IsoDateTimeSchema }),
   "incident.cancelled": z.object({ incidentId: IdSchema }),
   "feature_flag.changed": z.object({ flag: FeatureFlagSchema, enabled: z.boolean() }),
-  "invitation.created": z.object({ invitationId: IdSchema }),
-  "invitation.revoked": z.object({ invitationId: IdSchema }),
+  "allowlist.added": z.object({ email: z.string().email() }),
+  "allowlist.removed": z.object({ email: z.string().email() }),
   "sender_map.changed": z.object({ senderKey: z.string().min(1), removed: z.boolean(), on: IsoDateSchema }),
 };

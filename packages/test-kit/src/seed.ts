@@ -22,12 +22,11 @@ export interface SeedData {
     locale: "vi" | "en";
     lastSeenAt: string | null;
   };
-  invitation: {
-    id: string;
+  allowlistEntry: {
     email: string;
-    expiresAt: string;
-    usedAt: string | null;
-    revokedAt: string | null;
+    addedAt: string;
+    signedIn: boolean;
+    state: "allowed" | "onboarding" | "active" | "suspended" | null;
   };
   bankAccounts: BankAccount[];
   categories: BudgetCategory[];
@@ -133,12 +132,11 @@ export function buildSeed(now: Date, locale: "vi" | "en" = "vi"): SeedData {
       locale,
       lastSeenAt: null,
     },
-    invitation: {
-      id: "seed-invitation-demo",
+    allowlistEntry: {
       email: "demo@example.test",
-      expiresAt: new Date(week.ms + 21 * DAY_MS).toISOString(),
-      usedAt: null,
-      revokedAt: null,
+      addedAt: new Date(week.ms).toISOString(),
+      signedIn: true,
+      state: "active",
     },
     bankAccounts: [
       account("seed-account-spending", "Demo spending account", "SPEND", "spending"),
@@ -259,7 +257,7 @@ export async function applySeed(store: SeedStore, seed: SeedData): Promise<Apply
     await store.upsert(collection, id, value);
   };
   await put("user", seed.user.id, seed.user);
-  await put("invitation", seed.invitation.id, seed.invitation);
+  await put("allowlist_entry", seed.allowlistEntry.email, seed.allowlistEntry);
   for (const r of seed.bankAccounts) await put("bank_account", r.id, r);
   for (const r of seed.categories) await put("category", r.id, r);
   for (const r of seed.plannedItems) await put("planned_item", r.id, r);

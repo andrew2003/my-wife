@@ -12,7 +12,8 @@ import { serviceSchema } from "@my-wife/service-kit";
 const identity = serviceSchema("identity");
 
 export const userState = identity.enum("user_state", [
-  "invited",
+  "allowed",
+  "onboarding",
   "active",
   "closing",
   "closed",
@@ -30,32 +31,15 @@ export const users = identity.table(
     locale: text("locale").notNull(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     activatedEventAt: timestamp("activated_event_at", { withTimezone: true }),
+    allowedEventAt: timestamp("allowed_event_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("users_email_idx").on(t.email)],
 );
 
-export const invitations = identity.table(
-  "invitations",
-  {
-    id: text("id").primaryKey(),
-    email: text("email").notNull(),
-    tokenHash: text("token_hash").notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    usedAt: timestamp("used_at", { withTimezone: true }),
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
-    invitedEventAt: timestamp("invited_event_at", { withTimezone: true }),
-  },
-  (t) => [
-    uniqueIndex("invitations_token_hash_idx").on(t.tokenHash),
-    index("invitations_email_idx").on(t.email),
-  ],
-);
-
-export const loginTokens = identity.table("login_tokens", {
-  tokenHash: text("token_hash").primaryKey(),
-  email: text("email").notNull(),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-  usedAt: timestamp("used_at", { withTimezone: true }),
+export const allowlist = identity.table("allowlist", {
+  email: text("email").primaryKey(),
+  addedBy: text("added_by").notNull(),
+  addedAt: timestamp("added_at", { withTimezone: true }).notNull(),
 });
 
 export const sessions = identity.table(

@@ -86,8 +86,8 @@ describe("user settings", () => {
 
   it("refuses admin-scope keys for a non-admin with 403, no write, no event", async () => {
     const { app, store, events } = setup();
-    expect(SETTINGS["identity.login_method"].scope).toBe("admin");
-    const res = await put(app, "identity.login_method", "magic_link");
+    expect(SETTINGS["identity.max_users"].scope).toBe("admin");
+    const res = await put(app, "identity.max_users", 50);
     expect(res.statusCode).toBe(403);
     expect(res.json()).toEqual({ ok: false, error: { code: "identity.forbidden" } });
     expect(events).toHaveLength(0);
@@ -101,7 +101,7 @@ describe("user settings", () => {
       method: "PUT",
       url: "/settings",
       headers: { ...USER, "x-user-role": "admin" },
-      payload: { key: "identity.login_method", value: "magic_link" },
+      payload: { key: "identity.max_users", value: 50 },
     });
     expect(res.statusCode).toBe(200);
     expect(events).toHaveLength(1);

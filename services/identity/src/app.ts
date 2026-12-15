@@ -3,6 +3,7 @@ import type { Writable } from "node:stream";
 import type { FastifyReply } from "fastify";
 import type { AppConfig } from "@my-wife/config";
 import {
+  AddAllowlistEntryRequestSchema,
   CompleteOnboardingStepRequestSchema,
   DeclareIncidentRequestSchema,
   SenderMapEntryRequestSchema,
@@ -29,7 +30,7 @@ import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import {
   createMemoryStore,
   type IdentityStore,
-  type InvitationRecord,
+  type AllowlistEntryRecord,
   type OnboardingStepRecord,
   type UserRecord,
 } from "./store";
@@ -90,14 +91,11 @@ export type IdentityDeps = ServiceDeps & {
   now?: () => Date;
   /** Overrides of admin settings; defaults come from the contracts registry. */
   settings?: Partial<Record<SettingKey, number>>;
-  /** Delivery is notify's job; identity only hands over the one-time token. */
-  onInvitation?: (email: string, token: string) => void | Promise<void>;
-  onMagicLink?: (email: string, token: string) => void | Promise<void>;
   /** Verifies a Google ID token and returns the verified email, or null. */
   googleVerifier?: (idToken: string) => Promise<{ email: string } | null>;
   /** Announces events (NATS in production); a failure must not undo the sign-up. */
   publish?: (event: EventEnvelope) => void | Promise<void>;
-  /** The first admin signs in without an invitation. */
+  /** The first admin: added to the allowlist automatically and signs in as an admin. */
   bootstrapAdminEmail?: string;
   /** Log destination; tests capture it to prove secrets never reach logs. */
   logStream?: Writable;
@@ -106,7 +104,6 @@ export type IdentityDeps = ServiceDeps & {
 /** Kinds of secret a user can store; values are write-only through the API. */
 const SECRET_KINDS = ["llm_key", "google_token"] as const;
 
-const MINUTE = 60_000;
 const DAY = 86_400_000;
 
 function fail(reply: FastifyReply, status: number, code: string) {
@@ -169,44 +166,65 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return marked;
   }
 
+  /** user.allowed is owed until published; every later sign-in retries it. */
+  async function ensureAllowedAnnounced(user: UserRecord): Promise<UserRecord> {
+    if (user.allowedEventAt) return user;
+    if (!(await emit("user.allowed", user.id, {}))) return user;
+    const marked = { ...user, allowedEventAt: now().toISOString() };
+    await store.saveUser(marked);
+    return marked;
+  }
+
+  /** A signed-in account in use: an active one owes user.activated, an onboarding one user.allowed. */
+  async function settle(user: UserRecord): Promise<UserRecord> {
+    if (user.state === "active") return ensureActivated(user);
+    if (user.state === "onboarding") return ensureAllowedAnnounced(user);
+    return user;
+  }
+
+  /** First sign-in of a listed address: default settings are the registry defaults. */
   async function createUser(email: string, role: "user" | "admin") {
-    if (role === "user" && (await store.countUsers()) >= setting("identity.max_users")) {
-      return "identity.user_limit_reached" as const;
-    }
     const user: UserRecord = {
       id: randomUUID(),
       email,
-      state: "active",
+      state: "onboarding",
       role,
       locale: config.uiLanguage,
       lastSeenAt: null,
       activatedEventAt: null,
+      allowedEventAt: null,
     };
-    if (await store.insertUser(user)) return ensureActivated(user);
+    if (await store.insertUser(user)) return ensureAllowedAnnounced(user);
     // A concurrent first sign-in won the unique email; use its row.
     const winner = await store.findUserByEmail(email);
-    if (!winner) return "identity.account_unavailable" as const;
-    return winner.state === "active"
-      ? ensureActivated(winner)
+    return winner && (winner.state === "active" || winner.state === "onboarding")
+      ? settle(winner)
       : ("identity.account_unavailable" as const);
   }
 
-  /** Invitation-only sign-up: an existing user, the bootstrap admin, or an open invitation. */
-  async function resolveUser(email: string, consume: boolean) {
+  const addedEntry = (email: string): AllowlistEntryRecord => ({
+    email,
+    addedBy: "system",
+    addedAt: now().toISOString(),
+  });
+
+  /** The verified address is compared with the allowlist whatever its domain. */
+  async function resolveUser(email: string) {
     const existing = await store.findUserByEmail(email);
-    if (existing)
-      return existing.state === "active"
-        ? ensureActivated(existing)
+    if (existing) {
+      const listed = await store.findAllowlistEntry(email);
+      if (!listed && !(bootstrap && email === bootstrap)) return "identity.not_allowed" as const;
+      return existing.state === "active" || existing.state === "onboarding"
+        ? settle(existing)
         : ("identity.account_unavailable" as const);
-    if (bootstrap && email === bootstrap)
-      return consume ? createUser(email, "admin") : ("pending" as const);
-    const invitation = await store.findOpenInvitationByEmail(email, now());
-    if (!invitation) return "identity.not_invited" as const;
-    if (!consume) return "pending" as const;
-    const user = await createUser(email, "user");
-    if (typeof user !== "string")
-      await store.saveInvitation({ ...invitation, usedAt: now().toISOString() });
-    return user;
+    }
+    if (bootstrap && email === bootstrap) {
+      // The first admin is on the list automatically (it does not count against the cap check).
+      await store.insertAllowlistEntry(addedEntry(email));
+      return createUser(email, "admin");
+    }
+    if (!(await store.findAllowlistEntry(email))) return "identity.not_allowed" as const;
+    return createUser(email, "user");
   }
 
   async function session(user: UserRecord) {
@@ -229,135 +247,13 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     };
   }
 
-  const methodGuard = (method: "google" | "magic_link", reply: FastifyReply) =>
-    config.loginMethod === method ? null : fail(reply, 404, "identity.method_disabled");
-
-  app.get("/auth/method", async () => ({ ok: true, data: { method: config.loginMethod } }));
-
-  const invitationView = (i: InvitationRecord) => ({
-    id: i.id,
-    email: i.email,
-    expiresAt: i.expiresAt,
-    usedAt: i.usedAt,
-    revokedAt: i.revokedAt,
-  });
-
-  async function announceInvited(invitation: InvitationRecord, adminId: string) {
-    if (invitation.invitedEventAt) return;
-    const sent = await emit("user.invited", adminId, {
-      invitationId: invitation.id,
-      expiresAt: invitation.expiresAt,
-    });
-    if (sent) await store.saveInvitation({ ...invitation, invitedEventAt: now().toISOString() });
-  }
-
-  app.post("/invitations", async (req, reply) => {
-    if (req.headers["x-user-role"] !== "admin") return fail(reply, 403, "identity.forbidden");
-    const adminId = req.headers["x-user-id"];
-    if (typeof adminId !== "string" || !adminId)
-      return fail(reply, 401, "identity.unauthenticated");
-    const email = String((req.body as { email?: string } | undefined)?.email ?? "")
-      .trim()
-      .toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
-      return fail(reply, 400, "identity.invalid_email");
-    const view = (i: InvitationRecord) => ({ invitation: invitationView(i) });
-    // Retry-safe: an open invitation is reused (its token was already handed over) and only
-    // its owed user.invited event is re-sent.
-    const open = await store.findOpenInvitationByEmail(email, now());
-    if (open) {
-      await announceInvited(open, adminId);
-      return { ok: true, data: view(open) };
-    }
-    const token = newToken();
-    const invitation: InvitationRecord = {
-      id: randomUUID(),
-      email,
-      tokenHash: hashToken(token),
-      expiresAt: new Date(
-        now().getTime() + setting("identity.invitation_ttl_days") * DAY,
-      ).toISOString(),
-      usedAt: null,
-      revokedAt: null,
-      invitedEventAt: null,
-    };
-    if ((await store.countUsers()) >= setting("identity.max_users"))
-      return fail(reply, 403, "identity.user_limit_reached");
-    await store.saveInvitation(invitation);
-    await deps.onInvitation?.(email, token);
-    await announceInvited(invitation, adminId);
-    await auditAdmin(adminId, "invitation.created", invitation.id, null, {
-      expiresAt: invitation.expiresAt,
-    });
-    return reply.code(201).send({ ok: true, data: view(invitation) });
-  });
-
-  app.post("/invitations/accept", async (req, reply) => {
-    const token = String((req.body as { token?: string } | undefined)?.token ?? "");
-    const invitation = token ? await store.findInvitationByTokenHash(hashToken(token)) : undefined;
-    if (
-      !invitation ||
-      invitation.usedAt ||
-      invitation.revokedAt ||
-      new Date(invitation.expiresAt) <= now()
-    ) {
-      return fail(reply, 400, "identity.invitation_invalid");
-    }
-    const existing = await store.findUserByEmail(invitation.email);
-    const user = existing
-      ? await ensureActivated(existing)
-      : await createUser(invitation.email, "user");
-    if (typeof user === "string") return fail(reply, 403, user);
-    await store.saveInvitation({ ...invitation, usedAt: now().toISOString() });
-    return { ok: true, data: { user: publicUser(user) } };
-  });
-
   app.post("/auth/google", async (req, reply) => {
-    const blocked = methodGuard("google", reply);
-    if (blocked) return blocked;
     const idToken = String((req.body as { idToken?: string } | undefined)?.idToken ?? "");
+    // The verifier returns only an address Google reports as verified.
     const verified = deps.googleVerifier ? await deps.googleVerifier(idToken) : null;
     if (!verified) return fail(reply, 401, "identity.invalid_credentials");
-    const user = await resolveUser(verified.email.toLowerCase(), true);
+    const user = await resolveUser(verified.email.trim().toLowerCase());
     if (typeof user === "string") return fail(reply, 403, user);
-    return { ok: true, data: await session(user) };
-  });
-
-  app.post("/auth/magic-link", async (req, reply) => {
-    const blocked = methodGuard("magic_link", reply);
-    if (blocked) return blocked;
-    const email = String((req.body as { email?: string } | undefined)?.email ?? "")
-      .trim()
-      .toLowerCase();
-    // Same answer whether or not the email is known: no account enumeration.
-    const known = email ? await resolveUser(email, false) : "identity.not_invited";
-    const eligible = typeof known !== "string" || known === "pending";
-    if (eligible) {
-      const token = newToken();
-      await store.saveLoginToken({
-        tokenHash: hashToken(token),
-        email,
-        expiresAt: new Date(
-          now().getTime() + setting("identity.magic_link_ttl_minutes") * MINUTE,
-        ).toISOString(),
-        usedAt: null,
-      });
-      await deps.onMagicLink?.(email, token);
-    }
-    return reply.code(202).send({ ok: true, data: {} });
-  });
-
-  app.post("/auth/magic-link/verify", async (req, reply) => {
-    const blocked = methodGuard("magic_link", reply);
-    if (blocked) return blocked;
-    const token = String((req.body as { token?: string } | undefined)?.token ?? "");
-    const record = token ? await store.findLoginToken(hashToken(token)) : undefined;
-    if (!record || record.usedAt || new Date(record.expiresAt) <= now()) {
-      return fail(reply, 400, "identity.link_invalid");
-    }
-    const user = await resolveUser(record.email, true);
-    if (typeof user === "string") return fail(reply, 403, user);
-    await store.saveLoginToken({ ...record, usedAt: now().toISOString() });
     return { ok: true, data: await session(user) };
   });
 
@@ -854,7 +750,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     if (
       !payload ||
       !user ||
-      user.state !== "active" ||
+      (user.state !== "active" && user.state !== "onboarding") ||
       !stored ||
       stored.userId !== user.id ||
       stored.revokedAt
@@ -972,7 +868,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return { ok: true, data: { incident } };
   });
 
-  // ---- Admin invitations and sender map (spec 50 section 2) ----
+  // ---- Admin allowlist and sender map (spec 50 section 2) ----
   async function auditAdmin(
     actor: string,
     action: string,
@@ -991,30 +887,76 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     });
   }
 
-  app.get("/admin/invitations", async (req, reply) => {
+  const entryView = async (e: AllowlistEntryRecord) => {
+    const user = await store.findUserByEmail(e.email);
+    return {
+      email: e.email,
+      addedAt: e.addedAt,
+      signedIn: user !== undefined,
+      state: user?.state ?? null,
+    };
+  };
+
+  app.get("/admin/allowlist", async (req, reply) => {
     if (!adminId(req.headers)) return fail(reply, 403, "identity.forbidden");
-    const all = await store.listInvitations();
-    return { ok: true, data: { invitations: all.map(invitationView) } };
+    const all = await store.listAllowlist();
+    return { ok: true, data: { entries: await Promise.all(all.map(entryView)) } };
   });
 
-  app.post("/admin/invitations/:id/revoke", async (req, reply) => {
+  app.post("/admin/allowlist", async (req, reply) => {
+    if (req.headers["x-user-role"] !== "admin") return fail(reply, 403, "identity.forbidden");
+    const admin = callerId(req.headers);
+    if (!admin) return fail(reply, 401, "identity.unauthenticated");
+    const body = AddAllowlistEntryRequestSchema.safeParse({
+      email: String((req.body as { email?: unknown } | undefined)?.email ?? "")
+        .trim()
+        .toLowerCase(),
+    });
+    if (!body.success) return fail(reply, 400, "identity.invalid_email");
+    const email = body.data.email;
+    const listed = await store.findAllowlistEntry(email);
+    if (listed) return { ok: true, data: { entry: await entryView(listed) } };
+    if ((await store.countAllowlist()) >= setting("identity.max_users"))
+      return fail(reply, 403, "identity.user_limit_reached");
+    const entry: AllowlistEntryRecord = { email, addedBy: admin, addedAt: now().toISOString() };
+    if (!(await store.insertAllowlistEntry(entry))) {
+      const winner = await store.findAllowlistEntry(email);
+      return { ok: true, data: { entry: winner ? await entryView(winner) : null } };
+    }
+    // Adding an address again restores a suspended account: active, or onboarding when setup
+    // was never finished.
+    const account = await store.findUserByEmail(email);
+    if (account?.state === "suspended") {
+      await store.saveUser({
+        ...account,
+        state: account.activatedEventAt ? "active" : "onboarding",
+      });
+    }
+    await auditAdmin(admin, "allowlist.added", email, null, { email });
+    await emit("allowlist.added", admin, { email });
+    return reply.code(201).send({ ok: true, data: { entry: await entryView(entry) } });
+  });
+
+  app.delete("/admin/allowlist/:email", async (req, reply) => {
     const admin = adminId(req.headers);
     if (!admin) return fail(reply, 403, "identity.forbidden");
-    const invitation = await store.findInvitationById((req.params as { id: string }).id);
-    if (!invitation) return fail(reply, 404, "identity.invitation_not_found");
-    if (invitation.usedAt) return fail(reply, 409, "identity.invitation_used");
-    if (invitation.revokedAt) return { ok: true, data: { invitation: invitationView(invitation) } };
-    const revoked = { ...invitation, revokedAt: now().toISOString() };
-    await store.saveInvitation(revoked);
-    await auditAdmin(
-      admin,
-      "invitation.revoked",
-      revoked.id,
-      { revokedAt: null },
-      { revokedAt: revoked.revokedAt },
-    );
-    await emit("invitation.revoked", admin, { invitationId: revoked.id });
-    return { ok: true, data: { invitation: invitationView(revoked) } };
+    const email = decodeURIComponent((req.params as { email: string }).email)
+      .trim()
+      .toLowerCase();
+    if (bootstrap && email === bootstrap) return fail(reply, 409, "identity.first_admin_protected");
+    if (!(await store.deleteAllowlistEntry(email)))
+      return fail(reply, 404, "identity.allowlist_entry_not_found");
+    // Removing an address suspends its account in any state and ends its sessions.
+    const account = await store.findUserByEmail(email);
+    if (account && account.state !== "suspended") {
+      await store.saveUser({ ...account, state: "suspended" });
+      for (const s of await store.listSessions(account.id))
+        if (!s.revokedAt) await store.revokeSession(s.id, now().toISOString());
+      await emit("user.suspended", account.id, {});
+    }
+    await auditAdmin(admin, "allowlist.removed", email, { email }, null);
+    await emit("allowlist.removed", admin, { email });
+    return { ok: true, data: { entry: { email } } };
   });
 
   // ---- Feature flags per user (spec 50 section 2) ----
