@@ -48,7 +48,10 @@ describe("camera permission blocked on start", () => {
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({
       ok: false,
-      error: { code: "camera.permission_blocked", details: { messageKey: "monitor.camera.blocked_warning" } },
+      error: {
+        code: "camera.permission_blocked",
+        details: { messageKey: "monitor.camera.blocked_warning" },
+      },
     });
     expect(s.app.monitorState.sessions.allActive()).toHaveLength(0);
     expect(s.events).toHaveLength(0);
@@ -166,7 +169,12 @@ describe("late_start and platform outages", () => {
       publish: (e: EventEnvelope) => void events.push(e),
       listMonitoredBlocks: async () => [block()],
       listOutages: async () => [
-        { id: "o1", source: "platform", startedAt: at(-1).toISOString(), endedAt: at(3).toISOString() },
+        {
+          id: "o1",
+          source: "platform",
+          startedAt: at(-1).toISOString(),
+          endedAt: at(3).toISOString(),
+        },
       ],
     });
     nowMs = at(GRACE).getTime();
