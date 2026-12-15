@@ -47,6 +47,10 @@ export type ModelSwitchOutcome =
   | { state: "unknown_model" }
   /** No valid key is stored yet. */
   | { state: "no_key" }
+  /** The provider rejected the stored key during the check. */
+  | { state: "key_invalid" }
+  /** Secrets cannot be decrypted right now (master key missing). */
+  | { state: "unavailable" }
   /** The handover test has no questions to ask yet, so nothing may be enabled. */
   | { state: "not_ready" };
 
@@ -250,6 +254,10 @@ const HANDLERS: Record<string, Handler> = {
         });
       case "no_key":
         return refusedWith("commands.model.no_key");
+      case "key_invalid":
+        return refusedWith("commands.model.key_invalid");
+      case "unavailable":
+        return refusedWith("commands.model.unavailable");
       case "not_ready":
         return refusedWith("commands.model.not_ready");
     }

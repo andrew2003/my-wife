@@ -279,6 +279,8 @@ describe("command service", () => {
   it.each([
     ["unknown_model", "commands.model.unknown"],
     ["no_key", "commands.model.no_key"],
+    ["key_invalid", "commands.model.key_invalid"],
+    ["unavailable", "commands.model.unavailable"],
     ["not_ready", "commands.model.not_ready"],
   ] as const)("/model <name> answers %s with its own message", async (state, key) => {
     const t = setup({ switchOutcome: { state } });

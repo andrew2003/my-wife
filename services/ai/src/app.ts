@@ -219,15 +219,9 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   });
   // Without a stored key `currentModel` is empty and the list has nothing to show.
   const storedKey = (userId: string) => keys.resolve(userId, "primary").catch(() => null);
-  const modelPorts = {
-    currentModel: async (userId: string) => (await storedKey(userId))?.model ?? "",
-    listModels: async (userId: string) => {
-      const key = await storedKey(userId);
-      if (!key) return [];
-      return modelCatalog.listModels(key.provider, key.apiKey).catch((): string[] => []);
-    },
-    switchModel: async (userId: string, model: string): Promise<ModelSwitchOutcome> => {
-      const key = await storedKey(userId);
+  const modelSwitchPort = async (userId: string, model: string): Promise<ModelSwitchOutcome> => {
+    try {
+      const key = await keys.resolve(userId, "primary");
       if (!key) return { state: "no_key" };
       const offered = await modelCatalog
         .listModels(key.provider, key.apiKey)
@@ -241,14 +235,26 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       });
       if (outcome.kind === "not_ready" || outcome.kind === "provider_unavailable")
         return { state: "not_ready" };
-      if (outcome.kind === "key_invalid") return { state: "no_key" };
+      if (outcome.kind === "key_invalid") return { state: "key_invalid" };
       if (outcome.result.state === "passed") return { state: "passed" };
       return {
         state: "failed",
         passRatio: outcome.result.passRatio,
         failedQuestions: outcome.result.failedQuestions,
       };
+    } catch (error) {
+      if (error instanceof SecretsUnavailableError) return { state: "unavailable" };
+      throw error;
+    }
+  };
+  const modelPorts = {
+    currentModel: async (userId: string) => (await storedKey(userId))?.model ?? "",
+    listModels: async (userId: string) => {
+      const key = await storedKey(userId);
+      if (!key) return [];
+      return modelCatalog.listModels(key.provider, key.apiKey).catch((): string[] => []);
     },
+    switchModel: modelSwitchPort,
   };
   const now = deps.now ?? (() => new Date());
   const commandSettings = new Map<string, unknown>();

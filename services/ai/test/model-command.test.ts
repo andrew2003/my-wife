@@ -35,11 +35,20 @@ const oneWrong = () =>
     }),
   });
 
-async function setup(opts: { candidate?: LlmProvider; ratio?: number; saveKey?: boolean } = {}) {
+async function setup(
+  opts: {
+    candidate?: LlmProvider;
+    ratio?: number;
+    saveKey?: boolean;
+    valid?: boolean;
+    keyStore?: InMemoryLlmKeyStore;
+    config?: typeof config;
+  } = {},
+) {
   const events: { name: string; payload: unknown }[] = [];
-  const keyStore = new InMemoryLlmKeyStore();
+  const keyStore = opts.keyStore ?? new InMemoryLlmKeyStore();
   const catalogCalls: string[] = [];
-  const app = await createApp(config, {
+  const app = await createApp(opts.config ?? config, {
     keyStore,
     modelCatalog: {
       listModels: async (_p, apiKey) => {
@@ -47,7 +56,7 @@ async function setup(opts: { candidate?: LlmProvider; ratio?: number; saveKey?: 
         return MODELS;
       },
     },
-    keyValidator: { validate: async () => true },
+    keyValidator: { validate: async () => opts.valid !== false },
     readSettings: async () =>
       opts.ratio === undefined ? {} : { "ai.handover_pass_ratio": opts.ratio },
     handoverFacts: async () => FACTS,
@@ -56,7 +65,7 @@ async function setup(opts: { candidate?: LlmProvider; ratio?: number; saveKey?: 
       events.push(e);
     },
   });
-  if (opts.saveKey !== false) {
+  if (opts.saveKey !== false && !opts.keyStore) {
     await app.llmKeys.save("u1", { apiKey: KEY });
     events.length = 0;
     catalogCalls.length = 0;
@@ -123,6 +132,33 @@ describe("/model in chat", () => {
     const { say, aiEvents } = await setup({ saveKey: false });
     expect((await say("/model gpt-5")).text).toContain("key");
     expect((await say("/model")).text).toContain("key");
+    expect(aiEvents()).toEqual([]);
+  });
+
+  it("answers key_invalid with its own message and keeps the old model", async () => {
+    const { say, keyStore } = await setup({ valid: false });
+    const before = (await keyStore.getByRole("u1", "primary"))?.model;
+    const out = await say("/model gpt-5");
+    expect(out.text).toContain("rejected");
+    expect((await keyStore.getByRole("u1", "primary"))?.model).toBe(before);
+  });
+
+  it("answers unavailable when secrets cannot be decrypted, without leaking", async () => {
+    const keyStore = new InMemoryLlmKeyStore();
+    await setup({ keyStore: undefined, saveKey: true }).then(async (first) => {
+      // Copy the stored row into a store that a keyless app will read.
+      const row = (await first.keyStore.getByRole("u1", "primary"))!;
+      await keyStore.put(row);
+    });
+    const noSecrets = loadConfig({
+      SESSION_SECRET: "x".repeat(32),
+      LOG_LEVEL: "silent",
+      UI_LANGUAGE: "en",
+    });
+    const { say, aiEvents } = await setup({ keyStore, config: noSecrets });
+    const out = await say("/model gpt-5");
+    expect(out.text).toContain("unavailable");
+    expect(out.body).not.toContain(KEY);
     expect(aiEvents()).toEqual([]);
   });
 

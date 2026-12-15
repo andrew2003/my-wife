@@ -57,6 +57,8 @@
   "commands.model.unknown": "The provider does not offer {model} for your key. Available: {models}.",
   "commands.model.no_key": "I need your LLM key first. Add it in settings, then try /model again.",
   "commands.model.not_ready": "I cannot run the model check yet, so the model stays as it is. Please try again later.",
+  "commands.model.key_invalid": "The provider rejected your key, so the model stays as it is. Please update the key in settings.",
+  "commands.model.unavailable": "Secrets are unavailable right now, so I cannot change the model. Please try again later.",
   "commands.model.usage": "Use /model or /model followed by a model name.",
   "commands.prompt_reply": "{text}",
   "commands.prompt.usage": "Add some text after /{name}.",

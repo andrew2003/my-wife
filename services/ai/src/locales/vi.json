@@ -57,6 +57,8 @@
   "commands.model.unknown": "Nhà cung cấp không có {model} cho khóa của bạn. Có sẵn: {models}.",
   "commands.model.no_key": "Em cần khóa LLM của bạn trước. Hãy thêm trong phần cài đặt rồi thử /model lại.",
   "commands.model.not_ready": "Em chưa chạy được bài kiểm tra mô hình nên mô hình giữ nguyên. Bạn thử lại sau nhé.",
+  "commands.model.key_invalid": "Nhà cung cấp từ chối khóa của bạn nên mô hình giữ nguyên. Hãy cập nhật khóa trong cài đặt.",
+  "commands.model.unavailable": "Hiện không đọc được khóa bảo mật nên em chưa đổi được mô hình. Bạn thử lại sau nhé.",
   "commands.model.usage": "Dùng /model hoặc /model kèm tên mô hình.",
   "commands.prompt_reply": "{text}",
   "commands.prompt.usage": "Hãy thêm nội dung sau /{name}.",
