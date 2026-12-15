@@ -30,7 +30,7 @@ export function TopBar({
     <header className="mw-topbar">
       <a className="mw-brand" href="/" aria-label={translate(locale, "topbar.home_label")}>
         <span className="mw-logo">
-          <Mascot artKey="chibi-greet" size="small" alt="" available={artAvailable} />
+          <Mascot artKey="logo" size="small" alt="" available={artAvailable} />
         </span>
         <span className="mw-brand-name">{translate(locale, "app.name")}</span>
       </a>

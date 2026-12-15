@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -57,7 +57,7 @@ describe("seven tabs match the canvas", () => {
       "Budget",
       "Routines",
       "Messages",
-      "To do",
+      "To handle",
       "Settings",
     ]);
   });
@@ -202,6 +202,17 @@ describe("tokens for the bar", () => {
   it("keeps control borders and the decorative hairline as two tokens", () => {
     expect(css).toContain("--mw-color-border:");
     expect(css).toContain("--mw-color-line:");
+  });
+});
+
+describe("pages the tabs lead to", () => {
+  it("has a page for every tab", () => {
+    for (const tab of NAV_TABS) {
+      const dir = tab.href === "/" ? "" : tab.href;
+      expect(existsSync(join(import.meta.dirname, "..", "app", dir, "page.tsx")), tab.href).toBe(
+        true,
+      );
+    }
   });
 });
 

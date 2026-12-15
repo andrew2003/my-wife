@@ -146,10 +146,3 @@ export function visibleAreas(role: string): NavArea[] {
     items: a.items.filter((i) => !i.adminOnly || role === "admin"),
   }));
 }
-
-/** Pages of the area that owns the path, for the in-page sub-navigation (none for a one-page area). */
-export function subNavItems(path: string, role: string): readonly NavItem[] {
-  const id = areaForRoute(path);
-  const items = visibleAreas(role).find((a) => a.id === id)?.items ?? [];
-  return items.length > 1 ? items : [];
-}

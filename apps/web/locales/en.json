@@ -966,7 +966,7 @@
   "commands.error.unknown_target": "The command that the shortcut runs does not exist.",
   "commands.error.unknown_command": "That command no longer exists.",
   "commands.error.too_many_custom": "You reached the limit of custom commands. Delete one or raise the limit in settings.",
-  "nav.todo": "To do",
+  "nav.todo": "To handle",
   "topbar.home_label": "My Wife, go to home",
   "topbar.dark_switch": "Switch between light and dark mode",
   "topbar.account": "Account, signed in",
@@ -974,6 +974,6 @@
   "topbar.sign_out": "Sign out",
   "topbar.signing_out": "Signing out",
   "topbar.sign_out_failed": "Could not sign out. Try again.",
-  "topbar.sub_nav": "Pages in this area",
-  "todo.coming_soon": "The to do list is coming soon."
+  "todo.coming_soon": "The to do list is coming soon.",
+  "settings.coming_soon": "Settings are coming soon."
 }

@@ -48,7 +48,7 @@ describe("fonts are self-hosted", () => {
 
   it("every font-face points at a local file and swaps", () => {
     const faces = fontsCss.match(/@font-face\s*{[^}]*}/g) ?? [];
-    expect(faces.length).toBe(6);
+    expect(faces.length).toBe(10);
     for (const face of faces) {
       expect(face).toContain("font-display: swap");
       const url = /url\(([^)]+)\)/.exec(face)?.[1] ?? "";
