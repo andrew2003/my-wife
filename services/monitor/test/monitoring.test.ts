@@ -65,7 +65,7 @@ describe("monitor session start", () => {
 });
 
 describe("heartbeat gap check", () => {
-  it("creates a ticket and an urgent message, not a fault, after the gap", async () => {
+  it("opens the ticket, the urgent message and the camera_off fault after the gap", async () => {
     const s = await setup();
     const { sessionId } = (await s.start()).json().data;
     s.setNow(5);
@@ -82,7 +82,20 @@ describe("heartbeat gap check", () => {
       state: "open",
       signal: "heartbeat_lost",
     });
-    expect(s.events.map((e) => e.type)).not.toContain("fault.detected");
+    const faults = s.events.filter((e) => e.type === "fault.detected");
+    expect(faults).toHaveLength(1);
+    expect(faults[0]?.payload).toEqual({
+      signalRef: tickets[0]?.signalRef,
+      type: "camera_off",
+      occurredAt: at(5).toISOString(),
+      reason: "none",
+      reasonRef: null,
+      reasonKind: null,
+      overlapsOutage: false,
+    });
+    expect(faults[0]?.id).toBe(`fault-detected-${tickets[0]?.signalRef}`);
+    await s.app.runGapCheck(at(5 + DEFAULT_GAP + 10));
+    expect(s.events.filter((e) => e.type === "fault.detected")).toHaveLength(1);
   });
 
   it("stores the urgent message as a record of class urgent", async () => {
@@ -289,11 +302,11 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
       givenAt: at(DEFAULT_GAP + 20).toISOString(),
     });
     await s.app.runUrgentJob(at(DEFAULT_GAP + SILENT + 10));
-    // Answering emits one fault with the honest reason (MW-106); no silent fault follows.
+    // The fault came out once, when the ticket opened; the answer adds only reason.given.
     expect(s.events.filter((e) => e.type === "fault.detected")).toHaveLength(1);
     expect(s.events.find((e) => e.type === "fault.detected")?.payload).toMatchObject({
-      reason: "given",
-      reasonRef: s.ticket.id,
+      reason: "none",
+      reasonRef: null,
     });
     expect(types(s.events)).not.toContain("reason.expired");
   });
@@ -318,11 +331,11 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
     expect(s.events.filter((e) => e.type === "reason.given")).toHaveLength(1);
   });
 
-  it("expires a silent ticket: reason.expired and fault.detected with reason none", async () => {
+  it("expires a silent ticket: reason.expired only, the fault exists since the ticket opened", async () => {
     const s = await withTicket();
     await s.app.runUrgentJob(at(DEFAULT_GAP));
     await s.app.runUrgentJob(at(DEFAULT_GAP + SILENT - 1));
-    expect(types(s.events)).not.toContain("fault.detected");
+    expect(types(s.events)).not.toContain("reason.expired");
     await s.app.runUrgentJob(at(DEFAULT_GAP + SILENT));
     await s.app.runUrgentJob(at(DEFAULT_GAP + SILENT + 30));
     expect(s.app.monitorState.tickets.all()[0]?.state).toBe("expired");
@@ -331,7 +344,7 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
     expect(faults).toHaveLength(1);
     expect(faults[0]?.payload).toEqual({
       signalRef: s.ticket.signalRef,
-      type: "heartbeat_lost",
+      type: "camera_off",
       occurredAt: s.ticket.occurredAt,
       reason: "none",
       reasonRef: null,
@@ -352,7 +365,7 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
     await s.app.runUrgentJob(at(DEFAULT_GAP + 10));
     expect(s.app.monitorState.tickets.all()[0]?.state).toBe("escalated");
     await s.app.runUrgentJob(at(DEFAULT_GAP + 20));
-    expect(types(s.events)).toContain("fault.detected");
+    expect(types(s.events)).toContain("reason.expired");
   });
 
   it("never expires a ticket whose urgent message was not delivered", async () => {
@@ -360,7 +373,7 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
     await s.app.runUrgentJob(at(DEFAULT_GAP));
     await s.app.runUrgentJob(at(DEFAULT_GAP + SILENT + 100));
     expect(types(s.events)).not.toContain("reason.expired");
-    expect(types(s.events)).not.toContain("fault.detected");
+    expect(types(s.events).filter((t) => t === "fault.detected")).toHaveLength(1);
     expect(s.app.monitorState.tickets.all()[0]?.state).toBe("open");
   });
 
@@ -371,9 +384,9 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
     ok.value = true;
     await s.app.runUrgentJob(at(DEFAULT_GAP + 200));
     await s.app.runUrgentJob(at(DEFAULT_GAP + 200 + SILENT - 1));
-    expect(types(s.events)).not.toContain("fault.detected");
+    expect(types(s.events)).not.toContain("reason.expired");
     await s.app.runUrgentJob(at(DEFAULT_GAP + 200 + SILENT));
-    expect(types(s.events)).toContain("fault.detected");
+    expect(types(s.events)).toContain("reason.expired");
   });
 
   it("keeps retrying the chat message after a failed escalation send", async () => {
@@ -398,9 +411,10 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
       200,
     );
     await s.app.runUrgentJob(at(DEFAULT_GAP + SILENT + 100));
-    // Only the honest fault from the answer exists; the silence delay adds no silent fault.
+    // The single fault came out at ticket open; neither the answer nor the silence delay adds one.
     const faults = s.events.filter((e) => e.type === "fault.detected");
-    expect(faults.map((f) => (f.payload as { reason: string }).reason)).toEqual(["given"]);
+    expect(faults.map((f) => (f.payload as { reason: string }).reason)).toEqual(["none"]);
+    expect(types(s.events)).not.toContain("reason.expired");
   });
 
   it("falls back to the registry defaults for invalid urgent settings", async () => {
@@ -415,14 +429,15 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
     await s.app.runUrgentJob(at(DEFAULT_GAP + CHAT));
     expect(s.app.monitorState.tickets.all()[0]?.state).toBe("escalated");
     await s.app.runUrgentJob(at(DEFAULT_GAP + SILENT - 1));
-    expect(types(s.events)).not.toContain("fault.detected");
+    expect(types(s.events)).not.toContain("reason.expired");
     await s.app.runUrgentJob(at(DEFAULT_GAP + SILENT));
-    expect(types(s.events)).toContain("fault.detected");
+    expect(types(s.events)).toContain("reason.expired");
   });
 
   it("retries after a publish failure instead of losing the event", async () => {
-    const pf = { value: true };
+    const pf = { value: false };
     const s = await withTicket({}, false, { value: true }, pf);
+    pf.value = true;
     const first = await s.app.runUrgentJob(at(DEFAULT_GAP));
     expect(first.failed).toEqual([s.ticket.id]);
     expect(s.app.monitorState.urgent.all()[0]?.delivered).toBe(false);
@@ -434,7 +449,34 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
     expect(s.app.monitorState.tickets.all()[0]?.state).toBe("open");
     pf.value = false;
     await s.app.runUrgentJob(at(DEFAULT_GAP + SILENT + 2));
-    expect(types(s.events)).toContain("fault.detected");
+    expect(types(s.events)).toContain("reason.expired");
+  });
+
+  it("opens no ticket while fault.detected cannot be published, then opens it once", async () => {
+    const events: EventEnvelope[] = [];
+    let busDown = false;
+    const app = await createApp(config, {
+      now: () => at(0),
+      publish: (e: EventEnvelope) => {
+        if (busDown && e.type === "fault.detected") throw new Error("bus down");
+        events.push(e);
+      },
+      readSettings: async () => ({}),
+    });
+    await app.inject({
+      method: "POST",
+      url: "/sessions/start",
+      headers: { "x-user-id": "u1" },
+      payload: { taskId: "t1", profile: "camera", deviceId: "d" },
+    });
+    busDown = true;
+    const failed = await app.runGapCheck(at(DEFAULT_GAP));
+    expect(failed.tickets).toEqual([]);
+    expect(failed.failed).toHaveLength(1);
+    expect(app.monitorState.tickets.all()).toEqual([]);
+    busDown = false;
+    expect((await app.runGapCheck(at(DEFAULT_GAP))).tickets).toHaveLength(1);
+    expect(events.filter((e) => e.type === "fault.detected")).toHaveLength(1);
   });
 
   it("keeps the ticket open when publishing reason.given fails", async () => {

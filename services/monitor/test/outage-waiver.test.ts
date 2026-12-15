@@ -28,7 +28,7 @@ async function setup(outages: Outage[], settings: Record<string, unknown> = {}) 
     await post("/sessions/start", { taskId: "t", profile: "camera", deviceId: "d" })
   ).json().data.sessionId as string;
   const setNow = (sec: number) => void (nowMs = T0 + sec * 1000);
-  /** Opens the ticket, sends the urgent message, then lets the silence delay pass. */
+  /** Opens the ticket (and with it the fault), sends the urgent message, lets the silence delay pass. */
   const expire = async () => {
     await app.runGapCheck(at(GAP));
     await app.runUrgentJob(at(GAP));
@@ -64,7 +64,7 @@ describe("outage waiver", () => {
   });
 
   it("widens the outage by outage_gap_margin_seconds on both sides", async () => {
-    const end = GAP + SILENT;
+    const end = GAP;
     const outage: Outage = {
       id: "o1",
       source: "platform",
@@ -83,7 +83,7 @@ describe("outage waiver", () => {
     const outage: Outage = {
       id: "o1",
       source: "platform",
-      startedAt: iso(GAP + SILENT + 30),
+      startedAt: iso(GAP + 30),
       endedAt: null,
     };
     const s = await setup([outage], { "monitor.outage_gap_margin_seconds": 30 });
@@ -91,19 +91,21 @@ describe("outage waiver", () => {
     expect(s.fault()?.payload).toMatchObject({ overlapsOutage: true });
   });
 
-  it("flags a late answer as overlapping an outage too", async () => {
+  it("keeps the outage flag from ticket open when the reason arrives later", async () => {
     const s = await setup([{ id: "i1", source: "incident", startedAt: iso(0), endedAt: iso(50) }]);
     await s.app.runGapCheck(at(GAP));
     s.setNow(GAP + 5);
     const ticketId = s.app.monitorState.tickets.all()[0]!.id;
     const res = await s.post("/reasons", { ticketId, kind: "restroom" });
     expect(res.statusCode).toBe(200);
-    expect(s.fault()?.payload).toMatchObject({ overlapsOutage: true, reason: "given" });
+    // The fault was announced at ticket open with the outage flag; the answer adds no second one.
+    expect(s.fault()?.payload).toMatchObject({ overlapsOutage: true, reason: "none" });
+    expect(s.events.filter((e) => e.type === "fault.detected")).toHaveLength(1);
   });
 });
 
 describe("margin edges", () => {
-  const end = GAP + SILENT;
+  const end = GAP;
   const cases: [string, number | null, number, number | undefined, boolean][] = [
     // name, outage start, outage end (sec from session start), margin setting, waived
     ["end side exactly at the margin", -MARGIN - 100, -MARGIN, undefined, true],
