@@ -61,6 +61,7 @@ import {
   type ChecklistChecks,
   type ChecklistStep,
 } from "./checklist";
+import { buildSetupProgress, type SetupFacts } from "./setup-progress";
 import { createSenderMapStore, type SenderMapEntry, type SenderMapStore } from "./sender-map";
 import { encryptSecret, parseKeyring } from "./secrets-crypto";
 import { hashToken, newToken, signSession, verifySession } from "./tokens";
@@ -106,8 +107,8 @@ const SECRET_KINDS = ["llm_key", "google_token"] as const;
 
 const DAY = 86_400_000;
 
-function fail(reply: FastifyReply, status: number, code: string) {
-  return reply.code(status).send({ ok: false, error: { code } });
+function fail(reply: FastifyReply, status: number, code: string, extra: object = {}) {
+  return reply.code(status).send({ ok: false, error: { code, ...extra } });
 }
 
 export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
@@ -227,6 +228,32 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return createUser(email, "user");
   }
 
+  /** The facts behind the setup items: real checks where they exist, recorded steps otherwise. */
+  async function setupFacts(userId: string): Promise<SetupFacts> {
+    const recorded = new Map(
+      (await store.listOnboardingSteps(userId)).filter((r) => r.eventAt).map((r) => [r.step, r]),
+    );
+    const secrets = await store.listSecrets(userId);
+    const [channel, forwarding, camera] = await Promise.all([
+      runCheck(deps.checks?.channelLinked, userId),
+      runCheck(deps.checks?.forwardingVerified, userId),
+      consentStatus(userId, "camera"),
+    ]);
+    return {
+      recorded,
+      checks: {
+        connect_channel: channel,
+        llm_key: secrets.some((s) => s.kind === "llm_key"),
+        mail_forwarding: forwarding,
+        notifications_camera_install: camera.granted,
+      },
+    };
+  }
+
+  async function setupView(userId: string) {
+    return buildSetupProgress(await setupFacts(userId));
+  }
+
   async function session(user: UserRecord) {
     const exp = new Date(now().getTime() + setting("identity.session_ttl_days") * DAY);
     const id = randomUUID();
@@ -239,6 +266,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     });
     return {
       user: publicUser(user),
+      // First-time setup is shown only while the account is onboarding (spec 40 section 7).
+      setup: user.state === "onboarding" ? await setupView(user.id) : null,
       expiresAt: exp.toISOString(),
       sessionToken: signSession(
         { sub: user.id, sid: id, exp: Math.floor(exp.getTime() / 1000) },
@@ -432,6 +461,43 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       await store.saveOnboardingStep({ ...record, eventAt: now().toISOString() });
     }
     return { ok: true, data: { step, skipped: record.skipped } };
+  });
+
+  /** Setup progress: every item marked required or optional, and where to resume. */
+  app.get("/onboarding/progress", async (req, reply) => {
+    const userId = callerId(req.headers);
+    if (!userId) return fail(reply, 401, "identity.unauthenticated");
+    const user = await store.findUserById(userId);
+    const progress = await setupView(userId);
+    return {
+      ok: true,
+      data: {
+        state: user?.state ?? "onboarding",
+        items: progress.items,
+        // An active account never sees setup again.
+        resumeStep: user?.state === "active" ? null : progress.resumeStep,
+        missing: user?.state === "active" ? [] : progress.missing,
+      },
+    };
+  });
+
+  /** Finishes setup: only when every required item is complete and the commitment is signed. */
+  app.post("/onboarding/finish", async (req, reply) => {
+    const userId = callerId(req.headers);
+    if (!userId) return fail(reply, 401, "identity.unauthenticated");
+    const user = await store.findUserById(userId);
+    if (!user) return fail(reply, 404, "identity.not_found");
+    if (user.state === "active") return { ok: true, data: { state: "active" as const } };
+    if (user.state !== "onboarding") return fail(reply, 409, "identity.account_unavailable");
+    const { missing } = await setupView(userId);
+    if (missing.length > 0) return fail(reply, 409, "identity.setup_incomplete", { missing });
+    // The event goes first: when it cannot be sent the account stays onboarding and a retry works.
+    if (!(await emit("onboarding.completed", userId, {})))
+      return fail(reply, 503, "identity.event_unavailable");
+    const active = { ...user, state: "active" as const };
+    await store.saveUser(active);
+    await ensureActivated(active);
+    return { ok: true, data: { state: "active" as const } };
   });
 
   /**
