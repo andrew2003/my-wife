@@ -231,8 +231,21 @@ h3,
 /* Tabs */
 .mw-tablist {
   display: flex;
-  gap: var(--mw-space-2);
-  overflow-x: auto;
+  flex-wrap: wrap;
+  gap: var(--mw-space-1);
+  padding: var(--mw-space-1);
+  border: 1px solid var(--mw-color-border);
+  border-radius: 999px;
+  background: var(--mw-color-chip);
+}
+@media (max-width: 820px) {
+  .mw-tablist {
+    border-radius: 20px;
+  }
+  .mw-card {
+    padding: var(--mw-space-4);
+    border-radius: 20px;
+  }
 }
 .mw-tab {
   min-height: var(--mw-touch-min);
@@ -523,7 +536,79 @@ h3,
     top: 4rem;
     flex-direction: column-reverse;
     align-items: center;
-    width: 16rem;
+    width: 300px;
     padding: 1rem;
+  }
+}
+
+/* Bounded scroll area: the list scrolls here and the page never scrolls sideways. */
+.mw-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+}
+.mw-table-wrap {
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: 420px;
+  max-width: 100%;
+}
+
+/* Locked row: fields are disabled until the Edit button opens the row. */
+.mw-locked-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--mw-space-3);
+}
+.mw-row-fields {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--mw-space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mw-row-actions {
+  display: flex;
+  gap: var(--mw-space-2);
+}
+.mw-row-actions .mw-button:disabled {
+  opacity: 0.4;
+}
+
+/* Companion figure: halo behind, slow float. */
+.companion-figure {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.companion-halo {
+  position: absolute;
+  inset: 8% 10%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--mw-color-accent), transparent);
+  opacity: 0.35;
+}
+.companion-figure > picture,
+.companion-figure > svg {
+  position: relative;
+  animation: companion-float 6s ease-in-out infinite;
+}
+@keyframes companion-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-figure > picture,
+  .companion-figure > svg {
+    animation: none;
   }
 }
