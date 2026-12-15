@@ -7,6 +7,8 @@ export interface FailedPhoto {
   challengeId: string;
   /** The image, sealed with the secrets keyring and bound to the user; never plain. */
   sealed: SealedSecret;
+  /** The fault this photo belongs to, once one is linked; the photo goes when it is final. */
+  faultId?: string;
   keptAt: Date;
   /** The appeal window end: `keptAt` plus `routine.retention.failed_wake_photo_hours`. */
   deleteAfter: Date;
@@ -17,6 +19,10 @@ export interface FailedPhotoStore {
   save(photo: FailedPhoto): Promise<void>;
   /** Removes every photo whose `deleteAfter` is at or before `now`; returns how many. */
   deleteExpired(now: Date): Promise<number>;
+  /** Links the kept photos of a challenge to the fault they belong to; returns how many. */
+  attachFault(challengeId: string, faultId: string): Promise<number>;
+  /** Removes the photos of a fault that is final; returns how many. */
+  deleteForFault(faultId: string): Promise<number>;
   /** Removes every photo of one user (consent revoked); returns how many. */
   deleteForUser(userId: string): Promise<number>;
 }
@@ -30,6 +36,21 @@ export class InMemoryFailedPhotoStore implements FailedPhotoStore {
 
   async deleteExpired(now: Date): Promise<number> {
     return this.removeWhere((p) => p.deleteAfter.getTime() <= now.getTime());
+  }
+
+  async attachFault(challengeId: string, faultId: string): Promise<number> {
+    let n = 0;
+    for (const p of this.rows.values()) {
+      if (p.challengeId === challengeId) {
+        p.faultId = faultId;
+        n += 1;
+      }
+    }
+    return n;
+  }
+
+  async deleteForFault(faultId: string): Promise<number> {
+    return this.removeWhere((p) => p.faultId === faultId);
   }
 
   async deleteForUser(userId: string): Promise<number> {

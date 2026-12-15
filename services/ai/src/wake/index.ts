@@ -12,3 +12,4 @@ export {
   type FailedPhoto,
   type FailedPhotoStore,
 } from "./failed-photo-store";
+export { pickVisionModel } from "./vision-picker";
