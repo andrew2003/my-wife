@@ -63,13 +63,16 @@ describe("GET /budget/sample-cycle", () => {
 
 describe("GET /budget/sample-cycle unlock default", () => {
   it("returns the penalty-savings unlock default of the first cycle", async () => {
-    const app = await createApp(config);
+    const app = await createApp(config, { now: () => new Date("2026-03-02T10:00:00Z") });
     await app.onOnboardingStepCompleted(stepEvent("u9"));
     const res = await app.inject({
       method: "GET",
       url: "/budget/sample-cycle",
       headers: { "x-user-id": "u9" },
     });
-    expect(res.json().data.penaltySavingsUnlock).toMatchObject({ kind: "maturity_date" });
+    expect(res.json().data.penaltySavingsUnlock).toEqual({
+      kind: "maturity_date",
+      value: "2026-04-26",
+    });
   });
 });
