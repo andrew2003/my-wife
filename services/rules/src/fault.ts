@@ -620,6 +620,24 @@ export function createFaultService(deps: FaultServiceDeps) {
     },
 
     /**
+     * Consumes `reason.given` from a monitor ticket: finds the fault by `signalRef` and answers it
+     * with the ticket as the reason. Idempotent: an unknown fault, one that already holds a reason
+     * and one that is final change nothing.
+     */
+    async onReasonGiven(event: EventEnvelope, now: Date): Promise<{ applied: boolean }> {
+      const p = event.payload as EventPayload<"reason.given">;
+      const fault = deps.store.findBySignal(event.userId, p.signalRef);
+      if (!fault || fault.reasonRef !== null || fault.status === "final") return { applied: false };
+      const res = await this.answer(
+        event.userId,
+        fault.id,
+        { reasonRef: p.ticketId, evidenceCount: 0 },
+        now,
+      );
+      return { applied: res.ok };
+    },
+
+    /**
      * The reason and the evidence of one action on the fault's card. A reason alone records the
      * fault with the honest multiplier; a reason with at least one valid evidence file moves it
      * to `under_review` (its points are not counted). Nothing can be added once the fault is
