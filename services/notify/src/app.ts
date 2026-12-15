@@ -12,6 +12,7 @@ import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { inboxKey, InMemoryInbox, type Inbox, type InboxEntry } from "./dispatch/dispatcher";
 import { InMemoryQuestionStore, type QuestionStore } from "./questions/question-service";
 import { InvalidBotCredentialError, type TelegramBotService } from "./channels/telegram-bots";
+import { type DiscordBotService } from "./channels/discord-bots";
 import { InvalidPushEndpointError, type PushService } from "./push/push-service";
 
 export const SERVICE_NAME = "notify";
@@ -23,6 +24,8 @@ export type NotifyDeps = ServiceDeps & {
   telegramBots?: TelegramBotService;
   /** Action items ("To do") and the digest rule; routes are mounted only when given. */
   actionItems?: ActionItemService;
+  /** Per-user Discord bots behind signed interaction webhooks (ADR 0022); mounted only when given. */
+  discordBots?: DiscordBotService;
   /** Message history behind `GET /inbox`; defaults to an in-memory inbox. */
   inbox?: Inbox;
   /** Joins the question of a question message; defaults to an in-memory store. */
@@ -52,6 +55,24 @@ function parseBotCredentials(body: unknown): { botToken: string; botUsername: st
   )
     return null;
   return { botToken, botUsername };
+}
+
+/** Reads the three Discord credential fields; anything else in the body is ignored. */
+function parseDiscordCredentials(
+  body: unknown,
+): { botToken: string; applicationId: string; publicKey: string } | null {
+  const { botToken, applicationId, publicKey } = (body ?? {}) as Record<string, unknown>;
+  if (
+    typeof botToken !== "string" ||
+    typeof applicationId !== "string" ||
+    typeof publicKey !== "string" ||
+    !botToken ||
+    botToken.length > BOT_FIELD_MAX ||
+    applicationId.length > BOT_FIELD_MAX ||
+    publicKey.length > BOT_FIELD_MAX
+  )
+    return null;
+  return { botToken, applicationId, publicKey };
 }
 
 const UnsubscribeSchema = PushSubscriptionRequestSchema.pick({ endpoint: true });
@@ -205,6 +226,64 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       const known = await telegramBots.handleWebhook(secret, req.body);
       if (!known) return reply.code(404).send({ ok: false, error: { code: "notify.not_found" } });
       return { ok: true };
+    });
+  }
+
+  const discordBots = deps.discordBots;
+  if (discordBots) {
+    // The response never contains the bot token; the interactions URL is shown once at connect.
+    app.post("/channels/discord", async (req, reply) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string" || userId === "") {
+        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      }
+      const credentials = parseDiscordCredentials(req.body);
+      if (!credentials) {
+        return reply.code(400).send({ ok: false, error: { code: "notify.invalid_bot" } });
+      }
+      try {
+        const data = await discordBots.connect(userId, credentials);
+        return reply.code(201).send({ ok: true, data });
+      } catch (err) {
+        if (err instanceof InvalidBotCredentialError) {
+          return reply.code(400).send({ ok: false, error: { code: "notify.invalid_bot" } });
+        }
+        throw err;
+      }
+    });
+
+    app.get("/channels/discord", async (req, reply) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string" || userId === "") {
+        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      }
+      return { ok: true, data: discordBots.status(userId) };
+    });
+
+    // Interactions are signed over the exact body, so this scope keeps the body as text.
+    void app.register(async (scope) => {
+      scope.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) =>
+        done(null, body),
+      );
+      scope.post("/webhooks/discord/:secret", async (req, reply) => {
+        const { secret } = req.params as { secret: string };
+        const header = (name: string) => {
+          const value = req.headers[name];
+          return typeof value === "string" ? value : undefined;
+        };
+        const result = await discordBots.handleInteraction(secret, {
+          signature: header("x-signature-ed25519"),
+          timestamp: header("x-signature-timestamp"),
+          rawBody: typeof req.body === "string" ? req.body : "",
+        });
+        if (result.status === 404) {
+          return reply.code(404).send({ ok: false, error: { code: "notify.not_found" } });
+        }
+        if (result.status === 401) {
+          return reply.code(401).send({ ok: false, error: { code: "notify.invalid_signature" } });
+        }
+        return result.body;
+      });
     });
   }
 

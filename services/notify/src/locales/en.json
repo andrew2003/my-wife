@@ -30,5 +30,12 @@
   "commands.desc.stressed": "Tell me you feel stressed.",
   "commands.desc.angry": "Tell me you feel angry.",
   "commands.desc.reason": "Give a reason for a miss.",
-  "notify.todo_digest": "You have {count} things to do. Open the To do list to see them."
+  "notify.todo_digest": "You have {count} things to do. Open the To do list to see them.",
+  "notify.discord.command_link": "Link this chat with the six-digit code.",
+  "notify.discord.option_code": "The six-digit code shown in the app.",
+  "notify.discord.command_photo": "Send a photo, for example your wake-up photo.",
+  "notify.discord.option_file": "The photo to send.",
+  "notify.discord.link_invalid": "That code is not valid. Start the link again.",
+  "notify.discord.not_linked": "This chat is not linked yet. Use the link command with the code from the app.",
+  "notify.discord.received": "Received."
 }

@@ -10,6 +10,24 @@ export interface DiscordChannelOptions {
   /** Application id the slash commands are registered under; menus are skipped without it. */
   applicationId?: string;
   clock: { now(): Date };
+  /**
+   * Commands every menu registration keeps (the link and photo commands), because Discord replaces
+   * the whole list of an application on each registration.
+   */
+  builtInCommands?: DiscordApplicationCommand[];
+  /**
+   * Open photo requests (Discord channel id to challenge id). The caller keeps it across channel
+   * instances, since a channel is built per call; defaults to a map private to this instance.
+   */
+  challenges?: Map<string, string>;
+}
+
+/** A slash command as the Discord API takes it. */
+export interface DiscordApplicationCommand {
+  name: string;
+  type: 1;
+  description: string;
+  options?: Array<{ name: string; type: number; description: string; required: boolean }>;
 }
 
 /** Discord limits a slash command description to 100 characters. */
@@ -18,9 +36,53 @@ const DISCORD_DESCRIPTION_MAX = 100;
 /** Hosts besides `baseUrl` that may serve attachments. */
 const ATTACHMENT_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 
-/** Loosely typed gateway JSON; every field is validated before use. */
+/** Loosely typed interaction JSON; every field is validated before use. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DiscordJson = any;
+
+/** Interaction types of the Discord interactions webhook. */
+export const INTERACTION_PING = 1;
+export const INTERACTION_COMMAND = 2;
+export const INTERACTION_COMPONENT = 3;
+/** Slash command option type of an attachment. */
+const OPTION_ATTACHMENT = 11;
+
+/** The slash command that links a channel, and its option holding the six-digit code. */
+export const LINK_COMMAND = "link";
+export const LINK_CODE_OPTION = "code";
+/** The slash command that carries a photo as an attachment option, and that option. */
+export const PHOTO_COMMAND = "photo";
+export const PHOTO_FILE_OPTION = "file";
+
+interface CommandOption {
+  name: string;
+  type: number;
+  value: unknown;
+}
+
+export const commandOptions = (raw: DiscordJson): CommandOption[] =>
+  Array.isArray(raw?.data?.options) ? raw.data.options : [];
+
+/** The Discord user behind an interaction: `member.user` in a server, `user` in a direct message. */
+export const interactionUserId = (raw: DiscordJson): string | undefined => {
+  const id = raw?.member?.user?.id ?? raw?.user?.id;
+  return id === undefined ? undefined : String(id);
+};
+
+/** The URL of the first attachment option of a slash command, from the resolved data. */
+function commandAttachmentUrl(raw: DiscordJson): string | undefined {
+  const option = commandOptions(raw).find((o) => o.type === OPTION_ATTACHMENT);
+  const url = option ? raw.data?.resolved?.attachments?.[String(option.value)]?.url : undefined;
+  return typeof url === "string" ? url : undefined;
+}
+
+/** A structured command as text: `/name value value`. Only option values the user typed. */
+function commandText(raw: DiscordJson): string {
+  const values = commandOptions(raw)
+    .filter((o) => typeof o.value === "string" || typeof o.value === "number")
+    .map((o) => String(o.value));
+  return ["/" + String(raw.data.name), ...values].join(" ");
+}
 
 /** Button custom ids are `<questionId>:<value>`. */
 function parseButton(data: string): { questionId: string; value: string } | null {
@@ -29,11 +91,14 @@ function parseButton(data: string): { questionId: string; value: string } | null
 }
 
 /**
- * Discord implementation of the shared `ChatChannel` interface. `raw` is a gateway dispatch frame
- * (`{ t, d }`) and is untrusted. The external id of a chat is the Discord channel id.
+ * Discord implementation of the shared `ChatChannel` interface. `raw` is an interaction payload
+ * posted to the user's signed interactions webhook (ADR 0022) and is untrusted. Free text is never
+ * read: replies are slash commands (with an attachment option for photos) and button taps. The
+ * external id of a chat is the Discord channel id.
  */
 export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
-  const challenges = new Map<string, string>();
+  const builtIns = opts.builtInCommands ?? [];
+  const challenges = opts.challenges ?? new Map<string, string>();
   const headers = { authorization: `Bot ${opts.token}`, "content-type": "application/json" };
 
   const api = async (method: string, path: string, body?: unknown): Promise<DiscordJson> => {
@@ -96,15 +161,16 @@ export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
     async registerMenu(_target, entries) {
       if (!opts.applicationId) return;
       // Discord slash commands are registered per application, so the list is bot-wide.
-      await api(
-        "PUT",
-        `/applications/${encodeURIComponent(opts.applicationId)}/commands`,
-        entries.map((e) => ({
-          name: e.command,
-          type: 1,
-          description: e.description.slice(0, DISCORD_DESCRIPTION_MAX),
-        })),
-      );
+      await api("PUT", `/applications/${encodeURIComponent(opts.applicationId)}/commands`, [
+        ...builtIns,
+        ...entries
+          .filter((e) => !builtIns.some((b) => b.name === e.command))
+          .map((e) => ({
+            name: e.command,
+            type: 1,
+            description: e.description.slice(0, DISCORD_DESCRIPTION_MAX),
+          })),
+      ]);
     },
     send: (target, m) => sendText(target, renderMessage(m.message, m.locale)),
     sendQuestion: (target, m, question) =>
@@ -116,29 +182,25 @@ export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
     },
     async parseReply(raw: DiscordJson): Promise<InboundReply | null> {
       const sentAt = opts.clock.now().toISOString();
-      const d = raw?.d;
-      if (!d || d.channel_id === undefined) return null;
-      const externalId = String(d.channel_id);
-      if (raw.t === "INTERACTION_CREATE") {
-        const b = parseButton(String(d.data?.custom_id ?? ""));
-        return b && (d.member?.user?.id ?? d.user?.id)
-          ? { kind: "button", ...b, externalId, sentAt }
-          : null;
+      if (!raw || raw.channel_id === undefined || !interactionUserId(raw)) return null;
+      const externalId = String(raw.channel_id);
+      if (raw.type === INTERACTION_COMPONENT) {
+        const b = parseButton(String(raw.data?.custom_id ?? ""));
+        return b ? { kind: "button", ...b, externalId, sentAt } : null;
       }
-      if (raw.t !== "MESSAGE_CREATE" || d.author?.bot) return null;
-      const attachment = Array.isArray(d.attachments) ? d.attachments[0] : undefined;
-      if (attachment && typeof attachment.url === "string") {
+      if (raw.type !== INTERACTION_COMMAND || typeof raw.data?.name !== "string") return null;
+      if (raw.data.name === LINK_COMMAND) return null;
+      const attachmentUrl = commandAttachmentUrl(raw);
+      if (attachmentUrl) {
         return {
           kind: "photo",
           challengeId: challenges.get(externalId) ?? null,
-          fileRef: attachment.url,
+          fileRef: attachmentUrl,
           externalId,
           sentAt,
         };
       }
-      return typeof d.content === "string"
-        ? { kind: "text", text: d.content, externalId, sentAt }
-        : null;
+      return { kind: "text", text: commandText(raw), externalId, sentAt };
     },
     async receivePhoto(reply) {
       // The reference comes from an untrusted update: only fetch from known Discord hosts.
@@ -148,9 +210,13 @@ export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
       return new Uint8Array(await res.arrayBuffer());
     },
     async link(userToken, raw: DiscordJson) {
-      if (raw?.t !== "MESSAGE_CREATE" || raw.d?.content !== `/start ${userToken}`)
+      const code =
+        raw?.type === INTERACTION_COMMAND && raw.data?.name === LINK_COMMAND
+          ? commandOptions(raw).find((o) => o.name === LINK_CODE_OPTION)?.value
+          : undefined;
+      if (typeof code !== "string" || code.trim() !== userToken || raw.channel_id === undefined)
         throw new Error("link token does not match");
-      return { externalId: String(raw.d.channel_id) };
+      return { externalId: String(raw.channel_id) };
     },
     async health() {
       try {

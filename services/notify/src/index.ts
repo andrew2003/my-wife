@@ -30,3 +30,9 @@ export {
   type ActionItemService,
 } from "./action-items/action-item-service";
 export { buildTodoDigestMessage, renderTodoDigest } from "./action-items/digest-message";
+export {
+  createDiscordBotService,
+  InMemoryDiscordBotStore,
+  type DiscordBotService,
+  type DiscordBotStore,
+} from "./channels/discord-bots";

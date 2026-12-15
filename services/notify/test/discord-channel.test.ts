@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChatChannel, OutboundMessage, Question } from "@my-wife/contracts";
 import { DiscordFake, SimClock, TelegramFake } from "@my-wife/test-kit";
+import { buttonTap, slashCommand } from "./helpers/discord-interaction-fake";
 import { createDiscordChannel } from "../src/channels/discord";
 import { createTelegramChannel } from "../src/channels/telegram";
 import {
@@ -28,8 +29,6 @@ let events: PublishedEvent[];
 let photos: PhotoHandoff[];
 let service: ChannelService;
 let channel: ChatChannel;
-let frames: unknown[];
-let socket: WebSocket;
 
 beforeEach(async () => {
   const clock = new SimClock("2026-11-02T00:00:00.000Z");
@@ -46,28 +45,22 @@ beforeEach(async () => {
     publish: async (e) => void events.push(e),
     onPhoto: async (p) => void photos.push(p),
   });
-  // Connect to the emulated gateway the way the bot would, and collect dispatch frames.
-  frames = [];
-  socket = new WebSocket(fake.gatewayUrl);
-  await new Promise<void>((resolve) => {
-    socket.onmessage = (ev) => {
-      const frame = JSON.parse(String(ev.data)) as { op: number; t?: string };
-      if (frame.op === 10) {
-        socket.send(JSON.stringify({ op: 2, d: { token: fake.token } }));
-      } else if (frame.t === "READY") resolve();
-      else if (frame.op === 0) frames.push(frame);
-    };
-  });
 });
 afterEach(async () => {
-  socket.close();
   await fake.stop();
 });
 
-async function nextFrame(): Promise<unknown> {
-  for (let i = 0; i < 100 && frames.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
-  return frames.shift();
-}
+/** The `photo` slash command with one attachment option. */
+const photoCommand = (url: string) =>
+  slashCommand("photo", {
+    channelId: CHANNEL,
+    options: [{ name: "file", type: 11, value: "att1" }],
+    attachments: { att1: { url } },
+  });
+
+/** A `say` slash command, as Discord posts it to the interactions webhook. */
+const text = (value: string) =>
+  slashCommand("say", { channelId: CHANNEL, options: [{ name: "text", type: 3, value }] });
 
 describe("Discord channel behind the shared interface", () => {
   it("delivers a notification to the linked channel and emits notify.sent", async () => {
@@ -92,13 +85,17 @@ describe("Discord channel behind the shared interface", () => {
     expect(events).toHaveLength(0);
   });
 
-  it("emits notify.reply_received for a text reply with chat context", async () => {
-    fake.injectText(CHANNEL, "d-user", "hello bot");
-    await service.handleUpdate("discord", await nextFrame());
+  it("emits notify.reply_received for a slash command with chat context", async () => {
+    await service.handleUpdate("discord", text("hello bot"));
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       name: "notify.reply_received",
-      payload: { value: "hello bot", via: "chat", kind: "text", questionId: `chat:${CHANNEL}` },
+      payload: {
+        value: "/say hello bot",
+        via: "chat",
+        kind: "text",
+        questionId: `chat:${CHANNEL}`,
+      },
       context: { channel: "discord", externalId: CHANNEL, userId: "u1" },
     });
   });
@@ -117,7 +114,7 @@ describe("Discord channel behind the shared interface", () => {
         publish: async (e) => void tgEvents.push(e),
         onPhoto: async () => {},
       });
-      tg.injectText("42", "hello bot");
+      tg.injectText("42", "/say hello bot");
       const res = await fetch(`${tg.url}/bot${tg.token}/getUpdates`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -126,8 +123,7 @@ describe("Discord channel behind the shared interface", () => {
       const [update] = ((await res.json()) as { result: unknown[] }).result;
       await tgService.handleUpdate("telegram", update);
 
-      fake.injectText(CHANNEL, "d-user", "hello bot");
-      await service.handleUpdate("discord", await nextFrame());
+      await service.handleUpdate("discord", text("hello bot"));
 
       // Only the chat identity (and the channel name in the context) differ.
       const strip = (e?: PublishedEvent) => {
@@ -153,8 +149,7 @@ describe("Discord channel behind the shared interface", () => {
     const sent = fake.lastBotMessage(CHANNEL)!;
     expect(sent.buttons.map((b) => b.value)).toEqual(["q1:food", "q1:fun"]);
 
-    fake.tapButton(CHANNEL, "d-user", sent.id, "q1:fun");
-    const reply = await channel.parseReply(await nextFrame());
+    const reply = await channel.parseReply(buttonTap("q1:fun", { channelId: CHANNEL }));
     expect(reply).toMatchObject({
       kind: "button",
       questionId: "q1",
@@ -165,8 +160,10 @@ describe("Discord channel behind the shared interface", () => {
 
   it("parses a button tap in a direct message, where the user is not under member", async () => {
     const reply = await channel.parseReply({
-      t: "INTERACTION_CREATE",
-      d: { channel_id: CHANNEL, user: { id: "d-user" }, data: { custom_id: "q1:fun" } },
+      type: 3,
+      channel_id: CHANNEL,
+      user: { id: "d-user" },
+      data: { custom_id: "q1:fun" },
     });
     expect(reply).toMatchObject({ kind: "button", questionId: "q1", value: "fun" });
   });
@@ -215,28 +212,40 @@ describe("Discord channel behind the shared interface", () => {
   });
 
   it("ignores updates from a channel that is not linked", async () => {
-    fake.injectText("999", "intruder", "hi");
-    await service.handleUpdate("discord", await nextFrame());
+    await service.handleUpdate(
+      "discord",
+      slashCommand("say", { channelId: "999", options: [{ name: "text", type: 3, value: "hi" }] }),
+    );
     expect(events).toHaveLength(0);
   });
 
-  it("ignores bot messages and unknown frames", async () => {
-    expect(await channel.parseReply({ t: "TYPING_START", d: { channel_id: CHANNEL } })).toBeNull();
+  it("ignores pings, malformed payloads and the old gateway frames", async () => {
+    expect(await channel.parseReply({ type: 1 })).toBeNull();
+    expect(await channel.parseReply(null)).toBeNull();
+    expect(await channel.parseReply({ type: 2, channel_id: CHANNEL })).toBeNull();
+    // A chat message is free text and Discord text is not read.
     expect(
       await channel.parseReply({
         t: "MESSAGE_CREATE",
-        d: { channel_id: CHANNEL, author: { bot: true }, content: "x" },
+        d: { channel_id: CHANNEL, author: { bot: false }, content: "hello" },
       }),
     ).toBeNull();
-    expect(await channel.parseReply(null)).toBeNull();
+  });
+
+  it("does not read the link command as a reply", async () => {
+    expect(
+      await channel.parseReply(
+        slashCommand("link", { options: [{ name: "code", type: 3, value: "123456" }] }),
+      ),
+    ).toBeNull();
   });
 
   it("matches a photo to the photo request and hands the bytes to the caller", async () => {
     await service.requestPhoto("u1", "discord", message, "challenge-1");
     expect(fake.lastBotMessage(CHANNEL)?.text).toBe("Notification channel connected.");
 
-    fake.injectPhoto(CHANNEL, "d-user", new Uint8Array([1, 2, 3, 4]));
-    await service.handleUpdate("discord", await nextFrame());
+    const attachment = fake.injectPhoto(CHANNEL, "d-user", new Uint8Array([1, 2, 3, 4]));
+    await service.handleUpdate("discord", photoCommand(attachment.url));
 
     expect(photos).toHaveLength(1);
     expect(Array.from(photos[0]!.bytes)).toEqual([1, 2, 3, 4]);
@@ -261,11 +270,16 @@ describe("Discord channel behind the shared interface", () => {
     ).rejects.toThrow(/not allowed/);
   });
 
-  it("links a channel with a one-time token", async () => {
-    fake.injectText("555", "d-user", "/start tok-1");
-    const frame = await nextFrame();
-    await expect(channel.link("wrong", frame)).rejects.toThrow(/does not match/);
-    await expect(channel.link("tok-1", frame)).resolves.toEqual({ externalId: "555" });
+  it("links a channel with a one-time code sent by the link command", async () => {
+    const command = slashCommand("link", {
+      channelId: "555",
+      options: [{ name: "code", type: 3, value: "tok-1" }],
+    });
+    await expect(channel.link("wrong", command)).rejects.toThrow(/does not match/);
+    await expect(channel.link("tok-1", command)).resolves.toEqual({ externalId: "555" });
+    await expect(channel.link("tok-1", { type: 3, channel_id: "555" })).rejects.toThrow(
+      /does not match/,
+    );
   });
 
   it("reports health", async () => {
