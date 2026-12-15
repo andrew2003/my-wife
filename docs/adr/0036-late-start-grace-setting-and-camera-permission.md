@@ -1,4 +1,4 @@
-# ADR 0035: late-start grace setting and the camera permission on session start
+# ADR 0036: late-start grace setting and the camera permission on session start
 
 Status: accepted (2026-12-15). Implements issue #631 (`docs/spec/21-monitor.md`, sections 1 and 2; `docs/spec/02-defaults.md`).
 
