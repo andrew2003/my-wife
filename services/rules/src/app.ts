@@ -14,6 +14,13 @@ import {
 } from "./cycle-contract";
 import { createContractService, InMemoryContractStore, type ContractStore } from "./contract";
 import {
+  createEvidenceService,
+  InMemoryEvidenceStore,
+  type EvidenceReader,
+  type EvidenceSettings,
+  type EvidenceStore,
+} from "./evidence";
+import {
   createFaultService,
   InMemoryFaultStore,
   type FaultSettings,
@@ -50,6 +57,27 @@ import {
 
 export const SERVICE_NAME = "rules";
 
+type AnswerFaultBody = {
+  reasonRef: string | null;
+  files: { name: string; mimeType: string; dataBase64: string }[];
+};
+
+function parseAnswerBody(raw: unknown): AnswerFaultBody | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { reasonRef, files } = raw as Record<string, unknown>;
+  if (reasonRef !== null && (typeof reasonRef !== "string" || reasonRef === "")) return null;
+  if (!Array.isArray(files)) return null;
+  const out: AnswerFaultBody["files"] = [];
+  for (const f of files) {
+    if (typeof f !== "object" || f === null) return null;
+    const { name, mimeType, dataBase64 } = f as Record<string, unknown>;
+    if (typeof name !== "string" || typeof mimeType !== "string") return null;
+    if (typeof dataBase64 !== "string" || dataBase64 === "") return null;
+    out.push({ name, mimeType, dataBase64 });
+  }
+  return { reasonRef: reasonRef ?? null, files: out };
+}
+
 export type RulesDeps = ServiceDeps & {
   publish?: (event: EventEnvelope) => void | Promise<void>;
   contractStore?: ContractStore;
@@ -83,6 +111,16 @@ export type RulesDeps = ServiceDeps & {
   /** Reads the user's trial settings (identity `GET /settings`); registry defaults when absent. */
   readTrialSettings?: (userId: string) => Promise<TrialSettings>;
   cycleContractStore?: CycleContractStore;
+  /** Evidence files, sealed; in memory when absent. */
+  evidenceStore?: EvidenceStore;
+  /** Reads a file under the user's consent `evidence`; without it no file is readable. */
+  readEvidence?: EvidenceReader;
+  /** 32-byte key sealing evidence files; without it evidence is refused, never stored in the clear. */
+  evidenceSealKey?: Buffer;
+  /** `evidence.max_file_mb` and `evidence.retention_days` (identity `GET /settings`); registry defaults when absent. */
+  readEvidenceSettings?: (userId: string) => Promise<EvidenceSettings>;
+  /** Transport guard for the JSON upload body, in bytes; the size limit itself is `evidence.max_file_mb`. */
+  evidenceBodyLimitBytes?: number;
   /** `budget.cycle_weeks` and `calendar.time_zone` of the user; registry defaults when absent. */
   readCycleSettings?: (userId: string) => { cycleWeeks: number; timeZone: string };
 };
@@ -96,6 +134,8 @@ declare module "fastify" {
      * the penalty and the reward of every week whose faults are all final.
      */
     runFaultJob?: (now: Date) => Promise<void>;
+    /** Deletes evidence files past `evidence.retention_days`; the caller passes `now`. */
+    runEvidencePurge?: (now: Date) => Promise<number>;
   }
 }
 
@@ -160,6 +200,50 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
         { err: err instanceof Error ? err.message : "unknown" },
         "fault event publish failed; it will be retried",
       ),
+  });
+
+  const evidence = createEvidenceService({
+    faults,
+    faultStore,
+    store: deps.evidenceStore ?? new InMemoryEvidenceStore(),
+    reader: deps.readEvidence,
+    sealKey: deps.evidenceSealKey,
+    readSettings: deps.readEvidenceSettings,
+    readFaultSettings: deps.readFaultSettings,
+  });
+  app.decorate("runEvidencePurge", (now: Date) => evidence.purge(now));
+
+  const EVIDENCE_BODY_LIMIT = deps.evidenceBodyLimitBytes ?? 48 * 1024 * 1024;
+  /** The reason and the evidence files in one action on the fault's card. */
+  app.post("/faults/:id/answer", { bodyLimit: EVIDENCE_BODY_LIMIT }, async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const body = parseAnswerBody(req.body);
+    if (!body) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    const result = await evidence.submit(
+      userId,
+      (req.params as { id: string }).id,
+      {
+        reasonRef: body.reasonRef,
+        files: body.files.map((f) => ({
+          name: f.name,
+          mimeType: f.mimeType,
+          bytes: Buffer.from(f.dataBase64, "base64"),
+        })),
+      },
+      now,
+    );
+    if (!result.ok) {
+      const status = result.error === "rules.fault_not_found" ? 404 : 422;
+      return reply.code(status).send({ ok: false, error: { code: result.error } });
+    }
+    const { honestReason: _honest, ...fault } = result.fault;
+    return { ok: true, data: { fault } };
   });
 
   const penaltyStore = deps.penaltyStore ?? new InMemoryPenaltyStore();

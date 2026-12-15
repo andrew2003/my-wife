@@ -1,0 +1,414 @@
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { SETTINGS, type FaultOutcome, type FaultType } from "@my-wife/contracts";
+import {
+  DEFAULT_FAULT_SETTINGS,
+  scoreFault,
+  type FaultActionResult,
+  type FaultService,
+  type FaultSettings,
+  type FaultStore,
+} from "./fault";
+
+const DAY_MS = 24 * 3_600_000;
+const MB = 1024 * 1024;
+
+/** Evidence settings of one user (admin scope); defaults come from the registry. */
+export type EvidenceSettings = {
+  /** `evidence.max_file_mb` */
+  maxFileMb: number;
+  /** `evidence.retention_days`: files are deleted this long after the fault is final. */
+  retentionDays: number;
+};
+
+export const DEFAULT_EVIDENCE_SETTINGS: EvidenceSettings = {
+  maxFileMb: SETTINGS["evidence.max_file_mb"].default,
+  retentionDays: SETTINGS["evidence.retention_days"].default,
+};
+
+export type EvidenceKind =
+  | "calendar"
+  | "message"
+  | "workplace_letter"
+  | "call_log"
+  | "document"
+  | "device_error"
+  | "outage_notice"
+  | "work_app"
+  | "original_photo"
+  | "medical_note"
+  | "ticket"
+  | "proof_of_time"
+  | "night_schedule";
+
+const CAMERA_KINDS: readonly EvidenceKind[] = ["device_error", "outage_notice"];
+
+/** The kinds each fault type accepts (docs/spec/12-rules.md, "Evidence"). */
+export const ACCEPTED_EVIDENCE_KINDS: Record<FaultType, readonly EvidenceKind[]> = {
+  late_start: ["calendar", "message", "workplace_letter"],
+  no_face: ["call_log", "message", "document"],
+  camera_off: CAMERA_KINDS,
+  heartbeat_lost: CAMERA_KINDS,
+  tab_away: ["work_app"],
+  wake_late: ["original_photo", "medical_note", "ticket"],
+  routine_missed: ["proof_of_time", "message", "ticket", "medical_note", "document"],
+  bedtime_missed: ["night_schedule", "message"],
+};
+
+// ---- reviewEvidence (pure) ----
+
+export type EvidenceFact = {
+  kind: EvidenceKind;
+  /** The date and time read from the file (or the start of the period it shows). */
+  startAt: Date;
+  endAt: Date | null;
+  /** Whether the content matches the recorded facts (for `tab_away`: the work of the block). */
+  contentMatches: boolean;
+};
+
+export type ReviewEvidenceInput = {
+  type: FaultType;
+  weightSnapshot: number;
+  timeSpan: { from: Date; to: Date };
+  recordedFacts: {
+    /** What the connected calendar says about the late period; absent when none is connected. */
+    calendarCoversSpan?: boolean;
+  };
+  evidence: readonly EvidenceFact[];
+};
+
+export type ReviewResult = {
+  outcome: Exclude<FaultOutcome, "waived_system">;
+  points: number;
+};
+
+type Verdict = "full" | "partial" | "none";
+
+function judge(input: ReviewEvidenceInput, e: EvidenceFact): Verdict {
+  if (!ACCEPTED_EVIDENCE_KINDS[input.type].includes(e.kind)) return "none";
+  const start = e.startAt.getTime();
+  const end = (e.endAt ?? e.startAt).getTime();
+  const { from, to } = input.timeSpan;
+  if (input.type === "wake_late" && e.kind === "original_photo") {
+    // The capture time in the original file against wake time plus grace.
+    return start <= to.getTime() ? "full" : "none";
+  }
+  const overlaps = start <= to.getTime() && end >= from.getTime();
+  if (!overlaps) return "none";
+  if (input.type === "tab_away") return e.contentMatches ? "full" : "none";
+  if (input.type === "late_start") {
+    const covers = start <= from.getTime() && end >= to.getTime();
+    if (!covers) return "partial";
+    return input.recordedFacts.calendarCoversSpan === false ? "partial" : "full";
+  }
+  return "full";
+}
+
+/**
+ * Pure: the outcome of a review. The best file decides: `accepted` cancels the points,
+ * `partly_accepted` reduces them by the honest multiplier, `kept` leaves them as they were.
+ */
+export function reviewEvidence(input: ReviewEvidenceInput, settings: FaultSettings): ReviewResult {
+  const verdicts = input.evidence.map((e) => judge(input, e));
+  const outcome = verdicts.includes("full")
+    ? "accepted"
+    : verdicts.includes("partial")
+      ? "partly_accepted"
+      : "kept";
+  if (outcome === "accepted") return { outcome, points: 0 };
+  const { points } = scoreFault(
+    {
+      type: input.type,
+      reason: outcome === "partly_accepted" ? "honest" : "none",
+      weight: input.weightSnapshot,
+    },
+    settings,
+  );
+  return { outcome, points };
+}
+
+// ---- upload validation ----
+
+export type EvidenceFileInput = { name: string; mimeType: string; bytes: Buffer };
+
+/** What reading a file proposed. A proposal, never an outcome. */
+export type ExtractedEvidence = {
+  kind: EvidenceKind;
+  /** ISO date and time of the file (or the start of the period it shows). */
+  startAt: string | null;
+  endAt: string | null;
+  /** The date and time exactly as written in the content. */
+  timeText: string | null;
+  /** `metadata` (capture time stored in the file) or `content` (read from the text or image). */
+  timeSource: "metadata" | "content";
+  /** Text read from the file; a time read from the content must appear in it verbatim. */
+  text: string;
+  contentMatches: boolean;
+};
+
+export type EvidenceReader = (file: EvidenceFileInput) => Promise<ExtractedEvidence | null>;
+
+export type EvidenceError =
+  | "rules.evidence_bad_format"
+  | "rules.evidence_too_large"
+  | "rules.evidence_no_datetime"
+  | "rules.evidence_kind_not_accepted"
+  | "rules.evidence_storage_unavailable";
+
+const MAGIC: readonly { mime: string; prefix: readonly number[] }[] = [
+  { mime: "image/jpeg", prefix: [0xff, 0xd8, 0xff] },
+  { mime: "image/png", prefix: [0x89, 0x50, 0x4e, 0x47] },
+  { mime: "application/pdf", prefix: [0x25, 0x50, 0x44, 0x46] },
+];
+
+/** Pure: true when the bytes are a JPG, PNG or PDF and agree with the declared type. */
+export function isAllowedFormat(file: EvidenceFileInput): boolean {
+  return MAGIC.some(
+    (m) => m.mime === file.mimeType && m.prefix.every((b, i) => file.bytes[i] === b),
+  );
+}
+
+/** Pure: the time proposed by the reader, accepted only when it is verifiable. */
+export function acceptedTime(
+  x: ExtractedEvidence | null,
+): { start: Date; end: Date | null } | null {
+  if (!x || !x.startAt) return null;
+  const start = new Date(x.startAt);
+  if (Number.isNaN(start.getTime())) return null;
+  if (x.timeSource === "content") {
+    // A time read from the content counts only when it appears verbatim in the text.
+    if (!x.timeText || !x.text.includes(x.timeText)) return null;
+  }
+  let end: Date | null = null;
+  if (x.endAt) {
+    end = new Date(x.endAt);
+    if (Number.isNaN(end.getTime()) || end.getTime() < start.getTime()) return null;
+  }
+  return { start, end };
+}
+
+// ---- sealing ----
+
+/** AES-256-GCM; the user and the evidence id are authenticated data. */
+export function sealBytes(key: Buffer, plain: Buffer, aad: string): Buffer {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(Buffer.from(aad));
+  const body = Buffer.concat([cipher.update(plain), cipher.final()]);
+  return Buffer.concat([nonce, cipher.getAuthTag(), body]);
+}
+
+export function openBytes(key: Buffer, sealed: Buffer, aad: string): Buffer {
+  const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, 12));
+  decipher.setAAD(Buffer.from(aad));
+  decipher.setAuthTag(sealed.subarray(12, 28));
+  return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]);
+}
+
+// ---- store ----
+
+export type EvidenceRecord = {
+  id: string;
+  userId: string;
+  faultId: string;
+  kind: EvidenceKind;
+  startAt: string;
+  endAt: string | null;
+  contentMatches: boolean;
+  mimeType: string;
+  uploadedAt: string;
+  /** nonce + tag + ciphertext; the clear file is never kept. */
+  sealed: Buffer;
+};
+
+export interface EvidenceStore {
+  put(record: EvidenceRecord): void;
+  listByFault(userId: string, faultId: string): readonly EvidenceRecord[];
+  all(): readonly EvidenceRecord[];
+  delete(id: string): void;
+}
+
+export class InMemoryEvidenceStore implements EvidenceStore {
+  private readonly records = new Map<string, EvidenceRecord>();
+  put(record: EvidenceRecord) {
+    this.records.set(record.id, record);
+  }
+  listByFault(userId: string, faultId: string) {
+    return [...this.records.values()].filter((r) => r.userId === userId && r.faultId === faultId);
+  }
+  all() {
+    return [...this.records.values()];
+  }
+  delete(id: string) {
+    this.records.delete(id);
+  }
+}
+
+// ---- service ----
+
+export type EvidenceServiceDeps = {
+  faults: FaultService;
+  faultStore: FaultStore;
+  store: EvidenceStore;
+  /** Reads a file (the user's model under consent `evidence`); absent means nothing is readable. */
+  reader?: EvidenceReader;
+  /** 32-byte key; without it nothing is stored (never in the clear). */
+  sealKey?: Buffer;
+  readSettings?: (userId: string) => Promise<EvidenceSettings>;
+  /** Fault scoring settings in force when the fault happened; registry defaults when absent. */
+  readFaultSettings?: (userId: string, at: Date) => Promise<FaultSettings>;
+  /** The time span of the fault; defaults to the instant it occurred. */
+  readFaultSpan?: (
+    userId: string,
+    fault: { id: string; type: FaultType; occurredAt: string },
+  ) => Promise<{ from: Date; to: Date }>;
+  readRecordedFacts?: (
+    userId: string,
+    faultId: string,
+  ) => Promise<ReviewEvidenceInput["recordedFacts"]>;
+  newId?: () => string;
+};
+
+export type SubmitInput = {
+  /** The reason on the card; null keeps the reason already on the fault. */
+  reasonRef: string | null;
+  files: readonly EvidenceFileInput[];
+};
+
+export type SubmitResult = FaultActionResult | { ok: false; error: EvidenceError };
+
+export function createEvidenceService(deps: EvidenceServiceDeps) {
+  const newId = deps.newId ?? randomUUID;
+  const readSettings = deps.readSettings ?? (async () => DEFAULT_EVIDENCE_SETTINGS);
+  const aad = (userId: string, id: string) => `${userId}:${id}`;
+  const findFault = (userId: string, faultId: string) =>
+    deps.faultStore.list(userId).find((f) => f.id === faultId);
+
+  function finalAt(userId: string, faultId: string): number | null {
+    const a = deps.faultStore
+      .audit(userId)
+      .find(
+        (r) =>
+          r.faultId === faultId &&
+          (r.action === "fault.final" || r.action === "fault.waived_system"),
+      );
+    return a ? Date.parse(a.at) : null;
+  }
+
+  return {
+    /**
+     * The reason and the evidence of one action. Every file is checked first; one refused file
+     * refuses the action and the fault does not change state. Valid files are sealed and stored
+     * only when the fault accepted the answer.
+     */
+    async submit(
+      userId: string,
+      faultId: string,
+      input: SubmitInput,
+      now: Date,
+    ): Promise<SubmitResult> {
+      const fault = findFault(userId, faultId);
+      if (!fault) return { ok: false, error: "rules.fault_not_found" } as SubmitResult;
+      if (fault.status === "final") return { ok: false, error: "rules.fault_final" };
+      const settings = await readSettings(userId);
+      const prepared: Omit<EvidenceRecord, "sealed" | "userId" | "faultId" | "uploadedAt">[] = [];
+      const clear: Buffer[] = [];
+      for (const f of input.files) {
+        if (!isAllowedFormat(f)) return { ok: false, error: "rules.evidence_bad_format" };
+        if (f.bytes.length > settings.maxFileMb * MB) {
+          return { ok: false, error: "rules.evidence_too_large" };
+        }
+        const read = deps.reader ? await deps.reader(f) : null;
+        const time = acceptedTime(read);
+        if (!read || !time) return { ok: false, error: "rules.evidence_no_datetime" };
+        if (!ACCEPTED_EVIDENCE_KINDS[fault.type].includes(read.kind)) {
+          return { ok: false, error: "rules.evidence_kind_not_accepted" };
+        }
+        prepared.push({
+          id: newId(),
+          kind: read.kind,
+          startAt: time.start.toISOString(),
+          endAt: time.end ? time.end.toISOString() : null,
+          contentMatches: read.contentMatches,
+          mimeType: f.mimeType,
+        });
+        clear.push(f.bytes);
+      }
+      if (prepared.length > 0 && !deps.sealKey) {
+        return { ok: false, error: "rules.evidence_storage_unavailable" };
+      }
+      const records: EvidenceRecord[] = prepared.map((p, i) => ({
+        ...p,
+        userId,
+        faultId,
+        uploadedAt: now.toISOString(),
+        sealed: sealBytes(deps.sealKey!, clear[i]!, aad(userId, p.id)),
+      }));
+      const answered = await deps.faults.answer(
+        userId,
+        faultId,
+        { reasonRef: input.reasonRef, evidenceCount: records.length },
+        now,
+      );
+      if (!answered.ok) return answered;
+      for (const r of records) deps.store.put(r);
+      return answered;
+    },
+
+    /** Opens a stored file; throws when the record is not bound to its user. */
+    open(record: EvidenceRecord): Buffer | null {
+      if (!deps.sealKey) return null;
+      return openBytes(deps.sealKey, record.sealed, aad(record.userId, record.id));
+    },
+
+    /** Runs `reviewEvidence` on the stored files of a fault under review and finishes it. */
+    async review(userId: string, faultId: string, now: Date): Promise<FaultActionResult> {
+      const fault = findFault(userId, faultId);
+      if (!fault) return { ok: false, error: "rules.fault_not_found" };
+      if (fault.status !== "under_review")
+        return { ok: false, error: "rules.fault_not_under_review" };
+      const occurredAt = new Date(fault.occurredAt);
+      const span = deps.readFaultSpan
+        ? await deps.readFaultSpan(userId, fault)
+        : { from: occurredAt, to: occurredAt };
+      const recordedFacts = deps.readRecordedFacts
+        ? await deps.readRecordedFacts(userId, faultId)
+        : {};
+      const faultSettings = deps.readFaultSettings
+        ? await deps.readFaultSettings(userId, occurredAt)
+        : DEFAULT_FAULT_SETTINGS;
+      const result = reviewEvidence(
+        {
+          type: fault.type,
+          weightSnapshot: fault.weightSnapshot,
+          timeSpan: span,
+          recordedFacts,
+          evidence: deps.store.listByFault(userId, faultId).map((r) => ({
+            kind: r.kind,
+            startAt: new Date(r.startAt),
+            endAt: r.endAt ? new Date(r.endAt) : null,
+            contentMatches: r.contentMatches,
+          })),
+        },
+        faultSettings,
+      );
+      return deps.faults.finishReview(userId, faultId, result.outcome, now);
+    },
+
+    /** Deletes files `evidence.retention_days` after their fault is final. Returns the count. */
+    async purge(now: Date): Promise<number> {
+      let deleted = 0;
+      for (const r of deps.store.all()) {
+        const at = finalAt(r.userId, r.faultId);
+        if (at === null) continue;
+        const { retentionDays } = await readSettings(r.userId);
+        if (now.getTime() >= at + retentionDays * DAY_MS) {
+          deps.store.delete(r.id);
+          deleted++;
+        }
+      }
+      return deleted;
+    },
+  };
+}
+
+export type EvidenceService = ReturnType<typeof createEvidenceService>;
