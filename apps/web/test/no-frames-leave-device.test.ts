@@ -5,7 +5,7 @@ import {
   httpHeartbeatSender,
   type DetectedEvent,
 } from "../lib/camera-monitor";
-import { APPEAL_FRAME_PATH, createFrameGuardedFetch } from "../lib/frame-guard";
+import { createFrameGuardedFetch } from "../lib/frame-guard";
 
 const SESSION = "0190a0a0-0000-7000-8000-000000000001";
 /** A fake camera frame: a recognizable byte pattern standing in for a sample video frame. */
@@ -113,14 +113,14 @@ describe("frame guard", () => {
     expect(a.net.requests.length + b.net.requests.length + c.net.requests.length).toBe(0);
   });
 
-  it("lets the consented appeal frame through, and only on the appeal frame path", async () => {
-    const ok = post(
-      APPEAL_FRAME_PATH,
-      JSON.stringify({ appealId: "a1", imageBase64: b64(FRAME_BYTES) }),
+  it("has no exempt path: the removed single-frame appeal route is blocked like any other", async () => {
+    const appeal = post(
+      "/api/appeals/frame",
+      JSON.stringify({ appealId: "a1", imageBase64: b64(BIG_FRAME) }),
       { "content-type": "application/json" },
     );
-    await ok.run();
-    expect(ok.net.requests).toHaveLength(1);
+    await expect(appeal.run()).rejects.toThrow(/frame/i);
+    expect(appeal.net.requests).toHaveLength(0);
     const other = post("/api/appeals", JSON.stringify({ imageBase64: b64(BIG_FRAME) }));
     await expect(other.run()).rejects.toThrow();
   });
