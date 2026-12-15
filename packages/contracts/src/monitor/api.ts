@@ -11,6 +11,8 @@ export const MonitorStartSessionRequestSchema = z.object({
   taskId: IdSchema.nullable(),
   profile: MonitoringProfileSchema,
   deviceId: z.string().min(1),
+  /** What the browser reports for the camera; `blocked` refuses a camera session at level `full`. */
+  cameraPermission: z.enum(["granted", "blocked"]).optional(),
 });
 export const MonitorStartSessionResponseSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), data: z.object({ sessionId: IdSchema, startedAt: IsoDateTimeSchema }) }),
