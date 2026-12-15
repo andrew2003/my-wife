@@ -51,6 +51,7 @@ import {
   type BudgetSheetTab,
 } from "./budget-sheet";
 import { buildOverview, roundingFrom } from "./overview";
+import { buildHistory, paginate, parsePaging } from "./history";
 import {
   createUnknownDeadlineJob,
   createUnknownSpendHandlers,
@@ -528,6 +529,41 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
     return { ok: true, data: { items: buildOverLimitList(record) } };
+  });
+  // History summaries per closed week and per cycle (spec 10 section 2), newest first, paginated.
+  const historyOf = async (userId: string) => {
+    const record = await store.find(userId);
+    if (!record) return undefined;
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    return buildHistory(record, roundingFrom(settings));
+  };
+  for (const kind of ["weeks", "cycles"] as const) {
+    app.get(`/budget/history/${kind}`, async (req, reply) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string" || userId === "") {
+        return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+      }
+      const paging = parsePaging(req.query);
+      if (!paging) return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+      const history = await historyOf(userId);
+      if (!history) {
+        return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+      }
+      const rows: readonly unknown[] = history[kind];
+      return { ok: true, data: paginate(rows, paging.page, paging.pageSize) };
+    });
+  }
+  // The whole history without paging: the data the `sync` service reads to export to Google Sheets.
+  app.get("/budget/history/export", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const history = await historyOf(userId);
+    if (!history) {
+      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+    }
+    return { ok: true, data: history };
   });
   // Corrects the category of a transaction; a closed week is recomputed with an audit record.
   const reclassifyTransaction = createTransactionReclassifier({
