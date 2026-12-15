@@ -304,7 +304,9 @@ async function supervisionLevelOf(deps: MonitorDeps, userId: string): Promise<Su
   const stored = deps.state.supervision.get(userId)?.level;
   if (stored) return stored;
   const def = SETTINGS["monitor.supervision_level"];
-  const parsed = def.schema.safeParse((await deps.readSettings(userId))["monitor.supervision_level"]);
+  const parsed = def.schema.safeParse(
+    (await deps.readSettings(userId))["monitor.supervision_level"],
+  );
   return parsed.success ? parsed.data : def.default;
 }
 

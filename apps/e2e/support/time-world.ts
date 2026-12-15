@@ -78,6 +78,7 @@ export async function startTimeWorld(opts: {
     readSettings,
     locale: "en",
     listOutages: async () => [],
+    listMonitoredBlocks: async () => [],
     sendUrgent: async () => undefined,
   });
 
