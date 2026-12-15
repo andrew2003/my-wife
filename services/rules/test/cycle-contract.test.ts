@@ -172,6 +172,7 @@ describe("cycle contract service", () => {
     service.onCycleOpened(USER, opened(CYCLE2, "2026-11-30"));
     expect(service.status(USER, new Date("2026-11-30T01:00:00.000Z"))).toEqual({
       cycleId: CYCLE2,
+      contractId: null,
       contractRequired: true,
       looseningLockedUntil: "2026-12-27T17:00:00.000Z",
     });
@@ -244,6 +245,7 @@ describe("cycle contract routes", () => {
     });
     expect(after.json().data).toEqual({
       cycleId: CYCLE,
+      contractId: signed.json().data.contract.id,
       contractRequired: false,
       looseningLockedUntil: "2026-11-29T17:00:00.000Z",
     });

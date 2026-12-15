@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { decideCommitmentEdit } from "./signed-cycle-lock";
 import {
   EVENT_SCHEMA_VERSION,
   SETTINGS,
@@ -186,6 +187,8 @@ export type RuleChangeRecord = {
   direction: RuleChangeDirection;
   changedAt: string;
   effectiveFrom: string;
+  /** `offered_next_cycle`: refused in a signed cycle and kept as an audit record only. */
+  outcome?: "applied" | "offered_next_cycle";
 };
 
 export interface RuleChangeStore {
@@ -212,6 +215,8 @@ export type RuleChangeServiceDeps = {
   nextCycleStartsAt?: (userId: string, now: Date) => string | undefined;
   /** Instant until which loosening is locked (the next cycle start), if a cycle is open. */
   looseningLockedUntil?: (userId: string, now: Date) => string | undefined;
+  /** Whether the user's open cycle is signed, and when it ends; unsigned when absent. */
+  signedCycle?: (userId: string, now: Date) => { signed: boolean; cycleEndsAt?: string };
 };
 
 function setting<K extends SettingKey>(values: Record<string, unknown>, key: K) {
@@ -222,18 +227,60 @@ function setting<K extends SettingKey>(values: Record<string, unknown>, key: K) 
 export function createRuleChangeService(deps: RuleChangeServiceDeps) {
   const newId = deps.newId ?? randomUUID;
   return {
+    /**
+     * Entry point for user edits: the rewards and penalties of a signed cycle are refused and
+     * offered for the next cycle (audit record, no event); anything else goes through `save`.
+     */
+    async submit(userId: string, change: { key: string; from: unknown; to: unknown }, now: Date) {
+      const values = deps.readSettings(userId);
+      const cycle = deps.signedCycle?.(userId, now) ?? { signed: false };
+      const decision = decideCommitmentEdit(
+        {
+          ...change,
+          signedCycle: cycle.signed,
+          cycleEndsAt: cycle.cycleEndsAt,
+          scope: setting(values, "loosening.effective_from"),
+          timeZone: setting(values, "calendar.time_zone"),
+          weekStartDay: setting(values, "calendar.week_start_day"),
+        },
+        now,
+      );
+      if (decision.outcome === "accepted") {
+        return { outcome: "accepted" as const, record: await this.save(userId, change, now) };
+      }
+      const record: RuleChangeRecord = {
+        id: newId(),
+        userId,
+        key: change.key,
+        from: change.from,
+        to: change.to,
+        direction: classifyRuleChange(change.key, change.from, change.to),
+        changedAt: now.toISOString(),
+        effectiveFrom: decision.effectiveFrom,
+        outcome: "offered_next_cycle",
+      };
+      deps.store.save(record);
+      return {
+        outcome: "refused" as const,
+        reason: decision.reason,
+        offeredFor: decision.offeredFor,
+        effectiveFrom: decision.effectiveFrom,
+        record,
+      };
+    },
     /** Records a rule change with its effective date and publishes `rule.changed`. */
     async save(userId: string, change: { key: string; from: unknown; to: unknown }, now: Date) {
       const values = deps.readSettings(userId);
       const direction = classifyRuleChange(change.key, change.from, change.to);
+      const routine = change.key.startsWith("routine.");
       const effectiveFrom = computeEffectiveFrom(
         {
           direction,
-          scope: setting(values, "loosening.effective_from"),
+          scope: routine ? "next_week" : setting(values, "loosening.effective_from"),
           timeZone: setting(values, "calendar.time_zone"),
           weekStartDay: setting(values, "calendar.week_start_day"),
-          nextCycleStartsAt: deps.nextCycleStartsAt?.(userId, now),
-          looseningLockedUntil: deps.looseningLockedUntil?.(userId, now),
+          nextCycleStartsAt: routine ? undefined : deps.nextCycleStartsAt?.(userId, now),
+          looseningLockedUntil: routine ? undefined : deps.looseningLockedUntil?.(userId, now),
         },
         now,
       ).toISOString();
@@ -246,6 +293,7 @@ export function createRuleChangeService(deps: RuleChangeServiceDeps) {
         direction,
         changedAt: now.toISOString(),
         effectiveFrom,
+        outcome: "applied",
       };
       deps.store.save(record);
       const payload: EventPayload<"rule.changed"> = { key: change.key, direction, effectiveFrom };

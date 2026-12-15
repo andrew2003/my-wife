@@ -9,3 +9,4 @@ export * from "./rule-change";
 export * from "./cycle-contract";
 export * from "./reward";
 export * from "./evidence";
+export * from "./signed-cycle-lock";
