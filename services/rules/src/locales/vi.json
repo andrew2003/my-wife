@@ -1,0 +1,7 @@
+{
+  "rules.evidence_bad_format": "Chỉ nhận tệp JPG, PNG hoặc PDF.",
+  "rules.evidence_too_large": "Tệp này lớn hơn dung lượng cho phép.",
+  "rules.evidence_no_datetime": "Không đọc được ngày giờ của tệp này nên không dùng được làm minh chứng.",
+  "rules.evidence_kind_not_accepted": "Loại minh chứng này không được chấp nhận cho lỗi này.",
+  "rules.evidence_storage_unavailable": "Hiện chưa thể lưu minh chứng. Hãy thử lại sau."
+}

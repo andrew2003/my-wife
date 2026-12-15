@@ -127,6 +127,10 @@ export const SETTINGS = {
     ],
     "rules",
   ),
+  /** Evidence upload limits and retention (docs/spec/12-rules.md, "Evidence"). */
+  "evidence.max_file_mb": def(posInt, 10, "rules", "admin"),
+  "evidence.review_max_hours": def(posInt, 24, "rules", "admin"),
+  "evidence.retention_days": def(posInt, 30, "rules", "admin"),
   "fault.waivers_per_week": def(nonNegInt, 2, "rules"),
   /** A fault near the week close keeps this long to be answered (docs/spec/12-rules.md). */
   "fault.min_answer_hours": def(posInt, 12, "rules"),

@@ -1,0 +1,7 @@
+{
+  "rules.evidence_bad_format": "Only JPG, PNG or PDF files are accepted.",
+  "rules.evidence_too_large": "This file is larger than the allowed size.",
+  "rules.evidence_no_datetime": "The date and time of this file cannot be read, so it cannot be used as evidence.",
+  "rules.evidence_kind_not_accepted": "This kind of evidence is not accepted for this fault.",
+  "rules.evidence_storage_unavailable": "Evidence cannot be stored right now. Try again later."
+}
