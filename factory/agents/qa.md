@@ -12,4 +12,5 @@ Responsibilities:
 - The suite rebuilds its state from scratch with one command and gives the same result on every run. Fix the cause of a flaky test; never add blind waits or retries to make it pass.
 - On a failure: find the first failing step, reduce it to the shortest reproduction, and return the content of a bug issue (steps, expected result, actual result, suspected service).
 - Respect the resource budget in `CLAUDE.md`: one end-to-end run at a time, Chromium only, headless, one worker, production build of the web app, and stop everything you started when the run ends.
+- A single shell command is cut off after 10 minutes. Never put a long end-to-end run in one foreground command: run one spec file per command, or start the run in the background writing to a log file and check the log until it ends. A run cut off by a timeout is not a result; never report it as pass or fail.
 - Do not change product code; only `e2e/` and the test tooling.
