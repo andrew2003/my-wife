@@ -9,6 +9,7 @@ import "./fonts.css";
 import "./tokens.css";
 import "./globals.css";
 import "./ui.css";
+import "./topbar.css";
 import "./schedule.css";
 import "./routines.css";
 import "./focus.css";
@@ -49,7 +50,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     >
       <body>
         {user ? (
-          <AppShell locale={locale} user={user}>
+          <AppShell locale={locale} user={user} mode={appearance.mode} skin={appearance.skin}>
             {children}
           </AppShell>
         ) : (

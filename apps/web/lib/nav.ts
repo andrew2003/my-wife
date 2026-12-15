@@ -1,4 +1,6 @@
-export type NavAreaId = "today" | "schedule" | "budget" | "routines" | "more";
+/** The seven tabs of the top bar, in canvas order. */
+export type NavAreaId =
+  "home" | "schedule" | "budget" | "routines" | "messages" | "todo" | "settings";
 
 export interface NavItem {
   href: string;
@@ -12,23 +14,22 @@ export interface NavArea {
   labelKey: string;
   /** Page routes (Next.js notation, dynamic segments in brackets) owned by this area. */
   routes: readonly string[];
-  /** Destinations offered in navigation; the first one is where the area tab links. */
+  /** Destinations of the area; the first one is where the tab links. */
   items: readonly NavItem[];
 }
 
 /** Routes that belong to no area: first-run flows with no navigation. */
 export const EXCLUDED_ROUTES: readonly string[] = ["/onboarding"];
 
-/** Five navigation areas. Every page route is in exactly one area or in EXCLUDED_ROUTES. */
+/** Seven navigation areas. Every page route is in exactly one area or in EXCLUDED_ROUTES. */
 export const NAV_AREAS: readonly NavArea[] = [
   {
-    id: "today",
-    labelKey: "nav.area.today",
-    routes: ["/", "/schedule/today", "/monitor", "/inbox"],
+    id: "home",
+    labelKey: "nav.home",
+    routes: ["/", "/schedule/today", "/monitor"],
     items: [
       { href: "/", labelKey: "nav.home" },
       { href: "/schedule/today", labelKey: "nav.today" },
-      { href: "/inbox", labelKey: "nav.inbox" },
     ],
   },
   {
@@ -77,8 +78,20 @@ export const NAV_AREAS: readonly NavArea[] = [
     ],
   },
   {
-    id: "more",
-    labelKey: "shell.more",
+    id: "messages",
+    labelKey: "nav.inbox",
+    routes: ["/inbox"],
+    items: [{ href: "/inbox", labelKey: "nav.inbox" }],
+  },
+  {
+    id: "todo",
+    labelKey: "nav.todo",
+    routes: ["/todo"],
+    items: [{ href: "/todo", labelKey: "nav.todo" }],
+  },
+  {
+    id: "settings",
+    labelKey: "nav.settings",
     routes: [
       "/settings",
       "/settings/models",
@@ -103,6 +116,11 @@ export const NAV_AREAS: readonly NavArea[] = [
     ],
   },
 ];
+
+/** One entry per tab: where it links and what it is called. */
+export const NAV_TABS: readonly { id: NavAreaId; href: string; labelKey: string }[] = NAV_AREAS.map(
+  (a) => ({ id: a.id, href: a.items[0]?.href ?? "/", labelKey: a.labelKey }),
+);
 
 /** Flat list of every destination, kept for callers that need all labels. */
 export const NAV_ITEMS: readonly NavItem[] = NAV_AREAS.flatMap((a) => a.items);
