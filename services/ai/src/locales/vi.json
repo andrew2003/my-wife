@@ -21,6 +21,8 @@
   "ai.wake.challenge.fingers": "Giơ {n} ngón tay và chụp ảnh anh đã rời giường nhé.",
   "ai.wake.challenge.sink": "Chụp ảnh anh đang đứng ở bồn rửa mặt nhé.",
   "ai.wake.challenge.object": "Cầm một món đồ trong phòng và chụp ảnh anh cùng món đồ đó nhé.",
+  "ai.wake.button_only": "Lần này không cần chụp ảnh. Anh dậy rồi thì bấm nút nhé.",
+  "ai.wake.quick_question": "Hỏi nhanh: anh đã rời giường đúng giờ chưa?",
   "ai.wake.retake": "Ảnh này em chưa nhìn rõ. Anh gửi thêm một tấm khác nhé.",
   "ai.wake.button_check_in": "Em vẫn chưa nhìn rõ qua ảnh. Anh bấm nút xác nhận giúp em nhé.",
   "ai.capture.task_created": "Đã thêm việc: {title}",

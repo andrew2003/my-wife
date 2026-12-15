@@ -46,6 +46,8 @@ export interface WakeServiceOptions {
   failedPhotos: FailedPhotoStore;
   /** Secrets keyring; without one a failing photo cannot be kept encrypted, so it is not kept. */
   ring: Keyring | null;
+  /** Whether a vision-capable model is available for the user; without one the flow uses a button. */
+  hasVision?: (userId: string) => Promise<boolean>;
   /** Random integer in [0, max); injectable so tests are deterministic. */
   random?: (max: number) => number;
   /** Image-free diagnostics only. */
@@ -62,6 +64,21 @@ export class WakeService {
   ): Promise<number> {
     const parsed = SETTINGS[key].schema.safeParse((await this.o.readSettings(userId))[key]);
     return parsed.success ? parsed.data : SETTINGS[key].default;
+  }
+
+  /** Whether the check-in can use a photo (consent given elsewhere; this is only the model). */
+  async visionAvailable(userId: string): Promise<boolean> {
+    return this.o.hasVision ? this.o.hasVision(userId) : true;
+  }
+
+  /** Links a user's kept failing photo to its fault so the photo goes when the fault is final. */
+  linkFault(userId: string, challengeId: string, faultId: string): Promise<number> {
+    return this.o.failedPhotos.attachFault(userId, challengeId, faultId);
+  }
+
+  /** The fault is final (appeal over): its failing photos are deleted. */
+  faultFinal(userId: string, faultId: string): Promise<number> {
+    return this.o.failedPhotos.deleteForFault(userId, faultId);
   }
 
   async createChallenge(userId: string, now: Date): Promise<WakeChallenge> {

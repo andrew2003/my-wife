@@ -132,6 +132,8 @@ export interface AiDeps extends ServiceDeps {
   failedPhotoStore?: FailedPhotoStore;
   /** Vision model for wake photos; the fake one until M4. */
   visionModel?: VisionModel;
+  /** Whether the user's key has a vision-capable model (see `pickVisionModel`); defaults to yes. */
+  hasVisionModel?: (userId: string) => Promise<boolean>;
   /**
    * Whether the user gave the `wake_photo` consent. No read route exists in identity yet, so the
    * default allows it (the fake model sends the photo nowhere); see docs/decisions.md.
@@ -404,6 +406,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     publish,
     readSettings,
     hasConsent: deps.hasWakePhotoConsent ?? (async () => true),
+    ...(deps.hasVisionModel ? { hasVision: deps.hasVisionModel } : {}),
     warn: (fields, message) => app.log.warn(fields, message),
   });
   const WAKE_STATUS = {
@@ -416,12 +419,26 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   } as const;
   app.post("/wake/challenges", async (req, reply) => {
     try {
-      const c = await wake.createChallenge(userOf(req.headers["x-user-id"]), now());
+      const user = userOf(req.headers["x-user-id"]);
+      if (!(await wake.visionAvailable(user))) {
+        // No vision-capable model: a button plus a quick question, no photo.
+        const q = (key: string) => renderMessage({ key, params: {} }, config.uiLanguage);
+        return reply.code(201).send({
+          ok: true,
+          data: {
+            method: "button",
+            text: q("ai.wake.button_only"),
+            quickQuestion: q("ai.wake.quick_question"),
+          },
+        });
+      }
+      const c = await wake.createChallenge(user, now());
       const ref = { key: c.messageKey, params: c.params };
       return reply.code(201).send({
         ok: true,
         data: {
           challengeId: c.id,
+          method: "photo",
           message: ref,
           text: renderMessage(ref, config.uiLanguage),
           expiresAt: c.expiresAt.toISOString(),
@@ -528,6 +545,25 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   app.post("/jobs/wake-photos", async () => ({
     ok: true,
     data: { deleted: await wake.purgeExpired(now()) },
+  }));
+  // Links a kept failing photo to its fault; the photo is deleted when that fault is final.
+  app.put<{ Params: { id: string } }>("/wake/challenges/:id/fault", async (req, reply) => {
+    const faultId = (req.body as { faultId?: unknown } | null)?.faultId;
+    if (typeof faultId !== "string" || faultId === "")
+      return reply.code(400).send({ ok: false, error: "invalid_request" });
+    return {
+      ok: true,
+      data: {
+        linked: await wake.linkFault(userOf(req.headers["x-user-id"]), req.params.id, faultId),
+      },
+    };
+  });
+  // The fault is final (`fault.final`): delete its failing photos.
+  app.post<{ Params: { faultId: string } }>("/wake/faults/:faultId/final", async (req) => ({
+    ok: true,
+    data: {
+      deleted: await wake.faultFinal(userOf(req.headers["x-user-id"]), req.params.faultId),
+    },
   }));
   // The `wake_photo` consent was revoked: delete every kept photo at once.
   app.delete("/wake/photos", async (req) => ({

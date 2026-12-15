@@ -21,6 +21,8 @@
   "ai.wake.challenge.fingers": "Hold up {n} fingers and take a photo of yourself, out of bed.",
   "ai.wake.challenge.sink": "Take a photo of yourself at the sink.",
   "ai.wake.challenge.object": "Hold up an object you can see in the room and take a photo of yourself.",
+  "ai.wake.button_only": "No camera needed this time. Tap the button when you are up.",
+  "ai.wake.quick_question": "Quick question: did you get out of bed on time?",
   "ai.wake.retake": "I could not tell from that photo. Please send another one.",
   "ai.wake.button_check_in": "I still cannot tell from the photos. Please confirm with the button instead.",
   "ai.capture.task_created": "Task added: {title}",
