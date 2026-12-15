@@ -9,6 +9,7 @@ import {
   type SyncTarget,
 } from "./auth/google-auth";
 import type { CalendarCoordinator } from "./calendar/calendar-coordinator";
+import type { SheetExportService } from "./sheets/sheet-export";
 import { startCalendarTimer } from "./calendar/calendar-timer";
 import en from "./locales/en.json";
 import vi from "./locales/vi.json";
@@ -27,6 +28,7 @@ export type SyncAuthDeps = {
 
 export type SyncServiceDeps = ServiceDeps & {
   syncAuth?: SyncAuthDeps;
+  exporter?: SheetExportService;
   calendar?: {
     coordinator: CalendarCoordinator;
     now?: () => Date;
@@ -109,6 +111,32 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       const b = (req.body ?? {}) as { userId?: unknown };
       if (typeof b.userId === "string") await auth.revokeConsent(b.userId);
       return { ok: true, data: {} };
+    });
+  }
+
+  if (deps.exporter) {
+    const exporter = deps.exporter;
+    // On-demand one-way export; the result is never read back (spec 41 section 2).
+    app.post("/sync/export", async (req, reply) => {
+      const user = req.headers["x-user-id"];
+      if (typeof user !== "string" || user === "") {
+        return reply
+          .code(401)
+          .send({ ok: false, error: { code: "unauthorized", message: msg("unauthorized") } });
+      }
+      const kind = (req.body as { kind?: unknown } | null)?.kind;
+      if (kind !== "timetable" && kind !== "history") {
+        return reply
+          .code(400)
+          .send({ ok: false, error: { code: "bad_request", message: msg("bad_request") } });
+      }
+      const r = await exporter.export(user, kind);
+      if (!r.ok) {
+        return reply
+          .code(409)
+          .send({ ok: false, error: { code: r.reason, message: msg(r.reason) } });
+      }
+      return { ok: true, data: { spreadsheetRef: r.spreadsheetRef } };
     });
   }
 
