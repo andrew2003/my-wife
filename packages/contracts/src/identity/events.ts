@@ -17,6 +17,8 @@ export const identityEvents = {
   "llm_key.saved": z.object({ role: ModelRoleSchema, keyId: z.string() }),
   "llm_key.invalid": z.object({ role: ModelRoleSchema, keyId: z.string() }),
   "onboarding.step_completed": z.object({ step: OnboardingStepSchema, skipped: z.boolean() }),
+  /** Every required setup item is complete and the commitment is signed; the account is active. */
+  "onboarding.completed": z.object({}),
   "export.ready": z.object({ expiresAt: IsoDateTimeSchema }),
 };
 
