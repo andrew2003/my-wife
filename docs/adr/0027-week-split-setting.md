@@ -1,4 +1,4 @@
-# ADR 0026: The `budget.week_split` setting
+# ADR 0027: The `budget.week_split` setting
 
 Status: accepted (2026-12-15). Implements issue #636 of the spec in `docs/spec/10-budget.md`, section 2.
 
