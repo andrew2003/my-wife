@@ -45,6 +45,30 @@ describe("planTimeZoneChange", () => {
     expect(plan.runningWeekClosesAt).toBe("2026-01-18T17:00:00.000Z");
   });
 
+  it("handles a DST week (spring forward in the new zone)", () => {
+    // Sat 2026-03-07 12:00Z; New York springs forward on Sun 2026-03-08.
+    const plan = planTimeZoneChange({
+      now: new Date("2026-03-07T12:00:00Z"),
+      fromZone: "Asia/Ho_Chi_Minh",
+      toZone: "America/New_York",
+      weekStartDay: "monday",
+    });
+    expect(plan.runningWeekClosesAt).toBe("2026-03-08T17:00:00.000Z");
+    // Mon 2026-03-16 00:00 EDT (UTC-4).
+    expect(plan.nextWeekClosesAt).toBe("2026-03-16T04:00:00.000Z");
+  });
+
+  it("handles a half-hour zone", () => {
+    const plan = planTimeZoneChange({
+      now: WED,
+      fromZone: "Asia/Ho_Chi_Minh",
+      toZone: "Asia/Kolkata",
+      weekStartDay: "monday",
+    });
+    // Mon 2026-01-19 00:00 at UTC+5:30 = Sun 18:30Z.
+    expect(plan.nextWeekClosesAt).toBe("2026-01-18T18:30:00.000Z");
+  });
+
   it("validates IANA zone names", () => {
     expect(isValidTimeZone("Europe/Paris")).toBe(true);
     expect(isValidTimeZone("Mars/Olympus")).toBe(false);
@@ -90,5 +114,53 @@ describe("PUT /settings calendar.time_zone", () => {
     const { app, events } = setup();
     expect((await put(app, "Mars/Olympus")).statusCode).toBe(400);
     expect(events).toHaveLength(0);
+  });
+
+  it("does nothing for the same zone", async () => {
+    const { app, events } = setup();
+    const res = await put(app, "Asia/Ho_Chi_Minh");
+    expect(res.statusCode).toBe(200);
+    expect(events).toHaveLength(0);
+    const sw = await app.inject({
+      method: "GET",
+      url: "/settings/time-zone-switch",
+      headers: { "x-user-id": "u1" },
+    });
+    expect(sw.json().data.switch).toBeNull();
+  });
+
+  it("rejects a non-string zone", async () => {
+    const { app, events } = setup();
+    expect((await put(app, 42)).statusCode).toBe(400);
+    expect((await put(app, null)).statusCode).toBe(400);
+    expect(events).toHaveLength(0);
+  });
+
+  it("uses the default week start day when none is set", async () => {
+    const { app } = setup();
+    // Default is monday: Wednesday 2026-01-07 closes on Monday 12 Jan (UTC+7).
+    expect((await put(app, "Europe/Paris")).json().data.effectiveFrom).toBe(
+      "2026-01-11T17:00:00.000Z",
+    );
+  });
+
+  it("persists the switch-over so the old-zone close is kept", async () => {
+    const { app } = setup();
+    await put(app, "America/New_York");
+    const sw = await app.inject({
+      method: "GET",
+      url: "/settings/time-zone-switch",
+      headers: { "x-user-id": "u1" },
+    });
+    expect(sw.json().data.switch).toMatchObject({
+      fromZone: "Asia/Ho_Chi_Minh",
+      toZone: "America/New_York",
+      switchesAt: "2026-01-11T17:00:00.000Z",
+      nextWeekClosesAt: "2026-01-19T05:00:00.000Z",
+    });
+    const values = (
+      await app.inject({ method: "GET", url: "/settings", headers: { "x-user-id": "u1" } })
+    ).json().data.values;
+    expect(values["internal.time_zone_switch"]).toBeUndefined();
   });
 });

@@ -10,6 +10,9 @@ const WEEKDAYS: readonly Weekday[] = [
   "saturday",
 ];
 
+/** Internal record key (not a registry setting) holding the latest zone switch-over. */
+export const TIME_ZONE_SWITCH_KEY = "internal.time_zone_switch";
+
 const DAY_MS = 86_400_000;
 
 export function isValidTimeZone(zone: string): boolean {

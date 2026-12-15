@@ -69,7 +69,7 @@ import { SKIP_FORBIDDEN_STEPS, buildSetupProgress, type SetupFacts } from "./set
 import { createSenderMapStore, type SenderMapEntry, type SenderMapStore } from "./sender-map";
 import { encryptSecret, parseKeyring } from "./secrets-crypto";
 import { hashToken, newToken, signSession, verifySession } from "./tokens";
-import { isValidTimeZone, planTimeZoneChange } from "./time-zone";
+import { TIME_ZONE_SWITCH_KEY, isValidTimeZone, planTimeZoneChange } from "./time-zone";
 
 export const SERVICE_NAME = "identity";
 
@@ -327,6 +327,14 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return { ok: true, data: { values: await readSettings(userId) } };
   });
 
+  /** The latest time zone switch-over (old zone, new zone, instants), or null when none. */
+  app.get("/settings/time-zone-switch", async (req, reply) => {
+    const userId = callerId(req.headers);
+    if (!userId) return fail(reply, 401, "identity.unauthenticated");
+    const overrides = await store.getSettingOverrides(userId);
+    return { ok: true, data: { switch: overrides[TIME_ZONE_SWITCH_KEY] ?? null } };
+  });
+
   app.put("/settings", async (req, reply) => {
     const userId = callerId(req.headers);
     if (!userId) return fail(reply, 401, "identity.unauthenticated");
@@ -347,24 +355,45 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     // had; the new zone applies from the next week (spec 40 section 2).
     const zoneChanged =
       key === "calendar.time_zone" && JSON.stringify(before) !== JSON.stringify(checked.data);
-    const effectiveFrom = zoneChanged
+    const plan = zoneChanged
       ? planTimeZoneChange({
           now: now(),
           fromZone: String(before),
           toZone: String(checked.data),
           weekStartDay: current["calendar.week_start_day"] as Weekday,
-        }).runningWeekClosesAt
-      : at;
+        })
+      : undefined;
+    const effectiveFrom = plan?.runningWeekClosesAt ?? at;
     if (JSON.stringify(before) !== JSON.stringify(checked.data)) {
-      await store.saveSetting(userId, key, checked.data, {
+      const audit = (k: string, b: unknown, a: unknown) => ({
         id: randomUUID(),
         userId,
         actorId: userId,
-        key,
-        before,
-        after: checked.data,
+        key: k,
+        before: b,
+        after: a,
         at,
       });
+      if (plan) {
+        // One transaction: the new zone and the switch-over record, so the old-zone close of
+        // the running week is never lost.
+        await store.saveSettings(userId, [
+          { key, value: checked.data, audit: audit(key, before, checked.data) },
+          {
+            key: TIME_ZONE_SWITCH_KEY,
+            value: {
+              fromZone: String(before),
+              toZone: String(checked.data),
+              changedAt: at,
+              switchesAt: plan.runningWeekClosesAt,
+              nextWeekClosesAt: plan.nextWeekClosesAt,
+            },
+            audit: audit(TIME_ZONE_SWITCH_KEY, current[TIME_ZONE_SWITCH_KEY], plan),
+          },
+        ]);
+      } else {
+        await store.saveSetting(userId, key, checked.data, audit(key, before, checked.data));
+      }
       await emit("user.updated", userId, { changedKeys: [key] });
     }
     // Tightening or loosening is classified by `rules`; until it is wired every change is
