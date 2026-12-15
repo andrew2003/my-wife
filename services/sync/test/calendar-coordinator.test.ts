@@ -3,6 +3,10 @@ import { SETTINGS, type CalendarProvider } from "@my-wife/contracts";
 import {
   AppleCalendarProvider,
   CalendarCoordinator,
+  selectContent,
+  startCalendarTimer,
+  toGoogleEvent,
+  toIcs,
   CalendarSyncService,
   InMemoryAppleCredentialStore,
   InMemoryEventMap,
@@ -229,5 +233,154 @@ describe("routes", () => {
       headers: { "x-user-id": "u1" },
     });
     expect(st.json().data.google.ok).toBe(true);
+  });
+});
+
+describe("reminders", () => {
+  const BODY = {
+    id: "ab",
+    title: "Write",
+    startsAt: "2026-11-30T02:00:00Z",
+    endsAt: "2026-11-30T03:00:00Z",
+  };
+
+  it("Google event carries a popup override only when minutes > 0", () => {
+    expect(toGoogleEvent({ ...BODY, reminderMinutes: 10 }).reminders).toEqual({
+      useDefault: false,
+      overrides: [{ method: "popup", minutes: 10 }],
+    });
+    expect(toGoogleEvent({ ...BODY, reminderMinutes: 0 }).reminders.overrides).toEqual([]);
+    expect(toGoogleEvent(BODY).reminders.overrides).toEqual([]);
+  });
+
+  it("toIcs writes a VALARM TRIGGER, and none for 0", () => {
+    expect(toIcs({ ...BODY, reminderMinutes: 15 }, T0)).toContain("TRIGGER:-PT15M");
+    expect(toIcs({ ...BODY, reminderMinutes: 15 }, T0)).toContain("BEGIN:VALARM");
+    expect(toIcs({ ...BODY, reminderMinutes: 0 }, T0)).not.toContain("VALARM");
+    expect(toIcs(BODY, T0)).not.toContain("VALARM");
+  });
+
+  it("a changed reminder updates the event once, an unchanged one does not", async () => {
+    const calls: string[] = [];
+    const client: CalendarClient = {
+      createEvent: async () => void calls.push("create"),
+      updateEvent: async () => void calls.push("update"),
+      deleteEvent: async () => {},
+    };
+    const svc = new CalendarSyncService({
+      client,
+      map: new InMemoryEventMap(),
+      accessToken: async () => "t",
+      maskTitles: async () => false,
+      horizonWeeks: async () => 4,
+      maskedTitle: () => "Busy",
+    });
+    const item = {
+      id: "t1",
+      title: "W",
+      startsAt: "2026-11-30T02:00:00Z",
+      endsAt: "2026-11-30T03:00:00Z",
+    };
+    await svc.upsert("u", { ...item, reminderMinutes: 10 }, T0);
+    await svc.upsert("u", { ...item, reminderMinutes: 10 }, T0);
+    await svc.upsert("u", { ...item, reminderMinutes: 5 }, T0);
+    await svc.upsert("u", item, T0);
+    expect(calls).toEqual(["create", "update", "update"]);
+  });
+});
+
+describe("selectContent", () => {
+  it("filters by kind and adds the reminder to each kept item", () => {
+    const items = selectContent(SOURCE, { blocks: false, routines: true, reminder_minutes: 7 });
+    expect(items).toEqual([
+      {
+        id: "rb-1",
+        title: "Run",
+        startsAt: "2026-11-30T05:00:00Z",
+        endsAt: "2026-11-30T06:00:00Z",
+        reminderMinutes: 7,
+      },
+    ]);
+    expect(
+      selectContent(SOURCE, { blocks: true, routines: false, reminder_minutes: 0 })[0],
+    ).not.toHaveProperty("reminderMinutes");
+  });
+});
+
+describe("automatic timer", () => {
+  it("ticks runDue with the clock, respects each user's interval and stops", async () => {
+    const { coordinator, log } = setup({ interval: 15 });
+    let clock = T0;
+    let tick: () => void = () => {};
+    const cleared: unknown[] = [];
+    const stop = startCalendarTimer({
+      coordinator,
+      users: async () => ["u1"],
+      tickMs: 60_000,
+      now: () => clock,
+      setInterval: (fn) => {
+        tick = fn;
+        return "h";
+      },
+      clearInterval: (h) => void cleared.push(h),
+    });
+    const fire = async () => {
+      tick();
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    await fire();
+    expect(log).toHaveLength(2);
+    clock = min(5);
+    await fire();
+    expect(log).toHaveLength(2);
+    clock = min(15);
+    await fire();
+    expect(log).toHaveLength(4);
+    stop();
+    expect(cleared).toEqual(["h"]);
+  });
+
+  it("the app starts the timer on ready and stops it on close", async () => {
+    const { loadConfig } = await import("@my-wife/config");
+    const { createApp } = await import("../src");
+    const { coordinator } = setup();
+    let polls = 0;
+    const app = await createApp(
+      loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }),
+      {
+        calendar: {
+          coordinator,
+          now: () => T0,
+          auto: { users: async () => (polls++, []), tickMs: 5 },
+        },
+      },
+    );
+    await app.ready();
+    await new Promise((r) => setTimeout(r, 40));
+    await app.close();
+    const after = polls;
+    expect(after).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(polls).toBe(after);
+  });
+});
+
+describe("new routes need a user", () => {
+  it("answer 401 without x-user-id", async () => {
+    const { loadConfig } = await import("@my-wife/config");
+    const { createApp } = await import("../src");
+    const { coordinator } = setup();
+    const app = await createApp(
+      loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }),
+      {
+        calendar: { coordinator, now: () => T0 },
+      },
+    );
+    expect(
+      (await app.inject({ method: "POST", url: "/sync/calendar/now", payload: {} })).statusCode,
+    ).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/sync/calendar/status" })).statusCode).toBe(
+      401,
+    );
   });
 });

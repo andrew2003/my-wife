@@ -15,5 +15,6 @@
   "sync.tab.weeklyPlan": "Weekly plan",
   "sync.tab.ledger": "Transaction ledger",
   "sync.tab.surplusGoals": "Surplus and goals",
-  "sync.error.provider_not_chosen": "Calendar sync is not turned on for that provider."
+  "sync.error.provider_not_chosen": "Calendar sync is not turned on for that provider.",
+  "sync.error.unauthorized": "Sign in first."
 }

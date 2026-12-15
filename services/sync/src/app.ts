@@ -9,6 +9,7 @@ import {
   type SyncTarget,
 } from "./auth/google-auth";
 import type { CalendarCoordinator } from "./calendar/calendar-coordinator";
+import { startCalendarTimer } from "./calendar/calendar-timer";
 import en from "./locales/en.json";
 import vi from "./locales/vi.json";
 
@@ -26,7 +27,12 @@ export type SyncAuthDeps = {
 
 export type SyncServiceDeps = ServiceDeps & {
   syncAuth?: SyncAuthDeps;
-  calendar?: { coordinator: CalendarCoordinator; now?: () => Date };
+  calendar?: {
+    coordinator: CalendarCoordinator;
+    now?: () => Date;
+    /** Starts the automatic sync when the app is ready and stops it on close. */
+    auto?: { users(): Promise<string[]>; tickMs: number };
+  };
 };
 
 const isTarget = (v: unknown): v is SyncTarget => v === "sheets" || v === "calendar";
@@ -109,7 +115,19 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
   if (deps.calendar) {
     const { coordinator } = deps.calendar;
     const now = deps.calendar.now ?? (() => new Date());
-    const userOf = (h: unknown) => (typeof h === "string" && h ? h : "local");
+    const calendarUser = (h: unknown) => (typeof h === "string" && h ? h : null);
+    const unauthorized = () => ({
+      ok: false as const,
+      error: { code: "unauthorized", message: msg("unauthorized") },
+    });
+    if (deps.calendar.auto) {
+      const auto = deps.calendar.auto;
+      let stop: (() => void) | undefined;
+      app.addHook("onReady", async () => {
+        stop = startCalendarTimer({ coordinator, now, ...auto });
+      });
+      app.addHook("onClose", async () => stop?.());
+    }
 
     // "Sync now": one provider or every chosen one; ignores the automatic interval.
     app.post("/sync/calendar/now", async (req, reply) => {
@@ -119,8 +137,10 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
           .code(400)
           .send({ ok: false, error: { code: "bad_request", message: msg("bad_request") } });
       }
+      const user = calendarUser(req.headers["x-user-id"]);
+      if (!user) return reply.code(401).send(unauthorized());
       try {
-        const results = await coordinator.syncNow(userOf(req.headers["x-user-id"]), p, now());
+        const results = await coordinator.syncNow(user, p, now());
         return { ok: true, data: { results } };
       } catch (e) {
         if (e instanceof Error && e.message === "provider_not_chosen") {
@@ -132,10 +152,11 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       }
     });
 
-    app.get("/sync/calendar/status", async (req) => ({
-      ok: true,
-      data: coordinator.status(userOf(req.headers["x-user-id"])),
-    }));
+    app.get("/sync/calendar/status", async (req, reply) => {
+      const user = calendarUser(req.headers["x-user-id"]);
+      if (!user) return reply.code(401).send(unauthorized());
+      return { ok: true, data: coordinator.status(user) };
+    });
   }
   return app;
 }

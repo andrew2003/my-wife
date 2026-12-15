@@ -7,3 +7,4 @@ export * from "./calendar/calendar-sync";
 export * from "./calendar/calendar-providers";
 export * from "./apple/apple-calendar";
 export * from "./calendar/calendar-coordinator";
+export * from "./calendar/calendar-timer";
