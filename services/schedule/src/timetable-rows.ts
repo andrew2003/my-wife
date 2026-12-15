@@ -12,6 +12,28 @@ export interface TimetableRow {
   repeatDays: Weekday[];
   /** Rows are locked by default; the user opens one to edit it. */
   locked: boolean;
+  /** A lowering of a monitored block, applied from the next week start (spec 20 section 1a). */
+  pendingChange: PendingChange | null;
+}
+
+/** The monitoring fields a pending lowering will set once it takes effect. */
+export interface PendingChange {
+  start: string;
+  end: string;
+  monitored: boolean;
+  repeatDays: Weekday[];
+  /** UTC instant of the next week start, for display. */
+  effectiveFrom: string;
+  /** Local date of the next week start; the change applies on this day and after. */
+  effectiveDate: string;
+}
+
+/** Where a pending lowering lands and which local day it is now. */
+export interface RowContext {
+  /** The user's local date now. */
+  today: string;
+  effectiveFrom: string;
+  effectiveDate: string;
 }
 
 export type RowField = "start" | "end" | "name" | "type" | "repeatDays";
@@ -19,7 +41,7 @@ export type RowProblem =
   | { code: "required" | "end_before_start"; field: RowField }
   | { code: "overlap"; field: "start"; day: Weekday; otherRowId: string };
 
-export type RowInput = Omit<TimetableRow, "id" | "locked">;
+export type RowInput = Omit<TimetableRow, "id" | "locked" | "pendingChange">;
 
 const WEEKDAY_ORDER = WeekdaySchema.options;
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
@@ -69,6 +91,32 @@ export function findOverlaps(input: RowInput, others: TimetableRow[]): RowProble
   return problems;
 }
 
+/** Loosening of a monitored block: monitoring off, a shorter span or a removed weekday. */
+export function isLowering(current: RowInput, next: RowInput): boolean {
+  return (
+    current.monitored &&
+    (!next.monitored ||
+      minutes(next.start) > minutes(current.start) ||
+      minutes(next.end) < minutes(current.end) ||
+      current.repeatDays.some((d) => !next.repeatDays.includes(d)))
+  );
+}
+
+type Monitoring = Pick<RowInput, "start" | "end" | "monitored" | "repeatDays">;
+const monitoringOf = (r: Monitoring): Monitoring => ({
+  start: r.start,
+  end: r.end,
+  monitored: r.monitored,
+  repeatDays: r.repeatDays,
+});
+
+/** The row as it is on `date`: a pending lowering counts from its effective date. */
+function viewOn(row: TimetableRow, date: string): TimetableRow {
+  const p = row.pendingChange;
+  if (!p || date < p.effectiveDate) return row;
+  return { ...row, ...monitoringOf(p), pendingChange: null };
+}
+
 export type SaveResult =
   | { status: "saved"; row: TimetableRow }
   | { status: "invalid"; problems: RowProblem[] }
@@ -76,17 +124,32 @@ export type SaveResult =
   | { status: "not_found" };
 
 export interface TimetableRows {
-  list(userId: string): TimetableRow[];
+  list(userId: string, ctx: RowContext): TimetableRow[];
   create(userId: string, body: unknown): SaveResult;
-  open(userId: string, id: string): TimetableRow | undefined;
-  save(userId: string, id: string, body: unknown): SaveResult;
-  /** Blocks that appear on the weekday of `date`, ordered by start. */
+  open(userId: string, id: string, ctx: RowContext): TimetableRow | undefined;
+  save(userId: string, id: string, body: unknown, ctx: RowContext): SaveResult;
+  /** Removes a pending lowering; undefined when the row is unknown or has none. */
+  cancelPending(userId: string, id: string, ctx: RowContext): TimetableRow | undefined;
+  /** Blocks that appear on the weekday of `date`, ordered by start; none on a day off. */
   on(userId: string, date: string): TimetableRow[];
+  isDayOff(userId: string, date: string): boolean;
+  daysOff(userId: string): string[];
+  addDayOff(userId: string, date: string): void;
+  removeDayOff(userId: string, date: string): boolean;
 }
 
 export function createTimetableRows(): TimetableRows {
   const byUser = new Map<string, TimetableRow[]>();
+  const offByUser = new Map<string, Set<string>>();
   const rowsOf = (u: string) => byUser.get(u) ?? [];
+  /** Applies every pending lowering whose week has started. */
+  const settle = (userId: string, ctx: RowContext) => {
+    for (const r of rowsOf(userId)) {
+      if (r.pendingChange && r.pendingChange.effectiveDate <= ctx.today) {
+        Object.assign(r, monitoringOf(r.pendingChange), { pendingChange: null });
+      }
+    }
+  };
   const validate = (userId: string, body: unknown, selfId?: string) => {
     const { input, problems } = readRowInput(body);
     if (problems.length > 0) return { input, problems };
@@ -94,33 +157,65 @@ export function createTimetableRows(): TimetableRows {
     return { input, problems: findOverlaps(input, others) };
   };
   return {
-    list: (u) => [...rowsOf(u)],
+    list(u, ctx) {
+      settle(u, ctx);
+      return [...rowsOf(u)];
+    },
     create(userId, body) {
       const { input, problems } = validate(userId, body);
       if (problems.length > 0) return { status: "invalid", problems };
-      const row: TimetableRow = { id: randomUUID(), ...input, locked: true };
+      const row: TimetableRow = { id: randomUUID(), ...input, locked: true, pendingChange: null };
       byUser.set(userId, [...rowsOf(userId), row]);
       return { status: "saved", row };
     },
-    open(userId, id) {
+    open(userId, id, ctx) {
+      settle(userId, ctx);
       const row = rowsOf(userId).find((r) => r.id === id);
       if (row) row.locked = false;
       return row;
     },
-    save(userId, id, body) {
+    save(userId, id, body, ctx) {
+      settle(userId, ctx);
       const row = rowsOf(userId).find((r) => r.id === id);
       if (!row) return { status: "not_found" };
       if (row.locked) return { status: "locked" };
       const { input, problems } = validate(userId, body, id);
       if (problems.length > 0) return { status: "invalid", problems };
-      Object.assign(row, input, { locked: true });
+      // Name and type never loosen monitoring, so they apply at once either way.
+      row.name = input.name;
+      row.type = input.type;
+      row.locked = true;
+      if (isLowering(row, input)) {
+        row.pendingChange = {
+          ...monitoringOf(input),
+          effectiveFrom: ctx.effectiveFrom,
+          effectiveDate: ctx.effectiveDate,
+        };
+      } else {
+        Object.assign(row, monitoringOf(input), { pendingChange: null });
+      }
       return { status: "saved", row };
     },
+    cancelPending(userId, id, ctx) {
+      settle(userId, ctx);
+      const row = rowsOf(userId).find((r) => r.id === id);
+      if (!row?.pendingChange) return undefined;
+      row.pendingChange = null;
+      return row;
+    },
     on(userId, date) {
+      if (offByUser.get(userId)?.has(date)) return [];
       const day = WEEKDAY_ORDER[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7]!;
       return rowsOf(userId)
+        .map((r) => viewOn(r, date))
         .filter((r) => r.repeatDays.includes(day))
         .sort((a, b) => minutes(a.start) - minutes(b.start));
     },
+    isDayOff: (u, date) => offByUser.get(u)?.has(date) ?? false,
+    daysOff: (u) => [...(offByUser.get(u) ?? [])].sort(),
+    addDayOff(u, date) {
+      offByUser.set(u, (offByUser.get(u) ?? new Set()).add(date));
+    },
+    removeDayOff: (u, date) => offByUser.get(u)?.delete(date) ?? false,
   };
 }

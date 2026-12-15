@@ -71,6 +71,7 @@ import {
   changeRoutineLevel,
   cancelRoutineLevelChange,
   createMemoryRoutineStore,
+  nextWeekStart,
   pendingChange,
   effectiveLevel,
   runRoutineReminderJob,
@@ -89,7 +90,7 @@ import {
   type WakeDeps,
   type WakeStore,
 } from "./wake";
-import { createTimetableRows, type SaveResult } from "./timetable-rows";
+import { createTimetableRows, type RowContext, type SaveResult } from "./timetable-rows";
 import { addDays } from "./week-plan";
 import {
   covers,
@@ -592,10 +593,22 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     return { ok: true, data: { week } };
   });
 
+  /** Local today and the next week start, which is where a pending lowering lands. */
+  const rowContext = async (userId: string): Promise<RowContext> => {
+    const raw = await readSettings(userId);
+    const zone = zoneSetting(raw["calendar.time_zone"]);
+    const start = nextWeekStart(now(), raw);
+    return {
+      today: todayOf(now(), zone),
+      effectiveFrom: start.toISOString(),
+      effectiveDate: todayOf(start, zone),
+    };
+  };
+
   app.get("/timetable-rows", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    return { ok: true, data: { rows: timetableRows.list(userId) } };
+    return { ok: true, data: { rows: timetableRows.list(userId, await rowContext(userId)) } };
   });
 
   app.get("/timetable-rows/day/:date", async (req, reply) => {
@@ -603,7 +616,41 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
     const date = (req.params as { date: string }).date;
     if (!IsoDateSchema.safeParse(date).success) return fail(reply, 400, "schedule.invalid_request");
-    return { ok: true, data: { date, blocks: timetableRows.on(userId, date) } };
+    return {
+      ok: true,
+      data: {
+        date,
+        dayOff: timetableRows.isDayOff(userId, date),
+        blocks: timetableRows.on(userId, date),
+      },
+    };
+  });
+
+  app.get("/days-off", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    return { ok: true, data: { dates: timetableRows.daysOff(userId) } };
+  });
+
+  /** Days off are planned ahead: today and later only. */
+  app.post("/days-off", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const date = IsoDateSchema.safeParse((req.body as { date?: unknown } | null)?.date);
+    if (!date.success) return fail(reply, 400, "schedule.invalid_request");
+    if (date.data < (await rowContext(userId)).today)
+      return fail(reply, 422, "schedule.day_off_past");
+    timetableRows.addDayOff(userId, date.data);
+    reply.code(201);
+    return { ok: true, data: { dates: timetableRows.daysOff(userId) } };
+  });
+
+  app.delete("/days-off/:date", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    if (!timetableRows.removeDayOff(userId, (req.params as { date: string }).date))
+      return fail(reply, 404, "schedule.day_off_not_found");
+    return { ok: true, data: { dates: timetableRows.daysOff(userId) } };
   });
 
   /** Each row is saved on its own; a failed check answers 422 with the field of every problem. */
@@ -627,8 +674,24 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   app.post("/timetable-rows/:id/open", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    const row = timetableRows.open(userId, (req.params as { id: string }).id);
+    const row = timetableRows.open(
+      userId,
+      (req.params as { id: string }).id,
+      await rowContext(userId),
+    );
     if (!row) return fail(reply, 404, "schedule.row_not_found");
+    return { ok: true, data: { row } };
+  });
+
+  app.post("/timetable-rows/:id/cancel-pending", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const row = timetableRows.cancelPending(
+      userId,
+      (req.params as { id: string }).id,
+      await rowContext(userId),
+    );
+    if (!row) return fail(reply, 404, "schedule.no_pending_change");
     return { ok: true, data: { row } };
   });
 
@@ -636,7 +699,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
     const id = (req.params as { id: string }).id;
-    return rowReply(reply, timetableRows.save(userId, id, req.body), 200);
+    return rowReply(reply, timetableRows.save(userId, id, req.body, await rowContext(userId)), 200);
   });
 
   app.get("/timetable-sheet", async (req, reply) => {
