@@ -1,5 +1,6 @@
 export { createApp, SERVICE_NAME, WEBHOOK_PATH, SECRET_HEADER, type IngestDeps } from "./app";
 export { createMailauthVerifier, type DkimVerifier, type DnsResolver } from "./dkim";
+export { createDkimResolver, type DkimEnvironment, type DkimResolverOptions } from "./dkim-trust";
 export { fingerprintOfMail, type PipelineDeps, type SenderMapEntry } from "./pipeline";
 export {
   GMAIL_FORWARDING_SENDERS,

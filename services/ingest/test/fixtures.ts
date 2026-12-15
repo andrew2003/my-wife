@@ -1,5 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { dkimSign } from "mailauth";
+import type { DnsResolver } from "../src/dkim";
+import { createDkimResolver } from "../src/dkim-trust";
 
 /** Synthetic DKIM key and DNS; no real bank data is committed. */
 const good = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -12,15 +14,23 @@ export const BANK_ADDRESS = "alerts@bank.test";
 export const SELECTOR = "s1";
 export const SUBJECT = "Balance change notice 26/11/2026";
 
-/** Resolver that serves only the test bank key. */
-export const testResolver = async (name: string, rr: string): Promise<string[][]> => {
-  if (rr === "TXT" && name === `${SELECTOR}._domainkey.${BANK_DOMAIN}`) {
-    return [[`v=DKIM1; k=rsa; p=${publicB64}`]];
-  }
+/** The test-only key record; trusted only through `createDkimResolver` with env `test`. */
+export const TEST_DKIM_RECORDS: Record<string, string> = {
+  [`${SELECTOR}._domainkey.${BANK_DOMAIN}`]: `v=DKIM1; k=rsa; p=${publicB64}`,
+};
+
+const notFound: DnsResolver = async (name) => {
   const err = new Error(`ENOTFOUND ${name}`) as Error & { code: string };
   err.code = "ENOTFOUND";
   throw err;
 };
+
+/** Resolver that serves only the test bank key, as the test environment does. */
+export const testResolver: DnsResolver = createDkimResolver({
+  env: "test",
+  testRecords: TEST_DKIM_RECORDS,
+  fallback: notFound,
+});
 
 export type MailOptions = {
   from?: string;
