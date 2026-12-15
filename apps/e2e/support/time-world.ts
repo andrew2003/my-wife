@@ -17,7 +17,12 @@ import {
   trackSpecialMode,
 } from "../../../services/monitor/src/tapering";
 // The dev runner exports no package entry point; the scenario mounts it from its sources.
-import { mountGapCheckJob, mountSessionJob, startAll } from "../../dev-runner/src/runner";
+import {
+  mountGapCheckJob,
+  mountSessionJob,
+  mountTrialJob,
+  startAll,
+} from "../../dev-runner/src/runner";
 
 export const TIME_USER = "0190a0a0-0000-7000-8000-0000000000f3";
 const SECOND_MS = 1000;
@@ -112,6 +117,8 @@ export async function startTimeWorld(opts: {
   const urls = runner.urls;
 
   mountSessionJob(runner, clock, MINUTE_MS);
+  // The rules job times out silent faults and finalises faults past their deadline.
+  mountTrialJob(runner, clock, MINUTE_MS);
   // The monitor jobs tick every 5 s. A scenario that spans weeks switches them off between
   // monitoring runs (`disarmMonitorJobs`) so idle days cost no ticks; `startMonitoring` arms them.
   let monitorTimers: number[] = [];

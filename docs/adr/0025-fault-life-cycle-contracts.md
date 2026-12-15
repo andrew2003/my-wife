@@ -18,8 +18,13 @@ Changes in `packages/contracts` (ADR 0010 requires this record):
 
 Not removed yet: `AppealSchema`, `OpenAppealRequestSchema`, `OpenAppealResponseSchema`, `AppealableSubjectSchema` and the `create_appeal` AI tool. The `ai` service (`/appeal` command) and the web (fault and penalty ledger screens) still import them. They are marked deprecated and are removed together with their callers in the issues that rebuild those parts.
 
+The trial's final window (`trial.final_appeal_hours`, `computeFinalAppealEnd`, trial state `final_appeal`, `trial.ended.finalAppealEndsAt`) is kept on purpose. It is the grace period between the end of the trial and the settlement of the suspended penalties, not a fault appeal, and nothing in `docs/spec` replaces it. Renaming it is a separate contract change.
+
 ## Consequences
 
 - `rules` no longer has appeals, the appeal hold on penalty entries, or the frame store; the `/appeals` routes return 404.
 - The `schedule` weekly review reads `fault.final` instead of `fault.waived`.
 - The `ai` and web callers of the appeal routes fail until their own issues land.
+- The web `canAppealFault` helper, the appeal buttons and the old `fault.status.*` locale keys go with the web issue that rebuilds the fault card.
+- Follow-ups (filed by the lead): persistence of deferred weeks, the review timeout, and the answer and evidence routes.
+- The e2e scenarios `money-extended` and `time-extended` were rewritten for the new life cycle (no appeals; trial settlement makes every suspended penalty due; the fault card, its deadline and `fault.final`). They typecheck but were not run.

@@ -7,7 +7,7 @@ import { startTimeWorld, type TimeWorld } from "../support/time-world";
  * the server side (the hidden-tab countdown runs in the browser: tests/hidden-tab-countdown.spec.ts).
  *
  * Week 1 (Mon 2026-12-07): a lost camera escalates from the web to chat and becomes a hard fault;
- * the user appeals it and the appeal is overturned. Unfinished tasks are carried over until the
+ * its card stays open until the fault deadline (there is no appeal). Unfinished tasks are carried over until the
  * carry-over limit makes the bot ask. A second fault on 2026-12-08 stands. A third fault on
  * 2026-12-11 is waived because a sick day is activated retroactively (special mode). Week 1
  * closes with its review. Weeks 2 and 3 are clean, so after the configured number of clean weeks
@@ -146,42 +146,23 @@ it("escalation: a silent camera loss goes web, then chat, then one scored fault"
   );
 });
 
-it("appeal: the fault is appealed inside the window and the overturn removes it", async () => {
+it("fault card: the fault opened first, was recorded with full points, and cannot be appealed", async () => {
   const { rules } = world.urls;
-  const opened = await world.post(`${rules}/appeals`, {
-    subjectKind: "fault",
-    subjectId: faultIds[0],
-    reasonText: "The router restarted; I was at my desk the whole time.",
-  });
-  expect(opened.status).toBe(200);
-  const appeal = (await json(opened)).data.appeal;
-  expect(appeal).toMatchObject({ status: "open", subjectId: faultIds[0] });
-  expect(world.ofType("appeal.opened")).toHaveLength(1);
-
-  // A second appeal on the same fault is refused while one is open.
-  const again = await world.post(`${rules}/appeals`, {
-    subjectKind: "fault",
-    subjectId: faultIds[0],
-    reasonText: "Again.",
-  });
-  expect(again.status).toBe(409);
-
-  await world.clock.advanceBy(HOUR);
-  const decided = await json(
-    await world.post(`${rules}/appeals/decide`, {
-      appealId: appeal.id,
-      outcome: "overturned",
-      note: "The heartbeat log shows the network outage.",
-    }),
+  const opened = world.ofType("fault.opened");
+  expect(opened).toHaveLength(1);
+  expect(opened[0]!.payload).toMatchObject({ faultId: faultIds[0], type: "heartbeat_lost" });
+  // Weeks close on UTC Monday; the deadline is the week close.
+  expect((opened[0]!.payload as { faultDeadline: string }).faultDeadline).toBe(
+    "2026-12-14T00:00:00.000Z",
   );
-  expect(decided.data.appeal).toMatchObject({ status: "overturned" });
-  const events = world.ofType("fault.appeal_decided");
-  expect(events).toHaveLength(1);
-  expect(events[0]!.payload).toMatchObject({ faultId: faultIds[0], outcome: "overturned" });
-  // Spec 12 section 3: an overturned fault is removed from the totals (`fault.waived`).
-  expect(
-    world.ofType("fault.waived").map((e) => (e.payload as { faultId: string }).faultId),
-  ).toContain(faultIds[0]);
+  // The separate appeal is gone: the only way to contest a fault is the answer on its card.
+  const gone = await world.post(`${rules}/appeals`, {
+    subjectKind: "fault",
+    subjectId: faultIds[0],
+    reasonText: "The router restarted.",
+  });
+  expect(gone.status).toBe(404);
+  expect(world.ofType("fault.final")).toHaveLength(0);
 });
 
 it("carry-over: unfinished tasks roll forward, then the bot asks after the limit", async () => {
@@ -267,7 +248,7 @@ it("special mode: a retroactive sick day waives the fault of that day", async ()
   expect(world.ofType("special_mode.ended")).toHaveLength(1);
 });
 
-it("review: week 1 closes once and lists only the fault that stands", async () => {
+it("review: week 1 closes once and lists the faults that stand, then they are final", async () => {
   await world.clock.advanceTo("2026-12-14T00:00:00.000Z");
   expect(world.ofType("week.closed")).toHaveLength(1);
   expect(world.ofType("review.ready")).toHaveLength(1);
@@ -284,8 +265,19 @@ it("review: week 1 closes once and lists only the fault that stands", async () =
     "Write the report",
   ]);
   expect(review.tasks.planned).toBe(review.tasks.completed + review.tasks.open);
-  expect(review.faults.items.map((f: { faultId: string }) => f.faultId)).toEqual([faultIds[1]]);
-  expect(review.faults.totalPoints).toBe(SETTINGS["fault.weight.heartbeat_lost"].default);
+  expect(review.faults.items.map((f: { faultId: string }) => f.faultId)).toEqual([
+    faultIds[0],
+    faultIds[1],
+  ]);
+  expect(review.faults.totalPoints).toBe(2 * SETTINGS["fault.weight.heartbeat_lost"].default);
+
+  // At the deadline (the week close) the unanswered faults become final with their points.
+  await world.clock.advanceBy(5 * MIN);
+  const finals = world.ofType("fault.final").map((e) => e.payload as { faultId: string });
+  expect(finals.map((f) => f.faultId)).toEqual(
+    expect.arrayContaining([faultIds[0]!, faultIds[1]!]),
+  );
+  expect(world.ofType("fault.final")[0]!.payload).toMatchObject({ outcome: "kept" });
 });
 
 it("tapering: clean weeks propose a lower level and the user accepts", async () => {
