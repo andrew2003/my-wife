@@ -2,6 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { AppConfig } from "@my-wife/config";
 import { InboundEmailWebhookRequestSchema } from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
+import { expireTests, saveBankMailSetting, startTest, UnknownSenderError } from "./bank-mail";
 import { confirmTemplateRead } from "./learning";
 import { processInbound, type PipelineDeps } from "./pipeline";
 
@@ -88,6 +89,71 @@ export function createApp(config: AppConfig, deps: ServiceDeps & { ingest?: Inge
         },
       };
     });
+  }
+
+  const bankMail = ingest?.bankMail;
+  if (ingest && bankMail) {
+    const userOf = (h: Record<string, unknown>) =>
+      typeof h[USER_HEADER] === "string" && h[USER_HEADER] ? (h[USER_HEADER] as string) : null;
+    const timeout = () => ingest.settings.testReadTimeoutMinutes;
+    app.get("/bank-mail-settings", async (req, reply) => {
+      const userId = userOf(req.headers);
+      if (!userId) return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+      await expireTests(bankMail, userId, ingest.now(), timeout());
+      return { ok: true, data: { settings: await bankMail.listByUser(userId) } };
+    });
+    app.put<{ Params: { accountId: string }; Body: Record<string, unknown> }>(
+      "/bank-mail-settings/:accountId",
+      async (req, reply) => {
+        const userId = userOf(req.headers);
+        if (!userId) return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+        const b = req.body ?? {};
+        if (
+          typeof b.bank !== "string" ||
+          typeof b.senderKey !== "string" ||
+          typeof b.bankAccountHint !== "string" ||
+          typeof b.expectMail !== "boolean" ||
+          !b.bank.trim() ||
+          !b.senderKey.trim() ||
+          !b.bankAccountHint.trim()
+        ) {
+          return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+        }
+        try {
+          const saved = await saveBankMailSetting(
+            bankMail,
+            ingest.senderMap,
+            {
+              userId,
+              bankAccountId: req.params.accountId,
+              bank: b.bank,
+              senderKey: b.senderKey,
+              bankAccountHint: b.bankAccountHint,
+              expectMail: b.expectMail,
+            },
+            ingest.now(),
+          );
+          return { ok: true, data: saved };
+        } catch (err) {
+          if (!(err instanceof UnknownSenderError)) throw err;
+          return reply.code(422).send({ ok: false, error: { code: "unknown_sender" } });
+        }
+      },
+    );
+    app.post<{ Params: { accountId: string } }>(
+      "/bank-mail-settings/:accountId/test",
+      async (req, reply) => {
+        const userId = userOf(req.headers);
+        if (!userId) return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+        if (!(await bankMail.find(userId, req.params.accountId))) {
+          return reply.code(404).send({ ok: false, error: { code: "not_found" } });
+        }
+        return {
+          ok: true,
+          data: await startTest(bankMail, userId, req.params.accountId, ingest.now()),
+        };
+      },
+    );
   }
 
   if (ingest) {

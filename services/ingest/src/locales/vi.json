@@ -1,0 +1,4 @@
+{
+  "ingest.test_check.hint.check_forwarding_filter": "Chưa nhận được biên lai. Hãy kiểm tra bộ lọc chuyển tiếp có cho thư của ngân hàng này đi qua tới địa chỉ My Wife của bạn không.",
+  "ingest.test_check.hint.check_sender": "Chưa nhận được biên lai. Hãy kiểm tra người gửi đã chọn cho tài khoản này có đúng là người gửi mà ngân hàng dùng không."
+}

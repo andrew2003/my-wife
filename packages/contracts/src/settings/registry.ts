@@ -92,6 +92,7 @@ export const SETTINGS = {
   "ingest.forward_confirmation_ttl_hours": def(posInt, 24, "ingest", "admin"),
   "ingest.hold_match_window_hours": def(posInt, 72, "ingest"),
   "ingest.llm_confidence_floor": def(z.number().min(0).max(1), 0.7, "ingest"),
+  "ingest.test_read_timeout_minutes": def(posInt, 30, "ingest"),
 
   // Rules, penalties and trial
   "penalty.overspend_percent": def(PercentSchema, 100, "rules"),

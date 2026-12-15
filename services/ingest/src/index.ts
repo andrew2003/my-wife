@@ -25,3 +25,14 @@ export {
   type LearnedTemplate,
   type TemplateStore,
 } from "./learning";
+export {
+  expireTests,
+  MemoryBankMailStore,
+  saveBankMailSetting,
+  startTest,
+  TEST_FAILED_HINTS,
+  type BankMailInput,
+  type BankMailSetting,
+  type BankMailStore,
+  type TestState,
+} from "./bank-mail";

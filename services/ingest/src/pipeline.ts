@@ -1,5 +1,6 @@
 import { simpleParser } from "mailparser";
 import { SETTINGS, type EventEnvelope, type ReceiptState } from "@my-wife/contracts";
+import { markRead, matchWaitingTest, type BankMailStore } from "./bank-mail";
 import { domainAligned, type DkimVerifier } from "./dkim";
 import {
   extractCode,
@@ -46,6 +47,8 @@ export type PipelineDeps = {
     templateFirstConfirmation?: boolean;
     /** Failed verifications of model reads before a receipt is `failed`; default 2. */
     llmReadAttempts?: number;
+    /** `ingest.test_read_timeout_minutes`; the registry default applies when absent. */
+    testReadTimeoutMinutes?: number;
   };
   /** Template learning; without it an unknown layout only waits for the user (no LLM read). */
   learning?: LearningDeps;
@@ -53,6 +56,8 @@ export type PipelineDeps = {
   forwarding?: ForwardingStore;
   /** Senders of the Gmail forwarding confirmation; defaults to Gmail's own sender. */
   forwardingSenders?: ForwardingSender[];
+  /** Bank-mail settings; with it a receipt can answer a waiting test-transaction check. */
+  bankMail?: BankMailStore;
 };
 
 export type InboundMail = {
@@ -276,6 +281,37 @@ export async function processInbound(
   }
 
   if (learned) await recordMatch(deps, learned, now);
+
+  // Test-transaction check: a receipt of the account under test is read, not booked.
+  if (deps.bankMail && !result.foreign) {
+    const waiting = await matchWaitingTest(
+      deps.bankMail,
+      user.userId,
+      entry.senderKey,
+      result.fields.bankAccountHint,
+      now,
+      deps.settings.testReadTimeoutMinutes,
+    );
+    if (waiting) {
+      await emit("receipt.test_read", {
+        receiptId,
+        bankAccountId: waiting.bankAccountId,
+        bankAccountHint: waiting.bankAccountHint,
+        sender: entry.senderKey,
+      });
+      // After the publish: a failed publish leaves the check waiting so a retry can emit it.
+      await markRead(deps.bankMail, waiting);
+      return finish({
+        ...authed,
+        state: "needs_confirmation",
+        fingerprint,
+        templateId: template.id,
+        templateVersion: template.version,
+        bankTransactionRef: ref,
+        fields: result.fields,
+      });
+    }
+  }
 
   // 6. Foreign card: an authorization is held, never booked; the debit carries the final VND.
   const foreign = result.foreign;
