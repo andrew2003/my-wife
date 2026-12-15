@@ -1,4 +1,4 @@
-import type { BankAccount } from "@my-wife/contracts";
+import type { BankAccount, PublicBankAccount } from "@my-wife/contracts";
 import { buildTransferQr, type TransferQrOptions } from "./transfer-qr";
 
 /**
@@ -44,10 +44,6 @@ export function maskAccountNumber(accountNumber: string): string {
     return accountNumber.length < 4 ? "*".repeat(accountNumber.length) : accountNumber;
   return "*".repeat(accountNumber.length - 4) + accountNumber.slice(-4);
 }
-
-export type PublicBankAccount = Omit<BankAccount, "accountNumber"> & {
-  accountNumberMasked: string;
-};
 
 /** The only account shape allowed in responses, logs and audit details. */
 export function toPublicAccount(account: BankAccount): PublicBankAccount {

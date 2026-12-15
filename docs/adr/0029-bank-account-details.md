@@ -1,4 +1,4 @@
-# ADR 0028: Bank account details in the `BankAccount` contract
+# ADR 0029: Bank account details in the `BankAccount` contract
 
 Status: accepted (2026-12-15). Implements issue #637 (MW-239); spec `docs/spec/10-budget.md`, section 1.
 
@@ -16,3 +16,8 @@ The spec lists `bank_bin`, `account_number` (full, for the VietQR payload), `hol
 
 - `packages/test-kit` seed accounts gain the new fields (made-up values).
 - Consumers that build a `BankAccount` must supply the new fields.
+4. `GET /budget/overview` returns `PublicBankAccountSchema` (no `accountNumber`, no raw number; `accountNumberMasked` instead). The other fields stay.
+
+## Migration
+
+`budget` keeps its records in memory only (no persisted accounts exist yet), so there is no stored data to migrate. When the Drizzle stores arrive, their migration must backfill the new columns before the fields become required.

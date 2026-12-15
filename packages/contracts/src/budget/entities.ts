@@ -63,6 +63,12 @@ export const BankAccountSchema = z.object({
 });
 export type BankAccount = z.infer<typeof BankAccountSchema>;
 
+/** The only bank account shape that leaves `budget`: the number is masked (ADR 0029). */
+export const PublicBankAccountSchema = BankAccountSchema.omit({ accountNumber: true }).extend({
+  accountNumberMasked: z.string(),
+});
+export type PublicBankAccount = z.infer<typeof PublicBankAccountSchema>;
+
 export const PlannedItemSchema = z.object({
   id: IdSchema,
   categoryId: IdSchema,

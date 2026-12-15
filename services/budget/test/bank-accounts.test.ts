@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BankAccount, EventEnvelope } from "@my-wife/contracts";
-import { BankAccountSchema } from "@my-wife/contracts";
+import { BankAccountSchema, BudgetOverviewResponseSchema } from "@my-wife/contracts";
+import { loadConfig } from "@my-wife/config";
+import { createApp } from "../src/index";
 import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
 import {
   accountDetailsComplete,
@@ -90,5 +92,39 @@ describe("bank account details", () => {
     const [a] = (await seeded()).accounts;
     expect(accountDetailsComplete({ ...a!, holderName: " " })).toBe(false);
     expect(accountDetailsComplete({ ...a!, mailSender: "" })).toBe(false);
+  });
+});
+
+describe("GET /budget/overview", () => {
+  it("never contains a full account number", async () => {
+    const store = new MemorySampleBudgetStore();
+    let n = 0;
+    await createOnboardingHandler({
+      store,
+      locale: "en",
+      now: () => new Date("2026-03-05T10:00:00Z"),
+      newId: () => `id-${++n}`,
+      publish: () => undefined,
+    })({
+      id: "e0",
+      type: "onboarding.step_completed",
+      occurredAt: "2026-03-05T10:00:00Z",
+      userId: "u1",
+      schemaVersion: 1,
+      payload: { step: "qa_templates", skipped: true },
+    } as EventEnvelope);
+    const app = await createApp(
+      loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }),
+      { store, now: () => new Date("2026-03-05T10:00:00Z") },
+    );
+    const res = await app.inject({
+      method: "GET",
+      url: "/budget/overview",
+      headers: { "x-user-id": "u1" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(BudgetOverviewResponseSchema.safeParse(res.json()).success).toBe(true);
+    for (const a of store.get("u1")!.accounts) expect(res.body).not.toContain(a.accountNumber);
+    expect(res.body).toContain("accountNumberMasked");
   });
 });
