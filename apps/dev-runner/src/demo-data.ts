@@ -1,4 +1,5 @@
 import {
+  SAMPLE_ACCOUNT_NUMBERS,
   seedDemoBudget,
   type MemorySampleBudgetStore,
   type MemoryWeeklyMenuStore,
@@ -8,6 +9,9 @@ import { seedDemoWeek, type PlanStore } from "@my-wife/schedule";
 
 /** Id of the demo receipt; the all-screens test opens `/receipts/<this id>`. */
 export const DEMO_RECEIPT_ID = "0190a0a0-0000-7000-8000-00000000f001";
+
+/** Made-up number of the demo spending account; the real number on the canvas never enters git. */
+export const DEMO_BANK_ACCOUNT_NUMBER = SAMPLE_ACCOUNT_NUMBERS.spending;
 
 const DAY_MS = 86_400_000;
 
@@ -61,7 +65,7 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
       bankTransactionRef: "demo-receipt-ref",
       fields: {
         bankTransactionRef: "demo-receipt-ref",
-        bankAccountHint: "0000",
+        bankAccountHint: DEMO_BANK_ACCOUNT_NUMBER.slice(-4),
         direction: "out",
         amountVnd: 50_000,
         currency: "VND",
