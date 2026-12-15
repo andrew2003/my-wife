@@ -34,6 +34,19 @@ import {
   createScheduleClient,
   createSummaryClient,
 } from "./clients";
+import {
+  DraftError,
+  EVIDENCE_FAULT_TYPES,
+  EvidenceReadError,
+  EvidenceReadService,
+  FakeEvidenceReadModel,
+  FaultAnswerDraftService,
+  parseEvidenceFacts,
+  type EvidenceFaultType,
+  type EvidenceFacts,
+  type EvidenceReadModel,
+  type FaultSource,
+} from "./evidence";
 import { renderMessage } from "./i18n";
 import {
   createKeyValidator,
@@ -82,6 +95,11 @@ declare module "fastify" {
 /** Largest accepted photo request body (base64 text), 10 MiB. */
 const WAKE_PHOTO_BODY_LIMIT = 10 * 1024 * 1024;
 
+const EVIDENCE_STATUS = { consent_required: 403, empty_file: 400, reading_failed: 502 } as const;
+const DRAFT_STATUS = { not_found: 404, fault_final: 409 } as const;
+/** How many newest faults are searched for the one to draft an answer for. */
+const FAULT_LOOKUP_LIMIT = 100;
+
 export interface AiDeps extends ServiceDeps {
   provider?: LlmProvider;
   /** Second model for failover; none until a fallback key has a real adapter. */
@@ -119,6 +137,15 @@ export interface AiDeps extends ServiceDeps {
    * default allows it (the fake model sends the photo nowhere); see docs/decisions.md.
    */
   hasWakePhotoConsent?: (userId: string) => Promise<boolean>;
+  /** Vision model that reads evidence files into facts; the fake one until real adapters land. */
+  evidenceModel?: EvidenceReadModel;
+  /**
+   * Whether the user gave the `evidence` consent. No read route exists in identity yet, so the
+   * default allows it (the fake model sends the file nowhere); see docs/decisions.md.
+   */
+  hasEvidenceConsent?: (userId: string) => Promise<boolean>;
+  /** Read-only view of the user's faults for `draft_fault_answer`; the rules routes by default. */
+  faultSource?: FaultSource;
   /** Encrypted storage for user LLM keys; in memory until the database lands. */
   keyStore?: LlmKeyStore;
   /** Decides whether a provider accepts a key; offline shape check by default. */
@@ -441,6 +468,62 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       }
     },
   );
+  const evidence = new EvidenceReadService({
+    model: deps.evidenceModel ?? new FakeEvidenceReadModel(),
+    hasConsent: deps.hasEvidenceConsent ?? (async () => true),
+    warn: (fields, message) => app.log.warn(fields, message),
+  });
+  const rulesForDraft = createRulesClient(rulesUrl);
+  const faultDrafts = new FaultAnswerDraftService({
+    provider,
+    locale: config.uiLanguage,
+    faults: deps.faultSource ?? {
+      get: async (userId, faultId) =>
+        (await rulesForDraft.latestFaults(userId, FAULT_LOOKUP_LIMIT)).find(
+          (f) => f.id === faultId,
+        ) ?? null,
+    },
+  });
+  // The body holds an evidence file: it is never logged, stored or echoed. The reply is a
+  // proposal of facts; `rules` decides the outcome.
+  app.post("/evidence/read", { bodyLimit: WAKE_PHOTO_BODY_LIMIT }, async (req, reply) => {
+    const body = req.body as { faultType?: unknown; mimeType?: unknown; fileBase64?: unknown };
+    if (
+      !(EVIDENCE_FAULT_TYPES as readonly unknown[]).includes(body?.faultType) ||
+      typeof body.mimeType !== "string" ||
+      typeof body.fileBase64 !== "string"
+    )
+      return reply.code(400).send({ ok: false, error: "invalid_request" });
+    try {
+      const data = await evidence.read(
+        userOf(req.headers["x-user-id"]),
+        Buffer.from(body.fileBase64, "base64"),
+        body.mimeType,
+        body.faultType as EvidenceFaultType,
+      );
+      return { ok: true, data };
+    } catch (error) {
+      if (error instanceof EvidenceReadError)
+        return reply.code(EVIDENCE_STATUS[error.code]).send({ ok: false, error: error.code });
+      throw error;
+    }
+  });
+  // `draft_fault_answer`: a reason text the user edits and sends on the fault's card. Nothing is
+  // written here.
+  app.post<{ Params: { id: string } }>("/faults/:id/draft-answer", async (req, reply) => {
+    const body = (req.body ?? {}) as { evidenceFacts?: unknown };
+    const facts = (Array.isArray(body.evidenceFacts) ? body.evidenceFacts : [])
+      .map(parseEvidenceFacts)
+      .filter((f): f is EvidenceFacts => f !== null);
+    try {
+      const data = await faultDrafts.draft(userOf(req.headers["x-user-id"]), req.params.id, facts);
+      return { ok: true, data };
+    } catch (error) {
+      if (error instanceof DraftError)
+        return reply.code(DRAFT_STATUS[error.code]).send({ ok: false, error: error.code });
+      throw error;
+    }
+  });
   // Periodic job: deletes failing photos whose appeal window has ended.
   app.post("/jobs/wake-photos", async () => ({
     ok: true,
