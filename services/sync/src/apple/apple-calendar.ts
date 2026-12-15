@@ -74,6 +74,15 @@ export function toIcs(body: CalendarEventBody, now: Date): string {
     `DTSTART:${icsStamp(body.startsAt)}`,
     `DTEND:${icsStamp(body.endsAt)}`,
     `SUMMARY:${icsText(body.title)}`,
+    ...(body.reminderMinutes
+      ? [
+          "BEGIN:VALARM",
+          "ACTION:DISPLAY",
+          `DESCRIPTION:${icsText(body.title)}`,
+          `TRIGGER:-PT${body.reminderMinutes}M`,
+          "END:VALARM",
+        ]
+      : []),
     "END:VEVENT",
     "END:VCALENDAR",
     "",

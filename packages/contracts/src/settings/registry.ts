@@ -240,6 +240,12 @@ export const SETTINGS = {
   "sync.sheet_readback_enabled": def(bool, true, "sync"),
   "sync.calendar_horizon_weeks": def(posInt, 4, "sync"),
   "sync.calendar_providers": def(z.array(CalendarProviderSchema).max(2), [], "sync"),
+  "sync.calendar_auto_interval_minutes": def(posInt, 15, "sync"),
+  "sync.calendar_content": def(
+    z.object({ blocks: z.boolean(), routines: z.boolean(), reminder_minutes: nonNegInt }),
+    { blocks: true, routines: true, reminder_minutes: 10 },
+    "sync",
+  ),
   "sync.retry_backoff_seconds": def(z.array(posInt).min(1), [30, 120, 600, 3600], "sync", "admin"),
   "admin.fresh_session_minutes": def(posInt, 30, "identity", "admin"),
   "admin.audit_retention_days": def(posInt, 730, "admin", "admin"),

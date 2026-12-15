@@ -1,0 +1,95 @@
+import type { CalendarProvider } from "@my-wife/contracts";
+import type { CalendarItem, ProviderCalendar } from "./calendar-providers";
+
+/** The user's `sync.calendar_content`; one setting for every provider. */
+export type CalendarContent = { blocks: boolean; routines: boolean; reminder_minutes: number };
+
+/** A schedule entry before the content setting is applied. */
+export type CalendarSource = CalendarItem & { kind: "block" | "routine" };
+
+export type ProviderResult = {
+  provider: CalendarProvider;
+  ok: boolean;
+  at: string;
+  error?: string;
+};
+
+export type CalendarCoordinatorDeps = {
+  providers: Partial<Record<CalendarProvider, ProviderCalendar>>;
+  /** The user's `sync.calendar_providers`. */
+  chosen(userId: string): Promise<CalendarProvider[]>;
+  /** Tasks and routine blocks of the horizon, already with solar dates. */
+  source(userId: string, now: Date): Promise<CalendarSource[]>;
+  content(userId: string): Promise<CalendarContent>;
+  /** The user's `sync.calendar_auto_interval_minutes`. */
+  autoIntervalMinutes(userId: string): Promise<number>;
+};
+
+/** Applies the one content setting to the schedule; the result is the same for every provider. */
+export function selectContent(source: CalendarSource[], content: CalendarContent): CalendarItem[] {
+  return source
+    .filter((s) => (s.kind === "block" ? content.blocks : content.routines))
+    .map(({ kind: _kind, ...item }) => ({
+      ...item,
+      ...(content.reminder_minutes > 0 ? { reminderMinutes: content.reminder_minutes } : {}),
+    }));
+}
+
+/** Runs calendar syncs on a timer (`runDue`) or on demand (`syncNow`) for the chosen providers. */
+export class CalendarCoordinator {
+  private readonly last = new Map<string, number>();
+  private readonly results = new Map<string, ProviderResult>();
+  constructor(private readonly deps: CalendarCoordinatorDeps) {}
+
+  /** Last result per provider, for the calendar connection screen. */
+  status(userId: string): Partial<Record<CalendarProvider, ProviderResult>> {
+    const out: Partial<Record<CalendarProvider, ProviderResult>> = {};
+    for (const p of ["google", "apple"] as const) {
+      const r = this.results.get(`${userId}:${p}`);
+      if (r) out[p] = r;
+    }
+    return out;
+  }
+
+  /** Syncs users whose last sync is at least their interval ago (or who never synced). */
+  async runDue(userIds: string[], now: Date): Promise<void> {
+    for (const userId of userIds) {
+      const last = this.last.get(userId);
+      const interval = await this.deps.autoIntervalMinutes(userId);
+      if (last !== undefined && now.getTime() - last < interval * 60_000) continue;
+      await this.syncNow(userId, undefined, now);
+    }
+  }
+
+  /** The "sync now" action: ignores the interval; one provider or all chosen ones. */
+  async syncNow(
+    userId: string,
+    provider: CalendarProvider | undefined,
+    now: Date,
+  ): Promise<ProviderResult[]> {
+    const chosen = [...new Set(await this.deps.chosen(userId))];
+    if (provider && !chosen.includes(provider)) throw new Error("provider_not_chosen");
+    const targets = provider ? [provider] : chosen;
+    const items = selectContent(
+      await this.deps.source(userId, now),
+      await this.deps.content(userId),
+    );
+    this.last.set(userId, now.getTime());
+    const out: ProviderResult[] = [];
+    for (const name of targets) {
+      const target = this.deps.providers[name];
+      if (!target) continue;
+      const at = now.toISOString();
+      let result: ProviderResult;
+      try {
+        await target.reconcile(userId, items, now);
+        result = { provider: name, ok: true, at };
+      } catch (e) {
+        result = { provider: name, ok: false, at, error: e instanceof Error ? e.message : "error" };
+      }
+      this.results.set(`${userId}:${name}`, result);
+      out.push(result);
+    }
+    return out;
+  }
+}
