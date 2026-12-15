@@ -43,7 +43,7 @@ export const ConsentRequestSchema = z.object({
 export const ConsentListResponseSchema = okOrError(z.object({ consents: z.array(ConsentRecordSchema) }));
 
 export const SaveKeyRequestSchema = SaveLlmKeyRequestSchema;
-export const SaveKeyResponseSchema = okOrError(z.object({ key: LlmKeyViewSchema }));
+export const SaveKeyResponseSchema = okOrError(z.object({ key: LlmKeyViewSchema, models: z.array(z.string().min(1)).default([]) }));
 export const ListKeysResponseSchema = okOrError(
   z.object({ keys: z.array(LlmKeyViewSchema), nextCursor: z.string().min(1).nullable().default(null) }),
 );

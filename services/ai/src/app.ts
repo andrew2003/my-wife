@@ -7,6 +7,7 @@ import {
   CustomCommandInputSchema,
   DegradedStatusSchema,
   SaveLlmKeyRequestSchema,
+  SwitchModelRequestSchema,
   SETTINGS,
 } from "@my-wife/contracts";
 import { randomUUID } from "node:crypto";
@@ -35,11 +36,14 @@ import {
 import { renderMessage } from "./i18n";
 import {
   createKeyValidator,
+  createModelCatalog,
+  ProviderUnknownError,
   InMemoryLlmKeyStore,
   LlmKeyService,
   parseKeyring,
   SecretsUnavailableError,
   type KeyValidator,
+  type ModelCatalog,
   type LlmKeyStore,
 } from "./keys";
 import { runHandoverTest, type HandoverFact } from "./handover";
@@ -118,6 +122,8 @@ export interface AiDeps extends ServiceDeps {
   keyStore?: LlmKeyStore;
   /** Decides whether a provider accepts a key; offline shape check by default. */
   keyValidator?: KeyValidator;
+  /** Lists the models a key may use (also the test call of a saved key); real HTTP by default. */
+  modelCatalog?: ModelCatalog;
   /**
    * The code-computed facts the handover questions are graded against, from the user's current
    * data. Defaults to none, which makes the test pass trivially (see docs/decisions.md).
@@ -390,7 +396,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   }));
   const keys = new LlmKeyService({
     store: deps.keyStore ?? new InMemoryLlmKeyStore(),
-    validator: deps.keyValidator ?? createKeyValidator(),
+    catalog: deps.modelCatalog ?? createModelCatalog(),
     ring,
     publish,
   });
@@ -400,9 +406,11 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     const parsed = SaveLlmKeyRequestSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_request" });
     try {
-      const key = await keys.save(userOf(req.headers["x-user-id"]), parsed.data);
-      return { ok: true, data: { key } };
+      const saved = await keys.save(userOf(req.headers["x-user-id"]), parsed.data);
+      return { ok: true, data: saved };
     } catch (error) {
+      if (error instanceof ProviderUnknownError)
+        return reply.code(422).send({ ok: false, error: "provider_unknown" });
       if (error instanceof SecretsUnavailableError)
         return reply.code(503).send({ ok: false, error: "secrets_unavailable" });
       throw error;
@@ -412,7 +420,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   // Switching a model: the candidate must pass the handover test before its key replaces the
   // active one. A failed test leaves the old model active. The key is never echoed or logged.
   app.post("/models/switch", async (req, reply) => {
-    const parsed = SaveLlmKeyRequestSchema.safeParse(req.body);
+    const parsed = SwitchModelRequestSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_request" });
     const header = req.headers["x-user-id"];
     if (typeof header !== "string" || header === "")
@@ -455,7 +463,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       return { ok: true, data: result };
     }
     try {
-      await keys.save(userId, input);
+      await keys.saveChosen(userId, input);
     } catch (error) {
       if (error instanceof SecretsUnavailableError)
         return reply.code(503).send({ ok: false, error: "secrets_unavailable" });
