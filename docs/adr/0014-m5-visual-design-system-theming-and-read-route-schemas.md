@@ -1,6 +1,6 @@
 # ADR 0014: M5 design system, skins, private art and read-route schemas
 
-Status: accepted (2026-11-28)
+Status: accepted (2026-11-28); superseded by ADR 0023 (2026-12-15) for the visual design, skins and screens. The locale and read-route decisions stay unless a later ADR changes them.
 
 ## Context
 

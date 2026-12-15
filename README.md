@@ -40,7 +40,7 @@ Prefer package-scoped commands. Repository-wide runs use `turbo run <task> --con
 
 ## Manual demo
 
-Click through the web app by hand as the demo account. Not for production: `DEMO_LOGIN=1` makes
+Click through the web app by hand as the demo account. Not for production. The sign-in helper is a dev-runner and end-to-end test tool only: it is never a button in the web UI (sign-in is Google with an allowlisted address, see `docs/spec/40-identity-onboarding.md`), and `DEMO_LOGIN=1` makes
 the dev runner throw at startup when `NODE_ENV=production`. Run each step in its own terminal from
 the repository root, in this order:
 
