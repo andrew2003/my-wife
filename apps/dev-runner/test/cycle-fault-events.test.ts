@@ -29,6 +29,8 @@ describe("cycle and fault events in the dev runner", () => {
     const delivered: string[] = [];
     runner = await startAll(config, {
       ephemeralPorts: true,
+      // The cycle below starts on 2026-11-02; keep the clock inside it instead of reading today.
+      rules: { now: () => new Date("2026-11-02T01:00:00.000Z") },
       onDelivered: (service, e) => void delivered.push(`${service}:${e.type}`),
     });
     await runner.publish(
