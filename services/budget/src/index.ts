@@ -95,3 +95,13 @@ export {
   type TransferQrInput,
   type TransferQrOptions,
 } from "./transfer-qr";
+export {
+  WEEK_SPLITS,
+  buildWeekLimits,
+  capManualWeekLimit,
+  deriveCategoryWeeklyLimits,
+  weeklyLimitsForRecord,
+  type CyclePlan,
+  type WeekLimitsInput,
+  type WeekSplit,
+} from "./cycle-plan";

@@ -10,6 +10,7 @@ import {
   type SettingKey,
 } from "@my-wife/contracts";
 import { t } from "./i18n";
+import { buildWeekLimits, type CyclePlan, type WeekSplit } from "./cycle-plan";
 import { RESERVED_SHORT_CODES } from "./transfer-codes";
 import { buildSampleBudget, type SampleCategoryTemplate } from "./sample-budget";
 import type { TransactionRecord } from "./transactions";
@@ -101,6 +102,8 @@ export interface SampleBudgetRecord {
    * their ids and short codes. Absent when there is no earlier cycle.
    */
   previousCycle?: PreviousCycleRef;
+  /** Cycle total, week split and week limits; absent on older records (even split). */
+  plan?: CyclePlan;
 }
 
 /** A change of plan data made from a sheet cell (ADR 0015); never a booked fact. */
@@ -1091,6 +1094,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
     const v = values[key];
     return ok(v) ? v : (SETTINGS[key].default as T);
   };
+  const isWeekSplit = (v: unknown): v is WeekSplit => v === "even" || v === "manual";
   const isPosInt = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
   const isZone = (v: unknown): v is string => {
     if (typeof v !== "string" || !v) return false;
@@ -1145,6 +1149,18 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
       roundingVnd: pick(values, "budget.weekly_limit_rounding_vnd", isPosInt),
       template: deps.template,
     });
+    const weekSplit = pick(values, "budget.week_split", isWeekSplit);
+    // A new draft always starts from the even split; hand-entered limits come from the user later.
+    const plan: CyclePlan = {
+      totalVnd: total,
+      weekSplit,
+      weekLimitsVnd: buildWeekLimits({
+        totalVnd: total,
+        weeks,
+        roundingVnd: pick(values, "budget.weekly_limit_rounding_vnd", isPosInt),
+        weekSplit: "even",
+      }),
+    };
     const now = deps.now();
     const accounts: BankAccount[] = (["spending", "savings", "penalty_savings"] as const).map(
       (kind) => ({
@@ -1169,6 +1185,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
     return {
       userId,
       cycle,
+      plan,
       accounts,
       categories: draft.categories.map((c) => ({
         id: deps.newId(),

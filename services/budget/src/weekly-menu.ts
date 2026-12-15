@@ -1,7 +1,7 @@
 import type { SampleBudgetStore } from "./onboarding";
 import { effectiveWeeklyLimit } from "./overspend";
 import { roundingFrom } from "./overview";
-import { buildWeeklyLimitPlan } from "./weekly-plan";
+import { weeklyLimitsForRecord } from "./cycle-plan";
 import type { SettingKey } from "@my-wife/contracts";
 
 /** Service-level defaults; callers may override them per request. */
@@ -240,11 +240,9 @@ export function createWeeklyMenuService(deps: WeeklyMenuDeps) {
     const settings = (await deps.readSettings?.(userId)) ?? {};
     const estimateSetting = settings["plan.menu_estimate_enabled"];
     const estimateEnabled = typeof estimateSetting === "boolean" ? estimateSetting : true;
-    const base = buildWeeklyLimitPlan({
-      cycleLimitVnd: food.cycleLimitVnd,
-      weeks: record.cycle.weeks,
-      roundingVnd: roundingFrom(settings),
-    })[req.weekIndex - 1]!;
+    const base = weeklyLimitsForRecord(record, food.cycleLimitVnd, roundingFrom(settings))[
+      req.weekIndex - 1
+    ]!;
     const limitVnd = effectiveWeeklyLimit(base, food.id, req.weekIndex, record.limitAdjustments);
 
     const menu = generateWeeklyMenu({
