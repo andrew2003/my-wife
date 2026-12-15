@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { RemarkResponseSchema } from "@my-wife/contracts";
 import type { Locale } from "./i18n";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -23,12 +23,6 @@ export function remarkScreen(pathname: string): string {
     .slice(0, 3);
   return parts.length === 0 ? "home" : parts.join("-");
 }
-
-// Shape of the `ai` service reply to POST /remarks; the text is already number-checked there.
-const RemarkResponseSchema = z.object({
-  ok: z.literal(true),
-  data: z.object({ text: z.string().min(1), source: z.enum(["model", "fallback"]) }),
-});
 
 export type RemarkResult =
   { status: "ready"; text: string; source: "model" | "fallback" } | { status: "error" };
