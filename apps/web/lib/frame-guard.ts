@@ -3,7 +3,7 @@
  * can carry a video frame, except the consented appeal frame sent to one dedicated path.
  */
 
-/** The only path that may carry an image: the appeal evidence frame (consent `vision_frame`). */
+/** The only path that may carry an image: the appeal evidence frame (ex-consent `vision_frame`, removed by ADR 0031). */
 export const APPEAL_FRAME_PATH = "/api/appeals/frame";
 
 /** Base64 runs this long are treated as binary payloads (a heartbeat or form never needs one). */

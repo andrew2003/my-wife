@@ -1,4 +1,4 @@
-import { ConsentKindSchema, type ConsentKind } from "@my-wife/contracts";
+import { ConsentKindSchema, REQUIRED_CONSENTS, type ConsentKind } from "@my-wife/contracts";
 import { translate, type Locale } from "../lib/i18n";
 import type { ConsentRecord, ExportResult } from "../lib/privacy";
 import { ScreenState, stateKeys } from "./screen-state";
@@ -16,6 +16,8 @@ export interface PrivacyViewProps {
   exportState: ExportState;
   deletionState: DeletionState;
   confirmOpen: boolean;
+  /** Inline message after a refused revoke; the screen stays usable. */
+  consentNotice?: "required" | null;
   onGrant: (kind: string) => void;
   onRevoke: (kind: string) => void;
   onExport: () => void;
@@ -49,13 +51,18 @@ export function PrivacyView(props: PrivacyViewProps) {
     <section className="privacy" aria-label={t("privacy.title")}>
       <h2>{t("privacy.consent.title")}</h2>
       <p>{t("privacy.consent.help")}</p>
+      {props.consentNotice === "required" ? (
+        <p role="alert">{t("privacy.consent.required_notice")}</p>
+      ) : null}
       <ul>
         {ConsentKindSchema.options.map((kind: ConsentKind) => (
           <li key={kind}>
             <strong>{t(`privacy.consent.${kind}`)}</strong>
             <p>{t(`privacy.consent.${kind}.help`)}</p>
             <p>{active.has(kind) ? t("privacy.consent.on") : t("privacy.consent.off")}</p>
-            {active.has(kind) ? (
+            {active.has(kind) && (REQUIRED_CONSENTS as readonly string[]).includes(kind) ? (
+              <p>{t("privacy.consent.required")}</p>
+            ) : active.has(kind) ? (
               <button type="button" className="button" onClick={() => props.onRevoke(kind)}>
                 {t("privacy.consent.revoke")}
               </button>

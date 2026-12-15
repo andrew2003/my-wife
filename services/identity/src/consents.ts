@@ -1,4 +1,4 @@
-import type { ConsentKind, SupervisionLevel } from "@my-wife/contracts";
+import { REQUIRED_CONSENTS, type ConsentKind, type SupervisionLevel } from "@my-wife/contracts";
 
 export type ConsentRecord = {
   userId: string;
@@ -80,3 +80,15 @@ export function effectiveSupervisionLevel(
   if (cameraGranted) return requested;
   return requested === "full" || requested === "graduated" ? "no_camera" : requested;
 }
+
+export function isRequiredConsent(kind: ConsentKind): boolean {
+  return (REQUIRED_CONSENTS as readonly ConsentKind[]).includes(kind);
+}
+
+/** Moments at which a consent is asked: the first evidence upload and raising wake-up to commit. */
+export const CONSENT_TRIGGERS = {
+  evidence_upload: "evidence",
+  wake_up_commit: "wake_photo",
+} as const satisfies Record<string, ConsentKind>;
+
+export type ConsentTrigger = keyof typeof CONSENT_TRIGGERS;

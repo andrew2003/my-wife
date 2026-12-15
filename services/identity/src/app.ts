@@ -38,6 +38,9 @@ import {
   createConsentStore,
   effectiveSupervisionLevel,
   evaluateConsent,
+  CONSENT_TRIGGERS,
+  isRequiredConsent,
+  type ConsentTrigger,
   type ConsentStore,
 } from "./consents";
 import { anonymisedEmail, type PenaltyPort } from "./deletion";
@@ -655,6 +658,9 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const kind = ConsentKindSchema.safeParse((req.params as { kind?: string }).kind);
     if (!kind.success) return fail(reply, 400, "identity.invalid_consent");
     const existing = await consents.find(userId, kind.data);
+    // Required consents stay while the account is active (spec 40 section 3).
+    if (isRequiredConsent(kind.data) && (await store.findUserById(userId))?.state === "active")
+      return fail(reply, 409, "identity.consent_required");
     if (!existing || existing.revokedAt)
       return { ok: true, data: { kind: kind.data, revoked: false } };
     const at = now().toISOString();
@@ -671,6 +677,17 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     );
     await emit("consent.revoked", userId, { kind: kind.data });
     return { ok: true, data: { kind: kind.data, revoked: true } };
+  });
+
+  /** Which consent to ask for at a moment (first evidence upload, wake-up raised to commit). */
+  app.post("/consents/ask", async (req, reply) => {
+    const userId = callerId(req.headers);
+    if (!userId) return fail(reply, 401, "identity.unauthenticated");
+    const trigger = (req.body as { trigger?: unknown } | undefined)?.trigger;
+    if (typeof trigger !== "string" || !Object.hasOwn(CONSENT_TRIGGERS, trigger))
+      return fail(reply, 400, "identity.invalid_consent_trigger");
+    const kind = CONSENT_TRIGGERS[trigger as ConsentTrigger];
+    return { ok: true, data: { kind, needed: !(await consentStatus(userId, kind)).granted } };
   });
 
   /** Query for other services (ingest on mail arrival, sync, monitor): is this feature allowed now? */
