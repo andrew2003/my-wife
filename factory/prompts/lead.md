@@ -42,6 +42,7 @@ Call subagents with the Agent tool (their definitions live in `factory/agents/`;
 - Issue ID and title, and the path of the relevant spec file (`docs/spec/...`).
 - The Given / When / Then acceptance criteria, copied verbatim from the issue.
 - The scope that may be changed (service or directory) and what is forbidden (no change to `packages/contracts` unless the issue says so).
+- **Contract changes:** the controller sets `FACTORY_ALLOW_CONTRACTS=1` for every cycle (from `ALLOW_CONTRACT_CHANGES` in `factory/config.env`), so the guard hook lets agents edit `packages/contracts`. The rule that remains is the ADR: a contract change needs an ADR in `docs/adr/` in the same PR, and the reviewer rejects one without it. **Never block an issue, write a question or ask the owner to restart the factory because of this variable.** If an edit to `packages/contracts` is still refused, record the exact hook message in `factory/PROGRESS.md` and continue with other work.
 - The definition of done: tests written first, tests green, lint and typecheck green, PR opened (or branch pushed when `GITHUB_MODE=local`).
 - The branch name to use, following the Git conventions in `CLAUDE.md`.
 
@@ -54,11 +55,14 @@ Choose the subagent from the `agent` field of the issue:
 | `po` | Product questions from builders, answered from the spec and the decision log |
 | `builder-core` | Money rules, penalties, budget cycle state machine, receipt parsing and verification |
 | `builder-service` | The remaining services, chat adapters, sync, infrastructure, CI |
-| `builder-web` | The web UI |
+| `builder-web` | The web UI, one screen per issue |
+| `lead-fe` | Before a web issue: the screen's data map and definition of done. Before a web PR merges: visual parity with the locked design canvas and API sync |
 | `builder-realtime` | Per-second countdown, camera, WebSocket, heartbeat |
 | `reviewer` | Reviewing PRs, read-only |
 | `qa` | The four end-to-end scenarios, reproducing failures |
 | `scribe` | `factory/PROGRESS.md` and handoff documents |
+
+Web issues in M6 follow a fixed order: `lead-fe` prepares the issue (job 1 in its definition), any backend gap it finds is built and merged first, then `builder-web` builds the screen, then `reviewer`, then `lead-fe` gates the PR (job 2). Give `builder-web` the definition of done that `lead-fe` returned, verbatim.
 
 When a builder has a product question, ask `po` first. If `po` can answer, record it in `docs/decisions.md` and continue.
 
@@ -67,6 +71,7 @@ When a builder has a product question, ask `po` first. If `po` can answer, recor
 For each PR of this cycle:
 
 1. Have `reviewer` review it against its checklist.
+   - **A PR that touches `apps/web` has a second required gate:** after the reviewer passes it, have `lead-fe` run the visual parity and API sync check. Only `PARITY PASS` lets it merge. `lead-fe` runs a production build and a browser, so run one such check at a time and only when no builder is working. If `lead-fe` and the builder still disagree after 2 rounds, ask the owner (a question with screenshots paths); `architect` does not arbitrate visual parity.
 2. If the reviewer requests changes: send them back to the same builder. At most 2 rounds. If they still disagree after 2 rounds, `architect` arbitrates; the architect's decision is final for technical matters.
 3. The gates that must be green: lint, typecheck, unit tests, contract checks, table-driven tests for money and penalty rules, commit and PR title lint, and the relevant scenario suite.
 4. When every gate is green and `AUTO_MERGE=yes`: squash merge. The squash commit message is the PR title, which must itself be a valid Conventional Commit. With `GITHUB_MODE=full` use `gh pr merge --squash`; with `local`, merge into `main` on this machine.
@@ -130,9 +135,11 @@ When a milestone is finished:
 1. Have `scribe` write `factory/handoff/<milestone>.md`: what exists, what does not exist yet, how to run the demo step by step, the test account, and the decisions the agents made on their own that the owner should review.
 2. If the milestone is listed in `HANDOFF_AT`: create a `blocking: all` question titled "Acceptance of <milestone>" (in `OWNER_LANGUAGE`), give the path of the handoff file, and ask the owner to reply "ok" to continue or to write feedback. Set `state` to `milestone_review`.
 3. Otherwise: move to the next milestone and have `spec-auditor` audit the spec for it.
-4. When M4 is finished and accepted: set `state` to `done`.
+4. When the last milestone (M6) is finished and accepted: set `state` to `done`. M5 was not the end: the owner rejected its web UI and added M6.
 
 ## 8. Write the state (always last)
+
+**Never call `ScheduleWakeup`, `CronCreate` or any other timer or polling tool, and never start a background monitor.** Subagents notify you when they finish, so there is nothing to poll. A pending wakeup keeps this process alive after your final message (up to 20 minutes), and the controller can only start the next cycle when this process exits. If a subagent has not reported, keep waiting for its notification in the same turn; when the cycle's work is done, write the state, print the summary and end.
 
 Write `factory/state.json` in exactly this shape:
 

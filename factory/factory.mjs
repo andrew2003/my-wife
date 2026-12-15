@@ -313,6 +313,52 @@ async function sleepWatch(ms) {
   return true;
 }
 
+// ---------- idle watchdog ----------
+// A cycle is idle when the lead and its subagents wrote nothing for IDLE_KILL_MINUTES
+// and no command they started is still running. That is the state of a lead that has
+// finished but keeps a timer pending; a long test run or build is never idle.
+function claudeProjectDir() {
+  return path.join(os.homedir(), '.claude', 'projects', ROOT.replace(/[^a-zA-Z0-9]/g, '-'));
+}
+function listSessionFiles() {
+  try { return fs.readdirSync(claudeProjectDir()).filter((n) => n.endsWith('.jsonl')); } catch { return []; }
+}
+function transcriptActivity(known) {
+  const dir = claudeProjectDir();
+  let last = 0;
+  for (const name of listSessionFiles()) {
+    if (known.has(name)) continue; // sessions that existed before this cycle (for example the owner's own)
+    try { last = Math.max(last, fs.statSync(path.join(dir, name)).mtimeMs); } catch {}
+    const sub = path.join(dir, name.replace(/\.jsonl$/, ''), 'subagents');
+    try { for (const s of fs.readdirSync(sub)) { try { last = Math.max(last, fs.statSync(path.join(sub, s)).mtimeMs); } catch {} } } catch {}
+  }
+  return last;
+}
+function descendantCount(pid) {
+  let n = 0;
+  const queue = [pid];
+  while (queue.length && n < 500) {
+    const r = sh('pgrep', ['-P', String(queue.shift())]);
+    for (const line of r.out.split(/\s+/).filter(Boolean)) { n += 1; queue.push(line); }
+  }
+  return n;
+}
+
+// Environment for the agents. The guard hook reads FACTORY_ALLOW_CONTRACTS from the process
+// environment, and only the controller can set it, so the owner's choice lives in config.env
+// (ALLOW_CONTRACT_CHANGES) and is applied here on every cycle. An ADR is still required.
+function agentEnv(c) {
+  const env = { ...process.env };
+  const allow = /^(yes|true|1)$/i.test(String(c.ALLOW_CONTRACT_CHANGES ?? 'yes').trim());
+  if (allow) env.FACTORY_ALLOW_CONTRACTS = '1';
+  else delete env.FACTORY_ALLOW_CONTRACTS;
+  // `claude -p` stops subagents that are still running 10 minutes after the lead's last turn, which
+  // cuts long QA runs and makes the next cycle start them again. Wait for them instead; the idle
+  // watchdog (IDLE_KILL_MINUTES) still ends a cycle in which nothing is running.
+  env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = '0';
+  return env;
+}
+
 function runClaude(cycle, parallel) {
   const c = cfg();
   const mc = machine();
@@ -329,12 +375,30 @@ function runClaude(cycle, parallel) {
   if (c.MAX_TURNS) args.push('--max-turns', String(c.MAX_TURNS));
   if (c.CLAUDE_EXTRA_ARGS) args.push(...c.CLAUDE_EXTRA_ARGS.split(/\s+/).filter(Boolean));
   lastOutput = '';
+  const idleMinutes = Number(c.IDLE_KILL_MINUTES ?? 5);
+  const knownSessions = new Set(listSessionFiles());
   return new Promise((resolve) => {
-    child = spawn(claudeBin(), args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn(claudeBin(), args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: agentEnv(c) });
+    const startedAt = Date.now();
+    let lastOut = startedAt;
+    let idleKilled = false;
+    const watchdog = idleMinutes > 0 ? setInterval(() => {
+      const me = child;
+      if (!me || idleKilled) return;
+      const last = Math.max(startedAt, lastOut, transcriptActivity(knownSessions));
+      if (Date.now() - last < idleMinutes * 60000) return;
+      if (descendantCount(me.pid) > 0) return;
+      idleKilled = true;
+      log(`The agents have been silent for ${idleMinutes} min with no command running. Ending this cycle so the next one can start.`);
+      try { me.kill('SIGINT'); } catch {}
+      setTimeout(() => { try { me.kill('SIGTERM'); } catch {} }, 10000).unref();
+      setTimeout(() => { try { me.kill('SIGKILL'); } catch {} }, 25000).unref();
+    }, 30000) : null;
     const pipe = (stream, tag) => {
       let buf = '';
       stream.on('data', (d) => {
         buf += d.toString();
+        lastOut = Date.now();
         const parts = buf.split('\n');
         buf = parts.pop();
         for (const l of parts) if (l.trim()) { log(l, tag); lastOutput = (lastOutput + '\n' + l).slice(-4000); }
@@ -344,7 +408,7 @@ function runClaude(cycle, parallel) {
     pipe(child.stdout, 'claude');
     pipe(child.stderr, 'claude!');
     let settled = false;
-    const finish = (code) => { if (settled) return; settled = true; child = null; resolve(code); };
+    const finish = (code) => { if (settled) return; settled = true; if (watchdog) clearInterval(watchdog); child = null; resolve(idleKilled ? 0 : code); };
     child.on('error', (e) => { log('Could not start Claude Code: ' + e.message); finish(127); });
     // Use 'exit' instead of 'close': grandchildren of Claude Code may keep the pipes open after it exits.
     child.on('exit', (code, signal) => {
@@ -845,7 +909,7 @@ async function cmdStatus(args) {
   } else say('\nWORK: no backlog yet (it is generated during milestone M0).');
 
   const it = intake();
-  const order = ['M0', 'M1', 'M2', 'M3', 'M4'];
+  const order = ['M0', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6'];
   const cur = Math.max(0, order.indexOf(st.milestone || 'M0'));
   const need = [];
   for (const [m, keys] of Object.entries(NEEDED_BY)) {

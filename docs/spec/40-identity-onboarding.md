@@ -1,69 +1,77 @@
 # Identity and onboarding
 
-Owner: `identity` (accounts, sessions, settings, consents, keys, invitations, export/delete) with the gateway in front. Onboarding screens live in `apps/web` and call `identity`, `schedule`, `budget` and `rules`.
+Owner: `identity` (accounts, sessions, settings, consents, keys, the sign-in allowlist) with the gateway in front. First-time setup screens live in `apps/web` and call `identity`, `schedule`, `budget`, `notify` and `rules`.
 
-## 1. Sign-in and invitations
+## 1. Sign-in and the allowlist
 
-- Sign-up is by invitation only. An invitation has a token, an expiry (`identity.invitation_ttl_days`), and is single-use. `identity.max_users` caps the active user count.
-- `LOGIN_METHOD` (setup form) is `google` (Google sign-in) or `magic_link` (an expiring link to the invited email, `identity.magic_link_ttl_minutes`). Sessions last `identity.session_ttl_days`. The gateway is the only external entry point and verifies the session.
+- The only sign-in method is Google with a Gmail address. There is no magic link, no invitation link and no sample-account button.
+- The admin keeps an **allowlist** of Gmail addresses (`50-admin.md`). A Google account whose verified address is not on the list is refused with a plain message and no account is created. `identity.max_users` caps the list.
+- Sessions last `identity.session_ttl_days`. The gateway is the only external entry point and verifies the session.
 - Google scope for Sheets and Calendar integration is the narrow `drive.file` scope plus Calendar events (see `41-sync.md`); that is a separate consent from sign-in.
 
-Account state machine: `invited` -> `active` -> `closing` -> `closed`; also `suspended` (admin).
+Account state machine: `allowed` -> `onboarding` -> `active`; also `suspended` (admin).
 
 | From | Trigger | To |
 | --- | --- | --- |
-| `invited` | user accepts a valid invitation | `active` (default settings created) |
-| `active` | user requests deletion | `closing` after an export is offered |
-| `closing` | no suspended or due penalty remains | `closed` (personal data erased, anonymized audit remains) |
-| `closing` | suspended or due penalties remain | stays `closing` with only the penalty ledger and payment verification until settled; trial ends immediately |
-| `active` | admin suspends | `suspended` |
+| `allowed` | first Google sign-in with a listed address | `onboarding` (default settings created) |
+| `onboarding` | every required setup item is complete and the commitment is signed | `active` |
+| `onboarding` | the user signs in again before finishing | `onboarding`, resumed at the first incomplete step |
+| `active` | admin suspends or removes the address from the allowlist | `suspended` |
+| `suspended` | admin restores | `active` |
 
-Deleting the account never erases suspended penalties (final decision).
+A suspended account keeps its penalty ledger; suspended and due penalties are never erased. The user cannot delete the account from the web.
 
 ## 2. Settings
 
 `identity` stores the per-user settings table and publishes `user.updated` with a changed-keys list. Every business setting in `02-defaults.md` is a setting with a default and an owner service. Changes go through one function that classifies the change as tightening or loosening (the rule function lives in `rules`); loosening carries an `effective_from`. Each change is written to `audit_log`.
 
-Settings include: time zone, locale (`vi`, `en`, default from `UI_LANGUAGE`), channel and quiet hours, week start day, supervision windows, routines, budget settings, model choices. The change history is visible to the user.
+Settings include: time zone, locale (`vi`, `en`, default from `UI_LANGUAGE`), channel and quiet hours, week start day, supervision windows, routines, budget settings, look and forms of address, own chat commands. The change history is visible to the user.
+
+Time zone change: every clock time the user set (blocks, routines, quiet hours, digests) keeps its clock value and is re-scheduled in the new zone; reminders, jobs and calendars are re-synced at once. The running week and the running cycle keep the closing instant they already had; the new zone applies from the next week.
 
 ## 3. Consents
 
-Separate, revocable, versioned consents with a text version: `camera` (face analysis in the browser), `vision_frame` (single frame to a vision model on appeal or ambiguity), `wake_photo` (photo through chat and an LLM provider), `email` (forwarded bank mail), `bank` (reading transaction facts), `google_sync` (Sheets and Google Calendar), `apple_calendar_sync` (Apple Calendar through CalDAV, with an app-specific password stored encrypted). A feature that needs a consent is unavailable until granted, and revoking it stops the feature immediately. Changing the consent text means requesting consent again.
+Versioned consents with a text version: `camera` (face analysis in the browser), `wake_photo` (photo through chat and an LLM provider), `evidence` (evidence files read with the help of the user's model), `email` (forwarded bank mail), `bank` (reading transaction facts), `google_sync` (Sheets and Google Calendar), `apple_calendar_sync` (Apple Calendar through CalDAV, with an app-specific password).
+
+`camera`, `email` and `bank` are **required**: they are given in first-time setup and cannot be revoked while the account is active. If the browser blocks the camera, a monitored session cannot start, the user is warned on the spot with the steps to allow it, and a monitored block that starts without a session is handled as a late start (`21-monitor.md`). `wake_photo` is required while the wake-up routine is at `commit`. The sync consents are optional and revocable; revoking stops that feature at once.
 
 ## 4. Keys and tokens
 
-LLM keys and Google tokens are encrypted at rest (AES-256-GCM, master key from an environment variable, `key_id` per row for rotation), never returned by any API, never logged. A key is verified by a test call when saved.
+LLM keys, Google tokens, the Apple app-specific password and the user's chat bot credentials (ADR 0022) are encrypted at rest (AES-256-GCM, master key from an environment variable, `key_id` per row for rotation), never returned by any API, never logged. A key is verified by a test call when saved.
 
 ## 5. Tenancy
 
 Every table has `user_id` with PostgreSQL row-level security. A request carries the verified user id; services set it on the connection for each request.
 
-## 6. Export and deletion
+## 6. Data the user can take out
 
-The user can download all of their data (machine-readable archive) at any time; the archive link lives `identity.export_ttl_hours`. Deletion follows the account state machine above.
+There is no "download all my data" and no account deletion in the web (owner decision). What the user can export: budget history per week and per cycle, and the timetable, both to Google Sheets (`41-sync.md`).
 
-## 7. Onboarding
+## 7. First-time setup
 
-First sign-in flow, every step skippable, reopenable from settings:
+Shown only on the first sign-in, and resumed if it was left unfinished; never shown again once the account is `active`. Each item is marked required or optional on the screen. Screens and fields are in `60-web.md` section 4.
 
-1. **Tour** of each screen (schedule, budget, inbox, settings).
-2. **Demo account:** read-only-ish sample data so the user can click everything before configuring.
-3. **Setup checklist**, each step with a real check:
-   - Connect Telegram or Discord: the bot sends a test message.
-   - Enter an LLM key: the bot makes a test call.
-   - Create the bank mail forwarding filter: wait for a test mail (and show the Gmail confirmation code).
-   - Allow notifications and the camera; install the web app on the home screen; allow the bot to ring during Do Not Disturb.
-4. **Q&A to generate templates** (every question skippable).
-5. **Review and sign the commitment contract**, start trial mode.
+1. **Language and tour:** choose `vi` or `en` (required); a tour of the seven tabs (skippable).
+2. **Schedule and budget:** one merged form (optional; unanswered questions use the standard templates below).
+3. **Connections**, each with a real check:
+   - The user's own chat bot (required): Telegram bot token and bot username, or Discord bot token, application id and public key; the user sends the six-digit code shown on the screen to the bot and the step passes when `notify` receives it.
+   - The LLM API key (required): the provider is recognized from the key and a test call must succeed. Nothing else is asked.
+   - Time zone (required, prefilled from the browser).
+   - Camera permission (required): passes when a preview frame is analysed on the device.
+   - Google or Apple Calendar (optional).
+4. **Bank mail** (required): the user commits that bank receipts arrive at the sign-in Gmail address; creates at least one `penalty_savings` account (the default kind of the first account) and one `spending` account with every field of `10-budget.md`; follows the Gmail forwarding guide to the per-user address (`11-ingest.md`); sends one test transaction, and the step passes when `ingest` reads it.
+5. **Commitment:** review and sign the commitment contract; trial mode starts.
 
-Questions and defaults:
+Everything entered is stored once in the owning service and shown later on its editing screen; nothing is asked again.
+
+Questions and defaults of step 2:
 
 | Template | Questions | If unanswered |
 | --- | --- | --- |
 | Schedule | Fixed work or study hours, preferred wake-up time, sleep hours, meals, recurring activities, best focus hours | Standard day template |
-| Budget | Total budget or income per cycle, weeks per cycle, fixed expenses, savings goal, banks in use | Standard category set split by sample ratios |
+| Budget | Total budget per cycle, weeks per cycle, fixed expenses, savings goal | Standard category set split by sample ratios |
 
-Starter packs: student, regular-hours worker, freelancer with irregular income. Routine levels in the starter: sleep and meals at `track`; wake-up at `remind`, the user opts into `commit`.
+Routine levels at the start: sleep and meals at `track`; wake-up at `remind`, the user opts into `commit`.
 
 Standard day template (every time editable):
 
@@ -84,15 +92,17 @@ The standard budget category set follows the sample set in `10-budget.md` (food,
 
 ## 8. Events
 
-Published: `user.invited`, `user.activated`, `user.updated`, `user.suspended`, `user.closing`, `user.closed`, `consent.granted`, `consent.revoked`, `llm_key.saved`, `llm_key.invalid`, `onboarding.step_completed`, `export.ready`.
+Published: `user.allowed`, `user.activated`, `user.updated`, `user.suspended`, `consent.granted`, `consent.revoked`, `llm_key.saved`, `llm_key.invalid`, `onboarding.step_completed`, `onboarding.completed`.
 
-Consumed: `incident.*` (display), `penalty.*` (closing gate), `trial.ended`.
+Consumed: `incident.*` (display), `channel.linked`, `receipt.test_read` (setup checks), `trial.ended`.
 
 ## 9. Acceptance
 
-1. Given an invitation older than its TTL, When the user opens it, Then sign-up is refused.
-2. Given consent `camera` is revoked, Then monitoring with camera is unavailable at once and the level drops to `no_camera`.
-3. Given a stored LLM key, Then no response contains it.
-4. Given a user with suspended penalties requests deletion, Then the account stays `closing` and trial ends.
-5. Given two users, Then user A cannot read user B's rows even with a direct query using A's session (RLS test).
-6. Given a skipped Q&A, Then the standard templates are generated and editable.
+1. Given a Gmail address that is not on the allowlist, When the user signs in with Google, Then sign-in is refused and no account exists.
+2. Given an account that is `active`, When the user signs in again, Then first-time setup is not shown.
+3. Given a required setup item is incomplete, Then the account stays `onboarding` and the item is named on the screen.
+4. Given a stored LLM key or bot token, Then no response contains it.
+5. Given the browser blocks the camera, When a monitored session is started, Then it does not start and the user sees the warning with the steps to allow it.
+6. Given two users, Then user A cannot read user B's rows even with a direct query using A's session (RLS test).
+7. Given skipped schedule and budget questions, Then the standard templates are generated and editable.
+8. Given the time zone changes on Wednesday, Then every block keeps its clock time, the running week closes at the instant it already had, and the next week closes at the end of its last day in the new zone.

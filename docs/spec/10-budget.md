@@ -12,7 +12,8 @@ The budget service owns: budget cycles, budget categories, bank accounts, the we
 | --- | --- |
 | `budget_cycle` | `id`, `user_id`, `sequence` (1,2,3...), `weeks`, `first_day`, `state`, `opened_at`, `closed_at`, `commitment_id` |
 | `budget_category` | `id`, `name`, `short_code` (unique per user, not reserved), `priority` (`need`/`should`/`want`/`fund`), `kind` (`fixed`/`variable`), `counts_toward_surplus`, `bank_account_id`, `cycle_limit_vnd`, `want_order` (for `want`) |
-| `bank_account` | `id`, `name`, `code` (user-defined, for `MW-DC-...`), `kind` (`spending`/`penalty_savings`/`savings`), `email_notifications_confirmed` |
+| `bank_account` | `id`, `name`, `code` (user-defined, for `MW-DC-...`), `kind` (`spending`/`penalty_savings`/`savings`), `bank_bin`, `account_number` (full, needed for the VietQR payload), `holder_name`, `mail_sender`, `mail_subject_keyword`, `email_notifications_confirmed` |
+| `budget_cycle_plan` | `cycle_id`, `total_vnd`, `week_split` (`even`/`manual`), `week_limits_vnd[]` |
 | `weekly_plan` | `cycle_id`, `week_index`, `limits[]`, `items[]`, `menu[]`, `shopping_list[]` |
 | `planned_item` | `id`, `category_id`, `number` (01...), `amount_vnd`, `transfer_code`, `status` |
 | `transaction` | `id`, `receipt_id`, `bank_account_id`, `direction` (`in`/`out`), `amount_vnd`, `occurred_at`, `memo`, `counterparty`, `transaction_type`, `reconciliation_result`, `category_id?`, `planned_item_id?`, `cycle_id`, `week_index`, `linked_transaction_id?`, `adjustment_of?` |
@@ -22,7 +23,11 @@ The budget service owns: budget cycles, budget categories, bank accounts, the we
 | `wishlist_item` | `id`, `name`, `price_vnd`, `saved_vnd` |
 | `learned_payee` | `counterparty_key`, `category_id`, `scope` (`once`/`payee`/`payee_and_amount`), `amount_vnd?` |
 
-Money is integer VND. Weekly limit of a variable category = `round_to(cycle_limit / cycle_weeks, weekly_limit_rounding_vnd)`; the last week of the cycle receives the remainder so the weekly limits sum to the cycle limit. `fund` categories have only a cycle limit and a cycle-level code.
+Money is integer VND. The user enters one amount per category for the whole cycle; there is no per-week amount per category. The cycle total is split over the weeks either evenly (`even`: computed, not editable, rounded to `weekly_limit_rounding_vnd` with the remainder in the last week) or by hand (`manual`: each week is capped by what is left of the total and the weeks must sum to the total). The weekly limit of a variable category is derived: `cycle_limit * week_limit / cycle_total`, rounded to `weekly_limit_rounding_vnd`, the last week receiving the remainder so the weekly limits sum to the cycle limit; with an even split this is `cycle_limit / cycle_weeks`. `fund` categories have only a cycle limit and a cycle-level code.
+
+Each category is managed by exactly one bank account. The amount to fund into an account is the sum of its categories. The plan is valid only when the categories sum to the cycle total, every category has an account and a transfer code, a `want` category exists, and at least one `penalty_savings` and one `spending` account exist with complete fields. The plan (cycle, categories, accounts, rewards and penalties, transfer list) is edited only on the budget sheet (`60-web.md`); every other screen is read-only.
+
+History: each closed week and cycle keeps a summary (limits, spent, remaining, fault points, penalties) that the user can read and export to Google Sheets.
 
 ## 3. Cycle state machine
 
@@ -106,9 +111,9 @@ Per `docs/decisions.md`: unknown spend after `budget.unknown_deadline_hours`, un
 
 ## 8. Overspending, exceptions and surplus
 
-- Week close: for each category, `excess = max(0, spent - weekly_limit)`. Spent includes appeal-adjusted amounts.
+- Week close: for each category, `excess = max(0, spent - weekly_limit)`. Spent includes amounts adjusted by a category correction.
 - `want`, `should`, `fixed` variable: overspend penalty = `penalty.overspend_percent` of the excess. The limit deduction is applied to the next week's limit of the same category (for the last week of a cycle, the first week of the next cycle's same category, if it exists; otherwise recorded as penalty debt). `budget` emits `overspend.detected`; `rules` creates the penalty ledger entry (see `12-rules.md`).
-- `need`: by default (`penalty.need_overspend_mode` = `penalize`) overspend is penalized like other groups, with appeal allowed, and the bot may propose a limit raise. With `warn_only` it raises a warning and an optional limit-raise proposal, and no penalty.
+- `need`: by default (`penalty.need_overspend_mode` = `penalize`) overspend is penalized like other groups (a wrongly booked receipt can be corrected), and the bot may propose a limit raise. With `warn_only` it raises a warning and an optional limit-raise proposal, and no penalty.
 - Exceptions: up to `budget.exceptions_per_cycle` per cycle, claimed by the user before the week closes; the excess is funded from the contingency fund and is not penalized. The contingency fund balance cannot go below zero.
 - Surplus at cycle end = sum of positive remainders (limit minus spent) of categories with `counts_toward_surplus` on; fixed categories never contribute. Split: `surplus_share_savings_percent` to savings, `surplus_share_future_purchases_percent` to future purchases, remainder to `surplus_remainder_target`. Rounding: the remainder takes the leftover VND so the shares sum exactly.
 - Penalty savings is separate: penalties never count toward fixed savings contribution or the surplus split.

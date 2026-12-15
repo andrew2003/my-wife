@@ -25,6 +25,18 @@ A `closed` cycle gets one last update and then is left alone.
 
 The user chooses Google Calendar, Apple Calendar, both or none in settings. Apple Calendar uses iCloud CalDAV with an app-specific password, stored encrypted, with its own consent `apple_calendar_sync`. Both push to a dedicated calendar the app creates. Tasks and routine blocks of the active and next weeks (`sync.calendar_horizon_weeks`) are mirrored as events with a stable external id (`task.id`). Create, update, move and delete follow the schedule. Events carry no sensitive data beyond title and time (user can choose to mask titles). Lunar recurrences are pushed as concrete solar-date events.
 
+Calendar rules (owner decision):
+
+1. The web is the source of truth. Events are pushed one way to the dedicated calendar; an edit made in Google or Apple is overwritten on the next sync and reported.
+2. One stable event id (`task.id` or the routine block id) is shared by both providers, so the same block is the same event everywhere.
+3. A sync runs after every schedule change (debounced) and automatically every `sync.calendar_auto_interval_minutes`; each provider also has "sync now".
+4. One setting, `sync.calendar_content`, says what is synced (schedule blocks, routines, reminders before blocks and their lead time) and applies to both providers.
+5. After every sync a reconciliation compares the web's events with each provider's events for the horizon: missing, extra and different events are repaired automatically and listed; the result (time, counts, differences) is shown in the calendar connection screen. A failure is never silent: it shows there and creates an action item.
+
+Acceptance of calendar sync is tested against real Google and Apple calendars of a test account, not only against mocks.
+
+Exports: the timetable and the budget history (per week and per cycle) can be exported to a Google Sheet on demand; an export is a one-way write of a new tab and is never read back.
+
 Importing existing Google Calendar events as busy blocks is after the demo.
 
 ## 4. Sync state machine (per link)
@@ -61,3 +73,10 @@ Published: `sync.sheet_created`, `sync.synced`, `sync.failed`, `sync.link_revoke
 4. Given a Google API 429, Then the service backs off and ends in `ready` without data loss.
 5. Given the consent is revoked, Then no further calls to that provider are made.
 6. Given Apple Calendar is chosen, Then the schedule is pushed with the same behaviour and tests as Google Calendar.
+
+Additional acceptance (2026-12-15):
+
+- Given a block is moved in the web, Then within the debounce both calendars show the new time under the same event id.
+- Given an event is edited in Google Calendar, Then the next sync restores it and the reconciliation lists one repaired difference.
+- Given a provider returns an error after the retries, Then the connection screen shows the error and an action item exists.
+- Given a history export, Then a new tab holds the closed weeks or cycles and nothing is read back from it.

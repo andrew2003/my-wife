@@ -1,6 +1,6 @@
 # Notify service
 
-Owner: `notify`. Delivery of every message to the user over Telegram, Discord and web push; the in-app inbox; quiet hours; digests; questions with quick-reply buttons. Telegram and Discord sit behind one shared adapter interface (grammY, discord.js).
+Owner: `notify`. Delivery of every message to the user over Telegram, Discord and web push; the in-app conversation; action items; quiet hours; digests; questions with quick-reply buttons. Telegram and Discord sit behind one shared adapter interface. Each user connects their own bot (ADR 0022).
 
 ## 1. Message classes
 
@@ -15,7 +15,7 @@ Quiet hours (`notify.quiet_hours`): only wake-up and urgent messages are sent. A
 
 ## 2. Channel adapter interface
 
-`ChatChannel` (contract in `packages/contracts`): `send(message)`, `sendQuestion(message, buttons)`, `parseReply(update)`, `sendPhotoRequest`, `receivePhoto`, `link(userToken)`, `health()`. Implementations: Telegram, Discord. The user picks the channel; the link flow sends a test message and records a `channel_link`. Zalo is out of scope.
+`ChatChannel` (contract in `packages/contracts`): `send(message)`, `sendQuestion(message, buttons)`, `parseReply(update)`, `sendPhotoRequest`, `receivePhoto`, `link(userToken)`, `health()`. Implementations: Telegram, Discord. The user picks the channel and enters the credentials of their own bot (Telegram: bot token and bot username; Discord: bot token, application id and public key). The link flow shows a six-digit code; the user sends it to the bot and `notify` records a `channel_link` when the code arrives. Updates arrive by webhook per user; sending is an HTTPS call with the user's token, with no long-lived client per user. Zalo is out of scope.
 
 ## 3. Questions and replies
 
@@ -34,9 +34,26 @@ State machine:
 
 A reply is idempotent: the second tap on a button of an answered question changes nothing. A reply from a chat identity not linked to the user is ignored. Replies from chat are data; free text is passed to `ai` as a user message.
 
-## 4. Inbox
+## 4. Conversation and action items
 
-A list of every bot message and pending question, filterable by service and state, with the buttons usable from the web. Retention `notify.inbox_retention_days`. Anomaly questions from `budget` show here with the same buttons.
+**Conversation** ("Messages"): every bot message and question, with the buttons usable from the web, filterable by service and state. Retention `notify.inbox_retention_days`. Wherever other specs say "inbox", they mean this conversation.
+
+**Action items** ("To do"): the list of things the user must act on, computed from current state by the owning services and collected by `notify`. An item has `kind`, `owner_service`, `ref`, `title` key and parameters, `due_at?` and a link to where it is resolved. It exists while its condition is true and disappears when it is resolved; there is no read or unread state and no informational item.
+
+| Kind | Exists while |
+| --- | --- |
+| `fault_pending_reason` | a fault is in `pending_reason` |
+| `penalty_due` | a penalty is `due` |
+| `transaction_unassigned` | a transaction waits for a category |
+| `template_confirmation` | a new mail template waits for confirmation |
+| `balance_mismatch` | a balance check found a difference |
+| `cycle_funding` | a transfer of the transfer list is not confirmed by receipt |
+| `commitment_unsigned` | the next cycle's commitment is not signed and the cycle is near |
+| `channel_unhealthy` | the chat bot, the API key, bank mail forwarding or a calendar link fails |
+| `setup_incomplete` | an optional setup item is still empty |
+| `question_open` | a bot question waits for an answer |
+
+Digest rule: the bot sends an action-item digest only when the list is not empty, at the digest times, and never repeats an item it has already sent a message about (an item is mentioned again only when its `due_at` comes within `notify.todo_due_reminder_hours`).
 
 ## 5. Web push
 
@@ -62,3 +79,8 @@ Consumed: `ask.*` (questions), `penalty.issued`, `penalty.due`, `urgent.sent`, `
 4. Given the chat adapter is down, Then the message is in the inbox, a retry follows the backoff, and `notify.delivery_failed` is emitted after retries.
 5. Given two urgent messages within 5 minutes, Then one is sent.
 6. Given a question that expires, Then `notify.question_expired` triggers the owning service's deadline rule.
+7. Given no open action item at the digest time, Then no action-item digest is sent.
+8. Given an item the bot already messaged about, Then the next digest does not list it again.
+9. Given a fault leaves `pending_reason`, Then its action item is gone on the next read.
+10. Given a wrong six-digit code or a message from another chat identity, Then the channel is not linked.
+11. Given a stored bot token, Then no API response or log line contains it.

@@ -6,7 +6,7 @@ This file records the project owner's final decisions. When it conflicts with `d
 
 - The demo includes **everything** the spec describes: both Telegram and Discord, self-learning receipt templates, Sheets and Calendar sync, the lunar calendar, onboarding, and the admin page.
 - After the demo: Zalo, accountability partner, camera spoofing countermeasures, importing existing Google Calendar events, bill and subscription reminders, the "bad day" button, cycle report, voice messages, general email management.
-- The work is organized as milestones M0–M4 in the milestone plan. The P0–P4 roadmap and the manual workflow tips in the source document are superseded.
+- The work is organized as milestones M0–M6 in the milestone plan. The P0–P4 roadmap and the manual workflow tips in the source document are superseded.
 
 ## Language and Git
 
@@ -55,16 +55,21 @@ Use these English terms in identifiers, contracts and documentation.
 | điểm lỗi / sổ lỗi | fault points / fault ledger | Accumulated hard faults |
 | mốc phạt | penalty threshold | Fault-point level that triggers a penalty |
 | thẻ miễn | waiver | A limited number of forgiven faults per week |
-| kháng cáo | appeal | The user's request to review a fault or a classification |
+| trả lời lỗi | fault answer | The reason and the evidence the user sends on a fault's card; replaces the separate appeal |
+| bằng chứng | evidence | A file (image or PDF) of a kind accepted for the fault type, checked by code |
+| việc cần xử lý | action item | Something the user must act on, computed from state; disappears when resolved |
+| bảng ngân sách / bảng thời khoá biểu | budget sheet / timetable sheet | The only screens where the plan and the timetable are edited |
+| bản thiết kế đã khoá | locked design canvas | The owner-approved design of every screen; the visual contract |
+| danh sách được phép | allowlist | The Gmail addresses the admin allows to sign in |
 | giám sát giảm dần | tapering supervision | Levels from full monitoring down to "graduated" |
 | nhịp sinh hoạt | routines | Sleep, meals and rest, managed separately from work tasks |
 | mức: tắt / chỉ nhắc / nhắc + ghi nhận / cam kết | level: `off` / `remind` / `track` / `commit` | Routine management level |
 | ảnh dậy | wake-up photo | The check-in photo sent in chat with a random challenge |
 | giờ yên lặng | quiet hours | Hours in which only wake-up and urgent messages are sent |
 | bản tin sáng / tối | morning / evening digest | Batched non-urgent messages |
-| hộp thư | inbox | In-app list of every bot message and pending question |
+| hộp thư / tin nhắn | inbox / conversation | In-app conversation holding every bot message and pending question |
 | ghi nhanh | quick capture | Logging a cash expense or a task by chatting |
-| khởi tạo | onboarding | First-run tour, setup checklist and generated templates |
+| thiết lập ban đầu | onboarding / first-time setup | Shown only on the first sign-in, with required and optional items |
 | người vợ (persona) | persona | The bot's voice, strictness and memory, independent of the model |
 | bài kiểm tra bàn giao | handover test | Fixed questions a new model must pass before it is enabled |
 
@@ -92,29 +97,32 @@ Use these English terms in identifiers, contracts and documentation.
 - Monitoring and routine penalties: deducted from `want` categories in the order the user sets, never from `need` categories.
 - Penalties go to a separate **penalty savings** account. They do not count toward the fixed savings contribution or the surplus share. The money may not be spent; withdrawing it is a serious violation that must be repaid with an extra penalty. It unlocks only under the condition written in the commitment contract.
 - There is a weekly penalty cap; the excess carries over to the next week.
-- Trial mode with suspended penalties: computed as if real, faults caused by the system are waived automatically, an appeal window follows the trial, then the total becomes a real penalty paid at once or over K weeks. Leaving trial mode or deleting the account does not erase suspended penalties.
+- Trial mode with suspended penalties: computed as if real, faults caused by the system are waived automatically, and at the end of the trial the total becomes a real penalty paid at once or over K weeks. Leaving trial mode does not erase suspended penalties.
+- Every fault has one life cycle with four states (awaiting reason, recorded, under review, final). The reason and the evidence are sent together on the fault's card, per fault, until the week closes; then the fault is final. There is no separate appeal window.
+- Going over a category limit gives no fault points.
 - The user signs a commitment contract per cycle. Tightening a rule applies immediately; loosening applies only from the next week or cycle.
 
 ## Schedule and monitoring
 
 - The user must keep the web app open during self-defined work windows. No device blocking.
 - The user ticks tasks off themselves. The bot never sends "task completed" messages.
-- Camera analysis runs in the browser. A single frame is sent to a vision model only on appeal or when the result is ambiguous.
+- Camera analysis runs in the browser. No camera frame is ever sent to a model. The camera is mandatory for monitored blocks; the user is warned when the permission is blocked.
 - Only hard signals add fault points. Soft signals only nudge.
 - Camera monitoring requires a computer. Phones use the checklist, the countdown and chat.
-- Routines are a separate layer with four levels; by default no camera and no penalty.
-- Waking up is proven by a photo sent in chat with a random challenge, graded by a vision model. That photo passes through the chat channel and the LLM provider, so it needs separate consent and is deleted after grading.
+- Routines are a separate layer with four levels; by default no camera and no penalty. Any routine can be raised to `commit` with its own check-in method, grace period and fault weight. Raising applies at once; lowering from `commit` applies from the next week.
+- Waking up is proven by a photo sent in chat with a random challenge, graded by a vision model. That photo passes through the chat channel and the LLM provider, so it needs its own consent; it is deleted after grading, or when its fault is final if it failed.
 
 ## Messaging
 
-- Channels: Telegram and Discord. The user picks the channel and quiet hours.
+- Channels: Telegram and Discord. Each user connects their own bot and picks quiet hours (ADR 0022).
 - Only wake-up and urgent messages are sent during quiet hours.
-- Ordinary messages are batched into a morning and an evening digest. Every message also appears in the in-app inbox.
+- Ordinary messages are batched into a morning and an evening digest. Every message also appears in the in-app conversation.
+- "To do" is a main tab listing open action items computed from state. The bot sends a digest of them only when the list is not empty and never repeats an item it already messaged about.
 - Every question from the bot has quick-reply buttons.
 
 ## AI inside the product
 
-- Each user brings their own API key and picks the provider and model.
+- Each user brings their own API key and enters only the key. The provider and the model list come from the provider; the model is changed only with the `/model` chat command.
 - Persona, memory, history and the tool set live on the My Wife side, so switching models never creates a "new wife". A switch must pass the handover test.
 - When the LLM fails or runs out of credit: the countdown, the rules, the penalties, trusted receipt templates and the buttons keep working.
 
@@ -123,7 +131,9 @@ Use these English terms in identifiers, contracts and documentation.
 - Microservices, TypeScript for both front end and back end. Details in `CLAUDE.md` and the source document.
 - Demo infrastructure: one domain, Cloudflare Tunnel for HTTPS, Cloudflare Email Routing for inbound mail.
 - Full GitHub workflow: PRs, required CI, Conventional Commits, protected `main`.
-- Web sign-in follows `LOGIN_METHOD` in the setup form (default Google); sign-up is by invitation.
+- Web sign-in is Google with a Gmail address, the only method. The admin keeps an allowlist of addresses; there are no invitations and no magic links.
+- The web has no "download my data" and no account deletion. Budget history and the timetable can be exported to Google Sheets.
+- The site is responsive (desktop, tablet, phone) from one layout; there is no "install on the home screen" step.
 
 ## Target machine
 
@@ -134,4 +144,20 @@ Use these English terms in identifiers, contracts and documentation.
 
 - The owner drives the project with `scripts/run.sh test|run|stop|status|log`. The self-test (`test`) must pass 100% before `run` starts.
 - Questions are stored locally and shown by `scripts/run.sh status`. Questions are not sent over Telegram. Mentions in the source of "asking via Telegram" or a start command are superseded.
-- Every automated role defaults to Sonnet; the model per role is set in the local configuration.
+- Every automated role defaults to Sonnet, except the front-end lead, which defaults to Opus; the model per role is set in the local configuration.
+
+## Design lock of 2026-12-15
+
+The owner reviewed the first web redesign, rejected it, completed the design canvas screen by screen and locked it on 2026-12-15. The decisions taken during that work are written into the domain specs; this section lists them so a reader can find them in one place. Screens are described in `60-web.md`.
+
+- **Visual contract:** the locked canvas fixes the look of every screen; a web change is merged only after a visual parity review (ADR 0023).
+- **One place to edit:** the budget sheet for the budget plan, the timetable sheet for the schedule, the routines tab for routines, the faults and penalties tab for faults. Summary screens are read-only.
+- **Lists** scroll inside their own area on every screen. **Typed inputs** (time pickers and so on) everywhere.
+- **Sign-in and setup:** Gmail only; setup only on the first sign-in, with required items (own chat bot, API key, time zone, camera, two bank accounts with bank mail and a test transaction, the signed commitment) and optional ones (tour, schedule and budget questions, calendars).
+- **Bank mail:** receipts arrive at the sign-in Gmail and are forwarded to the per-user address; the user commits to this. No Gmail OAuth.
+- **Budget:** one amount per category for the whole cycle; each category belongs to one bank account; week limits are an even split or entered by hand; bank accounts hold the full account number for VietQR and their bank-mail settings; rewards and penalties are locked for a signed cycle; history per week and cycle with export to Google Sheets.
+- **Calendars:** the five rules in `41-sync.md` (web is the source of truth, one stable id, automatic and manual sync, one content setting, reconciliation with no silent failure).
+- **Faults:** six types with points (`late_start`, `no_face`, `camera_off`, `tab_away`, `wake_late`, `bedtime_missed`), plus `routine_missed` for another routine the user commits to; each type has its own accepted evidence.
+- **Time zone:** on a change, clock times stay the same and the running week keeps its closing instant.
+- **Chat commands:** system defaults are fixed and always on; the user's own commands (prompt template, mood, shortcut) can be created, edited, switched and deleted.
+- **Languages:** the VI/EN switch works on the whole site.
