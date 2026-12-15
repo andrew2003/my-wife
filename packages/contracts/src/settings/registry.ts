@@ -196,6 +196,7 @@ export const SETTINGS = {
   "notify.morning_digest_time": def(TimeOfDaySchema, "07:00", "notify"),
   "notify.evening_digest_time": def(TimeOfDaySchema, "21:30", "notify"),
   "notify.question_expiry_hours": def(posInt, 24, "notify"),
+  "notify.todo_due_reminder_hours": def(posInt, 24, "notify"),
   "notify.delivery_retries": def(nonNegInt, 3, "notify", "admin"),
   "notify.inbox_retention_days": def(posInt, 180, "notify", "admin"),
   "chat.max_custom_commands": def(posInt, 20, "notify"),

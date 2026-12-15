@@ -1,10 +1,18 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats } from "@my-wife/service-kit";
+import { createActionItemService } from "./action-items/action-item-service";
 import { createApp, SERVICE_NAME } from "./app";
 
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
-const app = await createApp(config, { nats });
+// Delivery is deferred: main.ts has no dispatcher or persistent store yet, so the digest
+// is not sent from here; the dispatcher accepts `runActionItemDigest` once it is built.
+const actionItems = createActionItemService({
+  now: () => new Date(),
+  settings: { get: async () => ({}) },
+  sendDigest: async () => {},
+});
+const app = await createApp(config, { nats, actionItems });
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {

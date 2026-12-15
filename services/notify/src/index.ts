@@ -25,3 +25,8 @@ export {
   type BotStore,
   type TelegramBotService,
 } from "./channels/telegram-bots";
+export {
+  createActionItemService,
+  type ActionItemService,
+} from "./action-items/action-item-service";
+export { buildTodoDigestMessage, renderTodoDigest } from "./action-items/digest-message";
