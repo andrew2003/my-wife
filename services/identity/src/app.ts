@@ -294,6 +294,15 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return { ok: true, data: await session(user) };
   });
 
+  /** Ends the session named by the token; idempotent, so a missing or stale token is a no-op. */
+  app.post("/auth/sign-out", async (req, reply) => {
+    const token = String((req.body as { token?: string } | undefined)?.token ?? "");
+    const payload = verifySession(token, config.sessionSecret, now());
+    const stored = payload ? await store.findSession(payload.sid) : undefined;
+    if (stored && !stored.revokedAt) await store.revokeSession(stored.id, now().toISOString());
+    return reply.code(204).send();
+  });
+
   /** The gateway sets the verified user id; services never read the session cookie. */
   const callerId = (headers: Record<string, unknown>) => {
     const id = headers["x-user-id"];
