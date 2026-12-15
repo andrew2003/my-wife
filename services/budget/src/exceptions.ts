@@ -1,5 +1,6 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { deductionOf } from "./deduction";
 import type { OverspendFinding } from "./overspend";
 
 /**
@@ -56,6 +57,7 @@ export function applyExceptions(
   findings: readonly OverspendFinding[],
   claimedCategoryIds: ReadonlySet<string>,
   balanceVnd: number,
+  deductionPercent: number = SETTINGS["penalty.overspend_percent"].default,
 ): ExceptionOutcome {
   let balance = Math.max(0, balanceVnd);
   const remaining: OverspendFinding[] = [];
@@ -70,7 +72,11 @@ export function applyExceptions(
     funded.push({ categoryId: f.categoryId, fundedVnd });
     const left = f.excessVnd - fundedVnd;
     if (left > 0) {
-      remaining.push({ ...f, excessVnd: left, deductionVnd: Math.min(f.deductionVnd, left) });
+      remaining.push({
+        ...f,
+        excessVnd: left,
+        deductionVnd: f.deductionVnd > 0 ? deductionOf(left, deductionPercent) : 0,
+      });
     }
   }
   return { findings: remaining, funded };
