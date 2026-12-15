@@ -16,5 +16,7 @@
   "sync.tab.ledger": "Transaction ledger",
   "sync.tab.surplusGoals": "Surplus and goals",
   "sync.error.provider_not_chosen": "Calendar sync is not turned on for that provider.",
-  "sync.error.unauthorized": "Sign in first."
+  "sync.error.unauthorized": "Sign in first.",
+  "sync.calendar.action.failed": "Calendar sync with {provider} failed. Open the calendar connection and sync again.",
+  "sync.calendar.action.mismatch": "{provider} still differs from the schedule in {count} events after repair. Open the calendar connection to check."
 }

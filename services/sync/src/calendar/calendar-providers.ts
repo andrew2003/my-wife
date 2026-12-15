@@ -1,5 +1,6 @@
 import type { CalendarProvider } from "@my-wife/contracts";
 import type { CalendarItem } from "./calendar-sync";
+import type { ProviderVerification } from "./calendar-reconciliation";
 
 export type { CalendarItem };
 
@@ -8,6 +9,11 @@ export interface ProviderCalendar {
   upsert(userId: string, item: CalendarItem, now: Date): Promise<void>;
   remove(userId: string, entityId: string, now: Date): Promise<void>;
   reconcile(userId: string, items: CalendarItem[], now: Date): Promise<void>;
+  /**
+   * Reads the provider's events and compares them with `items` (masked titles and the
+   * horizon are the provider's concern). A provider without it cannot prove equality.
+   */
+  verify?(userId: string, items: CalendarItem[], now: Date): Promise<ProviderVerification>;
 }
 
 export type CalendarProviderRouterDeps = {

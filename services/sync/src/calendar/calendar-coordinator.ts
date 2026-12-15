@@ -1,4 +1,11 @@
-import type { CalendarProvider } from "@my-wife/contracts";
+import type { ActionItem, CalendarProvider } from "@my-wife/contracts";
+import {
+  actionItemsFor,
+  failedRow,
+  rowFrom,
+  type ProviderReconciliation,
+  type ReconciliationReport,
+} from "./calendar-reconciliation";
 import type { CalendarItem, ProviderCalendar } from "./calendar-providers";
 
 /** The user's `sync.calendar_content`; one setting for every provider. */
@@ -39,6 +46,7 @@ export function selectContent(source: CalendarSource[], content: CalendarContent
 export class CalendarCoordinator {
   private readonly last = new Map<string, number>();
   private readonly results = new Map<string, ProviderResult>();
+  private readonly reports = new Map<string, ReconciliationReport>();
   constructor(private readonly deps: CalendarCoordinatorDeps) {}
 
   /** Last result per provider, for the calendar connection screen. */
@@ -49,6 +57,17 @@ export class CalendarCoordinator {
       if (r) out[p] = r;
     }
     return out;
+  }
+
+  /** The latest reconciliation table: web count and, per provider, what was repaired. */
+  reconciliation(userId: string): ReconciliationReport | undefined {
+    return this.reports.get(userId);
+  }
+
+  /** Open action items from the latest reconciliation; empty when everything is in sync. */
+  actionItems(userId: string): ActionItem[] {
+    const r = this.reports.get(userId);
+    return r ? actionItemsFor(r) : [];
   }
 
   /** Syncs users whose last sync is at least their interval ago (or who never synced). */
@@ -76,20 +95,35 @@ export class CalendarCoordinator {
     );
     this.last.set(userId, now.getTime());
     const out: ProviderResult[] = [];
+    const prev = this.reports.get(userId);
+    const rows: Partial<Record<CalendarProvider, ProviderReconciliation>> = {
+      ...prev?.providers,
+    };
     for (const name of targets) {
       const target = this.deps.providers[name];
       if (!target) continue;
       const at = now.toISOString();
       let result: ProviderResult;
       try {
+        const before = await target.verify?.(userId, items, now);
         await target.reconcile(userId, items, now);
+        const after = await target.verify?.(userId, items, now);
+        // Without a way to read the provider back, equality is unproven: a failure.
+        rows[name] = before && after ? rowFrom(name, before, after) : failedRow(name);
         result = { provider: name, ok: true, at };
       } catch (e) {
+        rows[name] = failedRow(name);
         result = { provider: name, ok: false, at, error: e instanceof Error ? e.message : "error" };
       }
       this.results.set(`${userId}:${name}`, result);
       out.push(result);
     }
+    this.reports.set(userId, {
+      at: now.toISOString(),
+      webCount: items.length,
+      providers: rows,
+      inSync: Object.values(rows).every((r) => r?.inSync),
+    });
     return out;
   }
 }
