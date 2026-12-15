@@ -16,6 +16,7 @@ import { createPenaltySavingsWithdrawalHandler } from "./penalty-savings-withdra
 import { createRefundTransferHandler } from "./refund-wiring";
 import { buildFundRequests, createContractSignedHandler, createCycleApprover } from "./approval";
 import { createFundingHandler } from "./funding";
+import { createNextCycleDrafter } from "./next-cycle";
 import { buildTransferQr, type TransferQrOptions } from "./transfer-qr";
 import { createTransactionHandler } from "./transactions";
 import {
@@ -406,6 +407,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
   const STATUS: Record<string, number> = {
     "budget.cycle_not_found": 404,
     "budget.cycle_not_draft": 409,
+    "budget.previous_cycle_not_closed": 409,
     "budget.contract_not_signed": 409,
     "budget.account_unconfirmed": 409,
     "budget.plan_invalid": 409,
@@ -422,6 +424,24 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     const result = await approveCycle({ userId, ...body.data });
     if (!result.ok) return reply.code(STATUS[result.error.code] ?? 400).send(result);
+    return result;
+  });
+  const draftNextCycle = createNextCycleDrafter({
+    store,
+    now,
+    newId: () => randomUUID(),
+    publish: deps.publish ?? (() => undefined),
+  });
+  app.post("/budget/cycles/next-draft", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const result = await draftNextCycle({ userId });
+    if (!result.ok) {
+      const status = result.error.code === "budget.cycle_not_found" ? 404 : 409;
+      return reply.code(status).send(result);
+    }
     return result;
   });
   // The checks box: every problem of the draft plan with a link to its field.

@@ -53,7 +53,8 @@ export interface AuditRecord {
     | "last_week_excess_settled"
     | "plan_cell_edited"
     | "transaction_reclassified"
-    | "overspend_recomputed";
+    | "overspend_recomputed"
+    | "next_cycle_draft_created";
   detail: Record<string, string | number>;
 }
 
@@ -108,6 +109,19 @@ export interface SampleBudgetRecord {
   previousCycle?: PreviousCycleRef;
   /** Cycle total, week split and week limits; absent on older records (even split). */
   plan?: CyclePlan;
+  /**
+   * Draft of the cycle after the current one, created in the last week (spec 10 section 3). It
+   * stays `draft` until the current cycle is `closed`.
+   */
+  nextDraft?: NextCycleDraft;
+}
+
+export interface NextCycleDraft {
+  cycle: BudgetCycle;
+  categories: (BudgetCategory & { key?: string })[];
+  plan?: CyclePlan;
+  /** False until `cycle.draft_created` was published, so a failed publish is retried. */
+  announced: boolean;
 }
 
 /** A change of plan data made from a sheet cell (ADR 0015); never a booked fact. */
@@ -194,6 +208,16 @@ export interface SampleBudgetStore {
     at: Date,
   ): Promise<"ok" | "not_draft" | "not_found">;
   markFundsAnnounced(userId: string): Promise<void>;
+  /**
+   * Stores the draft of the next cycle with an audit record. Returns the stored draft, or
+   * undefined when the user has none or already has a next draft (nothing is written then).
+   */
+  createNextDraft(
+    userId: string,
+    draft: NextCycleDraft,
+    at: Date,
+  ): Promise<NextCycleDraft | undefined>;
+  markNextDraftAnnounced(userId: string): Promise<void>;
   /**
    * Records a funding receipt with an audit record. A `bankTransactionRef` already recorded for
    * the user is `duplicate` and changes nothing; a cycle not `awaiting_funds` is `not_awaiting`.
@@ -488,6 +512,24 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     const r = this.records.get(userId);
     if (!r || r.signedContracts.some((c) => c.contractId === contractId)) return;
     r.signedContracts.push({ contractId, cycleId });
+  }
+
+  async createNextDraft(userId: string, draft: NextCycleDraft, at: Date) {
+    const r = this.records.get(userId);
+    if (!r || r.nextDraft) return undefined;
+    r.nextDraft = draft;
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "next_cycle_draft_created",
+      detail: { cycleId: draft.cycle.id, sequence: draft.cycle.sequence },
+    });
+    return draft;
+  }
+
+  async markNextDraftAnnounced(userId: string) {
+    const r = this.records.get(userId);
+    if (r?.nextDraft) r.nextDraft.announced = true;
   }
 
   async approveDraft(userId: string, cycleId: string, commitmentId: string, at: Date) {
