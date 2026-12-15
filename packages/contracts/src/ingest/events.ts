@@ -46,6 +46,13 @@ export const ingestEvents = {
     code: z.string().min(1),
     expiresAt: IsoDateTimeSchema,
   }),
+  /** A receipt matched the bank account under test; it is not booked until the user confirms. */
+  "receipt.test_read": z.object({
+    receiptId: IdSchema,
+    bankAccountId: IdSchema,
+    bankAccountHint: z.string().min(1),
+    sender: z.string().min(1),
+  }),
   /** Ingest asks `ai` to read an unknown template; the model gets no tools. */
   "template.read_requested": z.object({
     receiptId: IdSchema,
