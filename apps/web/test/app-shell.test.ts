@@ -17,7 +17,6 @@ const user: CurrentUser = {
   locale: "vi",
   lastSeenAt: null,
 };
-const admin: CurrentUser = { ...user, role: "admin" };
 
 const appDir = join(import.meta.dirname, "..", "app");
 
