@@ -138,7 +138,7 @@ it("escalation: a silent camera loss goes web, then chat, then one scored fault"
   expect(recorded).toHaveLength(1);
   expect(recorded[0]!.payload).toMatchObject({
     type: "heartbeat_lost",
-    points: SETTINGS["fault.weight.heartbeat_lost"].default,
+    points: SETTINGS["fault.weight.camera_off"].default,
   });
   faultIds.push((recorded[0]!.payload as { faultId: string }).faultId);
   expect((await world.post(`${world.urls.monitor}/sessions/${started.sessionId}/end`)).status).toBe(
@@ -269,7 +269,7 @@ it("review: week 1 closes once and lists the faults that stand, then they are fi
     faultIds[0],
     faultIds[1],
   ]);
-  expect(review.faults.totalPoints).toBe(2 * SETTINGS["fault.weight.heartbeat_lost"].default);
+  expect(review.faults.totalPoints).toBe(2 * SETTINGS["fault.weight.camera_off"].default);
 
   // At the deadline (the week close) the unanswered faults become final with their points.
   await world.clock.advanceBy(5 * MIN);

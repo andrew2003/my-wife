@@ -64,7 +64,7 @@ export async function revokeConsent(kind: ConsentKind, doFetch: FetchLike = fetc
 export type ExportResult =
   { status: "ready"; downloadUrl: string; expiresAt: string } | { status: "error" };
 
-/** Builds the archive now; the link lives `identity.export_ttl_hours`. */
+/** Builds the archive now; the link lives a fixed 24 hours. */
 export async function requestExport(doFetch: FetchLike = fetch): Promise<ExportResult> {
   try {
     const res = await doFetch("/api/export", { method: "POST" });

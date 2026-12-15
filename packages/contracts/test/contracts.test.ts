@@ -191,7 +191,7 @@ describe("settings registry", () => {
   it("matches key defaults from 02-defaults.md", () => {
     expect(SETTINGS["budget.cycle_weeks"].default).toBe(4);
     expect(SETTINGS["penalty.weekly_cap_vnd"].default).toBe(500000);
-    expect(SETTINGS["fault.weight.heartbeat_lost"].default).toBe(3);
+    expect(SETTINGS["fault.weight.camera_off"].default).toBe(3);
     expect(SETTINGS["fault.thresholds"].default).toEqual([
       { points: 6, amountVnd: 20000 },
       { points: 12, amountVnd: 50000 },
@@ -199,6 +199,29 @@ describe("settings registry", () => {
     ]);
     expect(SETTINGS["notify.quiet_hours"].default).toEqual({ from: "23:00", to: "06:30" });
     expect(SETTINGS["sync.retry_backoff_seconds"].default).toEqual([30, 120, 600, 3600]);
+  });
+  it("drops the keys superseded by the final decisions (ADR 0042)", () => {
+    for (const key of [
+      "appeal.window_hours",
+      "reason.supplement_window_hours",
+      "trial.final_appeal_hours",
+      "identity.invitation_ttl_days",
+      "identity.magic_link_ttl_minutes",
+      "identity.export_ttl_hours",
+      "fault.weight.heartbeat_lost",
+    ])
+      expect(SettingKeySchema.safeParse(key).success, key).toBe(false);
+  });
+  it("has the keys of 02-defaults.md that were missing", () => {
+    expect(SETTINGS["fault.waivers_per_week"].default).toBe(0);
+    expect(SETTINGS["ai.companion_remark_cache_hours"].default).toBe(24);
+    expect(SETTINGS["commands.enabled"].default).toEqual({});
+    expect(SETTINGS["commands.custom"].default).toEqual([]);
+    expect(SETTINGS["contract.penalty_savings_unlock"].default).toBe(
+      "end_of_first_cycle_after_trial",
+    );
+    expect(SETTINGS["contract.penalty_savings_unlock"].schema.safeParse({ date: "2027-03-01" }).success).toBe(true);
+    expect(SETTINGS["contract.penalty_savings_unlock"].schema.safeParse({ goalAmountVnd: 5000000 }).success).toBe(true);
   });
   it("makes the need-group overspend penalty a setting that defaults to penalize (Q-0001)", () => {
     expect(SettingKeySchema.safeParse("penalty.need_overspend_mode").success).toBe(true);

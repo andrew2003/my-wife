@@ -82,7 +82,7 @@ export function summarizeWaivedFaults(
 
 export const DEFAULT_FAULT_SETTINGS: FaultSettings = {
   weights: {
-    heartbeat_lost: SETTINGS["fault.weight.heartbeat_lost"].default,
+    heartbeat_lost: SETTINGS["fault.weight.camera_off"].default,
     camera_off: SETTINGS["fault.weight.camera_off"].default,
     no_face: SETTINGS["fault.weight.no_face"].default,
     tab_away: SETTINGS["fault.weight.tab_away"].default,

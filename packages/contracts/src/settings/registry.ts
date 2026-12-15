@@ -3,12 +3,13 @@ import { SurplusTargetSchema } from "../budget/enums";
 import {
   ChannelKindSchema,
   IdSchema,
+  IsoDateSchema,
   PercentSchema,
   TimeOfDaySchema,
   TimeRangeSchema,
   WeekdaySchema,
 } from "../common";
-import { CommandOverrideSchema } from "../commands/entities";
+import { CommandNameSchema, CommandOverrideSchema, CustomCommandInputSchema } from "../commands/entities";
 import { SupervisionLevelSchema } from "../monitor/enums";
 import { NeedOverspendModeSchema } from "../rules/enums";
 import { PenaltyThresholdSchema } from "../rules/entities";
@@ -108,8 +109,6 @@ export const SETTINGS = {
   "penalty.payment_grace_days": def(nonNegInt, 3, "rules"),
   "trial.weeks": def(posInt, 4, "rules"),
   "trial.installments_k": def(posInt, 1, "rules"),
-  "trial.final_appeal_hours": def(posInt, 72, "rules"),
-  "fault.weight.heartbeat_lost": def(nonNegInt, 3, "rules"),
   "fault.weight.camera_off": def(nonNegInt, 3, "rules"),
   "fault.weight.no_face": def(nonNegInt, 2, "rules"),
   "fault.weight.tab_away": def(nonNegInt, 1, "rules"),
@@ -132,13 +131,12 @@ export const SETTINGS = {
   "evidence.max_file_mb": def(posInt, 10, "rules", "admin"),
   "evidence.review_max_hours": def(posInt, 24, "rules", "admin"),
   "evidence.retention_days": def(posInt, 30, "rules", "admin"),
-  "fault.waivers_per_week": def(nonNegInt, 2, "rules"),
+  "fault.waivers_per_week": def(nonNegInt, 0, "rules"),
   /** A fault near the week close keeps this long to be answered (docs/spec/12-rules.md). */
   "fault.min_answer_hours": def(posInt, 12, "rules"),
   "fault.clean_week_clears_points": def(bool, true, "rules"),
   "reward.clean_streak_days": def(posInt, 7, "rules"),
   "reward.unlock_amount_vnd": def(vnd, 50000, "rules"),
-  "reason.supplement_window_hours": def(posInt, 24, "monitor"),
   "reason.quota_per_week": def(nonNegInt, 3, "monitor"),
   "loosening.effective_from": def(
     z.enum(["next_week", "next_cycle"]),
@@ -212,6 +210,18 @@ export const SETTINGS = {
   "notify.delivery_retries": def(nonNegInt, 3, "notify", "admin"),
   "notify.inbox_retention_days": def(posInt, 180, "notify", "admin"),
   "chat.max_custom_commands": def(posInt, 20, "notify"),
+  "commands.enabled": def(z.record(CommandNameSchema, z.boolean()), {}, "ai"),
+  "commands.custom": def(z.array(CustomCommandInputSchema).max(100), [], "ai"),
+  "ai.companion_remark_cache_hours": def(posInt, 24, "ai"),
+  "contract.penalty_savings_unlock": def(
+    z.union([
+      z.literal("end_of_first_cycle_after_trial"),
+      z.object({ date: IsoDateSchema }),
+      z.object({ goalAmountVnd: z.number().int().positive() }),
+    ]),
+    "end_of_first_cycle_after_trial",
+    "rules",
+  ),
   "commands.overrides": def(z.array(CommandOverrideSchema).max(100), [], "ai"),
   "ai.daily_token_cap": def(posInt, 200000, "ai"),
   "ai.persona_strictness": def(z.number().int().min(1).max(5), 3, "ai"),
@@ -234,7 +244,6 @@ export const SETTINGS = {
   // Identity, sync and admin
   "identity.session_ttl_days": def(posInt, 30, "identity", "admin"),
   "identity.max_users": def(posInt, 100, "identity", "admin"),
-  "identity.export_ttl_hours": def(posInt, 24, "identity", "admin"),
   "onboarding.show_tour": def(bool, true, "web"),
   "sync.debounce_seconds": def(posInt, 30, "sync", "admin"),
   "sync.sheet_readback_enabled": def(bool, true, "sync"),
