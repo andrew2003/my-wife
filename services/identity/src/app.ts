@@ -24,6 +24,7 @@ import {
   UpdateSettingRequestSchema,
   validateSettingValue,
   type SettingKey,
+  type Weekday,
 } from "@my-wife/contracts";
 import { parseAuditQuery, queryAudit, redactAuditEntry } from "./audit-view";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
@@ -68,6 +69,7 @@ import { SKIP_FORBIDDEN_STEPS, buildSetupProgress, type SetupFacts } from "./set
 import { createSenderMapStore, type SenderMapEntry, type SenderMapStore } from "./sender-map";
 import { encryptSecret, parseKeyring } from "./secrets-crypto";
 import { hashToken, newToken, signSession, verifySession } from "./tokens";
+import { isValidTimeZone, planTimeZoneChange } from "./time-zone";
 
 export const SERVICE_NAME = "identity";
 
@@ -336,8 +338,23 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     // Admin-scope keys need the admin role set by the gateway; same convention as /invitations.
     if (SETTINGS[key].scope === "admin" && req.headers["x-user-role"] !== "admin")
       return fail(reply, 403, "identity.forbidden");
-    const before = (await readSettings(userId))[key];
+    if (key === "calendar.time_zone" && !isValidTimeZone(String(checked.data)))
+      return fail(reply, 400, "identity.invalid_setting");
+    const current = await readSettings(userId);
+    const before = current[key];
     const at = now().toISOString();
+    // A zone change keeps every clock time. The running week closes at the instant it already
+    // had; the new zone applies from the next week (spec 40 section 2).
+    const zoneChanged =
+      key === "calendar.time_zone" && JSON.stringify(before) !== JSON.stringify(checked.data);
+    const effectiveFrom = zoneChanged
+      ? planTimeZoneChange({
+          now: now(),
+          fromZone: String(before),
+          toZone: String(checked.data),
+          weekStartDay: current["calendar.week_start_day"] as Weekday,
+        }).runningWeekClosesAt
+      : at;
     if (JSON.stringify(before) !== JSON.stringify(checked.data)) {
       await store.saveSetting(userId, key, checked.data, {
         id: randomUUID(),
@@ -352,7 +369,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     }
     // Tightening or loosening is classified by `rules`; until it is wired every change is
     // effective now (see docs/decisions.md).
-    return { ok: true, data: { key, direction: "tightening" as const, effectiveFrom: at } };
+    return { ok: true, data: { key, direction: "tightening" as const, effectiveFrom } };
   });
 
   /** Setup questions that map to a user setting; the answers are stored as those settings. */
