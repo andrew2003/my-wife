@@ -553,13 +553,33 @@ export async function endBreak(
   return { ok: true, break: b };
 }
 
+/** A lost heartbeat is scored as the fault type `camera_off` (spec 21, section 2). */
+const FAULT_TYPE_OF_SIGNAL = { heartbeat_lost: "camera_off" } as const;
+
+/** `fault.detected` at ticket open: no reason yet, so rules keeps the fault in `pending_reason`. */
+async function publishFaultDetected(deps: MonitorDeps, t: ReasonTicket, now: Date) {
+  await deps.publish(
+    envelope(now, `fault-detected-${t.signalRef}`, "fault.detected", t.userId, {
+      signalRef: t.signalRef,
+      type: FAULT_TYPE_OF_SIGNAL[t.signal],
+      occurredAt: t.occurredAt,
+      reason: "none",
+      reasonRef: null,
+      reasonKind: null,
+      overlapsOutage: await overlapsOutage(deps, t, now),
+    }),
+  );
+}
+
 const gapSeconds = (deps: MonitorDeps, userId: string) =>
   positiveSetting(deps, userId, "monitor.heartbeat_missing_seconds");
 
 /**
  * Idempotent job. For every active session with no heartbeat for the configured gap it opens one
- * reason ticket and stores one urgent message. It never emits `fault.detected`: that waits for the
- * silence delay (MW-036). `now` is a parameter; this code never reads the system clock.
+ * reason ticket and stores one urgent message. `fault.detected` is emitted when the ticket opens
+ * (type `camera_off`, reason `none`), so the fault is `pending_reason` from the first second. The
+ * event goes out before any state changes, so a failed publish is retried by the next run with the
+ * same event id. `now` is a parameter; this code never reads the system clock.
  */
 export async function runGapCheck(
   deps: MonitorDeps,
@@ -588,6 +608,7 @@ export async function runGapCheck(
         occurredAt: lastSign,
         createdAt: now.toISOString(),
       };
+      await publishFaultDetected(deps, ticket, now);
       deps.state.tickets.add(ticket);
       deps.state.urgent.add({
         id: randomUUID(),
@@ -665,7 +686,6 @@ export async function giveReason(
     await reasonQuota(deps, userId),
     await honestReasonsUsed(deps, t, input.kind),
   );
-  const overlapsOutageNow = await overlapsOutage(deps, t, now);
   const previous = { ...t };
   t.state = "answered";
   t.answeredAt = now.toISOString();
@@ -681,19 +701,7 @@ export async function giveReason(
         givenAt: t.answeredAt,
       }),
     );
-    // Rules scores the fault: an honest reason at the honest percentage, silence in full.
-    // A reason beyond the weekly quota is sent as silence (`none`) but keeps its kind for audit.
-    await deps.publish(
-      envelope(now, `fault-detected-${t.signalRef}`, "fault.detected", userId, {
-        signalRef: t.signalRef,
-        type: t.signal,
-        occurredAt: t.occurredAt,
-        reason: outcome === "honest" ? "given" : "none",
-        reasonRef: outcome === "honest" ? t.id : null,
-        reasonKind: input.kind,
-        overlapsOutage: overlapsOutageNow,
-      }),
-    );
+    // The fault already exists since the ticket opened; rules consumes `reason.given` and scores it.
   } catch (err) {
     // The answer is not recorded unless it was announced; the user can answer again.
     Object.assign(t, previous);
@@ -741,10 +749,11 @@ async function sendUrgentOnce(
 /**
  * Idempotent escalation job: (1) the first urgent message goes through notify (web banner) unless
  * another one went out within `monitor.urgent_min_gap_minutes`; (2) after the chat delay the same
- * message is sent as a chat message and the ticket is `escalated`; (3) after the silence delay the
- * ticket is `expired`, `reason.expired` and `fault.detected` (reason none) are emitted, but only
- * for a ticket whose urgent message was delivered. The chat delay counts from the ticket creation,
- * the silence delay from the delivered first send. State changes after the events are published. `now` is a parameter.
+ * message is sent as a chat message and the ticket is `escalated`; (3) after the silence delay a
+ * ticket whose urgent message was delivered is `expired` with an informational `reason.expired`
+ * (the fault exists since the ticket opened; rules times out a silent fault itself).
+ * The chat delay counts from the ticket creation, the silence delay from the delivered first send.
+ * State changes after the events are published. `now` is a parameter.
  */
 export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ failed: string[] }> {
   const failed: string[] = [];
@@ -769,22 +778,10 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         msg?.delivered &&
         now.getTime() - Date.parse(msg.sentAt ?? msg.createdAt) >= silent * SECOND_MS
       ) {
-        const overlaps = await overlapsOutage(deps, t, now);
         await deps.publish(
           envelope(now, `reason-expired-${t.id}`, "reason.expired", t.userId, {
             ticketId: t.id,
             signalRef: t.signalRef,
-          }),
-        );
-        await deps.publish(
-          envelope(now, `fault-detected-${t.signalRef}`, "fault.detected", t.userId, {
-            signalRef: t.signalRef,
-            type: t.signal,
-            occurredAt: t.occurredAt,
-            reason: "none",
-            reasonRef: null,
-            reasonKind: null,
-            overlapsOutage: overlaps,
           }),
         );
         t.state = "expired";

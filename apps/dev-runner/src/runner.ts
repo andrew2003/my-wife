@@ -144,6 +144,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       case "fault.detected":
         jobs.push(to("rules", () => post(`${urls.rules}/events/fault-detected`, event, "rules")));
         break;
+      case "reason.given":
+        jobs.push(to("rules", () => post(`${urls.rules}/events/reason-given`, event, "rules")));
+        break;
       default:
         return;
     }
@@ -195,6 +198,13 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       }
       if (name === "rules") {
         const withPublish: RulesDeps = { ...deps, publish: publishVia(opts.rules?.publish) };
+        deps = withPublish;
+      }
+      if (name === "monitor") {
+        const withPublish: MonitorServiceDeps = {
+          ...deps,
+          publish: publishVia(opts.monitor?.publish),
+        };
         deps = withPublish;
       }
       if (name === "sync") {

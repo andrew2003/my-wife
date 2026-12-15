@@ -312,6 +312,16 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     return { ok: true, data: await faults.onFaultDetected(parsed.data as EventEnvelope, now) };
   });
 
+  /** Internal entry for the bus bridge: `reason.given` from a monitor ticket scores its fault. */
+  app.post("/events/reason-given", async (req, reply) => {
+    const parsed = parseEvent(req.body);
+    if (!parsed.success || parsed.data.type !== "reason.given") {
+      return reply.code(400).send({ ok: false, error: { code: "rules.invalid_event" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    return { ok: true, data: await faults.onReasonGiven(parsed.data as EventEnvelope, now) };
+  });
+
   /** Internal entry for the bus bridge: `incident.*` waives overlapping faults. */
   app.post("/events/incident", async (req, reply) => {
     const parsed = parseEvent(req.body);

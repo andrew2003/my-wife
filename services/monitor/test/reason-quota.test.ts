@@ -90,23 +90,29 @@ describe("reason quota and honest scoring (MW-106)", () => {
     const res = await s.answer(t.id, "restroom", GAP + 20);
     expect(res.statusCode).toBe(200);
     expect(res.json().data).toMatchObject({ scoredAs: "honest" });
+    // The fault is announced once, at ticket open; rules scores the answer from reason.given.
     expect(s.faults()).toHaveLength(1);
     expect(s.faults()[0]?.payload).toMatchObject({
       signalRef: t.signalRef,
-      type: "heartbeat_lost",
-      reason: "given",
-      reasonRef: t.id,
-      reasonKind: "restroom",
+      type: "camera_off",
+      reason: "none",
+      reasonRef: null,
       overlapsOutage: false,
     });
+    const given = s.events.filter((e) => e.type === "reason.given");
+    expect(given).toHaveLength(1);
+    expect(given[0]?.payload).toMatchObject({ ticketId: t.id, kind: "restroom" });
   });
 
-  it("emits the fault only once per ticket", async () => {
+  it("sends one fault (at open) and one reason.given per ticket, so rules scores it once", async () => {
     const s = await setup();
     const t = await s.openTicket(0);
-    await s.answer(t.id, "water", GAP + 20);
-    await s.answer(t.id, "water", GAP + 21);
+    expect((await s.answer(t.id, "water", GAP + 20)).statusCode).toBe(200);
+    expect((await s.answer(t.id, "water", GAP + 21)).statusCode).toBe(409);
     expect(s.faults()).toHaveLength(1);
+    const given = s.events.filter((e) => e.type === "reason.given");
+    expect(given).toHaveLength(1);
+    expect(given[0]?.payload).toMatchObject({ ticketId: t.id, signalRef: t.signalRef });
   });
 
   it("counts a reason beyond the weekly quota of its type as silence", async () => {
@@ -118,9 +124,8 @@ describe("reason quota and honest scoring (MW-106)", () => {
       results.push(res.json().data.scoredAs);
     }
     expect(results).toEqual([...Array(QUOTA).fill("honest"), "silence"]);
-    expect(s.faults()[QUOTA]?.payload).toMatchObject({ reason: "none", reasonKind: "restroom" });
-    const given = s.faults().filter((f) => (f.payload as { reason: string }).reason === "given");
-    expect(given).toHaveLength(QUOTA);
+    expect(s.faults()).toHaveLength(QUOTA + 1);
+    expect(s.events.filter((e) => e.type === "reason.given")).toHaveLength(QUOTA + 1);
   });
 
   it("keeps quotas separate per reason type", async () => {

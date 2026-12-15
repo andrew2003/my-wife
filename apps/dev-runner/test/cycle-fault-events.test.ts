@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
+import { createMemoryTicketStore } from "@my-wife/monitor";
 import { startAll, type Runner } from "../src/runner";
 
 const USER = "0190a0a0-0000-7000-8000-0000000000f1";
@@ -66,5 +67,51 @@ describe("cycle and fault events in the dev runner", () => {
       }),
     );
     expect(delivered).toContain("rules:fault.detected");
+  });
+
+  it("delivers a monitor ticket to rules: fault at open, then the reason scores it", async () => {
+    const delivered: string[] = [];
+    const start = new Date("2026-11-26T03:00:00.000Z");
+    let nowMs = start.getTime();
+    const tickets = createMemoryTicketStore();
+    runner = await startAll(config, {
+      ephemeralPorts: true,
+      monitor: {
+        now: () => new Date(nowMs),
+        sendUrgent: async () => undefined,
+        state: { tickets },
+      },
+      rules: { now: () => new Date(nowMs) },
+      onDelivered: (service, e) => void delivered.push(`${service}:${e.type}`),
+    });
+    const json = { "content-type": "application/json", "x-user-id": USER };
+    await fetch(`${runner.urls.monitor}/sessions/start`, {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ taskId: "t1", profile: "camera", deviceId: "d" }),
+    });
+    nowMs += 120_000;
+    await runner.runGapCheck(new Date(nowMs));
+    expect(delivered).toContain("rules:fault.detected");
+    const faults = async () =>
+      (
+        (await (await fetch(`${runner!.urls.rules}/faults`, { headers: json })).json()) as {
+          data: { faults: { type: string; status: string; reasonRef: string | null }[] };
+        }
+      ).data.faults;
+    expect(await faults()).toMatchObject([{ type: "camera_off", status: "pending_reason" }]);
+
+    const ticketId = tickets.all()[0]!.id;
+    nowMs += 30_000;
+    const answered = await fetch(`${runner.urls.monitor}/reasons`, {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ ticketId, kind: "restroom" }),
+    });
+    expect(answered.status).toBe(200);
+    expect(delivered).toContain("rules:reason.given");
+    expect(await faults()).toMatchObject([
+      { type: "camera_off", status: "recorded", reasonRef: ticketId },
+    ]);
   });
 });
