@@ -50,8 +50,7 @@ export type SheetExportDeps = {
 };
 
 export type ExportResult =
-  | { ok: true; spreadsheetRef: string }
-  | { ok: false; reason: "not_linked" };
+  { ok: true; spreadsheetRef: string } | { ok: false; reason: "not_linked" };
 
 /** On-demand one-way export to a new spreadsheet (spec 41 section 2, exports). */
 export class SheetExportService {
