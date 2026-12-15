@@ -193,3 +193,29 @@ describe("sample budget on onboarding.step_completed", () => {
     });
   });
 });
+
+describe("first cycle draft carries the penalty-savings unlock default", () => {
+  it("defaults to the end of the first cycle after the trial", async () => {
+    const { handler, store } = setup();
+    await handler(event("qa_templates", true));
+    const draft = store.get("u1")!;
+    expect(draft.cycle.firstDay).toBe("2026-03-02");
+    expect(draft.penaltySavingsUnlock).toEqual({ kind: "maturity_date", value: "2026-04-26" });
+  });
+
+  it("follows the trial.weeks and budget.cycle_weeks settings", async () => {
+    const { handler, store } = setup({ settings: { "trial.weeks": 6, "budget.cycle_weeks": 4 } });
+    await handler(event("qa_templates", false));
+    expect(store.get("u1")!.penaltySavingsUnlock).toEqual({
+      kind: "maturity_date",
+      value: "2026-05-24",
+    });
+  });
+
+  it("keeps the unlock when the handler is redelivered", async () => {
+    const { handler, store } = setup();
+    await handler(event("qa_templates", true));
+    await handler(event("qa_templates", true));
+    expect(store.get("u1")!.penaltySavingsUnlock?.value).toBe("2026-04-26");
+  });
+});
