@@ -38,6 +38,13 @@ const EDITABLE_FIELDS: Partial<Record<BudgetSheetTab, readonly string[]>> = {
 const cycleIsPast = (record: SampleBudgetRecord): boolean =>
   record.cycle.state === "closing" || record.cycle.state === "closed";
 
+/**
+ * The amounts of a running cycle are fixed (spec 10 sections 2 and 3, logged decision): a
+ * category amount may change while the cycle is a draft or waiting for funds, never after it
+ * opened. A change then belongs to the next cycle.
+ */
+const amountsAreFixed = (record: SampleBudgetRecord): boolean => record.cycle.state === "running";
+
 const penaltyId = (cycleId: string, categoryId: string) => `penalty:${cycleId}:${categoryId}`;
 
 /**
@@ -59,6 +66,7 @@ export function buildBudgetSheet(
     value: BudgetSheetCell["value"],
     editable = false,
   ): BudgetSheetCell => ({ field, value, editable: editable && open });
+  const amountEditable = !amountsAreFixed(record);
   const row = (entityId: string, cells: BudgetSheetCell[]): BudgetSheetRow => ({
     entityId,
     cells,
@@ -76,7 +84,7 @@ export function buildBudgetSheet(
           cell("shortCode", c.shortCode),
           cell("priority", c.priority),
           cell("kind", c.kind),
-          cell("cycleLimitVnd", c.cycleLimitVnd, true),
+          cell("cycleLimitVnd", c.cycleLimitVnd, amountEditable),
           cell(
             "weeklyLimitVnd",
             effectiveWeeklyLimit(base, c.id, weekIndex, record.limitAdjustments),
@@ -163,7 +171,7 @@ export function buildBudgetSheet(
 
 export type BudgetEditResult =
   | { status: "applied" }
-  | { status: "rejected"; reason: CellRejectReason }
+  | { status: "rejected"; reason: CellRejectReason; offer?: "next_cycle" }
   | { status: "not_found" };
 
 const isVnd = (v: unknown): v is number =>
@@ -219,6 +227,8 @@ export async function applyBudgetCellEdit(
   }
   if (field === "cycleLimitVnd") {
     if (!isVnd(value)) return reject("validation_failed");
+    if (amountsAreFixed(record))
+      return { status: "rejected", reason: "locked_cell", offer: "next_cycle" };
     return finish(
       store,
       userId,

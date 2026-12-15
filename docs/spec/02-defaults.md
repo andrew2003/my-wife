@@ -81,7 +81,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `evidence.review_max_hours` | 24 | admin | rules |
 | `evidence.retention_days` | 30 | admin | rules |
 | `reason.quota_per_week` | 3 | user | monitor (per reason type) |
-| `loosening.effective_from` | `next_week` | user | rules (`next_cycle` for budget rules; routines always use next week) |
+| `loosening.effective_from` | `next_week` | admin | rules (`next_cycle` for budget rules; routines always use next week) |
 
 ## Schedule and monitor
 

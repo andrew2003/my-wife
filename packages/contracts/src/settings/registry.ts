@@ -139,7 +139,12 @@ export const SETTINGS = {
   "reward.unlock_amount_vnd": def(vnd, 50000, "rules"),
   "reason.supplement_window_hours": def(posInt, 24, "monitor"),
   "reason.quota_per_week": def(nonNegInt, 3, "monitor"),
-  "loosening.effective_from": def(z.enum(["next_week", "next_cycle"]), "next_week", "rules"),
+  "loosening.effective_from": def(
+    z.enum(["next_week", "next_cycle"]),
+    "next_week",
+    "rules",
+    "admin",
+  ),
 
   // Schedule and monitor
   "schedule.task_default_minutes": def(posInt, 30, "schedule"),
