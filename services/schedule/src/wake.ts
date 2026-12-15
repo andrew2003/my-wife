@@ -1,7 +1,8 @@
+import { resolveCommitSettings } from "./routine-commit";
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, PhotoGrade } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS } from "@my-wife/contracts";
-import { evaluateLateness, wakeGraceMinutes } from "./checkin-lateness";
+import { evaluateLateness } from "./checkin-lateness";
 import type { PlanDeps } from "./plan";
 import type { RoutineLevel } from "./routines";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
@@ -329,9 +330,10 @@ async function recordLateness(
   minutesLate: number,
 ): Promise<void> {
   const level = deps.levelOf ? deps.levelOf(userId, raw, deps.plan.now()) : wakeSettings(raw).level;
+  const commit = resolveCommitSettings(raw, "wake");
   const result = evaluateLateness({
     level,
-    graceMinutes: wakeGraceMinutes(raw),
+    graceMinutes: commit.graceMinutes,
     minutesLate,
   });
   if (result.recordCheckin) {
@@ -356,6 +358,7 @@ async function recordLateness(
         faultType: "wake_late",
         occurredAt: wakeTime,
         minutesLate,
+        weight: commit.weight,
       }),
     );
   }

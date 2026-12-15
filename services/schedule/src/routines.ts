@@ -119,6 +119,8 @@ export interface LevelChange {
   from: RoutineLevel;
   to: RoutineLevel;
   effectiveFrom: string;
+  /** The user cancelled the lowering: `from` stays in force and nothing is pending. */
+  cancelled?: boolean;
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
@@ -128,11 +130,14 @@ export interface RoutineStore {
   deleteChange(userId: string, routineId: string): void;
   hasReminded(id: string): boolean;
   markReminded(id: string): void;
+  hasCheckin(userId: string, routineId: string, date: string): boolean;
+  putCheckin(userId: string, routineId: string, date: string): void;
 }
 
 export function createMemoryRoutineStore(): RoutineStore {
   const changes = new Map<string, LevelChange>();
   const reminded = new Set<string>();
+  const checkins = new Set<string>();
   const key = (u: string, r: string) => `${u}|${r}`;
   return {
     getChange: (u, r) => changes.get(key(u, r)),
@@ -140,6 +145,8 @@ export function createMemoryRoutineStore(): RoutineStore {
     deleteChange: (u, r) => void changes.delete(key(u, r)),
     hasReminded: (id) => reminded.has(id),
     markReminded: (id) => void reminded.add(id),
+    hasCheckin: (u, r, d) => checkins.has(`${u}|${r}|${d}`),
+    putCheckin: (u, r, d) => void checkins.add(`${u}|${r}|${d}`),
   };
 }
 
@@ -168,6 +175,7 @@ export function effectiveLevel(
   now: Date,
 ): RoutineLevel {
   const change = store.getChange(userId, routine.id);
+  if (change?.cancelled) return change.from;
   if (change && now.getTime() < Date.parse(change.effectiveFrom)) return change.from;
   return routine.level;
 }
@@ -208,7 +216,7 @@ export async function changeRoutineLevel(
   const raw = await deps.readSettings(userId);
   const pending = deps.store.getChange(userId, input.routineId);
   const inForce =
-    pending && now.getTime() < Date.parse(pending.effectiveFrom) ? pending : undefined;
+    pending && !pending.cancelled && now.getTime() < Date.parse(pending.effectiveFrom) ? pending : undefined;
   const from = inForce ? inForce.from : input.from;
   const loosening =
     from === "commit" && LEVEL_ORDER.indexOf(input.to) < LEVEL_ORDER.indexOf("commit");
@@ -233,6 +241,33 @@ export async function changeRoutineLevel(
   if (loosening) deps.store.putChange(change);
   else deps.store.deleteChange(userId, input.routineId);
   return change;
+}
+
+/** Pending lowering of a routine at `now`, if any (shown on the routine card). */
+export function pendingChange(
+  store: RoutineStore,
+  userId: string,
+  routineId: string,
+  now: Date,
+): LevelChange | undefined {
+  const c = store.getChange(userId, routineId);
+  return c && !c.cancelled && now.getTime() < Date.parse(c.effectiveFrom) ? c : undefined;
+}
+
+/**
+ * Cancels a pending lowering: the routine stays at its old level. Returns false when nothing is
+ * pending. Applied lowerings and cancellations cannot be undone this way.
+ */
+export function cancelRoutineLevelChange(
+  deps: RoutineDeps,
+  userId: string,
+  routineId: string,
+  now: Date,
+): boolean {
+  const c = pendingChange(deps.store, userId, routineId, now);
+  if (!c) return false;
+  deps.store.putChange({ ...c, to: c.from, cancelled: true });
+  return true;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
