@@ -22,7 +22,7 @@ describe("trial job in the dev runner", () => {
       rules: {
         publish: (e) => void events.push(e),
         now: () => clock.now(),
-        readTrialSettings: async () => ({ weeks: 1, installmentsK: 1, finalAppealHours: 0 }),
+        readTrialSettings: async () => ({ weeks: 1, installmentsK: 1 }),
       },
     });
     mountTrialJob(runner, clock, 24 * 3_600_000);
@@ -46,7 +46,9 @@ describe("trial job in the dev runner", () => {
     expect(res.status).toBe(200);
     expect(events.map((e) => e.type)).toEqual(["trial.started"]);
 
-    await clock.advanceBy(WEEK_MS - 1);
+    // Signed on Thursday: the trial starts at the next Monday week start (2026-11-29T17:00Z) and
+    // lasts one week, so it ends at 2026-12-06T17:00Z.
+    await clock.advanceTo(new Date(Date.parse("2026-11-29T17:00:00.000Z") + WEEK_MS - 1));
     expect(events.map((e) => e.type)).toEqual(["trial.started"]);
     await clock.advanceBy(24 * 3_600_000);
     expect(events.map((e) => e.type)).toEqual(["trial.started", "trial.ended", "trial.settled"]);

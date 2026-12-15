@@ -9,7 +9,7 @@ import {
 
 export type RuleChangeDirection = "tightening" | "loosening";
 export type EffectiveScope = "next_week" | "next_cycle";
-type Weekday = (typeof SETTINGS)["calendar.week_start_day"]["default"];
+export type Weekday = (typeof SETTINGS)["calendar.week_start_day"]["default"];
 
 /**
  * How a setting makes the commitment looser. A key that is not listed is not a commitment
@@ -133,7 +133,7 @@ function offsetMs(at: Date, timeZone: string): number {
 }
 
 /** Start of the next local week (local midnight of the week start day, strictly after now). */
-function nextWeekStart(now: Date, timeZone: string, weekStartDay: Weekday): Date {
+export function nextWeekStart(now: Date, timeZone: string, weekStartDay: Weekday): Date {
   const p = localParts(now, timeZone);
   const days = (WEEKDAYS.indexOf(weekStartDay) - p.weekday + 7) % 7 || 7;
   const localMidnightAsUtc = Date.UTC(p.year, p.month - 1, p.day + days);

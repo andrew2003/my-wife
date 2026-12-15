@@ -35,7 +35,6 @@ async function boot(opts: { installmentsK: number; excess: number }) {
     readTrialSettings: async () => ({
       weeks: 1,
       installmentsK: opts.installmentsK,
-      finalAppealHours: 0,
     }),
     resolveTransferCode: async () => "MW-PH-C1W1-FUN",
     isPenaltySavingsAccount: async (_u, hint) => hint === "9999",
@@ -62,7 +61,8 @@ async function boot(opts: { installmentsK: number; excess: number }) {
     ),
   );
   const settle = async () => {
-    clock = new Date(T0.getTime() + 8 * DAY);
+    // The trial starts at the next Monday week start (Nov 30) and lasts one week.
+    clock = new Date(T0.getTime() + 14 * DAY);
     await app.runTrialJob!(clock);
   };
   return { app, events, penaltyStore, post, settle };
