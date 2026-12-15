@@ -9,7 +9,7 @@ import {
   okOrError,
 } from "../common";
 import {
-  BankAccountSchema,
+  PublicBankAccountSchema,
   BudgetCategorySchema,
   BudgetCycleSchema,
   DebtSchema,
@@ -130,7 +130,7 @@ export const SurplusAllocationSchema = z.object({
 });
 export type SurplusAllocation = z.infer<typeof SurplusAllocationSchema>;
 
-export const BankAccountListResponseSchema = okOrError(z.object({ accounts: z.array(BankAccountSchema) }));
+export const BankAccountListResponseSchema = okOrError(z.object({ accounts: z.array(PublicBankAccountSchema) }));
 export const DebtListResponseSchema = okOrError(z.object({ debts: z.array(DebtSchema) }));
 
 /** One category with the limit of the current week (ADR 0012); follows `BudgetStatusResponse`. */
@@ -155,7 +155,7 @@ export const BudgetOverviewResponseSchema = okOrError(
   z.object({
     cycle: BudgetCycleSchema,
     weekIndex: z.number().int().positive(),
-    bankAccounts: z.array(BankAccountSchema),
+    bankAccounts: z.array(PublicBankAccountSchema),
     categories: z.array(CategoryStatusSchema),
     transactions: z.array(TransactionSchema),
     anomalies: z.array(AnomalyViewSchema),

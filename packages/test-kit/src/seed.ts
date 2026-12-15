@@ -64,6 +64,11 @@ export function buildSeed(now: Date, locale: "vi" | "en" = "vi"): SeedData {
     name,
     code,
     kind,
+    bankBin: "970400",
+    accountNumber: `9990000${id.replace(/\D/g, "").padStart(3, "0").slice(-3)}`,
+    holderName: "NGUYEN VAN MAU",
+    mailSender: "alerts@bank.example",
+    mailSubjectKeyword: "Balance change",
     emailNotificationsConfirmed: true,
   });
   const cat = (

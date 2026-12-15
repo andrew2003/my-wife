@@ -1,3 +1,4 @@
+import { toPublicAccount } from "./bank-accounts";
 import { SETTINGS, type BudgetOverviewResponse, type SettingKey } from "@my-wife/contracts";
 import type { SampleBudgetRecord } from "./onboarding";
 import { effectiveWeeklyLimit } from "./overspend";
@@ -60,7 +61,7 @@ export function buildOverview(
   return {
     cycle,
     weekIndex,
-    bankAccounts: record.accounts,
+    bankAccounts: record.accounts.map(toPublicAccount),
     categories,
     transactions: [...record.transactions]
       .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))

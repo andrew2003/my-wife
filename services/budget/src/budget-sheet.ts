@@ -1,3 +1,4 @@
+import { maskAccountNumber } from "./bank-accounts";
 import type { CellRejectReason } from "@my-wife/contracts";
 import { effectiveWeeklyLimit } from "./overspend";
 import { currentWeekIndex } from "./overview";
@@ -89,6 +90,11 @@ export function buildBudgetSheet(
           cell("name", a.name),
           cell("code", a.code),
           cell("kind", a.kind),
+          cell("bankBin", a.bankBin),
+          cell("accountNumber", maskAccountNumber(a.accountNumber)),
+          cell("holderName", a.holderName),
+          cell("mailSender", a.mailSender),
+          cell("mailSubjectKeyword", a.mailSubjectKeyword),
           cell("emailNotificationsConfirmed", a.emailNotificationsConfirmed),
         ]),
       ),

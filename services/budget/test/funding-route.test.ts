@@ -132,6 +132,7 @@ describe("GET /budget/funding", () => {
         requiredVnd: t.requiredVnd,
         memo: t.memo,
         funded: t.requiredVnd === 0 || t.bankAccountId === paid.bankAccountId,
+        ...(t.requiredVnd > 0 ? { qrPayload: expect.stringMatching(/^000201/) } : {}),
       });
     }
   });

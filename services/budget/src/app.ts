@@ -75,7 +75,7 @@ export type BudgetDeps = ServiceDeps & {
   readReceipt?: UnknownSpendDeps["readReceipt"];
   /** Overrides of the QR memo limit and service code (defaults live in transfer-qr.ts). */
   qrOptions?: TransferQrOptions;
-  /** Bank and account number to pay into; budget accounts hold no bank number (decisions.md). */
+  /** Optional override of the bank and account number to pay into; default is the account's own. */
   readBankDestination?: (
     userId: string,
     bankAccountId: string,
@@ -546,7 +546,10 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     const accounts: FundingAccountView[] = [];
     for (const t of transfers) {
       const account = record.accounts.find((a) => a.id === t.bankAccountId)!;
-      const destination = await deps.readBankDestination?.(userId, t.bankAccountId);
+      const destination = (await deps.readBankDestination?.(userId, t.bankAccountId)) ?? {
+        bankBin: account.bankBin,
+        accountNumber: account.accountNumber,
+      };
       accounts.push({
         bankAccountId: t.bankAccountId,
         name: account.name,

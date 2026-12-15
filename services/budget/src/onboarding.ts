@@ -13,6 +13,7 @@ import { t } from "./i18n";
 import { buildWeekLimits, type CyclePlan, type WeekSplit } from "./cycle-plan";
 import { RESERVED_SHORT_CODES } from "./transfer-codes";
 import { buildSampleBudget, type SampleCategoryTemplate } from "./sample-budget";
+import { sampleBankDetails } from "./bank-accounts";
 import type { TransactionRecord } from "./transactions";
 import type { AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
@@ -1168,6 +1169,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
         name: t(`budget.sample.account.${kind}`, deps.locale),
         code: ACCOUNT_CODES[kind],
         kind,
+        ...sampleBankDetails(kind),
         emailNotificationsConfirmed: false,
       }),
     );
