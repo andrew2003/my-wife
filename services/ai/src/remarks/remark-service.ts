@@ -37,6 +37,18 @@ interface Entry {
   expiresAt: number;
 }
 
+/** True when the text is not plain prose: JSON, a code fence, or a copy of the request. */
+export function isEchoOrStructured(text: string, userText: string): boolean {
+  if (text.includes(userText)) return true;
+  if (text.startsWith("```") || /^[{[]/.test(text)) return true;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Writes the short remark shown beside each screen. The model only phrases; code supplies the
  * facts and rejects any text whose numbers are not among them. One generation per user, screen
@@ -116,8 +128,8 @@ export class RemarkService {
         timeout,
       ]);
       const text = response.text.trim();
-      if (text === "" || !checkNumbers(text, facts)) {
-        this.deps.warn?.({ screen }, "remark rejected by the number check");
+      if (text === "" || isEchoOrStructured(text, userText) || !checkNumbers(text, facts)) {
+        this.deps.warn?.({ screen }, "remark rejected by the prose or number check");
         return this.fallback(locale);
       }
       return { text, source: "model" };
