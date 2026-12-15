@@ -135,7 +135,7 @@ function overspend(priority: string, excessVnd = 50_000, id = "evt-1"): EventEnv
 function trialRecord(over: Partial<TrialRecord> = {}): TrialRecord {
   return {
     userId: USER,
-    settings: { weeks: 4, installmentsK: 1, finalAppealHours: 72 },
+    settings: { weeks: 4, installmentsK: 1 },
     startedAt: T0.toISOString(),
     endsAt: new Date(T0.getTime() + 4 * WEEK).toISOString(),
     state: "active",
@@ -207,8 +207,22 @@ describe("onOverspendDetected", () => {
     expect(store.audit(USER)).toHaveLength(1);
   });
 
-  it("trial over (final appeal or settled): issued as due", async () => {
-    for (const state of ["final_appeal", "settled"] as const) {
+  it("fault in the partial week before the trial start is suspended too", async () => {
+    const trial = trialRecord({
+      signedAt: T0.toISOString(),
+      startedAt: new Date(T0.getTime() + 3 * 24 * 3_600_000).toISOString(),
+      endsAt: new Date(T0.getTime() + 3 * 24 * 3_600_000 + 4 * WEEK).toISOString(),
+    });
+    const { events, store, trialStore, service } = setup({ trial });
+    const r = await service.onOverspendDetected(overspend("want"), T0);
+    expect(r).toMatchObject({ status: "suspended" });
+    expect(events.map((e) => e.type)).toEqual(["penalty.suspended"]);
+    expect(store.list(USER)[0]).toMatchObject({ status: "suspended" });
+    expect(trialStore.suspended(USER)).toHaveLength(1);
+  });
+
+  it("trial over (ended or settled): issued as due", async () => {
+    for (const state of ["ended", "settled"] as const) {
       const { events, store, service } = setup({ trial: trialRecord({ state }) });
       await service.onOverspendDetected(overspend("want"), T0);
       expect(events.map((e) => e.type)).toEqual(["penalty.issued"]);

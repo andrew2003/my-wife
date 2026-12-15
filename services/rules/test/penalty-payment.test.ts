@@ -147,7 +147,7 @@ describe("onReceiptParsed: penalty payment", () => {
     const trialStore = new InMemoryTrialStore();
     trialStore.create({
       userId: USER,
-      settings: { weeks: 4, installmentsK: 1, finalAppealHours: 72 },
+      settings: { weeks: 4, installmentsK: 1 },
       startedAt: T0.toISOString(),
       endsAt: new Date(T0.getTime() + 28 * 86_400_000).toISOString(),
       state: "active",

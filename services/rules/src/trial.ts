@@ -6,6 +6,8 @@ import {
   type EventPayload,
 } from "@my-wife/contracts";
 
+import { nextWeekStart, type Weekday } from "./rule-change";
+
 const HOUR_MS = 3_600_000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
 
@@ -13,7 +15,12 @@ const WEEK_MS = 7 * 24 * HOUR_MS;
 export type TrialSettings = {
   weeks: number;
   installmentsK: number;
-  finalAppealHours: number;
+  /** @deprecated No review window exists any more; ignored. Kept so older callers still compile. */
+  finalAppealHours?: number;
+  /** Time zone of the user; week starts are local midnights. Registry default when absent. */
+  timeZone?: string;
+  /** First day of the budget week. Registry default when absent. */
+  weekStartDay?: Weekday;
   /** Gap between installments; one week keeps them aligned with the weekly cycle. */
   installmentIntervalMs?: number;
 };
@@ -21,7 +28,8 @@ export type TrialSettings = {
 export const DEFAULT_TRIAL_SETTINGS: TrialSettings = {
   weeks: SETTINGS["trial.weeks"].default,
   installmentsK: SETTINGS["trial.installments_k"].default,
-  finalAppealHours: SETTINGS["trial.final_appeal_hours"].default,
+  timeZone: SETTINGS["calendar.time_zone"].default,
+  weekStartDay: SETTINGS["calendar.week_start_day"].default,
 };
 
 export type SuspendedEntry = {
@@ -38,8 +46,27 @@ export function computeTrialEnd(start: Date, weeks: number): Date {
   return new Date(start.getTime() + weeks * WEEK_MS);
 }
 
-export function computeFinalAppealEnd(trialEnd: Date, finalAppealHours: number): Date {
-  return new Date(trialEnd.getTime() + finalAppealHours * HOUR_MS);
+/**
+ * The trial starts at the first budget week start strictly after signing (local midnight of the
+ * week start day). Faults between signing and that instant are suspended but are not trial weeks.
+ */
+export function computeTrialStart(
+  signedAt: Date,
+  settings: Pick<TrialSettings, "timeZone" | "weekStartDay">,
+): Date {
+  return nextWeekStart(
+    signedAt,
+    settings.timeZone ?? DEFAULT_TRIAL_SETTINGS.timeZone!,
+    settings.weekStartDay ?? DEFAULT_TRIAL_SETTINGS.weekStartDay!,
+  );
+}
+
+/** True when `at` falls inside a counted trial week (the partial signing week does not count). */
+export function isInTrialWeeks(
+  trial: Pick<TrialRecord, "startedAt" | "endsAt">,
+  at: Date,
+): boolean {
+  return at.getTime() >= Date.parse(trial.startedAt) && at.getTime() < Date.parse(trial.endsAt);
 }
 
 /**
@@ -66,15 +93,18 @@ export function settleTrial(input: {
 
 export type TrialEndReason = "elapsed" | "turned_off" | "account_closing";
 
-export type TrialState = "active" | "final_appeal" | "settled";
+/** `ended`: the clock ran out or the trial was turned off; settlement is still to be recorded. */
+export type TrialState = "active" | "ended" | "settled";
 
 export type TrialRecord = {
   userId: string;
   settings: TrialSettings;
+  /** When the user signed; faults from here to `startedAt` are suspended, not trial weeks. */
+  signedAt?: string;
+  /** First week start after signing; the counted trial weeks run from here to `endsAt`. */
   startedAt: string;
   endsAt: string;
   state: TrialState;
-  finalAppealEndsAt?: string;
   /** Why the trial ended; `elapsed` when the clock ran out. */
   endReason?: TrialEndReason;
   suspendedTotalVnd?: number;
@@ -117,7 +147,7 @@ export class InMemoryTrialStore implements TrialStore {
     if (row) Object.assign(row, patch);
   }
   open() {
-    // A settled trial stays open while entries are still suspended (held by an appeal).
+    // A settled trial stays open while entries are still suspended (added after settlement).
     return [...this.trials.values()].filter(
       (t) =>
         !(t.state === "settled" && t.settledPublished && this.suspended(t.userId).length === 0),
@@ -235,35 +265,24 @@ export function createTrialService(deps: TrialServiceDeps) {
     }
     if (t.state === "active" && now.getTime() >= Date.parse(t.endsAt)) {
       const total = (await settleable(userId)).reduce((sum, e) => sum + e.amountVnd, 0);
-      deps.store.update(userId, {
-        state: "final_appeal",
-        endReason: "elapsed",
-        suspendedTotalVnd: total,
-        finalAppealEndsAt: computeFinalAppealEnd(
-          new Date(t.endsAt),
-          t.settings.finalAppealHours,
-        ).toISOString(),
-      });
+      deps.store.update(userId, { state: "ended", endReason: "elapsed", suspendedTotalVnd: total });
     }
-    if (t.state === "final_appeal" && !t.endedPublished) {
+    if (t.state === "ended" && !t.endedPublished) {
       const ok = await emit(
         userId,
         "trial.ended",
         {
           reason: t.endReason ?? "elapsed",
           suspendedTotalVnd: t.suspendedTotalVnd ?? 0,
-          finalAppealEndsAt: t.finalAppealEndsAt!,
+          // No review window: every fault is already final, so the window closes at the end.
+          finalAppealEndsAt: t.endsAt,
         },
         now,
       );
       if (!ok) return;
       deps.store.update(userId, { endedPublished: true });
     }
-    if (
-      t.state === "final_appeal" &&
-      t.endedPublished &&
-      now.getTime() >= Date.parse(t.finalAppealEndsAt!)
-    ) {
+    if (t.state === "ended" && t.endedPublished) {
       const entries = await settleable(userId);
       const lines = await settleEntries(t, entries, now);
       if (!lines) return;
@@ -297,11 +316,13 @@ export function createTrialService(deps: TrialServiceDeps) {
       if (deps.store.find(userId)) return { started: false };
       const settings = await readSettings(userId);
       if (deps.store.find(userId)) return { started: false };
+      const start = computeTrialStart(now, settings);
       const record: TrialRecord = {
         userId,
         settings,
-        startedAt: now.toISOString(),
-        endsAt: computeTrialEnd(now, settings.weeks).toISOString(),
+        signedAt: now.toISOString(),
+        startedAt: start.toISOString(),
+        endsAt: computeTrialEnd(start, settings.weeks).toISOString(),
         state: "active",
         startedPublished: false,
         endedPublished: false,
@@ -313,7 +334,7 @@ export function createTrialService(deps: TrialServiceDeps) {
     },
     /**
      * Turning the trial off (or closing the account) ends it immediately: `trial.ended` carries
-     * the reason, the final appeal window opens now, and settlement follows as at a normal end.
+     * the reason and the suspended totals become due in the same run, with no review window.
      */
     async endEarly(
       userId: string,
@@ -324,11 +345,10 @@ export function createTrialService(deps: TrialServiceDeps) {
       if (!t || t.state !== "active") return { ended: false };
       const total = (await settleable(userId)).reduce((sum, e) => sum + e.amountVnd, 0);
       deps.store.update(userId, {
-        state: "final_appeal",
+        state: "ended",
         endReason: reason,
         endsAt: now.toISOString(),
         suspendedTotalVnd: total,
-        finalAppealEndsAt: computeFinalAppealEnd(now, t.settings.finalAppealHours).toISOString(),
       });
       await advance(t, now);
       return { ended: true };

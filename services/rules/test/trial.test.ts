@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import {
   computeTrialEnd,
+  computeTrialStart,
+  isInTrialWeeks,
   createTrialService,
   InMemoryTrialStore,
   settleTrial,
@@ -11,7 +13,9 @@ import {
 const USER = "11111111-1111-4111-8111-111111111111";
 const CONTRACT = "33333333-3333-4333-8333-333333333333";
 const CYCLE = "22222222-2222-4222-8222-222222222222";
-const T0 = new Date("2026-11-26T03:00:00.000Z");
+// Wednesday 10:00 in Asia/Ho_Chi_Minh; the next Monday week start is 2026-11-30T00:00+07:00.
+const T0 = new Date("2026-11-25T03:00:00.000Z");
+const START = new Date("2026-11-29T17:00:00.000Z");
 const HOUR = 3_600_000;
 const WEEK = 7 * 24 * HOUR;
 
@@ -34,9 +38,7 @@ const signed = (): EventEnvelope =>
     payload: { contractId: CONTRACT, cycleId: CYCLE, version: 1 },
   }) as EventEnvelope;
 
-function setup(
-  settings: Partial<{ weeks: number; installmentsK: number; finalAppealHours: number }> = {},
-) {
+function setup(settings: Partial<{ weeks: number; installmentsK: number }> = {}) {
   const events: EventEnvelope[] = [];
   const store = new InMemoryTrialStore();
   const service = createTrialService({
@@ -46,7 +48,6 @@ function setup(
     readSettings: async () => ({
       weeks: settings.weeks ?? SETTINGS["trial.weeks"].default,
       installmentsK: settings.installmentsK ?? SETTINGS["trial.installments_k"].default,
-      finalAppealHours: settings.finalAppealHours ?? SETTINGS["trial.final_appeal_hours"].default,
     }),
   });
   const types = () => events.map((e) => e.type);
@@ -55,8 +56,8 @@ function setup(
 
 describe("computeTrialEnd", () => {
   const cases = [
-    { name: "default weeks", weeks: 4, end: "2026-12-24T03:00:00.000Z" },
-    { name: "one week", weeks: 1, end: "2026-12-03T03:00:00.000Z" },
+    { name: "default weeks", weeks: 4, end: "2026-12-23T03:00:00.000Z" },
+    { name: "one week", weeks: 1, end: "2026-12-02T03:00:00.000Z" },
   ];
   it.each(cases)("$name", ({ weeks, end }) => {
     expect(computeTrialEnd(T0, weeks).toISOString()).toBe(end);
@@ -109,9 +110,35 @@ describe("settleTrial", () => {
   });
 });
 
+describe("computeTrialStart", () => {
+  const cases = [
+    { name: "Wednesday signing starts next Monday", at: T0, start: START.toISOString() },
+    {
+      name: "Monday signing starts the following Monday, not today",
+      at: new Date("2026-11-29T17:00:00.000Z"),
+      start: "2026-12-06T17:00:00.000Z",
+    },
+    {
+      name: "Sunday evening local (Monday UTC is not yet local Monday)",
+      at: new Date("2026-11-29T16:59:00.000Z"),
+      start: START.toISOString(),
+    },
+  ];
+  it.each(cases)("$name", ({ at, start }) => {
+    expect(computeTrialStart(at, { timeZone: "Asia/Ho_Chi_Minh", weekStartDay: "monday" })).toEqual(
+      new Date(start),
+    );
+  });
+  it("honors a Sunday week start", () => {
+    expect(
+      computeTrialStart(T0, { timeZone: "Asia/Ho_Chi_Minh", weekStartDay: "sunday" }).toISOString(),
+    ).toBe("2026-11-28T17:00:00.000Z");
+  });
+});
+
 describe("trial lifecycle", () => {
-  it("emits trial.started once on contract.signed, ending trial.weeks later", async () => {
-    const { events, service } = setup();
+  it("starts at the next week start and counts whole weeks from there", async () => {
+    const { events, store, service } = setup();
     await service.onContractSigned(signed(), T0);
     await service.onContractSigned(signed(), T0);
     const started = events.filter((e) => e.type === "trial.started");
@@ -119,8 +146,15 @@ describe("trial lifecycle", () => {
     expect(started[0]!.payload).toEqual({
       weeks: 4,
       installmentsK: 1,
-      endsAt: computeTrialEnd(T0, 4).toISOString(),
+      endsAt: computeTrialEnd(START, 4).toISOString(),
     });
+    const t = store.find(USER)!;
+    expect(t.startedAt).toBe(START.toISOString());
+    // The partial signing week is not a trial week; the first counted week starts at START.
+    expect(isInTrialWeeks(t, new Date(START.getTime() - 1))).toBe(false);
+    expect(isInTrialWeeks(t, START)).toBe(true);
+    expect(isInTrialWeeks(t, new Date(START.getTime() + 4 * WEEK - 1))).toBe(true);
+    expect(isInTrialWeeks(t, new Date(START.getTime() + 4 * WEEK))).toBe(false);
   });
 
   it("a later contract of another cycle does not restart the trial", async () => {
@@ -130,68 +164,51 @@ describe("trial lifecycle", () => {
     expect(types()).toEqual(["trial.started"]);
   });
 
+  it("a fault of the partial week is suspended and settles with the trial", async () => {
+    const { store, service } = setup();
+    await service.onContractSigned(signed(), T0);
+    expect(store.find(USER)!.state).toBe("active");
+    store.addSuspended(USER, [entry("partial", 10_000)]);
+    await service.runJob(new Date(START.getTime() + 4 * WEEK));
+    expect(store.entries(USER)[0]).toMatchObject({ id: "partial", status: "due" });
+  });
+
   it("does nothing before the trial end", async () => {
     const { types, service } = setup();
     await service.onContractSigned(signed(), T0);
-    await service.runJob(new Date(T0.getTime() + 4 * WEEK - 1));
+    await service.runJob(new Date(START.getTime() + 4 * WEEK - 1));
     expect(types()).toEqual(["trial.started"]);
   });
 
-  it("emits trial.ended once at the end and opens the final appeal window", async () => {
-    const { events, store, service } = setup();
-    await service.onContractSigned(signed(), T0);
-    store.addSuspended(USER, [entry("a", 30_000), entry("b", 20_000)]);
-    const end = computeTrialEnd(T0, 4);
-    await service.runJob(end);
-    await service.runJob(new Date(end.getTime() + HOUR));
-    const ended = events.filter((e) => e.type === "trial.ended");
-    expect(ended).toHaveLength(1);
-    expect(ended[0]!.payload).toEqual({
-      reason: "elapsed",
-      suspendedTotalVnd: 50_000,
-      finalAppealEndsAt: new Date(end.getTime() + 72 * HOUR).toISOString(),
-    });
-    expect(events.some((e) => e.type === "trial.settled")).toBe(false);
-  });
-
-  it("settles after the appeal window: entries become due, trial.settled once", async () => {
+  it("at the end: trial.ended once and entries become due at once, no review window", async () => {
     const { events, store, service } = setup({ installmentsK: 2 });
     await service.onContractSigned(signed(), T0);
     store.addSuspended(USER, [entry("a", 30_000), entry("b", 20_001)]);
-    const end = computeTrialEnd(T0, 4);
-    await service.runJob(end);
-    const appealEnd = new Date(end.getTime() + 72 * HOUR);
-    await service.runJob(new Date(appealEnd.getTime() - 1));
+    const end = computeTrialEnd(START, 4);
+    await service.runJob(new Date(end.getTime() - 1));
     expect(store.entries(USER).every((e) => e.status === "suspended")).toBe(true);
-    await service.runJob(appealEnd);
-    await service.runJob(new Date(appealEnd.getTime() + HOUR));
+    await service.runJob(end);
+    await service.runJob(new Date(end.getTime() + HOUR));
     expect(store.entries(USER).map((e) => [e.id, e.status, e.installments.length])).toEqual([
       ["a", "due", 2],
       ["b", "due", 2],
     ]);
+    expect(store.entries(USER)[0]!.installments[0]!.dueDate).toBe(end.toISOString());
+    const ended = events.filter((e) => e.type === "trial.ended");
+    expect(ended).toHaveLength(1);
+    expect(ended[0]!.payload).toMatchObject({ reason: "elapsed", suspendedTotalVnd: 50_001 });
     const settled = events.filter((e) => e.type === "trial.settled");
     expect(settled).toHaveLength(1);
     expect(settled[0]!.payload).toEqual({ totalVnd: 50_001, installmentsK: 2 });
+    expect(events.map((e) => e.type)).toEqual(["trial.started", "trial.ended", "trial.settled"]);
   });
 
-  it("settles every suspended entry together and totals them", async () => {
-    const { store, service, events } = setup();
+  it("has no final-appeal state", async () => {
+    const { store, service } = setup();
     await service.onContractSigned(signed(), T0);
-    store.addSuspended(USER, [entry("a", 30_000), entry("b", 20_000)]);
-    await service.runJob(new Date(T0.getTime() + 100 * WEEK));
-    expect(store.entries(USER).map((e) => e.status)).toEqual(["due", "due"]);
-    expect(events.find((e) => e.type === "trial.settled")!.payload).toMatchObject({
-      totalVnd: 50_000,
-    });
-  });
-
-  it("trial.weeks = 1 and final_appeal_hours = 0: ended and settled in the same run", async () => {
-    const { types, store, service } = setup({ weeks: 1, finalAppealHours: 0 });
-    await service.onContractSigned(signed(), T0);
-    store.addSuspended(USER, [entry("a", 10_000)]);
-    await service.runJob(new Date(T0.getTime() + WEEK + 1));
-    expect(types()).toEqual(["trial.started", "trial.ended", "trial.settled"]);
-    expect(store.entries(USER)[0]!.status).toBe("due");
+    await service.runJob(new Date(START.getTime() + 4 * WEEK));
+    expect(store.find(USER)!.state).toBe("settled");
+    expect(store.find(USER)).not.toHaveProperty("finalAppealEndsAt");
   });
 
   it("retries an event whose publish failed without duplicating the others", async () => {
@@ -204,10 +221,10 @@ describe("trial lifecycle", () => {
         events.push(e);
       },
       newId: ids(),
-      readSettings: async () => ({ weeks: 1, installmentsK: 1, finalAppealHours: 0 }),
+      readSettings: async () => ({ weeks: 1, installmentsK: 1 }),
     });
     await service.onContractSigned(signed(), T0);
-    const later = new Date(T0.getTime() + 2 * WEEK);
+    const later = new Date(START.getTime() + 2 * WEEK);
     await service.runJob(later);
     fail = false;
     await service.runJob(later);
@@ -218,7 +235,7 @@ describe("trial lifecycle", () => {
   describe("turning the trial off early", () => {
     const cases = [{ reason: "turned_off" as const }, { reason: "account_closing" as const }];
     it.each(cases)(
-      "ends at once with reason $reason, then settles after the appeal window",
+      "ends at once with reason $reason and settles in the same run",
       async ({ reason }) => {
         const { events, store, service } = setup({ weeks: 4, installmentsK: 1 });
         await service.onContractSigned(signed(), T0);
@@ -226,14 +243,7 @@ describe("trial lifecycle", () => {
         const off = new Date(T0.getTime() + 2 * HOUR);
         expect(await service.endEarly(USER, reason, off)).toEqual({ ended: true });
         const ended = events.find((e) => e.type === "trial.ended")!;
-        expect(ended.payload).toEqual({
-          reason,
-          suspendedTotalVnd: 40_000,
-          finalAppealEndsAt: new Date(off.getTime() + 72 * HOUR).toISOString(),
-        });
-        await service.runJob(new Date(off.getTime() + 71 * HOUR));
-        expect(store.entries(USER)[0]!.status).toBe("suspended");
-        await service.runJob(new Date(off.getTime() + 72 * HOUR));
+        expect(ended.payload).toMatchObject({ reason, suspendedTotalVnd: 40_000 });
         expect(store.entries(USER)[0]!.status).toBe("due");
         expect(events.filter((e) => e.type === "trial.settled")).toHaveLength(1);
       },
