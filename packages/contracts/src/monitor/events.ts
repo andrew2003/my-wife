@@ -25,6 +25,8 @@ export const monitorEvents = {
     reasonRef: IdSchema.nullable(),
     reasonKind: ReasonKindSchema.nullable(),
     overlapsOutage: z.boolean(),
+    /** Per-routine weight (`routine.commit.<routine>`); wins over the global weight. */
+    weight: z.number().int().nonnegative().optional(),
   }),
   "reason.given": z.object({
     ticketId: IdSchema,

@@ -114,6 +114,8 @@ export const SETTINGS = {
   "fault.weight.tab_away": def(nonNegInt, 1, "rules"),
   "fault.weight.wake_late": def(nonNegInt, 2, "rules"),
   "fault.weight.bedtime_missed": def(nonNegInt, 1, "rules"),
+  "fault.weight.late_start": def(nonNegInt, 2, "rules"),
+  "fault.weight.routine_missed": def(nonNegInt, 1, "rules"),
   "fault.reason_multiplier_percent.honest": def(z.number().min(0).max(1000), 50, "rules"),
   "fault.reason_multiplier_percent.silent": def(z.number().min(0).max(1000), 100, "rules"),
   "fault.thresholds": def(

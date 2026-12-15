@@ -6,10 +6,13 @@ export const HardSignalSchema = z.enum([
   "no_face",
   "tab_away",
 ]);
-export const RoutineFaultTypeSchema = z.enum(["wake_late", "bedtime_missed"]);
+export const RoutineFaultTypeSchema = z.enum(["wake_late", "bedtime_missed", "routine_missed"]);
+/** A monitored block started and no session ran after the grace period. */
+export const BlockFaultTypeSchema = z.enum(["late_start"]);
 /** Only hard signals produce fault types; soft signals never do. */
 export const FaultTypeSchema = z.enum([
   ...HardSignalSchema.options,
+  ...BlockFaultTypeSchema.options,
   ...RoutineFaultTypeSchema.options,
 ]);
 export type FaultType = z.infer<typeof FaultTypeSchema>;
