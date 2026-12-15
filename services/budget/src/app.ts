@@ -18,7 +18,7 @@ import { buildFundRequests, createContractSignedHandler, createCycleApprover } f
 import { createFundingHandler } from "./funding";
 import { createNextCycleDrafter } from "./next-cycle";
 import { buildTransferQr, type TransferQrOptions } from "./transfer-qr";
-import { createTransactionHandler } from "./transactions";
+import { createTransactionHandler, toleranceFromSettings } from "./transactions";
 import {
   createPlanPublisher,
   createWeekPlannedHandler,
@@ -57,6 +57,7 @@ import {
   type UnknownSpendDeps,
 } from "./unknown-spend";
 import { validatePlan } from "./plan-checks";
+import { buildPlannedTransferList, isPlanSigned, type BankDestination } from "./transfer-list";
 import {
   createOnboardingHandler,
   MemorySampleBudgetStore,
@@ -593,6 +594,36 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cell_entity_not_found" } });
     }
     return { ok: true, data: result };
+  });
+  // The transfer list of a signed plan: each planned transfer with its code and VietQR payload.
+  app.get("/budget/transfers", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const record = await store.find(userId);
+    if (!record) {
+      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+    }
+    if (!isPlanSigned(record)) {
+      return reply.code(409).send({ ok: false, error: { code: "budget.plan_not_signed" } });
+    }
+    const destinations = new Map<string, BankDestination>();
+    for (const account of record.accounts) {
+      const destination = (await deps.readBankDestination?.(userId, account.id)) ?? {
+        bankBin: account.bankBin,
+        accountNumber: account.accountNumber,
+      };
+      destinations.set(account.id, destination);
+    }
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const transfers = buildPlannedTransferList(
+      record,
+      destinations,
+      toleranceFromSettings(settings),
+      deps.qrOptions,
+    );
+    return { ok: true, data: { cycle: record.cycle, transfers } };
   });
   // Read route for the funding screen. There is no contract response schema yet (ADR needed),
   // so the shape is defined locally; it follows the web's expectation (decisions.md, MW-022).
