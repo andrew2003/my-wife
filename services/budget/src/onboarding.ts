@@ -18,6 +18,7 @@ import type { TransactionRecord } from "./transactions";
 import type { AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
 import type { LimitAdjustment, OverspendRecord, PenaltyDebt, WeekCloseOutcome } from "./overspend";
+import type { WeekRecompute } from "./over-limit";
 import type { ExceptionClaim } from "./exceptions";
 import type { CycleCloseRecord } from "./surplus";
 
@@ -50,7 +51,9 @@ export interface AuditRecord {
     | "debt_written_off"
     | "cycle_closed"
     | "last_week_excess_settled"
-    | "plan_cell_edited";
+    | "plan_cell_edited"
+    | "transaction_reclassified"
+    | "overspend_recomputed";
   detail: Record<string, string | number>;
 }
 
@@ -297,6 +300,30 @@ export interface SampleBudgetStore {
     outcome: WeekCloseOutcome,
     at: Date,
   ): Promise<"closed" | "duplicate" | "not_running">;
+  /**
+   * Changes the category of an outgoing transaction of the running cycle with an audit record.
+   * The same category returns `unchanged` and writes nothing.
+   */
+  reclassifyTransaction(
+    userId: string,
+    transactionId: string,
+    categoryId: string,
+    at: Date,
+  ): Promise<
+    | { status: "reclassified"; transaction: TransactionRecord; fromCategoryId: string }
+    | { status: "unchanged" | "not_found" | "category_not_found" | "not_allowed" }
+  >;
+  /**
+   * Atomically replaces the overspends, deductions and debts of recomputed closed weeks, with one
+   * audit record per week. A week that is not closed is skipped.
+   */
+  applyWeekRecompute(
+    userId: string,
+    cycleId: string,
+    weeks: readonly WeekRecompute[],
+    at: Date,
+    cause: { transactionId: string; fromCategoryId: string; toCategoryId: string },
+  ): Promise<void>;
   /** Claims the overspends of the week still owing `overspend.detected`; a claim is held once. */
   claimOverspends(userId: string, cycleId: string, weekIndex: number): Promise<OverspendRecord[]>;
   /** Releases claims after a failed publish so the next delivery retries. */
@@ -828,6 +855,74 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       },
     });
     return "closed" as const;
+  }
+
+  async reclassifyTransaction(userId: string, transactionId: string, categoryId: string, at: Date) {
+    const r = this.records.get(userId);
+    const txn = r?.transactions.find((t) => t.id === transactionId);
+    if (!r || !txn) return { status: "not_found" as const };
+    if (!r.categories.some((c) => c.id === categoryId)) {
+      return { status: "category_not_found" as const };
+    }
+    if (
+      r.cycle.state !== "running" ||
+      txn.cycleId !== r.cycle.id ||
+      txn.direction !== "out" ||
+      txn.categoryId === null
+    ) {
+      return { status: "not_allowed" as const };
+    }
+    if (txn.categoryId === categoryId) return { status: "unchanged" as const };
+    const fromCategoryId = txn.categoryId;
+    txn.categoryId = categoryId;
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "transaction_reclassified",
+      detail: { cycleId: r.cycle.id, transactionId, fromCategoryId, toCategoryId: categoryId },
+    });
+    return { status: "reclassified" as const, transaction: { ...txn }, fromCategoryId };
+  }
+
+  async applyWeekRecompute(
+    userId: string,
+    cycleId: string,
+    weeks: readonly WeekRecompute[],
+    at: Date,
+    cause: { transactionId: string; fromCategoryId: string; toCategoryId: string },
+  ) {
+    const r = this.records.get(userId);
+    if (!r || r.cycle.id !== cycleId) return;
+    for (const w of weeks) {
+      if (!r.closedWeeks.some((c) => c.cycleId === cycleId && c.weekIndex === w.weekIndex)) {
+        continue;
+      }
+      r.overspends = r.overspends.filter(
+        (o) => !(o.cycleId === cycleId && o.weekIndex === w.weekIndex),
+      );
+      r.overspends.push(...w.outcome.overspends.map((o) => ({ ...o })));
+      if (w.weekIndex >= r.cycle.weeks) {
+        r.penaltyDebts = r.penaltyDebts.filter((d) => d.cycleId !== cycleId);
+        r.penaltyDebts.push(...w.outcome.debts.map((d) => ({ ...d })));
+      } else {
+        r.limitAdjustments = r.limitAdjustments.filter((a) => a.weekIndex !== w.weekIndex + 1);
+        r.limitAdjustments.push(...w.outcome.adjustments.map((a) => ({ ...a })));
+      }
+      r.audit.push({
+        at: at.toISOString(),
+        userId,
+        action: "overspend_recomputed",
+        detail: {
+          cycleId,
+          weekIndex: w.weekIndex,
+          ...cause,
+          excessBeforeVnd: w.excessBeforeVnd,
+          excessAfterVnd: w.excessAfterVnd,
+          deductionBeforeVnd: w.deductionBeforeVnd,
+          deductionAfterVnd: w.deductionAfterVnd,
+        },
+      });
+    }
   }
 
   // Synchronous check-and-set: no await between the test and the write.

@@ -24,6 +24,7 @@ import {
   parsePublishWeeklyPlanRequest,
 } from "./plan-publish";
 import { createWeekClosedHandler } from "./overspend";
+import { buildOverLimitList, createTransactionReclassifier } from "./over-limit";
 import { createExceptionClaimer } from "./exceptions";
 import { createDebtOpener, toDebt } from "./debts";
 import {
@@ -485,6 +486,43 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     const settings = (await deps.readSettings?.(userId)) ?? {};
     return { ok: true, data: buildOverview(record, now(), roundingFrom(settings)) };
+  });
+  // Over-limit list (spec 12 section 3): excess per closed week and the deduction it caused.
+  app.get("/budget/over-limit", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const record = await store.find(userId);
+    if (!record) {
+      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+    }
+    return { ok: true, data: { items: buildOverLimitList(record) } };
+  });
+  // Corrects the category of a transaction; a closed week is recomputed with an audit record.
+  const reclassifyTransaction = createTransactionReclassifier({
+    store,
+    now,
+    readSettings: deps.readSettings,
+  });
+  app.post("/budget/transactions/:id/category", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const body = req.body as { categoryId?: unknown } | null;
+    if (typeof body?.categoryId !== "string" || body.categoryId === "") {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const { id } = req.params as { id: string };
+    const result = await reclassifyTransaction(userId, id, body.categoryId);
+    if (result === "not_found" || result === "category_not_found") {
+      return reply.code(404).send({ ok: false, error: { code: `budget.${result}` } });
+    }
+    if (result === "not_allowed") {
+      return reply.code(409).send({ ok: false, error: { code: "budget.reclassify_not_allowed" } });
+    }
+    return { ok: true, data: { result } };
   });
   // Budget sheet (ADR 0015): five tabs, and writes to plan cells only.
   app.get("/budget/sheet", async (req, reply) => {
