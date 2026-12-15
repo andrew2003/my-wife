@@ -8,6 +8,7 @@ import {
   type LinkStore,
   type SyncTarget,
 } from "./auth/google-auth";
+import type { CalendarCoordinator } from "./calendar/calendar-coordinator";
 import en from "./locales/en.json";
 import vi from "./locales/vi.json";
 
@@ -23,7 +24,10 @@ export type SyncAuthDeps = {
   now?: () => Date;
 };
 
-export type SyncServiceDeps = ServiceDeps & { syncAuth?: SyncAuthDeps };
+export type SyncServiceDeps = ServiceDeps & {
+  syncAuth?: SyncAuthDeps;
+  calendar?: { coordinator: CalendarCoordinator; now?: () => Date };
+};
 
 const isTarget = (v: unknown): v is SyncTarget => v === "sheets" || v === "calendar";
 
@@ -100,6 +104,38 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       if (typeof b.userId === "string") await auth.revokeConsent(b.userId);
       return { ok: true, data: {} };
     });
+  }
+
+  if (deps.calendar) {
+    const { coordinator } = deps.calendar;
+    const now = deps.calendar.now ?? (() => new Date());
+    const userOf = (h: unknown) => (typeof h === "string" && h ? h : "local");
+
+    // "Sync now": one provider or every chosen one; ignores the automatic interval.
+    app.post("/sync/calendar/now", async (req, reply) => {
+      const p = (req.body as { provider?: unknown } | null)?.provider;
+      if (p !== undefined && p !== "google" && p !== "apple") {
+        return reply
+          .code(400)
+          .send({ ok: false, error: { code: "bad_request", message: msg("bad_request") } });
+      }
+      try {
+        const results = await coordinator.syncNow(userOf(req.headers["x-user-id"]), p, now());
+        return { ok: true, data: { results } };
+      } catch (e) {
+        if (e instanceof Error && e.message === "provider_not_chosen") {
+          return reply
+            .code(409)
+            .send({ ok: false, error: { code: e.message, message: msg(e.message) } });
+        }
+        throw e;
+      }
+    });
+
+    app.get("/sync/calendar/status", async (req) => ({
+      ok: true,
+      data: coordinator.status(userOf(req.headers["x-user-id"])),
+    }));
   }
   return app;
 }

@@ -5,6 +5,8 @@ export type CalendarItem = {
   title: string;
   startsAt: string;
   endsAt: string;
+  /** Minutes before the start for a reminder; absent or 0 means no reminder. */
+  reminderMinutes?: number;
 };
 
 export type CalendarEventBody = {
@@ -13,6 +15,7 @@ export type CalendarEventBody = {
   title: string;
   startsAt: string;
   endsAt: string;
+  reminderMinutes?: number;
 };
 
 /** Thrown by the client when an event with that id already exists (HTTP 409). */
@@ -112,8 +115,14 @@ export class CalendarSyncService {
       title: masked ? this.deps.maskedTitle() : item.title,
       startsAt: item.startsAt,
       endsAt: item.endsAt,
+      ...(item.reminderMinutes ? { reminderMinutes: item.reminderMinutes } : {}),
     };
-    const fingerprint = JSON.stringify([body.title, body.startsAt, body.endsAt]);
+    const fingerprint = JSON.stringify([
+      body.title,
+      body.startsAt,
+      body.endsAt,
+      body.reminderMinutes ?? 0,
+    ]);
     const mapped = await this.deps.map.get(userId, item.id);
     if (mapped?.fingerprint === fingerprint) return;
     if (mapped) {

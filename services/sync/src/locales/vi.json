@@ -14,5 +14,6 @@
   "sync.tab.accounts": "Tài khoản ngân hàng",
   "sync.tab.weeklyPlan": "Kế hoạch tuần",
   "sync.tab.ledger": "Sổ giao dịch",
-  "sync.tab.surplusGoals": "Số dư thừa và mục tiêu"
+  "sync.tab.surplusGoals": "Số dư thừa và mục tiêu",
+  "sync.error.provider_not_chosen": "Đồng bộ lịch chưa được bật cho nhà cung cấp này."
 }
