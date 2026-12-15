@@ -166,7 +166,7 @@ it("time: checklist, countdown, monitoring, urgent reason, faults, weekly review
     const recorded = world.ofType("fault.recorded");
     expect(recorded).toHaveLength(1);
     honestPoints = (recorded[0]!.payload as { points: number }).points;
-    expect(honestPoints).toBeLessThan(SETTINGS["fault.weight.heartbeat_lost"].default);
+    expect(honestPoints).toBeLessThan(SETTINGS["fault.weight.camera_off"].default);
   });
 
   await step("a silent loss escalates to chat and becomes one scored fault", async () => {
@@ -190,7 +190,7 @@ it("time: checklist, countdown, monitoring, urgent reason, faults, weekly review
     expect(recorded).toHaveLength(2);
     expect(recorded[1]!.payload).toMatchObject({
       type: "heartbeat_lost",
-      points: SETTINGS["fault.weight.heartbeat_lost"].default,
+      points: SETTINGS["fault.weight.camera_off"].default,
     });
     // Later runs of the jobs add nothing.
     await world.clock.advanceBy(10 * MIN);
@@ -216,7 +216,7 @@ it("time: checklist, countdown, monitoring, urgent reason, faults, weekly review
     const review = await json(await world.get(`${schedule}/weeks/${weekId}/review`));
     expect(review.data.review.tasks).toMatchObject({ planned: 3, completed: 1 });
     expect(review.data.review.faults.totalPoints).toBe(
-      honestPoints + SETTINGS["fault.weight.heartbeat_lost"].default,
+      honestPoints + SETTINGS["fault.weight.camera_off"].default,
     );
     expect(review.data.review.faults.items).toHaveLength(2);
 

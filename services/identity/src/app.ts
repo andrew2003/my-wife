@@ -116,6 +116,9 @@ function fail(reply: FastifyReply, status: number, code: string, extra: object =
   return reply.code(status).send({ ok: false, error: { code, ...extra } });
 }
 
+/** The export is superseded and goes away with the identity rework; its setting is removed (ADR 0042). */
+const EXPORT_LINK_TTL_HOURS = 24;
+
 export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
   const app = createServiceApp({
     name: SERVICE_NAME,
@@ -767,7 +770,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
   const exportStore = deps.exportStore ?? createExportStore();
   const exportBase = (deps.exportBaseUrl ?? "http://localhost").replace(/\/+$/, "");
 
-  /** Builds the archive now, keeps it for `identity.export_ttl_hours`, then announces it. */
+  /** Builds the archive now, keeps it for a fixed lifetime (ADR 0042), then announces it. */
   app.post("/export", async (req, reply) => {
     const userId = callerId(req.headers);
     if (!userId) return fail(reply, 401, "identity.unauthenticated");
@@ -783,7 +786,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       onboarding: await store.listOnboardingSteps(userId),
       now: at,
     });
-    const ttlMs = setting("identity.export_ttl_hours") * 3_600_000;
+    const ttlMs = EXPORT_LINK_TTL_HOURS * 3_600_000;
     const expiresAt = new Date(at.getTime() + ttlMs).toISOString();
     const token = newToken();
     await exportStore.save(hashToken(token), { userId, expiresAt, archive });

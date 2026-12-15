@@ -98,11 +98,11 @@ describe("personal data export", () => {
     expect(dl.body).not.toContain("sess-1");
   });
 
-  it("link lifetime follows identity.export_ttl_hours", async () => {
-    const { app, tick } = await setup({ "identity.export_ttl_hours": 2 });
+  it("link lifetime is fixed at 24 hours", async () => {
+    const { app, tick } = await setup();
     const { downloadUrl, expiresAt } = (await request(app)).json().data;
-    expect(expiresAt).toBe("2026-01-01T02:00:00.000Z");
-    tick(new Date("2026-01-01T02:00:00Z"));
+    expect(expiresAt).toBe("2026-01-02T00:00:00.000Z");
+    tick(new Date("2026-01-02T00:00:00Z"));
     const dl = await app.inject({ method: "GET", url: new URL(downloadUrl).pathname, headers: A });
     expect(dl.statusCode).toBe(410);
   });

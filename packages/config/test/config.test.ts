@@ -11,9 +11,13 @@ describe("loadConfig", () => {
   });
 
   it("reads UI_LANGUAGE and LOGIN_METHOD", () => {
-    const c = loadConfig({ ...base, UI_LANGUAGE: "en", LOGIN_METHOD: "magic_link" });
+    const c = loadConfig({ ...base, UI_LANGUAGE: "en", LOGIN_METHOD: "google" });
     expect(c.uiLanguage).toBe("en");
-    expect(c.loginMethod).toBe("magic_link");
+    expect(c.loginMethod).toBe("google");
+  });
+
+  it("no longer accepts the magic link login method", () => {
+    expect(() => loadConfig({ ...base, LOGIN_METHOD: "magic_link" })).toThrow();
   });
 
   it("rejects an unknown login method", () => {

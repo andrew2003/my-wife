@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { LocaleSchema, SERVICE_NAMES, type ServiceName } from "@my-wife/contracts";
 
-const LoginMethodSchema = z.enum(["google", "magic_link"]);
+const LoginMethodSchema = z.enum(["google"]);
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -24,7 +24,7 @@ export type AppConfig = {
   nodeEnv: "development" | "test" | "production";
   logLevel: string;
   uiLanguage: "vi" | "en";
-  loginMethod: "google" | "magic_link";
+  loginMethod: "google";
   databaseUrl: string;
   natsUrl: string;
   natsSubjectPrefix: string;
