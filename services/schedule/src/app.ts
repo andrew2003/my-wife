@@ -792,7 +792,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return fail(reply, 400, "schedule.invalid_request");
     }
     try {
-      return { ok: true, data: await recordRoutineCheckin(routineDeps, userId, b.routineId, now()) };
+      return {
+        ok: true,
+        data: await recordRoutineCheckin(routineDeps, userId, b.routineId, now()),
+      };
     } catch {
       return fail(reply, 503, "schedule.publish_failed");
     }

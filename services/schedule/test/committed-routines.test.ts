@@ -107,8 +107,43 @@ describe("dinner at commit with the button method", () => {
     expect(late()).toHaveLength(0);
   });
 
+  it("still counts a check-in after the deadline as missed, once", async () => {
+    const { app, late, setNow } = await setup(DINNER, "2026-11-23T13:45:00.000Z");
+    await app.inject({
+      method: "POST",
+      url: "/routines/checkins",
+      headers: H,
+      payload: { routineId: "dinner" },
+    });
+    expect(late()).toHaveLength(1);
+    expect(late()[0]!.payload).toMatchObject({
+      faultType: "routine_missed",
+      weight: 3,
+      occurredAt: "2026-11-23T13:30:00.000Z",
+      minutesLate: 45,
+    });
+    setNow("2026-11-23T14:30:00.000Z");
+    await app.inject({ method: "POST", url: "/jobs/routines", headers: H });
+    expect(late()).toHaveLength(1);
+  });
+
+  it("does not lose a missed check-in when the job first runs after midnight", async () => {
+    const { app, late, setNow } = await setup(DINNER, "2026-11-23T20:00:00.000Z");
+    setNow("2026-11-23T12:00:00.000Z"); // seen at commit before the deadline
+    await app.inject({ method: "POST", url: "/jobs/routines", headers: H });
+    // 2026-11-24 03:00 local: the deadline passed during downtime.
+    setNow("2026-11-23T20:00:00.000Z");
+    await app.inject({ method: "POST", url: "/jobs/routines", headers: H });
+    await app.inject({ method: "POST", url: "/jobs/routines", headers: H });
+    expect(late()).toHaveLength(1);
+    expect(late()[0]!.payload).toMatchObject({ occurredAt: "2026-11-23T13:30:00.000Z" });
+  });
+
   it("opens no fault at track, and none for a method other than button", async () => {
-    const track = await setup({ ...DINNER, "routine.dinner.level": "track" }, "2026-11-23T14:00:00.000Z");
+    const track = await setup(
+      { ...DINNER, "routine.dinner.level": "track" },
+      "2026-11-23T14:00:00.000Z",
+    );
     await track.app.inject({ method: "POST", url: "/jobs/routines", headers: H });
     expect(track.late()).toHaveLength(0);
   });
@@ -143,7 +178,10 @@ describe("sleep at commit with the web_activity method", () => {
     ["sleep at track", { ...SLEEP, "routine.sleep.level": "track" }],
     [
       "another method",
-      { ...SLEEP, "routine.commit.sleep": { method: "button", grace_minutes: 20, fault_weight: 2 } },
+      {
+        ...SLEEP,
+        "routine.commit.sleep": { method: "button", grace_minutes: 20, fault_weight: 2 },
+      },
     ],
   ])("emits nothing for %s", async (_n, settings) => {
     const { app, late } = await setup(settings, "2026-11-23T15:00:00.000Z");
@@ -174,7 +212,10 @@ describe("lowering a committed routine", () => {
       .data.routines.find((r: { id: string }) => r.id === "dinner");
 
   it("shows the pending change on the card and applies it from next week", async () => {
-    const { app } = await setup({ ...DINNER, "routine.dinner.level": "track" }, "2026-11-25T03:00:00.000Z");
+    const { app } = await setup(
+      { ...DINNER, "routine.dinner.level": "track" },
+      "2026-11-25T03:00:00.000Z",
+    );
     await lower(app);
     const card = await dinner(app);
     expect(card.level).toBe("commit");
@@ -186,7 +227,10 @@ describe("lowering a committed routine", () => {
   });
 
   it("removes the pending change when cancelled and the routine stays at commit", async () => {
-    const { app } = await setup({ ...DINNER, "routine.dinner.level": "track" }, "2026-11-25T03:00:00.000Z");
+    const { app } = await setup(
+      { ...DINNER, "routine.dinner.level": "track" },
+      "2026-11-25T03:00:00.000Z",
+    );
     await lower(app);
     const res = await app.inject({
       method: "DELETE",
@@ -198,6 +242,18 @@ describe("lowering a committed routine", () => {
     expect(card.pendingChange).toBeNull();
     expect(card.level).toBe("commit");
     expect((await dinner(app, NEXT_WEEK)).level).toBe("commit");
+  });
+
+  it("ends the cancellation once a different level is saved", async () => {
+    const settings: Record<string, unknown> = { ...DINNER, "routine.dinner.level": "track" };
+    const { app } = await setup(settings, "2026-11-25T03:00:00.000Z");
+    await lower(app);
+    await app.inject({ method: "DELETE", url: "/routines/level-changes/dinner", headers: H });
+    settings["routine.dinner.level"] = "remind";
+    expect((await dinner(app)).level).toBe("remind");
+    expect((await dinner(app, NEXT_WEEK)).level).toBe("remind");
+    settings["routine.dinner.level"] = "commit";
+    expect((await dinner(app)).level).toBe("commit");
   });
 
   it("answers 404 when there is nothing to cancel", async () => {

@@ -130,14 +130,15 @@ export interface RoutineStore {
   deleteChange(userId: string, routineId: string): void;
   hasReminded(id: string): boolean;
   markReminded(id: string): void;
-  hasCheckin(userId: string, routineId: string, date: string): boolean;
-  putCheckin(userId: string, routineId: string, date: string): void;
+  /** UTC ISO time of the first check-in of a local day, if any. */
+  getCheckin(userId: string, routineId: string, date: string): string | undefined;
+  putCheckin(userId: string, routineId: string, date: string, at: string): void;
 }
 
 export function createMemoryRoutineStore(): RoutineStore {
   const changes = new Map<string, LevelChange>();
   const reminded = new Set<string>();
-  const checkins = new Set<string>();
+  const checkins = new Map<string, string>();
   const key = (u: string, r: string) => `${u}|${r}`;
   return {
     getChange: (u, r) => changes.get(key(u, r)),
@@ -145,8 +146,8 @@ export function createMemoryRoutineStore(): RoutineStore {
     deleteChange: (u, r) => void changes.delete(key(u, r)),
     hasReminded: (id) => reminded.has(id),
     markReminded: (id) => void reminded.add(id),
-    hasCheckin: (u, r, d) => checkins.has(`${u}|${r}|${d}`),
-    putCheckin: (u, r, d) => void checkins.add(`${u}|${r}|${d}`),
+    getCheckin: (u, r, d) => checkins.get(`${u}|${r}|${d}`),
+    putCheckin: (u, r, d, at) => void checkins.set(`${u}|${r}|${d}`, at),
   };
 }
 
@@ -175,7 +176,9 @@ export function effectiveLevel(
   now: Date,
 ): RoutineLevel {
   const change = store.getChange(userId, routine.id);
-  if (change?.cancelled) return change.from;
+  // A cancellation holds only while the saved level is still the lowered one; saving any other
+  // level (for example restoring `commit`) ends it.
+  if (change?.cancelled) return routine.level === change.to ? change.from : routine.level;
   if (change && now.getTime() < Date.parse(change.effectiveFrom)) return change.from;
   return routine.level;
 }
@@ -216,7 +219,9 @@ export async function changeRoutineLevel(
   const raw = await deps.readSettings(userId);
   const pending = deps.store.getChange(userId, input.routineId);
   const inForce =
-    pending && !pending.cancelled && now.getTime() < Date.parse(pending.effectiveFrom) ? pending : undefined;
+    pending && !pending.cancelled && now.getTime() < Date.parse(pending.effectiveFrom)
+      ? pending
+      : undefined;
   const from = inForce ? inForce.from : input.from;
   const loosening =
     from === "commit" && LEVEL_ORDER.indexOf(input.to) < LEVEL_ORDER.indexOf("commit");
@@ -266,7 +271,7 @@ export function cancelRoutineLevelChange(
 ): boolean {
   const c = pendingChange(deps.store, userId, routineId, now);
   if (!c) return false;
-  deps.store.putChange({ ...c, to: c.from, cancelled: true });
+  deps.store.putChange({ ...c, cancelled: true });
   return true;
 }
 
