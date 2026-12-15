@@ -5,6 +5,8 @@ import { InMemoryPenaltyStore, InMemoryTrialStore } from "@my-wife/rules";
 import { SimClock } from "@my-wife/test-kit";
 // The dev runner exports no package entry point; the scenario mounts it from its sources.
 import { startAll } from "../../dev-runner/src/runner";
+// Not an e2e dependency; the same sources the dev runner mounts.
+import { createMemoryStore } from "../../../services/identity/src/store";
 
 export const ADMIN_USER = "0190a0a0-0000-7000-8000-0000000000a9";
 export const EXPORT_BASE = "http://export.example.test";
@@ -15,7 +17,7 @@ export type Json = { ok: boolean; data?: any; error?: { code: string } };
 /**
  * The identity, rules, schedule and budget services of the account lifecycle in one process
  * through the dev runner, on one `SimClock`. Accounts are created the way a real one is: an
- * admin invitation, accepted with its one-time token. Calls carry the user id (and the admin
+ * admin allowlist entry followed by a Google sign-in. Calls carry the user id (and the admin
  * role) the gateway would set after verifying a session.
  *
  * Wiring that exists only as a port is supplied here: the penalty port of identity reads the
@@ -32,7 +34,7 @@ export async function startOnboardingWorld(opts: { start: string }) {
   const clock = new SimClock(opts.start);
   const now = () => clock.now();
   const events: EventEnvelope[] = [];
-  const invitations = new Map<string, string>();
+  const store = createMemoryStore();
   const checks = { channelLinked: false, forwardingVerified: false };
   let rulesUrl = "";
 
@@ -42,7 +44,8 @@ export async function startOnboardingWorld(opts: { start: string }) {
     identity: {
       now,
       exportBaseUrl: EXPORT_BASE,
-      onInvitation: (email, token) => void invitations.set(email, token),
+      store,
+      googleVerifier: async (idToken) => ({ email: idToken }),
       checks: {
         channelLinked: async () => checks.channelLinked,
         forwardingVerified: async () => checks.forwardingVerified,
@@ -121,21 +124,28 @@ export async function startOnboardingWorld(opts: { start: string }) {
     call,
     admin: (method: "GET" | "POST", path: string, body?: unknown) =>
       call("identity", ADMIN_USER, method, path, body, "admin"),
-    /** Invites an email as the admin, then accepts the one-time token: returns the new user id. */
+    /**
+     * Allowlists an email as the admin and signs it in: returns the new user id. First-time setup
+     * is not part of these scenarios, so the account is then marked active in the store.
+     */
     createAccount: async (email: string) => {
-      const invited = await call(
+      const added = await call(
         "identity",
         ADMIN_USER,
         "POST",
-        "/invitations",
+        "/admin/allowlist",
         { email },
         "admin",
       );
-      if (invited.status !== 201) throw new Error(`invitation failed: ${invited.status}`);
-      const token = invitations.get(email);
-      const accepted = await call("identity", ADMIN_USER, "POST", "/invitations/accept", { token });
-      if (accepted.status !== 200) throw new Error(`accept failed: ${accepted.status}`);
-      return accepted.json!.data.user.id as string;
+      if (added.status !== 201) throw new Error(`allowlist failed: ${added.status}`);
+      const signedIn = await call("identity", ADMIN_USER, "POST", "/auth/google", {
+        idToken: email,
+      });
+      if (signedIn.status !== 200) throw new Error(`sign-in failed: ${signedIn.status}`);
+      const id = signedIn.json!.data.user.id as string;
+      const user = await store.findUserById(id);
+      await store.saveUser({ ...user!, state: "active" });
+      return id;
     },
     /** Routes a complete event as the bus would. */
     emit: (type: EventEnvelope["type"], userId: string, payload: unknown) =>
