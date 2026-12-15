@@ -493,7 +493,16 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     if (!record) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
-    return { ok: true, data: { cycle: record.cycle, categories: record.categories } };
+    return {
+      ok: true,
+      data: {
+        cycle: record.cycle,
+        categories: record.categories,
+        ...(record.penaltySavingsUnlock
+          ? { penaltySavingsUnlock: record.penaltySavingsUnlock }
+          : {}),
+      },
+    };
   });
   // Read route for the budget page; the response schema is `BudgetOverviewResponse` (ADR 0012).
   app.get("/budget/overview", async (req, reply) => {
