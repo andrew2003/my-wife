@@ -1,5 +1,5 @@
 /** Where untrusted text came from. */
-export type UntrustedSource = "email" | "chat_paste";
+export type UntrustedSource = "email" | "chat_paste" | "evidence";
 
 const TAG = "untrusted_data";
 

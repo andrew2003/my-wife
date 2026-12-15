@@ -1,0 +1,58 @@
+import {
+  parseEvidenceFacts,
+  type EvidenceFacts,
+  type EvidenceFaultType,
+  type EvidenceReadModel,
+} from "./read-model";
+
+export class EvidenceReadError extends Error {
+  constructor(readonly code: "consent_required" | "empty_file" | "reading_failed") {
+    super(code);
+  }
+}
+
+/** What reading returns: facts as a proposal (null when unreadable), never an outcome. */
+export interface EvidenceReadResult {
+  proposal: true;
+  facts: EvidenceFacts | null;
+}
+
+export interface EvidenceReadServiceOptions {
+  model: EvidenceReadModel;
+  /** Whether the user gave the `evidence` consent. */
+  hasConsent: (userId: string) => Promise<boolean>;
+  /** File-free diagnostics only. */
+  warn?: (fields: Record<string, unknown>, message: string) => void;
+}
+
+export class EvidenceReadService {
+  constructor(private readonly o: EvidenceReadServiceOptions) {}
+
+  /**
+   * Reads one evidence file with the user's model. Only with the `evidence` consent, only for this
+   * reading; the bytes are wiped in every outcome and never logged or stored. The output is parsed
+   * against the facts schema, so fields such as an outcome are dropped; `rules` decides.
+   */
+  async read(
+    userId: string,
+    file: Buffer,
+    mimeType: string,
+    faultType: EvidenceFaultType,
+  ): Promise<EvidenceReadResult> {
+    try {
+      if (file.length === 0) throw new EvidenceReadError("empty_file");
+      if (!(await this.o.hasConsent(userId))) throw new EvidenceReadError("consent_required");
+      let raw: unknown;
+      try {
+        raw = await this.o.model.read({ file, mimeType, faultType });
+      } catch {
+        // The error text could carry file content; log only the fact.
+        this.o.warn?.({ faultType }, "evidence reading failed");
+        throw new EvidenceReadError("reading_failed");
+      }
+      return { proposal: true, facts: parseEvidenceFacts(raw) };
+    } finally {
+      file.fill(0);
+    }
+  }
+}
