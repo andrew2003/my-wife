@@ -14,6 +14,7 @@ A personal productivity assistant: a web app with a chat bot, built for one pers
 - `docs/spec/00-final-decisions.md`: the owner's final decisions and the glossary. Wins over every other file.
 - `docs/spec/01-budget-details.md`: details of the budget feature.
 - `docs` to `50-…`: domain specs in English, written during milestone M0.
+- `docs/spec/60-web.md`: what every web screen shows and does. The look of every screen is fixed by the design canvas the owner locked on 2026-12-15 (ADR 0023); a private copy lives outside git in `.private-assets/`.
 - `docs/source/brainstorm-vi.md`: the full original brainstorm in Vietnamese, archived as reference.
 - `docs/decisions.md`: decisions agents made where the spec was silent. Read it before deciding something similar.
 - `packages/contracts`: schemas for every API, event and enum.
@@ -50,13 +51,13 @@ A personal productivity assistant: a web app with a chat bot, built for one pers
 
 The factory and the demo run on one developer machine: 16 GB RAM, a 6-core CPU, no integrated graphics. Memory is the scarce resource. These rules are part of the definition of done.
 
-- **Parallelism:** at most `MAX_PARALLEL` builders at a time (2 on a 16 GB machine). The ten agents are roles, not ten concurrent processes. Read-only agents (reviewer, po, spec-auditor, scribe) are light and may run alongside builders.
+- **Parallelism:** at most `MAX_PARALLEL` builders at a time (2 on a 16 GB machine). The agents are roles, not concurrent processes. Read-only agents (reviewer, po, spec-auditor, scribe) are light and may run alongside builders. The front-end lead runs a build and a browser for its parity check, so it counts as an end-to-end run.
 - **Builders run package-scoped commands only:** `pnpm --filter <package> test`, `typecheck`, `lint`. Never a repository-wide build, typecheck or test inside a worktree.
 - **Repository-wide gates run one at a time, after the builders have finished.** With `GITHUB_MODE=full` the full matrix runs in GitHub Actions; locally run only what the change affects (`turbo run <task> --filter=...[origin/main] --concurrency=2`).
 - **One shared infrastructure stack:** a single Docker Compose project for PostgreSQL, Redis and NATS, with memory limits (PostgreSQL 512 MB, Redis 128 MB, NATS 128 MB). Worktrees isolate through a per-branch database name and NATS subject prefix, never by starting a second stack.
 - **Development and end-to-end tests run all services in one Node process:** `apps/dev-runner` mounts the ten services in a single process. Each service is still its own package with its own Dockerfile and is deployed as its own container (256 MB limit each) for the demo.
 - **Web:** end-to-end tests use the production build (`next build`, `next start`), not the dev server.
-- **End-to-end tests:** one run at a time, Chromium only, headless, `workers: 1`. Only `qa` or the lead starts a run, and only when no builder is working.
+- **End-to-end tests:** one run at a time, Chromium only, headless, `workers: 1`. Only `qa`, `lead-fe` or the lead starts a run, and only when no builder is working.
 - **Tool limits are configured in the repository, not remembered:** Turborepo `--concurrency=2`, Vitest `maxWorkers: 2`, incremental `tsc` with project references, a 2 GB Node heap cap (`--max-old-space-size=2048`) in build and test scripts, one `docker build` at a time with the BuildKit cache.
 - **No leftovers:** stop every watcher, dev server and container you started before you finish a task. Remove worktrees after their PR is merged.
 - **No GPU is assumed:** camera analysis falls back to the CPU delegate when WebGL or a GPU is unavailable, and the end-to-end tests use the CPU delegate.

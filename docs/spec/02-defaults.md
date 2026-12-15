@@ -59,7 +59,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `penalty.payment_grace_days` | 3 | user | rules (before `penalty_unpaid` shows) |
 | `trial.weeks` | 4 | user | rules |
 | `trial.installments_k` | 1 | user | rules (fixed when trial is enabled) |
-| `trial.final_appeal_hours` | 72 | user | rules |
+| `fault.min_answer_hours` | 12 | user | rules (a fault near the week close keeps this long to be answered) |
 | `fault.weight.heartbeat_lost` | 3 | user | rules |
 | `fault.weight.camera_off` | 3 | user | rules |
 | `fault.weight.no_face` | 2 | user | rules |
@@ -69,12 +69,13 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `fault.reason_multiplier_percent.honest` | 50 | user | rules |
 | `fault.reason_multiplier_percent.silent` | 100 | user | rules |
 | `fault.thresholds` | `[{points: 6, amount_vnd: 20000}, {points: 12, amount_vnd: 50000}, {points: 20, amount_vnd: 100000}]` | user | rules (weekly) |
-| `fault.waivers_per_week` | 2 | user | rules |
+| `fault.waivers_per_week` | 0 (waiver cards are not offered in the web) | user | rules |
 | `fault.clean_week_clears_points` | true | user | rules |
 | `reward.clean_streak_days` | 7 | user | rules |
 | `reward.unlock_amount_vnd` | 50000 | user | rules |
-| `appeal.window_hours` | 24 | user | rules |
-| `reason.supplement_window_hours` | 24 | user | monitor |
+| `evidence.max_file_mb` | 10 | admin | rules |
+| `evidence.review_max_hours` | 24 | admin | rules |
+| `evidence.retention_days` | 30 | admin | rules |
 | `reason.quota_per_week` | 3 | user | monitor (per reason type) |
 | `loosening.effective_from` | `next_week` | user | rules (`next_cycle` for budget rules) |
 
@@ -130,7 +131,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `routine.meal.lunch_window` | `11:30-13:30`, 30 min | user | schedule |
 | `routine.habit_stable_days` | 14 | user | schedule (then reduce reminders) |
 | `routine.skipped_meals_flag` | 3 per week | user | schedule (weekly review flag) |
-| `routine.retention.failed_wake_photo_hours` | 24 (the appeal window) | user | ai |
+| `routine.commit.<routine>` | `{method, grace_minutes, fault_weight}` per committed routine | user | schedule, rules |
 
 ## Notifications and AI
 
@@ -143,6 +144,9 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `notify.question_expiry_hours` | 24 | user | notify |
 | `notify.delivery_retries` | 3 | admin | notify |
 | `notify.inbox_retention_days` | 180 | admin | notify |
+| `notify.todo_due_reminder_hours` | 24 | user | notify |
+| `monitor.late_start_grace_minutes` | 5 | user | monitor |
+| `budget.week_split` | `even` (or `manual`) | user | budget |
 | `ai.daily_token_cap` | 200000 | user | ai |
 | `ai.persona_strictness` | 3 (scale 1 to 5) | user | ai |
 | `ai.recent_messages_kept` | 20 | user | ai |
@@ -156,18 +160,17 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 
 | Key | Default | Scope | Used by |
 | --- | --- | --- | --- |
-| `identity.login_method` | `google` (from `LOGIN_METHOD`) | admin | identity |
-| `identity.invitation_ttl_days` | 7 | admin | identity |
-| `identity.magic_link_ttl_minutes` | 15 | admin | identity |
+| `identity.login_method` | `google` (the only method) | admin | identity |
 | `identity.session_ttl_days` | 30 | admin | identity |
 | `identity.max_users` | 100 | admin | identity |
-| `identity.export_ttl_hours` | 24 | admin | identity |
 | `onboarding.show_tour` | true | user | web |
 | `sync.debounce_seconds` | 30 | admin | sync |
 | `sync.calendar_horizon_weeks` | 4 | user | sync |
 | `sync.retry_backoff_seconds` | `[30, 120, 600, 3600]` | admin | sync |
 | `sync.sheet_readback_enabled` | true | user | sync |
 | `sync.calendar_providers` | `[]` (any of `google`, `apple`) | user | sync |
+| `sync.calendar_auto_interval_minutes` | 15 | user | sync |
+| `sync.calendar_content` | `{blocks: true, routines: true, reminder_minutes: 10}` | user | sync |
 | `appearance.skin` | `navy` (`hanfu`, `silver`, `street`) | user | web |
 | `appearance.mode` | `system` (`light`, `dark`) | user | web |
 | `appearance.expression_set` | `chibi` (`blue_face`, `silver_face`) | user | web |

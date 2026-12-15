@@ -5,7 +5,8 @@ Owner: `monitor`, with the browser-side camera and timer code in `apps/web`. Foc
 ## 1. Principles
 
 - The user must keep the web app open during their own work windows. No device blocking.
-- Camera analysis runs in the browser (MediaPipe, CPU delegate when WebGL or a GPU is not available). Video never leaves the device and images are not stored (principle 5). A single frame goes to a vision model only on appeal or when the result is ambiguous (`monitor.ambiguous_confidence_below`), with consent.
+- Camera analysis runs in the browser (MediaPipe, CPU delegate when WebGL or a GPU is not available). Video never leaves the device and images are not stored (principle 5). No camera frame is ever sent to a model: an ambiguous result (`monitor.ambiguous_confidence_below`) is treated as a soft signal and never becomes a fault.
+- The camera is mandatory for a monitored block. The session screen turns it on automatically. If the permission is blocked the session does not start, the user is warned with the steps to allow it, and the block is handled as a late start.
 - Camera monitoring requires a computer. A phone uses the checklist, the countdown and chat.
 - Only hard signals can add fault points; soft signals only nudge and label.
 - Only one monitoring session per user is active at a time. A second device attempting to start receives `session.already_active`.
@@ -14,7 +15,8 @@ Owner: `monitor`, with the browser-side camera and timer code in `apps/web`. Foc
 
 | Signal | Class | Detection | Result |
 | --- | --- | --- | --- |
-| `heartbeat_lost` | hard | Server-side: no heartbeat for `monitor.heartbeat_missing_seconds` during a window (the browser cannot report its own closing) | Urgent message, possible fault |
+| `late_start` | hard | Server-side: a monitored block began and no session is running after `monitor.late_start_grace_minutes` | Urgent message, possible fault |
+| `heartbeat_lost` | hard | Server-side: no heartbeat for `monitor.heartbeat_missing_seconds` during a session (the browser cannot report its own closing); scored as fault type `camera_off` | Urgent message, possible fault |
 | `camera_off` | hard | Client reports track ended or covered (frame variance near zero) | Urgent, possible fault |
 | `no_face` | hard | No face for `monitor.no_face_seconds` | Urgent, possible fault |
 | `tab_away` | hard | Visibility hidden or window blurred for `monitor.tab_away_seconds` | Urgent, possible fault |
@@ -27,23 +29,23 @@ Client sends a heartbeat every `monitor.heartbeat_interval_seconds` with filtere
 
 On a hard signal the monitor opens a **reason ticket** and an urgent message that escalates:
 
-1. Web banner with quick reason buttons.
+1. Web prompt on the session screen with quick reason buttons and a countdown of `monitor.urgent_chat_after_seconds`.
 2. After `monitor.urgent_chat_after_seconds` without an answer, send a chat message through `notify`.
-3. After `monitor.urgent_silent_fault_after_seconds` without a reason, emit `fault.detected` with `reason = none`.
+3. `fault.detected` is emitted when the ticket opens, so the fault exists in `pending_reason` from the first second and shows on the faults and penalties screen. After `monitor.urgent_silent_fault_after_seconds` without a reason the ticket expires and the fault is recorded as silent.
 
-At most one urgent message per `monitor.urgent_min_gap_minutes` and none during pauses or breaks. Reasons have per-type quotas per week (`reason.quota_per_week`); an honest reason weighs less than silence (scoring is in `rules`). The user has `reason.supplement_window_hours` to add a reason or appeal.
+At most one urgent message per `monitor.urgent_min_gap_minutes` and none during pauses or breaks. Reasons have per-type quotas per week (`reason.quota_per_week`); an honest reason weighs less than silence (scoring is in `rules`). After the ticket closes the user can still add a reason or evidence on the fault's card until the fault's deadline (`12-rules.md`); there is one place for that and it is not the session screen.
 
 ### Reason ticket state machine
 
-`open` -> `answered` | `escalated` -> `expired`; `closed` after the supplement window.
+`open` -> `answered` | `escalated` -> `expired`.
 
 | From | Trigger | To |
 | --- | --- | --- |
+| (new) | hard signal | `open` (emit `fault.detected`) |
 | `open` | user picks reason | `answered` (emit `reason.given`) |
 | `open` | chat delay passes | `escalated` (chat message sent) |
-| `escalated` / `open` | user answers | `answered` |
-| `escalated` | silent delay passes | `expired` (emit `fault.detected` silent) |
-| `answered` / `expired` | supplement window ends | `closed` |
+| `escalated` | user answers | `answered` (emit `reason.given`) |
+| `escalated` | silent delay passes | `expired` (emit `reason.expired`) |
 
 ## 4. Breaks and pauses
 
@@ -53,7 +55,7 @@ At most one urgent message per `monitor.urgent_min_gap_minutes` and none during 
 
 ## 5. Platform outages and server-side history
 
-The server records heartbeat history. A gap that overlaps an admin-declared incident, or a server or network outage detected by the platform (internal health log, within `monitor.outage_gap_margin_seconds`), is automatically `waived_system`; anything else is a fault with the right to appeal. Browser-reported clock values are advisory only.
+The server records heartbeat history. A gap that overlaps an admin-declared incident, or a server or network outage detected by the platform (internal health log, within `monitor.outage_gap_margin_seconds`), is automatically `waived_system`; anything else is a fault the user can answer with a reason and evidence. Browser-reported clock values are advisory only.
 
 ## 6. Supervision levels (tapering)
 
@@ -71,7 +73,7 @@ The bot proposes a step down; the user must agree. The graduated level keeps the
 
 ## 7. Offline check-ins and privacy
 
-Offline tasks use chat check-ins (see `20-schedule.md`). Camera consent is separate (consent `camera`), and a vision-frame appeal needs consent `vision_frame`. Revoking consent stops that feature at once and disables camera supervision.
+Offline tasks use chat check-ins (see `20-schedule.md`). Consent `camera` is required and is given in first-time setup (`40-identity-onboarding.md`).
 
 ## 8. Data
 
@@ -86,10 +88,12 @@ Consumed: `task.started`/`task.ended`/`session.*`, `special_mode.*`, `incident.d
 ## 10. Acceptance
 
 1. Given an active window and no heartbeat for 30 s, When the monitor checks, Then a reason ticket and an urgent message exist and `fault.detected` is not yet emitted.
-2. Given the user answers with a reason within 60 s, Then the ticket is `answered` and a fault with an honest reason is scored lighter than silence.
+2. Given the user answers with a reason within 60 s, Then the ticket is `answered` and the fault is `recorded` with the honest multiplier, lighter than silence.
 3. Given a yawn or head-down signal, Then no ticket and no fault, only a nudge.
 4. Given two urgent signals within 5 minutes, Then one urgent message is sent.
 5. Given a gap overlapping a declared incident, Then the fault is `waived_system`.
 6. Given a second device starts monitoring, Then it is refused with `session.already_active`.
 7. Given WebGL is unavailable, Then the camera analysis falls back to the CPU delegate and the end-to-end test still passes.
-8. Given any run, Then no network request carries a video frame, except an appeal frame with consent.
+8. Given any run, Then no network request carries a video frame or a camera image.
+9. Given the camera permission is blocked, When the user starts a monitored session, Then it does not start and the warning is shown; after the grace period a `late_start` signal exists.
+10. Given a hard signal, Then the fault is visible in `pending_reason` on the faults and penalties screen before any reason is given.

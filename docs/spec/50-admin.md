@@ -1,6 +1,6 @@
 # Admin
 
-Owner: `identity` (roles and admin API) with admin screens in `apps/web`. A page for the platform owner: invitations, system errors, incident declaration for bulk fault waivers, and per-user feature toggles. Admin power is limited and audited.
+Owner: `identity` (roles and admin API) with admin screens in `apps/web`. A page for the platform owner: the sign-in allowlist, system errors, incident declaration for bulk fault waivers, and per-user feature toggles. Admin power is limited and audited.
 
 ## 1. Roles
 
@@ -10,7 +10,7 @@ Owner: `identity` (roles and admin API) with admin screens in `apps/web`. A page
 
 | Function | Description |
 | --- | --- |
-| Invitations | Create, revoke and list invitations; shows expiry and use; respects `identity.max_users` |
+| Allowlist | Add, remove and list the Gmail addresses that may sign in; shows whether each has signed in; respects `identity.max_users`. Removing an address suspends its account |
 | Users | List with state, last seen, feature flags; suspend or reactivate |
 | System errors | View failed jobs, delivery failures, unhealthy channels, parse failures counts, queue depth; no personal content |
 | Incidents | Declare an incident (start, end, scope all or selected services, reason). Faults overlapping it are waived automatically (`waived_system`) in `rules`. Ending an incident closes the interval |
@@ -37,7 +37,7 @@ Every admin action writes `audit_log` (who, what, before and after, time). Reten
 
 ## 5. Events
 
-Published: `incident.declared`, `incident.ended`, `incident.cancelled`, `feature_flag.changed`, `invitation.created`, `invitation.revoked`, `sender_map.changed`.
+Published: `incident.declared`, `incident.ended`, `incident.cancelled`, `feature_flag.changed`, `allowlist.added`, `allowlist.removed`, `sender_map.changed`.
 
 Consumed: `user.*`, job and delivery failure events, `sync.failed`.
 
@@ -45,6 +45,6 @@ Consumed: `user.*`, job and delivery failure events, `sync.failed`.
 
 1. Given an admin declares an incident covering 14:00-14:30, Then a fault in that period is waived and the user's weekly report shows the waiver and the reason.
 2. Given a non-admin session, When it calls an admin API, Then the gateway returns 403.
-3. Given a revoked invitation, Then it cannot be used.
+3. Given an address removed from the allowlist, Then it cannot sign in and its account is `suspended`.
 4. Given the admin disables a feature for a user, Then the feature is unavailable on the next request and a notice appears.
 5. Given an admin action, Then an audit entry exists and no personal content is shown on any admin screen.

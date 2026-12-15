@@ -5,7 +5,7 @@ These details were agreed in the brainstorm spreadsheet and are not fully covere
 ## Budget categories
 
 - Each category has: a name, a priority (`need` / `should` / `want` / `fund`), the bank account that holds its money, a cycle limit, a kind (fixed or variable), and a "counts toward surplus" flag.
-- The weekly limit of a category is its cycle limit divided by the number of weeks in the cycle, rounded to the nearest 1,000 VND. `fund` categories are not split by week.
+- The weekly limit of a category is derived from its cycle limit and the week split of the cycle (`10-budget.md` section 2), rounded to the nearest 1,000 VND; with an even split it is the cycle limit divided by the number of weeks. The user never enters a weekly amount per category. `fund` categories are not split by week.
 - The surplus at the end of a cycle is the sum of the positive remaining amounts of the categories whose "counts toward surplus" flag is on. Fixed categories never produce surplus.
 - The surplus is split by user-set shares: x% to savings, y% to future purchases, and the remainder as the user directs.
 - Sample category set: food, fixed bills, transport, health and personal care, eating out and delivery apps, entertainment, small shopping, contingency fund, savings, future purchases, penalties.
@@ -46,7 +46,7 @@ Each transaction gets exactly one result:
 | `internal_transfer` | Money moved between the user's own accounts |
 | `not_executed` | A planned item with no receipt yet |
 | `penalty_unpaid` | A penalty is due and no payment receipt has arrived |
-| `adjusted` | Changed after an appeal, a refund, or the final VND amount of a foreign-currency transaction |
+| `adjusted` | Changed after a category correction, a refund, or the final VND amount of a foreign-currency transaction |
 
 ## Sample email receipt (Vietcombank)
 
