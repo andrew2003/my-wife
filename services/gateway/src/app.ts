@@ -92,6 +92,7 @@ function readCookie(header: string | undefined, name: string): string | undefine
   return undefined;
 }
 
+const CLEARED_SESSION_COOKIE = `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
 const unauthorized = { ok: false, error: { code: "gateway.unauthorized" } } as const;
 const forbidden = { ok: false, error: { code: "gateway.forbidden" } } as const;
 const freshRequired = { ok: false, error: { code: "gateway.fresh_session_required" } } as const;
@@ -166,6 +167,16 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
         }
 
         const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+
+        // Sign-out is idempotent: no session still answers 204 and clears the cookie.
+        if (req.method === "POST" && normalized.key === "/auth/sign-out") {
+          if (token) {
+            const res = await forward(upstreams.identity, "/auth/sign-out", "POST", { token });
+            if (!res.ok) return reply.code(502).send(unavailable);
+          }
+          return reply.header("set-cookie", CLEARED_SESSION_COOKIE).code(204).send();
+        }
+
         if (!token) return reply.code(401).send(unauthorized);
         const verified = await doFetch(`${upstreams.identity}/sessions/verify`, {
           method: "POST",

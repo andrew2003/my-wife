@@ -49,6 +49,7 @@ function setup() {
         ? json(200, session)
         : json(401, { ok: false, error: { code: "identity.invalid_session" } });
     }
+    if (url === "http://identity/auth/sign-out") return new Response(null, { status: 204 });
     if (url.startsWith("http://identity/admin/"))
       return json(200, { ok: true, data: { admin: 1 } });
     if (url.startsWith("http://sync/")) return json(200, { ok: true, data: { sync: 1 } });
@@ -504,5 +505,59 @@ describe("gateway routes for recurrences, sync and the admin role", () => {
     const admin = calls.find((c) => c.url === "http://identity/admin/incidents");
     expect(settings?.headers["x-user-role"]).toBe("user");
     expect(admin?.headers["x-user-role"]).toBe("admin");
+  });
+});
+
+describe("gateway sign-out", () => {
+  it("revokes the session at identity and clears the cookie", async () => {
+    const { app, calls } = setup();
+    const res = await (
+      await app
+    ).inject({
+      method: "POST",
+      url: "/api/auth/sign-out",
+      headers: { cookie: `${SESSION_COOKIE}=good` },
+    });
+    expect(res.statusCode).toBe(204);
+    const cookie = String(res.headers["set-cookie"]);
+    expect(cookie).toContain(`${SESSION_COOKIE}=;`);
+    expect(cookie).toMatch(/Max-Age=0/i);
+    expect(cookie).toMatch(/Path=\//);
+    const out = calls.find((c) => c.url === "http://identity/auth/sign-out");
+    expect(out?.method).toBe("POST");
+    expect(JSON.parse(out?.body ?? "{}")).toEqual({ token: "good" });
+  });
+
+  it("answers 204 without a session and calls nobody", async () => {
+    const { app, calls } = setup();
+    const res = await (await app).inject({ method: "POST", url: "/api/auth/sign-out" });
+    expect(res.statusCode).toBe(204);
+    expect(String(res.headers["set-cookie"])).toContain(`${SESSION_COOKIE}=;`);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("answers 502 and keeps the cookie when identity cannot revoke", async () => {
+    const app = createApp(
+      config,
+      {},
+      {
+        fetch: (async () => {
+          throw new Error("down");
+        }) as unknown as typeof fetch,
+        upstreams: {
+          identity: "http://identity",
+          budget: "http://budget",
+          schedule: "http://schedule",
+          rules: "http://rules",
+        },
+      },
+    );
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-out",
+      headers: { cookie: `${SESSION_COOKIE}=good` },
+    });
+    expect(res.statusCode).toBe(502);
+    expect(res.headers["set-cookie"]).toBeUndefined();
   });
 });
