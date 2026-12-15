@@ -392,3 +392,38 @@ describe("the week's penalty waits for every fault of the week to be final", () 
     expect(await t.svc.runDeferred(NOW)).toEqual([]);
   });
 });
+
+describe("a want category over its limit is not a fault", () => {
+  it("adds no fault and no points; only next week's limit is reduced", async () => {
+    const t = setup();
+    const penaltyOnly = createPenaltyService({
+      store: t.penaltyStore,
+      trialStore: new InMemoryTrialStore(),
+      newId: ids(),
+    });
+    const overspend = {
+      id: "evt-overspend",
+      type: "overspend.detected",
+      userId: USER,
+      occurredAt: "2026-12-03T10:00:00.000Z",
+      schemaVersion: 1,
+      payload: {
+        cycleId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        weekIndex: 1,
+        categoryId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        priority: "want",
+        weeklyLimitVnd: 200_000,
+        spentVnd: 250_000,
+        excessVnd: 50_000,
+      },
+    } as EventEnvelope;
+    await penaltyOnly.onOverspendDetected(overspend, NOW);
+    // The overspend entry reduces next week's limit by 100 percent of the excess.
+    expect(t.penaltyStore.list(USER)[0]).toMatchObject({ source: "overspend", amountVnd: 50_000 });
+    // No fault was created and the week has zero points.
+    expect(t.faultStore.list(USER)).toEqual([]);
+    const r = await t.svc.onWeekClosed(weekClosed(WEEK1, "2026-11-30"), NOW);
+    expect(r).toMatchObject({ waiting: false, points: 0, rawPenaltyVnd: 0, issuedVnd: 0 });
+    expect(t.penaltyStore.list(USER).filter((e) => e.source === "monitoring")).toEqual([]);
+  });
+});
