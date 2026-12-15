@@ -127,6 +127,31 @@ describe("remarks", () => {
     expect(await ask(service)).toEqual({ text: FALLBACK_EN, source: "fallback" });
   });
 
+  it.each([
+    ["the request JSON", '{"screen":"budget","facts":{"left":1500000}}'],
+    ["an empty request JSON", '{"screen":"home","facts":{}}'],
+    ["a JSON array", "[1500000]"],
+    ["a JSON string", '"Nice work today."'],
+    ["a fenced block", '```json\n{"a":"b"}\n```'],
+  ])("rejects %s and returns the fallback", async (_name, reply) => {
+    const { service } = setup({ reply: () => reply });
+    expect(await ask(service)).toEqual({ text: FALLBACK_EN, source: "fallback" });
+  });
+
+  it("rejects the default echo of the fake provider", async () => {
+    const provider = new FakeLlmProvider();
+    const service = new RemarkService({
+      provider,
+      readSettings: async () => ({}),
+      now: () => NOW,
+    });
+    for (const locale of ["en", "vi"] as const) {
+      const out = await service.remark({ userId: "u", screen: "home", facts: {}, locale });
+      expect(out.source).toBe("fallback");
+      expect(out.text).toBe(locale === "en" ? FALLBACK_EN : FALLBACK_VI);
+    }
+  });
+
   it("renders the fallback in the requested locale", async () => {
     const { service } = setup({ unavailable: true });
     const out = await service.remark({ userId: "u", screen: "budget", facts: {}, locale: "vi" });
