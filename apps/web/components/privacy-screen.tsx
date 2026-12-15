@@ -8,7 +8,7 @@ import {
   loadConsents,
   requestDeletion,
   requestExport,
-  revokeConsent,
+  revokeConsentOutcome,
   type ConsentRecord,
 } from "../lib/privacy";
 import {
@@ -25,6 +25,7 @@ export function PrivacyScreen({ locale }: { locale: Locale }) {
   const [exportState, setExportState] = useState<ExportState>({ status: "idle" });
   const [deletionState, setDeletionState] = useState<DeletionState>("idle");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [consentNotice, setConsentNotice] = useState<"required" | null>(null);
 
   const load = useCallback(async () => {
     const res = await loadConsents();
@@ -37,6 +38,7 @@ export function PrivacyScreen({ locale }: { locale: Locale }) {
   }, [load]);
 
   const change = async (run: () => Promise<boolean>) => {
+    setConsentNotice(null);
     if (await run()) await load();
     else setStatus("error");
   };
@@ -50,7 +52,15 @@ export function PrivacyScreen({ locale }: { locale: Locale }) {
       deletionState={deletionState}
       confirmOpen={confirmOpen}
       onGrant={(k) => void change(() => grantConsent(k as ConsentKind))}
-      onRevoke={(k) => void change(() => revokeConsent(k as ConsentKind))}
+      consentNotice={consentNotice}
+      onRevoke={(k) =>
+        void (async () => {
+          const outcome = await revokeConsentOutcome(k as ConsentKind);
+          setConsentNotice(outcome === "required" ? "required" : null);
+          if (outcome === "revoked") await load();
+          else if (outcome === "error") setStatus("error");
+        })()
+      }
       onExport={() => {
         setExportState({ status: "working" });
         void requestExport().then(setExportState);

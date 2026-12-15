@@ -12,6 +12,7 @@ import {
   requestDeletion,
   requestExport,
   revokeConsent,
+  revokeConsentOutcome,
 } from "../lib/privacy";
 
 const json = (status: number, body: unknown) =>
@@ -79,7 +80,7 @@ const base = {
   locale: "en",
   status: "ready",
   consents: [
-    { kind: "camera", textVersion: 1, grantedAt: "2026-11-01T00:00:00.000Z", revokedAt: null },
+    { kind: "google_sync", textVersion: 1, grantedAt: "2026-11-01T00:00:00.000Z", revokedAt: null },
   ],
   exportState: { status: "idle" },
   deletionState: "idle",
@@ -94,6 +95,32 @@ const base = {
 } as const;
 const render = (over: Record<string, unknown> = {}) =>
   renderToStaticMarkup(createElement(PrivacyView, { ...base, ...over } as never));
+
+describe("required consents in the web", () => {
+  it("shows no revoke button for camera, email and bank, only a required label", () => {
+    const rec = (kind: string) => ({
+      kind,
+      textVersion: 1,
+      grantedAt: "2026-11-01T00:00:00.000Z",
+      revokedAt: null,
+    });
+    const html = render({ consents: ["camera", "email", "bank"].map(rec) });
+    expect(html).not.toContain(en["privacy.consent.revoke"]);
+    expect(html.split(en["privacy.consent.required"]).length - 1).toBeGreaterThanOrEqual(3);
+  });
+
+  it("a 409 on revoke is an inline notice, not the error screen", async () => {
+    const f = (async () =>
+      json(409, { ok: false, error: { code: "identity.consent_required" } })) as never;
+    expect(await revokeConsentOutcome("camera", f)).toBe("required");
+    const html = render({ consentNotice: "required" });
+    expect(html).toContain(en["privacy.consent.required_notice"]);
+    expect(html).toContain(en["privacy.consent.title"]);
+    expect(await revokeConsentOutcome("camera", (async () => json(500, {})) as never)).toBe(
+      "error",
+    );
+  });
+});
 
 describe("PrivacyView", () => {
   it("shows every consent with grant or revoke, export and deletion", () => {

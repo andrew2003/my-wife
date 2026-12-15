@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AI_TOOL_NAMES,
+  REQUIRED_CONSENTS,
   AiToolCallSchema,
   CONSENT_KINDS,
   CalendarProviderSchema,
@@ -73,6 +74,9 @@ describe("enums", () => {
     expect(FaultTypeSchema.safeParse("tab_away").success).toBe(true);
     expect(FaultTypeSchema.safeParse("yawn").success).toBe(false);
     expect(FaultTypeSchema.safeParse("late_night").success).toBe(false);
+  });
+  it("names the required consents", () => {
+    expect([...REQUIRED_CONSENTS]).toEqual(["camera", "email", "bank"]);
   });
   it("lists the seven consents", () => {
     expect([...CONSENT_KINDS].sort()).toEqual(

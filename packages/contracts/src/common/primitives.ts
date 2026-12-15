@@ -74,6 +74,11 @@ export const ConsentKindSchema = z.enum([
   "google_sync",
   "apple_calendar_sync",
 ]);
+/** Consents given in first-time setup that cannot be revoked while the account is active (spec 40 section 3). */
+export const REQUIRED_CONSENTS = ["camera", "email", "bank"] as const satisfies readonly z.infer<
+  typeof ConsentKindSchema
+>[];
+
 export type ConsentKind = z.infer<typeof ConsentKindSchema>;
 export const CONSENT_KINDS = ConsentKindSchema.options;
 

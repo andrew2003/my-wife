@@ -594,6 +594,8 @@
   "privacy.consent.off": "Not allowed",
   "privacy.consent.grant": "Allow",
   "privacy.consent.revoke": "Turn off",
+  "privacy.consent.required": "Required",
+  "privacy.consent.required_notice": "This consent is required while your account is active and cannot be turned off.",
   "privacy.export.title": "Export your data",
   "privacy.export.help": "Download all of your data as a machine-readable archive. The link works for a limited time.",
   "privacy.export.button": "Prepare my export",

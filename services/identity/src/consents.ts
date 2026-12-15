@@ -1,4 +1,4 @@
-import type { ConsentKind, SupervisionLevel } from "@my-wife/contracts";
+import { REQUIRED_CONSENTS, type ConsentKind, type SupervisionLevel } from "@my-wife/contracts";
 
 export type ConsentRecord = {
   userId: string;
@@ -81,11 +81,8 @@ export function effectiveSupervisionLevel(
   return requested === "full" || requested === "graduated" ? "no_camera" : requested;
 }
 
-/** Consents given in first-time setup that cannot be revoked while the account is active. */
-export const REQUIRED_CONSENTS: readonly ConsentKind[] = ["camera", "email", "bank"];
-
 export function isRequiredConsent(kind: ConsentKind): boolean {
-  return REQUIRED_CONSENTS.includes(kind);
+  return (REQUIRED_CONSENTS as readonly ConsentKind[]).includes(kind);
 }
 
 /** Moments at which a consent is asked: the first evidence upload and raising wake-up to commit. */

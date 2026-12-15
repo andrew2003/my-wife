@@ -41,13 +41,24 @@ export async function grantConsent(kind: ConsentKind, doFetch: FetchLike = fetch
   }
 }
 
-export async function revokeConsent(kind: ConsentKind, doFetch: FetchLike = fetch) {
+export type RevokeOutcome = "revoked" | "required" | "error";
+
+/** A 409 `identity.consent_required` means the consent cannot be turned off now. */
+export async function revokeConsentOutcome(
+  kind: ConsentKind,
+  doFetch: FetchLike = fetch,
+): Promise<RevokeOutcome> {
   try {
     const res = await doFetch(`/api/consents/${encodeURIComponent(kind)}`, { method: "DELETE" });
-    return res.ok;
+    if (res.ok) return "revoked";
+    return res.status === 409 ? "required" : "error";
   } catch {
-    return false;
+    return "error";
   }
+}
+
+export async function revokeConsent(kind: ConsentKind, doFetch: FetchLike = fetch) {
+  return (await revokeConsentOutcome(kind, doFetch)) === "revoked";
 }
 
 export type ExportResult =

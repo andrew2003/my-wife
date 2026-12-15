@@ -594,6 +594,8 @@
   "privacy.consent.off": "Chưa cho phép",
   "privacy.consent.grant": "Cho phép",
   "privacy.consent.revoke": "Tắt",
+  "privacy.consent.required": "Bắt buộc",
+  "privacy.consent.required_notice": "Đồng ý này là bắt buộc khi tài khoản đang hoạt động nên không thể tắt.",
   "privacy.export.title": "Xuất dữ liệu của bạn",
   "privacy.export.help": "Tải toàn bộ dữ liệu của bạn dưới dạng tệp lưu trữ máy đọc được. Liên kết chỉ có hiệu lực trong thời gian giới hạn.",
   "privacy.export.button": "Chuẩn bị bản xuất",
