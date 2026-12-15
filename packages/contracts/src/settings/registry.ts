@@ -59,6 +59,7 @@ export const SETTINGS = {
   "calendar.time_zone": def(z.string().min(1), "Asia/Ho_Chi_Minh", "identity"),
   "budget.cycle_weeks": def(posInt, 4, "budget"),
   "budget.weekly_limit_rounding_vnd": def(posInt, 1000, "budget"),
+  "budget.week_split": def(z.enum(["even", "manual"]), "even", "budget"),
   "budget.tolerance_percent": def(PercentSchema, 5, "budget"),
   "budget.tolerance_min_vnd": def(vnd, 10000, "budget"),
   "budget.unknown_deadline_hours": def(posInt, 24, "budget"),

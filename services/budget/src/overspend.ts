@@ -5,7 +5,7 @@ import {
   type SettingKey,
 } from "@my-wife/contracts";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
-import { buildWeeklyLimitPlan } from "./weekly-plan";
+import { weeklyLimitsForRecord } from "./cycle-plan";
 import { writeOffOverdueReceivables } from "./debts";
 import {
   applyExceptions,
@@ -216,11 +216,7 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
     const start = dayStart(firstDay);
     const end = start + WEEK_DAYS * DAY_MS;
     const rows: WeeklyCategoryRow[] = record.categories.map((c) => {
-      const base = buildWeeklyLimitPlan({
-        cycleLimitVnd: c.cycleLimitVnd,
-        weeks: record.cycle.weeks,
-        roundingVnd,
-      })[weekIndex - 1]!;
+      const base = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
       const inWeek = record.transactions.filter((t) => {
         const at = Date.parse(t.occurredAt);
         return t.cycleId === record.cycle.id && t.categoryId === c.id && at >= start && at < end;

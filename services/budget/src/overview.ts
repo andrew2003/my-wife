@@ -1,7 +1,7 @@
 import { SETTINGS, type BudgetOverviewResponse, type SettingKey } from "@my-wife/contracts";
 import type { SampleBudgetRecord } from "./onboarding";
 import { effectiveWeeklyLimit } from "./overspend";
-import { buildWeeklyLimitPlan } from "./weekly-plan";
+import { weeklyLimitsForRecord } from "./cycle-plan";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
@@ -36,11 +36,7 @@ export function buildOverview(
   // The last week also takes any instant after the cycle's nominal end.
   const end = weekIndex === cycle.weeks ? Infinity : start + WEEK_DAYS * DAY_MS;
   const categories = record.categories.map((category) => {
-    const base = buildWeeklyLimitPlan({
-      cycleLimitVnd: category.cycleLimitVnd,
-      weeks: cycle.weeks,
-      roundingVnd,
-    })[weekIndex - 1]!;
+    const base = weeklyLimitsForRecord(record, category.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
     const weeklyLimitVnd = effectiveWeeklyLimit(
       base,
       category.id,

@@ -2,7 +2,7 @@ import type { CellRejectReason } from "@my-wife/contracts";
 import { effectiveWeeklyLimit } from "./overspend";
 import { currentWeekIndex } from "./overview";
 import type { PlanEdit, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
-import { buildWeeklyLimitPlan } from "./weekly-plan";
+import { weeklyLimitsForRecord } from "./cycle-plan";
 
 /** The five per-cycle tabs of the budget sheet (ADR 0015, spec 41-sync). */
 export const BUDGET_SHEET_TABS = [
@@ -69,11 +69,7 @@ export function buildBudgetSheet(
   const tabs: Record<BudgetSheetTab, () => BudgetSheetRow[]> = {
     categories: () =>
       record.categories.map((c) => {
-        const base = buildWeeklyLimitPlan({
-          cycleLimitVnd: c.cycleLimitVnd,
-          weeks: cycle.weeks,
-          roundingVnd,
-        })[weekIndex - 1]!;
+        const base = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
         return row(c.id, [
           cell("name", c.name, true),
           cell("shortCode", c.shortCode),
