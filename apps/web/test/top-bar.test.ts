@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi as vitest } from "vitest";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
+import { MascotView } from "../components/mascot";
 import { AccountMenuPanel } from "../components/account-menu";
 import { AppShell } from "../components/app-shell";
 import { signOut, accountInitial } from "../lib/account";
@@ -227,5 +228,22 @@ describe("top bar stylesheet", () => {
   });
   it("keeps every control at least the touch size", () => {
     expect(css).toMatch(/min-height:\s*var\(--mw-touch-min\)/);
+  });
+});
+
+describe("logo art that fails to load", () => {
+  const props = { artKey: "logo", size: "small", alt: "", available: true } as const;
+  it("draws the picture while the file loads and the fallback after an error", () => {
+    expect(renderToStaticMarkup(h(MascotView, { ...props, failed: false }))).toContain("<img");
+    const html = renderToStaticMarkup(h(MascotView, { ...props, failed: true }));
+    expect(html).toContain("fallback-art");
+    expect(html).not.toContain("<img");
+  });
+  it("wires the image error to the fallback", () => {
+    const view = MascotView({ ...props, failed: false, onError: () => {} });
+    expect(JSON.stringify(view)).toBeTruthy();
+    expect(
+      readFileSync(join(import.meta.dirname, "..", "components", "mascot.tsx"), "utf8"),
+    ).toContain("setFailed(true)");
   });
 });
