@@ -5,6 +5,7 @@ import {
   type SettingKey,
 } from "@my-wife/contracts";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { deductionOf } from "./deduction";
 import { weeklyLimitsForRecord } from "./cycle-plan";
 import { writeOffOverdueReceivables } from "./debts";
 import {
@@ -74,6 +75,7 @@ export interface OverspendFinding extends WeeklyCategoryRow {
 export function detectOverspends(
   rows: readonly WeeklyCategoryRow[],
   needMode: NeedOverspendMode,
+  deductionPercent: number = SETTINGS["penalty.overspend_percent"].default,
 ): OverspendFinding[] {
   const findings: OverspendFinding[] = [];
   for (const row of rows) {
@@ -81,7 +83,11 @@ export function detectOverspends(
     const excessVnd = Math.max(0, row.spentVnd - row.weeklyLimitVnd);
     if (excessVnd === 0) continue;
     const warnOnly = row.priority === "need" && needMode === "warn_only";
-    findings.push({ ...row, excessVnd, deductionVnd: warnOnly ? 0 : excessVnd });
+    findings.push({
+      ...row,
+      excessVnd,
+      deductionVnd: warnOnly ? 0 : deductionOf(excessVnd, deductionPercent),
+    });
   }
   return findings;
 }
@@ -128,6 +134,14 @@ export function effectiveWeeklyLimit(
   return Math.max(0, baseLimitVnd - deducted);
 }
 
+/** The user's deduction percent (`penalty.overspend_percent`); an invalid value falls back to the default. */
+export function percentFrom(settings: Partial<Record<SettingKey, unknown>>): number {
+  const value = settings["penalty.overspend_percent"];
+  return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= 100
+    ? (value as number)
+    : SETTINGS["penalty.overspend_percent"].default;
+}
+
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
 
@@ -138,6 +152,50 @@ export function weekIndexOf(cycleFirstDay: string, firstDay: string): number | u
   const days = Math.round((dayStart(firstDay) - dayStart(cycleFirstDay)) / DAY_MS);
   if (!Number.isFinite(days) || days < 0 || days % WEEK_DAYS !== 0) return undefined;
   return days / WEEK_DAYS + 1;
+}
+
+/**
+ * Pure: per-category limit and spending of one week (UTC days, as schedule defines the week).
+ * The limit already carries the deductions of earlier weeks; refunds restore their category.
+ */
+export function weekRows(
+  record: SampleBudgetRecord,
+  weekIndex: number,
+  firstDay: string,
+  roundingVnd: number,
+): WeeklyCategoryRow[] {
+  const start = dayStart(firstDay);
+  const end = start + WEEK_DAYS * DAY_MS;
+  return record.categories.map((c) => {
+    const base = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
+    const inWeek = record.transactions.filter((t) => {
+      const at = Date.parse(t.occurredAt);
+      return t.cycleId === record.cycle.id && t.categoryId === c.id && at >= start && at < end;
+    });
+    const inCategory = record.transactions.filter(
+      (t) => t.cycleId === record.cycle.id && t.categoryId === c.id,
+    );
+    const outVnd = inWeek
+      .filter((t) => t.direction === "out")
+      .reduce((sum, t) => sum + t.amountVnd, 0);
+    // A refund restores the category by `restoredVnd` (spec 10 section 5); one linked to an
+    // original outside this cycle restores nothing, as in `getCategoryBalances`.
+    const restoredVnd = inWeek
+      .filter(
+        (t) =>
+          t.transactionType === "refund" &&
+          (!t.refundOfTransactionId || inCategory.some((o) => o.id === t.refundOfTransactionId)),
+      )
+      .reduce((sum, t) => sum + (t.restoredVnd ?? 0), 0);
+    const spentVnd = Math.max(0, outVnd - restoredVnd);
+    return {
+      categoryId: c.id,
+      priority: c.priority,
+      kind: c.kind,
+      weeklyLimitVnd: effectiveWeeklyLimit(base, c.id, weekIndex, record.limitAdjustments),
+      spentVnd,
+    };
+  });
 }
 
 export interface WeekClosedDeps {
@@ -211,40 +269,10 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
     firstDay: string,
     roundingVnd: number,
     needMode: NeedOverspendMode,
+    deductionPercent: number,
     newId: (categoryId: string) => string,
   ): WeekCloseOutcome => {
-    const start = dayStart(firstDay);
-    const end = start + WEEK_DAYS * DAY_MS;
-    const rows: WeeklyCategoryRow[] = record.categories.map((c) => {
-      const base = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
-      const inWeek = record.transactions.filter((t) => {
-        const at = Date.parse(t.occurredAt);
-        return t.cycleId === record.cycle.id && t.categoryId === c.id && at >= start && at < end;
-      });
-      const inCategory = record.transactions.filter(
-        (t) => t.cycleId === record.cycle.id && t.categoryId === c.id,
-      );
-      const outVnd = inWeek
-        .filter((t) => t.direction === "out")
-        .reduce((sum, t) => sum + t.amountVnd, 0);
-      // A refund restores the category by `restoredVnd` (spec 10 section 5); one linked to an
-      // original outside this cycle restores nothing, as in `getCategoryBalances`.
-      const restoredVnd = inWeek
-        .filter(
-          (t) =>
-            t.transactionType === "refund" &&
-            (!t.refundOfTransactionId || inCategory.some((o) => o.id === t.refundOfTransactionId)),
-        )
-        .reduce((sum, t) => sum + (t.restoredVnd ?? 0), 0);
-      const spentVnd = Math.max(0, outVnd - restoredVnd);
-      return {
-        categoryId: c.id,
-        priority: c.priority,
-        kind: c.kind,
-        weeklyLimitVnd: effectiveWeeklyLimit(base, c.id, weekIndex, record.limitAdjustments),
-        spentVnd,
-      };
-    });
+    const rows = weekRows(record, weekIndex, firstDay, roundingVnd);
     // Exceptions claimed before the close fund the excess from the contingency fund; the funded
     // part is neither penalized nor deducted from a later limit (spec 10 section 8).
     const claimed = new Set(
@@ -256,9 +284,10 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
         .map((c) => c.categoryId),
     );
     const { findings: found, funded } = applyExceptions(
-      detectOverspends(rows, needMode),
+      detectOverspends(rows, needMode, deductionPercent),
       claimed,
       contingencyBalanceOf(record),
+      deductionPercent,
     );
     const isLastWeek = weekIndex >= record.cycle.weeks;
     return {
@@ -326,6 +355,7 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
       mode === "warn_only" || mode === "penalize"
         ? mode
         : SETTINGS["penalty.need_overspend_mode"].default,
+      percentFrom(settings),
       (categoryId) => `os-${cycleId}-${weekIndex}-${categoryId}`,
     );
 
