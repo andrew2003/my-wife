@@ -293,13 +293,14 @@ export async function processInbound(
       deps.settings.testReadTimeoutMinutes,
     );
     if (waiting) {
-      await markRead(deps.bankMail, waiting);
       await emit("receipt.test_read", {
         receiptId,
         bankAccountId: waiting.bankAccountId,
         bankAccountHint: waiting.bankAccountHint,
         sender: entry.senderKey,
       });
+      // After the publish: a failed publish leaves the check waiting so a retry can emit it.
+      await markRead(deps.bankMail, waiting);
       return finish({
         ...authed,
         state: "needs_confirmation",

@@ -2,7 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { AppConfig } from "@my-wife/config";
 import { InboundEmailWebhookRequestSchema } from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
-import { expireTests, saveBankMailSetting, startTest } from "./bank-mail";
+import { expireTests, saveBankMailSetting, startTest, UnknownSenderError } from "./bank-mail";
 import { confirmTemplateRead } from "./learning";
 import { processInbound, type PipelineDeps } from "./pipeline";
 
@@ -112,7 +112,10 @@ export function createApp(config: AppConfig, deps: ServiceDeps & { ingest?: Inge
           typeof b.bank !== "string" ||
           typeof b.senderKey !== "string" ||
           typeof b.bankAccountHint !== "string" ||
-          typeof b.expectMail !== "boolean"
+          typeof b.expectMail !== "boolean" ||
+          !b.bank.trim() ||
+          !b.senderKey.trim() ||
+          !b.bankAccountHint.trim()
         ) {
           return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
         }
@@ -131,7 +134,8 @@ export function createApp(config: AppConfig, deps: ServiceDeps & { ingest?: Inge
             ingest.now(),
           );
           return { ok: true, data: saved };
-        } catch {
+        } catch (err) {
+          if (!(err instanceof UnknownSenderError)) throw err;
           return reply.code(422).send({ ok: false, error: { code: "unknown_sender" } });
         }
       },

@@ -224,3 +224,60 @@ describe("bank-mail routes", () => {
     expect(bad.statusCode).toBe(422);
   });
 });
+
+describe("failure handling", () => {
+  it("stays waiting when publishing receipt.test_read fails, so a retry can succeed", async () => {
+    await startTest(bankMail, "user-1", "acc-1", START);
+    const publish = deps.publish;
+    let fail = true;
+    deps.publish = async (e) => {
+      if (fail && e.type === "receipt.test_read") throw new Error("nats down");
+      return publish(e);
+    };
+    await expect(run()).rejects.toThrow(/nats down/);
+    expect(await state()).toBe("waiting");
+    fail = false;
+    await run();
+    expect(await state()).toBe("read");
+    expect(types()).toContain("receipt.test_read");
+  });
+
+  const setup = async (find?: () => Promise<never>) => {
+    const { loadConfig } = await import("@my-wife/config");
+    const { createApp } = await import("../src/index");
+    if (find) bankMail.find = find;
+    return createApp(loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }), {
+      ingest: { ...deps, secret: "s", now: () => START },
+    });
+  };
+  const h = { "x-user-id": "user-1" };
+
+  it.each([
+    ["bank", { bank: " ", senderKey: "bank", bankAccountHint: "1" }],
+    ["senderKey", { bank: "B", senderKey: "", bankAccountHint: "1" }],
+    ["hint", { bank: "B", senderKey: "bank", bankAccountHint: "" }],
+    ["whitespace hint", { bank: "B", senderKey: "bank", bankAccountHint: "  " }],
+  ])("rejects an empty %s with 400", async (_n, payload) => {
+    const app = await setup();
+    const res = await app.inject({
+      method: "PUT",
+      url: "/bank-mail-settings/acc-1",
+      headers: h,
+      payload: { ...payload, expectMail: true },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("does not turn a store failure into unknown_sender", async () => {
+    const app = await setup(async () => {
+      throw new Error("db down");
+    });
+    const res = await app.inject({
+      method: "PUT",
+      url: "/bank-mail-settings/acc-1",
+      headers: h,
+      payload: { bank: "B", senderKey: "bank", bankAccountHint: "1", expectMail: true },
+    });
+    expect(res.statusCode).toBe(500);
+  });
+});

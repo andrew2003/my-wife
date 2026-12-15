@@ -48,6 +48,9 @@ export class MemoryBankMailStore implements BankMailStore {
   }
 }
 
+/** The sender key is not in the admin-curated sender map. */
+export class UnknownSenderError extends Error {}
+
 /** Creates or edits the settings of one account; an edit keeps the test state. */
 export async function saveBankMailSetting(
   store: BankMailStore,
@@ -56,7 +59,7 @@ export async function saveBankMailSetting(
   _now: Date,
 ): Promise<BankMailSetting> {
   if (!senderMap.some((s) => s.senderKey === input.senderKey)) {
-    throw new Error(`sender ${input.senderKey} is not in the admin sender map`);
+    throw new UnknownSenderError(`sender ${input.senderKey} is not in the admin sender map`);
   }
   const existing = await store.find(input.userId, input.bankAccountId);
   const next: BankMailSetting = existing
