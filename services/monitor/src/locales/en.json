@@ -7,5 +7,7 @@
   "monitor.nudge.drowsy": "You seem sleepy. A glass of water or a short walk may help.",
   "monitor.taper.question": "You have had {weeks} clean weeks in a row. Ready to move from {from} to {to}?",
   "monitor.taper.accept": "Yes, step down",
-  "monitor.taper.decline": "Not yet"
+  "monitor.taper.decline": "Not yet",
+  "monitor.camera.blocked_warning": "Your camera is blocked, so the focus session did not start. Allow camera access for this site in your browser settings (lock icon next to the address, then Camera, then Allow), reload the page and start again. If you do not start in time, this block counts as a late start.",
+  "monitor.urgent.late_start": "You have not started the focus session for your block {minutes} minutes after it began. Start it now and tell me what happened."
 }

@@ -29,6 +29,8 @@ import {
   giveReason,
   recordHeartbeat,
   runGapCheck,
+  runLateStartCheck,
+  type MonitoredBlock,
   runUrgentJob,
   startMonitoring,
   type MonitorDeps,
@@ -56,6 +58,8 @@ export type MonitorServiceDeps = ServiceDeps & {
   listOutages?: (userId: string) => Promise<readonly Outage[]>;
   /** Storage ports; in memory until the Drizzle stores land. */
   state?: Partial<MonitorState>;
+  /** Monitored blocks that have started, with their day-off and leave facts; none until schedule is wired. */
+  listMonitoredBlocks?: (now: Date) => Promise<readonly MonitoredBlock[]>;
 };
 
 declare module "fastify" {
@@ -64,6 +68,8 @@ declare module "fastify" {
     runGapCheck: (now: Date) => Promise<{ tickets: string[]; failed: string[] }>;
     /** Sends, escalates and expires urgent messages; the caller passes `now`. */
     runUrgentJob: (now: Date) => Promise<{ failed: string[] }>;
+    /** Opens a `late_start` ticket for monitored blocks with no session after the grace period. */
+    runLateStartCheck: (now: Date) => Promise<{ tickets: string[]; failed: string[] }>;
     monitorState: MonitorState;
     /** Consumer of `week.closed`; the weekly review that may ask `ask.supervision_taper`. */
     onWeekClosed: (event: EventEnvelope) => Promise<void>;
@@ -106,6 +112,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     readSettings: deps.readSettings ?? (async () => ({})),
     locale: config.uiLanguage,
     listOutages: deps.listOutages ?? (async () => []),
+    listMonitoredBlocks: deps.listMonitoredBlocks ?? (async () => []),
     sendUrgent:
       deps.sendUrgent ??
       (async () => {
@@ -128,7 +135,16 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     const parsed = MonitorStartSessionRequestSchema.safeParse(req.body);
     if (!parsed.success) return fail(reply, 400, "monitor.invalid_request");
     const res = await startMonitoring(monitor, userId, parsed.data);
-    if (!res.ok) return fail(reply, 409, res.error);
+    if (!res.ok) {
+      if (res.error === "camera.permission_blocked") {
+        reply.code(409);
+        return {
+          ok: false,
+          error: { code: res.error, details: { messageKey: "monitor.camera.blocked_warning" } },
+        };
+      }
+      return fail(reply, 409, res.error);
+    }
     return { ok: true, data: { sessionId: res.session.id, startedAt: res.session.startedAt } };
   });
 
@@ -212,6 +228,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
 
   /** Entry for the scheduler and the dev-runner clock; `now` is a parameter. */
   app.decorate("runGapCheck", (at: Date) => runGapCheck(monitor, at));
+  app.decorate("runLateStartCheck", (at: Date) => runLateStartCheck(monitor, at));
   app.decorate("runUrgentJob", (at: Date) => runUrgentJob(monitor, at));
   app.decorate("monitorState", state);
   app.decorate("onWeekClosed", (event: EventEnvelope) => reviewWeek(monitor, event));
@@ -236,6 +253,10 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
   app.post("/jobs/gap-check", async () => ({
     ok: true,
     data: await runGapCheck(monitor, monitor.now()),
+  }));
+  app.post("/jobs/late-start", async () => ({
+    ok: true,
+    data: await runLateStartCheck(monitor, monitor.now()),
   }));
   app.post("/jobs/urgent", async () => ({
     ok: true,

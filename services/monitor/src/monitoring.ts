@@ -7,6 +7,7 @@ import {
   type EventEnvelope,
   type Locale,
   type MessageRef,
+  type SupervisionLevel,
   type OutboundMessage,
   type ReasonKindSchema,
   type MonitoringProfileSchema,
@@ -40,7 +41,7 @@ export interface ReasonTicket {
   id: string;
   userId: string;
   sessionId: string;
-  signal: "heartbeat_lost";
+  signal: "heartbeat_lost" | "late_start";
   /** Stable key of the signal occurrence; one ticket per key. */
   signalRef: string;
   state: TicketState;
@@ -81,6 +82,7 @@ export interface SessionStore {
   get(userId: string, id: string): MonitoringSession | undefined;
   activeForUser(userId: string): MonitoringSession | undefined;
   allActive(): MonitoringSession[];
+  forUser(userId: string): MonitoringSession[];
 }
 export interface TicketStore {
   add(t: ReasonTicket): void;
@@ -104,6 +106,7 @@ export function createMemorySessionStore(): SessionStore {
     activeForUser: (userId) =>
       [...sessions.values()].find((s) => s.userId === userId && s.endedAt === null),
     allActive: () => [...sessions.values()].filter((s) => s.endedAt === null),
+    forUser: (userId) => [...sessions.values()].filter((s) => s.userId === userId),
   };
 }
 export function createMemoryTicketStore(): TicketStore {
@@ -258,6 +261,21 @@ export interface MonitorDeps {
   sendUrgent: (message: OutboundMessage) => Promise<void>;
   /** Declared incidents and platform outages that apply to the user; none until wired. */
   listOutages: (userId: string) => Promise<readonly Outage[]>;
+  /** Monitored blocks whose start has passed and that are still worth checking; none until schedule is wired. */
+  listMonitoredBlocks: (now: Date) => Promise<readonly MonitoredBlock[]>;
+}
+
+/**
+ * A block with the monitored flag, as `schedule` reports it. `dayOff` and `leaveGranted` are
+ * facts schedule owns (a timetable day off, a granted leave request); monitor only reads them.
+ */
+export interface MonitoredBlock {
+  blockId: string;
+  userId: string;
+  startsAt: string;
+  endsAt: string;
+  dayOff: boolean;
+  leaveGranted: boolean;
 }
 
 function envelope(
@@ -278,16 +296,39 @@ function envelope(
 }
 
 export type StartResult =
-  { ok: true; session: MonitoringSession } | { ok: false; error: "session.already_active" };
+  | { ok: true; session: MonitoringSession }
+  | { ok: false; error: "session.already_active" | "camera.permission_blocked" };
+
+/** The level in force: the reviewed record, else the user's setting, else the registry default. */
+async function supervisionLevelOf(deps: MonitorDeps, userId: string): Promise<SupervisionLevel> {
+  const stored = deps.state.supervision.get(userId)?.level;
+  if (stored) return stored;
+  const def = SETTINGS["monitor.supervision_level"];
+  const parsed = def.schema.safeParse((await deps.readSettings(userId))["monitor.supervision_level"]);
+  return parsed.success ? parsed.data : def.default;
+}
 
 /** Only one session per user is active; a second device is refused. */
 export async function startMonitoring(
   deps: MonitorDeps,
   userId: string,
-  input: { taskId: string | null; profile: Profile; deviceId: string },
+  input: {
+    taskId: string | null;
+    profile: Profile;
+    deviceId: string;
+    cameraPermission?: "granted" | "blocked";
+  },
 ): Promise<StartResult> {
   if (deps.state.sessions.activeForUser(userId)) {
     return { ok: false, error: "session.already_active" };
+  }
+  // The camera is mandatory only at level `full` (Q-0014 point 6); other levels use the checklist.
+  if (
+    input.profile === "camera" &&
+    input.cameraPermission === "blocked" &&
+    (await supervisionLevelOf(deps, userId)) === "full"
+  ) {
+    return { ok: false, error: "camera.permission_blocked" };
   }
   const now = deps.now();
   const session: MonitoringSession = {
@@ -413,7 +454,11 @@ async function outageMarginSeconds(deps: MonitorDeps, userId: string): Promise<n
  * inclusive; an open outage lasts until now). The first overlapping outage is recorded as the
  * audit cause, once per signal. Rules turns the flag into `waived_system`.
  */
-async function overlapsOutage(deps: MonitorDeps, t: ReasonTicket, gapEnd: Date): Promise<boolean> {
+async function overlapsOutage(
+  deps: MonitorDeps,
+  t: Pick<ReasonTicket, "userId" | "signalRef" | "sessionId" | "occurredAt">,
+  gapEnd: Date,
+): Promise<boolean> {
   const margin = await outageMarginSeconds(deps, t.userId);
   const marginMs = margin * SECOND_MS;
   const gapStart = Date.parse(t.occurredAt);
@@ -554,7 +599,7 @@ export async function endBreak(
 }
 
 /** A lost heartbeat is scored as the fault type `camera_off` (spec 21, section 2). */
-const FAULT_TYPE_OF_SIGNAL = { heartbeat_lost: "camera_off" } as const;
+const FAULT_TYPE_OF_SIGNAL = { heartbeat_lost: "camera_off", late_start: "late_start" } as const;
 
 /** `fault.detected` at ticket open: no reason yet, so rules keeps the fault in `pending_reason`. */
 async function publishFaultDetected(deps: MonitorDeps, t: ReasonTicket, now: Date) {
@@ -625,6 +670,72 @@ export async function runGapCheck(
       result.tickets.push(ticket.id);
     } catch {
       result.failed.push(s.id);
+    }
+  }
+  return result;
+}
+
+/**
+ * Idempotent job. A monitored block whose start plus `monitor.late_start_grace_minutes` has passed
+ * with no session started by then (and not ended before the block) opens one reason ticket, one
+ * urgent message and `fault.detected` (type `late_start`, reason `none`). Nothing is created at a
+ * supervision level other than `full` (the checklist is used), on a day off, or for a granted
+ * leave. A phone checklist session counts as a session. `sessionId` of the ticket is the block id.
+ * `now` is a parameter; this code never reads the system clock.
+ */
+export async function runLateStartCheck(
+  deps: MonitorDeps,
+  now: Date,
+): Promise<{ tickets: string[]; failed: string[] }> {
+  const result = { tickets: [] as string[], failed: [] as string[] };
+  for (const b of await deps.listMonitoredBlocks(now)) {
+    try {
+      if (b.dayOff || b.leaveGranted) continue;
+      const signalRef = `late_start-${b.blockId}`;
+      if (deps.state.tickets.hasRef(signalRef)) continue;
+      const answer = (await deps.readSettings(b.userId))["monitor.late_start_grace_minutes"];
+      const grace =
+        typeof answer === "number" && Number.isInteger(answer) && answer > 0
+          ? answer
+          : SETTINGS["monitor.late_start_grace_minutes"].default;
+      const deadline = Date.parse(b.startsAt) + grace * MINUTE_MS;
+      if (now.getTime() < deadline) continue;
+      if ((await supervisionLevelOf(deps, b.userId)) !== "full") continue;
+      const running = deps.state.sessions
+        .forUser(b.userId)
+        .some(
+          (s) =>
+            Date.parse(s.startedAt) <= deadline &&
+            (s.endedAt === null || Date.parse(s.endedAt) > Date.parse(b.startsAt)),
+        );
+      if (running) continue;
+      const ticket: ReasonTicket = {
+        id: randomUUID(),
+        userId: b.userId,
+        sessionId: b.blockId,
+        signal: "late_start",
+        signalRef,
+        state: "open",
+        occurredAt: b.startsAt,
+        createdAt: now.toISOString(),
+      };
+      await publishFaultDetected(deps, ticket, now);
+      deps.state.tickets.add(ticket);
+      deps.state.urgent.add({
+        id: randomUUID(),
+        userId: b.userId,
+        ticketId: ticket.id,
+        class: "urgent",
+        message: { key: "monitor.urgent.late_start", params: { minutes: grace } },
+        locale: deps.locale,
+        sourceService: "monitor",
+        isWakeUp: false,
+        createdAt: now.toISOString(),
+        delivered: false,
+      });
+      result.tickets.push(ticket.id);
+    } catch {
+      result.failed.push(b.blockId);
     }
   }
   return result;

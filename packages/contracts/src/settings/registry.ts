@@ -159,6 +159,7 @@ export const SETTINGS = {
   "schedule.leave_per_week": def(nonNegInt, 2, "schedule"),
   "monitor.heartbeat_interval_seconds": def(posInt, 10, "monitor", "admin"),
   "monitor.heartbeat_missing_seconds": def(posInt, 30, "monitor"),
+  "monitor.late_start_grace_minutes": def(posInt, 5, "monitor"),
   "monitor.no_face_seconds": def(posInt, 30, "monitor"),
   "monitor.tab_away_seconds": def(posInt, 60, "monitor"),
   "monitor.camera_fps": def(z.number().int().min(1).max(30), 3, "web"),

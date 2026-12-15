@@ -29,6 +29,7 @@ export const MonitoringProfileSchema = z.enum(["none", "checklist_only", "camera
 export const MonitorErrorCodeSchema = z.enum([
   "session.already_active",
   "consent.camera_required",
+  "camera.permission_blocked",
   "monitoring.not_in_window",
   "break.quota_exceeded",
 ]);
