@@ -80,21 +80,6 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
       {phase === "review" && previews ? (
         <div>
           <p>{t("onboarding.review.intro")}</p>
-          <section aria-label={t("onboarding.review.schedule")}>
-            <h2>{t("onboarding.review.schedule")}</h2>
-            {previews.schedule.length === 0 ? (
-              <p>{t("onboarding.review.schedule_empty")}</p>
-            ) : (
-              <ul>
-                {previews.schedule.map((b) => (
-                  <li key={`${b.titleKey}-${b.start}`}>
-                    <span>{b.start === b.end ? b.start : `${b.start} - ${b.end}`}</span>{" "}
-                    <strong>{t(b.titleKey)}</strong>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
           <section aria-label={t("onboarding.review.budget")}>
             <h2>{t("onboarding.review.budget")}</h2>
             <p>

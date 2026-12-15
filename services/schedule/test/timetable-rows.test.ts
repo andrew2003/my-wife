@@ -49,6 +49,9 @@ describe("timetable rows: completeness", () => {
     [{ start: "10:00", end: "09:00" }, "end", "end_before_start"],
     [{ start: "10:00", end: "10:00" }, "end", "end_before_start"],
     [{ start: "bad" }, "start", "required"],
+    [{ repeatDays: [] }, "repeatDays", "required"],
+    [{ repeatDays: undefined }, "repeatDays", "required"],
+    [{ repeatDays: ["monday", "funday"] }, "repeatDays", "required"],
   ])("refuses %j with %s", async (over, field, code) => {
     const { save } = await setup();
     const res = await save(row(over));
@@ -97,6 +100,45 @@ describe("timetable rows: lock", () => {
       headers: { "x-user-id": "u2" },
     });
     expect(other.json().data.rows).toHaveLength(0);
+  });
+});
+
+describe("timetable rows: other cases", () => {
+  it("starts empty", async () => {
+    const { app } = await setup();
+    const res = await app.inject({ method: "GET", url: "/timetable-rows", headers: H });
+    expect(res.json().data.rows).toEqual([]);
+  });
+
+  it("refuses a PUT that overlaps another row with 422", async () => {
+    const { save, app } = await setup();
+    await save(row());
+    const b = (await save(row({ start: "11:00", end: "12:00" }))).json().data.row;
+    await app.inject({ method: "POST", url: `/timetable-rows/${b.id}/open`, headers: H });
+    const res = await save(row({ start: "09:30", end: "11:30" }), `/timetable-rows/${b.id}`, "PUT");
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.details[0]).toMatchObject({ code: "overlap", field: "start" });
+  });
+
+  it("answers 404 for an unknown row on PUT and open", async () => {
+    const { save, app } = await setup();
+    expect((await save(row(), "/timetable-rows/nope", "PUT")).statusCode).toBe(404);
+    const open = await app.inject({ method: "POST", url: "/timetable-rows/nope/open", headers: H });
+    expect(open.statusCode).toBe(404);
+  });
+
+  it("answers 401 without a user header", async () => {
+    const { app } = await setup();
+    for (const [method, url] of [
+      ["GET", "/timetable-rows"],
+      ["POST", "/timetable-rows"],
+      ["PUT", "/timetable-rows/x"],
+      ["POST", "/timetable-rows/x/open"],
+      ["GET", "/timetable-rows/day/2026-11-23"],
+    ] as const) {
+      const res = await app.inject({ method, url, payload: method === "GET" ? undefined : row() });
+      expect(res.statusCode, `${method} ${url}`).toBe(401);
+    }
   });
 });
 

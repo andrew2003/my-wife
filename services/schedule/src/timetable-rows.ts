@@ -41,6 +41,13 @@ export function readRowInput(body: unknown): { input: RowInput; problems: RowPro
     problems.push({ code: "end_before_start", field: "end" });
   if (!name) problems.push({ code: "required", field: "name" });
   if (!type) problems.push({ code: "required", field: "type" });
+  // At least one weekday, and every entry must be a weekday: a block on no day is not a block.
+  if (
+    !Array.isArray(b.repeatDays) ||
+    days.length === 0 ||
+    days.some((d) => !WeekdaySchema.safeParse(d).success)
+  )
+    problems.push({ code: "required", field: "repeatDays" });
   return {
     input: { start, end, name, type: type ?? "task", monitored: b.monitored === true, repeatDays },
     problems,

@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 
 describe("onboarding.step_completed in the dev runner", () => {
-  it("generates the sample schedule and the sample budget cycle", async () => {
+  it("generates the sample budget cycle and no sample schedule", async () => {
     const file = join(dir, "cookie.txt");
     const store = createMemoryStore();
     const config = loadConfig({ SESSION_SECRET: SECRET, LOG_LEVEL: "silent" });
@@ -50,59 +50,8 @@ describe("onboarding.step_completed in the dev runner", () => {
         payload: { step: "qa_templates", skipped: true },
       });
       expect(step.statusCode).toBe(200);
-      for (const url of ["/api/sample-schedule", "/api/budget/sample-cycle"]) {
-        expect((await get(url)).statusCode).toBe(200);
-      }
-    } finally {
-      await gateway.close();
-    }
-  });
-
-  it("shifts the sample schedule to the wake time answered in onboarding", async () => {
-    const file = join(dir, "cookie.txt");
-    const store = createMemoryStore();
-    const config = loadConfig({ SESSION_SECRET: SECRET, LOG_LEVEL: "silent" });
-    await seedE2eSession({
-      env: { E2E_SEED_SESSION: "1", NODE_ENV: "test", E2E_SESSION_COOKIE_FILE: file },
-      store,
-      secret: config.sessionSecret,
-      now: new Date(),
-    });
-    const cookie = `mw_session=${(await readFile(file, "utf8")).trim()}`;
-    runner = await startAll(config, { ephemeralPorts: true, identity: { store } });
-    const { identity, budget, schedule, rules } = runner.urls;
-    const gateway = await createGateway(
-      config,
-      {},
-      { upstreams: { identity, budget, schedule, rules } },
-    );
-    try {
-      for (const [key, value] of [
-        ["routine.wake.time", "06:30"],
-        ["routine.sleep.start", "22:30"],
-      ]) {
-        const put = await gateway.inject({
-          method: "PUT",
-          url: "/api/settings",
-          headers: { cookie },
-          payload: { key, value },
-        });
-        expect(put.statusCode).toBe(200);
-      }
-      await gateway.inject({
-        method: "POST",
-        url: "/api/onboarding/steps",
-        headers: { cookie },
-        payload: { step: "qa_templates", skipped: false },
-      });
-      const res = await gateway.inject({
-        method: "GET",
-        url: "/api/sample-schedule",
-        headers: { cookie },
-      });
-      expect(res.statusCode).toBe(200);
-      expect(res.body).toContain("06:30");
-      expect(res.body).toContain("22:30");
+      expect((await get("/api/budget/sample-cycle")).statusCode).toBe(200);
+      expect((await get("/api/sample-schedule")).statusCode).toBe(404);
     } finally {
       await gateway.close();
     }

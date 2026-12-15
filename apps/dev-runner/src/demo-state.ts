@@ -4,7 +4,6 @@ import { dirname } from "node:path";
 import { SETTINGS, type ChannelKind, type CycleState, type SettingKey } from "@my-wife/contracts";
 import { buildSampleBudget, DEFAULT_SAMPLE_TOTAL_VND } from "@my-wife/budget";
 import type { IdentityStore } from "@my-wife/identity";
-import { buildSampleDay, type SampleBlock } from "@my-wife/schedule";
 
 /** Fixed ids make the reset repeatable: the same demo user is rewritten, never duplicated. */
 export const DEMO_USER_ID = "0190a0a0-0000-7000-8000-0000000000d1";
@@ -42,7 +41,6 @@ export interface DemoState {
   /** User settings the demo sets; every other override is reset to the registry default. */
   settings: Partial<Record<SettingKey, unknown>>;
   cycle: DemoCycle;
-  schedule: SampleBlock[];
   routines: DemoRoutine[];
   channels: DemoChannel[];
 }
@@ -76,8 +74,6 @@ function looksLikeDemoState(value: unknown): value is DemoState {
     typeof v.user?.id === "string" &&
     typeof v.cycle?.id === "string" &&
     Array.isArray(v.cycle.categories) &&
-    Array.isArray(v.schedule) &&
-    v.schedule.length > 0 &&
     Array.isArray(v.routines) &&
     Array.isArray(v.channels)
   );
@@ -139,7 +135,6 @@ export function buildDemoState(now: Date): DemoState {
         cycleLimitVnd: c.cycleLimitVnd,
       })),
     },
-    schedule: buildSampleDay(settings),
     routines: [
       {
         key: "wake",
@@ -164,7 +159,6 @@ export function describeDemoState(state: DemoState): string {
   return [
     `demo user: ${state.user.email} (${state.user.id})`,
     `cycle: ${state.cycle.id} running ${state.cycle.firstDay}, ${state.cycle.weeks} weeks, ${state.cycle.totalVnd} VND`,
-    `schedule blocks: ${state.schedule.length}`,
     `routines: ${state.routines.map((r) => r.key).join(", ")}`,
     `primary channel: ${label(primary)}`,
     `secondary channel: ${label(secondary)}`,
