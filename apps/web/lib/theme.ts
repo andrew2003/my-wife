@@ -38,6 +38,17 @@ interface Palette {
   danger: string;
   success: string;
   warning: string;
+  /** Translucent top bar background. */
+  bar: string;
+  /** Background of small round controls on the bar. */
+  chip: string;
+  /** Canvas hairline for decorative card and panel borders; controls use `border`. */
+  line: string;
+  /** Soft tint for menu rows and quiet panels. */
+  soft: string;
+  ok: string;
+  okBg: string;
+  okInk: string;
 }
 
 /** Brand gold is decorative only: it fails contrast on light surfaces. */
@@ -54,6 +65,12 @@ const LIGHT_BASE = {
   danger: "#B3261E",
   success: "#1B6E3A",
   warning: "#8A5A00",
+  bar: "rgb(255 255 255 / 0.72)",
+  chip: "rgb(255 255 255 / 0.9)",
+  line: "rgb(22 32 74 / 0.12)",
+  ok: "#1E9E6A",
+  okBg: "#E7F6EE",
+  okInk: "#17694A",
 };
 
 const DARK_BASE = {
@@ -66,47 +83,57 @@ const DARK_BASE = {
   danger: "#FF9A90",
   success: "#7FD99A",
   warning: "#F2C14E",
+  bar: "rgb(5 7 15 / 0.6)",
+  chip: "rgb(18 26 58 / 0.8)",
+  line: "rgb(143 208 245 / 0.16)",
+  ok: "#2DBE82",
+  okBg: "rgb(52 199 137 / 0.16)",
+  okInk: "#7FE0B4",
 };
 
 export const PALETTES: Record<Skin, Record<ResolvedMode, Palette>> = {
   navy: {
-    light: { ...LIGHT_BASE, bg: "#F4F6FC", primary: "#16204A", accent: "#2F5BB7" },
+    light: { ...LIGHT_BASE, bg: "#F4F6FC", primary: "#16204A", accent: "#2F5BB7", soft: "#EEF3FC" },
     dark: {
       ...DARK_BASE,
       bg: "#0B1230",
       surface: "#141D44",
       primary: "#6FB6E8",
       accent: "#6FB6E8",
+      soft: "#1A2450",
     },
   },
   hanfu: {
-    light: { ...LIGHT_BASE, bg: "#F8F6F1", primary: "#27407F", accent: "#3F63B5" },
+    light: { ...LIGHT_BASE, bg: "#F8F6F1", primary: "#27407F", accent: "#3F63B5", soft: "#EAF2FB" },
     dark: {
       ...DARK_BASE,
       bg: "#0F1A3A",
       surface: "#18254D",
       primary: "#9CC3F0",
       accent: "#9CC3F0",
+      soft: "#1B2854",
     },
   },
   silver: {
-    light: { ...LIGHT_BASE, bg: "#F3F4F8", primary: "#3443B8", accent: "#4C5BCB" },
+    light: { ...LIGHT_BASE, bg: "#F3F4F8", primary: "#3443B8", accent: "#4C5BCB", soft: "#EEF0FF" },
     dark: {
       ...DARK_BASE,
       bg: "#12142B",
       surface: "#1C1F3D",
       primary: "#A3ADFF",
       accent: "#A3ADFF",
+      soft: "#1B2260",
     },
   },
   street: {
-    light: { ...LIGHT_BASE, bg: "#F2F2F4", primary: "#0B0B10", accent: "#2F54EB" },
+    light: { ...LIGHT_BASE, bg: "#F2F2F4", primary: "#0B0B10", accent: "#2F54EB", soft: "#EEF1FB" },
     dark: {
       ...DARK_BASE,
       bg: "#0B0B10",
       surface: "#17171F",
       primary: "#FFFFFF",
       accent: "#7B93FF",
+      soft: "#171A2A",
     },
   },
 };
@@ -145,6 +172,13 @@ const COLOR_VARS: Record<keyof Palette, string> = {
   danger: "--mw-color-danger",
   success: "--mw-color-success",
   warning: "--mw-color-warning",
+  bar: "--mw-color-bar",
+  chip: "--mw-color-chip",
+  line: "--mw-color-line",
+  soft: "--mw-color-soft",
+  ok: "--mw-color-ok",
+  okBg: "--mw-color-ok-bg",
+  okInk: "--mw-color-ok-ink",
 };
 
 export interface ContrastPair {

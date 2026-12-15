@@ -71,3 +71,23 @@ export async function saveAppearance(
     return false;
   }
 }
+
+/** The next stored mode for the dark switch; `system` flips from what the device shows now. */
+export function toggledMode(mode: Mode, systemIsDark: boolean): "light" | "dark" {
+  if (mode === "system") return systemIsDark ? "light" : "dark";
+  return mode === "dark" ? "light" : "dark";
+}
+
+/** Saves only the mode (the dark switch in the top bar); true when the write succeeded. */
+export async function saveMode(mode: Mode, doFetch: FetchLike = fetch): Promise<boolean> {
+  try {
+    const res = await doFetch("/api/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: APPEARANCE_KEYS.mode, value: mode }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

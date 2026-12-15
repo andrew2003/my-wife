@@ -5,7 +5,7 @@ import en from "../locales/en.json";
 import vi from "../locales/vi.json";
 import { AppShell } from "../components/app-shell";
 import { SignInPage } from "../components/sign-in-page";
-import { NAV_ITEMS } from "../lib/nav";
+import { NAV_ITEMS, NAV_TABS } from "../lib/nav";
 import { fetchCurrentUser, type CurrentUser } from "../lib/session";
 
 const user: CurrentUser = {
@@ -53,12 +53,13 @@ describe("app shell (signed-in user)", () => {
         children: createElement("p", null, "content"),
       }),
     );
-    for (const item of NAV_ITEMS.filter((i) => !i.adminOnly)) {
+    for (const item of NAV_TABS) {
       expect(html).toContain(vi[item.labelKey as keyof typeof vi]);
       expect(html).toContain(`href="${item.href}"`);
     }
     expect(html).toContain("content");
-    expect(html).toContain(user.email);
+    // The email is shown in the account menu only, which starts closed.
+    expect(html).not.toContain(user.email);
   });
 
   it("every navigation label exists in both locale files", () => {

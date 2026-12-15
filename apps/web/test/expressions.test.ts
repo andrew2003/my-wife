@@ -178,7 +178,7 @@ describe("expressions view", () => {
         .sort();
     expect(names(vi)).toEqual(names(en));
     expect(NAV_ITEMS.map((i) => i.href)).toContain("/settings/expressions");
-    expect(areaForRoute("/settings/expressions")).toBe("more");
+    expect(areaForRoute("/settings/expressions")).toBe("settings");
     expect(en["nav.expressions"]).toBeDefined();
     expect(vi["nav.expressions"]).toBeDefined();
   });

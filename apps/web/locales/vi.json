@@ -628,11 +628,6 @@
   "privacy.consent.google_sync.help": "Cho phép ứng dụng ghi vào Google Sheets và Calendar của bạn.",
   "privacy.consent.apple_calendar_sync": "Đồng bộ Apple Calendar (CalDAV)",
   "privacy.consent.apple_calendar_sync.help": "Đồng bộ lịch của bạn sang Apple Calendar qua CalDAV. Cần có sự đồng ý của bạn và bạn có thể thu hồi bất cứ lúc nào.",
-  "nav.area.today": "Hôm nay",
-  "shell.more": "Thêm",
-  "shell.close": "Đóng",
-  "shell.area_nav": "Các trang trong mục này",
-  "shell.more_title": "Tất cả trang",
   "nav.credits": "Ghi công",
   "credits.generic_note": "Phần ghi công được tải từ thư mục ảnh riêng khi thư mục đó được cấu hình.",
   "nav.persona": "Cách xưng hô",
@@ -970,5 +965,13 @@
   "commands.error.shortcut_loop": "Lối tắt này sẽ tự gọi lại chính nó.",
   "commands.error.unknown_target": "Lệnh mà lối tắt cần chạy không tồn tại.",
   "commands.error.unknown_command": "Lệnh này không còn nữa.",
-  "commands.error.too_many_custom": "Anh đã đạt giới hạn lệnh riêng. Hãy xoá bớt một lệnh hoặc tăng giới hạn trong cài đặt."
+  "commands.error.too_many_custom": "Anh đã đạt giới hạn lệnh riêng. Hãy xoá bớt một lệnh hoặc tăng giới hạn trong cài đặt.",
+  "nav.todo": "Cần xử lý",
+  "topbar.home_label": "My Wife, về trang chủ",
+  "topbar.dark_switch": "Đổi giao diện sáng tối",
+  "topbar.account": "Tài khoản, đã đăng nhập",
+  "topbar.account_settings": "Cài đặt tài khoản",
+  "topbar.sign_out": "Đăng xuất",
+  "topbar.signing_out": "Đang đăng xuất",
+  "topbar.sign_out_failed": "Chưa đăng xuất được. Thử lại nhé."
 }

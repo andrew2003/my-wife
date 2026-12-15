@@ -628,11 +628,6 @@
   "privacy.consent.google_sync.help": "Lets the app write to your Google Sheets and Calendar.",
   "privacy.consent.apple_calendar_sync": "Apple Calendar sync (CalDAV)",
   "privacy.consent.apple_calendar_sync.help": "Syncs your schedule to Apple Calendar through CalDAV. It needs your consent and you can revoke it at any time.",
-  "nav.area.today": "Today",
-  "shell.more": "More",
-  "shell.close": "Close",
-  "shell.area_nav": "Pages in this area",
-  "shell.more_title": "All pages",
   "nav.credits": "Credits",
   "credits.generic_note": "Credits are loaded from the private art directory when one is configured.",
   "nav.persona": "Address terms",
@@ -970,5 +965,13 @@
   "commands.error.shortcut_loop": "That shortcut would call itself.",
   "commands.error.unknown_target": "The command that the shortcut runs does not exist.",
   "commands.error.unknown_command": "That command no longer exists.",
-  "commands.error.too_many_custom": "You reached the limit of custom commands. Delete one or raise the limit in settings."
+  "commands.error.too_many_custom": "You reached the limit of custom commands. Delete one or raise the limit in settings.",
+  "nav.todo": "To do",
+  "topbar.home_label": "My Wife, go to home",
+  "topbar.dark_switch": "Switch between light and dark mode",
+  "topbar.account": "Account, signed in",
+  "topbar.account_settings": "Account settings",
+  "topbar.sign_out": "Sign out",
+  "topbar.signing_out": "Signing out",
+  "topbar.sign_out_failed": "Could not sign out. Try again."
 }

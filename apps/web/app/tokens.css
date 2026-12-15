@@ -42,6 +42,13 @@
   --mw-color-danger: #B3261E;
   --mw-color-success: #1B6E3A;
   --mw-color-warning: #8A5A00;
+  --mw-color-bar: rgb(255 255 255 / 0.72);
+  --mw-color-chip: rgb(255 255 255 / 0.9);
+  --mw-color-line: rgb(22 32 74 / 0.12);
+  --mw-color-soft: #EEF3FC;
+  --mw-color-ok: #1E9E6A;
+  --mw-color-ok-bg: #E7F6EE;
+  --mw-color-ok-ink: #17694A;
 }
 
 [data-skin="navy"] {
@@ -58,6 +65,13 @@
   --mw-color-danger: #B3261E;
   --mw-color-success: #1B6E3A;
   --mw-color-warning: #8A5A00;
+  --mw-color-bar: rgb(255 255 255 / 0.72);
+  --mw-color-chip: rgb(255 255 255 / 0.9);
+  --mw-color-line: rgb(22 32 74 / 0.12);
+  --mw-color-soft: #EEF3FC;
+  --mw-color-ok: #1E9E6A;
+  --mw-color-ok-bg: #E7F6EE;
+  --mw-color-ok-ink: #17694A;
 }
 
 [data-skin="hanfu"] {
@@ -74,6 +88,13 @@
   --mw-color-danger: #B3261E;
   --mw-color-success: #1B6E3A;
   --mw-color-warning: #8A5A00;
+  --mw-color-bar: rgb(255 255 255 / 0.72);
+  --mw-color-chip: rgb(255 255 255 / 0.9);
+  --mw-color-line: rgb(22 32 74 / 0.12);
+  --mw-color-soft: #EAF2FB;
+  --mw-color-ok: #1E9E6A;
+  --mw-color-ok-bg: #E7F6EE;
+  --mw-color-ok-ink: #17694A;
 }
 
 [data-skin="silver"] {
@@ -90,6 +111,13 @@
   --mw-color-danger: #B3261E;
   --mw-color-success: #1B6E3A;
   --mw-color-warning: #8A5A00;
+  --mw-color-bar: rgb(255 255 255 / 0.72);
+  --mw-color-chip: rgb(255 255 255 / 0.9);
+  --mw-color-line: rgb(22 32 74 / 0.12);
+  --mw-color-soft: #EEF0FF;
+  --mw-color-ok: #1E9E6A;
+  --mw-color-ok-bg: #E7F6EE;
+  --mw-color-ok-ink: #17694A;
 }
 
 [data-skin="street"] {
@@ -106,6 +134,13 @@
   --mw-color-danger: #B3261E;
   --mw-color-success: #1B6E3A;
   --mw-color-warning: #8A5A00;
+  --mw-color-bar: rgb(255 255 255 / 0.72);
+  --mw-color-chip: rgb(255 255 255 / 0.9);
+  --mw-color-line: rgb(22 32 74 / 0.12);
+  --mw-color-soft: #EEF1FB;
+  --mw-color-ok: #1E9E6A;
+  --mw-color-ok-bg: #E7F6EE;
+  --mw-color-ok-ink: #17694A;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -124,6 +159,13 @@
     --mw-color-danger: #FF9A90;
     --mw-color-success: #7FD99A;
     --mw-color-warning: #F2C14E;
+    --mw-color-bar: rgb(5 7 15 / 0.6);
+    --mw-color-chip: rgb(18 26 58 / 0.8);
+    --mw-color-line: rgb(143 208 245 / 0.16);
+    --mw-color-soft: #1A2450;
+    --mw-color-ok: #2DBE82;
+    --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+    --mw-color-ok-ink: #7FE0B4;
   }
   [data-skin="navy"]:not([data-mode]) {
     color-scheme: dark;
@@ -140,6 +182,13 @@
     --mw-color-danger: #FF9A90;
     --mw-color-success: #7FD99A;
     --mw-color-warning: #F2C14E;
+    --mw-color-bar: rgb(5 7 15 / 0.6);
+    --mw-color-chip: rgb(18 26 58 / 0.8);
+    --mw-color-line: rgb(143 208 245 / 0.16);
+    --mw-color-soft: #1A2450;
+    --mw-color-ok: #2DBE82;
+    --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+    --mw-color-ok-ink: #7FE0B4;
   }
   [data-skin="hanfu"]:not([data-mode]) {
     color-scheme: dark;
@@ -156,6 +205,13 @@
     --mw-color-danger: #FF9A90;
     --mw-color-success: #7FD99A;
     --mw-color-warning: #F2C14E;
+    --mw-color-bar: rgb(5 7 15 / 0.6);
+    --mw-color-chip: rgb(18 26 58 / 0.8);
+    --mw-color-line: rgb(143 208 245 / 0.16);
+    --mw-color-soft: #1B2854;
+    --mw-color-ok: #2DBE82;
+    --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+    --mw-color-ok-ink: #7FE0B4;
   }
   [data-skin="silver"]:not([data-mode]) {
     color-scheme: dark;
@@ -172,6 +228,13 @@
     --mw-color-danger: #FF9A90;
     --mw-color-success: #7FD99A;
     --mw-color-warning: #F2C14E;
+    --mw-color-bar: rgb(5 7 15 / 0.6);
+    --mw-color-chip: rgb(18 26 58 / 0.8);
+    --mw-color-line: rgb(143 208 245 / 0.16);
+    --mw-color-soft: #1B2260;
+    --mw-color-ok: #2DBE82;
+    --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+    --mw-color-ok-ink: #7FE0B4;
   }
   [data-skin="street"]:not([data-mode]) {
     color-scheme: dark;
@@ -188,6 +251,13 @@
     --mw-color-danger: #FF9A90;
     --mw-color-success: #7FD99A;
     --mw-color-warning: #F2C14E;
+    --mw-color-bar: rgb(5 7 15 / 0.6);
+    --mw-color-chip: rgb(18 26 58 / 0.8);
+    --mw-color-line: rgb(143 208 245 / 0.16);
+    --mw-color-soft: #171A2A;
+    --mw-color-ok: #2DBE82;
+    --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+    --mw-color-ok-ink: #7FE0B4;
   }
 }
 
@@ -206,6 +276,13 @@
   --mw-color-danger: #FF9A90;
   --mw-color-success: #7FD99A;
   --mw-color-warning: #F2C14E;
+  --mw-color-bar: rgb(5 7 15 / 0.6);
+  --mw-color-chip: rgb(18 26 58 / 0.8);
+  --mw-color-line: rgb(143 208 245 / 0.16);
+  --mw-color-soft: #1A2450;
+  --mw-color-ok: #2DBE82;
+  --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+  --mw-color-ok-ink: #7FE0B4;
 }
 
 [data-skin="hanfu"][data-mode="dark"] {
@@ -223,6 +300,13 @@
   --mw-color-danger: #FF9A90;
   --mw-color-success: #7FD99A;
   --mw-color-warning: #F2C14E;
+  --mw-color-bar: rgb(5 7 15 / 0.6);
+  --mw-color-chip: rgb(18 26 58 / 0.8);
+  --mw-color-line: rgb(143 208 245 / 0.16);
+  --mw-color-soft: #1B2854;
+  --mw-color-ok: #2DBE82;
+  --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+  --mw-color-ok-ink: #7FE0B4;
 }
 
 [data-skin="silver"][data-mode="dark"] {
@@ -240,6 +324,13 @@
   --mw-color-danger: #FF9A90;
   --mw-color-success: #7FD99A;
   --mw-color-warning: #F2C14E;
+  --mw-color-bar: rgb(5 7 15 / 0.6);
+  --mw-color-chip: rgb(18 26 58 / 0.8);
+  --mw-color-line: rgb(143 208 245 / 0.16);
+  --mw-color-soft: #1B2260;
+  --mw-color-ok: #2DBE82;
+  --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+  --mw-color-ok-ink: #7FE0B4;
 }
 
 [data-skin="street"][data-mode="dark"] {
@@ -257,6 +348,13 @@
   --mw-color-danger: #FF9A90;
   --mw-color-success: #7FD99A;
   --mw-color-warning: #F2C14E;
+  --mw-color-bar: rgb(5 7 15 / 0.6);
+  --mw-color-chip: rgb(18 26 58 / 0.8);
+  --mw-color-line: rgb(143 208 245 / 0.16);
+  --mw-color-soft: #171A2A;
+  --mw-color-ok: #2DBE82;
+  --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+  --mw-color-ok-ink: #7FE0B4;
 }
 
 :root[data-mode="dark"]:not([data-skin]) {
@@ -274,6 +372,13 @@
   --mw-color-danger: #FF9A90;
   --mw-color-success: #7FD99A;
   --mw-color-warning: #F2C14E;
+  --mw-color-bar: rgb(5 7 15 / 0.6);
+  --mw-color-chip: rgb(18 26 58 / 0.8);
+  --mw-color-line: rgb(143 208 245 / 0.16);
+  --mw-color-soft: #1A2450;
+  --mw-color-ok: #2DBE82;
+  --mw-color-ok-bg: rgb(52 199 137 / 0.16);
+  --mw-color-ok-ink: #7FE0B4;
 }
 
 @media (prefers-reduced-motion: reduce) {

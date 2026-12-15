@@ -121,8 +121,8 @@ describe("credits", () => {
     expect(some).not.toContain(vi_["credits.generic_note"]);
   });
 
-  it("lives in the More area", () => {
-    expect(areaForRoute("/credits")).toBe("more");
+  it("lives in the Settings area", () => {
+    expect(areaForRoute("/credits")).toBe("settings");
   });
 
   it("keeps the credit wording out of the locale files", () => {
