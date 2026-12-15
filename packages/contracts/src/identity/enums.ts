@@ -1,8 +1,14 @@
 import { z } from "zod";
 
-export const AccountStateSchema = z.enum(["invited", "active", "closing", "closed", "suspended"]);
+export const AccountStateSchema = z.enum([
+  "allowed",
+  "onboarding",
+  "active",
+  "closing",
+  "closed",
+  "suspended",
+]);
 export const RoleSchema = z.enum(["user", "admin"]);
-export const LoginMethodSchema = z.enum(["google", "magic_link"]);
 export const IncidentStateSchema = z.enum(["declared", "active", "ended", "cancelled"]);
 export const FeatureFlagSchema = z.enum(["camera_supervision", "wake_photo", "sync", "email_ingest"]);
 export const StarterPackSchema = z.enum(["student", "regular_worker", "freelancer"]);

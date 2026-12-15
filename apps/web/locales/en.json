@@ -8,6 +8,7 @@
   "signin.google": "Continue with Google",
   "signin.magic_link": "Email me a sign-in link",
   "signin.invitation_only": "Sign-up is by invitation only.",
+  "signin.not_allowed": "This address is not on the allowlist. Ask the administrator to add it.",
   "nav.label": "Main navigation",
   "nav.home": "Home",
   "nav.schedule": "Schedule",

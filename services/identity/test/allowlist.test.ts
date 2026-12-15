@@ -1,0 +1,290 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "@my-wife/config";
+import { parseEvent, type EventEnvelope } from "@my-wife/contracts";
+import { createApp, createMemoryStore, type IdentityDeps } from "../src/index";
+
+const NOW = new Date("2026-01-01T00:00:00Z");
+const ADMIN = { "x-user-role": "admin", "x-user-id": "admin-1" };
+const USER = { "x-user-role": "user", "x-user-id": "u1" };
+
+function setup(extra: Partial<IdentityDeps> = {}) {
+  const config = loadConfig({ SESSION_SECRET: "s".repeat(32), LOG_LEVEL: "silent" });
+  const events: EventEnvelope[] = [];
+  const store = createMemoryStore();
+  const app = createApp(config, {
+    store,
+    now: () => NOW,
+    publish: (e) => void events.push(e),
+    googleVerifier: async (t) => (t.startsWith("good:") ? { email: t.slice(5) } : null),
+    ...extra,
+  });
+  const add = (email: string, headers: Record<string, string> = ADMIN) =>
+    app.inject({ method: "POST", url: "/admin/allowlist", headers, payload: { email } });
+  const remove = (email: string) =>
+    app.inject({
+      method: "DELETE",
+      url: `/admin/allowlist/${encodeURIComponent(email)}`,
+      headers: ADMIN,
+    });
+  const signIn = (email: string) =>
+    app.inject({ method: "POST", url: "/auth/google", payload: { idToken: `good:${email}` } });
+  const types = (t: string) => events.filter((e) => e.type === t);
+  return { app, store, events, add, remove, signIn, types };
+}
+
+describe("sign-in against the allowlist", () => {
+  it("refuses an address that is not listed and creates no account", async () => {
+    const { signIn, store, types } = setup();
+    const res = await signIn("stranger@gmail.com");
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ ok: false, error: { code: "identity.not_allowed" } });
+    expect(await store.findUserByEmail("stranger@gmail.com")).toBeUndefined();
+    expect(await store.countUsers()).toBe(0);
+    expect(types("user.allowed")).toHaveLength(0);
+    expect(types("user.activated")).toHaveLength(0);
+  });
+
+  it("still rejects an invalid Google token", async () => {
+    const res = await setup().app.inject({
+      method: "POST",
+      url: "/auth/google",
+      payload: { idToken: "bad" },
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("creates an onboarding account for a listed non-gmail address, with default settings", async () => {
+    const { add, signIn, store, app, types } = setup();
+    await add("Mai@Example.org");
+    const res = await signIn("mai@example.org");
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.user).toMatchObject({
+      email: "mai@example.org",
+      state: "onboarding",
+      role: "user",
+    });
+    const user = (await store.findUserByEmail("mai@example.org"))!;
+    expect(await store.getSettingOverrides(user.id)).toEqual({});
+    const settings = await app.inject({
+      method: "GET",
+      url: "/settings",
+      headers: { "x-user-id": user.id },
+    });
+    expect(settings.json().data.values["budget.cycle_weeks"]).toBe(4);
+    const allowed = types("user.allowed");
+    expect(allowed).toHaveLength(1);
+    expect(allowed[0]!.userId).toBe(user.id);
+    expect(parseEvent(allowed[0]).success).toBe(true);
+    // Activation waits for the end of first-time setup, not for sign-in.
+    expect(types("user.activated")).toHaveLength(0);
+  });
+
+  it("lets an onboarding user use the session and resume on the next sign-in", async () => {
+    const { add, signIn, app, types, store } = setup();
+    await add("a@gmail.com");
+    const first = await signIn("a@gmail.com");
+    const verify = await app.inject({
+      method: "POST",
+      url: "/sessions/verify",
+      payload: { token: first.json().data.sessionToken },
+    });
+    expect(verify.statusCode).toBe(200);
+    const again = await signIn("a@gmail.com");
+    expect(again.json().data.user.state).toBe("onboarding");
+    expect(again.json().data.expiresAt).toBe("2026-01-31T00:00:00.000Z");
+    expect(await store.countUsers()).toBe(1);
+    expect(types("user.allowed")).toHaveLength(1);
+  });
+
+  it("makes the first admin an allowlist entry and an admin account", async () => {
+    const { signIn, app } = setup({ bootstrapAdminEmail: "Root@x.com" });
+    const res = await signIn("root@x.com");
+    expect(res.json().data.user).toMatchObject({ role: "admin", state: "onboarding" });
+    const list = await app.inject({ method: "GET", url: "/admin/allowlist", headers: ADMIN });
+    expect(list.json().data.entries.map((e: { email: string }) => e.email)).toEqual(["root@x.com"]);
+  });
+
+  it("refuses a suspended account", async () => {
+    const { add, signIn, remove } = setup();
+    await add("a@gmail.com");
+    await signIn("a@gmail.com");
+    await remove("a@gmail.com");
+    const res = await signIn("a@gmail.com");
+    expect(res.statusCode).toBe(403);
+  });
+});
+
+describe("allowlist admin API", () => {
+  it("is admin only", async () => {
+    const { app, add } = setup();
+    expect((await add("a@gmail.com", USER)).statusCode).toBe(403);
+    expect((await add("a@gmail.com", {})).statusCode).toBe(403);
+    expect(
+      (await app.inject({ method: "GET", url: "/admin/allowlist", headers: USER })).statusCode,
+    ).toBe(403);
+    expect(
+      (await app.inject({ method: "DELETE", url: "/admin/allowlist/a%40gmail.com", headers: USER }))
+        .statusCode,
+    ).toBe(403);
+  });
+
+  it("adds a normalised address once, emits allowlist.added and audits it", async () => {
+    const { add, app, types } = setup();
+    const res = await add("  A@Gmail.com ");
+    expect(res.statusCode).toBe(201);
+    expect(res.json().data.entry).toMatchObject({ email: "a@gmail.com", signedIn: false });
+    const again = await add("a@gmail.com");
+    expect(again.statusCode).toBe(200);
+    expect(types("allowlist.added")).toHaveLength(1);
+    expect(parseEvent(types("allowlist.added")[0]).success).toBe(true);
+    const audit = (await app.inject({ method: "GET", url: "/admin/audit", headers: ADMIN })).json();
+    expect(audit.data.entries.map((e: { action: string }) => e.action)).toEqual([
+      "allowlist.added",
+    ]);
+  });
+
+  it("rejects an invalid address", async () => {
+    const { add, types } = setup();
+    expect((await add("not-an-email")).statusCode).toBe(400);
+    expect(types("allowlist.added")).toHaveLength(0);
+  });
+
+  it("refuses another entry once identity.max_users entries exist", async () => {
+    const { add, app, types } = setup({ settings: { "identity.max_users": 2 } });
+    expect((await add("a@gmail.com")).statusCode).toBe(201);
+    expect((await add("b@gmail.com")).statusCode).toBe(201);
+    const res = await add("c@gmail.com");
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("identity.user_limit_reached");
+    expect(types("allowlist.added")).toHaveLength(2);
+    const list = await app.inject({ method: "GET", url: "/admin/allowlist", headers: ADMIN });
+    expect(list.json().data.entries).toHaveLength(2);
+    // Re-adding a listed address is not a new entry.
+    expect((await add("a@gmail.com")).statusCode).toBe(200);
+  });
+
+  it("lists entries with whether each has signed in", async () => {
+    const { add, signIn, app } = setup();
+    await add("a@gmail.com");
+    await add("b@gmail.com");
+    await signIn("a@gmail.com");
+    const list = await app.inject({ method: "GET", url: "/admin/allowlist", headers: ADMIN });
+    const byEmail = Object.fromEntries(
+      list.json().data.entries.map((e: { email: string }) => [e.email, e]),
+    );
+    expect(byEmail["a@gmail.com"]).toMatchObject({ signedIn: true, state: "onboarding" });
+    expect(byEmail["b@gmail.com"]).toMatchObject({ signedIn: false, state: null });
+  });
+
+  it("removing an address suspends its account, ends sessions and emits events", async () => {
+    const { add, remove, signIn, app, store, types } = setup();
+    await add("a@gmail.com");
+    const res = await signIn("a@gmail.com");
+    const gone = await remove("a@gmail.com");
+    expect(gone.statusCode).toBe(200);
+    expect((await store.findUserByEmail("a@gmail.com"))!.state).toBe("suspended");
+    const verify = await app.inject({
+      method: "POST",
+      url: "/sessions/verify",
+      payload: { token: res.json().data.sessionToken },
+    });
+    expect(verify.statusCode).toBe(401);
+    expect(types("user.suspended")).toHaveLength(1);
+    expect(types("allowlist.removed")).toHaveLength(1);
+    expect((await signIn("a@gmail.com")).json().error.code).toBe("identity.not_allowed");
+    expect((await remove("a@gmail.com")).statusCode).toBe(404);
+  });
+
+  it("removing an address that never signed in just drops the entry", async () => {
+    const { add, remove, signIn, store } = setup();
+    await add("a@gmail.com");
+    expect((await remove("a@gmail.com")).statusCode).toBe(200);
+    expect((await signIn("a@gmail.com")).statusCode).toBe(403);
+    expect(await store.countUsers()).toBe(0);
+  });
+
+  it("adding a removed address again restores an unfinished account to onboarding", async () => {
+    const { add, remove, signIn, store } = setup();
+    await add("a@gmail.com");
+    await signIn("a@gmail.com");
+    await remove("a@gmail.com");
+    await add("a@gmail.com");
+    expect((await store.findUserByEmail("a@gmail.com"))!.state).toBe("onboarding");
+    expect((await signIn("a@gmail.com")).statusCode).toBe(200);
+  });
+
+  it("restores a finished account to active", async () => {
+    const { add, remove, signIn, store } = setup();
+    await add("a@gmail.com");
+    await signIn("a@gmail.com");
+    const user = (await store.findUserByEmail("a@gmail.com"))!;
+    await store.saveUser({ ...user, state: "active", activatedEventAt: NOW.toISOString() });
+    await remove("a@gmail.com");
+    await add("a@gmail.com");
+    expect((await store.findUserByEmail("a@gmail.com"))!.state).toBe("active");
+  });
+
+  it("never removes the first admin", async () => {
+    const { app, remove, signIn } = setup({ bootstrapAdminEmail: "root@x.com" });
+    await signIn("root@x.com");
+    const res = await remove("root@x.com");
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("identity.first_admin_protected");
+    expect(
+      (await app.inject({ method: "GET", url: "/admin/allowlist", headers: ADMIN })).json().data
+        .entries,
+    ).toHaveLength(1);
+  });
+});
+
+describe("superseded sign-in routes", () => {
+  it.each([
+    ["POST", "/invitations"],
+    ["POST", "/invitations/accept"],
+    ["GET", "/admin/invitations"],
+    ["POST", "/auth/magic-link"],
+    ["POST", "/auth/magic-link/verify"],
+  ])("%s %s no longer exists", async (method, url) => {
+    const res = await setup().app.inject({
+      method: method as "GET",
+      url,
+      headers: ADMIN,
+      payload: method === "GET" ? undefined : {},
+    });
+    expect(res.statusCode).toBe(404);
+  });
+});
+
+describe("failures and races", () => {
+  it("keeps the sign-in and re-sends user.allowed on a later sign-in", async () => {
+    const sent: EventEnvelope[] = [];
+    const state = { failing: false };
+    const { add, signIn } = setup({
+      publish: (e) => {
+        if (state.failing) throw new Error("nats down");
+        sent.push(e);
+      },
+    });
+    await add("a@gmail.com");
+    state.failing = true;
+    expect((await signIn("a@gmail.com")).statusCode).toBe(200);
+    expect(sent.filter((e) => e.type === "user.allowed")).toHaveLength(0);
+    state.failing = false;
+    await signIn("a@gmail.com");
+    await signIn("a@gmail.com");
+    expect(sent.filter((e) => e.type === "user.allowed")).toHaveLength(1);
+  });
+
+  it("returns the winner's account when two first sign-ins race", async () => {
+    const { add, signIn, store } = setup();
+    await add("a@gmail.com");
+    const real = store.insertUser.bind(store);
+    store.insertUser = async (u) => {
+      await real({ ...u, id: "winner" });
+      return false;
+    };
+    const res = await signIn("a@gmail.com");
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.user.id).toBe("winner");
+  });
+});

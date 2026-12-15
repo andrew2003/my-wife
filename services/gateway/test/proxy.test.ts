@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
-  AcceptInvitationRequestSchema,
   GetSettingsResponseSchema,
   ListPenaltiesResponseSchema,
   SessionResponseSchema,
@@ -265,7 +264,7 @@ describe("gateway session proxy", () => {
 
   it("keeps invitation accept public", async () => {
     const { app, calls } = setup();
-    const payload = AcceptInvitationRequestSchema.parse({ token: "t" });
+    const payload = { token: "t" };
     const res = await (
       await app
     ).inject({

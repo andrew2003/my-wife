@@ -6,7 +6,7 @@ import {
   BankAccountSchema,
   BudgetCategorySchema,
   BudgetCycleSchema,
-  InvitationSchema,
+  AllowlistEntrySchema,
   PlannedItemSchema,
   ScheduleWeekSchema,
   TaskSchema,
@@ -21,7 +21,7 @@ describe("buildSeed", () => {
 
   it("produces records that satisfy the contract schemas", () => {
     UserSchema.parse(seed.user);
-    InvitationSchema.parse(seed.invitation);
+    AllowlistEntrySchema.parse(seed.allowlistEntry);
     seed.bankAccounts.forEach((r) => BankAccountSchema.parse(r));
     seed.categories.forEach((r) => BudgetCategorySchema.parse(r));
     seed.plannedItems.forEach((r) => PlannedItemSchema.parse(r));

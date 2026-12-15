@@ -32,6 +32,7 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
       locale: "vi" as const,
       lastSeenAt: null,
       activatedEventAt: null,
+      allowedEventAt: null,
     };
     expect(await store.insertUser(user)).toBe(true);
     expect(await store.insertUser({ ...user, id: "u2" })).toBe(false);
@@ -42,33 +43,29 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
     expect(await store.findUserById("u1")).toEqual(marked);
   });
 
-  it("round-trips invitations and finds only open ones", async () => {
-    const inv = {
-      id: "i1",
-      email: "b@x.com",
-      tokenHash: "h1",
-      expiresAt: "2026-01-08T00:00:00.000Z",
-      usedAt: null,
-      revokedAt: null,
-      invitedEventAt: null,
+  it("round-trips allowlist entries, counts them and removes one", async () => {
+    const entry = {
+      email: "b@example.org",
+      addedBy: "admin-1",
+      addedAt: "2026-01-01T00:00:00.000Z",
     };
-    await store.saveInvitation(inv);
-    expect(await store.findInvitationByTokenHash("h1")).toEqual(inv);
-    const early = new Date("2026-01-01T00:00:00Z");
-    const late = new Date("2026-01-09T00:00:00Z");
-    expect(await store.findOpenInvitationByEmail("b@x.com", early)).toEqual(inv);
-    expect(await store.findOpenInvitationByEmail("b@x.com", late)).toBeUndefined();
+    expect(await store.insertAllowlistEntry(entry)).toBe(true);
+    expect(await store.insertAllowlistEntry({ ...entry, addedBy: "other" })).toBe(false);
+    expect(await store.findAllowlistEntry("b@example.org")).toEqual(entry);
+    expect(await store.listAllowlist()).toEqual([entry]);
+    expect(await store.countAllowlist()).toBe(1);
+    expect(await store.deleteAllowlistEntry("b@example.org")).toBe(true);
+    expect(await store.deleteAllowlistEntry("b@example.org")).toBe(false);
+    expect(await store.countAllowlist()).toBe(0);
   });
 
-  it("round-trips login tokens", async () => {
-    const t = {
-      tokenHash: "t1",
-      email: "a@x.com",
-      expiresAt: "2026-01-01T00:15:00.000Z",
-      usedAt: null,
-    };
-    await store.saveLoginToken(t);
-    expect(await store.findLoginToken("t1")).toEqual(t);
+  it("no longer has the invitation and login token tables", async () => {
+    const res = await handle.db.execute<{ table_name: string }>(
+      sql.raw(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'identity' AND table_name IN ('invitations', 'login_tokens')",
+      ),
+    );
+    expect(res.rows).toEqual([]);
   });
 
   it("round-trips and revokes sessions", async () => {

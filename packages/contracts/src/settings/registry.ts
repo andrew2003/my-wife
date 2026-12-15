@@ -22,7 +22,7 @@ import {
   SkinSchema,
   ThemeModeSchema,
 } from "./profile";
-import { LoginMethodSchema, SettingOwnerSchema, SettingScopeSchema } from "../identity/enums";
+import { SettingOwnerSchema, SettingScopeSchema } from "../identity/enums";
 
 /**
  * Every business number is a setting with a default (principle 1). Defaults come from
@@ -215,9 +215,6 @@ export const SETTINGS = {
   "persona.wife_label": def(PersonaListSchema, { vi: [], en: [] }, "web"),
 
   // Identity, sync and admin
-  "identity.login_method": def(LoginMethodSchema, "google", "identity", "admin"),
-  "identity.invitation_ttl_days": def(posInt, 7, "identity", "admin"),
-  "identity.magic_link_ttl_minutes": def(posInt, 15, "identity", "admin"),
   "identity.session_ttl_days": def(posInt, 30, "identity", "admin"),
   "identity.max_users": def(posInt, 100, "identity", "admin"),
   "identity.export_ttl_hours": def(posInt, 24, "identity", "admin"),

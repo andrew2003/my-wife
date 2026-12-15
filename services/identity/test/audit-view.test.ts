@@ -55,7 +55,7 @@ describe("redactAuditEntry", () => {
 
 describe("queryAudit", () => {
   const all = [
-    entry({ id: "1", action: "invitation.created", at: "2026-11-27T09:00:00.000Z" }),
+    entry({ id: "1", action: "allowlist.added", at: "2026-11-27T09:00:00.000Z" }),
     entry({
       id: "2",
       action: "incident.declared",
@@ -97,7 +97,6 @@ describe("GET /admin/audit", () => {
       store: createMemoryStore(),
       now: () => new Date("2026-11-27T10:00:00Z"),
       publish: () => undefined,
-      onInvitation: () => undefined,
     });
   }
   const flag = {
@@ -119,7 +118,7 @@ describe("GET /admin/audit", () => {
     const app = setup();
     await app.inject({
       method: "POST",
-      url: "/invitations",
+      url: "/admin/allowlist",
       headers: ADMIN,
       payload: { email: "secret@x.com" },
     });
@@ -137,7 +136,7 @@ describe("GET /admin/audit", () => {
     await app.inject(flag);
     const res = await app.inject({ method: "GET", url: "/admin/audit", headers: ADMIN });
     expect(res.json().data.entries.map((e: AuditEntry) => e.action)).toEqual([
-      "invitation.created",
+      "allowlist.added",
       "incident.declared",
       "feature_flag.changed",
     ]);

@@ -1,16 +1,15 @@
-import { and, asc, count, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, count, eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type {
   IdentityStore,
-  InvitationRecord,
+  AllowlistEntryRecord,
   SessionRecord,
   SettingAuditRecord,
   SecretRecord,
   UserRecord,
 } from "./store";
 import {
-  invitations,
-  loginTokens,
+  allowlist,
   onboardingSteps,
   secrets,
   sessions,
@@ -27,20 +26,19 @@ const toUser = (r: typeof users.$inferSelect): UserRecord => ({
   locale: r.locale as UserRecord["locale"],
   lastSeenAt: iso(r.lastSeenAt),
   activatedEventAt: iso(r.activatedEventAt),
+  allowedEventAt: iso(r.allowedEventAt),
 });
 
 const toUserRow = (u: UserRecord) => ({
   ...u,
   lastSeenAt: date(u.lastSeenAt),
   activatedEventAt: date(u.activatedEventAt),
+  allowedEventAt: date(u.allowedEventAt ?? null),
 });
 
-const toInvitation = (r: typeof invitations.$inferSelect): InvitationRecord => ({
+const toAllowlistEntry = (r: typeof allowlist.$inferSelect): AllowlistEntryRecord => ({
   ...r,
-  expiresAt: r.expiresAt.toISOString(),
-  usedAt: iso(r.usedAt),
-  revokedAt: iso(r.revokedAt),
-  invitedEventAt: iso(r.invitedEventAt),
+  addedAt: r.addedAt.toISOString(),
 });
 
 const toSession = (r: typeof sessions.$inferSelect): SessionRecord => ({
@@ -81,8 +79,6 @@ export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
       });
       await db.transaction(async (tx) => {
         await tx.delete(sessions).where(eq(sessions.userId, userId));
-        await tx.delete(invitations).where(eq(invitations.email, user.email));
-        await tx.delete(loginTokens).where(eq(loginTokens.email, user.email));
         await tx
           .update(users)
           .set({ email: anonymisedEmail, lastSeenAt: null })
@@ -210,54 +206,33 @@ export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
       const row = toUserRow(user);
       await db.insert(users).values(row).onConflictDoUpdate({ target: users.id, set: row });
     },
-    async saveInvitation(inv) {
-      const row = {
-        ...inv,
-        expiresAt: new Date(inv.expiresAt),
-        usedAt: date(inv.usedAt),
-        revokedAt: date(inv.revokedAt),
-        invitedEventAt: date(inv.invitedEventAt),
-      };
-      await db
-        .insert(invitations)
-        .values(row)
-        .onConflictDoUpdate({ target: invitations.id, set: row });
+    async findAllowlistEntry(email) {
+      const [r] = await db.select().from(allowlist).where(eq(allowlist.email, email));
+      return r && toAllowlistEntry(r);
     },
-    async findInvitationByTokenHash(hash) {
-      const [r] = await db.select().from(invitations).where(eq(invitations.tokenHash, hash));
-      return r && toInvitation(r);
+    async listAllowlist() {
+      return (await db.select().from(allowlist).orderBy(asc(allowlist.addedAt))).map(
+        toAllowlistEntry,
+      );
     },
-    async findInvitationById(id) {
-      const [r] = await db.select().from(invitations).where(eq(invitations.id, id));
-      return r && toInvitation(r);
+    async countAllowlist() {
+      const [r] = await db.select({ n: count() }).from(allowlist);
+      return r?.n ?? 0;
     },
-    async listInvitations() {
-      return (await db.select().from(invitations)).map(toInvitation);
+    async insertAllowlistEntry(entry) {
+      const rows = await db
+        .insert(allowlist)
+        .values({ ...entry, addedAt: new Date(entry.addedAt) })
+        .onConflictDoNothing()
+        .returning({ email: allowlist.email });
+      return rows.length > 0;
     },
-    async findOpenInvitationByEmail(email, now) {
-      const [r] = await db
-        .select()
-        .from(invitations)
-        .where(
-          and(
-            eq(invitations.email, email),
-            isNull(invitations.usedAt),
-            isNull(invitations.revokedAt),
-            gt(invitations.expiresAt, now),
-          ),
-        );
-      return r && toInvitation(r);
-    },
-    async saveLoginToken(t) {
-      const row = { ...t, expiresAt: new Date(t.expiresAt), usedAt: date(t.usedAt) };
-      await db
-        .insert(loginTokens)
-        .values(row)
-        .onConflictDoUpdate({ target: loginTokens.tokenHash, set: row });
-    },
-    async findLoginToken(hash) {
-      const [r] = await db.select().from(loginTokens).where(eq(loginTokens.tokenHash, hash));
-      return r && { ...r, expiresAt: r.expiresAt.toISOString(), usedAt: iso(r.usedAt) };
+    async deleteAllowlistEntry(email) {
+      const rows = await db
+        .delete(allowlist)
+        .where(eq(allowlist.email, email))
+        .returning({ email: allowlist.email });
+      return rows.length > 0;
     },
     async saveSession(s) {
       await db.insert(sessions).values({
