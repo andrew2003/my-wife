@@ -32,11 +32,9 @@ export const PROBE_PATHS = [
   "/api/onboarding/steps",
   "/api/templates",
   "/api/sender-map",
-  "/api/invitations",
   "/api/admin/audit",
   "/api/admin/feature-flags",
   "/api/admin/incidents",
-  "/api/admin/invitations",
   "/api/admin/sender-map",
 ] as const;
 
