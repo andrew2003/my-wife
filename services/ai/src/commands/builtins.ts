@@ -32,7 +32,6 @@ const SPECS: readonly BuiltinSpec[] = [
   ["stressed", "cang_thang", true, ["text"]],
   ["angry", "gian", true, ["text"]],
   // Rules.
-  ["appeal", "khang_cao", false, ["fault"]],
   ["reason", "ly_do", false, ["text"]],
 ];
 

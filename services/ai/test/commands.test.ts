@@ -5,7 +5,13 @@ import {
   type CustomCommandInput,
   type Locale,
 } from "@my-wife/contracts";
-import { buildRegistry, CommandService, parseCommand, type ControlPorts } from "../src/commands";
+import {
+  buildRegistry,
+  CommandService,
+  parseCommand,
+  type ControlPorts,
+  type ModelSwitchOutcome,
+} from "../src/commands";
 import { renderMessage } from "../src/i18n";
 
 const NO_SETTINGS: CommandSettings = { overrides: [], custom: [] };
@@ -107,7 +113,9 @@ describe("registry", () => {
   });
 });
 
-function setup(opts: { settings?: CommandSettings; max?: number } = {}) {
+function setup(
+  opts: { settings?: CommandSettings; max?: number; switchOutcome?: ModelSwitchOutcome } = {},
+) {
   const calls: unknown[][] = [];
   const events: { name: string; payload: unknown }[] = [];
   const rec =
@@ -124,6 +132,11 @@ function setup(opts: { settings?: CommandSettings; max?: number } = {}) {
     skins: async () => ({ current: "classic", available: ["classic", "night"] }),
     setSkin: rec("setSkin"),
     currentModel: async () => "model-a",
+    listModels: async () => ["model-a", "model-b"],
+    switchModel: async (...args: unknown[]) => {
+      calls.push(["switchModel", ...args]);
+      return opts.switchOutcome ?? ({ state: "passed" } as ModelSwitchOutcome);
+    },
     usage: async () => ({ usedToday: 120, cap: 200000, quota: "80%" }),
     status: async () => ({
       cycleSequence: 4,
@@ -237,14 +250,47 @@ describe("command service", () => {
     expect((await t.send("/skin nope"))?.status).toBe("refused");
     expect(t.calls).toEqual([["setSkin", "u1", "night"]]);
   });
-  it("/model shows the current model, a switch needs confirmation", async () => {
+  it("/model shows the current model and lists what the provider offers", async () => {
     const t = setup();
     const show = await t.send("/model");
     expect(show?.status).toBe("ok");
     expect(t.text(show!)).toContain("model-a");
+    expect(t.text(show!)).toContain("model-b");
+    expect(t.calls).toEqual([]);
+  });
+  it("/model <name> switches through the handover test", async () => {
+    const t = setup();
     const sw = await t.send("/model model-b");
-    expect(sw?.status).toBe("needs_confirmation");
-    expect(sw?.reply.params).toMatchObject({ model: "model-b" });
+    expect(sw?.status).toBe("ok");
+    expect(sw?.reply.key).toBe("commands.model.changed");
+    expect(t.text(sw!)).toContain("model-b");
+    expect(t.calls).toEqual([["switchModel", "u1", "model-b"]]);
+  });
+  it("/model <name> that fails the test keeps the old model and names the questions", async () => {
+    const t = setup({
+      switchOutcome: { state: "failed", passRatio: 0.5, failedQuestions: ["late_task"] },
+    });
+    const sw = await t.send("/model model-b");
+    expect(sw?.status).toBe("refused");
+    expect(sw?.reply.key).toBe("commands.model.failed");
+    expect(t.text(sw!)).toContain("late_task");
+    expect(t.text(sw!)).toContain("model-a");
+  });
+  it.each([
+    ["unknown_model", "commands.model.unknown"],
+    ["no_key", "commands.model.no_key"],
+    ["not_ready", "commands.model.not_ready"],
+  ] as const)("/model <name> answers %s with its own message", async (state, key) => {
+    const t = setup({ switchOutcome: { state } });
+    const sw = await t.send("/model model-b");
+    expect(sw?.status).toBe("refused");
+    expect(sw?.reply.key).toBe(key);
+    expect(t.text(sw!, "vi")).not.toBe(t.text(sw!, "en"));
+  });
+  it("/model with too many arguments is invalid and switches nothing", async () => {
+    const t = setup();
+    expect((await t.send("/model a b"))?.reply.key).toBe("commands.model.usage");
+    expect(t.calls).toEqual([]);
   });
   it("a shortcut runs its target with preset arguments", async () => {
     const t = setup({

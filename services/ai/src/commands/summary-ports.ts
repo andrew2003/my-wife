@@ -26,5 +26,5 @@ export function createSummaryPorts(deps: SummaryPortsDeps): SummaryPorts {
   };
 }
 
-/** Connects `/appeal` and `/reason` to the rules routes. */
+/** Connects `/reason` to the rules routes. */
 export const createRulesPorts = (client: RulesClient): RulesPorts => client;

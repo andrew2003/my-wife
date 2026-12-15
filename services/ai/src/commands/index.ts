@@ -16,6 +16,7 @@ export {
   type CommandRequest,
   type CommandServiceDeps,
   type ControlPorts,
+  type ModelSwitchOutcome,
   type StatusFacts,
   type UsageFacts,
 } from "./service";

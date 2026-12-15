@@ -45,7 +45,7 @@ function summaryPorts(over: Partial<SummaryPorts> = {}): SummaryPorts {
 }
 
 function rulesPorts(over: Partial<RulesPorts> = {}) {
-  const calls: { subjectId: string; reasonText: string }[] = [];
+  const calls: unknown[] = [];
   const ports: RulesPorts = {
     latestFaults: async () => [
       {
@@ -57,10 +57,6 @@ function rulesPorts(over: Partial<RulesPorts> = {}) {
         systemCause: null,
       },
     ],
-    openAppeal: async (_u, input) => {
-      calls.push(input);
-      return { ok: true };
-    },
     ...over,
   };
   return { ports, calls };
@@ -203,54 +199,20 @@ describe("summary commands", () => {
 });
 
 describe("rules commands", () => {
-  it("/appeal opens an appeal for the latest fault with the typed reason", async () => {
-    const { ports, calls } = rulesPorts();
-    const { send } = setup({ rules: ports });
-    const r = await send("/appeal I was at the doctor");
-    expect(r?.status).toBe("ok");
-    expect(calls).toEqual([{ subjectId: FAULT_ID, reasonText: "I was at the doctor" }]);
-  });
+  it.each(["/appeal because", "/khang_cao because"])(
+    "%s is no longer a command and writes nothing",
+    async (cmd) => {
+      const { ports, calls } = rulesPorts();
+      const { send } = setup({ rules: ports });
+      const r = await send(cmd);
+      expect(r?.status).toBe("unknown");
+      expect(calls).toHaveLength(0);
+    },
+  );
 
-  it("/appeal accepts a fault id and the Vietnamese alias", async () => {
-    const { ports, calls } = rulesPorts();
-    const { send } = setup({ rules: ports });
-    await send(`/khang_cao ${FAULT_ID} power cut`);
-    expect(calls).toEqual([{ subjectId: FAULT_ID, reasonText: "power cut" }]);
-  });
-
-  it.each([
-    ["no reason", "/appeal"],
-    ["only a fault id", `/appeal ${FAULT_ID}`],
-  ])("/appeal with %s asks for a reason and writes nothing", async (_n, cmd) => {
-    const { ports, calls } = rulesPorts();
-    const { send } = setup({ rules: ports });
-    const r = await send(cmd);
-    expect(r?.status).toBe("refused");
-    expect(calls).toHaveLength(0);
-  });
-
-  it("/appeal with no fault to appeal refuses", async () => {
-    const { ports, calls } = rulesPorts({ latestFaults: async () => [] });
-    const { send } = setup({ rules: ports });
-    expect((await send("/appeal because"))?.reply.key).toBe("commands.appeal.none");
-    expect(calls).toHaveLength(0);
-  });
-
-  it("/appeal answers refused when rules refuses, and never throws", async () => {
-    const refused = setup({
-      rules: rulesPorts({
-        openAppeal: async () => ({ ok: false, error: "rules.appeal_window_closed" }),
-      }).ports,
-    });
-    expect((await refused.send("/appeal because"))?.reply.key).toBe("commands.appeal.refused");
-    const down = setup({
-      rules: rulesPorts({
-        openAppeal: async () => {
-          throw new Error("down");
-        },
-      }).ports,
-    });
-    expect((await down.send("/appeal because"))?.reply.key).toBe("commands.capture.failed");
+  it("the rules ports have no write: appeals are opened in the app", () => {
+    expect(Object.keys(rulesPorts().ports)).toEqual(["latestFaults"]);
+    expect(Object.keys(createRulesClient("http://rules"))).toEqual(["latestFaults"]);
   });
 
   it("/reason shows the reason state of the latest fault and changes nothing", async () => {
@@ -270,16 +232,15 @@ describe("rules commands", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("without rules ports both commands are not available", async () => {
+  it("without rules ports /reason is not available", async () => {
     const { send } = setup({});
-    expect((await send("/appeal x"))?.reply.key).toBe("commands.not_available");
     expect((await send("/reason"))?.reply.key).toBe("commands.not_available");
   });
 
   it("has Vietnamese replies", async () => {
     const { ports } = rulesPorts();
     const { send } = setup({ rules: ports });
-    const r = await send("/appeal because", "vi");
+    const r = await send("/reason", "vi");
     expect(text(r, "vi")).not.toBe(text(r, "en"));
   });
 });
@@ -287,26 +248,6 @@ describe("rules commands", () => {
 describe("rules and summary clients", () => {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-
-  it("openAppeal posts to /appeals with the user id and maps a 409 to a refusal", async () => {
-    const seen: { url: string; user: string | null; body: unknown }[] = [];
-    const fetchFn = (async (url: string, init: RequestInit) => {
-      seen.push({
-        url,
-        user: new Headers(init.headers).get("x-user-id"),
-        body: JSON.parse(String(init.body)),
-      });
-      return json({ ok: false, error: { code: "rules.appeal_window_closed" } }, 409);
-    }) as unknown as typeof fetch;
-    const client = createRulesClient("http://rules", fetchFn);
-    const res = await client.openAppeal("u1", { subjectId: FAULT_ID, reasonText: "why" });
-    expect(res).toEqual({ ok: false, error: "rules.appeal_window_closed" });
-    expect(seen[0]).toEqual({
-      url: "http://rules/appeals",
-      user: "u1",
-      body: { subjectKind: "fault", subjectId: FAULT_ID, reasonText: "why" },
-    });
-  });
 
   it("reads faults and penalties through GET routes", async () => {
     const urls: string[] = [];
