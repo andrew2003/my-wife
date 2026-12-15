@@ -89,7 +89,61 @@ export function toIcs(body: CalendarEventBody, now: Date): string {
   ].join("\r\n");
 }
 
-/** Hand-written CalDAV client (no library): MKCALENDAR, PUT and DELETE only. */
+const CALENDAR_QUERY = `<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:prop><c:calendar-data/></d:prop>
+<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter></c:filter>
+</c:calendar-query>`;
+
+const xmlText = (s: string) =>
+  s
+    .replace(/^\s*<!\[CDATA\[([\s\S]*)\]\]>\s*$/, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+const icsUnescape = (s: string) =>
+  s.replace(/\\([\\;,nN])/g, (_m, c: string) => (c === "n" || c === "N" ? "\n" : c));
+const fromStamp = (v: string) => {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(v);
+  return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.000Z` : null;
+};
+
+/** Reads the events of a CalDAV multistatus body; entries without a usable UID or time are skipped. */
+export function parseCalendarData(xml: string): CalendarEventBody[] {
+  const out: CalendarEventBody[] = [];
+  for (const m of xml.matchAll(
+    /<(?:\w+:)?calendar-data[^>]*>([\s\S]*?)<\/(?:\w+:)?calendar-data>/g,
+  )) {
+    const lines = xmlText(m[1] ?? "")
+      .replace(/\r?\n[ \t]/g, "")
+      .split(/\r?\n/);
+    const event = lines.slice(
+      lines.indexOf("BEGIN:VEVENT") + 1,
+      lines.indexOf("END:VEVENT") === -1 ? undefined : lines.indexOf("END:VEVENT"),
+    );
+    const prop = (name: string) =>
+      event
+        .find((l) => l.startsWith(`${name}:`) || l.startsWith(`${name};`))
+        ?.replace(/^[^:]*:/, "");
+    const uid = prop("UID");
+    const start = fromStamp(prop("DTSTART") ?? "");
+    const end = fromStamp(prop("DTEND") ?? "");
+    if (!uid || !start || !end) continue;
+    const trigger = /^TRIGGER:-PT(\d+)M$/m.exec(event.join("\n"));
+    out.push({
+      id: uid.replace(/@my-wife$/, ""),
+      title: icsUnescape(prop("SUMMARY") ?? ""),
+      startsAt: start,
+      endsAt: end,
+      ...(trigger ? { reminderMinutes: Number(trigger[1]) } : {}),
+    });
+  }
+  return out;
+}
+
+/** Hand-written CalDAV client (no library): MKCALENDAR, PUT, DELETE and REPORT. */
 class CalDavClient implements CalendarClient {
   constructor(
     private readonly fetchFn: FetchLike,
@@ -136,6 +190,18 @@ class CalDavClient implements CalendarClient {
     if (!res.ok) throw new CalDavError(res.status, "update");
   }
 
+  /** CalDAV REPORT (calendar-query) for every event of the dedicated calendar. */
+  async listEvents(): Promise<CalendarEventBody[]> {
+    const res = await this.send(
+      "REPORT",
+      this.creds.calendarUrl,
+      { "Content-Type": "application/xml; charset=utf-8", Depth: "1" },
+      CALENDAR_QUERY,
+    );
+    if (res.status !== 207 && !res.ok) throw new CalDavError(res.status, "report");
+    return parseCalendarData(await res.text());
+  }
+
   async deleteEvent(_token: string, id: string) {
     const res = await this.send("DELETE", this.eventUrl(id), {});
     if (!res.ok && res.status !== 404) throw new CalDavError(res.status, "delete");
@@ -172,10 +238,24 @@ export class AppleCalendarProvider implements ProviderCalendar {
     return this.run(userId, now, (s) => s.reconcile(userId, items, now));
   }
 
-  private async run(userId: string, now: Date, op: (s: CalendarSyncService) => Promise<void>) {
-    if (!(await this.deps.consent(userId))) return;
+  /** Reads the dedicated calendar back; unlike a push, an unusable link is an error. */
+  verify(userId: string, items: CalendarItem[], now: Date) {
+    return this.run(userId, now, (s) => s.verify(userId, items, now), true);
+  }
+
+  private async run<T = void>(
+    userId: string,
+    now: Date,
+    op: (s: CalendarSyncService) => Promise<T>,
+    strict = false,
+  ): Promise<T> {
+    const unusable = () => {
+      if (strict) throw new Error("calendar_not_linked");
+      return undefined as T;
+    };
+    if (!(await this.deps.consent(userId))) return unusable();
     const creds = await this.deps.credentials.load(userId);
-    if (!creds) return;
+    if (!creds) return unusable();
     const client = new CalDavClient(this.deps.fetch, creds, now);
     const service = new CalendarSyncService({
       client,
@@ -190,7 +270,7 @@ export class AppleCalendarProvider implements ProviderCalendar {
         await client.ensureCalendar();
         this.ready.add(userId);
       }
-      await op(service);
+      return await op(service);
     } catch (e) {
       this.deps.log?.(
         `apple calendar push failed: ${e instanceof CalDavError ? e.message : "unexpected error"}`,

@@ -96,9 +96,12 @@ export class CalendarCoordinator {
     this.last.set(userId, now.getTime());
     const out: ProviderResult[] = [];
     const prev = this.reports.get(userId);
-    const rows: Partial<Record<CalendarProvider, ProviderReconciliation>> = {
-      ...prev?.providers,
-    };
+    // Rows of providers the user no longer chose go away with their action items.
+    const rows: Partial<Record<CalendarProvider, ProviderReconciliation>> = {};
+    for (const name of chosen) {
+      const row = prev?.providers[name];
+      if (row) rows[name] = row;
+    }
     for (const name of targets) {
       const target = this.deps.providers[name];
       if (!target) continue;
@@ -117,6 +120,11 @@ export class CalendarCoordinator {
       }
       this.results.set(`${userId}:${name}`, result);
       out.push(result);
+    }
+    if (Object.keys(rows).length === 0) {
+      // An empty report would read as "in sync"; show nothing instead.
+      this.reports.delete(userId);
+      return out;
     }
     this.reports.set(userId, {
       at: now.toISOString(),

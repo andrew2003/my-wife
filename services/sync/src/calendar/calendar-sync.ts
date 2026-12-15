@@ -1,3 +1,9 @@
+import {
+  diffEvents,
+  type ProviderEvent,
+  type ProviderVerification,
+} from "./calendar-reconciliation";
+
 /** A task or routine block as it must appear in Google Calendar (lunar dates already solar). */
 export type CalendarItem = {
   /** Stable entity id (`task.id`); the mapping table links it to the external id. */
@@ -43,6 +49,8 @@ export interface CalendarClient {
   createEvent(accessToken: string, body: CalendarEventBody): Promise<void>;
   updateEvent(accessToken: string, id: string, body: CalendarEventBody): Promise<void>;
   deleteEvent(accessToken: string, id: string): Promise<void>;
+  /** Every event of the dedicated calendar; needed for verify. */
+  listEvents?(accessToken: string): Promise<CalendarEventBody[]>;
 }
 
 export type EventMapEntry = { entityId: string; externalId: string; fingerprint: string };
@@ -72,6 +80,84 @@ export class InMemoryEventMap implements EventMap {
   }
 }
 
+/** Google's HTTP client for the dedicated calendar (events API v3). */
+export class GoogleCalendarClient implements CalendarClient {
+  private static readonly BASE = "https://www.googleapis.com/calendar/v3/calendars";
+  constructor(
+    private readonly deps: {
+      calendarId: string;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      fetch: (url: string, init: any) => Promise<Response>;
+    },
+  ) {}
+
+  private url(id?: string, query = "") {
+    const base = `${GoogleCalendarClient.BASE}/${encodeURIComponent(this.deps.calendarId)}/events`;
+    return `${base}${id ? `/${encodeURIComponent(id)}` : ""}${query}`;
+  }
+
+  private async call(token: string, method: string, url: string, body?: unknown) {
+    const res = await this.deps.fetch(url, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return res;
+  }
+
+  async createEvent(token: string, body: CalendarEventBody) {
+    const res = await this.call(token, "POST", this.url(), toGoogleEvent(body));
+    if (res.status === 409) throw new CalendarEventExistsError();
+    if (!res.ok) throw new Error(`google_calendar_create_failed_${res.status}`);
+  }
+
+  async updateEvent(token: string, id: string, body: CalendarEventBody) {
+    const res = await this.call(token, "PUT", this.url(id), toGoogleEvent({ ...body, id }));
+    if (!res.ok) throw new Error(`google_calendar_update_failed_${res.status}`);
+  }
+
+  async deleteEvent(token: string, id: string) {
+    const res = await this.call(token, "DELETE", this.url(id));
+    if (!res.ok && res.status !== 404 && res.status !== 410) {
+      throw new Error(`google_calendar_delete_failed_${res.status}`);
+    }
+  }
+
+  async listEvents(token: string): Promise<CalendarEventBody[]> {
+    const out: CalendarEventBody[] = [];
+    let page: string | undefined;
+    do {
+      const query = `?maxResults=2500&singleEvents=true${page ? `&pageToken=${page}` : ""}`;
+      const res = await this.call(token, "GET", this.url(undefined, query));
+      if (!res.ok) throw new Error(`google_calendar_list_failed_${res.status}`);
+      const json = (await res.json()) as {
+        items?: {
+          id: string;
+          status?: string;
+          summary?: string;
+          start?: { dateTime?: string };
+          end?: { dateTime?: string };
+          reminders?: { overrides?: { minutes: number }[] };
+        }[];
+        nextPageToken?: string;
+      };
+      for (const e of json.items ?? []) {
+        if (e.status === "cancelled" || !e.start?.dateTime || !e.end?.dateTime) continue;
+        const minutes = e.reminders?.overrides?.[0]?.minutes;
+        out.push({
+          id: e.id,
+          title: e.summary ?? "",
+          startsAt: new Date(e.start.dateTime).toISOString(),
+          endsAt: new Date(e.end.dateTime).toISOString(),
+          ...(minutes ? { reminderMinutes: minutes } : {}),
+        });
+      }
+      page = json.nextPageToken;
+    } while (page);
+    return out;
+  }
+}
+
 export type CalendarSyncDeps = {
   client: CalendarClient;
   map: EventMap;
@@ -84,6 +170,7 @@ export type CalendarSyncDeps = {
   maskedTitle(): string;
 };
 
+const HEX = /^(?:[0-9a-f]{2})+$/;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Google event ids allow only a-v and 0-9, so the entity id is hex encoded. */
@@ -114,6 +201,37 @@ export class CalendarSyncService {
       if (!wanted.has(entry.entityId)) await this.drop(userId, token, entry.entityId);
     }
     for (const item of items) await this.apply(userId, token, item, now);
+  }
+
+  /**
+   * Reads the provider's events and compares them with what the web expects (masked
+   * titles, horizon). Throws when the client cannot list or the link is unusable, so the
+   * coordinator reports a failure and never an empty proof.
+   */
+  async verify(userId: string, items: CalendarItem[], now: Date): Promise<ProviderVerification> {
+    const token = await this.deps.accessToken(userId);
+    if (!token) throw new Error("calendar_not_linked");
+    if (!this.deps.client.listEvents) throw new Error("calendar_cannot_read_back");
+    const weeks = await this.deps.horizonWeeks(userId);
+    const masked = await this.deps.maskTitles(userId);
+    const expected: ProviderEvent[] = items
+      .filter((i) => Date.parse(i.startsAt) < now.getTime() + weeks * WEEK_MS)
+      .map((i) => ({
+        id: externalEventId(i.id),
+        title: masked ? this.deps.maskedTitle() : i.title,
+        startsAt: i.startsAt,
+        endsAt: i.endsAt,
+        ...(i.reminderMinutes ? { reminderMinutes: i.reminderMinutes } : {}),
+      }));
+    const actual = await this.deps.client.listEvents(token);
+    const d = diffEvents(expected, actual);
+    const back = (id: string) => (HEX.test(id) ? Buffer.from(id, "hex").toString("utf8") : id);
+    return {
+      missing: d.missing.map(back),
+      extra: d.extra.map(back),
+      different: d.different.map(back),
+      providerCount: actual.length,
+    };
   }
 
   private async apply(userId: string, token: string, item: CalendarItem, now: Date) {
