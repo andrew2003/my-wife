@@ -14,6 +14,13 @@ export type CycleContractStatus = {
   looseningLockedUntil: string | null;
 };
 
+/** The status as served: the signed contract's id is attached to the cycle. */
+export type CycleContractView = CycleContractStatus & {
+  cycleId: string;
+  /** Id of the signed contract for this cycle; null until it is signed. */
+  contractId: string | null;
+};
+
 /** Start of the cycle after the one that began on `firstDay`, at local midnight. */
 export function nextCycleStart(firstDay: string, cycleWeeks: number, timeZone: string): Date {
   return localMidnight(firstDay, timeZone, cycleWeeks * 7);
@@ -69,13 +76,15 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
       if (current && current.firstDay >= cycle.firstDay) return;
       deps.store.save(userId, cycle);
     },
-    status(userId: string, now: Date): (CycleContractStatus & { cycleId: string }) | undefined {
+    status(userId: string, now: Date): CycleContractView | undefined {
       const cycle = deps.store.latest(userId);
       if (!cycle) return undefined;
       const { cycleWeeks, timeZone } = deps.readSettings(userId);
-      const signed = deps.contracts.findSigned(userId, cycle.cycleId) !== undefined;
+      const contract = deps.contracts.findSigned(userId, cycle.cycleId);
+      const signed = contract !== undefined;
       return {
         cycleId: cycle.cycleId,
+        contractId: contract?.id ?? null,
         ...evaluateCycleContract({ cycle, signed, cycleWeeks, timeZone }, now),
       };
     },

@@ -251,6 +251,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     store: penaltyStore,
     trialStore,
     contractStore,
+    currentContractId: (userId, now) => cycleContracts.status(userId, now)?.contractId ?? null,
     publish: deps.publish,
     readSettings: deps.readPenaltySettings,
     resolveTransferCode: deps.resolveTransferCode,

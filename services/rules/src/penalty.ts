@@ -249,6 +249,8 @@ export type PenaltyServiceDeps = {
   trialStore: Pick<TrialStore, "find" | "addSuspended">;
   /** Source of the signed contract carried by new entries; entries get null when absent. */
   contractStore?: Pick<ContractStore, "findSigned">;
+  /** Contract id of the user's open cycle; used by entries that carry no cycle id. */
+  currentContractId?: (userId: string, now: Date) => string | null;
   publish?: (event: EventEnvelope) => void | Promise<void>;
   /** Penalty settings in force for the user; registry defaults when absent. */
   readSettings?: (userId: string) => Promise<PenaltySettings>;
@@ -555,7 +557,10 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         sourceKey,
         auditRefs: [],
         issuedAt: now.toISOString(),
-        contractId: deps.contractStore?.findSigned(userId, p.cycleId)?.id ?? null,
+        contractId:
+          deps.contractStore?.findSigned(userId, p.cycleId)?.id ??
+          deps.currentContractId?.(userId, now) ??
+          null,
       };
       const audit: PenaltyAuditRecord = {
         id: newId(),
@@ -628,7 +633,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         sourceKey: input.sourceKey,
         auditRefs: [],
         issuedAt: now.toISOString(),
-        contractId: null,
+        contractId: deps.currentContractId?.(userId, now) ?? null,
       };
       const audit: PenaltyAuditRecord = {
         id: newId(),
@@ -694,7 +699,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         sourceKey,
         auditRefs: [],
         issuedAt: now.toISOString(),
-        contractId: null,
+        contractId: deps.currentContractId?.(userId, now) ?? null,
         flagged: true,
       };
       const audit: PenaltyAuditRecord = {
