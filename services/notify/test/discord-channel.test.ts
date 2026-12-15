@@ -50,6 +50,7 @@ afterEach(async () => {
   await fake.stop();
 });
 
+/** The `photo` slash command with one attachment option. */
 const photoCommand = (url: string) =>
   slashCommand("photo", {
     channelId: CHANNEL,
@@ -57,7 +58,7 @@ const photoCommand = (url: string) =>
     attachments: { att1: { url } },
   });
 
-/** A slash command or button tap as Discord posts it to the interactions webhook. */
+/** A `say` slash command, as Discord posts it to the interactions webhook. */
 const text = (value: string) =>
   slashCommand("say", { channelId: CHANNEL, options: [{ name: "text", type: 3, value }] });
 

@@ -216,6 +216,14 @@ export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBot
     },
   ];
 
+  /** Open photo requests per user; they must outlive the channel instances built per call. */
+  const challengesByUser = new Map<string, Map<string, string>>();
+  const challengesOf = (userId: string) => {
+    let map = challengesByUser.get(userId);
+    if (!map) challengesByUser.set(userId, (map = new Map()));
+    return map;
+  };
+
   const channelFrom = (record: DiscordBotRecord) =>
     createDiscordChannel({
       baseUrl: deps.discordBaseUrl,
@@ -223,6 +231,7 @@ export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBot
       applicationId: record.applicationId,
       clock: deps.clock,
       builtInCommands: builtInCommands(),
+      challenges: challengesOf(record.userId),
     });
 
   const codeMatches = (record: DiscordBotRecord, code: string): boolean => {

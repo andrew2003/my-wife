@@ -15,6 +15,11 @@ export interface DiscordChannelOptions {
    * the whole list of an application on each registration.
    */
   builtInCommands?: DiscordApplicationCommand[];
+  /**
+   * Open photo requests (Discord channel id to challenge id). The caller keeps it across channel
+   * instances, since a channel is built per call; defaults to a map private to this instance.
+   */
+  challenges?: Map<string, string>;
 }
 
 /** A slash command as the Discord API takes it. */
@@ -93,7 +98,7 @@ function parseButton(data: string): { questionId: string; value: string } | null
  */
 export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
   const builtIns = opts.builtInCommands ?? [];
-  const challenges = new Map<string, string>();
+  const challenges = opts.challenges ?? new Map<string, string>();
   const headers = { authorization: `Bot ${opts.token}`, "content-type": "application/json" };
 
   const api = async (method: string, path: string, body?: unknown): Promise<DiscordJson> => {

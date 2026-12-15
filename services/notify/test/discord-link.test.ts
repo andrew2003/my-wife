@@ -7,7 +7,12 @@ import {
   createDiscordBotService,
   type DiscordBotService,
 } from "../src/channels/discord-bots";
-import { InMemoryChannelLinkStore, type PublishedEvent } from "../src/channels/channel-service";
+import {
+  ChannelService,
+  InMemoryChannelLinkStore,
+  type PhotoHandoff,
+  type PublishedEvent,
+} from "../src/channels/channel-service";
 import {
   APPLICATION_ID,
   InteractionDiscordFake,
@@ -312,5 +317,99 @@ describe("bot credential protection", () => {
       createdAt: "2026-12-15T00:00:00.000Z",
     });
     expect(fake.lastBotMessage(CHANNEL)?.text).toBe("Notification channel connected.");
+  });
+});
+
+describe("handling of interactions through the webhook path", () => {
+  const message = {
+    id: "m1",
+    class: "urgent" as const,
+    message: { key: "notify.test_message", params: {} },
+    locale: "en" as const,
+    sourceService: "monitor" as const,
+    isWakeUp: true,
+    createdAt: "2026-12-15T00:00:00.000Z",
+  };
+
+  /** Wires the shared handling the way the host does: interactions go to the user's channel. */
+  async function wired() {
+    const photos: PhotoHandoff[] = [];
+    const handled: PublishedEvent[] = [];
+    const { code, path } = await connected();
+    const viaService = createDiscordBotService({
+      store,
+      links,
+      secretKey: KEY,
+      discordBaseUrl: fake.url,
+      publicBaseUrl: PUBLIC_BASE,
+      clock,
+      locale: "en",
+      publish: async () => {},
+      onLinkedUpdate: async (userId, interaction) => {
+        const channel = (await viaService.channelFor(userId))!;
+        await new ChannelService({
+          channels: [channel],
+          links,
+          publish: async (e) => void handled.push(e),
+          onPhoto: async (p) => void photos.push(p),
+        }).handleUpdate("discord", interaction);
+      },
+    });
+    const target = createApp(loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }), {
+      discordBots: viaService,
+    });
+    return { code, path, photos, handled, viaService, target };
+  }
+
+  const send = async (target: ReturnType<typeof createApp>, path: string, body: unknown) => {
+    const { headers, payload } = fake.signed(body);
+    return target.inject({ method: "POST", url: path, headers, payload });
+  };
+
+  it("matches a /photo interaction to the photo request made earlier", async () => {
+    const { code, path, photos, viaService, target } = await wired();
+    try {
+      await send(target, path, linkCommand(code));
+      const channel = (await viaService.channelFor("u1"))!;
+      await channel.sendPhotoRequest(CHANNEL, message, "challenge-7");
+      const attachment = fake.injectPhoto(CHANNEL, "d-user", new Uint8Array([9, 8, 7]));
+      await send(
+        target,
+        path,
+        slashCommand("photo", {
+          channelId: CHANNEL,
+          options: [{ name: "file", type: 11, value: "att1" }],
+          attachments: { att1: { url: attachment.url } },
+        }),
+      );
+      expect(photos).toHaveLength(1);
+      expect(photos[0]).toMatchObject({ userId: "u1", challengeId: "challenge-7" });
+      expect(Array.from(photos[0]!.bytes)).toEqual([9, 8, 7]);
+    } finally {
+      await target.close();
+    }
+  });
+
+  it("ignores a signed interaction from a channel that is not the linked one", async () => {
+    const { code, path, photos, handled, target } = await wired();
+    try {
+      await send(target, path, linkCommand(code));
+      const attachment = fake.injectPhoto("999", "d-user", new Uint8Array([1]));
+      const res = await send(
+        target,
+        path,
+        slashCommand("photo", {
+          channelId: "999",
+          options: [{ name: "file", type: 11, value: "att1" }],
+          attachments: { att1: { url: attachment.url } },
+        }),
+      );
+      await send(target, path, buttonTap("q1:done", { channelId: "999" }));
+      expect(res.statusCode).toBe(200);
+      expect(photos).toHaveLength(0);
+      expect(handled).toHaveLength(0);
+    } finally {
+      await target.close();
+    }
   });
 });
