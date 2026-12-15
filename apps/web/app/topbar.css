@@ -214,9 +214,6 @@
     padding: 10px 14px;
     gap: 8px;
   }
-  .mw-account-panel {
-    right: 14px;
-  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .mw-tab,
