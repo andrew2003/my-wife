@@ -122,6 +122,21 @@ describe("on-demand sheet export", () => {
     await app.close();
   });
 
+  it("answers 409 not_linked over HTTP when there is no token", async () => {
+    const { svc, calls } = setup(null);
+    const app = createApp({ logLevel: "silent", uiLanguage: "en" } as never, { exporter: svc });
+    const res = await app.inject({
+      method: "POST",
+      url: "/sync/export",
+      headers: { "x-user-id": "u1" },
+      payload: { kind: "history" },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("not_linked");
+    expect(calls).toEqual([]);
+    await app.close();
+  });
+
   it("keeps the read-back setting in the registry", () => {
     expect(SETTINGS["sync.sheet_readback_enabled"]).toBeDefined();
   });
