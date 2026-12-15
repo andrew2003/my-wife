@@ -6,6 +6,7 @@ import { validatePlan } from "./plan-checks";
 export type ApproveErrorCode =
   | "budget.cycle_not_found"
   | "budget.cycle_not_draft"
+  | "budget.previous_cycle_not_closed"
   | "budget.contract_not_signed"
   | "budget.account_unconfirmed"
   | "budget.plan_invalid";
@@ -74,6 +75,10 @@ export function createCycleApprover(deps: ApproverDeps) {
     commitmentId: string;
   }): Promise<ApproveResult> {
     const record = await deps.store.find(input.userId);
+    // The next cycle drafted in the last week waits for the current one to close (spec 10 sec. 3).
+    if (record?.nextDraft?.cycle.id === input.cycleId && record.cycle.state !== "closed") {
+      return fail("budget.previous_cycle_not_closed", { state: record.cycle.state });
+    }
     if (!record || record.cycle.id !== input.cycleId) return fail("budget.cycle_not_found");
     const retry =
       record.cycle.state === "awaiting_funds" &&
