@@ -9,6 +9,7 @@ import { suggestCommands } from "./commands/menu";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { inboxKey, InMemoryInbox, type Inbox, type InboxEntry } from "./dispatch/dispatcher";
 import { InMemoryQuestionStore, type QuestionStore } from "./questions/question-service";
+import { InvalidBotCredentialError, type TelegramBotService } from "./channels/telegram-bots";
 import { InvalidPushEndpointError, type PushService } from "./push/push-service";
 
 export const SERVICE_NAME = "notify";
@@ -16,6 +17,8 @@ export const SERVICE_NAME = "notify";
 export type NotifyDeps = ServiceDeps & {
   /** Web push; routes are mounted only when given. */
   push?: PushService;
+  /** Per-user Telegram bots (ADR 0022); routes are mounted only when given. */
+  telegramBots?: TelegramBotService;
   /** Message history behind `GET /inbox`; defaults to an in-memory inbox. */
   inbox?: Inbox;
   /** Joins the question of a question message; defaults to an in-memory store. */
@@ -30,6 +33,22 @@ const QUESTION_MESSAGE_PREFIX = "question-";
 const CURSOR_PATTERN = /^[0-9TZ:.+-]+\|.+$/;
 
 const SUGGEST_QUERY_MAX = 64;
+
+const BOT_FIELD_MAX = 256;
+
+/** Reads the two credential fields; anything else in the body is ignored. */
+function parseBotCredentials(body: unknown): { botToken: string; botUsername: string } | null {
+  const { botToken, botUsername } = (body ?? {}) as Record<string, unknown>;
+  if (typeof botToken !== "string" || typeof botUsername !== "string") return null;
+  if (
+    !botToken ||
+    !botUsername ||
+    botToken.length > BOT_FIELD_MAX ||
+    botUsername.length > BOT_FIELD_MAX
+  )
+    return null;
+  return { botToken, botUsername };
+}
 
 const UnsubscribeSchema = PushSubscriptionRequestSchema.pick({ endpoint: true });
 
@@ -117,6 +136,46 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       }
       const defs = await commandSource(userId);
       return { ok: true, data: { items: suggestCommands(query.q, defs, locale.data) } };
+    });
+  }
+
+  const telegramBots = deps.telegramBots;
+  if (telegramBots) {
+    // The response never contains the bot token or the webhook secret.
+    app.post("/channels/telegram", async (req, reply) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string" || userId === "") {
+        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      }
+      const credentials = parseBotCredentials(req.body);
+      if (!credentials) {
+        return reply.code(400).send({ ok: false, error: { code: "notify.invalid_bot" } });
+      }
+      try {
+        const data = await telegramBots.connect(userId, credentials);
+        return reply.code(201).send({ ok: true, data });
+      } catch (err) {
+        if (err instanceof InvalidBotCredentialError) {
+          return reply.code(400).send({ ok: false, error: { code: "notify.invalid_bot" } });
+        }
+        throw err;
+      }
+    });
+
+    app.get("/channels/telegram", async (req, reply) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string" || userId === "") {
+        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      }
+      return { ok: true, data: telegramBots.status(userId) };
+    });
+
+    // One route per user: the secret path segment identifies the user's bot.
+    app.post("/webhooks/telegram/:secret", async (req, reply) => {
+      const { secret } = req.params as { secret: string };
+      const known = await telegramBots.handleWebhook(secret, req.body);
+      if (!known) return reply.code(404).send({ ok: false, error: { code: "notify.not_found" } });
+      return { ok: true };
     });
   }
 

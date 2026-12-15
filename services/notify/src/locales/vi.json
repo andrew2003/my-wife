@@ -1,5 +1,6 @@
 {
   "notify.test_message": "Kênh thông báo đã được kết nối.",
+  "notify.channel_linked": "Bot của bạn đã được kết nối.",
   "notify.question.budget_category": "Khoản chi này thuộc danh mục nào?",
   "notify.question.routine_checkin": "Thói quen của bạn hôm nay thế nào?",
   "notify.question.carry_over": "Bạn muốn xử lý việc chưa xong này ra sao?",

@@ -19,3 +19,9 @@ export {
   type CommandSuggestion,
   type MenuChannel,
 } from "./commands/menu";
+export {
+  createTelegramBotService,
+  InMemoryBotStore,
+  type BotStore,
+  type TelegramBotService,
+} from "./channels/telegram-bots";
