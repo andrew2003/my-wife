@@ -68,7 +68,10 @@ export const ChatMessageResponseSchema = okOrError(
   }),
 );
 
-export const SaveLlmKeyRequestSchema = z.object({
+/** Saving a key takes the key only; provider and model list come from the provider (ADR 0039). */
+export const SaveLlmKeyRequestSchema = z.object({ apiKey: z.string().min(1) }).strict();
+/** Switching the current model: the candidate must pass the handover test first. */
+export const SwitchModelRequestSchema = z.object({
   provider: LlmProviderSchema,
   model: z.string().min(1),
   role: ModelRoleSchema,

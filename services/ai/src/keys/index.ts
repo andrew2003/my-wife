@@ -5,5 +5,18 @@ export {
   type KeyValidator,
   type LlmProvider,
 } from "./key-validator";
-export { LlmKeyService, SecretsUnavailableError, type ResolvedKey } from "./key-service";
+export {
+  LlmKeyService,
+  ProviderUnknownError,
+  SecretsUnavailableError,
+  UNKNOWN_MODEL,
+  type ResolvedKey,
+  type SavedKey,
+} from "./key-service";
+export {
+  createModelCatalog,
+  detectProvider,
+  pickDefaultModel,
+  type ModelCatalog,
+} from "./model-catalog";
 export { parseKeyring } from "./secrets-crypto";

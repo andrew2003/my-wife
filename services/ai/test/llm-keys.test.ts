@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { ListKeysResponseSchema } from "@my-wife/contracts";
 import { createApp } from "../src/index";
-import { InMemoryLlmKeyStore, type KeyValidator } from "../src/keys";
+import { InMemoryLlmKeyStore, type ModelCatalog } from "../src/keys";
 
 const MASTER = randomBytes(32).toString("base64");
-const SECRET = "sk-test-SUPER-secret-1234567890";
-const BAD_SECRET = "sk-bad-NOPE-0987654321";
+const SECRET = "sk-ant-test-SUPER-secret-1234567890";
+const BAD_SECRET = "sk-ant-bad-NOPE-0987654321";
 
 const config = (master?: string) =>
   loadConfig({
@@ -18,13 +18,16 @@ const config = (master?: string) =>
     ...(master ? { SECRETS_MASTER_KEY: master } : {}),
   });
 
-const validator: KeyValidator = {
-  validate: async ({ apiKey }) => !apiKey.startsWith("sk-bad"),
+const catalog: ModelCatalog = {
+  listModels: async (_provider, apiKey) => {
+    if (apiKey.startsWith("sk-ant-bad")) throw new Error("401");
+    return ["claude-haiku-x", "claude-sonnet-x"];
+  },
 };
 
 type App = Awaited<ReturnType<typeof createApp>>;
 
-async function setup(master: string | undefined = MASTER, keyValidator: KeyValidator = validator) {
+async function setup(master: string | undefined = MASTER, modelCatalog: ModelCatalog = catalog) {
   const events: { name: string; payload: unknown }[] = [];
   const logs: string[] = [];
   const keyStore = new InMemoryLlmKeyStore();
@@ -36,7 +39,7 @@ async function setup(master: string | undefined = MASTER, keyValidator: KeyValid
   });
   const app = await createApp(config(master), {
     keyStore,
-    keyValidator,
+    modelCatalog,
     logStream,
     readSettings: async () => ({}),
     publish: async (e) => {
@@ -50,7 +53,7 @@ const save = (app: App, apiKey: string, extra: Record<string, unknown> = {}) =>
     method: "POST",
     url: "/keys",
     headers: { "x-user-id": "u1" },
-    payload: { provider: "anthropic", model: "m1", role: "primary", apiKey, ...extra },
+    payload: { apiKey, ...extra },
   });
 const list = (app: App) =>
   app.inject({ method: "GET", url: "/keys", headers: { "x-user-id": "u1" } });
@@ -76,7 +79,7 @@ describe("bring-your-own llm keys", () => {
     expect(listed.json().data.keys).toEqual([
       {
         provider: "anthropic",
-        model: "m1",
+        model: "claude-sonnet-x",
         keyId: expect.any(String),
         valid: true,
         role: "primary",
@@ -98,7 +101,7 @@ describe("bring-your-own llm keys", () => {
 
   it("treats a validator failure as an invalid key without leaking it", async () => {
     const { app, events, logs } = await setup(MASTER, {
-      validate: async () => {
+      listModels: async () => {
         throw new Error(`boom ${SECRET}`);
       },
     });
@@ -135,7 +138,7 @@ describe("bring-your-own llm keys", () => {
   it("replaces the key of the same role and deletes by id", async () => {
     const { app } = await setup();
     await save(app, SECRET);
-    const second = await save(app, "sk-other-1234567890");
+    const second = await save(app, "sk-ant-other-1234567890");
     expect((await list(app)).json().data.keys).toHaveLength(1);
     const del = await app.inject({
       method: "DELETE",

@@ -2,13 +2,13 @@ import {
   HandoverResultSchema,
   ListKeysResponseSchema,
   type LlmKeyView,
-  type SaveLlmKeyRequestSchema,
+  type SwitchModelRequestSchema,
 } from "@my-wife/contracts";
 import type { z } from "zod";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-export type SwitchInput = z.infer<typeof SaveLlmKeyRequestSchema>;
+export type SwitchInput = z.infer<typeof SwitchModelRequestSchema>;
 export type HandoverResult = z.infer<typeof HandoverResultSchema>;
 
 export type KeysResult =

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LlmKeyView, ModelRole } from "@my-wife/contracts";
-import type { KeyValidator, LlmProvider } from "./key-validator";
+import type { LlmProvider } from "./key-validator";
+import { detectProvider, pickDefaultModel, type ModelCatalog } from "./model-catalog";
 import type { LlmKeyStore, StoredLlmKey } from "./key-store";
 import { decryptSecret, encryptSecret, type Keyring } from "./secrets-crypto";
 
@@ -11,6 +12,22 @@ export class SecretsUnavailableError extends Error {
   }
 }
 
+export class ProviderUnknownError extends Error {
+  constructor() {
+    super("provider_unknown");
+    this.name = "ProviderUnknownError";
+  }
+}
+
+/** Stored when a key fails: the view needs a model id but none is known. */
+export const UNKNOWN_MODEL = "unknown";
+
+export interface SavedKey {
+  key: LlmKeyView;
+  /** Model ids the provider lists for this key; empty when the key is invalid. */
+  models: string[];
+}
+
 export interface ResolvedKey {
   provider: LlmProvider;
   model: string;
@@ -19,7 +36,7 @@ export interface ResolvedKey {
 
 export interface LlmKeyServiceDeps {
   store: LlmKeyStore;
-  validator: KeyValidator;
+  catalog: ModelCatalog;
   /** Absent when `SECRETS_MASTER_KEY` is not configured; saving and resolving then fail. */
   ring: Keyring | null;
   publish: (event: {
@@ -40,38 +57,60 @@ const view = (k: StoredLlmKey): LlmKeyView => ({
 export class LlmKeyService {
   constructor(private readonly deps: LlmKeyServiceDeps) {}
 
-  async save(
-    userId: string,
-    input: { provider: LlmProvider; model: string; role: ModelRole; apiKey: string },
-  ): Promise<LlmKeyView> {
+  /** The user gives only the key; provider and model list come from the provider itself. */
+  async save(userId: string, input: { apiKey: string }): Promise<SavedKey> {
     const ring = this.ring();
-    let valid: boolean;
-    try {
-      valid = await this.deps.validator.validate({
-        provider: input.provider,
-        model: input.model,
-        apiKey: input.apiKey,
-      });
-    } catch {
-      // The error may quote the key; it is dropped and the key counts as invalid.
-      valid = false;
-    }
+    const provider = detectProvider(input.apiKey);
+    if (!provider) throw new ProviderUnknownError();
+    // A failure may quote the key; the error is dropped and the key counts as invalid.
+    const models = await this.deps.catalog
+      .listModels(provider, input.apiKey)
+      .catch((): string[] => []);
+    const model = pickDefaultModel(provider, models);
+    const valid = model !== null;
+    const role: ModelRole = "primary";
     const keyId = `key_${randomUUID()}`;
     const stored: StoredLlmKey = {
       keyId,
       userId,
-      provider: input.provider,
-      model: input.model,
-      role: input.role,
+      provider,
+      model: model ?? UNKNOWN_MODEL,
+      role,
       valid,
-      sealed: encryptSecret(input.apiKey, ring, `${userId}:llm_key:${input.role}`),
+      sealed: encryptSecret(input.apiKey, ring, `${userId}:llm_key:${role}`),
     };
     // An invalid key never displaces a working one of the same role.
-    const current = valid ? null : await this.deps.store.getByRole(userId, input.role);
+    const current = valid ? null : await this.deps.store.getByRole(userId, role);
     if (!current?.valid) await this.deps.store.put(stored);
     await this.deps.publish({
       name: valid ? "llm_key.saved" : "llm_key.invalid",
-      payload: { role: input.role, keyId },
+      payload: { role, keyId },
+    });
+    return { key: view(stored), models };
+  }
+
+  /**
+   * Stores a key whose provider and model the caller already chose (the model switch, after the
+   * handover test passed).
+   */
+  async saveChosen(
+    userId: string,
+    input: { provider: LlmProvider; model: string; role: ModelRole; apiKey: string },
+  ): Promise<LlmKeyView> {
+    const ring = this.ring();
+    const stored: StoredLlmKey = {
+      keyId: `key_${randomUUID()}`,
+      userId,
+      provider: input.provider,
+      model: input.model,
+      role: input.role,
+      valid: true,
+      sealed: encryptSecret(input.apiKey, ring, `${userId}:llm_key:${input.role}`),
+    };
+    await this.deps.store.put(stored);
+    await this.deps.publish({
+      name: "llm_key.saved",
+      payload: { role: input.role, keyId: stored.keyId },
     });
     return view(stored);
   }
