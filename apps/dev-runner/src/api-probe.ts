@@ -17,7 +17,7 @@ export const PROBE_PATHS = [
   "/api/budget/wishlist",
   "/api/weeks/current",
   "/api/tasks",
-  "/api/sample-schedule",
+  "/api/timetable-rows",
   "/api/sessions/active",
   "/api/wake/today",
   "/api/checklist",

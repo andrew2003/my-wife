@@ -44,8 +44,6 @@ test("manual guide, scenario 1: tour, questions, review, contract", async ({ pag
     await page.getByLabel(text("onboarding.q.wake")).fill("06:30");
     await page.getByRole("button", { name: text("onboarding.continue") }).click();
     await expect(page.getByText(text("onboarding.review.intro"))).toBeVisible({ timeout: 30_000 });
-    const schedule = page.getByRole("region", { name: text("onboarding.review.schedule") });
-    await expect(schedule.getByText("06:30", { exact: true })).toBeVisible();
     const budget = page.getByRole("region", { name: text("onboarding.review.budget") });
     await expect(budget.getByText(/^4 weeks from /)).toBeVisible();
     await page.getByRole("button", { name: text("onboarding.to_contract") }).click();

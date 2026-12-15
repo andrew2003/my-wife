@@ -42,22 +42,12 @@ export function buildAnswers(
   return { ok: true, answers };
 }
 
-/** One block of the generated day; the title is a locale key (schedule service). */
-export interface ScheduleBlockView {
-  titleKey: string;
-  start: string;
-  end: string;
-  type: "routine" | "daily_rhythm" | "work";
-  editable: boolean;
-}
-
 export interface BudgetPreview {
   cycle: { id?: string; weeks: number; firstDay: string };
   categories: { id: string; name: string; shortCode: string; cycleLimitVnd: number }[];
 }
 
 export interface Previews {
-  schedule: ScheduleBlockView[];
   budget: BudgetPreview;
 }
 
@@ -104,18 +94,15 @@ async function get<T>(doFetch: FetchLike, url: string): Promise<T | null> {
   }
 }
 
-/** Reads the generated schedule and budget; both are produced from the step event. */
+/** Reads the generated budget; it is produced from the step event. */
 export async function loadPreviews(deps: FinishDeps = {}): Promise<Previews | null> {
   const doFetch = deps.fetch ?? fetch;
   const sleep = deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
   const attempts = deps.attempts ?? DEFAULT_ATTEMPTS;
   for (let i = 0; i < attempts; i++) {
     if (i > 0) await sleep(deps.delayMs ?? DEFAULT_DELAY_MS);
-    const [schedule, budget] = await Promise.all([
-      get<{ blocks: ScheduleBlockView[] }>(doFetch, "/api/sample-schedule"),
-      get<BudgetPreview>(doFetch, "/api/budget/sample-cycle"),
-    ]);
-    if (schedule && budget) return { schedule: schedule.blocks, budget };
+    const budget = await get<BudgetPreview>(doFetch, "/api/budget/sample-cycle");
+    if (budget) return { budget };
   }
   return null;
 }

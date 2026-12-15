@@ -20,7 +20,7 @@ async function snapshot(store: ReturnType<typeof createMemoryStore>) {
 }
 
 describe("demo state", () => {
-  it("creates a demo user, cycle, schedule and routines from an empty database", async () => {
+  it("creates a demo user, cycle and routines from an empty database", async () => {
     const store = createMemoryStore();
     const world = createDemoWorld();
     await resetDemoState({ store, world, now: NOW });
@@ -30,7 +30,7 @@ describe("demo state", () => {
     expect(world.state?.cycle.categories.length).toBeGreaterThan(0);
     const sum = world.state!.cycle.categories.reduce((s, c) => s + c.cycleLimitVnd, 0);
     expect(sum).toBe(world.state!.cycle.totalVnd);
-    expect(world.state?.schedule.length).toBeGreaterThan(0);
+    expect(world.state?.routines.length).toBeGreaterThan(0);
     expect(world.state?.routines.map((r) => r.key)).toContain("wake");
   });
 

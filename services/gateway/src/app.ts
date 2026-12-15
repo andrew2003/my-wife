@@ -31,11 +31,11 @@ const SCHEDULE_PREFIXES = [
   "/tasks",
   "/sessions",
   "/wake",
-  "/sample-schedule",
   "/weeks",
   "/templates",
   "/recurrences",
   "/timetable-sheet",
+  "/timetable-rows",
 ];
 /** Paths owned by the sync service (Google link and status). */
 const SYNC_PREFIXES = ["/sync"];

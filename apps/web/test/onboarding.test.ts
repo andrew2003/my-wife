@@ -4,33 +4,11 @@ import { describe, expect, it, vi as vitest } from "vitest";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
 import { OnboardingWizardView } from "../components/onboarding-wizard-view";
-import {
-  QUESTIONS,
-  buildAnswers,
-  finishQuestions,
-  type Previews,
-  type ScheduleBlockView,
-} from "../lib/onboarding";
+import { QUESTIONS, buildAnswers, finishQuestions, type Previews } from "../lib/onboarding";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-const blocks: ScheduleBlockView[] = [
-  {
-    titleKey: "schedule.sample.wake",
-    start: "06:30",
-    end: "06:30",
-    type: "routine",
-    editable: true,
-  },
-  {
-    titleKey: "schedule.sample.sleep",
-    start: "23:00",
-    end: "06:30",
-    type: "routine",
-    editable: true,
-  },
-];
 const budget = {
   cycle: { weeks: 4, firstDay: "2026-11-26" },
   categories: [{ id: "c1", name: "Food", shortCode: "AN", cycleLimitVnd: 2_700_000 }],
@@ -49,7 +27,6 @@ function gateway(overrides: Record<string, () => Response> = {}) {
     if (overrides[key]) return overrides[key]!();
     if (url === "/api/onboarding/setup-answers") return json(200, { ok: true, data: {} });
     if (url === "/api/onboarding/steps") return json(200, { ok: true, data: {} });
-    if (url === "/api/sample-schedule") return json(200, { ok: true, data: { blocks } });
     if (url === "/api/budget/sample-cycle") return json(200, { ok: true, data: budget });
     return json(404, {});
   };
@@ -86,13 +63,13 @@ describe("questions", () => {
 });
 
 describe("finishQuestions", () => {
-  it("saves the answers, completes the step and returns the generated schedule and budget", async () => {
+  it("saves the answers, completes the step and returns the generated budget", async () => {
     const { f, calls } = gateway();
     const result = await finishQuestions({ "routine.wake.time": "06:30" }, false, {
       fetch: f,
       sleep: noWait,
     });
-    expect(result).toEqual({ ok: true, previews: { schedule: blocks, budget } });
+    expect(result).toEqual({ ok: true, previews: { budget } });
     expect(calls[0]).toMatchObject({
       url: "/api/onboarding/setup-answers",
       method: "POST",
@@ -110,7 +87,7 @@ describe("finishQuestions", () => {
     expect(result.ok).toBe(true);
     expect(calls.some((c) => c.url === "/api/onboarding/setup-answers")).toBe(false);
     expect(calls[0]).toMatchObject({ body: { step: "qa_templates", skipped: true } });
-    expect(calls.map((c) => c.url)).toContain("/api/sample-schedule");
+    expect(calls.map((c) => c.url)).toContain("/api/budget/sample-cycle");
   });
 
   it("does not complete the step when saving answers fails", async () => {
@@ -128,8 +105,8 @@ describe("finishQuestions", () => {
   it("waits for the previews to be generated and then gives up with an error", async () => {
     let n = 0;
     const slow = gateway({
-      "GET /api/sample-schedule": () =>
-        ++n < 3 ? json(404, { ok: false }) : json(200, { ok: true, data: { blocks } }),
+      "GET /api/budget/sample-cycle": () =>
+        ++n < 3 ? json(404, { ok: false }) : json(200, { ok: true, data: budget }),
     });
     const sleep = vitest.fn(noWait);
     expect((await finishQuestions({}, true, { fetch: slow.f, sleep })).ok).toBe(true);
@@ -175,11 +152,9 @@ describe("OnboardingWizardView", () => {
     );
   });
 
-  it("shows the generated schedule and budget for review", () => {
-    const previews: Previews = { schedule: blocks, budget };
+  it("shows the generated budget for review", () => {
+    const previews: Previews = { budget };
     const html = view({ phase: "review", previews });
-    expect(html).toContain(vi["schedule.sample.wake"]);
-    expect(html).toContain("06:30");
     expect(html).toContain("Food");
     expect(html).toContain(new Intl.NumberFormat("vi-VN").format(2_700_000));
   });
@@ -187,28 +162,16 @@ describe("OnboardingWizardView", () => {
   it("has an empty state when a preview has no rows", () => {
     const html = view({
       phase: "review",
-      previews: { schedule: [], budget: { ...budget, categories: [] } },
+      previews: { budget: { ...budget, categories: [] } },
     });
-    expect(html).toContain(vi["onboarding.review.schedule_empty"]);
     expect(html).toContain(vi["onboarding.review.budget_empty"]);
   });
 
-  it("has every sample block title in both locales", () => {
-    const keys = [
-      "wake",
-      "hygiene",
-      "top_three",
-      "deep_work",
-      "lunch",
-      "work",
-      "exercise_dinner",
-      "study",
-      "reflection",
-      "sleep",
-    ];
-    for (const k of keys) {
-      expect(vi).toHaveProperty([`schedule.sample.${k}`]);
-      expect(en).toHaveProperty([`schedule.sample.${k}`]);
-    }
+  it("has no sample schedule section or locale keys any more", () => {
+    const html = view({ phase: "review", previews: { budget } });
+    expect(html).not.toContain("onboarding.review.schedule");
+    expect(Object.keys(vi).some((k) => k.startsWith("onboarding.review.schedule"))).toBe(false);
+    expect(Object.keys(vi).some((k) => k.startsWith("schedule.sample."))).toBe(false);
+    expect(Object.keys(en).some((k) => k.startsWith("schedule.sample."))).toBe(false);
   });
 });

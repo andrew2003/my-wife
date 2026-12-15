@@ -82,7 +82,7 @@ import {
   type WakeDeps,
   type WakeStore,
 } from "./wake";
-import { buildSampleDay, type SampleAnswers, type SampleBlock } from "./sample-schedule";
+import { createTimetableRows, type SaveResult } from "./timetable-rows";
 import { addDays } from "./week-plan";
 import {
   covers,
@@ -100,7 +100,7 @@ export type ScheduleDeps = ServiceDeps & {
   /** Time is a parameter so tests can simulate it. */
   now?: () => Date;
   /** Reads the user's settings (identity `GET /settings` in production). */
-  readSettings?: (userId: string) => Promise<SampleAnswers>;
+  readSettings?: (userId: string) => Promise<Record<string, unknown>>;
   /** Announces events on the bus; a no-op without NATS. */
   publish?: (event: EventEnvelope) => void | Promise<void>;
   /** How long a carry-over question stays open; defaults to 24 hours (ADR pending for a setting). */
@@ -160,13 +160,8 @@ function parseStartSession(body: unknown) {
   return { taskId: taskId.data, durationMinutes: d as number | undefined };
 }
 
-interface SampleSchedule {
-  generatedAt: string;
-  blocks: SampleBlock[];
-}
-
 /** Without a settings source every answer falls back to its registry default. */
-const defaultReader = async (): Promise<SampleAnswers> => ({});
+const defaultReader = async (): Promise<Record<string, unknown>> => ({});
 
 /** Factory used by main.ts, the dev runner and tests; no process-level globals (ADR 0007). */
 export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
@@ -184,7 +179,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     now,
     cycleFirstDays: (userId) => ledgers.cycleFirstDays(userId),
   };
-  const samples = new Map<string, SampleSchedule>();
+  const timetableRows = createTimetableRows();
   const periods: SpecialModePeriod[] = [];
   /** Faults waived because they fall in a special-mode period: `userId:faultId` -> period id. */
   const specialWaivers = new Map<string, string>();
@@ -198,38 +193,6 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       ledgers.waiveFault(userId, f.faultId);
     }
   };
-
-  /** Internal entry for the bus bridge: `onboarding.step_completed` with step `qa_templates`. */
-  app.post("/events/onboarding-step-completed", async (req, reply) => {
-    const parsed = parseEvent(req.body);
-    if (!parsed.success || parsed.data.type !== "onboarding.step_completed") {
-      return reply.code(400).send({ ok: false, error: { code: "schedule.invalid_event" } });
-    }
-    const { userId, payload } = parsed.data as EventEnvelope<"onboarding.step_completed">;
-    if (payload.step !== "qa_templates" || samples.has(userId)) {
-      return { ok: true, data: { generated: false } };
-    }
-    // Reserve first so a concurrent delivery cannot generate twice.
-    const sample: SampleSchedule = { generatedAt: now().toISOString(), blocks: [] };
-    samples.set(userId, sample);
-    try {
-      sample.blocks = buildSampleDay(await readSettings(userId));
-    } catch (err) {
-      samples.delete(userId);
-      throw err;
-    }
-    return { ok: true, data: { generated: true } };
-  });
-
-  app.get("/sample-schedule", async (req, reply) => {
-    const id = req.headers["x-user-id"];
-    if (typeof id !== "string" || !id) {
-      return reply.code(401).send({ ok: false, error: { code: "schedule.unauthenticated" } });
-    }
-    const sample = samples.get(id);
-    if (!sample) return reply.code(404).send({ ok: false, error: { code: "schedule.not_found" } });
-    return { ok: true, data: sample };
-  });
 
   const fail = (reply: { code(n: number): unknown }, status: number, code: string) => {
     reply.code(status);
@@ -620,6 +583,53 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!found) return fail(reply, 404, "schedule.week_not_found");
     const { closedAnnounced: _c, reviewAnnounced: _r, userId: _u, ...week } = found;
     return { ok: true, data: { week } };
+  });
+
+  app.get("/timetable-rows", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    return { ok: true, data: { rows: timetableRows.list(userId) } };
+  });
+
+  app.get("/timetable-rows/day/:date", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const date = (req.params as { date: string }).date;
+    if (!IsoDateSchema.safeParse(date).success) return fail(reply, 400, "schedule.invalid_request");
+    return { ok: true, data: { date, blocks: timetableRows.on(userId, date) } };
+  });
+
+  /** Each row is saved on its own; a failed check answers 422 with the field of every problem. */
+  const rowReply = (reply: { code(n: number): unknown }, res: SaveResult, okStatus: number) => {
+    if (res.status === "saved") {
+      reply.code(okStatus);
+      return { ok: true, data: { row: res.row } };
+    }
+    if (res.status === "not_found") return fail(reply, 404, "schedule.row_not_found");
+    if (res.status === "locked") return fail(reply, 409, "schedule.row_locked");
+    reply.code(422);
+    return { ok: false, error: { code: "schedule.row_invalid", details: res.problems } };
+  };
+
+  app.post("/timetable-rows", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    return rowReply(reply, timetableRows.create(userId, req.body), 201);
+  });
+
+  app.post("/timetable-rows/:id/open", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const row = timetableRows.open(userId, (req.params as { id: string }).id);
+    if (!row) return fail(reply, 404, "schedule.row_not_found");
+    return { ok: true, data: { row } };
+  });
+
+  app.put("/timetable-rows/:id", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const id = (req.params as { id: string }).id;
+    return rowReply(reply, timetableRows.save(userId, id, req.body), 200);
   });
 
   app.get("/timetable-sheet", async (req, reply) => {

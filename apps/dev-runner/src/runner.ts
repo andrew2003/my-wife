@@ -107,12 +107,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     const jobs: Array<Promise<void>> = [];
     switch (event.type) {
       case "onboarding.step_completed":
-        jobs.push(
-          to("schedule", () =>
-            post(`${urls.schedule}/events/onboarding-step-completed`, event, "schedule"),
-          ),
-          to("budget", () => budgetApp?.onOnboardingStepCompleted(event)),
-        );
+        jobs.push(to("budget", () => budgetApp?.onOnboardingStepCompleted(event)));
         break;
       case "receipt.parsed":
         jobs.push(
