@@ -283,3 +283,59 @@ describe("POST /budget/sheet/cells on plan cells", () => {
     expect(res.statusCode).toBe(401);
   });
 });
+
+describe("POST /budget/sheet/cells on a running cycle", () => {
+  const states = [
+    { state: "draft", applied: true },
+    { state: "awaiting_funds", applied: true },
+    { state: "running", applied: false },
+  ] as const;
+  it.each(states)("category amount edit in $state: applied=$applied", async (c) => {
+    const store = await onboarded();
+    const record = (await store.find("u1"))!;
+    record.cycle.state = c.state;
+    const cat = record.categories[0]!;
+    const from = cat.cycleLimitVnd;
+    const auditLen = record.audit.length;
+    const app = await createApp(config, { store, now: () => NOW });
+    const res = await post(app, edit(cat.id, "categories", "cycleLimitVnd", from + 100_000));
+    if (c.applied) {
+      expect(res.json().data).toEqual({ status: "applied" });
+      expect(cat.cycleLimitVnd).toBe(from + 100_000);
+    } else {
+      expect(res.json().data).toEqual({
+        status: "rejected",
+        reason: "locked_cell",
+        offer: "next_cycle",
+      });
+      expect(cat.cycleLimitVnd).toBe(from);
+      expect(record.audit).toHaveLength(auditLen);
+    }
+  });
+
+  it("refuses raising and lowering alike, and still allows a rename", async () => {
+    const store = await onboarded();
+    const record = (await store.find("u1"))!;
+    record.cycle.state = "running";
+    const cat = record.categories[0]!;
+    const app = await createApp(config, { store, now: () => NOW });
+    for (const value of [0, cat.cycleLimitVnd - 1, cat.cycleLimitVnd + 1]) {
+      const res = await post(app, edit(cat.id, "categories", "cycleLimitVnd", value));
+      expect(res.json().data.offer).toBe("next_cycle");
+    }
+    const rename = await post(app, edit(cat.id, "categories", "name", "Groceries"));
+    expect(rename.json().data).toEqual({ status: "applied" });
+  });
+
+  it("marks the amount cell of a running cycle as not editable", async () => {
+    const store = await onboarded();
+    const record = (await store.find("u1"))!;
+    record.cycle.state = "running";
+    const app = await createApp(config, { store, now: () => NOW });
+    const res = await app.inject({ method: "GET", url: "/budget/sheet?tab=categories", headers });
+    const row = res.json().data.tabs.categories[0];
+    const cell = (f: string) => row.cells.find((x: { field: string }) => x.field === f);
+    expect(cell("cycleLimitVnd").editable).toBe(false);
+    expect(cell("name").editable).toBe(true);
+  });
+});
