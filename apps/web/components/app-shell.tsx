@@ -7,6 +7,7 @@ import { DEFAULT_MODE, DEFAULT_SKIN, type Mode, type Skin } from "../lib/theme";
 import { ArtProvider } from "./art-context";
 import { LocaleCookieSync } from "./locale-cookie-sync";
 import { ProductTour } from "./product-tour";
+import { SubNav } from "./sub-nav";
 import { TopBar } from "./top-bar";
 
 export function AppShell({
@@ -32,6 +33,7 @@ export function AppShell({
           skin={skin}
           artAvailable={artDirectory(process.env) !== null}
         />
+        <SubNav locale={locale} role={user.role} />
         <div className="shell-body">
           <div className="shell-content content">{children}</div>
           <CompanionPanel locale={locale} artAvailable={artDirectory(process.env) !== null} />

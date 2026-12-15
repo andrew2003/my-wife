@@ -38,7 +38,9 @@
 }
 body {
   overflow-x: clip;
-  background: var(--mw-color-bg);
+  background-color: var(--mw-color-bg);
+  background-image: var(--mw-bg-image);
+  background-attachment: fixed;
   color: var(--mw-color-text);
   margin: 0;
   font-family: var(--mw-font-ui);

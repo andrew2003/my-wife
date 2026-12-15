@@ -973,5 +973,7 @@
   "topbar.account_settings": "Account settings",
   "topbar.sign_out": "Sign out",
   "topbar.signing_out": "Signing out",
-  "topbar.sign_out_failed": "Could not sign out. Try again."
+  "topbar.sign_out_failed": "Could not sign out. Try again.",
+  "topbar.sub_nav": "Pages in this area",
+  "todo.coming_soon": "The to do list is coming soon."
 }

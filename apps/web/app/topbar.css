@@ -239,3 +239,36 @@
     transform: scale(0.96);
   }
 }
+
+.mw-subnav {
+  display: flex;
+  gap: 4px;
+  max-width: var(--mw-layout-max);
+  margin: 0 auto;
+  padding: 8px 28px 0;
+  box-sizing: border-box;
+  overflow-x: auto;
+}
+.mw-subnav a {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-height: var(--mw-touch-min);
+  padding: 0 14px;
+  border-radius: var(--mw-radius-control);
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.mw-subnav a[aria-current="page"] {
+  background: var(--mw-color-soft);
+  color: var(--mw-color-text);
+  font-weight: 600;
+}
+@media (max-width: 820px) {
+  .mw-subnav {
+    padding: 8px 14px 0;
+  }
+}

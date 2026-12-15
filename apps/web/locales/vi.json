@@ -973,5 +973,7 @@
   "topbar.account_settings": "Cài đặt tài khoản",
   "topbar.sign_out": "Đăng xuất",
   "topbar.signing_out": "Đang đăng xuất",
-  "topbar.sign_out_failed": "Chưa đăng xuất được. Thử lại nhé."
+  "topbar.sign_out_failed": "Chưa đăng xuất được. Thử lại nhé.",
+  "topbar.sub_nav": "Các trang trong mục này",
+  "todo.coming_soon": "Danh sách cần xử lý sẽ có sớm."
 }

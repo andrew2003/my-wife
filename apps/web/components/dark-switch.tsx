@@ -32,6 +32,7 @@ export function DarkSwitch({ locale, mode, skin }: { locale: Locale; mode: Mode;
     for (const cookie of appearanceCookies({ skin: skin ?? DEFAULT_SKIN, mode: next }, secure)) {
       document.cookie = cookie;
     }
+    // A failed profile save is tolerated: the cookie above keeps the choice on this device.
     void saveMode(next);
   };
 

@@ -49,6 +49,8 @@ interface Palette {
   ok: string;
   okBg: string;
   okInk: string;
+  /** Page background gradient of the canvas; `bg` stays the flat fallback for contrast. */
+  bgImage: string;
 }
 
 /** Brand gold is decorative only: it fails contrast on light surfaces. */
@@ -93,7 +95,14 @@ const DARK_BASE = {
 
 export const PALETTES: Record<Skin, Record<ResolvedMode, Palette>> = {
   navy: {
-    light: { ...LIGHT_BASE, bg: "#F4F6FC", primary: "#16204A", accent: "#2F5BB7", soft: "#EEF3FC" },
+    light: {
+      ...LIGHT_BASE,
+      bg: "#F4F6FC",
+      primary: "#16204A",
+      accent: "#2F5BB7",
+      soft: "#EEF3FC",
+      bgImage: "linear-gradient(160deg, #FFFFFF 0%, #F3F6FC 55%, #E6EFFA 100%)",
+    },
     dark: {
       ...DARK_BASE,
       bg: "#0B1230",
@@ -101,10 +110,18 @@ export const PALETTES: Record<Skin, Record<ResolvedMode, Palette>> = {
       primary: "#6FB6E8",
       accent: "#6FB6E8",
       soft: "#1A2450",
+      bgImage: "radial-gradient(90% 80% at 50% 55%, #1B2A63 0%, #0B1029 50%, #05070F 100%)",
     },
   },
   hanfu: {
-    light: { ...LIGHT_BASE, bg: "#F8F6F1", primary: "#27407F", accent: "#3F63B5", soft: "#EAF2FB" },
+    light: {
+      ...LIGHT_BASE,
+      bg: "#F8F6F1",
+      primary: "#27407F",
+      accent: "#3F63B5",
+      soft: "#EAF2FB",
+      bgImage: "linear-gradient(160deg, #FFFFFF 0%, #F4F8FD 50%, #DDEAF8 100%)",
+    },
     dark: {
       ...DARK_BASE,
       bg: "#0F1A3A",
@@ -112,10 +129,18 @@ export const PALETTES: Record<Skin, Record<ResolvedMode, Palette>> = {
       primary: "#9CC3F0",
       accent: "#9CC3F0",
       soft: "#1B2854",
+      bgImage: "radial-gradient(90% 80% at 50% 55%, #213570 0%, #0B1029 50%, #05070F 100%)",
     },
   },
   silver: {
-    light: { ...LIGHT_BASE, bg: "#F3F4F8", primary: "#3443B8", accent: "#4C5BCB", soft: "#EEF0FF" },
+    light: {
+      ...LIGHT_BASE,
+      bg: "#F3F4F8",
+      primary: "#3443B8",
+      accent: "#4C5BCB",
+      soft: "#EEF0FF",
+      bgImage: "linear-gradient(160deg, #FFFFFF 0%, #F3F4FF 50%, #E3E6FF 100%)",
+    },
     dark: {
       ...DARK_BASE,
       bg: "#12142B",
@@ -123,10 +148,18 @@ export const PALETTES: Record<Skin, Record<ResolvedMode, Palette>> = {
       primary: "#A3ADFF",
       accent: "#A3ADFF",
       soft: "#1B2260",
+      bgImage: "radial-gradient(90% 80% at 50% 55%, #232B7A 0%, #0C0F30 50%, #05061A 100%)",
     },
   },
   street: {
-    light: { ...LIGHT_BASE, bg: "#F2F2F4", primary: "#0B0B10", accent: "#2F54EB", soft: "#EEF1FB" },
+    light: {
+      ...LIGHT_BASE,
+      bg: "#F2F2F4",
+      primary: "#0B0B10",
+      accent: "#2F54EB",
+      soft: "#EEF1FB",
+      bgImage: "linear-gradient(160deg, #FFFFFF 0%, #F5F6FA 50%, #E6EAFB 100%)",
+    },
     dark: {
       ...DARK_BASE,
       bg: "#0B0B10",
@@ -134,6 +167,7 @@ export const PALETTES: Record<Skin, Record<ResolvedMode, Palette>> = {
       primary: "#FFFFFF",
       accent: "#7B93FF",
       soft: "#171A2A",
+      bgImage: "radial-gradient(90% 80% at 50% 55%, #172152 0%, #08090F 55%, #000000 100%)",
     },
   },
 };
@@ -179,6 +213,7 @@ const COLOR_VARS: Record<keyof Palette, string> = {
   ok: "--mw-color-ok",
   okBg: "--mw-color-ok-bg",
   okInk: "--mw-color-ok-ink",
+  bgImage: "--mw-bg-image",
 };
 
 export interface ContrastPair {

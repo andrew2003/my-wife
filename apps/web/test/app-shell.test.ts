@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
 import { AppShell } from "../components/app-shell";
-import { NAV_AREAS, EXCLUDED_ROUTES, areaForRoute, visibleAreas } from "../lib/nav";
+import { NAV_AREAS, EXCLUDED_ROUTES, areaForRoute, subNavItems, visibleAreas } from "../lib/nav";
 import type { CurrentUser } from "../lib/session";
 
 const user: CurrentUser = {
@@ -59,8 +59,28 @@ describe("route-to-area map", () => {
 describe("shell rendering", () => {
   it("hides admin items for a non-admin user", () => {
     expect(visibleAreas("user").flatMap((a) => a.items.map((i) => i.href))).not.toContain("/admin");
+    expect(visibleAreas("admin").flatMap((a) => a.items.map((i) => i.href))).toContain("/admin");
     expect(render(user)).not.toContain('href="/admin"');
-    expect(admin.role).toBe("admin");
+    // The Admin link of the open account menu is asserted in top-bar.test.ts.
+  });
+
+  it("links every page of every area from the sub-navigation of that area", () => {
+    for (const area of NAV_AREAS) {
+      for (const item of area.items) {
+        const links = subNavItems(item.href, "admin").map((i) => i.href);
+        if (area.items.length > 1) {
+          expect(links, item.href).toEqual(area.items.map((i) => i.href));
+        } else {
+          expect(links, item.href).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("every page route is a nav item, except the ones reached from another screen", () => {
+    const items = new Set(NAV_AREAS.flatMap((a) => a.items.map((i) => i.href)));
+    const unlinked = pageRoutes().filter((r) => !items.has(r) && !EXCLUDED_ROUTES.includes(r));
+    expect(unlinked.sort()).toEqual(["/budget/funding", "/monitor", "/receipts/[id]"]);
   });
 
   it("renders the top bar and the content from locale files", () => {
