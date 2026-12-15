@@ -31,7 +31,7 @@ Entity stores are in-memory behind store interfaces and the database-backed ones
 | `GET /inbox` (notify) | keyset-paginated, capped |
 | `GET /admin/audit` (identity) | limit/offset, max 500; now defaults to 100 instead of unbounded |
 | `GET /penalties` (rules) | per user, not paginated yet |
-| `GET /consents/audit`, `/admin/incidents`, `/admin/invitations` (identity) | not paginated yet |
+| `GET /consents/audit`, `/admin/incidents`, the admin allowlist list (identity; replaces the retired invitations route) | not paginated yet |
 | `GET /budget/debts`, `/budget/wishlist`, `/budget/weekly-menu` (budget) | per user, not paginated yet |
 | schedule list routes (`/templates`, `/recurrences`, `/routines`, ...) | per user, not paginated yet |
 

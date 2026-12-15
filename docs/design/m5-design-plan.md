@@ -1,6 +1,8 @@
 # M5 design plan: design system, skins, screens, sheets, commands
 
-Status: revised 2026-11-28 to match the final owner brief. Decisions: ADR 0014 (design system, theming, locale, read routes), ADR 0015 (two-way sync and calendars), ADR 0016 (chat command contracts). Source of truth for conflicts: `docs/spec/00-final-decisions.md`. This document plans work; it contains no application code.
+Status: superseded by ADR 0023 (2026-12-15). The visual design is now the locked design canvas; the rejected M5 design below is kept as history only.
+
+Earlier status: revised 2026-11-28 to match the final owner brief. Decisions: ADR 0014 (design system, theming, locale, read routes), ADR 0015 (two-way sync and calendars), ADR 0016 (chat command contracts). Source of truth for conflicts: `docs/spec/00-final-decisions.md`. This document plans work; it contains no application code.
 
 The visual reference is a set of static mock-up frames kept on the owner's machine outside the repository. Components are rebuilt in Next.js with locale files; no text or image from the mock-up is copied into the repository.
 
