@@ -12,6 +12,7 @@ import {
 import { t } from "./i18n";
 import { buildWeekLimits, type CyclePlan, type WeekSplit } from "./cycle-plan";
 import { RESERVED_SHORT_CODES } from "./transfer-codes";
+import { defaultPenaltySavingsUnlock, type PenaltySavingsUnlock } from "./penalty-savings-unlock";
 import { buildSampleBudget, type SampleCategoryTemplate } from "./sample-budget";
 import { sampleBankDetails } from "./bank-accounts";
 import type { TransactionRecord } from "./transactions";
@@ -114,6 +115,8 @@ export interface SampleBudgetRecord {
    * stays `draft` until the current cycle is `closed`.
    */
   nextDraft?: NextCycleDraft;
+  /** Unlock condition of the penalty savings account; defaults to the end of the first cycle after the trial. */
+  penaltySavingsUnlock?: PenaltySavingsUnlock;
 }
 
 export interface NextCycleDraft {
@@ -1346,6 +1349,11 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
           detail: { totalVnd: total, sequence: 1 },
         },
       ],
+      penaltySavingsUnlock: defaultPenaltySavingsUnlock({
+        firstDay: cycle.firstDay,
+        cycleWeeks: weeks,
+        trialWeeks: pick(values, "trial.weeks", isPosInt),
+      }),
       announced: false,
       signedContracts: [],
       fundsAnnounced: false,
