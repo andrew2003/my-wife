@@ -1,0 +1,4 @@
+{
+  "ingest.test_check.hint.check_forwarding_filter": "No receipt arrived. Check that your forwarding filter lets this bank's mails through to your My Wife address.",
+  "ingest.test_check.hint.check_sender": "No receipt arrived. Check that the sender chosen for this account is the one the bank uses."
+}
