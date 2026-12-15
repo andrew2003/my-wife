@@ -36,7 +36,7 @@ Re-running a function on the stored inputs must give the original output unless 
 | `wake_late` | No accepted wake-up check-in before wake time plus grace, at level `commit` | routines |
 | `bedtime_missed` | The web was still active after the committed bedtime, at level `commit` | routines |
 
-- A routine other than sleep and wake-up that the user sets to `commit` produces a fault of type `routine_missed` with the weight the user gave that routine (`22-routines.md`); it follows the same life cycle and accepts the same evidence kinds as `wake_late`.
+- A routine other than sleep and wake-up that the user sets to `commit` produces a fault of type `routine_missed` with the weight the user gave that routine (`22-routines.md`); it follows the same life cycle and accepts the generic evidence of the table below ("proof of time").
 - Points = `fault.weight.<type>` times the reason multiplier: an honest reason is lighter (`fault.reason_multiplier_percent.honest`), silence is full (`silent`). A reason beyond the per-type weekly quota (`reason.quota_per_week`) is treated as `silent`.
 - Each fault is scored with the rules in force when it happened (point-in-time). A later rule change never rewrites recorded faults.
 - A fault entry holds: `type`, `occurred_at`, `time_span`, `facts`, `signal_ref`, `reason?`, `evidence[]`, `weight_snapshot`, `points`, `status`, `outcome?`, `final_at?`, `system_cause?`.
@@ -52,7 +52,7 @@ One fault, one card, four states: `pending_reason` -> `recorded` -> `under_revie
 | `pending_reason` | `monitor.urgent_silent_fault_after_seconds` passed with no reason | `recorded` with full points; the user may still add a reason or evidence |
 | `pending_reason` / `recorded` | reason given together with at least one valid evidence file | `under_review`; this fault's points are not counted while it is reviewed |
 | `under_review` | `reviewEvidence` returns | `final` with outcome `accepted` (points cancelled), `partly_accepted` (points reduced by the honest multiplier) or `kept` |
-| `pending_reason` / `recorded` | the fault overlaps an admin incident or a platform outage, or a confirmed misread | `final` with outcome `waived_system` (removed from totals, shown in the report) |
+| `pending_reason` / `recorded` / `under_review` | the fault overlaps an admin incident or a platform outage (also one declared or found later), or a confirmed misread | `final` with outcome `waived_system` (removed from totals, shown in the report) |
 | `pending_reason` / `recorded` | the fault's deadline passes | `final` with the points it has (`pending_reason` gets full points) |
 
 Rules:
@@ -73,6 +73,7 @@ Each fault type accepts only the kinds below. A file is a JPG, PNG or PDF of at 
 | `camera_off` | Photo of the device's error message; outage notice from the network provider | The server log is checked first; a platform fault is waived without evidence |
 | `tab_away` | Screenshot of the work application that was open, with the time | The time falls inside the period away and the content is the work of that block |
 | `wake_late` | The original photo taken before the deadline but sent late; a medical note (PDF); an early train, bus or flight ticket | The capture time stored in the original file is compared with wake time plus grace; a re-sent copy without capture time is not accepted |
+| `routine_missed` | Proof of time: a screenshot or document showing that the routine was done or was impossible at the stated time (a message, a receipt, a ticket, a medical note as PDF) | The time on the evidence falls inside the check-in window plus grace |
 | `bedtime_missed` | Screenshot of a night work schedule with the time; screenshot of a work message with the time | The time matches the period the web was active after bedtime |
 
 Review in five steps, all decided by code: check the format and size; read the date and time in the file; compare with the time span of the fault; compare the content with the recorded facts; apply `reviewEvidence`. The user's model may be used to read the file (consent `evidence`); what it returns is a proposal of facts, never the outcome. A file whose date and time cannot be read is refused at upload with the reason, and the fault does not move to `under_review`. Evidence files are stored encrypted until `evidence.retention_days` after the fault is final, then deleted.
@@ -104,7 +105,7 @@ Penalty savings is a separate bank account. It does not count toward the fixed s
 
 ## 5. Trial mode
 
-- Length `trial.weeks`. The trial clock is independent of cycles.
+- Length `trial.weeks` whole budget weeks. The trial starts at the first budget week start after the commitment is signed and its clock is independent of cycles. A fault in the partial week between signing and that start is scored and recorded as `suspended` like the trial faults but is not counted as a trial week.
 - Inside the trial, all fault points, thresholds and amounts are computed as if real, but entries are `suspended`; the weekly report states "suspended penalties so far: X VND".
 - Rule changes in the trial apply only to later faults (point-in-time rule lock).
 - Automatic waivers (`waived_system`): admin incident, server heartbeat gap overlapping a platform outage, a confirmed misread.
@@ -119,7 +120,9 @@ Loosening lock: tightening takes effect immediately; loosening (lower penalty, f
 
 ## 7. Answering a fault
 
-There is no separate appeal with its own window. The only way to contest a fault is the reason-and-evidence action on its card, per fault, until the fault's deadline (section 2). A classification of a transaction is corrected in the unusual-transactions tab of the budget. A wake-photo grade is contested by answering the `wake_late` fault with the original photo.
+`rules` owns the fault card API, the evidence upload and the reason quota (`reason.quota_per_week`); it publishes `evidence.submitted` and `reason.given` is consumed from the ticket or from the card. `rules` times out a silent `pending_reason` fault by itself after `monitor.urgent_silent_fault_after_seconds`; `reason.expired` from `monitor` is informational.
+
+There is no separate appeal with its own window. The only way to contest a fault is the reason-and-evidence action on its card, per fault, until the fault's deadline (section 2). A classification of a transaction is corrected in the unusual-transactions tab of the budget, also after the week closed: the excess and the next week's limit deduction are recomputed with an audit record. A wake-photo grade is contested by answering the `wake_late` fault with the original photo.
 
 ## 8. Events
 

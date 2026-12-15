@@ -12,6 +12,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `calendar.time_zone` | `Asia/Ho_Chi_Minh` | user | all (display and job scheduling) |
 | `budget.cycle_weeks` | 4 | user | budget |
 | `budget.weekly_limit_rounding_vnd` | 1000 | user | budget |
+| `budget.week_split` | `even` (or `manual`) | user | budget |
 | `budget.tolerance_percent` | 5 | user | budget (reconciliation) |
 | `budget.tolerance_min_vnd` | 10000 | user | budget (reconciliation) |
 | `budget.unknown_deadline_hours` | 24 | user | budget |
@@ -46,6 +47,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `ingest.forward_confirmation_ttl_hours` | 24 | admin | ingest |
 | `ingest.hold_match_window_hours` | 72 | user | ingest (pair an FX authorization with its debit) |
 | `ingest.llm_confidence_floor` | 0.7 | user | ingest |
+| `ingest.test_read_timeout_minutes` | 30 | user | ingest (test-transaction check) |
 
 ## Rules, penalties and trial
 
@@ -60,12 +62,13 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `trial.weeks` | 4 | user | rules |
 | `trial.installments_k` | 1 | user | rules (fixed when trial is enabled) |
 | `fault.min_answer_hours` | 12 | user | rules (a fault near the week close keeps this long to be answered) |
-| `fault.weight.heartbeat_lost` | 3 | user | rules |
 | `fault.weight.camera_off` | 3 | user | rules |
 | `fault.weight.no_face` | 2 | user | rules |
 | `fault.weight.tab_away` | 1 | user | rules |
 | `fault.weight.wake_late` | 2 | user | rules (routine `commit` level) |
 | `fault.weight.bedtime_missed` | 1 | user | rules (routine `commit` level) |
+| `fault.weight.late_start` | 2 | user | rules |
+| `fault.weight.routine_missed` | 1 | user | rules (default for a committed routine other than sleep and wake-up) |
 | `fault.reason_multiplier_percent.honest` | 50 | user | rules |
 | `fault.reason_multiplier_percent.silent` | 100 | user | rules |
 | `fault.thresholds` | `[{points: 6, amount_vnd: 20000}, {points: 12, amount_vnd: 50000}, {points: 20, amount_vnd: 100000}]` | user | rules (weekly) |
@@ -73,11 +76,12 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `fault.clean_week_clears_points` | true | user | rules |
 | `reward.clean_streak_days` | 7 | user | rules |
 | `reward.unlock_amount_vnd` | 50000 | user | rules |
+| `contract.penalty_savings_unlock` | `end_of_first_cycle_after_trial` (alternatives: a date or a goal amount) | user | rules (unlock condition of the penalty savings account; editable for the next cycle only; changing it is a loosening change) |
 | `evidence.max_file_mb` | 10 | admin | rules |
 | `evidence.review_max_hours` | 24 | admin | rules |
 | `evidence.retention_days` | 30 | admin | rules |
 | `reason.quota_per_week` | 3 | user | monitor (per reason type) |
-| `loosening.effective_from` | `next_week` | user | rules (`next_cycle` for budget rules) |
+| `loosening.effective_from` | `next_week` | user | rules (`next_cycle` for budget rules; routines always use next week) |
 
 ## Schedule and monitor
 
@@ -97,8 +101,10 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `schedule.long_session_suggest_break_hours` | 2 | user | schedule |
 | `schedule.special_mode_days_per_cycle` | 5 | user | schedule (sick, travel, holiday) |
 | `schedule.sick_retroactive_hours` | 24 | user | schedule |
+| `schedule.leave_per_week` | 2 | user | schedule (leave requests for monitored blocks) |
 | `monitor.heartbeat_interval_seconds` | 10 | admin | monitor |
 | `monitor.heartbeat_missing_seconds` | 30 | user | monitor |
+| `monitor.late_start_grace_minutes` | 5 | user | monitor |
 | `monitor.no_face_seconds` | 30 | user | monitor |
 | `monitor.tab_away_seconds` | 60 | user | monitor |
 | `monitor.camera_fps` | 3 | user | web |
@@ -145,8 +151,6 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `notify.delivery_retries` | 3 | admin | notify |
 | `notify.inbox_retention_days` | 180 | admin | notify |
 | `notify.todo_due_reminder_hours` | 24 | user | notify |
-| `monitor.late_start_grace_minutes` | 5 | user | monitor |
-| `budget.week_split` | `even` (or `manual`) | user | budget |
 | `ai.daily_token_cap` | 200000 | user | ai |
 | `ai.persona_strictness` | 3 (scale 1 to 5) | user | ai |
 | `ai.recent_messages_kept` | 20 | user | ai |
@@ -160,7 +164,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 
 | Key | Default | Scope | Used by |
 | --- | --- | --- | --- |
-| `identity.login_method` | `google` (the only method) | admin | identity |
+| `admin.fresh_session_minutes` | 30 | admin | identity (admin screens) |
 | `identity.session_ttl_days` | 30 | admin | identity |
 | `identity.max_users` | 100 | admin | identity |
 | `onboarding.show_tour` | true | user | web |

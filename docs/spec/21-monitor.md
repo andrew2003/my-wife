@@ -33,7 +33,7 @@ On a hard signal the monitor opens a **reason ticket** and an urgent message tha
 2. After `monitor.urgent_chat_after_seconds` without an answer, send a chat message through `notify`.
 3. `fault.detected` is emitted when the ticket opens, so the fault exists in `pending_reason` from the first second and shows on the faults and penalties screen. After `monitor.urgent_silent_fault_after_seconds` without a reason the ticket expires and the fault is recorded as silent.
 
-At most one urgent message per `monitor.urgent_min_gap_minutes` and none during pauses or breaks. Reasons have per-type quotas per week (`reason.quota_per_week`); an honest reason weighs less than silence (scoring is in `rules`). After the ticket closes the user can still add a reason or evidence on the fault's card until the fault's deadline (`12-rules.md`); there is one place for that and it is not the session screen.
+At most one urgent message per `monitor.urgent_min_gap_minutes` and none during pauses or breaks. Reasons have per-type quotas per week (`reason.quota_per_week`); an honest reason weighs less than silence (scoring is in `rules`). The fault card, its reason quota and its evidence belong to `rules`; `monitor` only opens the ticket, emits `fault.detected` and closes the ticket (`reason.expired` is informational; `rules` times out a silent fault itself). After the ticket closes the user can still add a reason or evidence on the fault's card until the fault's deadline (`12-rules.md`); there is one place for that and it is not the session screen.
 
 ### Reason ticket state machine
 
@@ -87,7 +87,7 @@ Consumed: `task.started`/`task.ended`/`session.*`, `special_mode.*`, `incident.d
 
 ## 10. Acceptance
 
-1. Given an active window and no heartbeat for 30 s, When the monitor checks, Then a reason ticket and an urgent message exist and `fault.detected` is not yet emitted.
+1. Given an active window and no heartbeat for 30 s, When the monitor checks, Then a reason ticket and an urgent message exist and `fault.detected` is emitted at once, so the fault is in `pending_reason`.
 2. Given the user answers with a reason within 60 s, Then the ticket is `answered` and the fault is `recorded` with the honest multiplier, lighter than silence.
 3. Given a yawn or head-down signal, Then no ticket and no fault, only a nudge.
 4. Given two urgent signals within 5 minutes, Then one urgent message is sent.

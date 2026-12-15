@@ -5,7 +5,7 @@ Owner: `identity` (accounts, sessions, settings, consents, keys, the sign-in all
 ## 1. Sign-in and the allowlist
 
 - The only sign-in method is Google with a Gmail address. There is no magic link, no invitation link and no sample-account button.
-- The admin keeps an **allowlist** of Gmail addresses (`50-admin.md`). A Google account whose verified address is not on the list is refused with a plain message and no account is created. `identity.max_users` caps the list.
+- The admin keeps an **allowlist** of email addresses (`50-admin.md`). The verified address of the Google account is compared with the list whatever its domain (a Google account that is not `@gmail.com` is accepted if listed); one that is not on the list is refused with a plain message and no account is created. `identity.max_users` caps the number of allowlist entries. The first admin from the initial setup is added to the allowlist automatically.
 - Sessions last `identity.session_ttl_days`. The gateway is the only external entry point and verifies the session.
 - Google scope for Sheets and Calendar integration is the narrow `drive.file` scope plus Calendar events (see `41-sync.md`); that is a separate consent from sign-in.
 
@@ -17,7 +17,8 @@ Account state machine: `allowed` -> `onboarding` -> `active`; also `suspended` (
 | `onboarding` | every required setup item is complete and the commitment is signed | `active` |
 | `onboarding` | the user signs in again before finishing | `onboarding`, resumed at the first incomplete step |
 | `active` | admin suspends or removes the address from the allowlist | `suspended` |
-| `suspended` | admin restores | `active` |
+| `allowed` / `onboarding` | admin removes the address from the allowlist | `suspended` |
+| `suspended` | admin restores (or re-adds the address) | `active`, or `onboarding` if setup was never finished |
 
 A suspended account keeps its penalty ledger; suspended and due penalties are never erased. The user cannot delete the account from the web.
 
@@ -33,7 +34,7 @@ Time zone change: every clock time the user set (blocks, routines, quiet hours, 
 
 Versioned consents with a text version: `camera` (face analysis in the browser), `wake_photo` (photo through chat and an LLM provider), `evidence` (evidence files read with the help of the user's model), `email` (forwarded bank mail), `bank` (reading transaction facts), `google_sync` (Sheets and Google Calendar), `apple_calendar_sync` (Apple Calendar through CalDAV, with an app-specific password).
 
-`camera`, `email` and `bank` are **required**: they are given in first-time setup and cannot be revoked while the account is active. If the browser blocks the camera, a monitored session cannot start, the user is warned on the spot with the steps to allow it, and a monitored block that starts without a session is handled as a late start (`21-monitor.md`). `wake_photo` is required while the wake-up routine is at `commit`. The sync consents are optional and revocable; revoking stops that feature at once.
+`camera`, `email` and `bank` are **required**: they are given in first-time setup and cannot be revoked while the account is active. If the browser blocks the camera, a monitored session cannot start, the user is warned on the spot with the steps to allow it, and a monitored block that starts without a session is handled as a late start (`21-monitor.md`). `wake_photo` is required while the wake-up routine is at `commit` and is asked when the user raises wake-up to `commit`. `evidence` is asked on the first evidence upload. The sync consents are optional and revocable; revoking stops that feature at once.
 
 ## 4. Keys and tokens
 
@@ -60,7 +61,7 @@ Shown only on the first sign-in, and resumed if it was left unfinished; never sh
    - Camera permission (required): passes when a preview frame is analysed on the device.
    - Google or Apple Calendar (optional).
 4. **Bank mail** (required): the user commits that bank receipts arrive at the sign-in Gmail address; creates at least one `penalty_savings` account (the default kind of the first account) and one `spending` account with every field of `10-budget.md`; follows the Gmail forwarding guide to the per-user address (`11-ingest.md`); sends one test transaction, and the step passes when `ingest` reads it.
-5. **Commitment:** review and sign the commitment contract; trial mode starts.
+5. **Commitment:** review and sign the commitment contract; trial mode starts at the next week start (`12-rules.md` section 5).
 
 Everything entered is stored once in the owning service and shown later on its editing screen; nothing is asked again.
 
