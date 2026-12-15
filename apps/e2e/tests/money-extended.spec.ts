@@ -14,13 +14,13 @@ import { at, merchantReceipt, openRunningCycle, START, step, TAIL } from "../sup
  * the trial, the trial settlement, a payment by transfer code, and the surplus
  * split of the closing cycle.
  *
- * The scenario seeds trial.weeks = 1 and trial.final_appeal_hours = 0 like the happy path. Money
+ * The scenario seeds trial.weeks = 1 like the happy path. Money
  * rules are decided by the services; this file only drives them (signed bank mails through the
  * real ingest webhook, the services' own routes, the simulated clock) and checks the outcome.
  * Its own bookkeeping of what was spent (`spent`) is kept apart from the services' totals, so
  * the surplus is checked against an independent sum.
  */
-const TRIAL = { weeks: 1, installmentsK: 1, finalAppealHours: 0 } as const;
+const TRIAL = { weeks: 1, installmentsK: 1 } as const;
 const pct = SETTINGS["penalty.overspend_percent"].default;
 // Spec 12: penalty = excess x penalty.overspend_percent / 100. Every excess used below is a
 // multiple of 100, so the division is exact and no rounding rule is repeated here.
@@ -327,7 +327,7 @@ it("money, extended: failure branches, debts, appeals, trial settlement and surp
   await step(
     "week 1 closes: debt written off, three overspends found, penalties suspended",
     async () => {
-      // Schedule closes the week at its boundary, an hour before the trial ends.
+      // Schedule closes the week at its boundary, before the trial ends (it starts at the next Monday, 2026-12-06T17:00Z).
       await world.clock.advanceTo("2026-12-08T02:00:00.000Z");
       const record = await world.record();
       await world.emit("week.closed", {
@@ -390,7 +390,7 @@ it("money, extended: failure branches, debts, appeals, trial settlement and surp
 
   await step("trial settlement: the trial ends and every suspended penalty falls due", async () => {
     expect(world.types()).not.toContain("trial.ended");
-    await world.clock.advanceTo("2026-12-08T05:00:00.000Z");
+    await world.clock.advanceTo("2026-12-13T18:00:00.000Z");
     expect(world.types().filter((t) => t === "trial.ended" || t === "trial.settled")).toEqual([
       "trial.ended",
       "trial.settled",

@@ -11,8 +11,8 @@ import { MONEY_USER, startMoneyWorld, type MoneyWorld } from "../support/money-w
  * booked once each, an overspend closes a week as a penalty that is suspended because the
  * trial is running, the trial ends and settles, the penalty becomes due and a transfer pays it.
  *
- * The scenario seeds trial.weeks = 1 and trial.final_appeal_hours = 0, so the trial ends one
- * week after the contract is signed and the final appeal window is closed at once.
+ * The scenario seeds trial.weeks = 1. Signed on Tuesday 2026-12-01, the trial starts at the next
+ * Monday week start (2026-12-06T17:00Z), ends a week later and settles at once, with no review window.
  *
  * Money rules are decided by the services; this file only drives them with signed bank mails
  * through the real ingest webhook and checks the outcome. Chat is emulated by publishing the
@@ -28,7 +28,7 @@ async function step(name: string, run: () => Promise<void>): Promise<void> {
 }
 
 const START = "2026-12-01T03:00:00.000Z";
-const TRIAL = { weeks: 1, installmentsK: 1, finalAppealHours: 0 } as const;
+const TRIAL = { weeks: 1, installmentsK: 1 } as const;
 // Bank mail times are local (UTC+7); these fall inside week 1 of the cycle (UTC days).
 const at = (day: number, hourUtc: number) =>
   new Date(Date.parse("2026-12-01T00:00:00.000Z") + day * DAY_MS + hourUtc * 3_600_000);
@@ -277,7 +277,7 @@ it("money: funding, coded spend, unknown spend, card payment, overspend, suspend
     "simulated time passes the trial end: trial.ended and trial.settled follow",
     async () => {
       expect(world.types()).not.toContain("trial.ended");
-      await world.clock.advanceTo("2026-12-08T05:00:00.000Z");
+      await world.clock.advanceTo("2026-12-13T18:00:00.000Z");
       const order = world.types().filter((t) => t === "trial.ended" || t === "trial.settled");
       expect(order).toEqual(["trial.ended", "trial.settled"]);
       const settled = world.ofType("trial.settled")[0]!.payload as { totalVnd: number };
