@@ -749,10 +749,11 @@ async function sendUrgentOnce(
 /**
  * Idempotent escalation job: (1) the first urgent message goes through notify (web banner) unless
  * another one went out within `monitor.urgent_min_gap_minutes`; (2) after the chat delay the same
- * message is sent as a chat message and the ticket is `escalated`; (3) after the silence delay the
- * ticket is `expired` and the informational `reason.expired` is emitted (the fault exists since the
- * ticket opened; rules times out a silent fault itself), but only for a ticket whose urgent message was delivered. The chat delay counts from the ticket creation,
- * the silence delay from the delivered first send. State changes after the events are published. `now` is a parameter.
+ * message is sent as a chat message and the ticket is `escalated`; (3) after the silence delay a
+ * ticket whose urgent message was delivered is `expired` with an informational `reason.expired`
+ * (the fault exists since the ticket opened; rules times out a silent fault itself).
+ * The chat delay counts from the ticket creation, the silence delay from the delivered first send.
+ * State changes after the events are published. `now` is a parameter.
  */
 export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ failed: string[] }> {
   const failed: string[] = [];
