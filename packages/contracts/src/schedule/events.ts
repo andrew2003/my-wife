@@ -68,6 +68,8 @@ export const scheduleEvents = {
     faultType: FaultTypeSchema,
     occurredAt: IsoDateTimeSchema,
     minutesLate: z.number().int().positive(),
+    /** Weight of this routine (`routine.commit.<routine>`, else the global one); wins over the global weight. */
+    weight: z.number().int().nonnegative().optional(),
   }),
   "routine.wake_challenge_sent": z.object({ challengeId: IdSchema, sentAt: IsoDateTimeSchema }),
   "routine.wake_photo_received": z.object({ challengeId: IdSchema, receivedAt: IsoDateTimeSchema }),
