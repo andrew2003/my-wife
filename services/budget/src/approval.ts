@@ -1,12 +1,14 @@
 import type { BankAccount, BudgetCategory, BudgetCycle, EventEnvelope } from "@my-wife/contracts";
 import type { SampleBudgetStore } from "./onboarding";
 import { issueFundingCode } from "./transfer-codes";
+import { validatePlan } from "./plan-checks";
 
 export type ApproveErrorCode =
   | "budget.cycle_not_found"
   | "budget.cycle_not_draft"
   | "budget.contract_not_signed"
-  | "budget.account_unconfirmed";
+  | "budget.account_unconfirmed"
+  | "budget.plan_invalid";
 
 export interface TransferRequest {
   bankAccountId: string;
@@ -80,6 +82,10 @@ export function createCycleApprover(deps: ApproverDeps) {
     if (record.cycle.state !== "draft" && !retry) return fail("budget.cycle_not_draft");
 
     if (!retry) {
+      // A plan with a problem cannot be signed or approved (spec 60-web section 7).
+      const checks = validatePlan(record);
+      if (!checks.ok) return fail("budget.plan_invalid", { problems: checks.problems });
+
       const signed = record.signedContracts.some(
         (c) => c.contractId === input.commitmentId && c.cycleId === input.cycleId,
       );

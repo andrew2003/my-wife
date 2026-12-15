@@ -54,6 +54,7 @@ import {
   createUnknownSpendHandlers,
   type UnknownSpendDeps,
 } from "./unknown-spend";
+import { validatePlan } from "./plan-checks";
 import {
   createOnboardingHandler,
   MemorySampleBudgetStore,
@@ -406,6 +407,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     "budget.cycle_not_draft": 409,
     "budget.contract_not_signed": 409,
     "budget.account_unconfirmed": 409,
+    "budget.plan_invalid": 409,
   };
   // The gateway has verified the session and forwards the user id (see decisions.md).
   app.post("/budget/cycles/approve", async (req, reply) => {
@@ -420,6 +422,19 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     const result = await approveCycle({ userId, ...body.data });
     if (!result.ok) return reply.code(STATUS[result.error.code] ?? 400).send(result);
     return result;
+  });
+  // The checks box: every problem of the draft plan with a link to its field.
+  app.get("/budget/plan/checks", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const record = await store.find(userId);
+    if (!record) {
+      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+    }
+    const checks = validatePlan(record);
+    return { ok: true, data: { canSign: checks.ok, problems: checks.problems } };
   });
   const publishPlan = createPlanPublisher({
     store,

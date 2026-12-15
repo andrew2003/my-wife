@@ -13,5 +13,11 @@
   "budget.category.bank_fees": "Phí ngân hàng",
   "budget.sample.account.spending": "Tài khoản chi tiêu",
   "budget.sample.account.savings": "Tài khoản tiết kiệm",
-  "budget.sample.account.penalty_savings": "Tài khoản tiết kiệm tiền phạt"
+  "budget.sample.account.penalty_savings": "Tài khoản tiết kiệm tiền phạt",
+  "budget.plan_check.category_without_account": "Danh mục {category} chưa có tài khoản ngân hàng.",
+  "budget.plan_check.categories_sum_mismatch": "Tổng số tiền các danh mục là {actualVnd} VND, nhưng tổng của chu kỳ là {expectedVnd} VND.",
+  "budget.plan_check.category_name_empty": "Có một danh mục chưa có tên.",
+  "budget.plan_check.plan_missing": "Kế hoạch chu kỳ chưa có tổng.",
+  "budget.plan_check.invalid_amount": "Số tiền phải là số nguyên VND, từ 0 trở lên.",
+  "budget.plan_check.week_limits_exceed_total": "Tổng hạn mức các tuần là {actualVnd} VND, vượt tổng của chu kỳ là {expectedVnd} VND."
 }
