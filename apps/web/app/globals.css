@@ -45,6 +45,12 @@ body {
   margin: 0;
   font-family: var(--mw-font-ui);
 }
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
 .signin {
   max-width: 24rem;
   margin: 4rem auto;
