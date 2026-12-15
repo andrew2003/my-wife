@@ -16,11 +16,16 @@ export interface ChannelLink {
 export interface ChannelLinkStore {
   findByUser(userId: string, channel: ChannelKind): ChannelLink | undefined;
   findByExternalId(channel: ChannelKind, externalId: string): ChannelLink | undefined;
+  /** Adds a link; a user has one link per channel, so an existing one is replaced. */
+  add(link: ChannelLink): void;
 }
 
 export class InMemoryChannelLinkStore implements ChannelLinkStore {
   private links: ChannelLink[] = [];
   add(link: ChannelLink): void {
+    this.links = this.links.filter(
+      (l) => !(l.userId === link.userId && l.channel === link.channel),
+    );
     this.links.push(link);
   }
   findByUser(userId: string, channel: ChannelKind) {
@@ -38,7 +43,7 @@ export interface ChatContext {
 }
 
 export interface PublishedEvent {
-  name: "notify.sent" | "notify.reply_received" | "notify.question_expired";
+  name: "notify.sent" | "notify.reply_received" | "notify.question_expired" | "channel.linked";
   payload: unknown;
   /** Chat context of inbound events; not part of the contract payload. */
   context?: ChatContext;

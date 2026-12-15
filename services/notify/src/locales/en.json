@@ -1,5 +1,6 @@
 {
   "notify.test_message": "Notification channel connected.",
+  "notify.channel_linked": "Your bot is connected.",
   "notify.question.budget_category": "Which category does this payment belong to?",
   "notify.question.routine_checkin": "How did your routine go?",
   "notify.question.carry_over": "What should we do with the unfinished task?",

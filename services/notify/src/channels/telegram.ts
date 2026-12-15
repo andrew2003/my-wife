@@ -14,6 +14,27 @@ export interface TelegramChannelOptions {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type TelegramJson = any;
 
+/** One Bot API call. Errors never carry the URL, so the token cannot leak through them. */
+export async function callTelegramApi(
+  baseUrl: string,
+  token: string,
+  method: string,
+  body: unknown,
+): Promise<TelegramJson> {
+  let res: Response;
+  try {
+    res = await fetchWithPolicy(`${baseUrl}/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(`telegram ${method} failed: network error`);
+  }
+  if (!res.ok) throw new Error(`telegram ${method} failed with HTTP ${res.status}`);
+  return res.json();
+}
+
 /** Button callback data is `<questionId>:<value>`. */
 function parseButton(data: string): { questionId: string; value: string } | null {
   const i = data.indexOf(":");
@@ -24,15 +45,8 @@ function parseButton(data: string): { questionId: string; value: string } | null
 export function createTelegramChannel(opts: TelegramChannelOptions): MenuChannel {
   const challenges = new Map<string, string>();
 
-  const api = async (method: string, body: unknown): Promise<TelegramJson> => {
-    const res = await fetchWithPolicy(`${opts.baseUrl}/bot${opts.token}/${method}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`telegram ${method} failed with HTTP ${res.status}`);
-    return res.json();
-  };
+  const api = (method: string, body: unknown): Promise<TelegramJson> =>
+    callTelegramApi(opts.baseUrl, opts.token, method, body);
 
   const sendText = async (
     target: string,
@@ -104,9 +118,15 @@ export function createTelegramChannel(opts: TelegramChannelOptions): MenuChannel
       if (!res.ok) throw new Error(`telegram file download failed with HTTP ${res.status}`);
       return new Uint8Array(await res.arrayBuffer());
     },
+    /** `userToken` is the six-digit code shown on the screen; the user sends it to their bot. */
     async link(userToken, raw: TelegramJson) {
-      if (raw?.message?.text !== `/start ${userToken}`)
-        throw new Error("link token does not match");
+      const text = raw?.message?.text;
+      if (
+        typeof text !== "string" ||
+        text.trim() !== userToken ||
+        raw.message.chat?.type !== "private"
+      )
+        throw new Error("link code does not match");
       return { externalId: String(raw.message.chat.id) };
     },
     async health() {
