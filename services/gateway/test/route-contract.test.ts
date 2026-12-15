@@ -1,0 +1,385 @@
+/**
+ * Route-contract test (MW-258, issue #656, ADR 0041).
+ *
+ * Every route the web calls is listed in docs/web-data-map.md. For each one this test proves:
+ *  1. the gateway forwards the path to the service that owns it,
+ *  2. that service registers the route (its source is scanned for `app.<method>("<path>")`),
+ *  3. when the contract has a response schema for it, a response passed through the gateway
+ *     validates against that schema.
+ * A route that fails (1) or (2) must be in KNOWN_GAPS with the backend gap that will add it.
+ * A gap that starts to exist fails the test, so the table can only shrink.
+ */
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "@my-wife/config";
+import {
+  ActionItemsResponseSchema,
+  BankSenderMapResponseSchema,
+  ConsentListResponseSchema,
+  DebtListResponseSchema,
+  GetSettingsResponseSchema,
+  InboxResponseSchema,
+  ListFaultsResponseSchema,
+  ListPenaltiesResponseSchema,
+  SessionResponseSchema,
+  StartLinkResponseSchema,
+  SyncStatusResponseSchema,
+} from "@my-wife/contracts";
+import { createApp } from "../src/index";
+
+type Schema = { safeParse(value: unknown): { success: boolean; error?: { message: string } } };
+
+type Service =
+  | "gateway"
+  | "identity"
+  | "budget"
+  | "schedule"
+  | "rules"
+  | "ai"
+  | "notify"
+  | "ingest"
+  | "monitor"
+  | "sync";
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+type WebRoute = {
+  method: Method;
+  /** Path as the web calls it, with `:param` segments. */
+  path: string;
+  /** Service that must serve it. */
+  owner: Service;
+  /** Contract response schema, when one exists. */
+  schema?: Schema;
+  /** Valid `data` payload for the schema; sent by the stub upstream. */
+  fixture?: unknown;
+};
+
+const user = {
+  id: "u1",
+  email: "a@example.com",
+  role: "user",
+  state: "active",
+  locale: "vi",
+  lastSeenAt: null,
+};
+const sessionData = { user, expiresAt: "2026-02-01T00:00:00.000Z" };
+
+const r = (
+  method: Method,
+  path: string,
+  owner: Service,
+  schema?: Schema,
+  fixture?: unknown,
+): WebRoute => ({ method, path, owner, schema, fixture });
+
+/** Every route named in docs/web-data-map.md, with the service the data map says serves it. */
+const WEB_ROUTES: WebRoute[] = [
+  // gateway and identity
+  r("GET", "/api/me", "gateway", SessionResponseSchema, sessionData),
+  r("PUT", "/api/profile/locale", "identity"),
+  r("GET", "/api/settings", "identity", GetSettingsResponseSchema, { values: {} }),
+  r("PUT", "/api/settings", "identity"),
+  r("GET", "/api/settings/time-zone-switch", "identity"),
+  r("GET", "/api/sender-map", "identity", BankSenderMapResponseSchema, { entries: [] }),
+  r("GET", "/api/consents", "identity", ConsentListResponseSchema, { consents: [] }),
+  r("POST", "/api/consents", "identity"),
+  r("DELETE", "/api/consents/:kind", "identity"),
+  r("POST", "/api/invitations/accept", "identity"),
+  r("GET", "/api/onboarding/checklist", "identity"),
+  r("GET", "/api/onboarding/progress", "identity"),
+  r("POST", "/api/onboarding/steps", "identity"),
+  r("POST", "/api/onboarding/setup-answers", "identity"),
+  r("POST", "/api/onboarding/finish", "identity"),
+  r("GET", "/api/auth/google", "identity"),
+  // ai
+  r("GET", "/api/keys", "ai"),
+  r("POST", "/api/keys", "ai"),
+  r("POST", "/api/chat/message", "ai"),
+  r("POST", "/api/ai/remarks", "ai"),
+  r("GET", "/api/ai/commands/custom", "ai"),
+  r("POST", "/api/ai/commands/custom", "ai"),
+  r("POST", "/api/ai/commands/custom/try", "ai"),
+  r("DELETE", "/api/ai/commands/custom/:name", "ai"),
+  // notify
+  r("GET", "/api/notify/action-items", "notify", ActionItemsResponseSchema, { items: [] }),
+  r("GET", "/api/notify/inbox", "notify", InboxResponseSchema, { items: [], nextCursor: null }),
+  r("POST", "/api/notify/questions/answer", "notify"),
+  r("GET", "/api/notify/commands/suggest", "notify"),
+  r("GET", "/api/notify/channels/telegram", "notify"),
+  r("POST", "/api/notify/channels/telegram", "notify"),
+  // ingest
+  r("GET", "/api/ingest/bank-mail-settings", "ingest"),
+  r("PUT", "/api/ingest/bank-mail-settings/:accountId", "ingest"),
+  r("POST", "/api/ingest/bank-mail-settings/:accountId/test", "ingest"),
+  r("GET", "/api/ingest/forwarding/pending", "ingest"),
+  r("GET", "/api/ingest/receipts/:id", "ingest"),
+  r("POST", "/api/ingest/receipts/:id/confirm-template", "ingest"),
+  // monitor
+  r("POST", "/api/monitor/sessions/start", "monitor"),
+  r("POST", "/api/monitor/sessions/:id/end", "monitor"),
+  r("POST", "/api/monitor/breaks/start", "monitor"),
+  r("POST", "/api/monitor/heartbeat", "monitor"),
+  r("POST", "/api/monitor/reasons", "monitor"),
+  r("GET", "/api/monitor/tickets/open", "monitor"),
+  // sync
+  r("GET", "/api/sync/status", "sync", SyncStatusResponseSchema, { links: [] }),
+  r("GET", "/api/sync/calendar/status", "sync"),
+  r("POST", "/api/sync/calendar/now", "sync"),
+  r("POST", "/api/sync/link/start", "sync", StartLinkResponseSchema, {
+    authorizationUrl: "https://accounts.example.com/auth",
+  }),
+  // budget
+  r("GET", "/api/budget/overview", "budget"),
+  r("GET", "/api/budget/debts", "budget", DebtListResponseSchema, { debts: [] }),
+  r("POST", "/api/budget/debts", "budget"),
+  r("GET", "/api/budget/over-limit", "budget"),
+  r("GET", "/api/budget/plan/checks", "budget"),
+  r("GET", "/api/budget/sheet", "budget"),
+  r("POST", "/api/budget/sheet/cells", "budget"),
+  r("GET", "/api/budget/transfers", "budget"),
+  r("POST", "/api/budget/cycles/next-draft", "budget"),
+  r("POST", "/api/budget/balance-snapshots", "budget"),
+  r("POST", "/api/budget/transactions/:id/category", "budget"),
+  // rules
+  r("GET", "/api/contracts/status", "rules"),
+  r("POST", "/api/contracts/sign", "rules"),
+  r("GET", "/api/faults", "rules", ListFaultsResponseSchema, { faults: [] }),
+  r("POST", "/api/faults/:id/answer", "rules"),
+  r("GET", "/api/penalties", "rules", ListPenaltiesResponseSchema, {
+    penalties: [],
+    suspendedTotalVnd: 0,
+  }),
+  r("GET", "/api/rewards", "rules"),
+  // schedule
+  r("GET", "/api/checklist", "schedule"),
+  r("POST", "/api/tasks/start", "schedule"),
+  r("POST", "/api/tasks/complete", "schedule"),
+  r("POST", "/api/tasks/:id/finish-early", "schedule"),
+  r("POST", "/api/tasks/:id/leave", "schedule"),
+  r("GET", "/api/sessions/active", "schedule"),
+  r("GET", "/api/sessions/:id", "schedule"),
+  r("POST", "/api/sessions/:id/stop", "schedule"),
+  r("GET", "/api/wake/today", "schedule"),
+  r("GET", "/api/weeks/current", "schedule"),
+  r("GET", "/api/weeks/:id/review", "schedule"),
+  r("GET", "/api/timetable-rows", "schedule"),
+  r("POST", "/api/timetable-rows", "schedule"),
+  r("PUT", "/api/timetable-rows/:id", "schedule"),
+  r("GET", "/api/timetable-rows/day/:date", "schedule"),
+  r("POST", "/api/timetable-rows/:id/open", "schedule"),
+  r("POST", "/api/timetable-rows/:id/cancel-pending", "schedule"),
+  r("GET", "/api/days-off", "schedule"),
+  r("POST", "/api/days-off", "schedule"),
+  r("DELETE", "/api/days-off/:date", "schedule"),
+  r("GET", "/api/routines", "schedule"),
+  r("POST", "/api/routines/level-changes", "schedule"),
+  r("DELETE", "/api/routines/level-changes/:routineId", "schedule"),
+  r("POST", "/api/routines/checkins", "schedule"),
+];
+
+/**
+ * Routes that do not work yet. The key is `METHOD path`; the value names the backend gap in
+ * docs/web-data-map.md ("Backend gaps") that will add it. ADR 0041 describes the rule: a gap
+ * that starts to exist fails the test until it is removed here, so this table only shrinks.
+ */
+const KNOWN_GAPS: Record<string, string> = {
+  "GET /api/auth/google": "B-02 identity: OAuth start and callback routes",
+  "GET /api/monitor/tickets/open": "B-19 monitor: open urgent ticket",
+  "POST /api/notify/questions/answer": "B-33 notify: answer a quick reply",
+  "POST /api/invitations/accept":
+    "no gap id in the data map: the gateway lists it as public but identity has no such route; raise with the architect",
+  "GET /api/rewards": "B-23 rules: reward progress route",
+  "GET /api/days-off": "B-15 gateway: forward /days-off to schedule",
+  "POST /api/days-off": "B-15 gateway: forward /days-off to schedule",
+  "DELETE /api/days-off/:date": "B-15 gateway: forward /days-off to schedule",
+  "GET /api/routines": "B-15 gateway: forward /routines to schedule",
+  "POST /api/routines/level-changes": "B-15 gateway: forward /routines to schedule",
+  "DELETE /api/routines/level-changes/:routineId": "B-15 gateway: forward /routines to schedule",
+  "POST /api/routines/checkins": "B-15 gateway: forward /routines to schedule",
+};
+
+const keyOf = (route: Pick<WebRoute, "method" | "path">) => `${route.method} ${route.path}`;
+const sample = (path: string) => path.replace(/:[A-Za-z]+/g, "x1");
+const canonical = (path: string) => path.replace(/:[A-Za-z]+/g, ":p");
+
+const SERVICES_DIR = join(__dirname, "..", "..");
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    return statSync(full).isDirectory() ? sourceFiles(full) : full.endsWith(".ts") ? [full] : [];
+  });
+}
+
+/**
+ * Routes a service registers, found by scanning its source for `.get("/x")`, `.post<...>("/x")`,
+ * a path held in a `const NAME = "/x"` constant, and a `for (const [url] of [...]) app.post(url`
+ * loop. A route registered any other way is invisible here and shows up as missing.
+ */
+function registeredRoutes(service: Service): Set<string> {
+  const found = new Set<string>();
+  const add = (method: string, path: string) =>
+    found.add(`${method.toUpperCase()} ${canonical(path)}`);
+  const direct = /\.(get|post|put|delete|patch)(?:<[^()]*>)?\(\s*(?:["`](\/[^"`]*)["`]|([A-Z_]+))/g;
+  const loop =
+    /for \(const \[(\w+)[^\]]*\] of \[([\s\S]*?)\] as const\)\s*\w+\.(get|post|put|delete|patch)\(\1/g;
+  const files = sourceFiles(join(SERVICES_DIR, service, "src")).map((f) => readFileSync(f, "utf8"));
+  const constants = new Map<string, string>();
+  for (const text of files) {
+    for (const m of text.matchAll(/const ([A-Z_]+)\s*=\s*["`](\/[^"`]*)["`]/g)) {
+      constants.set(m[1] as string, m[2] as string);
+    }
+  }
+  for (const text of files) {
+    for (const m of text.matchAll(direct)) {
+      const path = m[2] ?? constants.get(m[3] as string);
+      if (path) add(m[1] as string, path);
+    }
+    for (const m of text.matchAll(loop)) {
+      for (const p of (m[2] as string).matchAll(/["`](\/[^"`]*)["`]/g)) {
+        add(m[3] as string, p[1] as string);
+      }
+    }
+  }
+  return found;
+}
+
+const registry = new Map<Service, Set<string>>();
+function serves(service: Service, method: Method, upstreamPath: string): boolean {
+  if (!registry.has(service)) registry.set(service, registeredRoutes(service));
+  const wanted = upstreamPath.split("/");
+  return [...registry.get(service)!].some((entry) => {
+    const [m, path = ""] = entry.split(" ");
+    const segments = path.split("/");
+    return (
+      m === method &&
+      segments.length === wanted.length &&
+      segments.every((seg, i) => seg === ":p" || seg === wanted[i])
+    );
+  });
+}
+
+type Call = { url: string; method: string };
+
+function build(fixture?: unknown) {
+  const calls: Call[] = [];
+  const fetchFn = (async (url: string, init: RequestInit = {}) => {
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    if (url === "http://identity/sessions/verify")
+      return json(200, { ok: true, data: sessionData });
+    calls.push({ url, method: init.method ?? "GET" });
+    return json(200, { ok: true, data: fixture ?? {} });
+  }) as unknown as typeof fetch;
+  const names: Service[] = [
+    "identity",
+    "budget",
+    "schedule",
+    "rules",
+    "ai",
+    "notify",
+    "ingest",
+    "monitor",
+    "sync",
+  ];
+  const upstreams = Object.fromEntries(names.map((n) => [n, `http://${n}`])) as Record<
+    string,
+    string
+  >;
+  const app = createApp(
+    loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }),
+    {},
+    {
+      fetch: fetchFn,
+      upstreams: upstreams as unknown as NonNullable<Parameters<typeof createApp>[2]>["upstreams"],
+    },
+  );
+  return { app, calls };
+}
+
+/** Drives one route through the gateway and reports where it went. */
+async function probe(route: WebRoute) {
+  const { app, calls } = build(route.fixture);
+  const res = await app.inject({
+    method: route.method,
+    url: sample(route.path),
+    headers: { cookie: "mw_session=good" },
+    payload: route.method === "GET" || route.method === "DELETE" ? undefined : {},
+  });
+  await app.close();
+  const call = calls[0];
+  const upstream = call ? new URL(call.url) : undefined;
+  return {
+    res,
+    service: upstream?.hostname as Service | undefined,
+    upstreamPath: upstream?.pathname,
+  };
+}
+
+/** Why a route is not working, or undefined when it exists end to end. */
+async function problem(route: WebRoute): Promise<string | undefined> {
+  const { service, upstreamPath } = await probe(route);
+  if (route.owner === "gateway") return undefined;
+  if (service !== route.owner) {
+    return `the gateway forwards it to ${service ?? "nobody"}, not ${route.owner}`;
+  }
+  if (!serves(route.owner, route.method, upstreamPath ?? "")) {
+    return `${route.owner} does not register ${route.method} ${upstreamPath}`;
+  }
+  return undefined;
+}
+
+describe("web route contract (docs/web-data-map.md)", () => {
+  const working = WEB_ROUTES.filter((route) => !(keyOf(route) in KNOWN_GAPS));
+
+  it.each(working.map((route) => [keyOf(route), route] as const))(
+    "route exists at the gateway: %s",
+    async (name, route) => {
+      const why = await problem(route);
+      expect(
+        why,
+        `route missing: ${name}: ${why}. Fix it or add it to KNOWN_GAPS.`,
+      ).toBeUndefined();
+    },
+  );
+
+  it.each(working.filter((route) => route.schema).map((route) => [keyOf(route), route] as const))(
+    "response validates against its contract schema: %s",
+    async (name, route) => {
+      const { res } = await probe(route);
+      expect(res.statusCode, name).toBe(200);
+      const parsed = route.schema!.safeParse(res.json());
+      expect(parsed.success, `${name}: ${parsed.error?.message ?? ""}`).toBe(true);
+    },
+  );
+
+  it.each(Object.entries(KNOWN_GAPS))("known gap still missing: %s (%s)", async (name, gap) => {
+    const route = WEB_ROUTES.find((candidate) => keyOf(candidate) === name);
+    expect(route, `KNOWN_GAPS lists ${name}, which is not in WEB_ROUTES`).toBeDefined();
+    const why = await problem(route!);
+    expect(
+      why,
+      `${name} now exists (gap ${gap}); remove it from KNOWN_GAPS so the list shrinks`,
+    ).toBeDefined();
+  });
+
+  it("lists every route and path named in docs/web-data-map.md", () => {
+    const doc = readFileSync(join(__dirname, "..", "..", "..", "docs", "web-data-map.md"), "utf8");
+    const known = new Set(WEB_ROUTES.map((route) => canonical(route.path)));
+    const missing = new Set<string>();
+    for (const m of doc.matchAll(/`([^`]*\/api\/[^`]*)`/g)) {
+      for (const part of (m[1] as string).split(/[\s,]+/)) {
+        if (!part.startsWith("/api/") || part.includes("*")) continue;
+        const path = canonical(part.split("?")[0] as string).replace(/\/$/, "");
+        if (!known.has(path)) {
+          missing.add(path);
+        }
+      }
+    }
+    expect([...missing], "paths in the data map missing from WEB_ROUTES").toEqual([]);
+  });
+});
