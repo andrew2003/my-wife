@@ -30,5 +30,12 @@
   "commands.desc.stressed": "Cho em biết anh đang căng thẳng.",
   "commands.desc.angry": "Cho em biết anh đang giận.",
   "commands.desc.reason": "Nêu lý do cho việc bị lỡ.",
-  "notify.todo_digest": "Bạn có {count} việc cần làm. Mở danh sách Việc cần làm để xem."
+  "notify.todo_digest": "Bạn có {count} việc cần làm. Mở danh sách Việc cần làm để xem.",
+  "notify.discord.command_link": "Liên kết cuộc trò chuyện này bằng mã sáu chữ số.",
+  "notify.discord.option_code": "Mã sáu chữ số hiển thị trong ứng dụng.",
+  "notify.discord.command_photo": "Gửi một ảnh, ví dụ ảnh thức dậy.",
+  "notify.discord.option_file": "Ảnh cần gửi.",
+  "notify.discord.link_invalid": "Mã không hợp lệ. Hãy bắt đầu liên kết lại.",
+  "notify.discord.not_linked": "Cuộc trò chuyện này chưa được liên kết. Hãy dùng lệnh link với mã trong ứng dụng.",
+  "notify.discord.received": "Đã nhận."
 }
