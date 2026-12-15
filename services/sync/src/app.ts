@@ -157,6 +157,18 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       if (!user) return reply.code(401).send(unauthorized());
       return { ok: true, data: coordinator.status(user) };
     });
+
+    app.get("/sync/calendar/reconciliation", async (req, reply) => {
+      const user = calendarUser(req.headers["x-user-id"]);
+      if (!user) return reply.code(401).send(unauthorized());
+      return { ok: true, data: coordinator.reconciliation(user) ?? null };
+    });
+
+    app.get("/sync/calendar/action-items", async (req, reply) => {
+      const user = calendarUser(req.headers["x-user-id"]);
+      if (!user) return reply.code(401).send(unauthorized());
+      return { ok: true, data: { items: coordinator.actionItems(user) } };
+    });
   }
   return app;
 }
