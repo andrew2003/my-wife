@@ -89,6 +89,7 @@ function readCookie(header: string | undefined, name: string): string | undefine
 
 const unauthorized = { ok: false, error: { code: "gateway.unauthorized" } } as const;
 const forbidden = { ok: false, error: { code: "gateway.forbidden" } } as const;
+const freshRequired = { ok: false, error: { code: "gateway.fresh_session_required" } } as const;
 const badRequest = { ok: false, error: { code: "gateway.bad_path" } } as const;
 const unavailable = { ok: false, error: { code: "gateway.upstream_unavailable" } } as const;
 
@@ -168,11 +169,16 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
         });
         if (!verified.ok) return reply.code(401).send(unauthorized);
         const session = (await verified.json()) as {
-          data: { user: { id: string; role?: string } };
+          data: { user: { id: string; role?: string }; fresh?: boolean };
         };
 
         if (isUnder(normalized.key, ADMIN_PREFIXES) && session.data.user.role !== "admin") {
           return reply.code(403).send(forbidden);
+        }
+
+        // Admin screens need a recent sign-in; a missing answer counts as stale (fail closed).
+        if (isUnder(normalized.key, ADMIN_PREFIXES) && session.data.fresh !== true) {
+          return reply.code(401).send(freshRequired);
         }
 
         if (normalized.key === "/me") return reply.code(200).send(session);
