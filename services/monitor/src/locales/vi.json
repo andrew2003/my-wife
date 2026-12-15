@@ -7,5 +7,7 @@
   "monitor.nudge.drowsy": "Bạn có vẻ buồn ngủ. Uống một ly nước hoặc đi bộ một chút sẽ giúp ích.",
   "monitor.taper.question": "Bạn đã có {weeks} tuần liên tiếp không vi phạm. Sẵn sàng chuyển từ {from} sang {to} chưa?",
   "monitor.taper.accept": "Có, giảm mức giám sát",
-  "monitor.taper.decline": "Chưa"
+  "monitor.taper.decline": "Chưa",
+  "monitor.camera.blocked_warning": "Camera đang bị chặn nên phiên tập trung chưa bắt đầu. Hãy cho phép camera cho trang này trong cài đặt trình duyệt (biểu tượng ổ khóa cạnh thanh địa chỉ, chọn Camera, rồi Cho phép), tải lại trang và bắt đầu lại. Nếu không bắt đầu kịp, khối này sẽ bị tính là bắt đầu trễ.",
+  "monitor.urgent.late_start": "Bạn chưa bắt đầu phiên tập trung cho khối việc sau {minutes} phút kể từ lúc khối bắt đầu. Hãy bắt đầu ngay và cho mình biết có chuyện gì nhé."
 }
