@@ -36,7 +36,15 @@ function setup() {
     if (url === "http://identity/sessions/verify") {
       const token = JSON.parse(String(init.body)).token;
       if (token === "admin")
-        return json(200, { ok: true, data: { ...session.data, user: { ...user, role: "admin" } } });
+        return json(200, {
+          ok: true,
+          data: { ...session.data, fresh: true, user: { ...user, role: "admin" } },
+        });
+      if (token === "stale-admin")
+        return json(200, {
+          ok: true,
+          data: { ...session.data, fresh: false, user: { ...user, role: "admin" } },
+        });
       return token === "good"
         ? json(200, session)
         : json(401, { ok: false, error: { code: "identity.invalid_session" } });
@@ -320,6 +328,20 @@ describe("gateway admin guard", () => {
     const { app } = setup();
     const res = await (await app).inject({ method: "GET", url: "/api/admin/users" });
     expect(res.statusCode).toBe(401);
+  });
+
+  it("requires a fresh sign-in for an admin session older than the limit", async () => {
+    const { app, calls } = setup();
+    const res = await (
+      await app
+    ).inject({
+      method: "GET",
+      url: "/api/admin/users",
+      headers: { cookie: `${SESSION_COOKIE}=stale-admin` },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual({ ok: false, error: { code: "gateway.fresh_session_required" } });
+    expect(calls.filter((c) => c.url.includes("/admin"))).toHaveLength(0);
   });
 
   it("forwards an admin session to identity", async () => {

@@ -891,7 +891,14 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       return fail(reply, 401, "identity.invalid_session");
     return {
       ok: true,
-      data: { user: publicUser(user), expiresAt: new Date(payload.exp * 1000).toISOString() },
+      data: {
+        user: publicUser(user),
+        expiresAt: new Date(payload.exp * 1000).toISOString(),
+        // Admin screens need a sign-in within admin.fresh_session_minutes (spec 50 section 1).
+        fresh:
+          now().getTime() - new Date(stored.createdAt).getTime() <=
+          setting("admin.fresh_session_minutes") * 60_000,
+      },
     };
   });
 
