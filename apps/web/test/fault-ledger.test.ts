@@ -22,18 +22,21 @@ const fault = (over: Record<string, unknown>) => ({
   weightSnapshot: 2,
   points: 2,
   status: "recorded",
+  outcome: null,
+  faultDeadline: "2026-11-30T00:00:00.000Z",
   waiver: null,
   systemCause: null,
   ...over,
 });
 const faults = [
   fault({}),
-  fault({ id: F2, type: "tab_away", points: 1, reasonRef: F3, status: "appealed" }),
+  fault({ id: F2, type: "tab_away", points: 1, reasonRef: F3, status: "under_review" }),
   fault({
     id: F3,
     type: "wake_late",
     points: 0,
-    status: "waived_system",
+    status: "final",
+    outcome: "waived_system",
     waiver: "admin_incident",
   }),
 ];
@@ -102,7 +105,7 @@ describe("fault ledger", () => {
 describe("fault helpers", () => {
   it("allows an appeal only on recorded faults", () => {
     expect(canAppealFault("recorded")).toBe(true);
-    for (const s of ["pending_reason", "appealed", "upheld", "overturned", "waived_system"]) {
+    for (const s of ["pending_reason", "under_review", "final"]) {
       expect(canAppealFault(s as never)).toBe(false);
     }
   });

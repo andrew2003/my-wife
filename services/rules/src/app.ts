@@ -1,25 +1,12 @@
 import type { AppConfig } from "@my-wife/config";
 import {
-  AppealFrameRequestSchema,
-  DecideAppealRequestSchema,
-  IdSchema,
-  OpenAppealRequestSchema,
   parseEvent,
   SETTINGS,
   SignContractRequestSchema,
-  type ConsentKind,
   type EventEnvelope,
   type EventPayload,
 } from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
-import {
-  createAppealService,
-  InMemoryAppealStore,
-  type AppealFrameStore,
-  type AppealRecord,
-  type AppealSettings,
-  type AppealStore,
-} from "./appeal";
 import {
   createCycleContractService,
   InMemoryCycleContractStore,
@@ -61,19 +48,6 @@ import {
   type RewardStore,
 } from "./reward";
 
-function toAppealView(a: AppealRecord) {
-  return {
-    id: a.id,
-    subjectKind: a.subjectKind,
-    subjectId: a.subjectId,
-    status: a.status,
-    reasonText: a.reasonText,
-    openedAt: a.openedAt,
-    windowEndsAt: a.windowEndsAt,
-    hasEvidenceFrame: a.hasEvidenceFrame,
-  };
-}
-
 export const SERVICE_NAME = "rules";
 
 export type RulesDeps = ServiceDeps & {
@@ -106,13 +80,6 @@ export type RulesDeps = ServiceDeps & {
   rewardStore?: RewardStore;
   /** Reward streak, amount and target in force; registry defaults when absent. */
   readRewardSettings?: (userId: string, at: Date) => Promise<RewardSettings>;
-  appealStore?: AppealStore;
-  /** Short-lived store for the consented appeal frame; frames are refused when absent. */
-  appealFrameStore?: AppealFrameStore;
-  /** Reads whether the user holds a consent (identity); every consent is missing when absent. */
-  hasConsent?: (userId: string, kind: ConsentKind) => Promise<boolean>;
-  /** Reads the user's appeal settings (`appeal.window_hours`); registry defaults when absent. */
-  readAppealSettings?: (userId: string) => Promise<AppealSettings>;
   /** Reads the user's trial settings (identity `GET /settings`); registry defaults when absent. */
   readTrialSettings?: (userId: string) => Promise<TrialSettings>;
   cycleContractStore?: CycleContractStore;
@@ -124,6 +91,11 @@ declare module "fastify" {
   interface FastifyInstance {
     /** The trial job; the caller (scheduler or test clock) passes `now`. */
     runTrialJob?: (now: Date) => Promise<void>;
+    /**
+     * The fault job: times out silent faults, finalises faults past their deadline, then issues
+     * the penalty and the reward of every week whose faults are all final.
+     */
+    runFaultJob?: (now: Date) => Promise<void>;
   }
 }
 
@@ -170,10 +142,6 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     publish: deps.publish,
     readSettings: deps.readTrialSettings,
     onSettled: (userId, lines, now) => settlePenalties(userId, lines, now),
-    isHeld: async (userId, entryId) => {
-      const p = penaltyStore.list(userId).find((e) => e.id === entryId);
-      return !!p && (!!p.appealId || !!p.reversedAt);
-    },
     onPublishError: (err) =>
       app.log.error(
         { err: err instanceof Error ? err.message : "unknown" },
@@ -305,6 +273,12 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       ),
   });
 
+  app.decorate("runFaultJob", async (now: Date) => {
+    await faults.runJob(now);
+    await weeklyPenalties.runDeferred(now);
+    await rewards.runDeferred(now);
+  });
+
   /** Internal entry for the bus bridge: `week.closed` unlocks the clean-week reward. */
   app.post("/events/week-closed-reward", async (req, reply) => {
     const parsed = parseEvent(req.body);
@@ -345,7 +319,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const list = penaltyStore.list(userId).filter((p) => !p.reversedAt);
+    const list = penaltyStore.list(userId);
     const suspendedTotalVnd = list
       .filter((p) => p.status === "suspended")
       .reduce((sum, p) => sum + p.amountVnd, 0);
@@ -394,90 +368,6 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     const faults = page.items.map(({ honestReason: _honest, ...f }) => f);
     const nextCursor = page.next === null ? null : Buffer.from(page.next).toString("base64url");
     return { ok: true, data: { faults, nextCursor } };
-  });
-
-  const appeals = createAppealService({
-    store: deps.appealStore ?? new InMemoryAppealStore(),
-    frameStore: deps.appealFrameStore,
-    hasConsent: deps.hasConsent,
-    faultStore,
-    penaltyStore,
-    publish: deps.publish,
-    readSettings: deps.readAppealSettings,
-    onPublishError: (err) =>
-      app.log.error(
-        { err: err instanceof Error ? err.message : "unknown" },
-        "appeal event publish failed; it will be retried",
-      ),
-  });
-
-  app.post("/appeals", async (req, reply) => {
-    const userId = req.headers["x-user-id"];
-    if (typeof userId !== "string" || userId === "") {
-      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
-    }
-    const body = OpenAppealRequestSchema.extend({ penaltyId: IdSchema.optional() }).safeParse(
-      req.body,
-    );
-    if (!body.success) {
-      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
-    }
-    const now = (deps.now ?? (() => new Date()))();
-    const result = await appeals.open(userId, body.data, now);
-    if (!result.ok) {
-      return reply.code(409).send({ ok: false, error: { code: result.error } });
-    }
-    return { ok: true, data: { appeal: toAppealView(result.appeal) } };
-  });
-
-  // The single consented frame of an appeal; deleted when the appeal is decided.
-  app.post("/appeals/frame", async (req, reply) => {
-    const userId = req.headers["x-user-id"];
-    if (typeof userId !== "string" || userId === "") {
-      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
-    }
-    const body = AppealFrameRequestSchema.safeParse(req.body);
-    if (!body.success) {
-      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
-    }
-    const now = (deps.now ?? (() => new Date()))();
-    const result = await appeals.attachFrame(
-      userId,
-      body.data.appealId,
-      body.data.frameBase64,
-      now,
-    );
-    if (!result.ok) {
-      const code =
-        result.error === "rules.appeal_not_found"
-          ? 404
-          : result.error === "rules.consent_missing"
-            ? 403
-            : 409;
-      return reply.code(code).send({ ok: false, error: { code: result.error } });
-    }
-    return { ok: true, data: { appeal: toAppealView(result.appeal) } };
-  });
-
-  // Decisions are made by code or by the user's accountability rules, never by the AI; this
-  // route is internal (not forwarded by the gateway).
-  app.post("/appeals/decide", async (req, reply) => {
-    const userId = req.headers["x-user-id"];
-    if (typeof userId !== "string" || userId === "") {
-      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
-    }
-    const body = DecideAppealRequestSchema.safeParse(req.body);
-    if (!body.success) {
-      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
-    }
-    const now = (deps.now ?? (() => new Date()))();
-    const { appealId, outcome, note } = body.data;
-    const result = await appeals.decide(userId, appealId, outcome, now, note);
-    if (!result.ok) {
-      const code = result.error === "rules.appeal_not_found" ? 404 : 409;
-      return reply.code(code).send({ ok: false, error: { code: result.error } });
-    }
-    return { ok: true, data: { appeal: toAppealView(result.appeal) } };
   });
 
   /** Internal entry for the bus bridge: `cycle.opened` requires a new signed contract. */

@@ -35,9 +35,9 @@ function summaryPorts(over: Partial<SummaryPorts> = {}): SummaryPorts {
       anomalies: 1,
     }),
     faults: async () => [
-      { occurredAt: "2026-11-25T03:00:00Z", points: 3, status: "recorded" },
-      { occurredAt: "2026-11-10T03:00:00Z", points: 9, status: "recorded" },
-      { occurredAt: "2026-11-26T03:00:00Z", points: 5, status: "overturned" },
+      { occurredAt: "2026-11-25T03:00:00Z", points: 3, status: "final", outcome: "kept" },
+      { occurredAt: "2026-11-10T03:00:00Z", points: 9, status: "final", outcome: "kept" },
+      { occurredAt: "2026-11-26T03:00:00Z", points: 0, status: "final", outcome: "accepted" },
     ],
     penalties: async () => ({ suspendedTotalVnd: 70000 }),
     ...over,

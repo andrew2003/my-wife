@@ -27,12 +27,22 @@ function weekClosed(n: number, firstDay: string, userId = USER): EventEnvelope {
   } as EventEnvelope;
 }
 
+type FaultState =
+  | "kept"
+  | "partly_accepted"
+  | "accepted"
+  | "waived_system"
+  | "pending_reason"
+  | "recorded"
+  | "under_review";
+
 function fault(
   n: number,
   occurredAt: string,
   points: number,
-  status: FaultLedgerEntry["status"] = "recorded",
+  state: FaultState = "kept",
 ): FaultLedgerEntry {
+  const open = state === "pending_reason" || state === "recorded" || state === "under_review";
   return {
     id: `f0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
     type: "no_face",
@@ -41,7 +51,9 @@ function fault(
     reasonRef: null,
     weightSnapshot: 2,
     points,
-    status,
+    status: open ? state : "final",
+    outcome: open ? null : state,
+    faultDeadline: "2026-12-07T00:00:00.000Z",
     waiver: null,
     systemCause: null,
     honestReason: false,
@@ -65,7 +77,7 @@ function setup(settings: RewardSettings = DEFAULT_REWARD_SETTINGS) {
     list.forEach((f) =>
       faultStore.insertOnce(userId, f, { id: `a-${f.id}`, faultId: f.id } as never),
     );
-  return { svc, published, addFaults, failNext: (v: boolean) => (failPublish = v) };
+  return { svc, faultStore, published, addFaults, failNext: (v: boolean) => (failPublish = v) };
 }
 
 describe("evaluateReward (table)", () => {
@@ -181,11 +193,11 @@ describe("week.closed reward", () => {
     expect(t.published).toEqual([]);
   });
 
-  it("ignores waived, overturned, other-week and other-user faults", async () => {
+  it("ignores waived, accepted, other-week and other-user faults", async () => {
     const t = setup();
     t.addFaults([
       fault(1, "2026-12-01T10:00:00.000Z", 3, "waived_system"),
-      fault(2, "2026-12-02T10:00:00.000Z", 3, "overturned"),
+      fault(2, "2026-12-02T10:00:00.000Z", 3, "accepted"),
       fault(3, "2026-12-08T10:00:00.000Z", 3),
     ]);
     t.addFaults([fault(4, "2026-12-01T10:00:00.000Z", 3)], "22222222-2222-4222-8222-222222222222");
@@ -194,21 +206,41 @@ describe("week.closed reward", () => {
   });
 
   it.each([
-    ["recorded", false],
-    ["appealed", false],
-    ["upheld", false],
-    ["pending_reason", false],
+    ["kept", false],
+    ["partly_accepted", false],
     ["waived_system", true],
-    ["waived_card", true],
-    ["overturned", true],
-    ["expired", true],
-  ] as const)("a fault with status %s makes the week clean: %s", async (status, clean) => {
+    ["accepted", true],
+  ] as const)("a final fault with outcome %s makes the week clean: %s", async (status, clean) => {
     const t = setup();
     t.addFaults([fault(1, "2026-12-01T10:00:00.000Z", 3, status)]);
     const r = await t.svc.onWeekClosed(weekClosed(1, "2026-11-30"), NOW);
     expect(r.clean).toBe(clean);
     expect(r.unlocked).toBe(clean);
   });
+
+  it.each(["pending_reason", "recorded", "under_review"] as const)(
+    "a %s fault in the week holds the reward back until it is final",
+    async (state) => {
+      const t = setup();
+      t.addFaults([fault(1, "2026-12-06T23:00:00.000Z", 2, state)]);
+      const r = await t.svc.onWeekClosed(weekClosed(1, "2026-11-30"), NOW);
+      expect(r).toMatchObject({ waiting: true, unlocked: false });
+      expect(t.published).toEqual([]);
+      expect(await t.svc.runDeferred(NOW)).toEqual([]);
+      t.faultStore.transition(
+        USER,
+        "f0000000-0000-4000-8000-000000000001",
+        [state],
+        "final",
+        { id: "x", faultId: "f", action: "fault.final", at: NOW.toISOString(), detail: {} },
+        { outcome: "accepted", points: 0 },
+      );
+      const done = await t.svc.runDeferred(NOW);
+      expect(done).toHaveLength(1);
+      expect(done[0]).toMatchObject({ waiting: false, clean: true, unlocked: true });
+      expect(t.published).toHaveLength(1);
+    },
+  );
 
   it("a redelivery does not emit twice, and a failed publish is retried", async () => {
     const t = setup();

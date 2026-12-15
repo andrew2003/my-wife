@@ -99,30 +99,31 @@ function setup(incidents: IncidentWindow[], incidentWaiver = true) {
 }
 
 describe("fault inside an admin incident", () => {
-  it("becomes waived_system with cause admin_incident, audit and fault.waived", async () => {
+  it("becomes waived_system with cause admin_incident, audit and fault.final", async () => {
     const { svc, store, events } = setup([win()]);
     const r = await svc.onFaultDetected(env(detected()), T0);
-    expect(r.status).toBe("waived_system");
+    expect(r.status).toBe("final");
     expect(store.list(USER)[0]).toMatchObject({
-      status: "waived_system",
+      status: "final",
+      outcome: "waived_system",
       waiver: "admin_incident",
       systemCause: `incident:${INC}`,
     });
     expect(store.audit(USER).map((a) => a.action)).toEqual(["fault.waived_system"]);
-    expect(events.map((e) => e.type)).toEqual(["fault.waived"]);
-    expect(events[0]!.payload).toMatchObject({ cause: "admin_incident", kind: "system" });
+    expect(events.map((e) => e.type)).toEqual(["fault.final"]);
+    expect(events[0]!.payload).toMatchObject({ cause: "admin_incident", outcome: "waived_system" });
   });
 
-  it("outside the incident stays recorded", async () => {
+  it("outside the incident stays open (pending_reason)", async () => {
     const { svc } = setup([win()]);
     const r = await svc.onFaultDetected(env(detected({ occurredAt: iso(2 * H) })), T0);
-    expect(r.status).toBe("recorded");
+    expect(r.status).toBe("pending_reason");
   });
 
   it("is not waived when the user setting admin.incident_waiver_default is off", async () => {
     const { svc } = setup([win()], false);
     const r = await svc.onFaultDetected(env(detected()), T0);
-    expect(r.status).toBe("recorded");
+    expect(r.status).toBe("pending_reason");
   });
 
   it("an outage overlap keeps its own cause", async () => {

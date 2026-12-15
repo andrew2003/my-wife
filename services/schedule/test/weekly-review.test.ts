@@ -239,17 +239,18 @@ describe("weekly review", () => {
     await post(
       app,
       "/events/ledger",
-      ledger("fault.waived", "fw-1", {
+      ledger("fault.final", "fw-1", {
         faultId: "f1",
+        outcome: "waived_system",
+        points: 0,
         cause: "heartbeat_gap_outage",
-        kind: "system",
       }),
     );
     const res = await app.inject({ method: "GET", url: `/weeks/${weekId}/review`, headers: H });
     expect(res.json().data.review.faults.totalPoints).toBe(4);
   });
 
-  it("drops a fault waived by an overturned appeal from the review", async () => {
+  it("drops a fault accepted on review from the review", async () => {
     const { appP, setNow } = setup();
     const app = await appP;
     const weekId = await plannedWeek(app);
@@ -260,7 +261,7 @@ describe("weekly review", () => {
     await post(
       app,
       "/events/ledger",
-      ledger("fault.waived", "fw-2", { faultId: "f1", cause: "appeal", kind: "system" }),
+      ledger("fault.final", "fw-2", { faultId: "f1", outcome: "accepted", points: 0, cause: null }),
     );
     const res = await app.inject({ method: "GET", url: `/weeks/${weekId}/review`, headers: H });
     const faults = res.json().data.review.faults;

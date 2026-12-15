@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { IdSchema, IsoDateTimeSchema, NonNegativeVndSchema, PrioritySchema } from "../common";
 import {
-  AppealStatusSchema,
+  FaultOutcomeSchema,
   FaultStatusSchema,
   FaultTypeSchema,
   PenaltySourceSchema,
@@ -18,6 +18,10 @@ export const FaultEntrySchema = z.object({
   weightSnapshot: z.number().int().nonnegative(),
   points: z.number().int().nonnegative(),
   status: FaultStatusSchema,
+  /** Set once the fault is `final`; null before. */
+  outcome: FaultOutcomeSchema.nullable(),
+  /** The last moment the user may still add a reason or evidence. */
+  faultDeadline: IsoDateTimeSchema,
   waiver: WaiverCauseSchema.nullable(),
   systemCause: z.string().nullable(),
 });
@@ -60,11 +64,12 @@ export const CommitmentContractSchema = z.object({
   }),
 });
 
+/** Deprecated: no appeal subsystem remains in `rules`; ai and web still import this until their own issues land. */
 export const AppealSchema = z.object({
   id: IdSchema,
   subjectKind: z.enum(["fault", "classification", "wake_photo_grade", "trial_summary"]),
   subjectId: IdSchema,
-  status: AppealStatusSchema,
+  status: z.enum(["open", "upheld", "overturned"]),
   reasonText: z.string().min(1),
   openedAt: IsoDateTimeSchema,
   windowEndsAt: IsoDateTimeSchema,

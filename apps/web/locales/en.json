@@ -209,6 +209,8 @@
   "fault.type.bedtime_missed": "Missed bedtime",
   "fault.status.pending_reason": "Waiting for reason",
   "fault.status.recorded": "Recorded",
+  "fault.status.under_review": "Under review",
+  "fault.status.final": "Final",
   "fault.status.appealed": "Under appeal",
   "fault.status.upheld": "Appeal rejected",
   "fault.status.overturned": "Appeal won",

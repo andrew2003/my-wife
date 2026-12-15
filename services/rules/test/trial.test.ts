@@ -174,14 +174,14 @@ describe("trial lifecycle", () => {
     expect(settled[0]!.payload).toEqual({ totalVnd: 50_001, installmentsK: 2 });
   });
 
-  it("entries under an open appeal stay suspended and are not settled", async () => {
+  it("settles every suspended entry together and totals them", async () => {
     const { store, service, events } = setup();
     await service.onContractSigned(signed(), T0);
-    store.addSuspended(USER, [entry("a", 30_000), { ...entry("b", 20_000), appealOpen: true }]);
+    store.addSuspended(USER, [entry("a", 30_000), entry("b", 20_000)]);
     await service.runJob(new Date(T0.getTime() + 100 * WEEK));
-    expect(store.entries(USER).map((e) => e.status)).toEqual(["due", "suspended"]);
+    expect(store.entries(USER).map((e) => e.status)).toEqual(["due", "due"]);
     expect(events.find((e) => e.type === "trial.settled")!.payload).toMatchObject({
-      totalVnd: 30_000,
+      totalVnd: 50_000,
     });
   });
 
@@ -213,52 +213,6 @@ describe("trial lifecycle", () => {
     await service.runJob(later);
     await service.runJob(later);
     expect(events.map((e) => e.type)).toEqual(["trial.started", "trial.ended", "trial.settled"]);
-  });
-
-  describe("held entries (appeal open or reversed)", () => {
-    function withHeld(held: Set<string>, opts = { installmentsK: 2 }) {
-      const events: EventEnvelope[] = [];
-      const store = new InMemoryTrialStore();
-      const service = createTrialService({
-        store,
-        publish: (e) => void events.push(e),
-        newId: ids(),
-        readSettings: async () => ({ weeks: 1, finalAppealHours: 0, ...opts }),
-        isHeld: async (_u, id) => held.has(id),
-      });
-      return { events, store, service };
-    }
-    it("settles only unheld entries and totals only what was settled", async () => {
-      const held = new Set(["b"]);
-      const { events, store, service } = withHeld(held);
-      await service.onContractSigned(signed(), T0);
-      store.addSuspended(USER, [entry("a", 30_000), entry("b", 20_000)]);
-      await service.runJob(new Date(T0.getTime() + 2 * WEEK));
-      expect(store.entries(USER).map((e) => e.status)).toEqual(["due", "suspended"]);
-      expect(events.find((e) => e.type === "trial.ended")!.payload).toMatchObject({
-        suspendedTotalVnd: 30_000,
-      });
-      expect(events.find((e) => e.type === "trial.settled")!.payload).toEqual({
-        totalVnd: 30_000,
-        installmentsK: 2,
-      });
-    });
-    it("settles a released entry on a later run without a second trial.settled", async () => {
-      const held = new Set(["b"]);
-      const { events, store, service } = withHeld(held);
-      await service.onContractSigned(signed(), T0);
-      store.addSuspended(USER, [entry("a", 30_000), entry("b", 20_001)]);
-      await service.runJob(new Date(T0.getTime() + 2 * WEEK));
-      held.delete("b");
-      const later = new Date(T0.getTime() + 3 * WEEK);
-      await service.runJob(later);
-      await service.runJob(later);
-      const b = store.entries(USER)[1]!;
-      expect(b.status).toBe("due");
-      expect(b.installments.map((i) => i.amountVnd)).toEqual([10_000, 10_001]);
-      expect(b.installments[0]!.dueDate).toBe(later.toISOString());
-      expect(events.filter((e) => e.type === "trial.settled")).toHaveLength(1);
-    });
   });
 
   describe("turning the trial off early", () => {

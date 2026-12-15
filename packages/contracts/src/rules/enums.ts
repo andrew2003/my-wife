@@ -15,32 +15,24 @@ export const FaultTypeSchema = z.enum([
 export type FaultType = z.infer<typeof FaultTypeSchema>;
 
 export const FaultReasonKindSchema = z.enum(["none", "honest", "quota_exceeded"]);
-export const FaultStatusSchema = z.enum([
-  "pending_reason",
-  "recorded",
-  "appealed",
-  "upheld",
-  "overturned",
-  "waived_system",
-  "waived_card",
-  "expired",
-]);
+/** Four states of one fault card (docs/spec/12-rules.md, "Fault life cycle"). */
+export const FaultStatusSchema = z.enum(["pending_reason", "recorded", "under_review", "final"]);
 export type FaultStatus = z.infer<typeof FaultStatusSchema>;
+
+/** How a `final` fault ended. `kept` also covers a deadline that passed with the points it had. */
+export const FaultOutcomeSchema = z.enum(["accepted", "partly_accepted", "kept", "waived_system"]);
+export type FaultOutcome = z.infer<typeof FaultOutcomeSchema>;
 
 export const WaiverCauseSchema = z.enum([
   "admin_incident",
   "heartbeat_gap_outage",
   "misread",
   "special_mode",
-  "appeal",
 ]);
 
 export const PenaltySourceSchema = z.enum(["overspend", "monitoring", "routine", "withdrawal"]);
 export const PenaltyStatusSchema = z.enum(["suspended", "due", "paid"]);
 export type PenaltyStatus = z.infer<typeof PenaltyStatusSchema>;
-
-export const AppealStatusSchema = z.enum(["open", "upheld", "overturned"]);
-export const AppealOutcomeSchema = z.enum(["upheld", "overturned"]);
 
 export const TrialStateSchema = z.enum(["off", "active", "final_appeal", "settled"]);
 

@@ -103,9 +103,14 @@ export function recordLedgerEvent(store: LedgerStore, event: EventEnvelope): boo
       });
       return true;
     }
-    case "fault.waived":
-      store.waiveFault(event.userId, (event as EventEnvelope<"fault.waived">).payload.faultId);
+    case "fault.final": {
+      // A final fault that was accepted on review or waived by the system leaves the totals.
+      const p = (event as EventEnvelope<"fault.final">).payload;
+      if (p.outcome === "accepted" || p.outcome === "waived_system") {
+        store.waiveFault(event.userId, p.faultId);
+      }
       return true;
+    }
     case "overspend.detected": {
       const p = (event as EventEnvelope<"overspend.detected">).payload;
       store.addOverspend({

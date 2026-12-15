@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
-import type { FaultStore } from "./fault";
+import { countsTowardWeek, type FaultStore } from "./fault";
 import type { PenaltyService } from "./penalty";
 import {
   DEFAULT_WEEKLY_PENALTY_SETTINGS,
@@ -19,7 +19,7 @@ export function weekWindow(firstDay: string): { from: Date; to: Date } {
 
 /**
  * The stored result of one week for one user. It keeps every input of the computation (fault
- * ids, thresholds, cap, carried debt), so an appeal can re-run it and get the same output.
+ * ids, thresholds, cap, carried debt), so the week can be re-run and get the same output.
  * A week is computed once; later changes to faults never rewrite it.
  */
 export type WeeklyPenaltyRecord = {
@@ -82,7 +82,11 @@ export class InMemoryWeeklyPenaltyStore implements WeeklyPenaltyStore {
 export type WeeklyPenaltyResult = Pick<
   WeeklyPenaltyRecord,
   "weekId" | "points" | "carriedInVnd" | "rawPenaltyVnd" | "issuedVnd" | "carryOutVnd" | "penaltyId"
-> & { duplicate: boolean };
+> & {
+  duplicate: boolean;
+  /** True while a fault of the week is not `final`: nothing is computed or issued yet. */
+  waiting: boolean;
+};
 
 export type WeeklyPenaltyServiceDeps = {
   faultStore: Pick<FaultStore, "list">;
@@ -124,7 +128,21 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
     return out.penaltyId;
   }
 
-  const view = (r: WeeklyPenaltyRecord, duplicate: boolean): WeeklyPenaltyResult => ({
+  /**
+   * Week closes that arrived while a fault of the week was not `final`, by `userId|weekId`.
+   * `runDeferred` retries them. In memory like the stores around it; a persistent version is
+   * a follow-up together with the Drizzle stores.
+   */
+  const deferred = new Map<string, EventEnvelope>();
+  const deferKey = (e: EventEnvelope) =>
+    `${e.userId}|${(e.payload as EventPayload<"week.closed">).weekId}`;
+
+  const view = (
+    r: WeeklyPenaltyRecord,
+    duplicate: boolean,
+    waiting = false,
+  ): WeeklyPenaltyResult => ({
+    waiting,
     weekId: r.weekId,
     points: r.points,
     carriedInVnd: r.carriedInVnd,
@@ -137,13 +155,34 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
 
   return {
     /**
-     * Consumes `week.closed`: sums the `recorded` fault points of the user's week (waived,
-     * appealed, overturned and pending faults do not count), computes the penalty with the
+     * Consumes `week.closed`: waits until every fault of the user's week is `final`, then sums
+     * the points of the faults (outcomes `accepted` and `waived_system` do not count), computes the penalty with the
      * thresholds, the cap and the carried debt, stores the computation, and issues one
      * `monitoring` ledger entry when the amount is above zero. Once per (user, week): a
      * redelivery returns the stored result and only completes an event still owed.
      */
     async onWeekClosed(event: EventEnvelope, now: Date): Promise<WeeklyPenaltyResult> {
+      const result = await compute(event, now);
+      if (result.waiting) deferred.set(deferKey(event), event);
+      else deferred.delete(deferKey(event));
+      return result;
+    },
+
+    /** Computes the penalty of every waiting week whose faults are all `final` by now. */
+    async runDeferred(now: Date): Promise<WeeklyPenaltyResult[]> {
+      const done: WeeklyPenaltyResult[] = [];
+      for (const [key, event] of [...deferred]) {
+        const result = await compute(event, now);
+        if (result.waiting) continue;
+        deferred.delete(key);
+        done.push(result);
+      }
+      return done;
+    },
+  };
+
+  async function compute(event: EventEnvelope, now: Date): Promise<WeeklyPenaltyResult> {
+    {
       const { userId } = event;
       const p = event.payload as EventPayload<"week.closed">;
       const existing = deps.weeklyStore.find(userId, p.weekId);
@@ -153,10 +192,25 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
       }
       const settings = await readSettings(userId, now);
       const { from, to } = weekWindow(p.firstDay);
-      const counted = deps.faultStore.list(userId).filter((f) => {
+      const inWeek = deps.faultStore.list(userId).filter((f) => {
         const t = Date.parse(f.occurredAt);
-        return f.status === "recorded" && t >= from.getTime() && t < to.getTime();
+        return t >= from.getTime() && t < to.getTime();
       });
+      // The week's penalty is issued only when every fault of the week is final.
+      if (inWeek.some((f) => f.status !== "final")) {
+        return {
+          weekId: p.weekId,
+          points: 0,
+          carriedInVnd: 0,
+          rawPenaltyVnd: 0,
+          issuedVnd: 0,
+          carryOutVnd: 0,
+          penaltyId: null,
+          duplicate: false,
+          waiting: true,
+        };
+      }
+      const counted = inWeek.filter(countsTowardWeek);
       const points = counted.reduce((sum, f) => sum + f.points, 0);
       const carriedInVnd = deps.weeklyStore.carriedInto(userId, p.firstDay);
       const result = computeWeeklyPenalty({ points, carriedDebtVnd: carriedInVnd }, settings);
@@ -180,8 +234,8 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
       const stored = deps.weeklyStore.find(userId, p.weekId)!;
       await issue(userId, stored, now);
       return view(deps.weeklyStore.find(userId, p.weekId)!, !inserted);
-    },
-  };
+    }
+  }
 }
 
 export type WeeklyPenaltyService = ReturnType<typeof createWeeklyPenaltyService>;
