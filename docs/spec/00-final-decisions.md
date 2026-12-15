@@ -31,7 +31,7 @@ Use these English terms in identifiers, contracts and documentation.
 | ngân hàng | bank account | An account that holds a group of categories |
 | mã chuyển khoản | transfer code | The memo code that links a transfer to a planned item |
 | đối chiếu | reconciliation | Matching receipts against the weekly plan |
-| bất thường | anomaly | A transaction the bot cannot classify; goes to the anomaly inbox |
+| bất thường | anomaly | A transaction the bot cannot classify; goes to the anomaly inbox, shown in the web as "unusual transactions" |
 | biên lai lạ | unknown receipt | A receipt whose template has not been learned yet |
 | mẫu biên lai | receipt template | A learned parser for one sender and layout; `learning` or `trusted` |
 | đối soát số dư | balance reconciliation | Weekly comparison of expected and actual account balances |
@@ -45,7 +45,7 @@ Use these English terms in identifiers, contracts and documentation.
 | chế độ thử | trial mode | Initial period in which penalties are suspended |
 | bản cam kết | commitment contract | The per-cycle summary of rules the user signs |
 | khoá nới lỏng | loosening lock | Loosening a rule takes effect only from the next week or cycle |
-| TKB | schedule | The weekly timetable of tasks |
+| TKB | schedule | The weekly timetable of tasks; a timetable block is either a `task` or a `routine_block` |
 | nhịp ngày | daily rhythm | Morning top-three pick and evening reflection |
 | luật dồn việc | carry-over rule | What happens to an unfinished task |
 | giám sát | focus monitoring | Required web presence and camera checks during work windows |
@@ -54,7 +54,7 @@ Use these English terms in identifiers, contracts and documentation.
 | lý do | reason | The user's explanation, with per-type quotas |
 | điểm lỗi / sổ lỗi | fault points / fault ledger | Accumulated hard faults |
 | mốc phạt | penalty threshold | Fault-point level that triggers a penalty |
-| thẻ miễn | waiver | A limited number of forgiven faults per week |
+| thẻ miễn | waiver | A limited number of forgiven faults per week; not offered (`fault.waivers_per_week` is 0); kept only as a setting for a later decision |
 | trả lời lỗi | fault answer | The reason and the evidence the user sends on a fault's card; replaces the separate appeal |
 | bằng chứng | evidence | A file (image or PDF) of a kind accepted for the fault type, checked by code |
 | việc cần xử lý | action item | Something the user must act on, computed from state; disappears when resolved |

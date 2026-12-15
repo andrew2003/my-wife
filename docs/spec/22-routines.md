@@ -15,9 +15,9 @@ Per routine (sleep, wake-up, each meal, exercise, others the user adds): `off`, 
 
 Defaults in the starter template: sleep and meals at `track`; wake-up at `remind`, and the user opts into `commit`. A routine not enabled never appears.
 
-Level changes: raising a level takes effect immediately; raising to `commit` asks for confirmation. Lowering from `commit` is loosening: it is stored as a pending change, shown on the routine card with a "cancel change" action, and applied by the system at the start of the next week, so a level cannot be lowered to avoid a fault. Changes between `off`, `remind` and `track` are immediate.
+Level changes: raising a level takes effect immediately; raising to `commit` asks for confirmation. Lowering from `commit` is loosening: it is stored as a pending change, shown on the routine card with a "cancel change" action, and applied by the system at the start of the next week (always next week, whatever `loosening.effective_from` says for budget rules), so a level cannot be lowered to avoid a fault. Changes between `off`, `remind` and `track` are immediate.
 
-Any routine can be set to `commit`. A committed routine has its own settings: the check-in method (`photo_challenge`, `button`, or `web_activity` for bedtime), the grace period in minutes and the fault weight. Missing the check-in after the grace period is the hard fact: `wake_late` for wake-up, `bedtime_missed` for sleep, `routine_missed` for any other routine.
+Any routine can be set to `commit`. A committed routine has its own settings: the check-in method (`photo_challenge`, `button`, or `web_activity` for bedtime), the grace period in minutes and the fault weight. A committed routine's own settings (`routine.commit.<routine>`) win over the global keys; `routine.wake_grace_minutes`, `fault.weight.wake_late` and `fault.weight.bedtime_missed` are only the defaults for wake-up and sleep, and `fault.weight.routine_missed` is the default weight of any other routine. Missing the check-in after the grace period is the hard fact: `wake_late` for wake-up, `bedtime_missed` for sleep, `routine_missed` for any other routine.
 
 ## 2. Blocks
 
@@ -41,6 +41,7 @@ State machine of one night, `sleep_night`:
 | `winddown` | `routine.bedtime_lead_minutes` before bedtime | `bedtime_reminded` | Remind; if a session is active the web shows an end-of-session countdown |
 | `bedtime_reminded` | bedtime | `sleeping` | Web switches to the bedtime screen and stops monitoring; quiet hours start |
 | `sleeping` | web still active after bedtime | `sleeping` | Remind once and label `late_night` (soft) with quick reasons (urgent work, cannot sleep) |
+| `sleeping` | at level `commit` with method `web_activity`: web activity continues past bedtime plus the routine's grace | `sleeping` | Emit `routine.late_detected` with type `bedtime_missed`; a fault opens in `pending_reason` |
 | `sleeping` | wake time | `wake_due` | Send the wake message with "I am up" button, or a challenge photo prompt |
 | `wake_due` | no check-in | `wake_due` | Resend every `routine.wake_nudge_interval_minutes` up to `routine.wake_nudge_max` with escalating tone |
 | `wake_due`/`awaiting_proof` | accepted check-in | `awake` | Wake time = time the accepted proof was sent |
@@ -57,7 +58,7 @@ Optional anti-resleep: a second check-in after `routine.wake_second_check_minute
 3. **Grade:** a vision model checks for a person, open eyes, out of bed and the challenge. Result `pass`, `fail` or `unclear`. `unclear` requests another photo and is never a failure. The grade is a proposal only; the time the accepted photo was sent is the hard fact.
 4. **Record:** wake time = the send time of the passing photo. Reply, for example, "Recorded wake at 6:02, on time" or "14 minutes late". At `commit`, being later than the grace period opens a fault the user can answer with a reason and evidence (`12-rules.md`).
 5. **Privacy:** this photo travels through the chat channel and the LLM provider, so it needs separate consent (`wake_photo`). The server stores only the result and deletes the image after grading; a `fail` photo is kept until the fault it belongs to is final, then deleted.
-6. **No vision model:** the user picks a separate vision-capable model in settings; without one the flow falls back to a button plus a quick question.
+6. **No vision model:** the user enters only the API key; the vision role model is chosen by code from the provider's list (`30-ai.md`). Without a vision-capable model the flow falls back to a button plus a quick question.
 7. The same photo-in-chat mechanism serves other check-ins: offline tasks, meals, exercise.
 
 Limitation shown during onboarding: Do Not Disturb or muted chat can silence the message; the user keeps a phone alarm, and the bot handles what follows: nudging, confirming, logging. First-time setup explains this next to the chat bot connection.

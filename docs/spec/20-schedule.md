@@ -1,6 +1,6 @@
 # Schedule service
 
-Owner: `schedule`. The weekly timetable (`schedule`), tasks, sub-tasks, sessions, templates, recurrences (solar and lunar), the daily rhythm, special modes, and the calendar tab. Routines are a separate layer specified in `22-routines.md`; this service stores their blocks. Focus monitoring is `21-monitor.md`.
+Owner: `schedule`. The timetable sheet, the weekly timetable (`schedule`), tasks, sub-tasks, sessions, templates, recurrences (solar and lunar), the daily rhythm, special modes, and the calendar tab. Routines are a separate layer specified in `22-routines.md`; this service stores their blocks. Focus monitoring is `21-monitor.md`.
 
 ## 1. Entities
 
@@ -15,8 +15,27 @@ Owner: `schedule`. The weekly timetable (`schedule`), tasks, sub-tasks, sessions
 | `daily_rhythm_entry` | `date`, `top_picks[]` (default 3), `reflection` |
 | `special_mode_period` | `kind` (`sick`/`travel`/`holiday`), `from`, `to`, `retroactive` |
 | `routine_block` | owned by routines; fixed or flexible block placed by this service |
+| `timetable_row` | `id`, `start`, `end`, `name`, `type` (`task` or `routine_block`), `monitored` (boolean), `repeat_days[]` (weekdays), `locked` (rows are locked by default in the sheet), `pending_from?` (set when a monitored block is lowered) |
+| `day_off` | `date`, optional `reason`; marked in the week tab of the timetable sheet |
+| `leave_request` | `block_id`, `date`, `reason`, `state` (`requested`, `granted`) |
 
-Monitoring profiles per task: `none`, `checklist_only`, `camera`, `offline_checkin` (see monitor).
+A timetable block is a `task` or a `routine_block`; the timetable sheet edits both. The earlier per-task monitoring profile is replaced by one flag per block: `monitored` or not. Monitored means a focus session is expected (`21-monitor.md`): the camera applies at supervision level `full` on a computer, the checklist applies otherwise. An `offline` task keeps chat check-ins.
+
+## 1a. Timetable sheet
+
+The timetable sheet is the only place to set up days and weeks (`60-web.md` section 5).
+
+- One row per block: start, end, name, type, monitored or not, repeat days. A row may repeat on several weekdays; the week tab only marks days off and never edits blocks.
+- Rows are saved one at a time. Every row is locked until the user opens it with the edit button.
+- Checks run before saving a row and before the whole sheet is accepted, each with a link to the field: overlapping blocks on the same day (error), a block with an end before its start, a missing name or type (completeness). A sheet with a problem cannot be saved as a plan.
+- Tightening (adding a block, turning `monitored` on, widening a monitored block) applies at once. Loosening a monitored block (turning `monitored` off, shortening or removing it) is stored as a pending change shown on the row and applied from the next week start, can be cancelled, and never applies to the current week.
+- A day off removes that day's blocks from the plan, pauses monitoring for the day and creates no `late_start`. Days off are not special modes and use no day quota; they are planned ahead.
+- Export of the timetable to Google Sheets is on demand and never read back (`41-sync.md`).
+
+## 1b. Finished early and ask for leave
+
+- **Finished early:** from a block's details the user ends the block before its end. The session ends, `task.ended` is emitted, the remaining time is free, and no fault arises.
+- **Ask for leave:** from a block's details the user asks to skip a block that has not started, with a reason. It is allowed only for a block that has not started and not for a block already started. A granted leave removes that one occurrence: monitoring is not expected, no `late_start` and no fault. Leave on a monitored block counts against `schedule.leave_per_week` (default 2); beyond it the request is refused with the reason shown. Unused leave does not carry over. Leave is a hard fact stored with its time, so it cannot be requested after the block began.
 
 ## 2. Week state machine
 
@@ -74,7 +93,7 @@ A task with `kind = offline` (meeting, class, exercise) needs no open web app. T
 
 ## 9. Templates and onboarding
 
-The default day template (every time editable) is provided in `40-identity-onboarding.md`. Templates exist for student, regular-hours worker, and freelancer. After one to two weeks the weekly review proposes template changes from actual data.
+The default day template (every time editable) is provided in `40-identity-onboarding.md`. There is one merged setup form and one standard day template (`40-identity-onboarding.md`); there are no separate templates per kind of user. After one to two weeks the weekly review proposes template changes from actual data.
 
 ## 10. Weekly review
 
@@ -82,7 +101,7 @@ Includes: tasks completed vs planned, estimate error, carried tasks, late tasks,
 
 ## 11. Events
 
-Published: `week.planned`, `week.closed`, `task.started`, `task.ended`, `task.carried`, `task.overdue`, `session.started`, `session.ended`, `rhythm.morning_due`, `rhythm.evening_due`, `special_mode.started`, `special_mode.ended`, `ask.carry_over` (question with buttons), `review.ready`.
+Published: `timetable.row_saved`, `leave.requested`, `week.planned`, `week.closed`, `task.started`, `task.ended`, `task.carried`, `task.overdue`, `session.started`, `session.ended`, `rhythm.morning_due`, `rhythm.evening_due`, `special_mode.started`, `special_mode.ended`, `ask.carry_over` (question with buttons), `review.ready`.
 
 Consumed: `cycle.funds_requested`/`cycle.opened` (create money tasks), `penalty.due`/`penalty.paid`, `debt.opened` (payable due date), `user.updated`, `routine.block_placed`.
 
@@ -94,3 +113,8 @@ Consumed: `cycle.funds_requested`/`cycle.opened` (create money tasks), `penalty.
 4. Given the user ticks a task done, Then `task.ended` is emitted and no chat message is sent.
 5. Given a sick day activated for yesterday within 24 hours and under the day quota, Then faults in that period are marked waived with reason `special_mode`.
 6. Given the week boundary, Then budget and schedule share the same first day and `week.closed` is emitted exactly once.
+7. Given two blocks that overlap on the same day, When the user saves a row, Then the save is refused with a link to the field.
+8. Given a monitored block lowered to not monitored on Wednesday, Then the row shows a pending change, the block stays monitored until the week ends, and cancelling removes the pending change.
+9. Given a day off, Then no block of that day is monitored and no `late_start` is created.
+10. Given a leave request for a block that has not started, within `schedule.leave_per_week`, Then no fault arises for that occurrence; given a block already started, Then the request is refused.
+11. Given a user taps "Finished early" on a running block, Then the session ends, `task.ended` is emitted and no fault exists.

@@ -57,7 +57,7 @@ Digest rule: the bot sends an action-item digest only when the list is not empty
 
 ## 5. Web push
 
-PWA web push for urgent messages and the wake-up message; subscriptions stored per device; stale subscriptions are removed when the push service reports them gone.
+PWA web push for urgent messages and the wake-up message. The manifest and service worker exist only to deliver push; no install prompt or install text is shown anywhere. On iOS web push works only after the user adds the site to the home screen, so on iOS the chat channel is the reliable one (documented in the acceptance guide); subscriptions stored per device; stale subscriptions are removed when the push service reports them gone.
 
 ## 6. Data
 

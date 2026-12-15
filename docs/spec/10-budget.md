@@ -69,7 +69,7 @@ Precedence for a single transaction: `wrong_bank` > `amount_mismatch` > `matched
 
 Tolerance: a coded planned transfer is `matched` iff `abs(actual - planned) <= max(planned * tolerance_percent / 100, tolerance_min_vnd)` (symmetric).
 
-Assignment order (first hit wins): full code, category short code, learned payee or merchant rule, then ask the user. An `MW-` coded transaction is assigned directly and the user cannot relabel it (after the week is closed a relabel needs an appeal).
+Assignment order (first hit wins): full code, category short code, learned payee or merchant rule, then ask the user. An `MW-` coded transaction is assigned directly and the user cannot relabel it (after the week is closed a relabel is still allowed: the excess and the next week's limit deduction are recomputed and an audit record is written; there is no appeal window).
 
 | Type | Detection | Handling |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ Opening the next cycle: the wizard shows the income pool total and suggests a bu
 
 ## 7. Where unresolved money lands
 
-Per `docs/decisions.md`: unknown spend after `budget.unknown_deadline_hours`, unallocated cash and overdue receivables are booked to the user's ordered `want` list (the first `want` category with room, else the first), falling back to a visible, appealable system category `unclassified`. Unresolved income stays "unclassified income".
+Per `docs/decisions.md`: unknown spend after `budget.unknown_deadline_hours`, unallocated cash and overdue receivables are booked to the user's ordered `want` list (the first `want` category with room, else the first), falling back to a visible system category `unclassified`, which the user can relabel in the unusual-transactions tab. Unresolved income stays "unclassified income".
 
 ## 8. Overspending, exceptions and surplus
 

@@ -4,13 +4,13 @@ Owner: `identity` (roles and admin API) with admin screens in `apps/web`. A page
 
 ## 1. Roles
 
-`user` and `admin`. The first admin comes from the initial setup. Admin screens need role `admin` and a fresh session. Admin cannot read bank, receipt, chat or camera content, cannot read keys, and cannot change a user's rules; they can only act on the platform and on account access.
+`user` and `admin`. The first admin comes from the initial setup. Admin screens need role `admin` and a fresh session, meaning a sign-in within the last `admin.fresh_session_minutes`. Admin cannot read bank, receipt, chat or camera content, cannot read keys, and cannot change a user's rules; they can only act on the platform and on account access.
 
 ## 2. Functions
 
 | Function | Description |
 | --- | --- |
-| Allowlist | Add, remove and list the Gmail addresses that may sign in; shows whether each has signed in; respects `identity.max_users`. Removing an address suspends its account |
+| Allowlist | Add, remove and list the Gmail addresses that may sign in; shows whether each has signed in; respects `identity.max_users`. Removing an address suspends its account (including one still in `allowed` or `onboarding`); adding it again restores the account |
 | Users | List with state, last seen, feature flags; suspend or reactivate |
 | System errors | View failed jobs, delivery failures, unhealthy channels, parse failures counts, queue depth; no personal content |
 | Incidents | Declare an incident (start, end, scope all or selected services, reason). Faults overlapping it are waived automatically (`waived_system`) in `rules`. Ending an incident closes the interval |
