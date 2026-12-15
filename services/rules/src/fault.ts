@@ -430,7 +430,7 @@ export function createFaultService(deps: FaultServiceDeps) {
 
   /** Full points of a fault nobody answered. */
   const fullPoints = (f: FaultLedgerEntry, settings: FaultSettings) =>
-    scoreFault({ type: f.type, reason: "none" }, settings).points;
+    scoreFault({ type: f.type, reason: "none", weight: f.weightSnapshot }, settings).points;
 
   /** Pending or recorded fault whose deadline passed becomes final with the points it has. */
   async function settleOne(userId: string, f: FaultLedgerEntry, now: Date): Promise<boolean> {
@@ -707,7 +707,11 @@ export function createFaultService(deps: FaultServiceDeps) {
         outcome === "accepted"
           ? 0
           : scoreFault(
-              { type: f.type, reason: outcome === "partly_accepted" ? "honest" : "none" },
+              {
+                type: f.type,
+                reason: outcome === "partly_accepted" ? "honest" : "none",
+                weight: f.weightSnapshot,
+              },
               settings,
             ).points;
       const moved = deps.store.transition(

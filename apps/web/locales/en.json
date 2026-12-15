@@ -207,6 +207,8 @@
   "fault.type.tab_away": "Left the tab",
   "fault.type.wake_late": "Woke up late",
   "fault.type.bedtime_missed": "Missed bedtime",
+  "fault.type.late_start": "Late start",
+  "fault.type.routine_missed": "Routine missed",
   "fault.status.pending_reason": "Waiting for reason",
   "fault.status.recorded": "Recorded",
   "fault.status.under_review": "Under review",
