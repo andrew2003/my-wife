@@ -10,7 +10,7 @@ Google OAuth with the narrow `drive.file` scope (sync only touches files it crea
 
 When a cycle reaches `running`, the service creates a spreadsheet from a template version the user approved. Tabs: budget categories, bank accounts, weekly plan, transaction ledger, surplus and goals. The sheet is written from the database state (idempotent full or range upserts). The same data is shown in the in-app budget sheet; the timetable has its own sheet.
 
-Read-back (setting `sync.sheet_readback_enabled`, default on):
+Read-back (setting `sync.sheet_readback_enabled`, default on). The owner decided (Q-0014 item 2, option B) that read-back stays full: the sheet and the web app are two places to edit the same plan data, and read-back is not narrowed to draft-cycle amounts and notes. The rules below decide what a cell may change:
 
 - Only editable cells are read. Computed and locked cells are protected ranges; a change to them is reverted on the next sync.
 - Every read value goes through the same validation as a web edit. A read-back may change plan data only (limits, notes, weekly plan, timetable) and never a booked transaction, a fault, a penalty or anything that rests on receipts.

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SETTINGS } from "@my-wife/contracts";
 import { SheetReadbackService, type ReadbackDeps } from "../src/sheets/sheet-readback";
 import { SHEET_TABS, type CycleSnapshot, type SheetTab } from "../src/sheets/sheet-sync";
 
@@ -133,6 +134,20 @@ function setup(opts: Opts = {}) {
 }
 
 const cat = (s: ReturnType<typeof setup>) => s.remote.get(label("categories"))!;
+
+describe("full read-back stays (owner decision Q-0014 item 2, option B)", () => {
+  it("is on by default in the settings registry", () => {
+    expect(SETTINGS["sync.sheet_readback_enabled"].default).toBe(true);
+  });
+
+  it("reads every editable cell, not only draft-cycle amounts and notes", async () => {
+    const s = setup();
+    cat(s)[1]![2] = "edited note";
+    const res = await s.svc.readBack("u1", "c1", NOW);
+    expect(res.status).not.toBe("disabled");
+    expect(s.applied).toHaveLength(1);
+  });
+});
 
 describe("read-back", () => {
   it("reverts an edit to a locked cell on the next sync (criterion 1)", async () => {
