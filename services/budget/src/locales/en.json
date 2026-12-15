@@ -16,6 +16,8 @@
   "budget.sample.account.penalty_savings": "Penalty savings account",
   "budget.plan_check.category_without_account": "Category {category} has no bank account.",
   "budget.plan_check.categories_sum_mismatch": "Category amounts add up to {actualVnd} VND, but the cycle total is {expectedVnd} VND.",
-  "budget.plan_check.week_limits_sum_mismatch": "Week limits add up to {actualVnd} VND, but the cycle total is {expectedVnd} VND.",
-  "budget.plan_check.category_name_empty": "A category has no name."
+  "budget.plan_check.category_name_empty": "A category has no name.",
+  "budget.plan_check.plan_missing": "The cycle plan has no total yet.",
+  "budget.plan_check.invalid_amount": "An amount must be a whole number of VND, zero or more.",
+  "budget.plan_check.week_limits_exceed_total": "Week limits add up to {actualVnd} VND, which is above the cycle total of {expectedVnd} VND."
 }

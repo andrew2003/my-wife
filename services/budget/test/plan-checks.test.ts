@@ -29,6 +29,8 @@ async function draft() {
   return { store, record: (await store.find("u1"))! };
 }
 
+type Rec = Awaited<ReturnType<typeof draft>>["record"];
+
 describe("validatePlan", () => {
   it("passes a fresh sample draft", async () => {
     const { record } = await draft();
@@ -37,22 +39,21 @@ describe("validatePlan", () => {
 
   const cases: {
     name: string;
-    mutate: (r: Awaited<ReturnType<typeof draft>>["record"]) => void;
-    expected: { code: PlanProblemCode; tab: string; entityId: string | null; field: string }[];
+    mutate: (r: Rec) => void;
+    expected: {
+      code: PlanProblemCode;
+      tab: string;
+      field: string;
+      /** Index of the category the link must point to; omitted for a whole-section link. */
+      category?: number;
+    }[];
   }[] = [
     {
       name: "category amounts do not sum to the cycle total",
       mutate: (r) => {
         r.categories[0]!.cycleLimitVnd += 1_000;
       },
-      expected: [
-        {
-          code: "categories_sum_mismatch",
-          tab: "categories",
-          entityId: null,
-          field: "cycleLimitVnd",
-        },
-      ],
+      expected: [{ code: "categories_sum_mismatch", tab: "categories", field: "cycleLimitVnd" }],
     },
     {
       name: "a category without an account",
@@ -60,24 +61,66 @@ describe("validatePlan", () => {
         r.categories[1]!.bankAccountId = "missing";
       },
       expected: [
-        { code: "category_without_account", tab: "categories", entityId: "", field: "account" },
+        { code: "category_without_account", tab: "categories", field: "account", category: 1 },
       ],
     },
     {
-      name: "week limits do not sum to the cycle total",
+      name: "week limits above the cycle total",
       mutate: (r) => {
         r.plan!.weekLimitsVnd[0]! += 5;
       },
+      expected: [{ code: "week_limits_exceed_total", tab: "cycle", field: "weekLimitsVnd" }],
+    },
+    {
+      name: "a negative category amount",
+      mutate: (r) => {
+        r.categories[0]!.cycleLimitVnd = -1_000;
+      },
       expected: [
-        { code: "week_limits_sum_mismatch", tab: "cycle", entityId: null, field: "weekLimitsVnd" },
+        { code: "categories_sum_mismatch", tab: "categories", field: "cycleLimitVnd" },
+        { code: "invalid_amount", tab: "categories", field: "cycleLimitVnd", category: 0 },
       ],
+    },
+    {
+      name: "a fractional category amount",
+      mutate: (r) => {
+        r.categories[2]!.cycleLimitVnd += 0.5;
+      },
+      expected: [
+        { code: "categories_sum_mismatch", tab: "categories", field: "cycleLimitVnd" },
+        { code: "invalid_amount", tab: "categories", field: "cycleLimitVnd", category: 2 },
+      ],
+    },
+    {
+      name: "a negative week limit",
+      mutate: (r) => {
+        r.plan!.weekLimitsVnd[0]! = -1;
+      },
+      expected: [{ code: "invalid_amount", tab: "cycle", field: "weekLimitsVnd" }],
+    },
+    {
+      name: "a fractional week limit",
+      mutate: (r) => {
+        r.plan!.weekLimitsVnd[0]! += 0.5;
+      },
+      expected: [
+        { code: "invalid_amount", tab: "cycle", field: "weekLimitsVnd" },
+        { code: "week_limits_exceed_total", tab: "cycle", field: "weekLimitsVnd" },
+      ],
+    },
+    {
+      name: "a missing plan",
+      mutate: (r) => {
+        delete r.plan;
+      },
+      expected: [{ code: "plan_missing", tab: "cycle", field: "totalVnd" }],
     },
     {
       name: "a category with an empty name",
       mutate: (r) => {
         r.categories[2]!.name = " ";
       },
-      expected: [{ code: "category_name_empty", tab: "categories", entityId: "", field: "name" }],
+      expected: [{ code: "category_name_empty", tab: "categories", field: "name", category: 2 }],
     },
   ];
 
@@ -88,12 +131,20 @@ describe("validatePlan", () => {
     expect(result.ok).toBe(false);
     expect(result.problems.map((p) => p.code)).toEqual(expected.map((e) => e.code));
     result.problems.forEach((p, i) => {
-      expect(p.link.tab).toBe(expected[i]!.tab);
-      expect(p.link.field).toBe(expected[i]!.field);
-      if (expected[i]!.entityId === null) expect(p.link.entityId).toBeNull();
-      else expect(p.link.entityId).toEqual(expect.any(String));
+      const e = expected[i]!;
+      expect(p.link.tab).toBe(e.tab);
+      expect(p.link.field).toBe(e.field);
+      expect(p.link.entityId).toBe(
+        e.category === undefined ? null : record.categories[e.category]!.id,
+      );
       expect(p.messageKey).toBe(`budget.plan_check.${p.code}`);
     });
+  });
+
+  it("allows week limits below the cycle total", async () => {
+    const { record } = await draft();
+    record.plan!.weekLimitsVnd[0]! -= 1_000;
+    expect(validatePlan(record)).toEqual({ ok: true, problems: [] });
   });
 
   it("lists every problem, not just the first", async () => {
@@ -110,22 +161,39 @@ describe("validatePlan", () => {
   });
 });
 
+async function approveWith(record: Rec, store: MemorySampleBudgetStore) {
+  await createContractSignedHandler({ store })({
+    id: "s1",
+    type: "contract.signed",
+    occurredAt: NOW.toISOString(),
+    userId: "u1",
+    schemaVersion: 1,
+    payload: { contractId: "k1", cycleId: record.cycle.id, version: 1 },
+  } as EventEnvelope);
+  const approve = createCycleApprover({ store, now: () => NOW, publish: () => undefined });
+  return approve({ userId: "u1", cycleId: record.cycle.id, commitmentId: "k1" });
+}
+
 describe("a plan with a problem cannot be signed", () => {
-  it("approval refuses with the list of problems", async () => {
+  it.each([
+    ["category sum", (r: Rec) => void (r.categories[0]!.cycleLimitVnd += 1)],
+    ["week limits above the total", (r: Rec) => void (r.plan!.weekLimitsVnd[0]! += 1)],
+    ["empty category name", (r: Rec) => void (r.categories[0]!.name = "")],
+    ["missing plan", (r: Rec) => void delete r.plan],
+  ])("approval refuses: %s", async (_name, mutate) => {
     const { store, record } = await draft();
-    record.categories[0]!.cycleLimitVnd += 1;
-    await createContractSignedHandler({ store })({
-      id: "s1",
-      type: "contract.signed",
-      occurredAt: NOW.toISOString(),
-      userId: "u1",
-      schemaVersion: 1,
-      payload: { contractId: "k1", cycleId: record.cycle.id, version: 1 },
-    } as EventEnvelope);
-    const approve = createCycleApprover({ store, now: () => NOW, publish: () => undefined });
-    const res = await approve({ userId: "u1", cycleId: record.cycle.id, commitmentId: "k1" });
+    mutate(record);
+    const res = await approveWith(record, store);
     expect(res).toMatchObject({ ok: false, error: { code: "budget.plan_invalid" } });
     expect((await store.find("u1"))!.cycle.state).toBe("draft");
+  });
+
+  it("a valid draft still signs and is approved", async () => {
+    const { store, record } = await draft();
+    for (const a of record.accounts) a.emailNotificationsConfirmed = true;
+    const res = await approveWith(record, store);
+    expect(res).toMatchObject({ ok: true });
+    expect((await store.find("u1"))!.cycle.state).toBe("awaiting_funds");
   });
 
   it("GET /budget/plan/checks reports canSign false with problems", async () => {

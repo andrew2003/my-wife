@@ -2,8 +2,10 @@ import type { SampleBudgetRecord } from "./onboarding";
 
 /** Every kind of problem the checks box can list (spec 60-web section 7). */
 export const PLAN_PROBLEM_CODES = [
+  "plan_missing",
+  "invalid_amount",
   "categories_sum_mismatch",
-  "week_limits_sum_mismatch",
+  "week_limits_exceed_total",
   "category_without_account",
   "category_name_empty",
 ] as const;
@@ -45,11 +47,28 @@ export function validatePlan(
     problems.push({ code, messageKey: `budget.plan_check.${code}`, params, link });
   const { plan } = record;
 
-  if (plan) {
+  const validVnd = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
+
+  if (!plan) {
+    add("plan_missing", { tab: "cycle", entityId: null, field: "totalVnd" });
+  } else {
+    if (!validVnd(plan.totalVnd)) {
+      add("invalid_amount", { tab: "cycle", entityId: null, field: "totalVnd" });
+    }
+    plan.weekLimitsVnd.forEach((v, i) => {
+      if (!validVnd(v)) {
+        add(
+          "invalid_amount",
+          { tab: "cycle", entityId: null, field: "weekLimitsVnd" },
+          { week: i + 1 },
+        );
+      }
+    });
+    // Week limits are capped by the cycle total: only a sum above it is a problem.
     const weeksTotal = sum(plan.weekLimitsVnd);
-    if (weeksTotal !== plan.totalVnd) {
+    if (weeksTotal > plan.totalVnd) {
       add(
-        "week_limits_sum_mismatch",
+        "week_limits_exceed_total",
         { tab: "cycle", entityId: null, field: "weekLimitsVnd" },
         { expectedVnd: plan.totalVnd, actualVnd: weeksTotal },
       );
@@ -68,6 +87,9 @@ export function validatePlan(
   for (const c of record.categories) {
     if (c.name.trim() === "") {
       add("category_name_empty", { tab: "categories", entityId: c.id, field: "name" });
+    }
+    if (!validVnd(c.cycleLimitVnd)) {
+      add("invalid_amount", { tab: "categories", entityId: c.id, field: "cycleLimitVnd" });
     }
     if (!accountIds.has(c.bankAccountId)) {
       add(
