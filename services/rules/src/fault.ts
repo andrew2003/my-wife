@@ -88,6 +88,8 @@ export const DEFAULT_FAULT_SETTINGS: FaultSettings = {
     tab_away: SETTINGS["fault.weight.tab_away"].default,
     wake_late: SETTINGS["fault.weight.wake_late"].default,
     bedtime_missed: SETTINGS["fault.weight.bedtime_missed"].default,
+    late_start: SETTINGS["fault.weight.late_start"].default,
+    routine_missed: SETTINGS["fault.weight.routine_missed"].default,
   },
   honestPercent: SETTINGS["fault.reason_multiplier_percent.honest"].default,
   silentPercent: SETTINGS["fault.reason_multiplier_percent.silent"].default,
@@ -104,14 +106,22 @@ export type FaultReasonKind = "none" | "honest" | "quota_exceeded";
  * `none` and `quota_exceeded` both score as silent.
  */
 export function scoreFault(
-  input: { type: FaultType; reason: FaultReasonKind },
+  input: {
+    type: FaultType;
+    reason: FaultReasonKind;
+    /** Per-routine weight (`routine.commit.<routine>`); wins over the global weight when valid. */
+    weight?: number;
+  },
   settings: FaultSettings,
 ): { weightSnapshot: number; points: number } {
   const defaults = DEFAULT_FAULT_SETTINGS;
   const valid = (n: number) => Number.isInteger(n) && n >= 0;
-  const weight = valid(settings.weights[input.type])
-    ? settings.weights[input.type]
-    : defaults.weights[input.type];
+  const weight =
+    input.weight !== undefined && valid(input.weight)
+      ? input.weight
+      : valid(settings.weights[input.type])
+        ? settings.weights[input.type]
+        : defaults.weights[input.type];
   const honest = valid(settings.honestPercent) ? settings.honestPercent : defaults.honestPercent;
   const silent = valid(settings.silentPercent) ? settings.silentPercent : defaults.silentPercent;
   const percent = input.reason === "honest" ? honest : silent;
@@ -420,7 +430,7 @@ export function createFaultService(deps: FaultServiceDeps) {
 
   /** Full points of a fault nobody answered. */
   const fullPoints = (f: FaultLedgerEntry, settings: FaultSettings) =>
-    scoreFault({ type: f.type, reason: "none" }, settings).points;
+    scoreFault({ type: f.type, reason: "none", weight: f.weightSnapshot }, settings).points;
 
   /** Pending or recorded fault whose deadline passed becomes final with the points it has. */
   async function settleOne(userId: string, f: FaultLedgerEntry, now: Date): Promise<boolean> {
@@ -555,7 +565,10 @@ export function createFaultService(deps: FaultServiceDeps) {
         );
         reason = used >= settings.quotaPerWeek ? "quota_exceeded" : "honest";
       }
-      const { weightSnapshot, points } = scoreFault({ type: p.type, reason }, settings);
+      const { weightSnapshot, points } = scoreFault(
+        { type: p.type, reason, weight: p.weight },
+        settings,
+      );
       const incident =
         !p.overlapsOutage && (settings.incidentWaiver ?? DEFAULT_FAULT_SETTINGS.incidentWaiver)
           ? findCoveringIncident(p.occurredAt, userId, await allIncidents(userId))
@@ -642,8 +655,14 @@ export function createFaultService(deps: FaultServiceDeps) {
       const to = review ? "under_review" : "recorded";
       const points = review
         ? 0
-        : scoreFault({ type: f.type, reason: honest ? "honest" : "quota_exceeded" }, settings)
-            .points;
+        : scoreFault(
+            {
+              type: f.type,
+              reason: honest ? "honest" : "quota_exceeded",
+              weight: f.weightSnapshot,
+            },
+            settings,
+          ).points;
       const moved = deps.store.transition(
         userId,
         f.id,
@@ -688,7 +707,11 @@ export function createFaultService(deps: FaultServiceDeps) {
         outcome === "accepted"
           ? 0
           : scoreFault(
-              { type: f.type, reason: outcome === "partly_accepted" ? "honest" : "none" },
+              {
+                type: f.type,
+                reason: outcome === "partly_accepted" ? "honest" : "none",
+                weight: f.weightSnapshot,
+              },
               settings,
             ).points;
       const moved = deps.store.transition(

@@ -49,11 +49,39 @@ describe("scoreFault (defaults table)", () => {
     { name: "wake_late honest", type: "wake_late", reason: "honest", points: 1 },
     { name: "bedtime_missed silent", type: "bedtime_missed", reason: "none", points: 1 },
     { name: "bedtime_missed honest", type: "bedtime_missed", reason: "honest", points: 1 },
+    { name: "late_start silent", type: "late_start", reason: "none", points: 2 },
+    { name: "late_start honest", type: "late_start", reason: "honest", points: 1 },
+    { name: "late_start quota exceeded", type: "late_start", reason: "quota_exceeded", points: 2 },
+    { name: "routine_missed silent", type: "routine_missed", reason: "none", points: 1 },
+    {
+      name: "routine_missed honest rounds half up",
+      type: "routine_missed",
+      reason: "honest",
+      points: 1,
+    },
   ] as const;
   it.each(cases)("$name", ({ type, reason, points }) => {
     const r = scoreFault({ type, reason }, DEFAULT_FAULT_SETTINGS);
     expect(r.points).toBe(points);
     expect(r.weightSnapshot).toBe(DEFAULT_FAULT_SETTINGS.weights[type]);
+  });
+
+  const weightCases = [
+    { name: "routine weight wins, silent", reason: "none", weight: 6, points: 6 },
+    { name: "routine weight wins, honest", reason: "honest", weight: 6, points: 3 },
+    { name: "routine weight wins, quota exceeded", reason: "quota_exceeded", weight: 6, points: 6 },
+    { name: "routine weight zero", reason: "none", weight: 0, points: 0 },
+  ] as const;
+  it.each(weightCases)("per-routine weight: $name", ({ reason, weight, points }) => {
+    const r = scoreFault({ type: "routine_missed", reason, weight }, DEFAULT_FAULT_SETTINGS);
+    expect(r).toEqual({ weightSnapshot: weight, points });
+  });
+  it("an invalid per-routine weight falls back to the global weight", () => {
+    const r = scoreFault(
+      { type: "routine_missed", reason: "none", weight: -2 },
+      DEFAULT_FAULT_SETTINGS,
+    );
+    expect(r).toEqual({ weightSnapshot: 1, points: 1 });
   });
 
   it("follows user settings", () => {
@@ -172,6 +200,62 @@ describe("onFaultDetected", () => {
       await svc.onFaultDetected(env(given({ signalRef: `s${i}`, occurredAt: at }), `id-${i}`), T0);
     }
     expect(store.list(USER).map((e) => e.points)).toEqual([1, 1, 1, 2]);
+  });
+
+  it("scores a late_start beyond the quota as silent", async () => {
+    const { svc, store } = setup({ settings: { ...DEFAULT_FAULT_SETTINGS, quotaPerWeek: 1 } });
+    for (const i of [1, 2]) {
+      const at = new Date(T0.getTime() + i * 1000).toISOString();
+      await svc.onFaultDetected(
+        env(given({ type: "late_start", signalRef: `l${i}`, occurredAt: at }), `l-${i}`),
+        T0,
+      );
+    }
+    expect(store.list(USER).map((e) => [e.weightSnapshot, e.points])).toEqual([
+      [2, 1],
+      [2, 2],
+    ]);
+  });
+
+  it("stores the per-routine weight of routine_missed as the weight snapshot", async () => {
+    const { svc, store } = setup();
+    await svc.onFaultDetected(env(given({ type: "routine_missed", weight: 4 })), T0);
+    expect(store.list(USER)[0]).toMatchObject({
+      type: "routine_missed",
+      weightSnapshot: 4,
+      points: 2,
+    });
+  });
+
+  it("does not rewrite a recorded fault when the weights change later", async () => {
+    let weight = 2;
+    const store = new InMemoryFaultStore();
+    const svc = createFaultService({
+      store,
+      newId: ids(),
+      readSettings: async () => ({
+        ...DEFAULT_FAULT_SETTINGS,
+        weights: { ...DEFAULT_FAULT_SETTINGS.weights, late_start: weight },
+      }),
+      publish: async () => {},
+    });
+    await svc.onFaultDetected(env(given({ type: "late_start", signalRef: "a" }), "e1"), T0);
+    weight = 9;
+    await svc.onFaultDetected(
+      env(
+        given({
+          type: "late_start",
+          signalRef: "b",
+          occurredAt: new Date(T0.getTime() + 1000).toISOString(),
+        }),
+        "e2",
+      ),
+      T0,
+    );
+    expect(store.list(USER).map((e) => [e.weightSnapshot, e.points])).toEqual([
+      [2, 1],
+      [9, 5],
+    ]);
   });
 
   it("quota counts only the same type within the last 7 days", async () => {

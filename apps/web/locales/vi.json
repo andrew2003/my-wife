@@ -207,6 +207,8 @@
   "fault.type.tab_away": "Rời khỏi tab",
   "fault.type.wake_late": "Dậy muộn",
   "fault.type.bedtime_missed": "Lỡ giờ đi ngủ",
+  "fault.type.late_start": "Bắt đầu muộn",
+  "fault.type.routine_missed": "Bỏ lỡ thói quen",
   "fault.status.pending_reason": "Chờ lý do",
   "fault.status.recorded": "Đã ghi nhận",
   "fault.status.under_review": "Đang xem xét",
