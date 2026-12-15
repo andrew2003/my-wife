@@ -186,3 +186,81 @@ describe("digest time wiring", () => {
     expect(calls).toEqual([USER]);
   });
 });
+
+describe("digest message wiring", () => {
+  it("renders the digest from the locale key and sends it through the dispatcher inbox", async () => {
+    const { buildTodoDigestMessage, renderTodoDigest } =
+      await import("../src/action-items/digest-message");
+    const { createDispatcher, InMemoryInbox } = await import("../src/dispatch/dispatcher");
+    const { SETTINGS } = await import("@my-wife/contracts");
+    const delivered: string[] = [];
+    const now = new Date("2026-11-03T00:05:00Z"); // 07:05 local, outside quiet hours
+    const items = createActionItemService({
+      now: () => now,
+      settings: { get: async () => ({}) },
+      sendDigest: async (userId, list) => {
+        const msg = buildTodoDigestMessage(userId, list, "en", now);
+        await dispatcher.send(userId, msg);
+        delivered.push(renderTodoDigest(msg));
+      },
+    });
+    const dispatcher = createDispatcher({
+      now: () => now,
+      settings: {
+        get: async () => ({
+          quietHours: SETTINGS["notify.quiet_hours"].default,
+          timeZone: "Asia/Ho_Chi_Minh",
+        }),
+      },
+      inbox: new InMemoryInbox(),
+      deliver: async () => {},
+      deliverDigest: async () => {},
+      publish: async () => {},
+      runActionItemDigest: (u) => items.runDigest(u),
+    });
+    await items.sync(USER, "rules", [item("a"), item("b")]);
+    await dispatcher.runDigests([USER]);
+    expect(delivered).toEqual(["You have 2 things to do. Open the To do list to see them."]);
+  });
+
+  it("does not run the digest inside quiet hours or before the digest time", async () => {
+    const { createDispatcher, InMemoryInbox } = await import("../src/dispatch/dispatcher");
+    const { SETTINGS } = await import("@my-wife/contracts");
+    const calls: string[] = [];
+    let now = new Date("2026-11-02T23:00:00Z"); // 06:00 local: quiet hours, before 07:00
+    const dispatcher = createDispatcher({
+      now: () => now,
+      settings: {
+        get: async () => ({
+          quietHours: SETTINGS["notify.quiet_hours"].default,
+          timeZone: "Asia/Ho_Chi_Minh",
+        }),
+      },
+      inbox: new InMemoryInbox(),
+      deliver: async () => {},
+      deliverDigest: async () => {},
+      publish: async () => {},
+      runActionItemDigest: async (u) => void calls.push(u),
+    });
+    await dispatcher.runDigests([USER]);
+    expect(calls).toEqual([]);
+    now = new Date("2026-11-03T00:10:00Z"); // 07:10 local
+    await dispatcher.runDigests([USER]);
+    expect(calls).toEqual([USER]);
+  });
+});
+
+describe("PUT validation", () => {
+  it("returns 400 when an item names another owner than the body", async () => {
+    const { service } = setup();
+    const app = createApp(config, { actionItems: service });
+    const res = await app.inject({
+      method: "PUT",
+      url: "/action-items",
+      headers: { "x-user-id": USER },
+      payload: { ownerService: "budget", items: [item("a")] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((await service.list(USER)).length).toBe(0);
+  });
+});

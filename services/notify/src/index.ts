@@ -29,3 +29,4 @@ export {
   createActionItemService,
   type ActionItemService,
 } from "./action-items/action-item-service";
+export { buildTodoDigestMessage, renderTodoDigest } from "./action-items/digest-message";

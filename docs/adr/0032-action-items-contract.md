@@ -18,3 +18,8 @@ The spec defines "To do" action items and a digest rule, but the contract had no
 
 - `notify` keeps, per item, whether it was messaged and whether the due reminder was sent; this state is dropped when the item disappears, so an item that returns is treated as new.
 - Owning services must push their set (REST) when it changes; the push is the only write path.
+
+## Storage and exposure
+
+- Action item state (the item set and the messaged flags) is in memory only for now; it is lost on restart, after which owners re-push their sets and items count as new. A persisted store comes with the Drizzle stores.
+- `PUT /action-items` is an internal route for owning services. The gateway must not expose it to browsers; only `GET /action-items` may be proxied.
