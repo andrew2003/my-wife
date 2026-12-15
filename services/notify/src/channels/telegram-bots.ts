@@ -148,16 +148,19 @@ export function createTelegramBotService(deps: TelegramBotServiceDeps): Telegram
     async handleWebhook(secret, update) {
       const record = deps.store.findBySecretIndex(blindIndex(deps.secretKey, secret));
       if (!record) return false;
-      const linked = deps.links.findByUser(record.userId, "telegram");
       const text = (update as { message?: { text?: unknown } } | null)?.message?.text;
-      if (linked) {
-        await deps.onLinkedUpdate?.(record.userId, update);
+      const isCode = typeof text === "string" && codeMatches(record, text.trim());
+      // A live code relinks even when the user is already linked (reconnect with a new bot).
+      if (!isCode) {
+        if (deps.links.findByUser(record.userId, "telegram")) {
+          await deps.onLinkedUpdate?.(record.userId, update);
+        }
         return true;
       }
-      if (typeof text !== "string" || !codeMatches(record, text.trim())) return true;
+      const code = (text as string).trim();
 
       const channel = channelOf(record);
-      const { externalId } = await channel.link(text.trim(), update);
+      const { externalId } = await channel.link(code, update);
       deps.store.save({ ...record, codeHash: null, codeExpiresAt: null });
       deps.links.add({ userId: record.userId, channel: "telegram", externalId });
       await deps.publish({

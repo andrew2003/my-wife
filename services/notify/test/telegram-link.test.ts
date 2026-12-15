@@ -135,6 +135,14 @@ describe("per-user Telegram bot link", () => {
     expect(events).toHaveLength(1);
   });
 
+  it("relinks to a new chat when a linked user reconnects with a new code", async () => {
+    await sendToWebhook((await connect()).json().data.code);
+    const second = (await connect()).json().data.code;
+    await sendToWebhook(second, "888");
+    expect(links.findByUser("u1", "telegram")?.externalId).toBe("888");
+    expect(events.map((e) => e.name)).toEqual(["channel.linked", "channel.linked"]);
+  });
+
   it("answers 404 for an unknown webhook secret", async () => {
     await connect();
     const res = await app.inject({
