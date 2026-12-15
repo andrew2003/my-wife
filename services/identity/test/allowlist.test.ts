@@ -288,3 +288,58 @@ describe("failures and races", () => {
     expect(res.json().data.user.id).toBe("winner");
   });
 });
+
+describe("fresh admin session", () => {
+  const verify = (app: ReturnType<typeof setup>["app"], token: string) =>
+    app.inject({ method: "POST", url: "/sessions/verify", payload: { token } });
+
+  it("marks a session fresh within admin.fresh_session_minutes and stale after", async () => {
+    let at = NOW;
+    const { signIn, app } = setup({
+      bootstrapAdminEmail: "root@x.com",
+      now: () => at,
+      settings: { "admin.fresh_session_minutes": 30 },
+    });
+    const token = (await signIn("root@x.com")).json().data.sessionToken;
+    at = new Date(NOW.getTime() + 30 * 60_000);
+    expect((await verify(app, token)).json().data.fresh).toBe(true);
+    at = new Date(NOW.getTime() + 30 * 60_000 + 1000);
+    const stale = await verify(app, token);
+    expect(stale.statusCode).toBe(200);
+    expect(stale.json().data.fresh).toBe(false);
+  });
+
+  it("makes a new sign-in fresh again", async () => {
+    let at = NOW;
+    const { signIn, app } = setup({ bootstrapAdminEmail: "root@x.com", now: () => at });
+    await signIn("root@x.com");
+    at = new Date(NOW.getTime() + 3 * 3600_000);
+    const token = (await signIn("root@x.com")).json().data.sessionToken;
+    expect((await verify(app, token)).json().data.fresh).toBe(true);
+  });
+});
+
+describe("admin allowlist audit and privacy", () => {
+  it("audits removal and returns only address, time, sign-in flag and state", async () => {
+    const { add, remove, signIn, app } = setup();
+    await add("a@gmail.com");
+    await signIn("a@gmail.com");
+    await remove("a@gmail.com");
+    await add("a@gmail.com");
+    const audit = (await app.inject({ method: "GET", url: "/admin/audit", headers: ADMIN })).json();
+    expect(audit.data.entries.map((e: { action: string }) => e.action)).toEqual([
+      "allowlist.added",
+      "allowlist.removed",
+      "allowlist.added",
+    ]);
+    const list = (
+      await app.inject({ method: "GET", url: "/admin/allowlist", headers: ADMIN })
+    ).json();
+    expect(Object.keys(list.data.entries[0]).sort()).toEqual([
+      "addedAt",
+      "email",
+      "signedIn",
+      "state",
+    ]);
+  });
+});
