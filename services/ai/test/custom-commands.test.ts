@@ -111,6 +111,8 @@ function setup(custom: CustomCommandInput[]) {
     skins: async () => ({ current: "a", available: ["a"] }),
     setSkin: noop,
     currentModel: async () => "m",
+    listModels: async () => ["m"],
+    switchModel: async () => ({ state: "passed" as const }),
     usage: async () => ({ usedToday: 0, cap: 1 }),
     status: async () => ({
       cycleSequence: 1,

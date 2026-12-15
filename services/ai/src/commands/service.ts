@@ -39,6 +39,21 @@ export interface UsageFacts {
   quota?: string;
 }
 
+/** How a `/model <name>` switch ended. Only `passed` changes the current model. */
+export type ModelSwitchOutcome =
+  | { state: "passed" }
+  | { state: "failed"; passRatio: number; failedQuestions: string[] }
+  /** The provider does not list the model for the stored key. */
+  | { state: "unknown_model" }
+  /** No valid key is stored yet. */
+  | { state: "no_key" }
+  /** The provider rejected the stored key during the check. */
+  | { state: "key_invalid" }
+  /** Secrets cannot be decrypted right now (master key missing). */
+  | { state: "unavailable" }
+  /** The handover test has no questions to ask yet, so nothing may be enabled. */
+  | { state: "not_ready" };
+
 /** What the control commands act on. Each port is a thin wrapper over another service. */
 export interface ControlPorts {
   setLocale(userId: string, locale: Locale): Promise<void>;
@@ -50,6 +65,10 @@ export interface ControlPorts {
   skins(userId: string): Promise<{ current: string; available: string[] }>;
   setSkin(userId: string, skin: string): Promise<void>;
   currentModel(userId: string): Promise<string>;
+  /** Model ids the provider offers for the user's stored key; empty without a key. */
+  listModels(userId: string): Promise<string[]>;
+  /** Runs the handover test for the model and enables it only when the test passes. */
+  switchModel(userId: string, model: string): Promise<ModelSwitchOutcome>;
   usage(userId: string): Promise<UsageFacts>;
   status(userId: string): Promise<StatusFacts>;
 }
@@ -74,7 +93,7 @@ export interface CommandServiceDeps {
   capture?: CapturePorts;
   /** Backs `/summary`, `/today`, `/week` and `/budget` with read routes. */
   summary?: SummaryPorts;
-  /** Backs `/appeal` and `/reason` with the rules routes. */
+  /** Backs `/reason` with the rules routes. */
   rules?: RulesPorts;
   /** The clock, a parameter so tests can simulate time. */
   now?: () => Date;
@@ -102,6 +121,11 @@ interface Outcome {
 const ok = (key: string, params: MessageRef["params"] = {}): Outcome => ({
   status: "ok",
   reply: { key, params },
+});
+const refusedWith = (key: string, params: MessageRef["params"] = {}): Outcome => ({
+  status: "refused",
+  reply: { key, params },
+  reason: "not_allowed",
 });
 const invalid = (key: string, params: MessageRef["params"] = {}): Outcome => ({
   status: "refused",
@@ -201,16 +225,42 @@ const HANDLERS: Record<string, Handler> = {
     return ok("commands.skin.changed", { skin: choice });
   },
   async model({ ports, userId, args }) {
-    if (args.length === 0)
-      return ok("commands.model.current", { model: await ports.currentModel(userId) });
+    if (args.length === 0) {
+      const [model, models] = await Promise.all([
+        ports.currentModel(userId),
+        ports.listModels(userId),
+      ]);
+      if (models.length === 0 && model === "") return refusedWith("commands.model.no_key");
+      return ok("commands.model.list", { model, models: models.join(", ") });
+    }
     const [model] = args;
     if (args.length !== 1 || !model) return invalid("commands.model.usage");
-    // The switch runs the handover test and needs the user's confirmation first.
-    return {
-      status: "needs_confirmation",
-      reply: { key: "commands.model.confirm", params: { model } },
-      reason: "needs_confirmation",
-    };
+    // The model changes only here, and only after the handover test passed.
+    const outcome = await ports.switchModel(userId, model);
+    switch (outcome.state) {
+      case "passed":
+        return ok("commands.model.changed", { model });
+      case "failed":
+        return refusedWith("commands.model.failed", {
+          model,
+          current: await ports.currentModel(userId),
+          failed: outcome.failedQuestions.join(", "),
+          percent: Math.round(outcome.passRatio * 100),
+        });
+      case "unknown_model":
+        return refusedWith("commands.model.unknown", {
+          model,
+          models: (await ports.listModels(userId)).join(", "),
+        });
+      case "no_key":
+        return refusedWith("commands.model.no_key");
+      case "key_invalid":
+        return refusedWith("commands.model.key_invalid");
+      case "unavailable":
+        return refusedWith("commands.model.unavailable");
+      case "not_ready":
+        return refusedWith("commands.model.not_ready");
+    }
   },
 };
 

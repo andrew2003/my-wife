@@ -23,6 +23,7 @@ import {
   CustomCommandManager,
   type CapturePorts,
   type ControlPorts,
+  type ModelSwitchOutcome,
   type RulesPorts,
   type SummaryPorts,
   type CustomCommandStore,
@@ -46,7 +47,7 @@ import {
   type ModelCatalog,
   type LlmKeyStore,
 } from "./keys";
-import { runHandoverTest, type HandoverFact } from "./handover";
+import { createModelSwitcher, type HandoverFact } from "./handover";
 import { createProvider, type LlmProvider } from "./llm";
 import { InMemoryConversationStore, SummaryService, type ConversationStore } from "./conversation";
 import {
@@ -145,7 +146,7 @@ export interface AiDeps extends ServiceDeps {
   capturePorts?: CapturePorts;
   /** Read routes of /summary, /today, /week and /budget; defaults to the schedule, budget and rules REST routes. */
   summaryPorts?: SummaryPorts;
-  /** Rules routes of /appeal and /reason; defaults to the rules REST routes. */
+  /** Rules routes of /reason; defaults to the rules REST routes. */
   rulesPorts?: RulesPorts;
   /** REST wrappers for quick capture; none are wired yet, so a capture is audited as failed. */
   toolBackends?: ToolBackends;
@@ -192,6 +193,69 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     readSettings,
     warn: (fields, message) => app.log.warn(fields, message),
   });
+  const ring = config.secretsMasterKey
+    ? parseKeyring({
+        currentKeyId: config.secretsKeyId,
+        masterKey: config.secretsMasterKey,
+        previousKeys: config.secretsPreviousKeys,
+      })
+    : null;
+  const modelCatalog = deps.modelCatalog ?? createModelCatalog();
+  const keys = new LlmKeyService({
+    store: deps.keyStore ?? new InMemoryLlmKeyStore(),
+    catalog: modelCatalog,
+    ring,
+    publish,
+  });
+  // The one place a model is enabled: `/model <name>` (and the internal route) go through it.
+  const switchModel = createModelSwitcher({
+    keys,
+    validator: deps.keyValidator ?? createKeyValidator(),
+    readSettings,
+    handoverFacts: deps.handoverFacts,
+    providerFor: deps.providerFor,
+    locale: config.uiLanguage,
+    publish,
+  });
+  // Without a stored key `currentModel` is empty and the list has nothing to show.
+  const storedKey = (userId: string) => keys.resolve(userId, "primary").catch(() => null);
+  const modelSwitchPort = async (userId: string, model: string): Promise<ModelSwitchOutcome> => {
+    try {
+      const key = await keys.resolve(userId, "primary");
+      if (!key) return { state: "no_key" };
+      const offered = await modelCatalog
+        .listModels(key.provider, key.apiKey)
+        .catch((): string[] => []);
+      if (!offered.includes(model)) return { state: "unknown_model" };
+      const outcome = await switchModel(userId, {
+        provider: key.provider,
+        model,
+        role: "primary",
+        apiKey: key.apiKey,
+      });
+      if (outcome.kind === "not_ready" || outcome.kind === "provider_unavailable")
+        return { state: "not_ready" };
+      if (outcome.kind === "key_invalid") return { state: "key_invalid" };
+      if (outcome.result.state === "passed") return { state: "passed" };
+      return {
+        state: "failed",
+        passRatio: outcome.result.passRatio,
+        failedQuestions: outcome.result.failedQuestions,
+      };
+    } catch (error) {
+      if (error instanceof SecretsUnavailableError) return { state: "unavailable" };
+      throw error;
+    }
+  };
+  const modelPorts = {
+    currentModel: async (userId: string) => (await storedKey(userId))?.model ?? "",
+    listModels: async (userId: string) => {
+      const key = await storedKey(userId);
+      if (!key) return [];
+      return modelCatalog.listModels(key.provider, key.apiKey).catch((): string[] => []);
+    },
+    switchModel: modelSwitchPort,
+  };
   const now = deps.now ?? (() => new Date());
   const commandSettings = new Map<string, unknown>();
   const commandStore = deps.commandStore ?? {
@@ -216,7 +280,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       stop: unavailable,
       skins: unavailable,
       setSkin: unavailable,
-      currentModel: unavailable,
+      ...modelPorts,
       usage: unavailable,
       status: unavailable,
     },
@@ -305,13 +369,6 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   });
   const userOf = (header: unknown) =>
     typeof header === "string" && header !== "" ? header : "local";
-  const ring = config.secretsMasterKey
-    ? parseKeyring({
-        currentKeyId: config.secretsKeyId,
-        masterKey: config.secretsMasterKey,
-        previousKeys: config.secretsPreviousKeys,
-      })
-    : null;
   const wake = new WakeService({
     failedPhotos: deps.failedPhotoStore ?? new InMemoryFailedPhotoStore(),
     ring,
@@ -394,12 +451,6 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     ok: true,
     data: { deleted: await wake.deleteAllFor(userOf(req.headers["x-user-id"])) },
   }));
-  const keys = new LlmKeyService({
-    store: deps.keyStore ?? new InMemoryLlmKeyStore(),
-    catalog: deps.modelCatalog ?? createModelCatalog(),
-    ring,
-    publish,
-  });
   app.decorate("llmKeys", keys);
   // Key routes answer with the key view only; the secret is never echoed, stored in the clear or logged.
   app.post("/keys", async (req, reply) => {
@@ -416,7 +467,6 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       throw error;
     }
   });
-  const validator = deps.keyValidator ?? createKeyValidator();
   // Switching a model: the candidate must pass the handover test before its key replaces the
   // active one. A failed test leaves the old model active. The key is never echoed or logged.
   app.post("/models/switch", async (req, reply) => {
@@ -425,59 +475,20 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     const header = req.headers["x-user-id"];
     if (typeof header !== "string" || header === "")
       return reply.code(401).send({ ok: false, error: "unauthorized" });
-    const userId = header;
-    const input = parsed.data;
-    // Fail closed: without a real adapter for the candidate there is nothing to test.
-    if (!deps.providerFor)
-      return reply.code(503).send({ ok: false, error: "provider_unavailable" });
-    const facts = (await deps.handoverFacts?.(userId)) ?? [];
-    // A run with no questions proves nothing, so it never enables a model.
-    if (facts.length === 0) return reply.code(409).send({ ok: false, error: "not_ready" });
-    let keyOk: boolean;
     try {
-      keyOk = await validator.validate(input);
-    } catch {
-      keyOk = false;
-    }
-    if (!keyOk) return reply.code(422).send({ ok: false, error: "key_invalid" });
-    const settings = await readSettings(userId);
-    const ratio = SETTINGS["ai.handover_pass_ratio"].schema.safeParse(
-      settings["ai.handover_pass_ratio"],
-    );
-    const result = await runHandoverTest({
-      provider: deps.providerFor(input),
-      facts,
-      locale: config.uiLanguage,
-      role: input.role,
-      passRatio: ratio.success ? ratio.data : SETTINGS["ai.handover_pass_ratio"].default,
-    });
-    if (result.state === "failed") {
-      await publish({
-        name: "ai.handover_failed",
-        payload: {
-          role: input.role,
-          passRatio: result.passRatio,
-          failedQuestions: result.failedQuestions,
-        },
-      });
-      return { ok: true, data: result };
-    }
-    try {
-      await keys.saveChosen(userId, input);
+      const outcome = await switchModel(header, parsed.data);
+      if (outcome.kind === "provider_unavailable")
+        return reply.code(503).send({ ok: false, error: "provider_unavailable" });
+      if (outcome.kind === "not_ready")
+        return reply.code(409).send({ ok: false, error: "not_ready" });
+      if (outcome.kind === "key_invalid")
+        return reply.code(422).send({ ok: false, error: "key_invalid" });
+      return { ok: true, data: outcome.result };
     } catch (error) {
       if (error instanceof SecretsUnavailableError)
         return reply.code(503).send({ ok: false, error: "secrets_unavailable" });
       throw error;
     }
-    await publish({
-      name: "ai.handover_passed",
-      payload: { role: input.role, passRatio: result.passRatio },
-    });
-    await publish({
-      name: "ai.model_changed",
-      payload: { role: input.role, provider: input.provider, model: input.model },
-    });
-    return { ok: true, data: result };
   });
   const KEYS_DEFAULT_PAGE = 50;
   const KEYS_MAX_PAGE = 100;
