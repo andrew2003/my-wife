@@ -38,10 +38,9 @@ export interface LeaveDeps {
 
 export type LeaveResult =
   | { ok: true; leave: LeaveRecord }
-  | {
-      ok: false;
-      error: "not_in_plan" | "reason_required" | "already_started" | "limit_reached";
-    };
+  | { ok: false; error: "not_in_plan" | "reason_required" | "already_started" }
+  /** `limit` is the user's `schedule.leave_per_week`, so the client can fill the message. */
+  | { ok: false; error: "limit_reached"; limit: number };
 
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
@@ -92,7 +91,8 @@ export async function requestLeave(
     const used = deps.leaves
       .all(userId)
       .filter((l) => l.monitored && weekStartOf(l.day, raw["calendar.week_start_day"]) === week);
-    if (used.length >= leavePerWeek(raw)) return { ok: false, error: "limit_reached" };
+    const limit = leavePerWeek(raw);
+    if (used.length >= limit) return { ok: false, error: "limit_reached", limit };
   }
   task.state = "skipped";
   const leave: LeaveRecord = {

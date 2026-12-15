@@ -133,6 +133,7 @@ describe("ask for leave", () => {
     const res = await leave(app, await mk(app));
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe("schedule.leave_limit_reached");
+    expect(res.json().error.details).toEqual({ limit: allowed });
   });
 
   it("does not count unmonitored blocks or carry unused leave to the next week", async () => {

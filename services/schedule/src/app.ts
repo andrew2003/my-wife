@@ -791,6 +791,13 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     }
     if (res.error === "not_in_plan") return fail(reply, 404, "schedule.task_not_in_plan");
     if (res.error === "reason_required") return fail(reply, 400, "schedule.invalid_request");
+    if (res.error === "limit_reached") {
+      reply.code(409);
+      return {
+        ok: false,
+        error: { code: "schedule.leave_limit_reached", details: { limit: res.limit } },
+      };
+    }
     return fail(reply, 409, `schedule.leave_${res.error}`);
   });
   /** Reload path: the running session of a task, so the countdown resumes from the stored end. */
