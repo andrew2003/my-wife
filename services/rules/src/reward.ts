@@ -4,7 +4,7 @@ import {
   type EventEnvelope,
   type EventPayload,
 } from "@my-wife/contracts";
-import type { FaultStore } from "./fault";
+import { countsTowardWeek, type FaultStore } from "./fault";
 import { weekWindow } from "./weekly-fault-penalty";
 
 /** Days in one closed week; the streak is counted in whole weeks. */
@@ -43,14 +43,6 @@ export function evaluateReward(input: {
   }
   return { unlock: false, cleanWeeks: weeks };
 }
-
-/** Statuses that carry no points against the week; every other status keeps it dirty. */
-const NON_COUNTING_STATUSES: ReadonlySet<string> = new Set([
-  "waived_system",
-  "waived_card",
-  "overturned",
-  "expired",
-]);
 
 export type RewardWeekRecord = {
   weekId: string;
@@ -106,6 +98,8 @@ export type RewardResult = {
   clean: boolean;
   unlocked: boolean;
   duplicate: boolean;
+  /** True while a fault of the week is not `final`: the week is judged later. */
+  waiting: boolean;
 };
 
 export type RewardServiceDeps = {
@@ -131,14 +125,41 @@ export function createRewardService(deps: RewardServiceDeps) {
     }
   }
 
+  /** Week closes waiting for their faults to be final, by `userId|weekId` (in memory, see weekly penalty). */
+  const deferred = new Map<string, EventEnvelope>();
+  const deferKey = (e: EventEnvelope) =>
+    `${e.userId}|${(e.payload as EventPayload<"week.closed">).weekId}`;
+
   return {
     /**
-     * Consumes `week.closed`: a week with no counting fault points (any status except waived, overturned or expired) is clean. Once the clean
+     * Consumes `week.closed`: once every fault of the week is `final`, a week with no counting
+     * fault points (outcomes `accepted` and `waived_system` do not count) is clean. Once the clean
      * streak covers `reward.clean_streak_days` it emits `reward.unlocked` with
      * `reward.unlock_amount_vnd`. Once per (user, week); a redelivery only retries a
      * publish that failed. The reward only unlocks money: the bot never moves it.
      */
     async onWeekClosed(event: EventEnvelope, now: Date): Promise<RewardResult> {
+      const result = await judge(event, now);
+      if (result.waiting) deferred.set(deferKey(event), event);
+      else deferred.delete(deferKey(event));
+      return result;
+    },
+
+    /** Judges every waiting week whose faults are all `final` by now. */
+    async runDeferred(now: Date): Promise<RewardResult[]> {
+      const done: RewardResult[] = [];
+      for (const [key, event] of [...deferred]) {
+        const result = await judge(event, now);
+        if (result.waiting) continue;
+        deferred.delete(key);
+        done.push(result);
+      }
+      return done;
+    },
+  };
+
+  async function judge(event: EventEnvelope, now: Date): Promise<RewardResult> {
+    {
       const { userId } = event;
       const p = event.payload as EventPayload<"week.closed">;
       const existing = deps.store.find(userId, p.weekId);
@@ -149,21 +170,20 @@ export function createRewardService(deps: RewardServiceDeps) {
           clean: existing.clean,
           unlocked: existing.unlocked,
           duplicate: true,
+          waiting: false,
         };
       }
       const settings = await readSettings(userId, now);
       const { from, to } = weekWindow(p.firstDay);
-      const faultIdsConsidered = deps.faultStore
-        .list(userId)
-        .filter((f) => {
-          const t = Date.parse(f.occurredAt);
-          return (
-            !NON_COUNTING_STATUSES.has(f.status) &&
-            f.points > 0 &&
-            t >= from.getTime() &&
-            t < to.getTime()
-          );
-        })
+      const inWeek = deps.faultStore.list(userId).filter((f) => {
+        const t = Date.parse(f.occurredAt);
+        return t >= from.getTime() && t < to.getTime();
+      });
+      if (inWeek.some((f) => f.status !== "final")) {
+        return { weekId: p.weekId, clean: false, unlocked: false, duplicate: false, waiting: true };
+      }
+      const faultIdsConsidered = inWeek
+        .filter((f) => countsTowardWeek(f) && f.points > 0)
         .map((f) => f.id);
       const clean = faultIdsConsidered.length === 0;
       const prev = deps.store.previous(userId, p.firstDay);
@@ -202,9 +222,9 @@ export function createRewardService(deps: RewardServiceDeps) {
       };
       const inserted = deps.store.insertOnce(userId, record);
       await publishOwed(userId, deps.store.find(userId, p.weekId)!);
-      return { weekId: p.weekId, clean, unlocked: unlock, duplicate: !inserted };
-    },
-  };
+      return { weekId: p.weekId, clean, unlocked: unlock, duplicate: !inserted, waiting: false };
+    }
+  }
 }
 
 export type RewardService = ReturnType<typeof createRewardService>;

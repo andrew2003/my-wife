@@ -76,14 +76,14 @@ async function seed(svc: ReturnType<typeof setup>["svc"]) {
 }
 
 const statuses = (store: InMemoryFaultStore, user: string) =>
-  store.list(user).map((f) => [f.signalRef, f.status]);
+  store.list(user).map((f) => [f.signalRef, f.outcome ?? f.status]);
 
-describe("incident.declared waives overlapping recorded faults", () => {
+describe("incident.declared waives overlapping open faults", () => {
   const userInside = [
     ["1", "waived_system"],
     ["2", "waived_system"],
-    ["3", "recorded"],
-    ["4", "recorded"],
+    ["3", "pending_reason"],
+    ["4", "pending_reason"],
   ];
   const cases = [
     {
@@ -96,7 +96,7 @@ describe("incident.declared waives overlapping recorded faults", () => {
       name: "scope list waives only the listed users",
       scope: [USER],
       expectUser: userInside,
-      expectOther: [["5", "recorded"]],
+      expectOther: [["5", "pending_reason"]],
     },
   ];
   it.each(cases)("$name", async ({ scope, expectUser, expectOther }) => {
@@ -107,20 +107,21 @@ describe("incident.declared waives overlapping recorded faults", () => {
     expect(statuses(store, OTHER)).toEqual(expectOther);
   });
 
-  it("records cause, audit and emits fault.waived", async () => {
+  it("records cause, audit and emits fault.final", async () => {
     const { svc, store, events } = setup();
     await seed(svc);
     events.length = 0;
     const r = await svc.onIncidentEvent(declared({ scope: [USER] }), T0);
     expect(r.waived).toBe(2);
     expect(store.list(USER)[0]).toMatchObject({
-      status: "waived_system",
+      status: "final",
+      outcome: "waived_system",
       waiver: "admin_incident",
       systemCause: `incident:${INC}`,
     });
     expect(store.audit(USER).filter((a) => a.action === "fault.waived_system")).toHaveLength(2);
-    expect(events.map((e) => e.type)).toEqual(["fault.waived", "fault.waived"]);
-    expect(events[0]!.payload).toMatchObject({ cause: "admin_incident", kind: "system" });
+    expect(events.map((e) => e.type)).toEqual(["fault.final", "fault.final"]);
+    expect(events[0]!.payload).toMatchObject({ cause: "admin_incident", outcome: "waived_system" });
   });
 
   it("an open-ended incident waives every fault from its start", async () => {
@@ -131,7 +132,7 @@ describe("incident.declared waives overlapping recorded faults", () => {
       ["1", "waived_system"],
       ["2", "waived_system"],
       ["3", "waived_system"],
-      ["4", "recorded"],
+      ["4", "pending_reason"],
     ]);
   });
 
@@ -139,7 +140,7 @@ describe("incident.declared waives overlapping recorded faults", () => {
     const { svc, store } = setup({ ...DEFAULT_FAULT_SETTINGS, incidentWaiver: false });
     await seed(svc);
     await svc.onIncidentEvent(declared(), T0);
-    expect(store.list(USER).every((f) => f.status === "recorded")).toBe(true);
+    expect(store.list(USER).every((f) => f.status === "pending_reason")).toBe(true);
   });
 
   it("a fault detected later inside the known incident is waived at detection", async () => {
@@ -161,7 +162,7 @@ describe("incident.ended and incident.cancelled", () => {
     await svc.onFaultDetected(detected(USER, "8", 3 * H), T0);
     await svc.onFaultDetected(detected(USER, "7", 0), T0);
     expect(statuses(store, USER)).toEqual([
-      ["8", "recorded"],
+      ["8", "pending_reason"],
       ["7", "waived_system"],
     ]);
   });
@@ -171,7 +172,7 @@ describe("incident.ended and incident.cancelled", () => {
     await svc.onIncidentEvent(declared(), T0);
     await svc.onIncidentEvent(incident("incident.cancelled", { incidentId: INC }, "57"), T0);
     await svc.onFaultDetected(detected(USER, "9", 0), T0);
-    expect(statuses(store, USER)).toEqual([["9", "recorded"]]);
+    expect(statuses(store, USER)).toEqual([["9", "pending_reason"]]);
   });
 
   it("ended or cancelled for an unknown incident is ignored", async () => {
@@ -225,7 +226,7 @@ describe("POST /events/incident", () => {
     const res = await app.inject({ method: "POST", url: "/events/incident", payload: declared() });
     expect(res.statusCode).toBe(200);
     expect(res.json().data.waived).toBe(1);
-    expect(store.list(USER)[0]!.status).toBe("waived_system");
+    expect(store.list(USER)[0]).toMatchObject({ status: "final", outcome: "waived_system" });
     await app.close();
   });
 });

@@ -44,8 +44,3 @@ export const GiveReasonRequestSchema = z.object({
 });
 export const StartBreakRequestSchema = z.object({ sessionId: IdSchema });
 
-/** Single frame, only for an appeal or an ambiguous result, with consent `vision_frame`. */
-export const AppealFrameRequestSchema = z.object({
-  appealId: IdSchema,
-  frameBase64: z.string().min(1),
-});

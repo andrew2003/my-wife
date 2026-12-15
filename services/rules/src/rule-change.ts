@@ -33,6 +33,7 @@ const LOOSENING_RULES: Record<string, LooseningRule> = {
   "fault.reason_multiplier_percent.honest": { kind: "lower" },
   "fault.reason_multiplier_percent.silent": { kind: "lower" },
   "fault.waivers_per_week": { kind: "higher" },
+  "fault.min_answer_hours": { kind: "higher" },
   "fault.thresholds": { kind: "thresholds" },
   "monitor.supervision_level": {
     kind: "ordered",

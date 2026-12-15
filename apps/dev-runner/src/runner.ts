@@ -242,7 +242,14 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         deps = { ...deps, ingest: ingestDeps } as ServiceDeps;
       }
       const app = await FACTORIES[name](config, deps);
-      if (name === "rules") trialJob = app.runTrialJob;
+      if (name === "rules") {
+        // One scheduled rules job: the trial job, then the fault job (silent timeouts, deadlines).
+        const rulesApp = app;
+        trialJob = async (now) => {
+          await rulesApp.runTrialJob?.(now);
+          await rulesApp.runFaultJob?.(now);
+        };
+      }
       if (name === "schedule") sessionJob = (app as unknown as ScheduleApp).runSessionJob;
       if (name === "schedule") sleepJob = (app as unknown as ScheduleApp).runSleepJob;
       if (name === "budget") budgetApp = app as unknown as BudgetApp;

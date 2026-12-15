@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { IdSchema, IsoDateTimeSchema, NonNegativeVndSchema } from "../common";
 import {
-  AppealOutcomeSchema,
+  FaultOutcomeSchema,
   FaultTypeSchema,
   PenaltySourceSchema,
   RuleChangeDirectionSchema,
@@ -21,15 +21,19 @@ export const rulesEvents = {
     points: z.number().int().nonnegative(),
     occurredAt: IsoDateTimeSchema,
   }),
-  "fault.waived": z.object({
+  "fault.opened": z.object({
     faultId: IdSchema,
-    cause: WaiverCauseSchema,
-    kind: z.enum(["system", "card"]),
+    type: FaultTypeSchema,
+    occurredAt: IsoDateTimeSchema,
+    faultDeadline: IsoDateTimeSchema,
   }),
-  "fault.appeal_decided": z.object({
-    appealId: IdSchema,
+  "fault.under_review": z.object({ faultId: IdSchema }),
+  "fault.final": z.object({
     faultId: IdSchema,
-    outcome: AppealOutcomeSchema,
+    outcome: FaultOutcomeSchema,
+    /** Points the fault counts for the week after the outcome. */
+    points: z.number().int().nonnegative(),
+    cause: WaiverCauseSchema.nullable(),
   }),
   "penalty.issued": penaltyRef.extend({ transferCode: z.string(), dueDate: IsoDateTimeSchema }),
   "penalty.suspended": penaltyRef,
@@ -65,9 +69,4 @@ export const rulesEvents = {
     effectiveFrom: IsoDateTimeSchema,
   }),
   "reward.unlocked": z.object({ amountVnd: NonNegativeVndSchema, categoryId: IdSchema.nullable() }),
-  "appeal.opened": z.object({
-    appealId: IdSchema,
-    subjectKind: z.enum(["fault", "classification", "wake_photo_grade", "trial_summary"]),
-    subjectId: IdSchema,
-  }),
 };

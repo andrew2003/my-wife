@@ -870,7 +870,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     };
   });
 
-  /** Internal entry for the bus bridge: `fault.recorded`, `fault.waived`, `overspend.detected`. */
+  /** Internal entry for the bus bridge: `fault.recorded`, `fault.final`, `overspend.detected`. */
   app.post("/events/ledger", async (req, reply) => {
     const parsed = parseEvent(req.body);
     if (!parsed.success) return fail(reply, 400, "schedule.invalid_event");

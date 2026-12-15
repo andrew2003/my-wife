@@ -125,10 +125,11 @@ export const SETTINGS = {
     "rules",
   ),
   "fault.waivers_per_week": def(nonNegInt, 2, "rules"),
+  /** A fault near the week close keeps this long to be answered (docs/spec/12-rules.md). */
+  "fault.min_answer_hours": def(posInt, 12, "rules"),
   "fault.clean_week_clears_points": def(bool, true, "rules"),
   "reward.clean_streak_days": def(posInt, 7, "rules"),
   "reward.unlock_amount_vnd": def(vnd, 50000, "rules"),
-  "appeal.window_hours": def(posInt, 24, "rules"),
   "reason.supplement_window_hours": def(posInt, 24, "monitor"),
   "reason.quota_per_week": def(nonNegInt, 3, "monitor"),
   "loosening.effective_from": def(z.enum(["next_week", "next_cycle"]), "next_week", "rules"),

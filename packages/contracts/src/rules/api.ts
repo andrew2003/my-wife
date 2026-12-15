@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { IdSchema, IsoDateTimeSchema, okOrError } from "../common";
-import {
-  AppealOutcomeSchema,
-  RuleChangeDirectionSchema,
-} from "./enums";
+import { RuleChangeDirectionSchema } from "./enums";
 import {
   AppealSchema,
   CommitmentContractSchema,
@@ -21,18 +18,13 @@ export const ListPenaltiesResponseSchema = okOrError(
   z.object({ penalties: z.array(PenaltyLedgerEntrySchema), suspendedTotalVnd: z.number().int() }),
 );
 
-export const SpendWaiverRequestSchema = z.object({ faultId: IdSchema });
+/** Deprecated with `AppealSchema`: kept only for the ai and web callers that still exist. */
 export const OpenAppealRequestSchema = AppealSchema.pick({
   subjectKind: true,
   subjectId: true,
   reasonText: true,
 });
 export const OpenAppealResponseSchema = okOrError(z.object({ appeal: AppealSchema }));
-export const DecideAppealRequestSchema = z.object({
-  appealId: IdSchema,
-  outcome: AppealOutcomeSchema,
-  note: z.string().optional(),
-});
 
 export const ClassifyRuleChangeRequestSchema = z.object({
   key: z.string().min(1),

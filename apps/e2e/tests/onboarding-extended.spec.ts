@@ -273,12 +273,15 @@ it("onboarding extended: checklist, contract per cycle, admin incident, export a
         detected("out-of-window", "2027-01-05T07:45:00.000Z"),
         world.clock.now(),
       );
-      expect(inside.status).toBe("waived_system");
-      expect(outside.status).toBe("recorded");
-      const waived = published.filter((e) => e.type === "fault.waived");
+      expect(inside.status).toBe("final");
+      expect(outside.status).toBe("pending_reason");
+      const waived = published.filter((e) => e.type === "fault.final");
       expect(waived).toHaveLength(1);
-      expect(waived[0]!.payload).toMatchObject({ cause: "admin_incident", kind: "system" });
-      expect(published.filter((e) => e.type === "fault.recorded")).toHaveLength(1);
+      expect(waived[0]!.payload).toMatchObject({
+        cause: "admin_incident",
+        outcome: "waived_system",
+      });
+      expect(published.filter((e) => e.type === "fault.opened")).toHaveLength(2);
 
       const report = summarizeWaivedFaults(
         store.list(user),

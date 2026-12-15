@@ -18,7 +18,9 @@ export interface SummaryPorts {
     categories: { weeklyLimitVnd: number; spentVnd: number; remainingVnd: number }[];
     anomalies: number;
   } | null>;
-  faults(userId: string): Promise<{ occurredAt: string; points: number; status: string }[]>;
+  faults(
+    userId: string,
+  ): Promise<{ occurredAt: string; points: number; status: string; outcome?: string | null }[]>;
   penalties(userId: string): Promise<{ suspendedTotalVnd: number }>;
 }
 
@@ -27,7 +29,8 @@ export type SummaryScope = "summary" | "today" | "week" | "budget";
 export const SUMMARY_SCOPES: readonly SummaryScope[] = ["summary", "today", "week", "budget"];
 
 /** Fault statuses whose points still stand; waived, overturned and expired ones do not. */
-const STANDING_FAULTS = new Set(["pending_reason", "recorded", "appealed", "upheld"]);
+/** Outcomes that take a final fault out of the week's points. */
+const CANCELLED_OUTCOMES = new Set(["accepted", "waived_system"]);
 
 export interface SummaryContext {
   userId: string;
@@ -95,7 +98,7 @@ async function buildFacts(ctx: SummaryContext, ports: SummaryPorts): Promise<str
       const points = faults
         .filter(
           (f) =>
-            STANDING_FAULTS.has(f.status) &&
+            !(f.outcome && CANCELLED_OUTCOMES.has(f.outcome)) &&
             localDate(new Date(f.occurredAt), zone) >= week.firstDay,
         )
         .reduce((sum, f) => sum + f.points, 0);

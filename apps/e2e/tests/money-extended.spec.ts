@@ -6,12 +6,12 @@ import { MONEY_USER, startMoneyWorld, type MoneyWorld } from "../support/money-w
 import { at, merchantReceipt, openRunningCycle, START, step, TAIL } from "../support/money-steps";
 
 /**
- * Scenario 2, extended: the failure branches of the money flow and the appeal on simulated time.
+ * Scenario 2, extended: the failure branches of the money flow on simulated time.
  *
  * Forged mail, a planned transfer paid from the wrong bank, an unknown spend nobody answers (it
  * is booked by the deadline), a refund larger than its original, debts (a receivable written off
  * when it is overdue, a payable), three overspends of one week whose penalties are suspended by
- * the trial, two appeals (one overturned, one upheld), the trial settlement, and the surplus
+ * the trial, the trial settlement, a payment by transfer code, and the surplus
  * split of the closing cycle.
  *
  * The scenario seeds trial.weeks = 1 and trial.final_appeal_hours = 0 like the happy path. Money
@@ -33,7 +33,6 @@ type PenaltyView = {
   status: string;
   transferCode: string;
 };
-type AppealView = { id: string; status: string };
 
 let world: MoneyWorld;
 
@@ -374,141 +373,64 @@ it("money, extended: failure branches, debts, appeals, trial settlement and surp
     },
   );
 
-  let overturned: PenaltyView;
-  let upheld: PenaltyView;
+  let third: PenaltyView;
+  let paid: PenaltyView;
   let plain: PenaltyView;
-  const appealIds: Record<string, string> = {};
-  await step("two penalties are appealed inside the window and stay suspended", async () => {
+  await step("three overspend penalties are suspended by the trial", async () => {
     const list = await penalties();
     const find = (code: keyof typeof excess) =>
       list.find((p) => p.amountVnd === penaltyOf(excess[code]))!;
-    overturned = find("AG");
-    upheld = find("MS");
+    third = find("AG");
+    paid = find("MS");
     plain = find("GT");
-    const detected = world.ofType("overspend.detected");
-    for (const [code, p] of [
-      ["AG", overturned],
-      ["MS", upheld],
-    ] as const) {
-      const catId = (await category(code)).id;
-      const subject = detected.find(
-        (e) => (e.payload as { categoryId: string }).categoryId === catId,
-      )!;
-      const res = await world.call("rules", "POST", "/appeals", {
-        // Contracts have no overspend subject kind; a penalty is appealed as a classification.
-        subjectKind: "classification",
-        subjectId: subject.id,
-        reasonText: `Appeal of the ${code} overspend`,
-        penaltyId: p.id,
-      });
-      expect(res.status).toBe(200);
-      const appeal = (res.body.data as { appeal: AppealView }).appeal;
-      expect(appeal.status).toBe("open");
-      appealIds[code] = appeal.id;
-      // The same penalty cannot be appealed twice.
-      const again = await world.call("rules", "POST", "/appeals", {
-        subjectKind: "classification",
-        subjectId: subject.id,
-        reasonText: "again",
-        penaltyId: p.id,
-      });
-      expect(again.status).toBe(409);
-    }
-    expect(world.ofType("appeal.opened")).toHaveLength(2);
-    for (const p of await penalties()) expect(p.status).toBe("suspended");
+    // There is no appeal: nothing holds a suspended penalty back from the trial settlement.
+    expect(list).toHaveLength(3);
+    for (const p of list) expect(p.status).toBe("suspended");
+  });
+
+  await step("trial settlement: the trial ends and every suspended penalty falls due", async () => {
+    expect(world.types()).not.toContain("trial.ended");
+    await world.clock.advanceTo("2026-12-08T05:00:00.000Z");
+    expect(world.types().filter((t) => t === "trial.ended" || t === "trial.settled")).toEqual([
+      "trial.ended",
+      "trial.settled",
+    ]);
+    const settled = world.ofType("trial.settled")[0]!.payload as { totalVnd: number };
+    expect(settled.totalVnd).toBe(third.amountVnd + paid.amountVnd + plain.amountVnd);
+    for (const p of await penalties()) expect(p.status).toBe("due");
+    // The settled total of the trial is published once and is not repeated.
+    await world.clock.advanceBy(2 * 3_600_000);
+    expect(world.ofType("trial.settled")).toHaveLength(1);
   });
 
   await step(
-    "trial settlement: the trial ends, only the penalty without an appeal falls due",
+    "a transfer with the code pays one penalty; a short transfer pays nothing",
     async () => {
-      expect(world.types()).not.toContain("trial.ended");
-      await world.clock.advanceTo("2026-12-08T05:00:00.000Z");
-      expect(world.types().filter((t) => t === "trial.ended" || t === "trial.settled")).toEqual([
-        "trial.ended",
-        "trial.settled",
-      ]);
-      const settled = world.ofType("trial.settled")[0]!.payload as { totalVnd: number };
-      expect(settled.totalVnd).toBe(plain.amountVnd);
-      const byAmount = new Map((await penalties()).map((p) => [p.amountVnd, p.status]));
-      expect(byAmount.get(plain.amountVnd)).toBe("due");
-      // Held by their appeals: not settled, not due.
-      expect(byAmount.get(overturned.amountVnd)).toBe("suspended");
-      expect(byAmount.get(upheld.amountVnd)).toBe("suspended");
-    },
-  );
-
-  await step(
-    "appeal decisions: overturned reverses the penalty, upheld lets it fall due",
-    async () => {
-      const decide = (code: string, outcome: "overturned" | "upheld") =>
-        world.call("rules", "POST", "/appeals/decide", {
-          appealId: appealIds[code],
-          outcome,
-          note: `decided ${outcome}`,
-        });
-      const a = await decide("AG", "overturned");
-      expect(a.status).toBe(200);
-      expect((a.body.data as { appeal: AppealView }).appeal.status).toBe("overturned");
-      const b = await decide("MS", "upheld");
-      expect(b.status).toBe(200);
-      expect((b.body.data as { appeal: AppealView }).appeal.status).toBe("upheld");
-      // Decided once.
-      expect((await decide("AG", "upheld")).status).toBe(409);
-
-      // The reversed penalty leaves the ledger at once; the upheld one is settled by the next run.
-      expect((await penalties()).map((p) => p.id)).not.toContain(overturned.id);
-      await world.clock.advanceBy(2 * 3_600_000);
-      const after = new Map((await penalties()).map((p) => [p.id, p.status]));
-      expect(after.get(upheld.id)).toBe("due");
-      expect(after.get(plain.id)).toBe("due");
-      expect(after.size).toBe(2);
-      // The settled total of the trial was published once and is not repeated.
-      expect(world.ofType("trial.settled")).toHaveLength(1);
-
-      // Audit trail: the penalty ledger records the reversal and the release with the appeal id.
-      // The decision event exists for fault appeals only, and the appeal's own audit (with the
-      // decision note) has no read route, so neither is asserted here.
-      const audit = world.penaltyStore.audit(MONEY_USER);
-      expect(
-        audit.find((r) => r.penaltyId === overturned.id && r.action === "penalty.reversed"),
-      ).toMatchObject({ detail: { appealId: appealIds.AG, outcome: "overturned" } });
-      expect(
-        audit.find((r) => r.penaltyId === upheld.id && r.action === "penalty.appeal_released"),
-      ).toMatchObject({ detail: { appealId: appealIds.MS, outcome: "upheld" } });
-    },
-  );
-
-  await step(
-    "a transfer with the code pays the upheld penalty; the reversed one cannot be paid",
-    async () => {
-      // A transfer with the reversed penalty's code pays nothing.
-      const reversedTry = await world.sendMail({
+      const short = await world.sendMail({
         kind: "credit",
-        id: "pay-reversed",
-        amountVnd: overturned.amountVnd,
+        id: "pay-short",
+        amountVnd: third.amountVnd - 100,
         reference: "PAYP0001",
         at: world.clock.now(),
         accountTail: TAIL.penalty_savings,
-        memo: overturned.transferCode,
+        memo: third.transferCode,
       });
-      expect(reversedTry.status).toBe(200);
+      expect(short.status).toBe(200);
       expect(world.ofType("penalty.paid")).toHaveLength(0);
-      const reversed = world.penaltyStore.list(MONEY_USER).find((p) => p.id === overturned.id)!;
-      expect(reversed.reversedAt).toBeDefined();
-      expect(reversed.status).not.toBe("paid");
 
       const res = await world.sendMail({
         kind: "credit",
-        id: "pay-upheld",
-        amountVnd: upheld.amountVnd,
+        id: "pay-full",
+        amountVnd: paid.amountVnd,
         reference: "PAYP0002",
         at: world.clock.now(),
         accountTail: TAIL.penalty_savings,
-        memo: upheld.transferCode,
+        memo: paid.transferCode,
       });
       expect(res.status).toBe(200);
       const after = new Map((await penalties()).map((p) => [p.id, p.status]));
-      expect(after.get(upheld.id)).toBe("paid");
+      expect(after.get(paid.id)).toBe("paid");
+      expect(after.get(third.id)).toBe("due");
       expect(after.get(plain.id)).toBe("due");
       expect(world.ofType("penalty.paid")).toHaveLength(1);
     },

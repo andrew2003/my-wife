@@ -131,29 +131,29 @@ function setup(opts: { settings?: FaultSettings; failPublish?: boolean } = {}) {
 }
 
 describe("onFaultDetected", () => {
-  it("records a silent fault: ledger entry, audit record and fault.recorded", async () => {
+  it("opens a silent fault as pending_reason: ledger entry, audit record and fault.opened", async () => {
     const { svc, store, events } = setup();
     const r = await svc.onFaultDetected(env(detected()), T0);
-    expect(r.status).toBe("recorded");
+    expect(r.status).toBe("pending_reason");
     const entries = store.list(USER);
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({
       type: "no_face",
       signalRef: "sig-1",
       weightSnapshot: 2,
-      points: 2,
-      status: "recorded",
+      points: 0,
+      status: "pending_reason",
+      outcome: null,
       waiver: null,
       systemCause: null,
     });
-    expect(store.audit(USER).map((a) => a.action)).toEqual(["fault.recorded"]);
+    expect(store.audit(USER).map((a) => a.action)).toEqual(["fault.opened"]);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
-      type: "fault.recorded",
+      type: "fault.opened",
       payload: {
         faultId: entries[0]!.id,
         type: "no_face",
-        points: 2,
         occurredAt: T0.toISOString(),
       },
     });
@@ -194,20 +194,21 @@ describe("onFaultDetected", () => {
     expect(store.list(USER).map((e) => e.points)).toEqual([1, 2]);
   });
 
-  it("marks a fault overlapping an outage waived_system, with no fault.recorded", async () => {
+  it("marks a fault overlapping an outage final waived_system, with only fault.final", async () => {
     const { svc, store, events } = setup();
     const r = await svc.onFaultDetected(
       env(detected({ type: "heartbeat_lost", overlapsOutage: true })),
       T0,
     );
-    expect(r.status).toBe("waived_system");
+    expect(r.status).toBe("final");
     expect(store.list(USER)[0]).toMatchObject({
-      status: "waived_system",
+      status: "final",
+      outcome: "waived_system",
       waiver: "heartbeat_gap_outage",
       systemCause: "overlaps_outage",
     });
     expect(store.audit(USER).map((a) => a.action)).toEqual(["fault.waived_system"]);
-    expect(events.map((e) => e.type)).toEqual(["fault.waived"]);
+    expect(events.map((e) => e.type)).toEqual(["fault.final"]);
   });
 
   it("scores with the settings in force at occurred_at (point-in-time)", async () => {
@@ -242,7 +243,7 @@ describe("onFaultDetected", () => {
     state.fail = false;
     await svc.onFaultDetected(env(detected()), T0);
     expect(store.list(USER)).toHaveLength(1);
-    expect(events.map((e) => e.type)).toEqual(["fault.recorded"]);
+    expect(events.map((e) => e.type)).toEqual(["fault.opened"]);
     await svc.onFaultDetected(env(detected()), T0);
     expect(events).toHaveLength(1);
   });
@@ -252,10 +253,10 @@ describe("onFaultDetected", () => {
     await svc.onFaultDetected(env(detected()), T0);
     state.fail = false;
     await svc.onFaultDetected(env(detected()), T0);
-    expect(events[0]!.id).toBe(`fault-recorded-${store.list(USER)[0]!.id}`);
+    expect(events[0]!.id).toBe(`fault-opened-${store.list(USER)[0]!.id}`);
     const w = setup();
     await w.svc.onFaultDetected(env(detected({ overlapsOutage: true })), T0);
-    expect(w.events[0]!.id).toBe(`fault-waived-${w.store.list(USER)[0]!.id}`);
+    expect(w.events[0]!.id).toBe(`fault-final-${w.store.list(USER)[0]!.id}`);
   });
 
   it("returned ledger entries are frozen snapshots", async () => {

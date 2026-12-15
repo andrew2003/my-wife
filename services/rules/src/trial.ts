@@ -28,8 +28,6 @@ export type SuspendedEntry = {
   id: string;
   source: "overspend" | "monitoring" | "routine" | "withdrawal";
   amountVnd: number;
-  /** An open appeal keeps the entry suspended; it is settled once the appeal is decided. */
-  appealOpen?: boolean;
 };
 
 export type Installment = { amountVnd: number; dueDate: string };
@@ -47,7 +45,6 @@ export function computeFinalAppealEnd(trialEnd: Date, finalAppealHours: number):
 /**
  * Turns suspended entries into a real payment schedule: one payment, or K equal
  * installments (the remainder of the integer split goes to the last one).
- * Entries with an open appeal are left out.
  */
 export function settleTrial(input: {
   entries: SuspendedEntry[];
@@ -57,16 +54,14 @@ export function settleTrial(input: {
 }): SettlementLine[] {
   const k = input.installmentsK;
   const gap = input.installmentIntervalMs ?? WEEK_MS;
-  return input.entries
-    .filter((e) => !e.appealOpen)
-    .map((e) => {
-      const base = Math.floor(e.amountVnd / k);
-      const installments = Array.from({ length: k }, (_, i) => ({
-        amountVnd: i === k - 1 ? e.amountVnd - base * (k - 1) : base,
-        dueDate: new Date(input.settledAt.getTime() + i * gap).toISOString(),
-      }));
-      return { entryId: e.id, installments };
-    });
+  return input.entries.map((e) => {
+    const base = Math.floor(e.amountVnd / k);
+    const installments = Array.from({ length: k }, (_, i) => ({
+      amountVnd: i === k - 1 ? e.amountVnd - base * (k - 1) : base,
+      dueDate: new Date(input.settledAt.getTime() + i * gap).toISOString(),
+    }));
+    return { entryId: e.id, installments };
+  });
 }
 
 export type TrialEndReason = "elapsed" | "turned_off" | "account_closing";
@@ -163,11 +158,6 @@ export type TrialServiceDeps = {
    * can move its entries to `due`. Must be idempotent: a throw leaves the trial unsettled and
    * the next job run tries again.
    */
-  /**
-   * True while an entry must not be settled: its appeal is open or it was reversed. Held
-   * entries stay suspended and are settled by a later run once released.
-   */
-  isHeld?: (userId: string, entryId: string) => Promise<boolean>;
   onSettled?: (userId: string, lines: SettlementLine[], now: Date) => Promise<void>;
   newId?: () => string;
   onPublishError?: (err: unknown) => void;
@@ -200,15 +190,9 @@ export function createTrialService(deps: TrialServiceDeps) {
     }
   }
 
-  /** Suspended entries that may be settled now (not under an open appeal, not reversed). */
+  /** Suspended entries that may be settled now. */
   async function settleable(userId: string): Promise<SuspendedEntry[]> {
-    const out: SuspendedEntry[] = [];
-    for (const e of deps.store.suspended(userId)) {
-      if (e.appealOpen) continue;
-      if (deps.isHeld && (await deps.isHeld(userId, e.id))) continue;
-      out.push(e);
-    }
-    return out;
+    return [...deps.store.suspended(userId)];
   }
 
   /** Settles the given entries; false when the penalty ledger failed and the run must retry. */

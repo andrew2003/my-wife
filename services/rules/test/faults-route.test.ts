@@ -18,6 +18,8 @@ function fault(n: number, occurredAt: string): FaultLedgerEntry {
     weightSnapshot: 2,
     points: 2,
     status: "recorded",
+    outcome: null,
+    faultDeadline: "2026-12-01T00:00:00.000Z",
     waiver: null,
     systemCause: null,
     honestReason: false,

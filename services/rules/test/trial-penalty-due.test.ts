@@ -148,17 +148,9 @@ describe("penalty account hint (#281)", () => {
   });
 });
 
-describe("settlement with appeals and early turn-off (#84)", () => {
-  it("an appealed penalty is not settled and not counted; turn-off ends the trial", async () => {
-    const { app, events, penaltyStore, post } = await boot({ installmentsK: 1, excess: 50_000 });
-    const entry = penaltyStore.list(USER)[0]!;
-    penaltyStore.holdForAppeal(USER, entry.id, "ap-1", {
-      id: randomUUID(),
-      penaltyId: entry.id,
-      action: "penalty.appeal_hold",
-      at: T0.toISOString(),
-      detail: {},
-    });
+describe("settlement after an early turn-off (#84)", () => {
+  it("turn-off ends the trial; the next run settles the suspended penalty once", async () => {
+    const { app, events, penaltyStore } = await boot({ installmentsK: 1, excess: 50_000 });
     const off = await app.inject({
       method: "POST",
       url: "/trial/turn-off",
@@ -167,21 +159,10 @@ describe("settlement with appeals and early turn-off (#84)", () => {
     });
     expect(off.json()).toEqual({ ok: true, data: { ended: true } });
     const ended = events.find((e) => e.type === "trial.ended")!;
-    expect(ended.payload).toMatchObject({ reason: "turned_off", suspendedTotalVnd: 0 });
-    await app.runTrialJob!(new Date(T0.getTime() + 8 * DAY));
-    expect(penaltyStore.list(USER)[0]!.status).toBe("suspended");
-    expect(events.find((e) => e.type === "trial.settled")!.payload).toMatchObject({ totalVnd: 0 });
-    // The appeal is upheld: the hold lifts and the next run makes it due.
-    penaltyStore.releaseAppealHold(USER, entry.id, "ap-1", {
-      id: randomUUID(),
-      penaltyId: entry.id,
-      action: "penalty.appeal_released",
-      at: T0.toISOString(),
-      detail: {},
-    });
+    expect(ended.payload).toMatchObject({ reason: "turned_off", suspendedTotalVnd: 50_000 });
     await app.runTrialJob!(new Date(T0.getTime() + 9 * DAY));
     expect(penaltyStore.list(USER)[0]!.status).toBe("due");
     expect(events.filter((e) => e.type === "penalty.issued")).toHaveLength(1);
-    void post;
+    expect(events.filter((e) => e.type === "trial.settled")).toHaveLength(1);
   });
 });

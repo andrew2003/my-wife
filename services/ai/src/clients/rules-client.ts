@@ -9,6 +9,8 @@ export interface FaultSummary {
   id: string;
   type: string;
   status: string;
+  /** Set once the fault is final (`accepted`, `partly_accepted`, `kept`, `waived_system`). */
+  outcome: string | null;
   points: number;
   occurredAt: string;
   systemCause: string | null;
@@ -41,6 +43,7 @@ export function createRulesClient(baseUrl: string, fetchFn: typeof fetch = fetch
         id: f.id,
         type: f.type,
         status: f.status,
+        outcome: f.outcome,
         points: f.points,
         occurredAt: f.occurredAt,
         systemCause: f.systemCause,

@@ -209,6 +209,8 @@
   "fault.type.bedtime_missed": "Lỡ giờ đi ngủ",
   "fault.status.pending_reason": "Chờ lý do",
   "fault.status.recorded": "Đã ghi nhận",
+  "fault.status.under_review": "Đang xem xét",
+  "fault.status.final": "Đã chốt",
   "fault.status.appealed": "Đang khiếu nại",
   "fault.status.upheld": "Khiếu nại bị bác",
   "fault.status.overturned": "Khiếu nại thành công",

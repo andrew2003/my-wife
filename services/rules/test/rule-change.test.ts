@@ -20,6 +20,8 @@ describe("isLooseningChange", () => {
     ["lower overspend percent", "penalty.overspend_percent", 100, 50, true],
     ["more waivers", "fault.waivers_per_week", 2, 3, true],
     ["fewer waivers", "fault.waivers_per_week", 2, 1, false],
+    ["longer answer time near the close", "fault.min_answer_hours", 12, 24, true],
+    ["shorter answer time near the close", "fault.min_answer_hours", 12, 6, false],
     ["need to warn only", "penalty.need_overspend_mode", "penalize", "warn_only", true],
     ["need to penalize", "penalty.need_overspend_mode", "warn_only", "penalize", false],
     ["commit switched off", "routine.wake.level", "commit", "off", true],

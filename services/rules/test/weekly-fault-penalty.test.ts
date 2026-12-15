@@ -30,12 +30,23 @@ function ids() {
   return () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
 }
 
+/** A final fault counts by default; `state` picks another stage of the life cycle. */
+type FaultState =
+  | "kept"
+  | "partly_accepted"
+  | "accepted"
+  | "waived_system"
+  | "pending_reason"
+  | "recorded"
+  | "under_review";
+
 function fault(
   n: number,
   occurredAt: string,
   points: number,
-  status: FaultLedgerEntry["status"] = "recorded",
+  state: FaultState = "kept",
 ): FaultLedgerEntry {
+  const open = state === "pending_reason" || state === "recorded" || state === "under_review";
   return {
     id: `f0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
     type: "no_face",
@@ -44,7 +55,9 @@ function fault(
     reasonRef: null,
     weightSnapshot: 2,
     points,
-    status,
+    status: open ? state : "final",
+    outcome: open ? null : state,
+    faultDeadline: "2026-12-07T00:00:00.000Z",
     waiver: null,
     systemCause: null,
     honestReason: false,
@@ -133,15 +146,12 @@ describe("week.closed issues the weekly penalty (table)", () => {
 });
 
 describe("which faults count", () => {
-  it("counts only recorded faults inside the week, of this user", async () => {
+  it("counts only final faults inside the week, of this user, except accepted and waived", async () => {
     const t = setup();
     t.addFaults([
       fault(1, "2026-12-01T10:00:00.000Z", 3),
       fault(2, "2026-12-02T10:00:00.000Z", 3, "waived_system"),
-      fault(3, "2026-12-02T11:00:00.000Z", 3, "waived_card"),
-      fault(4, "2026-12-02T12:00:00.000Z", 3, "overturned"),
-      fault(5, "2026-12-02T13:00:00.000Z", 3, "pending_reason"),
-      fault(6, "2026-12-02T14:00:00.000Z", 3, "appealed"),
+      fault(4, "2026-12-02T12:00:00.000Z", 3, "accepted"),
       fault(7, "2026-11-29T23:59:59.000Z", 3),
       fault(8, "2026-12-07T00:00:00.000Z", 3),
     ]);
@@ -325,5 +335,60 @@ describe("POST /events/week-closed", () => {
     }
     expect(penaltyStore.list(USER)).toHaveLength(1);
     expect(published.map((e) => e.type)).toEqual(["penalty.issued"]);
+  });
+});
+
+describe("the week's penalty waits for every fault of the week to be final", () => {
+  const open = ["pending_reason", "recorded", "under_review"] as const;
+  it.each(open)("a %s fault holds the penalty back", async (state) => {
+    const t = setup();
+    t.addFaults([
+      fault(1, "2026-12-01T10:00:00.000Z", 6),
+      fault(2, "2026-12-06T23:00:00.000Z", 3, state),
+    ]);
+    const r = await t.svc.onWeekClosed(weekClosed(WEEK1, "2026-11-30"), NOW);
+    expect(r).toMatchObject({ waiting: true, issuedVnd: 0, penaltyId: null });
+    expect(t.penaltyStore.list(USER)).toEqual([]);
+    expect(t.weeklyStore.find(USER, WEEK1)).toBeUndefined();
+  });
+
+  it("is issued by the next run once the last fault is final, from the final points", async () => {
+    const t = setup();
+    t.addFaults([fault(1, "2026-12-01T10:00:00.000Z", 3)]);
+    t.addFaults([fault(2, "2026-12-06T23:00:00.000Z", 3, "pending_reason")]);
+    await t.svc.onWeekClosed(weekClosed(WEEK1, "2026-11-30"), NOW);
+    expect(await t.svc.runDeferred(NOW)).toEqual([]);
+    t.faultStore.transition(
+      USER,
+      "f0000000-0000-4000-8000-000000000002",
+      ["pending_reason"],
+      "final",
+      { id: "x", faultId: "f", action: "fault.final", at: NOW.toISOString(), detail: {} },
+      { outcome: "kept", points: 3 },
+    );
+    const done = await t.svc.runDeferred(NOW);
+    expect(done).toHaveLength(1);
+    expect(done[0]).toMatchObject({ waiting: false, points: 6, issuedVnd: 20_000 });
+    expect(t.penaltyStore.list(USER)).toHaveLength(1);
+    // Once issued it is not issued again.
+    expect(await t.svc.runDeferred(NOW)).toEqual([]);
+  });
+
+  it("a fault of another week does not hold the penalty", async () => {
+    const t = setup();
+    t.addFaults([
+      fault(1, "2026-12-01T10:00:00.000Z", 6),
+      fault(2, "2026-12-08T10:00:00.000Z", 3, "pending_reason"),
+    ]);
+    const r = await t.svc.onWeekClosed(weekClosed(WEEK1, "2026-11-30"), NOW);
+    expect(r).toMatchObject({ waiting: false, issuedVnd: 20_000 });
+  });
+
+  it("a waiting week redelivered stays one waiting week", async () => {
+    const t = setup();
+    t.addFaults([fault(1, "2026-12-06T23:00:00.000Z", 3, "pending_reason")]);
+    await t.svc.onWeekClosed(weekClosed(WEEK1, "2026-11-30"), NOW);
+    await t.svc.onWeekClosed(weekClosed(WEEK1, "2026-11-30"), NOW);
+    expect(await t.svc.runDeferred(NOW)).toEqual([]);
   });
 });

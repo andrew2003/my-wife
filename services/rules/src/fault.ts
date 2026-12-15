@@ -5,8 +5,10 @@ import {
   type EventEnvelope,
   type EventPayload,
   type FaultEntry,
+  type FaultOutcome,
   type FaultType,
 } from "@my-wife/contracts";
+import { computeFaultDeadline, defaultWeekClose, outcomeCounts } from "./fault-lifecycle";
 
 const WEEK_MS = 7 * 24 * 3_600_000;
 
@@ -16,6 +18,10 @@ export type FaultSettings = {
   honestPercent: number;
   silentPercent: number;
   quotaPerWeek: number;
+  /** `fault.min_answer_hours`: a fault near the week close keeps this long to be answered. */
+  minAnswerHours: number;
+  /** `monitor.urgent_silent_fault_after_seconds`: a silent `pending_reason` fault is then recorded. */
+  urgentSilentAfterSeconds: number;
   /** `admin.incident_waiver_default`: waive faults inside admin incidents. Absent means default. */
   incidentWaiver?: boolean;
 };
@@ -62,7 +68,7 @@ export function summarizeWaivedFaults(
   const items = faults
     .filter((f) => {
       const t = Date.parse(f.occurredAt);
-      return f.status === "waived_system" && t >= from.getTime() && t < to.getTime();
+      return f.outcome === "waived_system" && t >= from.getTime() && t < to.getTime();
     })
     .map((f) => ({
       faultId: f.id,
@@ -86,6 +92,8 @@ export const DEFAULT_FAULT_SETTINGS: FaultSettings = {
   honestPercent: SETTINGS["fault.reason_multiplier_percent.honest"].default,
   silentPercent: SETTINGS["fault.reason_multiplier_percent.silent"].default,
   quotaPerWeek: SETTINGS["reason.quota_per_week"].default,
+  minAnswerHours: SETTINGS["fault.min_answer_hours"].default,
+  urgentSilentAfterSeconds: SETTINGS["monitor.urgent_silent_fault_after_seconds"].default,
   incidentWaiver: SETTINGS["admin.incident_waiver_default"].default,
 };
 
@@ -117,22 +125,30 @@ export function faultPageKey(e: Pick<FaultEntry, "occurredAt" | "id">): string {
 
 export type FaultLedgerEntry = FaultEntry & { honestReason: boolean };
 
+/** Fields a transition may change besides the status. */
+export type FaultPatch = Partial<
+  Pick<
+    FaultLedgerEntry,
+    "waiver" | "systemCause" | "points" | "outcome" | "reasonRef" | "honestReason"
+  >
+>;
+
 export type FaultAuditRecord = {
   id: string;
   faultId: string;
   action:
+    | "fault.opened"
     | "fault.recorded"
-    | "fault.waived_system"
-    | "fault.appealed"
-    | "fault.upheld"
-    | "fault.overturned";
+    | "fault.under_review"
+    | "fault.final"
+    | "fault.waived_system";
   at: string;
   detail: Record<string, unknown>;
 };
 
 type Stored = {
   entry: FaultLedgerEntry;
-  eventType: "fault.recorded" | "fault.waived";
+  eventType: "fault.opened" | "fault.final";
   eventPublishedAt: string | null;
   eventClaimed: boolean;
 };
@@ -151,7 +167,7 @@ export interface FaultStore {
     from: readonly FaultLedgerEntry["status"][],
     to: FaultLedgerEntry["status"],
     audit: FaultAuditRecord,
-    patch?: Pick<FaultLedgerEntry, "waiver" | "systemCause">,
+    patch?: FaultPatch,
   ): FaultLedgerEntry | undefined;
   /** Every user that has at least one ledger entry. */
   listUserIds(): readonly string[];
@@ -186,7 +202,7 @@ export class InMemoryFaultStore implements FaultStore {
     if (list.some((r) => r.entry.signalRef === entry.signalRef)) return false;
     list.push({
       entry: Object.freeze(entry),
-      eventType: entry.status === "waived_system" ? "fault.waived" : "fault.recorded",
+      eventType: entry.status === "final" ? "fault.final" : "fault.opened",
       eventPublishedAt: null,
       eventClaimed: false,
     });
@@ -216,7 +232,7 @@ export class InMemoryFaultStore implements FaultStore {
     from: readonly FaultLedgerEntry["status"][],
     to: FaultLedgerEntry["status"],
     audit: FaultAuditRecord,
-    patch?: Pick<FaultLedgerEntry, "waiver" | "systemCause">,
+    patch?: FaultPatch,
   ) {
     const row = this.rows.get(userId)?.find((r) => r.entry.id === faultId);
     if (!row || !from.includes(row.entry.status)) return undefined;
@@ -280,15 +296,34 @@ export type FaultServiceDeps = {
   readSettings?: (userId: string, at: Date) => Promise<FaultSettings>;
   /** Admin incidents known to the service (declared, active, ended, cancelled). */
   listIncidents?: (userId: string) => Promise<readonly IncidentWindow[]>;
+  /** The close of the week a fault belongs to; UTC weeks starting on Monday when absent. */
+  weekCloseOf?: (userId: string, occurredAt: Date) => Promise<Date>;
   newId?: () => string;
   onPublishError?: (err: unknown) => void;
 };
+
+export type AnswerInput = {
+  /** The reason given on the card; null keeps the reason already on the fault. */
+  reasonRef: string | null;
+  /** Valid evidence files sent with the answer (the upload checks format and size). */
+  evidenceCount: number;
+};
+
+export type FaultActionError =
+  | "rules.fault_not_found"
+  | "rules.fault_final"
+  | "rules.reason_required"
+  | "rules.fault_not_under_review";
+
+export type FaultActionResult =
+  { ok: true; fault: FaultLedgerEntry } | { ok: false; error: FaultActionError };
 
 /** Every method takes `now`; nothing here reads the system clock. */
 export function createFaultService(deps: FaultServiceDeps) {
   const newId = deps.newId ?? randomUUID;
   const listIncidents = deps.listIncidents ?? (async () => []);
   const readSettings = deps.readSettings ?? (async () => DEFAULT_FAULT_SETTINGS);
+  const weekCloseOf = deps.weekCloseOf ?? (async (_u: string, at: Date) => defaultWeekClose(at));
   /** Incidents learned from `incident.*` events, by id. */
   const known = new Map<string, IncidentWindow>();
   const allIncidents = async (userId: string): Promise<readonly IncidentWindow[]> => [
@@ -296,37 +331,68 @@ export function createFaultService(deps: FaultServiceDeps) {
     ...(await listIncidents(userId)),
   ];
 
+  function opened(e: FaultLedgerEntry): EventPayload<"fault.opened"> {
+    return {
+      faultId: e.id,
+      type: e.type,
+      occurredAt: e.occurredAt,
+      faultDeadline: e.faultDeadline,
+    };
+  }
+  function finalPayload(e: FaultLedgerEntry): EventPayload<"fault.final"> {
+    return {
+      faultId: e.id,
+      outcome: e.outcome ?? "kept",
+      points: e.points,
+      cause: e.outcome === "waived_system" ? e.waiver : null,
+    };
+  }
+
+  /** Best-effort publish of a state change; the ledger and its audit record are already written. */
+  async function emitNow(
+    userId: string,
+    id: string,
+    type: "fault.recorded" | "fault.under_review" | "fault.final",
+    entry: FaultLedgerEntry,
+    now: Date,
+  ): Promise<void> {
+    const payload =
+      type === "fault.recorded"
+        ? ({
+            faultId: entry.id,
+            type: entry.type,
+            points: entry.points,
+            occurredAt: entry.occurredAt,
+          } satisfies EventPayload<"fault.recorded">)
+        : type === "fault.under_review"
+          ? ({ faultId: entry.id } satisfies EventPayload<"fault.under_review">)
+          : finalPayload(entry);
+    try {
+      await deps.publish?.({
+        id,
+        userId,
+        schemaVersion: EVENT_SCHEMA_VERSION,
+        type,
+        occurredAt: now.toISOString(),
+        payload,
+      } as EventEnvelope);
+    } catch (err) {
+      deps.onPublishError?.(err);
+    }
+  }
+
   async function emitOwed(userId: string, signalRef: string, now: Date): Promise<void> {
     const row = deps.store.claimOwedEvent(userId, signalRef);
     if (!row) return;
     const e = row.entry;
     // Deterministic id per fault: a retry after an ambiguous publish carries the same id,
     // so the bus can deduplicate it.
-    const eventId = `${row.eventType === "fault.recorded" ? "fault-recorded" : "fault-waived"}-${e.id}`;
+    const eventId = `${row.eventType === "fault.opened" ? "fault-opened" : "fault-final"}-${e.id}`;
     const base = { id: eventId, userId, schemaVersion: EVENT_SCHEMA_VERSION };
     const event =
-      row.eventType === "fault.recorded"
-        ? {
-            ...base,
-            type: "fault.recorded",
-            occurredAt: now.toISOString(),
-            payload: {
-              faultId: e.id,
-              type: e.type,
-              points: e.points,
-              occurredAt: e.occurredAt,
-            } satisfies EventPayload<"fault.recorded">,
-          }
-        : {
-            ...base,
-            type: "fault.waived",
-            occurredAt: now.toISOString(),
-            payload: {
-              faultId: e.id,
-              cause: e.waiver ?? "heartbeat_gap_outage",
-              kind: "system",
-            } satisfies EventPayload<"fault.waived">,
-          };
+      row.eventType === "fault.opened"
+        ? { ...base, type: "fault.opened", occurredAt: now.toISOString(), payload: opened(e) }
+        : { ...base, type: "fault.final", occurredAt: now.toISOString(), payload: finalPayload(e) };
     try {
       await deps.publish?.(event as EventEnvelope);
       deps.store.markEventPublished(e.id, now.toISOString());
@@ -336,9 +402,48 @@ export function createFaultService(deps: FaultServiceDeps) {
     }
   }
 
+  const audit = (
+    faultId: string,
+    action: FaultAuditRecord["action"],
+    now: Date,
+    detail: Record<string, unknown>,
+  ): FaultAuditRecord => ({
+    id: newId(),
+    faultId,
+    action,
+    at: now.toISOString(),
+    detail,
+  });
+
+  const find = (userId: string, faultId: string) =>
+    deps.store.list(userId).find((f) => f.id === faultId);
+
+  /** Full points of a fault nobody answered. */
+  const fullPoints = (f: FaultLedgerEntry, settings: FaultSettings) =>
+    scoreFault({ type: f.type, reason: "none" }, settings).points;
+
+  /** Pending or recorded fault whose deadline passed becomes final with the points it has. */
+  async function settleOne(userId: string, f: FaultLedgerEntry, now: Date): Promise<boolean> {
+    if (f.status !== "pending_reason" && f.status !== "recorded") return false;
+    if (now.getTime() < Date.parse(f.faultDeadline)) return false;
+    const settings = await readSettings(userId, new Date(f.occurredAt));
+    const points = f.status === "pending_reason" ? fullPoints(f, settings) : f.points;
+    const moved = deps.store.transition(
+      userId,
+      f.id,
+      ["pending_reason", "recorded"],
+      "final",
+      audit(f.id, "fault.final", now, { outcome: "kept", from: f.status, points }),
+      { outcome: "kept", points },
+    );
+    if (!moved) return false;
+    await emitNow(userId, `fault-final-${f.id}`, "fault.final", moved, now);
+    return true;
+  }
+
   /**
-   * Waives the user's `recorded` faults that fall in the incident window. Only the
-   * recorded -> waived_system transition is allowed, so a repeat finds nothing to do.
+   * Waives the user's open faults (pending, recorded or under review) that fall in the
+   * incident window. Only a move to `final` is allowed, so a repeat finds nothing to do.
    */
   async function waiveOverlapping(
     userId: string,
@@ -348,42 +453,33 @@ export function createFaultService(deps: FaultServiceDeps) {
   ): Promise<number> {
     let waived = 0;
     for (const f of deps.store.list(userId)) {
-      if (f.status !== "recorded") continue;
+      if (f.status === "final") continue;
       if (!findCoveringIncident(f.occurredAt, userId, [incident])) continue;
       const settings = await readSettings(userId, new Date(f.occurredAt));
       if (!(settings.incidentWaiver ?? DEFAULT_FAULT_SETTINGS.incidentWaiver)) continue;
+      // The points the fault would have had stay on the entry for the weekly report.
+      const points = f.status === "recorded" ? f.points : fullPoints(f, settings);
       const moved = deps.store.transition(
         userId,
         f.id,
-        ["recorded"],
-        "waived_system",
+        ["pending_reason", "recorded", "under_review"],
+        "final",
+        audit(f.id, "fault.waived_system", now, {
+          sourceEventId,
+          incidentId: incident.id,
+          from: f.status,
+          points,
+        }),
         {
-          id: newId(),
-          faultId: f.id,
-          action: "fault.waived_system",
-          at: now.toISOString(),
-          detail: { sourceEventId, incidentId: incident.id, points: f.points },
+          outcome: "waived_system",
+          waiver: "admin_incident",
+          systemCause: `incident:${incident.id}`,
+          points,
         },
-        { waiver: "admin_incident", systemCause: `incident:${incident.id}` },
       );
       if (!moved) continue;
       waived++;
-      try {
-        await deps.publish?.({
-          id: `fault-waived-${f.id}`,
-          userId,
-          schemaVersion: EVENT_SCHEMA_VERSION,
-          type: "fault.waived",
-          occurredAt: now.toISOString(),
-          payload: {
-            faultId: f.id,
-            cause: "admin_incident",
-            kind: "system",
-          } satisfies EventPayload<"fault.waived">,
-        } as EventEnvelope);
-      } catch (err) {
-        deps.onPublishError?.(err);
-      }
+      await emitNow(userId, `fault-final-${f.id}`, "fault.final", moved, now);
     }
     return waived;
   }
@@ -391,9 +487,9 @@ export function createFaultService(deps: FaultServiceDeps) {
   return {
     /**
      * Consumes `incident.declared`, `incident.ended` and `incident.cancelled`. Remembers the
-     * window (so later faults inside it are waived at detection) and waives the recorded
-     * faults it overlaps. Idempotent: a redelivery changes nothing. A cancelled incident stops
-     * waiving new faults; waivers already granted stay (undoing them is a manual decision).
+     * window (so later faults inside it are waived at detection) and waives the open faults it
+     * overlaps. Idempotent: a redelivery changes nothing. A cancelled incident stops waiving
+     * new faults; waivers already granted stay (undoing them is a manual decision).
      */
     async onIncidentEvent(event: EventEnvelope, now: Date): Promise<{ waived: number }> {
       let incident: IncidentWindow;
@@ -430,8 +526,10 @@ export function createFaultService(deps: FaultServiceDeps) {
     },
 
     /**
-     * Consumes `fault.detected`: scores it with the settings in force at `occurredAt`,
-     * writes the ledger entry and its audit record once per signal, then emits the event.
+     * Consumes `fault.detected`: opens one card per signal. A fault with no reason yet is
+     * `pending_reason` with no points; one detected with a reason is `recorded` with the honest
+     * multiplier; one overlapping an outage or an admin incident is `final` (`waived_system`).
+     * The settings in force at `occurredAt` apply.
      */
     async onFaultDetected(
       event: EventEnvelope,
@@ -463,6 +561,16 @@ export function createFaultService(deps: FaultServiceDeps) {
           ? findCoveringIncident(p.occurredAt, userId, await allIncidents(userId))
           : undefined;
       const waived = p.overlapsOutage || incident !== undefined;
+      const status: FaultLedgerEntry["status"] = waived
+        ? "final"
+        : p.reason === "given"
+          ? "recorded"
+          : "pending_reason";
+      const faultDeadline = computeFaultDeadline({
+        occurredAt,
+        weekCloseAt: await weekCloseOf(userId, occurredAt),
+        minAnswerHours: settings.minAnswerHours,
+      }).toISOString();
       const id = newId();
       const entry: FaultLedgerEntry = {
         id,
@@ -471,31 +579,182 @@ export function createFaultService(deps: FaultServiceDeps) {
         signalRef: p.signalRef,
         reasonRef: p.reasonRef,
         weightSnapshot,
-        points,
-        status: waived ? "waived_system" : "recorded",
+        // No points are counted before the fault is answered or times out.
+        points: status === "pending_reason" ? 0 : points,
+        status,
+        outcome: waived ? "waived_system" : null,
+        faultDeadline,
         waiver: !waived ? null : incident ? "admin_incident" : "heartbeat_gap_outage",
         systemCause: !waived ? null : incident ? `incident:${incident.id}` : "overlaps_outage",
         honestReason: reason === "honest",
       };
-      const audit: FaultAuditRecord = {
-        id: newId(),
-        faultId: id,
-        action: waived ? "fault.waived_system" : "fault.recorded",
-        at: now.toISOString(),
-        detail: {
-          sourceEventId: event.id,
-          signalRef: p.signalRef,
-          reason,
-          weightSnapshot,
-          points,
-          incidentId: incident?.id ?? null,
-        },
-      };
-      const inserted = deps.store.insertOnce(userId, entry, audit);
+      const record = audit(id, waived ? "fault.waived_system" : "fault.opened", now, {
+        sourceEventId: event.id,
+        signalRef: p.signalRef,
+        reason,
+        weightSnapshot,
+        points: entry.points,
+        incidentId: incident?.id ?? null,
+        faultDeadline,
+      });
+      const inserted = deps.store.insertOnce(userId, entry, record);
       await emitOwed(userId, p.signalRef, now);
+      if (inserted && status === "recorded") {
+        const moved = deps.store.list(userId).find((f) => f.id === id)!;
+        await emitNow(userId, `fault-recorded-${id}`, "fault.recorded", moved, now);
+      }
       return { status: entry.status, duplicate: !inserted };
+    },
+
+    /**
+     * The reason and the evidence of one action on the fault's card. A reason alone records the
+     * fault with the honest multiplier; a reason with at least one valid evidence file moves it
+     * to `under_review` (its points are not counted). Nothing can be added once the fault is
+     * `final`; a fault whose deadline already passed is settled first.
+     */
+    async answer(
+      userId: string,
+      faultId: string,
+      input: AnswerInput,
+      now: Date,
+    ): Promise<FaultActionResult> {
+      let f = find(userId, faultId);
+      if (!f) return { ok: false, error: "rules.fault_not_found" };
+      if (await settleOne(userId, f, now)) f = find(userId, faultId)!;
+      if (f.status === "final") return { ok: false, error: "rules.fault_final" };
+      const reasonRef = input.reasonRef ?? f.reasonRef;
+      if (!reasonRef) return { ok: false, error: "rules.reason_required" };
+      if (f.status === "under_review") return { ok: true, fault: f };
+
+      const occurredAt = new Date(f.occurredAt);
+      const settings = await readSettings(userId, occurredAt);
+      let honest = f.honestReason;
+      if (!honest) {
+        const used = deps.store.countHonest(
+          userId,
+          f.type,
+          new Date(occurredAt.getTime() - WEEK_MS),
+          occurredAt,
+        );
+        honest = used < settings.quotaPerWeek;
+      }
+      const review = input.evidenceCount > 0;
+      const to = review ? "under_review" : "recorded";
+      const points = review
+        ? 0
+        : scoreFault({ type: f.type, reason: honest ? "honest" : "quota_exceeded" }, settings)
+            .points;
+      const moved = deps.store.transition(
+        userId,
+        f.id,
+        ["pending_reason", "recorded"],
+        to,
+        audit(f.id, review ? "fault.under_review" : "fault.recorded", now, {
+          from: f.status,
+          reasonRef,
+          evidenceCount: input.evidenceCount,
+          honest,
+          points,
+        }),
+        { reasonRef, honestReason: honest, points },
+      );
+      if (!moved) return { ok: false, error: "rules.fault_final" };
+      await emitNow(
+        userId,
+        `fault-${review ? "under-review" : "recorded"}-${f.id}-${now.getTime()}`,
+        review ? "fault.under_review" : "fault.recorded",
+        moved,
+        now,
+      );
+      return { ok: true, fault: moved };
+    },
+
+    /**
+     * Applies the result of `reviewEvidence` to a fault under review: `accepted` cancels the
+     * points, `partly_accepted` keeps them at the honest multiplier, `kept` at full points.
+     * A review that returns after the deadline finishes first.
+     */
+    async finishReview(
+      userId: string,
+      faultId: string,
+      outcome: Exclude<FaultOutcome, "waived_system">,
+      now: Date,
+    ): Promise<FaultActionResult> {
+      const f = find(userId, faultId);
+      if (!f) return { ok: false, error: "rules.fault_not_found" };
+      if (f.status !== "under_review") return { ok: false, error: "rules.fault_not_under_review" };
+      const settings = await readSettings(userId, new Date(f.occurredAt));
+      const points =
+        outcome === "accepted"
+          ? 0
+          : scoreFault(
+              { type: f.type, reason: outcome === "partly_accepted" ? "honest" : "none" },
+              settings,
+            ).points;
+      const moved = deps.store.transition(
+        userId,
+        f.id,
+        ["under_review"],
+        "final",
+        audit(f.id, "fault.final", now, { outcome, from: "under_review", points }),
+        { outcome, points },
+      );
+      if (!moved) return { ok: false, error: "rules.fault_not_under_review" };
+      await emitNow(userId, `fault-final-${f.id}`, "fault.final", moved, now);
+      return { ok: true, fault: moved };
+    },
+
+    /**
+     * The periodic job: a silent `pending_reason` fault past
+     * `monitor.urgent_silent_fault_after_seconds` becomes `recorded` with full points, and a
+     * pending or recorded fault past its deadline becomes `final`. A fault under review is
+     * left to its review. Safe to run repeatedly.
+     */
+    async runJob(now: Date): Promise<{ timedOut: number; settled: number }> {
+      let timedOut = 0;
+      let settled = 0;
+      for (const userId of deps.store.listUserIds()) {
+        for (const f0 of deps.store.list(userId)) {
+          let f = f0;
+          if (f.status === "pending_reason") {
+            const settings = await readSettings(userId, new Date(f.occurredAt));
+            const limit = Date.parse(f.occurredAt) + settings.urgentSilentAfterSeconds * 1000;
+            if (now.getTime() >= limit) {
+              const points = fullPoints(f, settings);
+              const moved = deps.store.transition(
+                userId,
+                f.id,
+                ["pending_reason"],
+                "recorded",
+                audit(f.id, "fault.recorded", now, { cause: "silent_timeout", points }),
+                { points },
+              );
+              if (moved) {
+                timedOut++;
+                f = moved;
+                await emitNow(userId, `fault-recorded-${f.id}`, "fault.recorded", moved, now);
+              }
+            }
+          }
+          if (await settleOne(userId, f, now)) settled++;
+        }
+      }
+      return { timedOut, settled };
+    },
+
+    /** True when every fault that happened in [from, to) is `final`; the week's penalty waits otherwise. */
+    allFinal(userId: string, from: Date, to: Date): boolean {
+      return deps.store.list(userId).every((f) => {
+        const t = Date.parse(f.occurredAt);
+        return t < from.getTime() || t >= to.getTime() || f.status === "final";
+      });
     },
   };
 }
 
 export type FaultService = ReturnType<typeof createFaultService>;
+
+/** Points of a fault count toward the week's penalty only when it is final and not cancelled. */
+export function countsTowardWeek(f: Pick<FaultEntry, "status" | "outcome">): boolean {
+  return f.status === "final" && outcomeCounts(f.outcome);
+}
