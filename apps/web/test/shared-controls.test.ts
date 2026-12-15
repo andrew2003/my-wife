@@ -140,3 +140,68 @@ describe("companion panel", () => {
     expect(all).toMatch(/\.companion-panel\s*{[^}]*width:\s*300px/);
   });
 });
+
+describe("behaviour", () => {
+  it("MoneyInput strips non-digits on change", () => {
+    const seen: string[] = [];
+    const tree = MoneyInput({
+      id: "m",
+      label: "Amount",
+      value: "",
+      onValueChange: (v: string) => seen.push(v),
+    }) as unknown as { props: { children: unknown } };
+    const input = tree.props.children as { props?: { onChange?: (e: unknown) => void } };
+    input?.props?.onChange?.({ target: { value: "2.5a00 ₫" } });
+    expect(seen).toEqual(["2500"]);
+  });
+  it("parseVnd returns null above MAX_SAFE_INTEGER", () => {
+    expect(parseVnd(String(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER);
+    expect(parseVnd("9007199254740993")).toBeNull();
+  });
+  it("LockedRow starts locked and the Edit button unlocks it", () => {
+    let locked = true;
+    const render = () =>
+      html(
+        h(LockedRow, {
+          locked,
+          onToggle: () => {
+            locked = !locked;
+          },
+          editLabel: "Edit",
+          lockLabel: "Lock",
+          deleteLabel: "Delete",
+          children: h("input"),
+        }),
+      );
+    expect(render()).toMatch(/<fieldset[^>]*disabled/);
+    const el = LockedRow({
+      locked,
+      onToggle: () => {
+        locked = !locked;
+      },
+      editLabel: "Edit",
+      lockLabel: "Lock",
+      deleteLabel: "Delete",
+      children: null,
+    }) as unknown as {
+      props: {
+        children: Array<{ props: { children: Array<{ props: { onClick: () => void } }> } }>;
+      };
+    };
+    el.props.children[1]?.props.children[0]?.props.onClick();
+    expect(render()).not.toMatch(/<fieldset[^>]*disabled/);
+  });
+  it("LockedRow renders Delete only when onDelete is given", () => {
+    const out = html(
+      h(LockedRow, {
+        locked: false,
+        onToggle: noop,
+        editLabel: "Edit",
+        lockLabel: "Lock",
+        deleteLabel: "Delete",
+        children: null,
+      }),
+    );
+    expect(out).not.toContain("Delete");
+  });
+});

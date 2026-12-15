@@ -36,9 +36,11 @@ export function LockedRow({
         <Button aria-pressed={!locked} variant={locked ? "default" : "primary"} onClick={onToggle}>
           {locked ? editLabel : lockLabel}
         </Button>
-        <Button variant="danger" disabled={locked} onClick={onDelete}>
-          {deleteLabel}
-        </Button>
+        {onDelete ? (
+          <Button variant="danger" disabled={locked} onClick={onDelete}>
+            {deleteLabel}
+          </Button>
+        ) : null}
       </div>
     </div>
   );
