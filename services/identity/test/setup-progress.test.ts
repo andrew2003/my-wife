@@ -115,15 +115,45 @@ describe("finishing setup", () => {
     expect(events.some((e) => e.type === "onboarding.completed")).toBe(false);
   });
 
-  it("does not count a skipped required item", async () => {
+  it("refuses to skip a required item, so a skip cannot lock the account", async () => {
     const { app, store } = setup();
     const { id, headers } = await account(app);
     await saveKey(app, headers);
-    await step(app, headers, "sign_contract", true);
-    const res = await finish(app, headers);
-    expect(res.statusCode).toBe(409);
-    expect(res.json().error.missing).toContain("sign_contract");
-    expect((await store.findUserById(id))?.state).toBe("onboarding");
+    const skip = await step(app, headers, "sign_contract", true);
+    expect(skip.statusCode).toBe(400);
+    expect(skip.json().error.code).toBe("identity.step_required");
+    await app.inject({
+      method: "POST",
+      url: "/consents",
+      headers,
+      payload: { kind: "camera", textVersion: 1 },
+    });
+    await step(app, headers, "sign_contract");
+    expect((await finish(app, headers)).statusCode).toBe(200);
+    expect((await store.findUserById(id))?.state).toBe("active");
+  });
+
+  it("fails closed when a required check is unwired or throws", async () => {
+    for (const checks of [
+      {},
+      {
+        channelLinked: async () => {
+          throw new Error("notify down");
+        },
+        forwardingVerified: async () => true,
+      },
+    ]) {
+      const { app, store } = setup({ checks });
+      const { id, headers } = await account(app);
+      await completeRequired(app, headers);
+      // A recorded step must not stand in for a real check.
+      await step(app, headers, "connect_channel");
+      await step(app, headers, "mail_forwarding");
+      const res = await finish(app, headers);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.missing).toContain("connect_channel");
+      expect((await store.findUserById(id))?.state).toBe("onboarding");
+    }
   });
 
   it("activates the account and emits onboarding.completed once", async () => {

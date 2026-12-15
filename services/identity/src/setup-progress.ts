@@ -17,6 +17,9 @@ export const SETUP_ITEMS = [
   { step: "sign_contract", required: true },
 ] as const;
 
+/** Required items with no real check: only their recorded step decides, so it cannot be skipped. */
+export const SKIP_FORBIDDEN_STEPS: ReadonlySet<string> = new Set(["sign_contract"]);
+
 export type SetupStep = (typeof SETUP_ITEMS)[number]["step"];
 
 export type SetupFacts = {
@@ -39,8 +42,11 @@ export type SetupProgress = {
 /** Pure: resolves every item from the facts and names where to resume. */
 export function buildSetupProgress(facts: SetupFacts): SetupProgress {
   const items = SETUP_ITEMS.map(({ step, required }): SetupItem => {
-    const resolved = resolveItem(step as never, facts.checks[step], facts.recorded.get(step));
-    return { ...resolved, step, required };
+    const resolved = resolveItem(step, facts.checks[step], facts.recorded.get(step));
+    // An item with a real check fails closed: an unwired or failing check never counts as done.
+    const hasCheck = step in facts.checks;
+    const status = hasCheck && facts.checks[step] !== true ? "pending" : resolved.status;
+    return { ...resolved, status, step, required };
   });
   return {
     items,

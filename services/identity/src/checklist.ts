@@ -21,19 +21,19 @@ export const CHECKLIST_STEPS = [
 export type ChecklistStep = (typeof CHECKLIST_STEPS)[number];
 export type ChecklistStatus = "done" | "skipped" | "pending";
 
-export type ChecklistItem = {
-  step: string;
+export type ChecklistItem<S extends string = string> = {
+  step: S;
   status: ChecklistStatus;
   /** True when the status came from a real check, false when it only reflects the recorded step. */
   checked: boolean;
 };
 
 /** Pure: a passed real check wins; otherwise the recorded step decides (done, skipped, pending). */
-export function resolveItem(
-  step: string,
+export function resolveItem<S extends string>(
+  step: S,
   check: boolean | undefined,
   recorded: { skipped: boolean } | undefined,
-): ChecklistItem {
+): ChecklistItem<S> {
   const checked = check !== undefined;
   if (check === true) return { step, status: "done", checked };
   if (recorded?.skipped) return { step, status: "skipped", checked };

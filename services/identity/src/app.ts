@@ -61,7 +61,7 @@ import {
   type ChecklistChecks,
   type ChecklistStep,
 } from "./checklist";
-import { buildSetupProgress, type SetupFacts } from "./setup-progress";
+import { SKIP_FORBIDDEN_STEPS, buildSetupProgress, type SetupFacts } from "./setup-progress";
 import { createSenderMapStore, type SenderMapEntry, type SenderMapStore } from "./sender-map";
 import { encryptSecret, parseKeyring } from "./secrets-crypto";
 import { hashToken, newToken, signSession, verifySession } from "./tokens";
@@ -443,6 +443,10 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const body = CompleteOnboardingStepRequestSchema.safeParse(req.body);
     if (!body.success) return fail(reply, 400, "identity.invalid_step");
     const { step } = body.data;
+    // A required item decided only by its recorded step cannot be skipped: the first submission
+    // wins, so a skip would lock the account out of activation. Checked items need no guard.
+    if (body.data.skipped && SKIP_FORBIDDEN_STEPS.has(step))
+      return fail(reply, 400, "identity.step_required");
     // The first submission wins; later ones only retry an event that is still owed.
     const record: OnboardingStepRecord = (await store.findOnboardingStep(userId, step)) ?? {
       userId,
