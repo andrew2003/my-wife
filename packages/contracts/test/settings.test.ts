@@ -7,3 +7,13 @@ describe("loosening.effective_from", () => {
     expect(SETTINGS["loosening.effective_from"].default).toBe("next_week");
   });
 });
+
+describe("CellEditResponseSchema offer", () => {
+  it("accepts a refused edit offered for the next cycle and rejects other offers", async () => {
+    const { CellEditResponseSchema } = await import("../src/sync/api");
+    const ok = (data: object) => CellEditResponseSchema.safeParse({ ok: true, data }).success;
+    expect(ok({ status: "rejected", reason: "locked_cell", offer: "next_cycle" })).toBe(true);
+    expect(ok({ status: "applied" })).toBe(true);
+    expect(ok({ status: "rejected", offer: "now" })).toBe(false);
+  });
+});

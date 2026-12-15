@@ -40,6 +40,8 @@ export const CellEditResponseSchema = okOrError(
   z.object({
     status: z.enum(["applied", "rejected"]),
     reason: CellRejectReasonSchema.optional(),
+    /** A refused edit that belongs to the next cycle (ADR 0037). */
+    offer: z.enum(["next_cycle"]).optional(),
   }),
 );
 

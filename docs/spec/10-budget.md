@@ -46,7 +46,7 @@ States: `draft`, `awaiting_funds`, `running`, `closing`, `closed`.
 Rules:
 
 - The wait for money is allowed; spending during `awaiting_funds` is booked to the previous cycle as `unplanned` with no penalty (logged decision).
-- Structural changes (cycle length N, week start day) apply from the next cycle. Raising a `want` limit is loosening (locked until next week or cycle); lowering applies immediately. Changing `need` limits follows the same rule: raising is loosening only for `want`; raising a `need` limit takes effect from next week.
+- Structural changes (cycle length N, week start day) apply from the next cycle. Category amounts of a `running` cycle are fixed: an edit is refused (`locked_cell`, offered for the next cycle); they can change in `draft` and `awaiting_funds`. Raising a `want` limit is loosening (locked until next week or cycle); lowering applies immediately for next-cycle drafts only. Rules of `12-rules.md` section 6 decide loosening for budget rules (next cycle).
 - A bank account may only hold categories if `email_notifications_confirmed` (a test receipt was received). Otherwise the cycle cannot leave `draft`.
 
 ## 4. Weekly plan
