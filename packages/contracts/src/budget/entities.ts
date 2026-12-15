@@ -51,6 +51,14 @@ export const BankAccountSchema = z.object({
   name: z.string().min(1),
   code: z.string().min(1),
   kind: BankAccountKindSchema,
+  /** NAPAS bank identification number, six digits (the bank). */
+  bankBin: z.string().regex(/^\d{6}$/),
+  /** Full account number, needed for the VietQR payload. Never logged or shown unmasked. */
+  accountNumber: z.string().regex(/^\d{1,19}$/),
+  holderName: z.string().min(1),
+  /** Bank-mail settings: how the bank's notification mail is recognised. */
+  mailSender: z.string(),
+  mailSubjectKeyword: z.string(),
   emailNotificationsConfirmed: z.boolean(),
 });
 export type BankAccount = z.infer<typeof BankAccountSchema>;

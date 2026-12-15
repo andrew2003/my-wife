@@ -1,3 +1,4 @@
+import { sampleBankDetails } from "../src/bank-accounts";
 import { describe, expect, it } from "vitest";
 import type { BankAccount, BudgetCategory, EventEnvelope } from "@my-wife/contracts";
 import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
@@ -217,6 +218,7 @@ describe("buildFundRequests", () => {
     name: id,
     code,
     kind: "spending",
+    ...sampleBankDetails("spending"),
     emailNotificationsConfirmed: true,
   });
   const cat = (bankAccountId: string, cycleLimitVnd: number): BudgetCategory =>

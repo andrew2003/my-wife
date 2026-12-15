@@ -79,7 +79,8 @@ type Row = { bankAccountId: string; requiredVnd: number; memo: string; qrPayload
 
 describe("GET /budget/funding transfer QR", () => {
   it("encodes account, amount and transfer code when the destination is known", async () => {
-    const { store } = await awaitingFunds();
+    const { store, record } = await awaitingFunds();
+    const own = (id: string) => record.accounts.find((a) => a.id === id)!.accountNumber;
     const app = await createApp(config, {
       store,
       now: () => NOW,
@@ -96,14 +97,21 @@ describe("GET /budget/funding transfer QR", () => {
       const tags = parseTlv(row.qrPayload!);
       expect(tags["54"]).toBe(String(row.requiredVnd));
       expect(parseTlv(tags["62"]!)["08"]).toBe(row.memo);
-      expect(parseTlv(parseTlv(tags["38"]!)["01"]!)["01"]).toBe("0011001234");
+      expect(parseTlv(parseTlv(tags["38"]!)["01"]!)["01"]).toBe(
+        row.bankAccountId.endsWith("1") ? own(row.bankAccountId) : "0011001234",
+      );
     }
   });
 
-  it("omits the QR when no destination resolver is wired", async () => {
-    const { store } = await awaitingFunds();
+  it("builds the QR from the account's own details when no resolver is wired", async () => {
+    const { store, record } = await awaitingFunds();
     const app = await createApp(config, { store, now: () => NOW });
     const res = await app.inject({ method: "GET", url: "/budget/funding", headers });
-    for (const row of res.json().data.accounts as Row[]) expect(row.qrPayload).toBeUndefined();
+    const rows = res.json().data.accounts as Row[];
+    for (const row of rows.filter((r) => r.requiredVnd > 0)) {
+      const account = record.accounts.find((a) => a.id === row.bankAccountId)!;
+      const tags = parseTlv(row.qrPayload!);
+      expect(parseTlv(parseTlv(tags["38"]!)["01"]!)["01"]).toBe(account.accountNumber);
+    }
   });
 });
