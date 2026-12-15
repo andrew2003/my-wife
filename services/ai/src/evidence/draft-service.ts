@@ -68,10 +68,7 @@ export class FaultAnswerDraftService {
       `fault_type: ${fault.type}`,
       `occurred_at: ${fault.occurredAt}`,
       ...facts.map((f) =>
-        wrapUntrusted(
-          JSON.stringify({ kind: f.kind, time: f.timeText, text: f.text }),
-          "evidence",
-        ),
+        wrapUntrusted(JSON.stringify({ kind: f.kind, time: f.timeText, text: f.text }), "evidence"),
       ),
     ];
     try {
