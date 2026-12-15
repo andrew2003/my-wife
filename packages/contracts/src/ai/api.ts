@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IdSchema, IsoDateTimeSchema, MessageRefSchema, okOrError } from "../common";
+import { IdSchema, IsoDateTimeSchema, LocaleSchema, MessageRefSchema, okOrError } from "../common";
 import { SettingKeySchema } from "../settings/registry";
 import {
   DegradedReasonSchema,
@@ -115,3 +115,18 @@ export const DegradedStatusSchema = z.object({
   degraded: z.boolean(),
   reason: DegradedReasonSchema.nullable(),
 });
+
+/** Companion panel remark (ADR 0043): POST /api/ai/remarks, forwarded to `ai` POST /remarks. */
+export const REMARK_SCREEN_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
+export const RemarkRequestSchema = z.object({
+  screen: z.string().regex(REMARK_SCREEN_PATTERN),
+  /** Code-computed facts; the remark text may only contain numbers found here. */
+  facts: z.record(z.string(), z.union([z.string(), z.number()])),
+  locale: LocaleSchema.optional(),
+});
+export type RemarkRequest = z.infer<typeof RemarkRequestSchema>;
+export const RemarkResponseSchema = z.object({
+  ok: z.literal(true),
+  data: z.object({ text: z.string().min(1), source: z.enum(["model", "fallback"]) }),
+});
+export type RemarkResponse = z.infer<typeof RemarkResponseSchema>;

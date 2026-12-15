@@ -6,6 +6,7 @@ import {
   CommandSettingsSchema,
   CustomCommandInputSchema,
   DegradedStatusSchema,
+  RemarkRequestSchema,
   SaveLlmKeyRequestSchema,
   SwitchModelRequestSchema,
   SETTINGS,
@@ -356,21 +357,13 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   });
   // Companion panel remark: the web sends code-computed facts; the text is number-checked.
   app.post("/remarks", async (req, reply) => {
-    const body = req.body as { screen?: unknown; facts?: unknown; locale?: unknown } | null;
-    const facts = body?.facts;
-    const valid =
-      typeof body?.screen === "string" &&
-      /^[a-z][a-z0-9_-]{0,63}$/.test(body.screen) &&
-      facts !== null &&
-      typeof facts === "object" &&
-      !Array.isArray(facts) &&
-      Object.values(facts).every((v) => typeof v === "string" || typeof v === "number");
-    if (!valid) return reply.code(400).send({ ok: false, error: "invalid_request" });
-    const locale = body.locale === "vi" || body.locale === "en" ? body.locale : config.uiLanguage;
+    const body = RemarkRequestSchema.safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ ok: false, error: "invalid_request" });
+    const locale = body.data.locale ?? config.uiLanguage;
     const data = await remarks.remark({
       userId: userOf(req.headers["x-user-id"]),
-      screen: body.screen as string,
-      facts: facts as RemarkFacts,
+      screen: body.data.screen,
+      facts: body.data.facts as RemarkFacts,
       locale,
     });
     return { ok: true, data };

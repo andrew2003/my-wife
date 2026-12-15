@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
+import { RemarkResponseSchema } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { FakeLlmProvider } from "../src/llm";
 import { RemarkService, checkNumbers } from "../src/remarks";
@@ -174,7 +175,15 @@ describe("POST /remarks", () => {
       payload: { screen: "budget", facts: { left: 5 } },
     });
     expect(ok.json()).toMatchObject({ ok: true, data: { text: "Well done.", source: "model" } });
+    expect(RemarkResponseSchema.safeParse(ok.json()).success).toBe(true);
     const bad = await app.inject({ method: "POST", url: "/remarks", payload: { facts: {} } });
     expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toEqual({ ok: false, error: "invalid_request" });
+    const locale = await app.inject({
+      method: "POST",
+      url: "/remarks",
+      payload: { screen: "budget", facts: {}, locale: "fr" },
+    });
+    expect(locale.statusCode).toBe(400);
   });
 });
