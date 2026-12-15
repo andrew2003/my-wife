@@ -1,4 +1,4 @@
-# ADR 0024: Four-state fault life cycle in the contracts
+# ADR 0025: Four-state fault life cycle in the contracts
 
 Status: accepted (2026-12-15). Implements issue #624 (MW-226) of the spec in `docs/spec/12-rules.md`, "Fault life cycle".
 
