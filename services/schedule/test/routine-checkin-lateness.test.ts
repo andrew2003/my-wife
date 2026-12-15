@@ -96,6 +96,7 @@ describe("wake check-in lateness at commit", () => {
       faultType: "wake_late",
       occurredAt: "2026-11-23T23:16:00.000Z",
       minutesLate: 16,
+      weight: 2,
     });
   });
 

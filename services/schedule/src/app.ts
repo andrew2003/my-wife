@@ -60,11 +60,18 @@ import {
   runReviewJob,
   type LedgerStore,
 } from "./review";
+import {
+  recordRoutineCheckin,
+  resolveCommitSettings,
+  runMissedCheckinsJob,
+} from "./routine-commit";
 import { createMemoryHabitStore, runTaperingReview, type HabitStore } from "./routine-tapering";
 import {
   buildStarterRoutines,
   changeRoutineLevel,
+  cancelRoutineLevelChange,
   createMemoryRoutineStore,
+  pendingChange,
   effectiveLevel,
   runRoutineReminderJob,
   type MenuSource,
@@ -709,6 +716,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     plan,
     store: deps.sleepStore ?? createMemorySleepStore(),
     readSettings: readSettings as (userId: string) => Promise<Record<string, unknown>>,
+    levelOf: (userId: string, raw: Record<string, unknown>, at: Date) => {
+      const sleep = buildStarterRoutines(raw).find((r) => r.id === "sleep");
+      return sleep ? effectiveLevel(routineStore, userId, sleep, at) : "off";
+    },
   };
   app.decorate("runSleepJob", (at: Date) => runSleepJob(sleepDeps, at));
   app.post("/jobs/sleep", async () => ({
@@ -765,11 +776,40 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     taperDeps.habits.recordDay(userId, b.routineId, date.data, b.regular);
     return { ok: true, data: { recorded: true } };
   });
-  app.decorate("runRoutineJob", (at: Date) => runRoutineReminderJob(routineDeps, at));
-  app.post("/jobs/routines", async () => ({
-    ok: true,
-    data: await runRoutineReminderJob(routineDeps, now()),
-  }));
+  const runRoutines = async (at: Date) => {
+    const reminders = await runRoutineReminderJob(routineDeps, at);
+    const missed = await runMissedCheckinsJob(routineDeps, at);
+    return { ...reminders, failed: [...new Set([...reminders.failed, ...missed.failed])] };
+  };
+  app.decorate("runRoutineJob", runRoutines);
+  app.post("/jobs/routines", async () => ({ ok: true, data: await runRoutines(now()) }));
+  /** The button check-in of a routine; the server time is the hard fact. */
+  app.post("/routines/checkins", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const b = (req.body ?? {}) as { routineId?: unknown };
+    if (typeof b.routineId !== "string" || !/^[a-z][a-z0-9_]{0,39}$/.test(b.routineId)) {
+      return fail(reply, 400, "schedule.invalid_request");
+    }
+    try {
+      return {
+        ok: true,
+        data: await recordRoutineCheckin(routineDeps, userId, b.routineId, now()),
+      };
+    } catch {
+      return fail(reply, 503, "schedule.publish_failed");
+    }
+  });
+  /** Cancels a pending lowering from `commit`. */
+  app.delete("/routines/level-changes/:routineId", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const { routineId } = req.params as { routineId: string };
+    if (!cancelRoutineLevelChange(routineDeps, userId, routineId, now())) {
+      return fail(reply, 404, "schedule.no_pending_change");
+    }
+    return { ok: true, data: { cancelled: true } };
+  });
   /** Routines with the level in force at `at` (default now). */
   app.get("/routines", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -778,10 +818,16 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const at = atRaw ? new Date(atRaw) : now();
     if (Number.isNaN(at.getTime())) return fail(reply, 400, "schedule.invalid_request");
     const raw = await routineDeps.readSettings(userId);
-    const routines = buildStarterRoutines(raw).map((r) => ({
-      ...r,
-      level: effectiveLevel(routineDeps.store, userId, r, at),
-    }));
+    const routines = buildStarterRoutines(raw).map((r) => {
+      const level = effectiveLevel(routineDeps.store, userId, r, at);
+      const pending = pendingChange(routineDeps.store, userId, r.id, at);
+      return {
+        ...r,
+        level,
+        pendingChange: pending ? { to: pending.to, effectiveFrom: pending.effectiveFrom } : null,
+        commit: level === "commit" ? resolveCommitSettings(raw, r.id) : null,
+      };
+    });
     return { ok: true, data: { routines } };
   });
   /** Called after the user saved a level; lowering from `commit` waits for next week. */

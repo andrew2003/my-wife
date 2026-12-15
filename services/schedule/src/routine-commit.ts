@@ -1,0 +1,186 @@
+import type { EventEnvelope } from "@my-wife/contracts";
+import { SETTINGS } from "@my-wife/contracts";
+import { wakeGraceMinutes } from "./checkin-lateness";
+import { zoneParts, zoneSetting, zonedInstant } from "./review";
+import { buildStarterRoutines, effectiveLevel, type RoutineDeps } from "./routines";
+
+const MINUTE_MS = 60_000;
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export type CheckinMethod = "photo_challenge" | "button" | "web_activity";
+const METHODS: readonly string[] = ["photo_challenge", "button", "web_activity"];
+
+export interface CommitSettings {
+  method: CheckinMethod;
+  graceMinutes: number;
+  weight: number;
+  faultType: "wake_late" | "bedtime_missed" | "routine_missed";
+}
+
+const nonNegInt = (v: unknown): v is number =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0;
+
+/**
+ * Settings of a committed routine (spec 22 section 1). `routine.commit.<routine>` wins when valid;
+ * otherwise the global keys are the defaults: `routine.wake_grace_minutes` for the grace of every
+ * routine, `fault.weight.wake_late`, `fault.weight.bedtime_missed` and `fault.weight.routine_missed`
+ * for the weight. Each invalid field falls back on its own.
+ */
+export function resolveCommitSettings(
+  raw: Record<string, unknown>,
+  routineId: string,
+): CommitSettings {
+  const own = raw[`routine.commit.${routineId}`] as
+    { method?: unknown; grace_minutes?: unknown; fault_weight?: unknown } | undefined;
+  const faultType =
+    routineId === "wake"
+      ? "wake_late"
+      : routineId === "sleep"
+        ? "bedtime_missed"
+        : "routine_missed";
+  const globalWeight = raw[`fault.weight.${faultType}`];
+  const defaultMethod: CheckinMethod =
+    routineId === "wake" ? "photo_challenge" : routineId === "sleep" ? "web_activity" : "button";
+  return {
+    method:
+      typeof own?.method === "string" && METHODS.includes(own.method)
+        ? (own.method as CheckinMethod)
+        : defaultMethod,
+    graceMinutes: nonNegInt(own?.grace_minutes) ? own.grace_minutes : wakeGraceMinutes(raw),
+    weight: nonNegInt(own?.fault_weight)
+      ? own.fault_weight
+      : nonNegInt(globalWeight)
+        ? globalWeight
+        : (SETTINGS[`fault.weight.${faultType}`].default as number),
+    faultType,
+  };
+}
+
+const dateOf = (p: { y: number; mo: number; d: number }) => `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+
+/**
+ * Emits `routine.late_detected` (`routine_missed`) once per routine and day when the check-in
+ * came after the deadline (window end plus grace), or when none came and `now` passed it. A late
+ * check-in does not erase the miss. Applies to a committed routine with a window and the button
+ * method.
+ */
+async function emitMissedIfDue(
+  deps: RoutineDeps,
+  userId: string,
+  raw: Record<string, unknown>,
+  routine: ReturnType<typeof buildStarterRoutines>[number],
+  day: { y: number; mo: number; d: number },
+  now: Date,
+): Promise<void> {
+  if (!routine.window || effectiveLevel(deps.store, userId, routine, now) !== "commit") return;
+  const c = resolveCommitSettings(raw, routine.id);
+  if (c.method !== "button") return;
+  const zone = zoneSetting(raw["calendar.time_zone"]);
+  const date = dateOf(day);
+  const [th, tm] = routine.window.to.split(":").map(Number) as [number, number];
+  const endMs = zonedInstant(day.y, day.mo, day.d, th, tm, zone);
+  const deadlineMs = endMs + c.graceMinutes * MINUTE_MS;
+  const checkin = deps.store.getCheckin(userId, routine.id, date);
+  const refMs = checkin ? Date.parse(checkin) : now.getTime();
+  if (checkin ? refMs <= deadlineMs : refMs < deadlineMs) return;
+  const id = `routine-missed-${userId}-${routine.id}-${date}`;
+  if (deps.store.hasReminded(id)) return;
+  await deps.plan.publish({
+    id,
+    type: "routine.late_detected",
+    occurredAt: deps.plan.now().toISOString(),
+    userId,
+    schemaVersion: 1,
+    payload: {
+      routine: routine.kind,
+      faultType: c.faultType,
+      occurredAt: new Date(deadlineMs).toISOString(),
+      minutesLate: Math.max(1, Math.floor((refMs - endMs) / MINUTE_MS)),
+      weight: c.weight,
+    },
+  } as EventEnvelope);
+  deps.store.markReminded(id);
+}
+
+/** The local day before `p`. */
+function previousDay(p: { y: number; mo: number; d: number }) {
+  const t = new Date(Date.UTC(p.y, p.mo - 1, p.d) - 24 * 60 * MINUTE_MS);
+  return { y: t.getUTCFullYear(), mo: t.getUTCMonth() + 1, d: t.getUTCDate() };
+}
+
+/**
+ * Records a check-in for a routine (the button). The time is the server's `at`, the hard fact;
+ * a second check-in on the same day keeps the first. A check-in after the deadline still counts
+ * as missed.
+ */
+export async function recordRoutineCheckin(
+  deps: RoutineDeps,
+  userId: string,
+  routineId: string,
+  at: Date,
+): Promise<{ recorded: boolean }> {
+  const raw = await deps.readSettings(userId);
+  const zone = zoneSetting(raw["calendar.time_zone"]);
+  const p = zoneParts(at.getTime(), zone);
+  const date = dateOf(p);
+  const routine = buildStarterRoutines(raw).find((r) => r.id === routineId);
+  if (!routine || deps.store.getCheckin(userId, routineId, date)) return { recorded: false };
+  const kind = routine.kind === "meal" || routine.kind === "exercise" ? routine.kind : undefined;
+  if (kind) {
+    await deps.plan.publish({
+      id: `routine-checkin-${userId}-${routineId}-${date}`,
+      type: "routine.checkin_recorded",
+      occurredAt: deps.plan.now().toISOString(),
+      userId,
+      schemaVersion: 1,
+      payload: { kind, at: at.toISOString(), minutesLate: 0 },
+    } as EventEnvelope);
+  }
+  deps.store.putCheckin(userId, routineId, date, at.toISOString());
+  await emitMissedIfDue(deps, userId, raw, routine, p, at);
+  return { recorded: true };
+}
+
+/**
+ * For every committed routine with a window (the meals) using the button method: when the window
+ * end plus the routine's grace passed with no check-in, or the check-in came after it, emits the
+ * fault once per routine and day. Scans today and the previous local day, so downtime or midnight
+ * loses nothing. `now` is a parameter.
+ */
+export async function runMissedCheckinsForUser(
+  deps: RoutineDeps,
+  userId: string,
+  now: Date,
+): Promise<void> {
+  const raw = await deps.readSettings(userId);
+  const today = zoneParts(now.getTime(), zoneSetting(raw["calendar.time_zone"]));
+  const seenId = (routineId: string, day: { y: number; mo: number; d: number }) =>
+    `routine-commit-seen-${userId}-${routineId}-${dateOf(day)}`;
+  for (const day of [previousDay(today), today]) {
+    for (const r of buildStarterRoutines(raw)) {
+      // Yesterday is scanned only if the routine was seen at commit that day, so raising a routine
+      // to commit today does not blame the days before.
+      if (day !== today && !deps.store.hasReminded(seenId(r.id, day))) continue;
+      await emitMissedIfDue(deps, userId, raw, r, day, now);
+      if (day === today && effectiveLevel(deps.store, userId, r, now) === "commit") {
+        deps.store.markReminded(seenId(r.id, day));
+      }
+    }
+  }
+}
+
+export async function runMissedCheckinsJob(
+  deps: RoutineDeps,
+  now: Date,
+): Promise<{ checked: number; failed: string[] }> {
+  const users = [...new Set(deps.plan.store.allWeeks().map((w) => w.userId))];
+  const failed: string[] = [];
+  for (const userId of users) {
+    try {
+      await runMissedCheckinsForUser(deps, userId, now);
+    } catch {
+      failed.push(userId);
+    }
+  }
+  return { checked: users.length, failed };
+}

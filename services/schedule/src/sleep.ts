@@ -2,6 +2,8 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, type SleepNightStateSchema } from "@my-wife/contracts";
 import type { PlanDeps } from "./plan";
 import { wakeTimeOf } from "./routine-blocks";
+import { resolveCommitSettings } from "./routine-commit";
+import { resolveRoutineLevel, type RoutineLevel } from "./routines";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 
 const MINUTE_MS = 60_000;
@@ -23,6 +25,8 @@ export interface SleepNight {
   remindedAt: string | null;
   /** UTC ISO time of the first web activity after bedtime, when the soft `late_night` label was set. */
   lateNightLabelledAt?: string | null;
+  /** Set once `routine.late_detected` (`bedtime_missed`) was emitted for the night. */
+  bedtimeMissedAt?: string | null;
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic below. */
@@ -44,6 +48,8 @@ export interface SleepDeps {
   plan: PlanDeps;
   store: SleepStore;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
+  /** Level of the sleep routine in force at `at` (a pending lowering keeps `commit`). */
+  levelOf?: (userId: string, raw: Record<string, unknown>, at: Date) => RoutineLevel;
 }
 
 interface SleepSettings {
@@ -187,9 +193,46 @@ export async function recordWebActivity(
       night.lateNightLabelledAt = at.toISOString();
       deps.store.put(night);
     }
+    await detectBedtimeMissed(deps, raw, night, at);
     return { labelled: true, label: "late_night", quickReasons: LATE_NIGHT_QUICK_REASONS };
   }
   return none;
+}
+
+/**
+ * At `commit` with the `web_activity` method, activity past bedtime plus the routine's grace is
+ * the hard fact: emits `routine.late_detected` (`bedtime_missed`) once per night (spec 22 section 3).
+ */
+async function detectBedtimeMissed(
+  deps: SleepDeps,
+  raw: Record<string, unknown>,
+  night: SleepNight,
+  at: Date,
+): Promise<void> {
+  const level = deps.levelOf
+    ? deps.levelOf(night.userId, raw, at)
+    : resolveRoutineLevel(raw, "sleep", "routine.sleep.level");
+  if (level !== "commit" || night.bedtimeMissedAt) return;
+  const c = resolveCommitSettings(raw, "sleep");
+  if (c.method !== "web_activity") return;
+  const deadlineMs = new Date(night.bedtimeAt).getTime() + c.graceMinutes * MINUTE_MS;
+  if (at.getTime() <= deadlineMs) return;
+  await deps.plan.publish({
+    id: `routine-bedtime-missed-${night.userId}-${night.nightDate}`,
+    type: "routine.late_detected",
+    occurredAt: deps.plan.now().toISOString(),
+    userId: night.userId,
+    schemaVersion: 1,
+    payload: {
+      routine: "sleep",
+      faultType: c.faultType,
+      occurredAt: at.toISOString(),
+      minutesLate: Math.floor((at.getTime() - new Date(night.bedtimeAt).getTime()) / MINUTE_MS),
+      weight: c.weight,
+    },
+  } as EventEnvelope);
+  night.bedtimeMissedAt = at.toISOString();
+  deps.store.put(night);
 }
 
 /** First wake time (UTC ms) after the bedtime of `night`; the weekend profile applies to the wake day. */
