@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { createApp } from "../src/index";
-import { FakeVisionModel, InMemoryFailedPhotoStore } from "../src/wake";
+import { FakeVisionModel, InMemoryChallengeStore, InMemoryFailedPhotoStore } from "../src/wake";
 import { pickVisionModel } from "../src/wake/vision-picker";
 
 const NOW = new Date("2026-11-26T23:00:00.000Z");
@@ -62,6 +62,7 @@ describe("no vision-capable model", () => {
     expect(res.statusCode).toBe(201);
     const data = res.json().data;
     expect(data.method).toBe("button");
+    expect(data.challengeId).toBeUndefined();
     expect(data.text).not.toMatch(/^ai\./);
     expect(data.quickQuestion).toBeTruthy();
     expect(data.quickQuestion).not.toMatch(/^ai\./);
@@ -92,11 +93,69 @@ describe("photo retention until the fault is final", () => {
       payload: { faultId: "f1" },
     });
     expect(link.statusCode).toBe(200);
-    const other = await app.inject({ method: "POST", url: "/wake/faults/f2/final", payload: {} });
+    const other = await app.inject({
+      method: "POST",
+      url: "/wake/faults/f2/final",
+      headers: H,
+      payload: {},
+    });
     expect(other.json().data.deleted).toBe(0);
     expect(failedPhotos.size()).toBe(1);
-    const fin = await app.inject({ method: "POST", url: "/wake/faults/f1/final", payload: {} });
+    const fin = await app.inject({
+      method: "POST",
+      url: "/wake/faults/f1/final",
+      headers: H,
+      payload: {},
+    });
     expect(fin.json().data.deleted).toBe(1);
     expect(failedPhotos.size()).toBe(0);
+  });
+
+  it("scopes linking and deleting to the calling user", async () => {
+    const { app, failedPhotos } = await setup();
+    const id = (await challenge(app)).data.challengeId as string;
+    await photo(app, id, "fail:x");
+    const U2 = { "x-user-id": "u2" };
+    const link = await app.inject({
+      method: "PUT",
+      url: `/wake/challenges/${id}/fault`,
+      headers: U2,
+      payload: { faultId: "f1" },
+    });
+    expect(link.json().data.linked).toBe(0);
+    await app.inject({
+      method: "PUT",
+      url: `/wake/challenges/${id}/fault`,
+      headers: H,
+      payload: { faultId: "f1" },
+    });
+    const fin = await app.inject({
+      method: "POST",
+      url: "/wake/faults/f1/final",
+      headers: U2,
+      payload: {},
+    });
+    expect(fin.json().data.deleted).toBe(0);
+    expect(failedPhotos.size()).toBe(1);
+  });
+
+  it("creates no photo challenge in button mode", async () => {
+    const challenges = new InMemoryChallengeStore();
+    const app = await createApp(config, {
+      readSettings: async () => ({}),
+      visionModel: new FakeVisionModel(),
+      challengeStore: challenges,
+      hasVisionModel: async () => false,
+      now: () => NOW,
+      publish: async () => {},
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/wake/challenges",
+      headers: H,
+      payload: {},
+    });
+    expect(res.statusCode).toBe(201);
+    expect(challenges.size()).toBe(0);
   });
 });

@@ -20,9 +20,9 @@ export interface FailedPhotoStore {
   /** Removes every photo whose `deleteAfter` is at or before `now`; returns how many. */
   deleteExpired(now: Date): Promise<number>;
   /** Links the kept photos of a challenge to the fault they belong to; returns how many. */
-  attachFault(challengeId: string, faultId: string): Promise<number>;
+  attachFault(userId: string, challengeId: string, faultId: string): Promise<number>;
   /** Removes the photos of a fault that is final; returns how many. */
-  deleteForFault(faultId: string): Promise<number>;
+  deleteForFault(userId: string, faultId: string): Promise<number>;
   /** Removes every photo of one user (consent revoked); returns how many. */
   deleteForUser(userId: string): Promise<number>;
 }
@@ -38,10 +38,10 @@ export class InMemoryFailedPhotoStore implements FailedPhotoStore {
     return this.removeWhere((p) => p.deleteAfter.getTime() <= now.getTime());
   }
 
-  async attachFault(challengeId: string, faultId: string): Promise<number> {
+  async attachFault(userId: string, challengeId: string, faultId: string): Promise<number> {
     let n = 0;
     for (const p of this.rows.values()) {
-      if (p.challengeId === challengeId) {
+      if (p.userId === userId && p.challengeId === challengeId) {
         p.faultId = faultId;
         n += 1;
       }
@@ -49,8 +49,8 @@ export class InMemoryFailedPhotoStore implements FailedPhotoStore {
     return n;
   }
 
-  async deleteForFault(faultId: string): Promise<number> {
-    return this.removeWhere((p) => p.faultId === faultId);
+  async deleteForFault(userId: string, faultId: string): Promise<number> {
+    return this.removeWhere((p) => p.userId === userId && p.faultId === faultId);
   }
 
   async deleteForUser(userId: string): Promise<number> {

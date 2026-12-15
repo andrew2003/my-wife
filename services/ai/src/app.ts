@@ -420,21 +420,19 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   app.post("/wake/challenges", async (req, reply) => {
     try {
       const user = userOf(req.headers["x-user-id"]);
-      const c = await wake.createChallenge(user, now());
       if (!(await wake.visionAvailable(user))) {
         // No vision-capable model: a button plus a quick question, no photo.
         const q = (key: string) => renderMessage({ key, params: {} }, config.uiLanguage);
         return reply.code(201).send({
           ok: true,
           data: {
-            challengeId: c.id,
             method: "button",
             text: q("ai.wake.button_only"),
             quickQuestion: q("ai.wake.quick_question"),
-            expiresAt: c.expiresAt.toISOString(),
           },
         });
       }
+      const c = await wake.createChallenge(user, now());
       const ref = { key: c.messageKey, params: c.params };
       return reply.code(201).send({
         ok: true,
@@ -553,12 +551,19 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     const faultId = (req.body as { faultId?: unknown } | null)?.faultId;
     if (typeof faultId !== "string" || faultId === "")
       return reply.code(400).send({ ok: false, error: "invalid_request" });
-    return { ok: true, data: { linked: await wake.linkFault(req.params.id, faultId) } };
+    return {
+      ok: true,
+      data: {
+        linked: await wake.linkFault(userOf(req.headers["x-user-id"]), req.params.id, faultId),
+      },
+    };
   });
   // The fault is final (`fault.final`): delete its failing photos.
   app.post<{ Params: { faultId: string } }>("/wake/faults/:faultId/final", async (req) => ({
     ok: true,
-    data: { deleted: await wake.faultFinal(req.params.faultId) },
+    data: {
+      deleted: await wake.faultFinal(userOf(req.headers["x-user-id"]), req.params.faultId),
+    },
   }));
   // The `wake_photo` consent was revoked: delete every kept photo at once.
   app.delete("/wake/photos", async (req) => ({

@@ -28,6 +28,10 @@ export class InMemoryChallengeStore implements ChallengeStore {
     this.rows.set(challenge.id, { ...challenge });
   }
 
+  size(): number {
+    return this.rows.size;
+  }
+
   async get(id: string): Promise<WakeChallenge | undefined> {
     const row = this.rows.get(id);
     return row ? { ...row } : undefined;

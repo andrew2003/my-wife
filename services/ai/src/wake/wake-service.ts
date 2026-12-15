@@ -72,13 +72,13 @@ export class WakeService {
   }
 
   /** Links a user's kept failing photo to its fault so the photo goes when the fault is final. */
-  linkFault(challengeId: string, faultId: string): Promise<number> {
-    return this.o.failedPhotos.attachFault(challengeId, faultId);
+  linkFault(userId: string, challengeId: string, faultId: string): Promise<number> {
+    return this.o.failedPhotos.attachFault(userId, challengeId, faultId);
   }
 
   /** The fault is final (appeal over): its failing photos are deleted. */
-  faultFinal(faultId: string): Promise<number> {
-    return this.o.failedPhotos.deleteForFault(faultId);
+  faultFinal(userId: string, faultId: string): Promise<number> {
+    return this.o.failedPhotos.deleteForFault(userId, faultId);
   }
 
   async createChallenge(userId: string, now: Date): Promise<WakeChallenge> {
