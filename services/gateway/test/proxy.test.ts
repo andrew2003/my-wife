@@ -58,8 +58,6 @@ function setup() {
     if (url.startsWith("http://rules/")) return json(200, { ok: true, data: { contract: 1 } });
     if (url.startsWith("http://budget/")) return json(201, { ok: true, data: { raw: 1 } });
     if (url === "http://identity/settings") return json(200, { ok: true, data: { values: {} } });
-    if (url === "http://identity/invitations/accept")
-      return json(200, { ok: true, data: { user } });
     return json(404, { ok: false, error: { code: "x" } });
   }) as unknown as typeof fetch;
   const app = createApp(
@@ -203,7 +201,7 @@ describe("gateway session proxy", () => {
     });
   });
 
-  it("forwards /api/appeals and /api/faults to rules with the user id", async () => {
+  it("forwards appeals, faults and nested fault answers to rules with the user id", async () => {
     const { app, calls } = setup();
     const headers = { cookie: `${SESSION_COOKIE}=good`, "content-type": "application/json" };
     await (
@@ -223,6 +221,13 @@ describe("gateway session proxy", () => {
     expect(calls.at(-1)).toMatchObject({ url: "http://rules/faults", method: "GET" });
     await (await app).inject({ method: "POST", url: "/api/appeals/frame", headers, payload: {} });
     expect(calls.at(-1)).toMatchObject({ url: "http://rules/appeals/frame" });
+    await (
+      await app
+    ).inject({ method: "POST", url: "/api/faults/f1/answer", headers, payload: {} });
+    expect(calls.at(-1)).toMatchObject({
+      url: "http://rules/faults/f1/answer",
+      headers: { "x-user-id": "u1" },
+    });
   });
 
   it("forwards wake routes to schedule with the user id", async () => {
@@ -279,18 +284,60 @@ describe("gateway session proxy", () => {
     });
   });
 
-  it("keeps invitation accept public", async () => {
+  it("has no public route: invitation accept needs a session (ADR 0024)", async () => {
     const { app, calls } = setup();
-    const payload = { token: "t" };
     const res = await (
       await app
-    ).inject({
-      method: "POST",
-      url: "/api/invitations/accept",
-      payload,
-    });
+    ).inject({ method: "POST", url: "/api/invitations/accept", payload: { token: "t" } });
+    expect(res.statusCode).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("forwards schedule-owned routines, days-off, sleep, special-modes and subtasks", async () => {
+    const { app, calls } = setup();
+    const headers = { cookie: `${SESSION_COOKIE}=good`, "content-type": "application/json" };
+    const cases: [string, string, string][] = [
+      ["GET", "/api/routines", "http://schedule/routines"],
+      ["POST", "/api/routines/level-changes", "http://schedule/routines/level-changes"],
+      ["DELETE", "/api/routines/level-changes/r1", "http://schedule/routines/level-changes/r1"],
+      ["POST", "/api/routines/checkins", "http://schedule/routines/checkins"],
+      ["GET", "/api/days-off?month=2026-12", "http://schedule/days-off?month=2026-12"],
+      ["POST", "/api/days-off", "http://schedule/days-off"],
+      ["DELETE", "/api/days-off/2026-12-20", "http://schedule/days-off/2026-12-20"],
+      ["GET", "/api/sleep/night", "http://schedule/sleep/night"],
+      ["POST", "/api/special-modes", "http://schedule/special-modes"],
+      ["GET", "/api/special-modes", "http://schedule/special-modes"],
+      ["POST", "/api/subtasks/done", "http://schedule/subtasks/done"],
+    ];
+    for (const [method, url, upstream] of cases) {
+      const res = await (
+        await app
+      ).inject({
+        method: method as "GET",
+        url,
+        headers: method === "POST" ? headers : { cookie: headers.cookie },
+        payload: method === "POST" ? {} : undefined,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ ok: true, data: { sched: 1 } });
+      expect(calls.at(-1)).toMatchObject({
+        url: upstream,
+        method,
+        headers: { "x-user-id": "u1" },
+      });
+    }
+  });
+
+  it("forwards /api/rewards to rules with the user id", async () => {
+    const { app, calls } = setup();
+    const res = await (
+      await app
+    ).inject({ method: "GET", url: "/api/rewards", headers: { cookie: `${SESSION_COOKIE}=good` } });
     expect(res.statusCode).toBe(200);
-    expect(calls.map((c) => c.url)).toEqual(["http://identity/invitations/accept"]);
+    expect(calls.at(-1)).toMatchObject({
+      url: "http://rules/rewards",
+      headers: { "x-user-id": "u1" },
+    });
   });
 });
 

@@ -20,11 +20,11 @@ The gateway (`services/gateway/src/app.ts`) is a proxy: it verifies the `mw_sess
 | `/api/push*` | notify | unchanged |
 | `/api/sync*` | sync | unchanged |
 | `/api/budget*` | budget | unchanged |
-| `/api/checklist*`, `/api/tasks*`, `/api/sessions*`, `/api/wake*`, `/api/weeks*`, `/api/templates*`, `/api/recurrences*`, `/api/timetable-sheet*`, `/api/timetable-rows*` | schedule | unchanged |
-| `/api/contracts*`, `/api/penalties*`, `/api/faults*`, `/api/appeals*` | rules | unchanged |
+| `/api/checklist*`, `/api/tasks*`, `/api/sessions*`, `/api/wake*`, `/api/weeks*`, `/api/templates*`, `/api/recurrences*`, `/api/timetable-sheet*`, `/api/timetable-rows*`, `/api/routines*`, `/api/days-off*`, `/api/sleep*`, `/api/special-modes*`, `/api/subtasks*` | schedule | unchanged |
+| `/api/contracts*`, `/api/penalties*`, `/api/faults*`, `/api/appeals*`, `/api/rewards*` | rules | unchanged |
 | anything else | identity | unchanged |
 
-Only `POST /api/invitations/accept` is public; every other path needs a session.
+No `/api` path is public: every path needs a session (invitations are replaced by the sign-in allowlist, ADR 0024).
 
 ### Status codes
 

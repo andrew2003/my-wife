@@ -23,7 +23,7 @@ export type GatewayOptions = {
 };
 
 /** Routes reachable without a session. Everything else under /api needs one. */
-const PUBLIC_ROUTES = new Set(["POST /api/invitations/accept"]);
+const PUBLIC_ROUTES = new Set<string>();
 
 /** Paths owned by the schedule service (daily checklist and task actions). */
 const SCHEDULE_PREFIXES = [
@@ -36,6 +36,11 @@ const SCHEDULE_PREFIXES = [
   "/recurrences",
   "/timetable-sheet",
   "/timetable-rows",
+  "/routines",
+  "/days-off",
+  "/sleep",
+  "/special-modes",
+  "/subtasks",
 ];
 /** Paths owned by the sync service (Google link and status). */
 const SYNC_PREFIXES = ["/sync"];
@@ -43,7 +48,7 @@ const SYNC_PREFIXES = ["/sync"];
 const ADMIN_PREFIXES = ["/admin"];
 const BUDGET_PREFIXES = ["/budget"];
 /** Paths owned by the rules service (contracts, penalties, faults and appeals). */
-const RULES_PREFIXES = ["/contracts", "/penalties", "/faults", "/appeals"];
+const RULES_PREFIXES = ["/contracts", "/penalties", "/faults", "/appeals", "/rewards"];
 
 /**
  * Prefixes owned by ai, notify, ingest and monitor. Entries in the first list keep their

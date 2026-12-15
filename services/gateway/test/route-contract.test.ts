@@ -85,7 +85,6 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/consents", "identity", ConsentListResponseSchema, { consents: [] }),
   r("POST", "/api/consents", "identity"),
   r("DELETE", "/api/consents/:kind", "identity"),
-  r("POST", "/api/invitations/accept", "identity"),
   r("GET", "/api/onboarding/checklist", "identity"),
   r("GET", "/api/onboarding/progress", "identity"),
   r("POST", "/api/onboarding/steps", "identity"),
@@ -187,16 +186,7 @@ const KNOWN_GAPS: Record<string, string> = {
   "GET /api/auth/google": "B-02 identity: OAuth start and callback routes",
   "GET /api/monitor/tickets/open": "B-19 monitor: open urgent ticket",
   "POST /api/notify/questions/answer": "B-33 notify: answer a quick reply",
-  "POST /api/invitations/accept":
-    "no gap id in the data map: the gateway lists it as public but identity has no such route; raise with the architect",
   "GET /api/rewards": "B-23 rules: reward progress route",
-  "GET /api/days-off": "B-15 gateway: forward /days-off to schedule",
-  "POST /api/days-off": "B-15 gateway: forward /days-off to schedule",
-  "DELETE /api/days-off/:date": "B-15 gateway: forward /days-off to schedule",
-  "GET /api/routines": "B-15 gateway: forward /routines to schedule",
-  "POST /api/routines/level-changes": "B-15 gateway: forward /routines to schedule",
-  "DELETE /api/routines/level-changes/:routineId": "B-15 gateway: forward /routines to schedule",
-  "POST /api/routines/checkins": "B-15 gateway: forward /routines to schedule",
 };
 
 const keyOf = (route: Pick<WebRoute, "method" | "path">) => `${route.method} ${route.path}`;
