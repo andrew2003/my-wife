@@ -133,6 +133,8 @@ export interface DispatcherDeps {
   /** Sends one digest message that batches the held items. */
   deliverDigest: (userId: string, items: InboxEntry[], kind: DigestKind) => Promise<void>;
   publish: (event: DispatchEvent) => Promise<void>;
+  /** Runs the action-item digest rule when a digest time arrives (once per digest run). */
+  runActionItemDigest?: (userId: string) => Promise<unknown>;
   /** Seconds before each retry (last value repeats). */
   retryBackoffSeconds?: readonly number[];
 }
@@ -252,7 +254,10 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
           .sort((a, b) => minutesOfDay(a[1]) - minutesOfDay(b[1]));
         for (const [kind] of due) digestRuns.set(`${userId}:${kind}`, today);
         const latest = due.at(-1);
-        if (latest) await dispatcher.flushDigest(userId, latest[0]);
+        if (latest) {
+          await dispatcher.flushDigest(userId, latest[0]);
+          await deps.runActionItemDigest?.(userId);
+        }
       }
     },
 

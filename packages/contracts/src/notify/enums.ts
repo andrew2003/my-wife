@@ -21,3 +21,18 @@ export const QuestionKindSchema = z.enum([
   "supervision_taper",
   "other",
 ]);
+
+/** Kinds of action item ("To do"); see docs/spec/31-notify.md section 4 and ADR 0032. */
+export const ActionItemKindSchema = z.enum([
+  "fault_pending_reason",
+  "penalty_due",
+  "transaction_unassigned",
+  "template_confirmation",
+  "balance_mismatch",
+  "cycle_funding",
+  "commitment_unsigned",
+  "channel_unhealthy",
+  "setup_incomplete",
+  "question_open",
+]);
+export type ActionItemKind = z.infer<typeof ActionItemKindSchema>;

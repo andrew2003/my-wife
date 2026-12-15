@@ -30,5 +30,6 @@
   "commands.desc.stressed": "Tell me you feel stressed.",
   "commands.desc.angry": "Tell me you feel angry.",
   "commands.desc.appeal": "Appeal a fault point.",
-  "commands.desc.reason": "Give a reason for a miss."
+  "commands.desc.reason": "Give a reason for a miss.",
+  "notify.todo_digest": "You have {count} things to do. Open the To do list to see them."
 }

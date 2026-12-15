@@ -30,5 +30,6 @@
   "commands.desc.stressed": "Cho em biết anh đang căng thẳng.",
   "commands.desc.angry": "Cho em biết anh đang giận.",
   "commands.desc.appeal": "Khiếu nại một điểm lỗi.",
-  "commands.desc.reason": "Nêu lý do cho việc bị lỡ."
+  "commands.desc.reason": "Nêu lý do cho việc bị lỡ.",
+  "notify.todo_digest": "Bạn có {count} việc cần làm. Mở danh sách Việc cần làm để xem."
 }

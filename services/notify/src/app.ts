@@ -3,8 +3,10 @@ import {
   InboxQuerySchema,
   LocaleSchema,
   PushSubscriptionRequestSchema,
+  SyncActionItemsRequestSchema,
   type CommandDefinition,
 } from "@my-wife/contracts";
+import type { ActionItemService } from "./action-items/action-item-service";
 import { suggestCommands } from "./commands/menu";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { inboxKey, InMemoryInbox, type Inbox, type InboxEntry } from "./dispatch/dispatcher";
@@ -19,6 +21,8 @@ export type NotifyDeps = ServiceDeps & {
   push?: PushService;
   /** Per-user Telegram bots (ADR 0022); routes are mounted only when given. */
   telegramBots?: TelegramBotService;
+  /** Action items ("To do") and the digest rule; routes are mounted only when given. */
+  actionItems?: ActionItemService;
   /** Message history behind `GET /inbox`; defaults to an in-memory inbox. */
   inbox?: Inbox;
   /** Joins the question of a question message; defaults to an in-memory store. */
@@ -118,6 +122,31 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
           ? null
           : Buffer.from(inboxKey(last.message)).toString("base64url");
       return { ok: true, data: { items, nextCursor } };
+    });
+  }
+
+  const actionItems = deps.actionItems;
+  if (actionItems) {
+    const userOf = (h: unknown) => (typeof h === "string" && h !== "" ? h : null);
+    app.get("/action-items", async (req, reply) => {
+      const userId = userOf(req.headers["x-user-id"]);
+      if (!userId)
+        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      return { ok: true, data: { items: await actionItems.list(userId) } };
+    });
+    app.put("/action-items", async (req, reply) => {
+      const userId = userOf(req.headers["x-user-id"]);
+      if (!userId)
+        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      const parsed = SyncActionItemsRequestSchema.safeParse(req.body);
+      if (
+        !parsed.success ||
+        parsed.data.items.some((i) => i.ownerService !== parsed.data.ownerService)
+      ) {
+        return reply.code(400).send({ ok: false, error: { code: "notify.invalid_action_items" } });
+      }
+      await actionItems.sync(userId, parsed.data.ownerService, parsed.data.items);
+      return { ok: true, data: { count: parsed.data.items.length } };
     });
   }
 

@@ -148,6 +148,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `notify.morning_digest_time` | `07:00` | user | notify |
 | `notify.evening_digest_time` | `21:30` | user | notify |
 | `notify.question_expiry_hours` | 24 | user | notify |
+| `notify.todo_due_reminder_hours` | 24 | user | notify |
 | `notify.delivery_retries` | 3 | admin | notify |
 | `notify.inbox_retention_days` | 180 | admin | notify |
 | `notify.todo_due_reminder_hours` | 24 | user | notify |

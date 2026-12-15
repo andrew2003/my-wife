@@ -25,3 +25,7 @@ export {
   type BotStore,
   type TelegramBotService,
 } from "./channels/telegram-bots";
+export {
+  createActionItemService,
+  type ActionItemService,
+} from "./action-items/action-item-service";

@@ -7,7 +7,7 @@ import {
   LocaleSchema,
   ServiceNameSchema,
 } from "../common";
-import { MessageClassSchema, QuestionKindSchema, QuestionStateSchema } from "./enums";
+import { ActionItemKindSchema, MessageClassSchema, QuestionKindSchema, QuestionStateSchema } from "./enums";
 
 export const QuestionOptionSchema = z.object({
   /** Stable value; owners match on it, never on display text. */
@@ -74,3 +74,19 @@ export const SendResultSchema = z.object({
   acceptedAt: IsoDateTimeSchema,
 });
 export type SendResult = z.infer<typeof SendResultSchema>;
+
+/**
+ * One thing the user must act on. It exists while its condition is true; there is no read
+ * state and no informational item (ADR 0032).
+ */
+export const ActionItemSchema = z.object({
+  kind: ActionItemKindSchema,
+  ownerService: ServiceNameSchema,
+  /** Id of the thing to act on in the owning service; with `kind` it identifies the item. */
+  ref: z.string().min(1),
+  title: MessageRefSchema,
+  dueAt: IsoDateTimeSchema.nullable().default(null),
+  /** App route where the item is resolved. */
+  link: z.string().startsWith("/"),
+});
+export type ActionItem = z.infer<typeof ActionItemSchema>;
