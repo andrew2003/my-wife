@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "@my-wife/config";
+import { createApp } from "../src/index";
+
+const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
+const H = { "x-user-id": "u1" };
+
+const row = (over: Record<string, unknown> = {}) => ({
+  start: "09:00",
+  end: "10:00",
+  name: "Deep work",
+  type: "task",
+  monitored: true,
+  repeatDays: ["monday", "wednesday"],
+  ...over,
+});
+
+async function setup() {
+  const app = await createApp(config, { now: () => new Date("2026-11-25T08:00:00Z") });
+  const save = (payload: unknown, url = "/timetable-rows", method: "POST" | "PUT" = "POST") =>
+    app.inject({ method, url, headers: H, payload: payload as object });
+  return { app, save };
+}
+
+describe("timetable rows: overlap", () => {
+  it("refuses a row that overlaps another on a shared day, linking the field", async () => {
+    const { save } = await setup();
+    expect((await save(row())).statusCode).toBe(201);
+    const res = await save(row({ name: "Study", start: "09:30", end: "10:30" }));
+    expect(res.statusCode).toBe(422);
+    const err = res.json().error.details[0];
+    expect(err).toMatchObject({ code: "overlap", field: "start", day: "monday" });
+    expect(typeof err.otherRowId).toBe("string");
+  });
+
+  it("accepts touching blocks and blocks on different days", async () => {
+    const { save } = await setup();
+    await save(row());
+    expect((await save(row({ start: "10:00", end: "11:00" }))).statusCode).toBe(201);
+    expect((await save(row({ repeatDays: ["tuesday"] }))).statusCode).toBe(201);
+  });
+});
+
+describe("timetable rows: completeness", () => {
+  it.each([
+    [{ name: "  " }, "name", "required"],
+    [{ type: "other" }, "type", "required"],
+    [{ type: undefined }, "type", "required"],
+    [{ start: "10:00", end: "09:00" }, "end", "end_before_start"],
+    [{ start: "10:00", end: "10:00" }, "end", "end_before_start"],
+    [{ start: "bad" }, "start", "required"],
+  ])("refuses %j with %s", async (over, field, code) => {
+    const { save } = await setup();
+    const res = await save(row(over));
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.details).toContainEqual(expect.objectContaining({ field, code }));
+  });
+});
+
+describe("timetable rows: lock", () => {
+  it("saves a row locked and refuses edits until it is opened; saving locks it again", async () => {
+    const { save, app } = await setup();
+    const created = (await save(row())).json().data.row;
+    expect(created.locked).toBe(true);
+    const blocked = await save(row({ name: "New" }), `/timetable-rows/${created.id}`, "PUT");
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error.code).toBe("schedule.row_locked");
+
+    const opened = await app.inject({
+      method: "POST",
+      url: `/timetable-rows/${created.id}/open`,
+      headers: H,
+    });
+    expect(opened.json().data.row.locked).toBe(false);
+    const saved = await save(row({ name: "New" }), `/timetable-rows/${created.id}`, "PUT");
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().data.row).toMatchObject({ name: "New", locked: true });
+  });
+
+  it("does not compare a row with itself", async () => {
+    const { save, app } = await setup();
+    const a = (await save(row())).json().data.row;
+    await app.inject({ method: "POST", url: `/timetable-rows/${a.id}/open`, headers: H });
+    expect((await save(row({ end: "10:30" }), `/timetable-rows/${a.id}`, "PUT")).statusCode).toBe(
+      200,
+    );
+    const list = await app.inject({ method: "GET", url: "/timetable-rows", headers: H });
+    expect(list.json().data.rows).toHaveLength(1);
+  });
+
+  it("is per user", async () => {
+    const { app, save } = await setup();
+    await save(row());
+    const other = await app.inject({
+      method: "GET",
+      url: "/timetable-rows",
+      headers: { "x-user-id": "u2" },
+    });
+    expect(other.json().data.rows).toHaveLength(0);
+  });
+});
+
+describe("timetable rows: repeat days", () => {
+  it("shows a block on each of its weekdays, ordered by start", async () => {
+    const { save, app } = await setup();
+    await save(row({ name: "Late", start: "14:00", end: "15:00" }));
+    await save(row({ name: "Early" }));
+    const day = async (date: string) =>
+      (await app.inject({ method: "GET", url: `/timetable-rows/day/${date}`, headers: H }))
+        .json()
+        .data.blocks.map((b: { name: string }) => b.name);
+    expect(await day("2026-11-23")).toEqual(["Early", "Late"]); // Monday
+    expect(await day("2026-11-25")).toEqual(["Early", "Late"]); // Wednesday
+    expect(await day("2026-11-24")).toEqual([]); // Tuesday
+  });
+});
