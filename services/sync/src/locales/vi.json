@@ -16,5 +16,7 @@
   "sync.tab.ledger": "Sổ giao dịch",
   "sync.tab.surplusGoals": "Số dư thừa và mục tiêu",
   "sync.error.provider_not_chosen": "Đồng bộ lịch chưa được bật cho nhà cung cấp này.",
-  "sync.error.unauthorized": "Hãy đăng nhập trước."
+  "sync.error.unauthorized": "Hãy đăng nhập trước.",
+  "sync.calendar.action.failed": "Đồng bộ lịch với {provider} thất bại. Mở phần kết nối lịch và đồng bộ lại.",
+  "sync.calendar.action.mismatch": "{provider} vẫn lệch {count} sự kiện so với lịch sau khi sửa. Mở phần kết nối lịch để kiểm tra."
 }
