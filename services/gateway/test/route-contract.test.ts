@@ -249,7 +249,23 @@ const WEB_ROUTES: WebRoute[] = [
   r("DELETE", "/api/ai/commands/custom/:name", "ai", CustomCommandMutationResponseSchema, {}),
   r("GET", "/api/ai/commands/system", "ai", ListSystemCommandsResponseSchema, { commands: [] }),
   // notify
-  r("GET", "/api/notify/action-items", "notify", ActionItemsResponseSchema, { items: [] }),
+  r("GET", "/api/notify/action-items", "notify", ActionItemsResponseSchema, {
+    items: [
+      {
+        kind: "penalty_due",
+        ownerService: "rules",
+        ref: "penalty-1",
+        title: {
+          key: "rules.action.penalty_due",
+          params: { amountVnd: 50_000, dueDate: "2026-11-30" },
+        },
+        openedAt: "2026-11-28T00:00:00.000Z",
+        urgent: true,
+        dueAt: "2026-11-30T16:59:59.000Z",
+        link: "/penalties",
+      },
+    ],
+  }),
   r("GET", "/api/notify/inbox", "notify", InboxResponseSchema, { items: [], nextCursor: null }),
   r("POST", "/api/notify/questions/answer", "notify"),
   r("GET", "/api/notify/commands/suggest", "notify"),
