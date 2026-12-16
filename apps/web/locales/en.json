@@ -1163,5 +1163,14 @@
   "settings.expr.state.fault_penalty.title": "A fault or a penalty",
   "settings.expr.state.fault_penalty.note": "When fault points are recorded or a penalty is due",
   "settings.expr.state.bedtime.title": "Bedtime",
-  "settings.expr.state.bedtime.note": "Bedtime reminders and during quiet hours"
+  "settings.expr.state.bedtime.note": "Bedtime reminders and during quiet hours",
+  "budget.action.transaction_unassigned": "The {amountVnd} expense has no category yet",
+  "budget.action.commitment_unsigned": "The next cycle ({fromDate} – {toDate}) is not signed yet",
+  "identity.action.setup_questions": "The first-time setup questions are still empty",
+  "rules.action.penalty_due": "The {amountVnd} penalty is due on {dueDate}",
+  "schedule.action.task_late": "“{task}” is not done, {minutes} minutes late",
+  "schedule.action.task_missed": "“{task}” is not done",
+  "sync.calendar.action.failed": "Calendar sync with {provider} failed. Open the calendar connection and sync again.",
+  "sync.calendar.action.mismatch": "{provider} still differs from the schedule in {count} events after repair. Open the calendar connection to check.",
+  "sync.calendar.action.not_connected": "{provider} Calendar is not connected"
 }
