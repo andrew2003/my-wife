@@ -25,6 +25,7 @@ import {
   ListFaultsResponseSchema,
   ListSystemCommandsResponseSchema,
   ListPenaltiesResponseSchema,
+  OpenReasonTicketResponseSchema,
   RemarkResponseSchema,
   SessionResponseSchema,
   StartLinkResponseSchema,
@@ -198,7 +199,9 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/monitor/breaks/start", "monitor"),
   r("POST", "/api/monitor/heartbeat", "monitor"),
   r("POST", "/api/monitor/reasons", "monitor"),
-  r("GET", "/api/monitor/tickets/open", "monitor"),
+  r("GET", "/api/monitor/tickets/open", "monitor", OpenReasonTicketResponseSchema, {
+    ticket: null,
+  }),
   // sync
   r("GET", "/api/sync/status", "sync", SyncStatusResponseSchema, { links: [] }),
   r("GET", "/api/sync/calendar/status", "sync", CalendarStatusResponseSchema, {
@@ -288,7 +291,6 @@ const WEB_ROUTES: WebRoute[] = [
  * that starts to exist fails the test until it is removed here, so this table only shrinks.
  */
 const KNOWN_GAPS: Record<string, string> = {
-  "GET /api/monitor/tickets/open": "B-19 monitor: open urgent ticket",
   "POST /api/notify/questions/answer": "B-33 notify: answer a quick reply",
   "GET /api/rewards": "B-23 rules: reward progress route",
 };
