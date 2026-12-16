@@ -7,4 +7,5 @@ export function createProvider(id: string = "fake"): LlmProvider {
   return new FakeLlmProvider();
 }
 export { FakeLlmProvider } from "./fake-provider";
+export { createDemoRemarkProvider } from "./demo-remark-provider";
 export type { LlmProvider, LlmRequest, LlmResponse } from "./provider";

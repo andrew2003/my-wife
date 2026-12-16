@@ -1,0 +1,52 @@
+import type { Locale } from "@my-wife/contracts";
+import { renderMessage } from "../i18n";
+import { FakeLlmProvider } from "./fake-provider";
+import type { LlmProvider, LlmRequest, LlmResponse } from "./provider";
+
+type Facts = Record<string, unknown>;
+type Sentence = (facts: Facts, locale: Locale) => string | undefined;
+
+/** Lower-cases the title of the next block so it reads inside a sentence. */
+function inline(title: unknown, locale: Locale): string | undefined {
+  return typeof title === "string" && title.trim() !== ""
+    ? title.trim().toLocaleLowerCase(locale)
+    : undefined;
+}
+
+/** The canvas sentence of each screen, filled from the request facts. */
+const SENTENCES: Record<string, Sentence> = {
+  // Schedule artboard: tasks today and the block after the running one.
+  schedule: (facts, locale) => {
+    const count = facts.tasksToday;
+    const next = inline(facts.nextBlock, locale);
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || !next) {
+      return undefined;
+    }
+    return locale === "vi"
+      ? `Hôm nay anh có ${count} việc. Xong khối làm việc sâu là mình ${next} nha chồng yêu.`
+      : `You have ${count} tasks today. After the deep work block we have ${next}, honey.`;
+  },
+};
+
+/**
+ * Demo only: answers a companion remark request with the canvas sentence of the screen, so the
+ * built screens match the design board without a model. Anything that is not a remark request
+ * goes to the base provider. An unknown screen or unusable facts make the call fail, which the
+ * remark service turns into the localized fallback sentence. Never wired outside the demo.
+ */
+export function createDemoRemarkProvider(base: LlmProvider = new FakeLlmProvider()): LlmProvider {
+  return {
+    id: "demo-remarks",
+    async complete(request: LlmRequest): Promise<LlmResponse> {
+      const instruction = renderMessage(
+        { key: "ai.remark.instruction", params: {} },
+        request.locale,
+      );
+      if (!request.system.includes(instruction)) return base.complete(request);
+      const parsed = JSON.parse(request.userText) as { screen?: string; facts?: Facts };
+      const text = SENTENCES[parsed.screen ?? ""]?.(parsed.facts ?? {}, request.locale);
+      if (text === undefined) throw new Error("no demo remark for this screen");
+      return { text, toolCalls: [] };
+    },
+  };
+}
