@@ -1,15 +1,17 @@
-import { translate } from "../../lib/i18n";
-import { getRequestLocale } from "../../lib/request-context";
+import { SettingsScreen } from "../../components/settings-screen";
+import { parseSection } from "../../lib/settings-look";
+import { getRequestContext } from "../../lib/request-context";
 
 export const dynamic = "force-dynamic";
 
-/** Placeholder until the settings screen (MW-291) lands, so the tab does not lead to a 404. */
-export default async function SettingsPage() {
-  const locale = await getRequestLocale();
-  return (
-    <main>
-      <h1>{translate(locale, "nav.settings")}</h1>
-      <p>{translate(locale, "settings.coming_soon")}</p>
-    </main>
-  );
+/** Settings: one page with a section menu; `?section=look` opens a section directly. */
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ section?: string | string[] }>;
+}) {
+  const { locale, appearance } = await getRequestContext();
+  const raw = (await searchParams).section;
+  const section = parseSection(Array.isArray(raw) ? raw[0] : raw);
+  return <SettingsScreen locale={locale} section={section} mode={appearance.mode} />;
 }

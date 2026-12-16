@@ -72,7 +72,15 @@ describe("shell rendering", () => {
   it("every page route is a nav item, except the ones linked in-screen (MW-265..MW-293)", () => {
     const items = new Set(NAV_AREAS.flatMap((a) => a.items.map((i) => i.href)));
     const unlinked = pageRoutes().filter((r) => !items.has(r) && !EXCLUDED_ROUTES.includes(r));
-    expect(unlinked.sort()).toEqual(["/budget/funding", "/monitor", "/receipts/[id]"]);
+    // The three old settings pages only redirect into the Settings section menu (MW-287).
+    expect(unlinked.sort()).toEqual([
+      "/budget/funding",
+      "/monitor",
+      "/receipts/[id]",
+      "/settings/appearance",
+      "/settings/expressions",
+      "/settings/persona",
+    ]);
   });
 
   it("renders the top bar and the content from locale files", () => {

@@ -83,8 +83,8 @@ describe("view", () => {
     expect(html({ status: "loading" })).toContain(en["appearance.loading"]);
     expect(html({ status: "error" })).toContain(en["appearance.error"]);
   });
-  it("is in the more menu and both locales have every key", () => {
-    expect(NAV_ITEMS.some((i) => i.href === "/settings/appearance")).toBe(true);
+  it("left the menu for the Settings sections (MW-287) and both locales have every key", () => {
+    expect(NAV_ITEMS.some((i) => i.href === "/settings/appearance")).toBe(false);
     for (const k of Object.keys(en).filter((k) => k.startsWith("appearance."))) {
       expect(vi).toHaveProperty([k]);
     }

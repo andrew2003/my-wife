@@ -25,6 +25,17 @@ export function remarkScreen(pathname: string): string {
   return parts.length === 0 ? "home" : parts.join("-");
 }
 
+/**
+ * Screens whose bubble is one fixed sentence from the locale files, not a generated remark
+ * (decision Q-M, MW-287). Settings is a screen of fixed wording, so it never calls `ai`.
+ */
+const FIXED_REMARK_KEYS: Readonly<Record<string, string>> = { settings: "settings.companion" };
+
+/** Locale key of the fixed bubble sentence of a screen, or null when `ai` writes the remark. */
+export function fixedRemarkKey(screen: string): string | null {
+  return FIXED_REMARK_KEYS[screen] ?? null;
+}
+
 export type RemarkResult =
   { status: "ready"; text: string; source: "model" | "fallback" } | { status: "error" };
 
