@@ -91,7 +91,10 @@ const view = (kind: SheetExportKind, r: ExportRecord): SheetExport => ({
   exportedAt: r.exportedAt,
 });
 
-/** On-demand one-way export to one spreadsheet per user and kind (spec 41, ADR 0055). */
+/**
+ * On-demand one-way export to one spreadsheet per user and kind (spec 41, ADR 0055). The
+ * timetable tabs are overwritten; each history export adds its own tabs.
+ */
 export class SheetExportService {
   private readonly running = new Map<string, Promise<ExportResult>>();
 
@@ -133,6 +136,14 @@ export class SheetExportService {
       throw e;
     }
     try {
+      const at = this.deps.now().toISOString();
+      if (kind === "history") {
+        // Budget keeps one cycle per user, so an earlier snapshot must not be overwritten.
+        const stamp = at.slice(0, -1).replace("T", " ").replaceAll(":", ".");
+        tabs = Object.fromEntries(
+          Object.entries(tabs).map(([name, rows]) => [`${name} ${stamp}`, rows]),
+        );
+      }
       const names = Object.keys(tabs);
       let ref = (await this.deps.store.get(userId, kind))?.ref;
       if (!ref) {
@@ -145,7 +156,7 @@ export class SheetExportService {
         await this.deps.store.put(userId, kind, { ref, exportedAt: "" });
       }
       for (const name of names) await this.deps.client.writeTab(token, ref, name, tabs[name]!);
-      const record = { ref, exportedAt: this.deps.now().toISOString() };
+      const record = { ref, exportedAt: at };
       await this.deps.store.put(userId, kind, record);
       return { ok: true, export: view(kind, record) };
     } catch {

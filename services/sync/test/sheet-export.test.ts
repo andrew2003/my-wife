@@ -245,10 +245,19 @@ describe("on-demand sheet export", () => {
     expect(created).toBe(1);
   });
 
-  it("writes the budget history with a week tab and a cycle tab", async () => {
-    const { svc, cells } = setup();
+  it("writes each history export to new tabs and keeps the earlier ones", async () => {
+    const { svc, calls, cells, tick } = setup();
     await svc.export("u1", "history");
-    expect(cells.get("sheet-1:Weeks")).toContainEqual([
+    tick("2026-12-23T04:05:06.007Z");
+    await svc.export("u1", "history");
+    expect(calls.filter((c) => c.startsWith("create:"))).toHaveLength(1);
+    expect([...cells.keys()]).toEqual([
+      "sheet-1:Weeks 2026-12-16 03.00.00.000",
+      "sheet-1:Cycles 2026-12-16 03.00.00.000",
+      "sheet-1:Weeks 2026-12-23 04.05.06.007",
+      "sheet-1:Cycles 2026-12-23 04.05.06.007",
+    ]);
+    expect(cells.get("sheet-1:Weeks 2026-12-16 03.00.00.000")).toContainEqual([
       "c1",
       "2",
       "2026-12-08",
@@ -257,7 +266,7 @@ describe("on-demand sheet export", () => {
       "100000",
       "50000",
     ]);
-    expect(cells.get("sheet-1:Cycles")).toHaveLength(2);
+    expect(cells.get("sheet-1:Cycles 2026-12-16 03.00.00.000")).toHaveLength(2);
   });
 
   it("makes no Google call without a usable link", async () => {
@@ -325,7 +334,7 @@ describe("sheet export routes", () => {
   });
 
   it("answers 409 not_linked when there is no token", async () => {
-    const { svc } = setup({ token: null });
+    const { svc, calls } = setup({ token: null });
     const a = app(svc);
     const res = await a.inject({
       method: "POST",
@@ -335,6 +344,7 @@ describe("sheet export routes", () => {
     });
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe("not_linked");
+    expect(calls).toEqual([]);
     await a.close();
   });
 

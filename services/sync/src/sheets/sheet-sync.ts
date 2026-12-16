@@ -23,7 +23,8 @@ export interface SheetsClient {
   ): Promise<string>;
   /**
    * Replaces the whole tab content (idempotent full upsert) and adds the tab if it is missing.
-   * Cells hold untrusted text: they are written literally, never evaluated as formulas.
+   * Cells hold untrusted text: a real client must write them with
+   * `valueInputOption=RAW`, so that nothing is evaluated as a formula.
    */
   writeTab(accessToken: string, ref: string, tab: string, rows: string[][]): Promise<void>;
 }

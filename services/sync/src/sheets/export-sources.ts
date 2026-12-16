@@ -97,9 +97,11 @@ export function createTimetableSource(deps: {
       const parsed = CurrentWeekResponseSchema.safeParse(current.body);
       if (!parsed.success || !parsed.data.ok) throw new ExportSourceError("schedule");
       const week = parsed.data.data.week;
-      weekId = week.id;
       // The latest week may already be next week's plan; "this week" is the one holding today.
-      if (today >= week.firstDay && today <= addDays(week.firstDay, 6)) firstDay = week.firstDay;
+      if (today >= week.firstDay && today <= addDays(week.firstDay, 6)) {
+        weekId = week.id;
+        firstDay = week.firstDay;
+      }
     }
 
     const week: ExportDay[] = [];

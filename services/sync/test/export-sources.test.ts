@@ -79,9 +79,12 @@ describe("timetable export source", () => {
     expect(data.review).toBeNull();
   });
 
-  it("uses the Monday week of today when the latest week does not hold today", async () => {
-    const data = await source(fakeFetch({ week: "2026-12-21" }).fn, "2026-12-16T10:00:00Z")("u1");
+  it("leaves out a latest week that does not hold today, its review included", async () => {
+    const { fn, calls } = fakeFetch({ week: "2026-12-21" });
+    const data = await source(fn, "2026-12-16T10:00:00Z")("u1");
     expect(data.week[0]?.date).toBe("2026-12-14");
+    expect(data.review).toBeNull();
+    expect(calls.some((c) => c.includes("/review"))).toBe(false);
   });
 
   it("fails instead of exporting a partial timetable", async () => {
