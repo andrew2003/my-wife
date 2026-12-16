@@ -70,8 +70,9 @@ export function MascotView({
 
 /**
  * Art by key, size and mode. In system mode a picture element lets prefers-color-scheme pick
- * the dark file with no script and no flash; with an explicit mode one image is rendered. Without art, or when the file does not load (for example a
- * key with no file in the art directory), the original fallback is drawn.
+ * the dark file with no script and no flash; with an explicit mode one image is rendered.
+ * Without art, or when the file does not load (for example a key with no file in the art
+ * directory), the original fallback is drawn.
  */
 export function Mascot(props: MascotProps) {
   const [failed, setFailed] = useState(false);

@@ -474,13 +474,21 @@ h3,
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: center;
-  padding: 0 46px;
+  column-gap: 28px;
+  padding: 0 14px;
   overflow-x: clip;
+}
+@media (min-width: 1100px) {
+  .shell-body {
+    padding: 0 46px;
+  }
 }
 .shell-body > .shell-content {
   flex: 999 1 560px;
   min-width: 0;
+  max-width: none;
   margin: 0;
+  padding: 1rem 0;
 }
 .companion-panel {
   order: 2;
@@ -493,18 +501,44 @@ h3,
   max-width: 100%;
   margin: 0 auto;
   padding: 1rem 0;
+  position: relative;
 }
+/* Dashboard bubble: white card, dark text, soft shadow, tail pointing down. */
 .speech-bubble {
   position: relative;
-  align-self: stretch;
+  flex: 1;
   padding: 0.75rem 1rem;
+  border-radius: 1rem;
+  background: rgb(255 255 255);
+  color: rgb(31 36 48);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+}
+.speech-bubble::after {
+  content: "";
+  position: absolute;
+  left: 28px;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  background: inherit;
+  transform: rotate(45deg);
+  border-radius: 0 0 3px 0;
+}
+/* Companion hero bubble: navy, white text. */
+.companion-panel .speech-bubble {
+  align-self: stretch;
+  flex: none;
   border-radius: 22px 22px 22px 8px;
   background: var(--mw-hero);
   color: var(--mw-color-on-hero);
+  box-shadow: none;
   padding: 14px 18px;
   line-height: 1.5;
   font-size: 14px;
   font-weight: 500;
+}
+.companion-panel .speech-bubble::after {
+  content: none;
 }
 .speech-bubble p {
   margin: 0;
@@ -597,6 +631,7 @@ h3,
   position: absolute;
   top: 120px;
   left: 50%;
+  pointer-events: none;
   width: 380px;
   height: 380px;
   transform: translateX(-50%);

@@ -132,6 +132,25 @@ describe("companion panel", () => {
     expect(out).toContain("hanfu-full");
     expect(out).toContain("companion-halo");
   });
+  it("renders the halo as a direct child of the panel, not inside the figure", () => {
+    const out = html(
+      h(CompanionPanelView, { locale: "en", status: "ready", text: "Hi", artAvailable: true }),
+    );
+    const figure = out.slice(out.indexOf('class="companion-figure"'));
+    expect(figure).not.toContain("companion-halo");
+    expect(out.indexOf("companion-halo")).toBeLessThan(out.indexOf("companion-figure"));
+  });
+  it("insets the page by 14 px, 46 px on desktop, with a 28 px gap and no double padding", () => {
+    const css = readFileSync(join(import.meta.dirname, "..", "app", "ui.css"), "utf8");
+    expect(css).toMatch(/\.shell-body \{[^}]*column-gap: 28px;[^}]*padding: 0 14px;/s);
+    expect(css).toMatch(/min-width: 1100px\) \{\s*\.shell-body \{\s*padding: 0 46px;/);
+    expect(css).toMatch(/\.shell-body > \.shell-content \{[^}]*padding: 1rem 0;/s);
+  });
+  it("scopes the navy hero bubble to the companion panel", () => {
+    const css = readFileSync(join(import.meta.dirname, "..", "app", "ui.css"), "utf8");
+    expect(css).toMatch(/\.companion-panel \.speech-bubble \{[^}]*var\(--mw-hero\)/s);
+    expect(css).toMatch(/\n\.speech-bubble \{[^}]*background: rgb\(255 255 255\);/s);
+  });
   it("uses the canvas fallback sentence in vi", () => {
     expect(vi["companion.fallback"]).toBe("Em ở đây với anh nè.");
     expect(en["companion.fallback"].length).toBeGreaterThan(0);

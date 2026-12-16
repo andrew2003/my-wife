@@ -30,12 +30,12 @@ export function CompanionPanelView({
         : translate(locale, "companion.fallback");
   return (
     <aside className="companion-panel" aria-label={translate(locale, "companion.label")}>
+      <span className="companion-halo" aria-hidden="true" />
       <SpeechBubble
         {...(shown ? { text: shown } : {})}
         typingLabel={translate(locale, "companion.loading")}
       />
       <div className="companion-figure">
-        <span className="companion-halo" aria-hidden="true" />
         <Mascot
           artKey={companionArtKey(skin)}
           size="large"
