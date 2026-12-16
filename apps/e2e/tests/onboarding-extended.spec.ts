@@ -281,7 +281,10 @@ it("onboarding extended: checklist, contract per cycle, admin incident, export a
         cause: "admin_incident",
         outcome: "waived_system",
       });
-      expect(published.filter((e) => e.type === "fault.opened")).toHaveLength(2);
+      // A fault waived at detection is only announced as final; the user is not asked about it.
+      const opened = published.filter((e) => e.type === "fault.opened");
+      expect(opened).toHaveLength(1);
+      expect(opened[0]!.payload).toMatchObject({ occurredAt: "2027-01-05T07:45:00.000Z" });
 
       const report = summarizeWaivedFaults(
         store.list(user),
