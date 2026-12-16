@@ -141,6 +141,7 @@ const penalty = {
 const base: OverviewViewProps = {
   locale: "en",
   tab: "overview",
+  range: "day",
   status: "ready",
   overview,
   penalties: { status: "ready", due: [penalty] },
@@ -150,6 +151,8 @@ const base: OverviewViewProps = {
   pendingId: null,
   errorKey: null,
   onTab: () => {},
+  onViewAll: () => {},
+  onRange: () => {},
   onRetry: () => {},
   onRetryPenalties: () => {},
   onTogglePicker: () => {},
@@ -426,20 +429,27 @@ describe("BudgetOverviewView", () => {
     expect(html).toContain('<span class="budget-tx-title">Example Streaming</span>');
   });
 
-  it.each([
-    ["transactions", "budget.overview.transactions.coming_soon"],
-    ["history", "budget.overview.history.coming_soon"],
-  ] as const)("shows a coming-soon card on the %s tab", (tab, key) => {
-    for (const [locale, messages] of [
-      ["en", en],
-      ["vi", vi],
-    ] as const) {
-      const html = renderToStaticMarkup(
-        createElement(BudgetOverviewScreen, { locale, initialTab: tab }),
-      );
-      expect(html).toContain("budget-card");
-      expect(html).toContain((messages as Record<string, string>)[key]);
-    }
+  it.each([["history", "budget.overview.history.coming_soon"]] as const)(
+    "shows a coming-soon card on the %s tab",
+    (tab, key) => {
+      for (const [locale, messages] of [
+        ["en", en],
+        ["vi", vi],
+      ] as const) {
+        const html = renderToStaticMarkup(
+          createElement(BudgetOverviewScreen, { locale, initialTab: tab }),
+        );
+        expect(html).toContain("budget-card");
+        expect(html).toContain((messages as Record<string, string>)[key]);
+      }
+    },
+  );
+
+  it("opens the transactions tab on its own state, not a placeholder", () => {
+    const html = renderToStaticMarkup(
+      createElement(BudgetOverviewScreen, { locale: "en", initialTab: "transactions" }),
+    );
+    expect(html).toContain(en["budget.overview.loading"]);
   });
 
   it("adds no code text to a transfer that was not matched by its code", () => {
