@@ -40,6 +40,11 @@ test("an active account signing in again skips first-time setup", async ({ page,
       await page.goto("/login");
       await gmailButton(page).click();
       await expect(page).toHaveURL((url) => url.pathname === "/");
+      // Home copies the profile language into a cookie after it renders. Wait for that write,
+      // or it can land after clearCookies() and put the next /login in another language.
+      await expect
+        .poll(async () => (await context.cookies()).some((c) => c.name === "mw_locale"))
+        .toBe(true);
     });
   }
   expect(visited).not.toContain("/onboarding");
