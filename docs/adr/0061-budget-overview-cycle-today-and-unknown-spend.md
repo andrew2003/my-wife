@@ -33,6 +33,8 @@ Rules for the figures:
 - An open unknown expense of the current cycle counts in the cycle, week and today totals
   (`cycleSpentVnd`, `weekSpentVnd`, `todaySpentVnd`, and so in `cycleRemainingVnd`), and in no
   category row. It stops counting separately once a transaction with its bank reference is booked.
+- Likewise an outgoing `foreign_card` transaction of the current cycle with no category counts in
+  those totals and in no category row (decided 2026-12-17, #873).
 - "Today" is the calendar day of the request time in `calendar.time_zone`. Weeks stay UTC days,
   as `schedule` defines the week boundary, so early on a local Monday an expense can be in today's
   total while the week is still the previous one.

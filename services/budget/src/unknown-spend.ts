@@ -34,7 +34,12 @@ export interface AnomalyRecord {
   resolvedAnnounced: boolean;
   /** True when the deadline booked it instead of an answer (spec 10 section 7). */
   resolvedByDeadline?: boolean;
+  /** Set when the deadline job closed it without booking, because no reply could book it. */
+  closedReason?: UnbookableReason;
 }
+
+/** Why no reply can book an open anomaly. */
+export type UnbookableReason = "already_booked" | "earlier_cycle" | "cycle_not_running";
 
 /** Outcome of answering an unknown expense; only `booked` changed the ledger. */
 export type AnswerResult =
@@ -56,7 +61,9 @@ export const BUDGET_SOURCE = "budget";
 export const ASK_KIND = "budget_category";
 
 const resolutionOf = (a: AnomalyRecord) =>
-  `${a.resolvedByDeadline ? "deadline:" : ""}category:${a.resolvedCategoryId}`;
+  a.closedReason
+    ? `closed:${a.closedReason}`
+    : `${a.resolvedByDeadline ? "deadline:" : ""}category:${a.resolvedCategoryId}`;
 
 function txnRecordedEvent(userId: string, txn: TransactionRecord): EventEnvelope {
   return {
@@ -112,19 +119,26 @@ export function offeredCategories<C extends { kind: string }>(categories: readon
 }
 
 /**
- * Pure: the categories an answer to this open anomaly would book. None when the reply would be
- * refused whatever the choice: the anomaly is from another cycle, the cycle is not running, or
- * its bank reference is already booked (the conditions of `resolveAnomaly`).
+ * Pure: why a reply to this open anomaly would be refused whatever the category (the conditions
+ * of `resolveAnomaly`): its bank reference is already booked, it is from another cycle, or the
+ * cycle is not running. Undefined when a reply can book it.
  */
+export function unbookableReason(
+  record: Pick<SampleBudgetRecord, "cycle" | "transactions">,
+  anomaly: AnomalyRecord,
+): UnbookableReason | undefined {
+  const ref = anomaly.receipt.bankTransactionRef;
+  if (record.transactions.some((t) => t.bankTransactionRef === ref)) return "already_booked";
+  if (anomaly.cycleId !== record.cycle.id) return "earlier_cycle";
+  return record.cycle.state === "running" ? undefined : "cycle_not_running";
+}
+
+/** Pure: the categories an answer to this open anomaly would book; none when it is unbookable. */
 export function answerableCategories<C extends { kind: string }>(
   record: Pick<SampleBudgetRecord, "cycle" | "transactions"> & { categories: readonly C[] },
   anomaly: AnomalyRecord,
 ): C[] {
-  const refused =
-    anomaly.cycleId !== record.cycle.id ||
-    record.cycle.state !== "running" ||
-    record.transactions.some((t) => t.bankTransactionRef === anomaly.receipt.bankTransactionRef);
-  return refused ? [] : offeredCategories(record.categories);
+  return unbookableReason(record, anomaly) ? [] : offeredCategories(record.categories);
 }
 
 /**
@@ -173,6 +187,8 @@ export interface UnknownDeadlineDeps {
  * with room. Time is a parameter. It resolves the anomaly like an answer would (audit record, then
  * `txn.recorded` and `anomaly.resolved` with resolution `deadline:category:<id>`, which tells the
  * user); a failed publish is retried by the next run. With no `want` category nothing is booked.
+ * Then every open anomaly that no reply can book is closed without booking, whatever its
+ * deadline, with an audit record and `anomaly.resolved` with resolution `closed:<reason>`.
  */
 export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
   async function run(userId: string, now: Date): Promise<{ booked: number }> {
@@ -198,10 +214,15 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
       );
       if (result === "resolved") booked += 1;
     }
+    // After booking, so a duplicate of an expense booked just now is closed in the same run.
+    for (const anomaly of (await deps.store.find(userId))?.anomalies ?? []) {
+      if (anomaly.state === "open") await deps.store.closeAnomaly(userId, anomaly.id, now);
+    }
     // Also owed events of an earlier run whose publish failed.
     const fresh = await deps.store.find(userId);
     for (const a of fresh?.anomalies ?? []) {
-      if (a.state !== "resolved" || a.resolvedAnnounced || !a.resolvedByDeadline) continue;
+      if (a.state !== "resolved" || a.resolvedAnnounced) continue;
+      if (!a.resolvedByDeadline && !a.closedReason) continue;
       const txn = fresh!.transactions.find((t) => t.id === a.transactionId);
       if (txn && !txn.announced) {
         await deps.publish(txnRecordedEvent(userId, txn));
@@ -322,7 +343,8 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
       anomaly = opened.anomaly;
     }
     // Also for a duplicate: a first delivery whose publish failed leaves events owed.
-    if (!anomaly.openedAnnounced) await announceOpened(event.userId, record, anomaly);
+    if (anomaly.state === "open" && !anomaly.openedAnnounced)
+      await announceOpened(event.userId, record, anomaly);
   }
 
   /**
