@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BlockStateSchema, DayTimetableResponseSchema } from "../src";
+import { BlockStateSchema, DayTimetableResponseSchema, DaysQuerySchema, DaysResponseSchema } from "../src";
 
 const occurrence = {
   id: "t1",
@@ -52,5 +52,32 @@ describe("DayTimetableResponseSchema", () => {
 
   it("lists the seven states", () => {
     expect(BlockStateSchema.options).toHaveLength(7);
+  });
+});
+
+describe("DaysResponseSchema", () => {
+  const entry = (over: Record<string, unknown> = {}) => ({
+    date: "2026-12-16",
+    dayOff: false,
+    outcome: "all_done",
+    blocks: [block()],
+    ...over,
+  });
+  const reply = (days: unknown[]) => ({
+    ok: true,
+    data: { from: "2026-12-14", to: "2026-12-20", days },
+  });
+  const table: [string, unknown, boolean][] = [
+    ["a day with blocks", reply([entry()]), true],
+    ["a day off with none", reply([entry({ dayOff: true, outcome: "nothing_yet", blocks: [] })]), true],
+    ["unknown outcome", reply([entry({ outcome: "great" })]), false],
+    ["bad date", reply([entry({ date: "16/12" })]), false],
+  ];
+  it.each(table)("%s", (_n, value, ok) => {
+    expect(DaysResponseSchema.safeParse(value).success).toBe(ok);
+  });
+  it("query needs two dates", () => {
+    expect(DaysQuerySchema.safeParse({ from: "2026-12-14", to: "2026-12-20" }).success).toBe(true);
+    expect(DaysQuerySchema.safeParse({ from: "2026-12-14" }).success).toBe(false);
   });
 });

@@ -124,3 +124,18 @@ export const DayBlockSchema = z.object({
 export const DayTimetableResponseSchema = okOrError(
   z.object({ date: IsoDateSchema, dayOff: z.boolean(), blocks: z.array(DayBlockSchema) }),
 );
+
+export const DayOutcomeSchema = z.enum(["all_done", "something_late", "in_progress", "nothing_yet"]);
+
+export const DaysQuerySchema = z.object({ from: IsoDateSchema, to: IsoDateSchema });
+
+export const DayOutcomeEntrySchema = z.object({
+  date: IsoDateSchema,
+  dayOff: z.boolean(),
+  outcome: DayOutcomeSchema,
+  blocks: z.array(DayBlockSchema),
+});
+
+export const DaysResponseSchema = okOrError(
+  z.object({ from: IsoDateSchema, to: IsoDateSchema, days: z.array(DayOutcomeEntrySchema) }),
+);
