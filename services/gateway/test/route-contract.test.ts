@@ -29,6 +29,12 @@ import {
   SessionResponseSchema,
   StartLinkResponseSchema,
   CalendarStatusResponseSchema,
+  CurrentWeekResponseSchema,
+  DayTimetableResponseSchema,
+  DaysResponseSchema,
+  FinishEarlyResponseSchema,
+  LeaveResponseSchema,
+  WeeklyReviewResponseSchema,
   SyncStatusResponseSchema,
   UpdateSettingResponseSchema,
 } from "@my-wife/contracts";
@@ -70,6 +76,61 @@ const user = {
   lastSeenAt: null,
 };
 const sessionData = { user, expiresAt: "2026-02-01T00:00:00.000Z" };
+
+const task = {
+  id: "t1",
+  title: "Write report",
+  day: "2026-11-28",
+  window: { start: "09:00", end: "10:00" },
+  estimatedMinutes: 60,
+  energyLevel: null,
+  definitionOfDone: null,
+  monitoringProfile: "none",
+  kind: "desk",
+  state: "planned",
+  carriedCount: 0,
+  parentRecurrenceId: null,
+};
+const dayBlock = {
+  id: "row1",
+  start: "09:00",
+  end: "10:00",
+  name: "Write report",
+  type: "task",
+  monitored: false,
+  repeatDays: [],
+  locked: false,
+  pendingChange: null,
+  occurrence: {
+    id: "t1",
+    state: "upcoming",
+    startsAt: "2026-11-28T02:00:00.000Z",
+    endsAt: "2026-11-28T03:00:00.000Z",
+    minutesLate: null,
+    routine: null,
+  },
+};
+const reviewDay = (day: string) => ({ day, planned: 1, completed: 1 });
+const review = {
+  weekId: "w1",
+  firstDay: "2026-11-23",
+  open: true,
+  tasks: {
+    planned: 7,
+    completed: 7,
+    carried: 0,
+    open: 0,
+    completedTasks: [{ id: "t1", title: "Write report", day: "2026-11-23" }],
+    perDay: [23, 24, 25, 26, 27, 28, 29].map((d) => reviewDay(`2026-11-${d}`)),
+  },
+  late: { count: 0 },
+  focus: { minutes: 0 },
+  estimates: { measured: 0, overran: 0, estimatedMinutes: 0, actualMinutes: 0 },
+  suggestions: [],
+  faults: { totalPoints: 0, scaleMax: 10, cleanWeekStreak: 0, items: [] },
+  spending: { spentVnd: 0, overspentExcessVnd: 0, overspent: [] },
+  notes: { wentWell: [], watchOut: [] },
+};
 
 const r = (
   method: Method,
@@ -174,19 +235,42 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/checklist", "schedule"),
   r("POST", "/api/tasks/start", "schedule"),
   r("POST", "/api/tasks/complete", "schedule"),
-  r("POST", "/api/tasks/:id/finish-early", "schedule"),
-  r("POST", "/api/tasks/:id/leave", "schedule"),
+  r("POST", "/api/tasks/:id/finish-early", "schedule", FinishEarlyResponseSchema, {
+    task: { ...task, state: "done" },
+    session: null,
+  }),
+  r("POST", "/api/tasks/:id/leave", "schedule", LeaveResponseSchema, {
+    leave: {
+      id: "l1",
+      taskId: "t1",
+      day: "2026-11-28",
+      reason: "Doctor",
+      monitored: false,
+      requestedAt: "2026-11-28T02:35:00.000Z",
+    },
+    task,
+  }),
   r("GET", "/api/sessions/active", "schedule"),
   r("GET", "/api/sessions/:id", "schedule"),
   r("POST", "/api/sessions/:id/stop", "schedule"),
   r("GET", "/api/wake/today", "schedule"),
-  r("GET", "/api/weeks/current", "schedule"),
-  r("GET", "/api/weeks/:id/review", "schedule"),
+  r("GET", "/api/weeks/current", "schedule", CurrentWeekResponseSchema, {
+    week: { id: "w1", firstDay: "2026-11-23", state: "active" },
+  }),
+  r("GET", "/api/weeks/:id/review", "schedule", WeeklyReviewResponseSchema, { review }),
   r("GET", "/api/timetable-rows", "schedule"),
   r("POST", "/api/timetable-rows", "schedule"),
   r("PUT", "/api/timetable-rows/:id", "schedule"),
-  r("GET", "/api/timetable-rows/day/:date", "schedule"),
-  r("GET", "/api/timetable-rows/days", "schedule"),
+  r("GET", "/api/timetable-rows/day/:date", "schedule", DayTimetableResponseSchema, {
+    date: "2026-11-28",
+    dayOff: false,
+    blocks: [dayBlock],
+  }),
+  r("GET", "/api/timetable-rows/days", "schedule", DaysResponseSchema, {
+    from: "2026-11-23",
+    to: "2026-11-29",
+    days: [{ date: "2026-11-28", dayOff: false, outcome: "in_progress", blocks: [dayBlock] }],
+  }),
   r("POST", "/api/timetable-rows/:id/open", "schedule"),
   r("POST", "/api/timetable-rows/:id/cancel-pending", "schedule"),
   r("GET", "/api/days-off", "schedule"),
