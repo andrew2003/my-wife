@@ -120,5 +120,5 @@
   "commands.desc.reason": "Give a reason for a miss.",
   "ai.fault_draft.instruction": "Draft a short first-person reason the user may send about the fault described in the request. Use only the facts given; do not invent times, amounts or excuses. You only propose a text: you cannot change points, outcomes or penalties.",
   "ai.fault_draft.template": "I could not keep to my commitment (fault {type}, {at}). Here is what happened: ",
-  "commands.seed.hop.description": "Make the companion hop with joy."
+  "commands.seed.hop.template": "Summarise this meeting into 3 key points and action items: {text}"
 }
