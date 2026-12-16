@@ -153,6 +153,13 @@ function DayStrip(props: ScheduleViewProps) {
   );
 }
 
+/** A task block names its task, so the focus screen opens that session. */
+function focusHref({ occurrence }: DayBlock): string {
+  return occurrence.id && !occurrence.routine
+    ? `/schedule/focus?taskId=${encodeURIComponent(occurrence.id)}`
+    : "/schedule/focus";
+}
+
 function HeroCard(props: ScheduleViewProps & { block: DayBlock }) {
   const { locale, block, nowMs, closed } = props;
   const t: T = (k, p) => translate(locale, k, p);
@@ -200,7 +207,7 @@ function HeroCard(props: ScheduleViewProps & { block: DayBlock }) {
         <span className="schedule-hero-note">{t("schedule.hero.camera_note")}</span>
       ) : null}
       {running ? (
-        <a className="schedule-hero-link" href="/schedule/focus">
+        <a className="schedule-hero-link" href={focusHref(block)}>
           {t("schedule.hero.open_focus")}
         </a>
       ) : null}

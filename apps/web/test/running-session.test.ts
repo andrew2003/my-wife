@@ -1,0 +1,94 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import en from "../locales/en.json";
+import { FocusSessionScreen } from "../components/focus-session-screen";
+import { findRunningSession } from "../lib/focus-session";
+
+// Like the real `redirect`, this one never returns.
+const redirect = vi.fn((to: string): never => {
+  throw new Error(`redirect ${to}`);
+});
+vi.mock("next/navigation", () => ({ redirect: (to: string) => redirect(to) }));
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const NOW = new Date("2026-11-28T18:30:00.000Z"); // 29 November in Asia/Ho_Chi_Minh
+
+function server(tasks: Record<string, unknown[]>, sessions: Record<string, string>) {
+  return vi.fn(async (url: string) => {
+    const u = new URL(url, "http://web");
+    if (u.pathname === "/api/settings") {
+      return json(200, {
+        ok: true,
+        data: { values: { "calendar.time_zone": "Asia/Ho_Chi_Minh" } },
+      });
+    }
+    if (u.pathname === "/api/checklist") {
+      const date = u.searchParams.get("date")!;
+      return json(200, { ok: true, data: { date, tasks: tasks[date] ?? [] } });
+    }
+    const id = sessions[u.searchParams.get("taskId") ?? ""];
+    return id
+      ? json(200, { ok: true, data: { session: { id } } })
+      : json(404, { ok: false, error: { code: "schedule.session_not_found" } });
+  });
+}
+
+describe("findRunningSession", () => {
+  it("reads the session of the task the schedule card links to", async () => {
+    const f = server({}, { t1: "s1" });
+    expect(await findRunningSession("t1", NOW, f)).toEqual({ status: "found", sessionId: "s1" });
+    expect(f.mock.calls.map(([u]) => u)).toEqual(["/api/sessions/active?taskId=t1"]);
+  });
+  it("finds the running task of today when no task is named", async () => {
+    const f = server(
+      {
+        "2026-11-28": [
+          { id: "done", state: "done" },
+          { id: "t2", state: "in_progress" },
+        ],
+      },
+      { t2: "s2" },
+    );
+    expect(await findRunningSession(null, NOW, f)).toEqual({ status: "found", sessionId: "s2" });
+  });
+  it("also looks at the day in the user's time zone", async () => {
+    const f = server({ "2026-11-29": [{ id: "t3", state: "in_progress" }] }, { t3: "s3" });
+    expect(await findRunningSession(null, NOW, f)).toEqual({ status: "found", sessionId: "s3" });
+  });
+  it("reports none when nothing runs", async () => {
+    const f = server({ "2026-11-28": [{ id: "t4", state: "in_progress" }] }, {});
+    expect(await findRunningSession(null, NOW, f)).toEqual({ status: "none" });
+  });
+  it("reports an error when a read fails", async () => {
+    const f = vi.fn(async () => json(500, { ok: false }));
+    expect(await findRunningSession(null, NOW, f)).toEqual({ status: "error" });
+    expect(await findRunningSession("t1", NOW, f)).toEqual({ status: "error" });
+  });
+});
+
+describe("focus screen without a session id", () => {
+  it("shows loading while it looks for the running session, not the empty state", () => {
+    const html = renderToStaticMarkup(
+      createElement(FocusSessionScreen, {
+        locale: "en",
+        sessionId: "",
+        heartbeatEverySeconds: 30,
+      }),
+    );
+    expect(html).toContain(en["focus.loading"]);
+    expect(html).not.toContain(en["focus.empty"]);
+  });
+});
+
+describe("/schedule/focus", () => {
+  it("keeps the task on the way to the focus screen", async () => {
+    const { default: FocusPage } = await import("../app/schedule/focus/page");
+    const open = (query: { taskId?: string }) =>
+      FocusPage({ searchParams: Promise.resolve(query) });
+    await expect(open({ taskId: "a:b" })).rejects.toThrow("redirect /monitor?taskId=a%3Ab");
+    await expect(open({})).rejects.toThrow(/^redirect \/monitor$/);
+  });
+});

@@ -1,6 +1,9 @@
 import { ListFaultsResponseSchema, ReasonKindSchema } from "@my-wife/contracts";
 import type { z } from "zod";
+import { loadTimeZone } from "./budget-overview";
+import { loadChecklist, utcDate } from "./checklist";
 import { systemClock, type Clock } from "./countdown";
+import { localDayAndTime } from "./dashboard";
 
 export type ReasonKind = z.infer<typeof ReasonKindSchema>;
 /** Every reason the monitor accepts, in contract order. */
@@ -41,6 +44,47 @@ export function urgentSecondsLeft(deadlineMs: number, serverNowMs: number): numb
 /** How many items happened at or after the session start. */
 export function countSince(items: { occurredAt: string }[], sinceMs: number): number {
   return items.filter((i) => Date.parse(i.occurredAt) >= sinceMs).length;
+}
+
+export type RunningSession =
+  { status: "found"; sessionId: string } | { status: "none" } | { status: "error" };
+
+/**
+ * Finds the running session: of the given task, or, when the screen is opened without one, of a
+ * task in progress today. A day is read both as the UTC date (checklist days) and as the date in
+ * the user's time zone (timetable days).
+ */
+export async function findRunningSession(
+  taskId: string | null,
+  now: Date,
+  doFetch: FetchLike = fetch,
+): Promise<RunningSession> {
+  try {
+    let taskIds = taskId ? [taskId] : [];
+    if (!taskId) {
+      const zone = await loadTimeZone(doFetch);
+      const days = new Set([utcDate(now), localDayAndTime(now, zone).day]);
+      const lists = await Promise.all([...days].map((day) => loadChecklist(day, doFetch)));
+      if (lists.some((list) => !list.ok)) return { status: "error" };
+      taskIds = lists.flatMap((list) =>
+        list.tasks.filter((task) => task.state === "in_progress").map((task) => task.id),
+      );
+    }
+    for (const id of new Set(taskIds)) {
+      const res = await doFetch(`/api/sessions/active?taskId=${encodeURIComponent(id)}`, {
+        cache: "no-store",
+      });
+      // A task in progress without a running session is normal; keep looking.
+      if (res.status === 404) continue;
+      const body = (await res.json()) as { ok?: boolean; data?: { session?: { id: string } } };
+      const sessionId = body.data?.session?.id;
+      if (!res.ok || !body.ok || !sessionId) return { status: "error" };
+      return { status: "found", sessionId };
+    }
+    return { status: "none" };
+  } catch {
+    return { status: "error" };
+  }
 }
 
 /** Reads one session from the schedule service; null on any failure. */
