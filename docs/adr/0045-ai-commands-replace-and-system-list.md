@@ -22,3 +22,4 @@ Add to `packages/contracts/src/commands/entities.ts`:
 - Additive for contracts; no existing schema changes.
 - A replace writes one key in one call, so an edit or a switch is atomic.
 - The groups of system commands are decided by `ai` (the order of the shipped table).
+- Concurrent `PUT`s on the same user: last write wins (each is a read, then one write of the whole list).
