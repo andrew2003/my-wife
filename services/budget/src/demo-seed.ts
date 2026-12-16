@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { buildFundRequests } from "./approval";
 import { createOnboardingHandler, type SampleBudgetStore } from "./onboarding";
+import type { SampleCategoryTemplate } from "./sample-budget";
+import { createUnknownSpendHandlers } from "./unknown-spend";
 import { createWeeklyMenuService, type MenuDish, type WeeklyMenuStore } from "./weekly-menu";
 
 export interface DemoSeedDeps {
@@ -48,8 +50,94 @@ const DEMO_DISHES: Record<"vi" | "en", MenuDish[]> = {
 };
 
 const DAY_MS = 86_400_000;
-/** What the `Budget` artboard shows as spent in the current week. */
-const DEMO_WEEK_SPENT_VND = 260_000;
+const MINUTE_MS = 60_000;
+/** The demo user keeps the default zone, Asia/Ho_Chi_Minh, which has no daylight saving. */
+const ZONE_OFFSET_MS = 7 * 60 * MINUTE_MS;
+
+type DemoCategory = SampleCategoryTemplate & { name: Record<"vi" | "en", string> };
+
+const demoCategory = (
+  key: string,
+  shortCode: string,
+  priority: "need" | "want",
+  wantOrder: number | null,
+  ratioBp: number,
+  vi: string,
+  en: string,
+): DemoCategory => ({
+  key,
+  shortCode,
+  priority,
+  kind: "variable",
+  countsTowardSurplus: true,
+  accountKind: "spending",
+  wantOrder,
+  ratioBp,
+  name: { vi, en },
+});
+
+/**
+ * Demo data: the five categories of the `Budget` artboard. All are `variable`, so each can be
+ * chosen for an unknown expense. The names are stored content, like the dish names above.
+ */
+export const DEMO_BUDGET_TEMPLATE: readonly DemoCategory[] = [
+  demoCategory("food", "AU", "need", null, 3200, "Ăn uống", "Food"),
+  demoCategory("transport", "DL", "need", null, 1200, "Đi lại", "Transport"),
+  demoCategory("fixed_bills", "NH", "need", null, 2400, "Nhà cửa, hoá đơn", "Housing and bills"),
+  demoCategory("eating_out", "AN", "want", 1, 1600, "Ăn ngoài, cà phê", "Eating out and coffee"),
+  demoCategory("entertainment", "GT", "want", 2, 1600, "Giải trí", "Entertainment"),
+];
+
+/**
+ * A wall-clock moment of the artboard: `day` counts from the Monday of the previous week, so
+ * the canvas week (16 to 29 November) maps onto the weeks around the demo clock.
+ */
+interface DemoMoment {
+  day: number;
+  hour: number;
+  minute: number;
+}
+
+/** What the `Budget` artboard shows as booked, oldest first. */
+const DEMO_SPENDING: (DemoMoment & {
+  shortCode: string;
+  amountVnd: number;
+  memo: Record<"vi" | "en", string>;
+})[] = [
+  [2, 12, 0, "NH", 450_000, "Tiền điện", "Electricity"] as const,
+  [4, 12, 0, "AU", 210_000, "Đi chợ", "Groceries"] as const,
+  [8, 12, 0, "DL", 35_000, "Đổ xăng", "Petrol"] as const,
+  [10, 12, 0, "AN", 120_000, "Cà phê", "Coffee"] as const,
+  [12, 7, 40, "DL", 5_000, "Gửi xe", "Parking"] as const,
+  [12, 12, 14, "AU", 60_000, "Cơm trưa", "Lunch"] as const,
+].map(([day, hour, minute, shortCode, amountVnd, vi, en]) => ({
+  day,
+  hour,
+  minute,
+  shortCode,
+  amountVnd,
+  memo: { vi, en },
+}));
+
+/** The open unknown expense of the artboard. */
+const DEMO_UNKNOWN: DemoMoment & { amountVnd: number } = {
+  day: 12,
+  hour: 8,
+  minute: 2,
+  amountVnd: 40_000,
+};
+
+/**
+ * The instant of a moment. A day after today is dated now, so no earlier clock shows spending
+ * of a later day; on the day itself the drawn time is kept even when the clock is before it,
+ * as the artboard does (lunch at 12:14 with the clock at 09:35).
+ */
+function instantOf(moment: DemoMoment, firstMonday: number, now: Date): Date {
+  const day = firstMonday + moment.day * DAY_MS;
+  const today = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
+  if (day > today) return now;
+  return new Date(day + (moment.hour * 60 + moment.minute) * MINUTE_MS - ZONE_OFFSET_MS);
+}
 
 /** Monday 00:00 of the week of `at`, in UTC as `budget` counts the weeks of a cycle. */
 function weekMonday(at: Date): number {
@@ -60,7 +148,8 @@ function weekMonday(at: Date): number {
 /**
  * Gives the demo user a running cycle through the same store operations a real user goes
  * through (draft, approval, funding receipts, opening), so every step keeps its audit record.
- * The cycle is in its second week, as on the canvas, with some spending in that week.
+ * The cycle is in its second week, as on the canvas, with the categories, the booked spending
+ * and the one unknown expense the `Budget` artboard draws.
  * Idempotent: a user that already has a cycle is left as it is.
  */
 export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "exists"> {
@@ -79,6 +168,7 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
     newId: randomUUID,
     publish,
     readSettings: deps.readSettings,
+    template: DEMO_BUDGET_TEMPLATE,
   })({
     id: `demo-seed-${userId}`,
     type: "onboarding.step_completed",
@@ -91,6 +181,13 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
   const draft = await store.find(userId);
   if (!draft) return "exists";
   const { cycle } = draft;
+  for (const category of draft.categories) {
+    const name = DEMO_BUDGET_TEMPLATE.find((c) => c.key === category.key)?.name[deps.locale];
+    if (name) {
+      const edit = { kind: "category_name", categoryId: category.id, name } as const;
+      await store.applyPlanEdit(userId, edit, at);
+    }
+  }
   const commitmentId = `demo-commitment-${cycle.id}`;
   if ((await store.approveDraft(userId, cycle.id, commitmentId, at)) !== "ok") return "exists";
   await store.markFundsAnnounced(userId);
@@ -116,32 +213,63 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
   await store.openIfFunded(userId, cycle.id, transfers, at);
   await store.markOpenedAnnounced(userId);
 
-  const food = draft.categories.find((c) => c.key === "food");
-  if (food) {
-    // Never in the future: early on a Monday the spending is dated now.
-    const spentAt = new Date(Math.min(thisWeek + DAY_MS / 2, now.getTime()));
+  const firstMonday = thisWeek - 7 * DAY_MS;
+  for (const [index, spend] of DEMO_SPENDING.entries()) {
+    const category = draft.categories.find((c) => c.shortCode === spend.shortCode)!;
+    const spentAt = instantOf(spend, firstMonday, now);
     await store.recordTransaction(
       userId,
       cycle.id,
       {
         id: randomUUID(),
         cycleId: cycle.id,
-        receiptId: `demo-spend-receipt-${cycle.id}`,
-        bankTransactionRef: `demo-spend-${cycle.id}`,
-        bankAccountId: food.bankAccountId,
+        receiptId: `demo-spend-receipt-${cycle.id}-${index}`,
+        bankTransactionRef: `demo-spend-${cycle.id}-${index}`,
+        bankAccountId: category.bankAccountId,
         direction: "out",
-        amountVnd: DEMO_WEEK_SPENT_VND,
+        amountVnd: spend.amountVnd,
         occurredAt: spentAt.toISOString(),
-        memo: food.shortCode,
+        memo: spend.memo[deps.locale],
         counterparty: null,
-        transactionType: "coded_unplanned",
-        reconciliationResult: "unplanned",
-        categoryId: food.id,
+        transactionType: "planned_transfer",
+        reconciliationResult: "matched",
+        categoryId: category.id,
         announced: true,
       },
       spentAt,
     );
   }
+
+  const unknownAt = instantOf(DEMO_UNKNOWN, firstMonday, now);
+  const spendingAccount = draft.accounts.find((a) => a.kind === "spending")!;
+  // Opened through the same handler as a real unknown receipt, with the facts given here.
+  await createUnknownSpendHandlers({
+    store,
+    now: () => unknownAt,
+    newId: randomUUID,
+    publish,
+    readSettings: deps.readSettings,
+    readReceipt: async () => ({
+      bankTransactionRef: `demo-unknown-${cycle.id}`,
+      bankAccountHint: spendingAccount.code,
+      direction: "out",
+      amountVnd: DEMO_UNKNOWN.amountVnd,
+      occurredAt: unknownAt.toISOString(),
+      memo: "",
+      counterparty: null,
+    }),
+  }).onReceiptUnknown({
+    id: `demo-unknown-${userId}`,
+    type: "receipt.unknown",
+    occurredAt: unknownAt.toISOString(),
+    userId,
+    schemaVersion: 1,
+    payload: {
+      receiptId: `demo-unknown-receipt-${cycle.id}`,
+      templateFingerprint: "demo",
+      sender: "demo",
+    },
+  } as EventEnvelope);
 
   if (deps.menus) {
     const menus = createWeeklyMenuService({
