@@ -100,7 +100,7 @@ describe("demo remark of the budget screen", () => {
     ],
     [
       "en",
-      "You have only used 10% of this week's limit, well done. There is one 40.000 ₫ expense I do not know where to put.",
+      "You have only used 10% of this week's limit, well done. There is one 40,000 ₫ expense I do not know where to put.",
     ],
   ])("answers in %s with the canvas sentence", async (locale, text) => {
     const data = await ask({ screen: "budget", facts, locale });
@@ -114,7 +114,7 @@ describe("demo remark of the budget screen", () => {
     ],
     [
       "en",
-      "You have only used 35% of this week's limit, well done. There are 3 expenses, 1.250.000 ₫ in total, that I do not know where to put.",
+      "You have only used 35% of this week's limit, well done. There are 3 expenses, 1,250,000 ₫ in total, that I do not know where to put.",
     ],
   ])("states the count and the total of several unknown expenses in %s", async (locale, text) => {
     const several = { weekPercent: 35, unknownCount: 3, unknownVnd: 1250000 };
