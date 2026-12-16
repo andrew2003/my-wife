@@ -89,3 +89,58 @@ describe("demo remark of the home screen", () => {
     expect(data).toEqual({ text: "Em ở đây với anh nè.", source: "fallback" });
   });
 });
+
+describe("demo remark of the budget screen", () => {
+  const facts = { weekPercent: 10, unknownCount: 1, unknownVnd: 40000 };
+
+  it.each([
+    [
+      "vi",
+      "Tuần này anh mới tiêu 10% hạn mức thôi, giỏi quá. Còn một khoản 40.000 ₫ em chưa biết xếp vào đâu nè.",
+    ],
+    [
+      "en",
+      "You have only used 10% of this week's limit, well done. There is one 40.000 ₫ expense I do not know where to put.",
+    ],
+  ])("answers in %s with the canvas sentence", async (locale, text) => {
+    const data = await ask({ screen: "budget", facts, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+
+  it.each([
+    [
+      "vi",
+      "Tuần này anh mới tiêu 35% hạn mức thôi, giỏi quá. Còn 3 khoản, tổng 1.250.000 ₫, em chưa biết xếp vào đâu nè.",
+    ],
+    [
+      "en",
+      "You have only used 35% of this week's limit, well done. There are 3 expenses, 1.250.000 ₫ in total, that I do not know where to put.",
+    ],
+  ])("states the count and the total of several unknown expenses in %s", async (locale, text) => {
+    const several = { weekPercent: 35, unknownCount: 3, unknownVnd: 1250000 };
+    const data = await ask({ screen: "budget", facts: several, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+
+  it.each([
+    ["vi", "Tuần này anh mới tiêu 0% hạn mức thôi, giỏi quá."],
+    ["en", "You have only used 0% of this week's limit, well done."],
+  ])("leaves out unknown expenses in %s when there are none", async (locale, text) => {
+    const none = { weekPercent: 0, unknownCount: 0, unknownVnd: 0 };
+    const data = await ask({ screen: "budget", facts: none, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+
+  it.each([
+    ["a missing percent", { unknownCount: 1, unknownVnd: 40000 }],
+    ["a missing count", { weekPercent: 10, unknownVnd: 40000 }],
+    ["a missing amount", { weekPercent: 10, unknownCount: 1 }],
+    ["a formatted amount", { ...facts, unknownVnd: "40.000" }],
+    ["a fractional percent", { ...facts, weekPercent: 10.4 }],
+    ["a negative count", { ...facts, unknownCount: -1 }],
+    ["a used up week limit", { ...facts, weekPercent: 100 }],
+  ])("returns the localized fallback for %s", async (_n, bad) => {
+    const data = await ask({ screen: "budget", facts: bad, locale: "vi" });
+    expect(data).toEqual({ text: "Em ở đây với anh nè.", source: "fallback" });
+  });
+});
