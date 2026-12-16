@@ -373,6 +373,8 @@ Rows checked against `main` at `59f1531`. `GET /api/settings` answers `values` a
 | A change that fails to save | `PUT /api/settings` error | the saved value is restored and one alert line with "Try again" shows under the card heading (decision Q-O) | identity | LOCAL |
 | The bot uses the forms of address in its replies ("I will mix them" in the bubble) | none | `services/ai/src/chat/persona.ts` reads only the locale keys `ai.persona.address.*`, never the three persona settings | ai | F (gap B-38), does not block the screen |
 
+Known note: 1024 px is not a required width for Settings; the menu stays a left column there and main may be narrower than 800 px. Left as is.
+
 ### Other sections
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
