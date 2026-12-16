@@ -134,6 +134,17 @@ export function nextUp(
   };
 }
 
+/** The facts of the remark: the text may only state numbers found here. */
+export function homeFacts(blocks: DayBlock[]): Record<string, string | number> {
+  const { done, total } = dayProgress(blocks);
+  const next = nextBlock(blocks);
+  const facts: Record<string, string | number> = { tasksDone: done, tasksToday: total };
+  if (!next) return facts;
+  // On the hour the start is a plain number, so a sentence may say "at 9".
+  const [hour, minute] = next.start.split(":");
+  return { ...facts, nextBlock: next.name, nextStart: minute === "00" ? Number(hour) : next.start };
+}
+
 /** The reaction to a tick the server saved. */
 export function reactionText(
   locale: Locale,

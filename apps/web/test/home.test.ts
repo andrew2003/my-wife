@@ -12,6 +12,7 @@ import {
   budgetCard,
   completeTask,
   dayProgress,
+  homeFacts,
   loadActionItems,
   nextBlock,
   nextUp,
@@ -315,5 +316,26 @@ describe("home locales", () => {
     expect(en["identity.action.setup_questions"]).toBe(
       "The questions in first-time setup are still blank",
     );
+  });
+});
+
+describe("remark facts", () => {
+  it("counts the day and names the next monitored block with its start", () => {
+    expect(homeFacts(blocks())).toEqual({
+      tasksDone: 1,
+      tasksToday: 6,
+      nextBlock: "Deep work block",
+      // On the hour the start is a plain number, so a sentence may say "at 9".
+      nextStart: 9,
+    });
+  });
+
+  it("keeps the minutes of a start off the hour", () => {
+    const list = [block({ name: "Read", start: "14:30", end: "15:00", monitored: true })];
+    expect(homeFacts(list).nextStart).toBe("14:30");
+  });
+
+  it("states no block when none is left", () => {
+    expect(homeFacts([block({ state: "done" })])).toEqual({ tasksDone: 1, tasksToday: 1 });
   });
 });

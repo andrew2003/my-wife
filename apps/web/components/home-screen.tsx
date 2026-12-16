@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { loadOverview } from "../lib/budget-overview";
 import { loadRemark } from "../lib/companion";
 import { localDayAndTime } from "../lib/dashboard";
-import { completeTask, dayProgress, loadActionItems, nextBlock, reactionText } from "../lib/home";
+import { completeTask, dayProgress, homeFacts, loadActionItems, reactionText } from "../lib/home";
 import type { Locale } from "../lib/i18n";
 import {
   loadDay,
@@ -82,17 +82,7 @@ export function HomeScreen({
   useEffect(() => {
     if (day.status === "loading" || asked.current) return;
     asked.current = true;
-    const facts: Record<string, string | number> = {};
-    if (day.status === "ready") {
-      const { done, total } = dayProgress(day.data.blocks);
-      facts.tasksDone = done;
-      facts.tasksToday = total;
-      const next = nextBlock(day.data.blocks);
-      if (next) {
-        facts.nextBlock = next.name;
-        facts.nextStart = next.start;
-      }
-    }
+    const facts = day.status === "ready" ? homeFacts(day.data.blocks) : {};
     void loadRemark("home", locale, fetch, facts).then((res) =>
       setRemark(res.status === "ready" ? { status: "ready", text: res.text } : { status: "error" }),
     );
