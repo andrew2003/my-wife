@@ -75,9 +75,9 @@ base(
     });
 
     await base.step("3: the time screens open without an error", async () => {
-      await opens(page, "/schedule/today", vi("checklist.title"));
+      await opens(page, "/schedule?tab=today", vi("schedule.title"));
       await opens(page, "/monitor", vi("monitor.title"));
-      for (const path of ["/schedule", "/schedule/calendar", "/schedule/review", "/faults"]) {
+      for (const path of ["/schedule", "/schedule/calendar", "/schedule?tab=review", "/faults"]) {
         const res = await page.goto(path);
         expect(res?.status(), path).toBeLessThan(400);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

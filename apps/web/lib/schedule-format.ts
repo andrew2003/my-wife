@@ -12,13 +12,13 @@ function part(locale: Locale, day: string, opts: Intl.DateTimeFormatOptions, typ
   return parts.find((p) => p.type === type)?.value ?? "";
 }
 
-/** "November" or "tháng 11" (lower case inside a sentence in Vietnamese). */
+/** The month name of a day; lower case inside a sentence in Vietnamese. */
 export const monthName = (locale: Locale, day: string) => {
   const name = part(locale, day, { month: "long" }, "month");
   return locale === "vi" ? name.toLocaleLowerCase("vi-VN") : name;
 };
 
-/** "Thứ Bảy, 28 tháng 11" or "Saturday, 28 November". */
+/** Weekday, day and month, for example "Saturday, 28 November". */
 export function dayTitle(locale: Locale, day: string): string {
   const weekday = part(locale, day, { weekday: "long" }, "weekday");
   const date = part(locale, day, { day: "numeric" }, "day");
@@ -26,7 +26,7 @@ export function dayTitle(locale: Locale, day: string): string {
   return `${capital}, ${date} ${monthName(locale, day)}`;
 }
 
-/** A number with its ordinal text from the locale files ("20th" in English, "20" in Vietnamese). */
+/** A number with its ordinal text from the locale files (for example "20th" in English). */
 export function ordinal(locale: Locale, n: number): string {
   const rule = new Intl.PluralRules("en", { type: "ordinal" }).select(n);
   return translate(locale, `schedule.ordinal.${rule}`, { n });
