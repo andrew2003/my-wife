@@ -751,7 +751,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   app.post("/timetable-rows", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    return rowReply(reply, timetableRows.create(userId, req.body), 201);
+    return rowReply(reply, timetableRows.create(userId, req.body, await rowContext(userId)), 201);
   });
 
   app.post("/timetable-rows/:id/open", async (req, reply) => {
