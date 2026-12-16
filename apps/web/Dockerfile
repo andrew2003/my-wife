@@ -5,6 +5,8 @@ WORKDIR /app
 COPY . .
 RUN pnpm install --frozen-lockfile --filter @my-wife/web...
 ENV NEXT_OUTPUT=standalone
+ARG GATEWAY_URL
+ENV GATEWAY_URL=$GATEWAY_URL
 RUN pnpm --filter @my-wife/web build
 
 FROM node:22-alpine

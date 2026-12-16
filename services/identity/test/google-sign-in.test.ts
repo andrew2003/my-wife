@@ -69,6 +69,26 @@ describe("GET /auth/google", () => {
   });
 });
 
+describe("GET /auth/google with the Google credentials set", () => {
+  it("redirects to Google with the callback address under webUrl", async () => {
+    const app = createApp(loadConfig({ SESSION_SECRET: "s".repeat(32) }), {
+      webUrl: "https://app.example.test",
+      googleSignIn: createGoogleSignInFromEnv({
+        GOOGLE_CLIENT_ID: "dummy",
+        GOOGLE_CLIENT_SECRET: "dummy",
+      }),
+    });
+    const res = await app.inject({ method: "GET", url: "/auth/google" });
+    expect(res.statusCode).toBe(302);
+    const target = new URL(String(res.headers.location));
+    expect(target.origin).toBe("https://accounts.google.com");
+    expect(target.searchParams.get("client_id")).toBe("dummy");
+    expect(target.searchParams.get("redirect_uri")).toBe(
+      "https://app.example.test/api/auth/google/callback",
+    );
+  });
+});
+
 describe("GET /auth/google without a provider", () => {
   it.each([
     [undefined, ""],

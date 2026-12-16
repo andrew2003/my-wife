@@ -25,6 +25,13 @@ Required for `this_server`: `DOMAIN`, `CLOUDFLARE_TUNNEL_TOKEN`, `SESSION_SECRET
 `APP_ENCRYPTION_KEY`, `ADMIN_EMAIL`. Optional: `APP_SUBDOMAIN` (default `mywife`).
 The address is `https://<APP_SUBDOMAIN>.<DOMAIN>`.
 
+## Google sign-in
+
+`identity` reads `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WEB_URL` and `ADMIN_EMAIL`.
+Export the two Google values before running the script; it does not read them from the setup
+file. The demo derives `WEB_URL` from the public hostname. Register
+`<WEB_URL>/api/auth/google/callback` as a redirect URI of the OAuth client.
+
 ## Owner actions (done only by the owner)
 
 1. Create the tunnel and a public hostname `<APP_SUBDOMAIN>.<DOMAIN>` routing to `http://web:3100`.
