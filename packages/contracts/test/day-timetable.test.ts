@@ -20,6 +20,7 @@ const block = (over: Record<string, unknown> = {}) => ({
   end: "10:00",
   name: "Deep work",
   type: "task",
+  displayType: "work",
   monitored: true,
   repeatDays: ["monday"],
   locked: true,

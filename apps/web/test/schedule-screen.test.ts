@@ -42,6 +42,7 @@ const block = (over: Record<string, unknown> = {}, occ: Record<string, unknown> 
     end: "10:30",
     name: "Deep work block",
     type: "task",
+    displayType: "work",
     monitored: true,
     repeatDays: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"],
     locked: false,

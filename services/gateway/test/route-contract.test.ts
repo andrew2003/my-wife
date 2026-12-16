@@ -116,6 +116,7 @@ const dayBlock = {
   end: "10:00",
   name: "Write report",
   type: "task",
+  displayType: "work",
   monitored: false,
   repeatDays: [],
   locked: false,
@@ -145,7 +146,13 @@ const pendingChange = {
   effectiveFrom: "2026-11-29T17:00:00.000Z",
   effectiveDate: "2026-11-30",
 };
-const timetableRow = { id: "row1", ...rowInput, locked: true, pendingChange };
+const timetableRow = {
+  id: "row1",
+  ...rowInput,
+  displayType: "work",
+  locked: true,
+  pendingChange,
+};
 const rowErrors = [
   {
     status: 422,
