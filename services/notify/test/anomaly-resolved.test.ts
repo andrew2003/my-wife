@@ -3,7 +3,7 @@ import { loadConfig } from "@my-wife/config";
 import { EVENT_SCHEMA_VERSION, type EventEnvelope } from "@my-wife/contracts";
 import { SimClock } from "@my-wife/test-kit";
 import { createApp } from "../src/app";
-import { runAnomalyResolvedConsumer } from "../src/consumer";
+import { consumeNotifyEvents } from "../src/consumer";
 import type { PublishedEvent } from "../src/channels/channel-service";
 import { InMemoryQuestionStore, QuestionService } from "../src/questions/question-service";
 
@@ -73,25 +73,18 @@ describe("anomaly.resolved closes the pending chat question (#870)", () => {
     expect(s.state("a1")).toBe("answered");
   });
 
-  it("consumes the prefixed subject and drops invalid messages", async () => {
+  it("consumes through JetStream and drops invalid messages", async () => {
     const s = await setup();
-    const seen: string[] = [];
     const messages = ["not json", JSON.stringify({ type: "anomaly.resolved" })];
     messages.push(JSON.stringify(resolved("a1")));
-    await runAnomalyResolvedConsumer({
-      nats: {
-        subscribe(subject) {
-          seen.push(subject);
-          return (async function* () {
-            for (const m of messages) yield { string: () => m };
-          })();
-        },
-      },
-      prefix: "branch",
-      handler: s.app.onAnomalyResolved,
-      log: { warn: () => undefined, error: () => undefined },
-    });
-    expect(seen).toEqual(["branch.anomaly.resolved"]);
+    await consumeNotifyEvents(
+      (async function* () {
+        for (const m of messages)
+          yield { string: () => m, ack: () => {}, nak: () => {}, term: () => {} };
+      })(),
+      s.app,
+      { warn: () => undefined, error: () => undefined },
+    );
     expect(s.state("a1")).toBe("cancelled");
   });
 });
