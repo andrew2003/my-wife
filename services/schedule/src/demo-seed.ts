@@ -109,6 +109,8 @@ interface RowSpec {
   start: string;
   end: string;
   type: "task" | "routine_block";
+  /** Only where the artboard draws something else than the kind implies. */
+  displayType?: "study";
   monitored: boolean;
   repeatDays: Weekday[];
 }
@@ -151,6 +153,7 @@ const ROWS: RowSpec[] = [
     start: "14:00",
     end: "15:00",
     type: "task",
+    displayType: "study",
     monitored: false,
     repeatDays: ["monday", "wednesday", "friday", "saturday"],
   },
@@ -227,6 +230,7 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
       end: r.end,
       name: names.rows[r.key],
       type: r.type,
+      displayType: r.displayType,
       monitored: r.monitored,
       repeatDays: r.repeatDays,
     };

@@ -49,6 +49,7 @@ const block = (name: string) => ({
   end: "10:00",
   name,
   type: "task" as const,
+  displayType: "work" as const,
   monitored: true,
   repeatDays: [],
   locked: false,

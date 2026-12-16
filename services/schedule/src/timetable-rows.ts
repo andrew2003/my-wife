@@ -1,13 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { TimeOfDaySchema, WeekdaySchema, type Weekday } from "@my-wife/contracts";
+import {
+  TimeOfDaySchema,
+  TimetableDisplayTypeSchema,
+  WeekdaySchema,
+  type Weekday,
+} from "@my-wife/contracts";
 
 /** One block of the timetable sheet (docs/spec/20-schedule.md section 1a). */
+export type DisplayType = (typeof TimetableDisplayTypeSchema.options)[number];
+
 export interface TimetableRow {
   id: string;
   start: string;
   end: string;
   name: string;
   type: "task" | "routine_block";
+  /** Looks only; faults and check-ins read `type`. */
+  displayType: DisplayType;
   monitored: boolean;
   repeatDays: Weekday[];
   /** Rows are locked by default; the user opens one to edit it. */
@@ -38,12 +47,19 @@ export interface RowContext {
   effectiveDate: string;
 }
 
-export type RowField = "start" | "end" | "name" | "type" | "repeatDays";
+export type RowField = "start" | "end" | "name" | "type" | "displayType" | "repeatDays";
 export type RowProblem =
   | { code: "required" | "end_before_start"; field: RowField }
   | { code: "overlap"; field: "start"; day: Weekday; otherRowId: string };
 
-export type RowInput = Omit<TimetableRow, "id" | "locked" | "pendingChange">;
+export type RowInput = Omit<TimetableRow, "id" | "locked" | "pendingChange" | "displayType"> & {
+  /** Absent when the request does not name one. */
+  displayType?: DisplayType;
+};
+
+/** The display type of a row that was saved without one. */
+export const displayTypeFor = (type: TimetableRow["type"]): DisplayType =>
+  type === "task" ? "work" : "routine";
 
 const WEEKDAY_ORDER = WeekdaySchema.options;
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
@@ -57,6 +73,7 @@ export function readRowInput(body: unknown): { input: RowInput; problems: RowPro
   const end = time(b.end);
   const name = typeof b.name === "string" ? b.name.trim() : "";
   const type = b.type === "task" || b.type === "routine_block" ? b.type : undefined;
+  const display = TimetableDisplayTypeSchema.optional().safeParse(b.displayType);
   const days = Array.isArray(b.repeatDays) ? b.repeatDays : [];
   const repeatDays = WEEKDAY_ORDER.filter((d) => days.includes(d));
   if (!start) problems.push({ code: "required", field: "start" });
@@ -65,6 +82,7 @@ export function readRowInput(body: unknown): { input: RowInput; problems: RowPro
     problems.push({ code: "end_before_start", field: "end" });
   if (!name) problems.push({ code: "required", field: "name" });
   if (!type) problems.push({ code: "required", field: "type" });
+  if (!display.success) problems.push({ code: "required", field: "displayType" });
   // At least one weekday, and every entry must be a weekday: a block on no day is not a block.
   if (
     !Array.isArray(b.repeatDays) ||
@@ -73,7 +91,15 @@ export function readRowInput(body: unknown): { input: RowInput; problems: RowPro
   )
     problems.push({ code: "required", field: "repeatDays" });
   return {
-    input: { start, end, name, type: type ?? "task", monitored: b.monitored === true, repeatDays },
+    input: {
+      start,
+      end,
+      name,
+      type: type ?? "task",
+      ...(display.data && { displayType: display.data }),
+      monitored: b.monitored === true,
+      repeatDays,
+    },
     problems,
   };
 }
@@ -190,7 +216,13 @@ export function createTimetableRows(): TimetableRows {
       settle(userId, ctx);
       const { input, problems } = validate(userId, body);
       if (problems.length > 0) return { status: "invalid", problems };
-      const row: TimetableRow = { id: randomUUID(), ...input, locked: true, pendingChange: null };
+      const row: TimetableRow = {
+        id: randomUUID(),
+        ...input,
+        displayType: input.displayType ?? displayTypeFor(input.type),
+        locked: true,
+        pendingChange: null,
+      };
       byUser.set(userId, [...rowsOf(userId), row]);
       return { status: "saved", row };
     },
@@ -207,8 +239,11 @@ export function createTimetableRows(): TimetableRows {
       if (row.locked) return { status: "locked" };
       const { input, problems } = validate(userId, body, id);
       if (problems.length > 0) return { status: "invalid", problems };
-      // Name and type never loosen monitoring, so they apply at once either way.
+      // Name and both types never loosen monitoring, so they apply at once either way.
       row.name = input.name;
+      row.displayType =
+        input.displayType ??
+        (input.type === row.type ? row.displayType : displayTypeFor(input.type));
       row.type = input.type;
       row.locked = true;
       if (isLowering(row, input)) {

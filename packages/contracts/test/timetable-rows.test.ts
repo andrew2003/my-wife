@@ -27,7 +27,13 @@ const pendingChange = {
   effectiveFrom: "2026-11-29T17:00:00.000Z",
   effectiveDate: "2026-11-30",
 };
-const row = { id: "r1", ...input, locked: true, pendingChange: null };
+const row = {
+  id: "r1",
+  ...input,
+  displayType: "work",
+  locked: true,
+  pendingChange: null,
+};
 const invalid = (details: unknown) => ({
   ok: false,
   error: { code: "schedule.row_invalid", details },
@@ -53,6 +59,30 @@ describe("timetable row schemas", () => {
     ["no monitored flag", { ...input, monitored: undefined }, false],
   ])("request: %s", (_name, value, ok) => {
     expect(SaveTimetableRowRequestSchema.safeParse(value).success).toBe(ok);
+  });
+
+  it.each(["work", "study", "routine", "rest"])("stores the display type %s", (displayType) => {
+    expect(SaveTimetableRowRequestSchema.parse({ ...input, displayType })).toMatchObject({
+      displayType,
+    });
+    expect(
+      TimetableRowResponseSchema.safeParse({ ok: true, data: { row: { ...row, displayType } } })
+        .success,
+    ).toBe(true);
+  });
+
+  it("display type is optional in a request, required in a read, and closed", () => {
+    const read = (v: unknown) =>
+      TimetableRowResponseSchema.safeParse({ ok: true, data: { row: v } }).success;
+    expect(SaveTimetableRowRequestSchema.safeParse(input).success).toBe(true);
+    expect(SaveTimetableRowRequestSchema.safeParse({ ...input, displayType: "break" }).success).toBe(
+      false,
+    );
+    expect(read({ ...row, displayType: undefined })).toBe(false);
+    expect(read({ ...row, displayType: "task" })).toBe(false);
+    expect(
+      TimetableRowProblemSchema.safeParse({ code: "required", field: "displayType" }).success,
+    ).toBe(true);
   });
 
   it.each([
@@ -84,6 +114,9 @@ describe("timetable row schemas", () => {
       routine: null,
     };
     expect(DayBlockSchema.safeParse({ ...row, pendingChange, occurrence }).success).toBe(true);
+    expect(
+      DayBlockSchema.safeParse({ ...row, displayType: undefined, occurrence }).success,
+    ).toBe(false);
   });
 
   it("days off request and response", () => {

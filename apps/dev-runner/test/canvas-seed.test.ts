@@ -104,6 +104,7 @@ describe("canvas demo seed", () => {
         end: b.end,
         name: b.name,
         type: b.type,
+        displayType: b.displayType,
         monitored: b.monitored,
         repeatDays: b.repeatDays,
         state: b.occurrence.state,
@@ -138,6 +139,15 @@ describe("canvas demo seed", () => {
         minutesLate: 0,
         repeatDays: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"],
       });
+      // The six types the Timetable artboard draws.
+      expect(rows.map((r: any) => r.displayType)).toEqual([
+        "routine",
+        "work",
+        "work",
+        "routine",
+        "study",
+        "routine",
+      ]);
       expect(rows[3]).toMatchObject({ type: "routine_block", checkin: "reminder_only" });
       expect(rows[4]).toMatchObject({ type: "task", end: "15:00" });
       expect(rows[5]).toMatchObject({

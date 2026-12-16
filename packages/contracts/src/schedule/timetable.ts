@@ -11,6 +11,8 @@ import {
 
 /** Timetable sheet and day-off routes (ADR 0054, spec 20 section 1a). */
 export const TimetableRowTypeSchema = z.enum(["task", "routine_block"]);
+/** How a row looks on screen (ADR 0060). Fault rules read `type` only, never this. */
+export const TimetableDisplayTypeSchema = z.enum(["work", "study", "routine", "rest"]);
 
 const rowFields = {
   /** Local `HH:MM`. */
@@ -39,18 +41,23 @@ export const PendingChangeSchema = z.object({
 export const TimetableRowSchema = z.object({
   id: IdSchema,
   ...rowFields,
+  displayType: TimetableDisplayTypeSchema,
   locked: z.boolean(),
   pendingChange: PendingChangeSchema.nullable(),
 });
 
 /** Body of `POST /timetable-rows` and `PUT /timetable-rows/:id`. */
-export const SaveTimetableRowRequestSchema = z.object(rowFields);
+export const SaveTimetableRowRequestSchema = z.object({
+  ...rowFields,
+  /** Left out: a new row, or one whose `type` changes, derives it; otherwise it is kept. */
+  displayType: TimetableDisplayTypeSchema.optional(),
+});
 
 /** One entry of `error.details` of the 422 `schedule.row_invalid`. */
 export const TimetableRowProblemSchema = z.union([
   z.object({
     code: z.enum(["required", "end_before_start"]),
-    field: z.enum(["start", "end", "name", "type", "repeatDays"]),
+    field: z.enum(["start", "end", "name", "type", "displayType", "repeatDays"]),
   }),
   z.object({
     code: z.literal("overlap"),
