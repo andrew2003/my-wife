@@ -69,7 +69,7 @@ services:
   schedule:
     <<: *service
     build: { context: .., dockerfile: services/schedule/Dockerfile }
-    environment: { <<: *service-env, PORT: "4004" }
+    environment: { <<: *service-env, PORT: "4004", NOTIFY_URL: "http://notify:4008" }
   monitor:
     <<: *service
     build: { context: .., dockerfile: services/monitor/Dockerfile }
