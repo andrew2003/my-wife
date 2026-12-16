@@ -320,9 +320,7 @@ describe("gateway session proxy", () => {
     async (url) => {
       const { app, calls } = setup();
       const cookie = `${SESSION_COOKIE}=good; other=1; mw_oauth=sealed.mac; mw_oauth_x=2`;
-      await (
-        await app
-      ).inject({ method: "GET", url, headers: { cookie, "x-user-id": "forged" } });
+      await (await app).inject({ method: "GET", url, headers: { cookie, "x-user-id": "forged" } });
       expect(calls).toHaveLength(1);
       expect(calls[0]!.headers).toEqual({ cookie: "mw_oauth=sealed.mac" });
     },
