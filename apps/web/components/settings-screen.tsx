@@ -22,6 +22,7 @@ import {
 } from "../lib/settings-look";
 import { DEFAULT_MODE, type Mode, type Skin } from "../lib/theme";
 import { useArt } from "./art-context";
+import { CommandsScreen } from "./commands-screen";
 import {
   SettingsView,
   type SettingsActions,
@@ -193,6 +194,7 @@ export function SettingsScreen({
       edit={edit}
       artAvailable={art.available}
       mode={mode}
+      commands={<CommandsScreen locale={locale} />}
       actions={actions}
     />
   );

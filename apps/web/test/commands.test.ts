@@ -1,242 +1,288 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import type { CustomCommandInput, SystemCommand } from "@my-wife/contracts";
 import { describe, expect, it } from "vitest";
-import en from "../locales/en.json";
-import vi from "../locales/vi.json";
-import { CommandsView } from "../components/commands-view";
-import { NAV_ITEMS } from "../lib/nav";
 import {
-  BUILTIN_COMMANDS,
-  applyOverrides,
+  bodyOf,
   createCustom,
   deleteCustom,
-  formToCustomInput,
+  draftFromCustom,
+  draftToInput,
+  EMPTY_DRAFT,
+  isReady,
   loadCommands,
-  patchOverride,
-  saveOverrides,
-  updateCustom,
+  nameTaken,
+  normalizeName,
+  replaceCustom,
+  tryCommand,
 } from "../lib/commands";
+import en from "../locales/en.json";
+import vi from "../locales/vi.json";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-const prompt = {
-  kind: "prompt" as const,
-  name: "joke",
-  aliases: [],
-  description: { vi: "Kể chuyện cười", en: "Tell a joke" },
-  enabled: true,
-  template: "Tell a joke about {text}",
+const system: SystemCommand[] = [
+  {
+    id: "quiet",
+    name: "quiet",
+    aliases: ["yen_lang"],
+    descriptionKey: "commands.desc.quiet",
+    enabled: true,
+    group: "control",
+  },
+  {
+    id: "today",
+    name: "today",
+    aliases: ["hom_nay"],
+    descriptionKey: "commands.desc.today",
+    enabled: true,
+    group: "summary",
+  },
+];
+
+const prompt: CustomCommandInput = {
+  kind: "prompt",
+  name: "hop",
+  aliases: ["h"],
+  description: { vi: "Tóm tắt {text}", en: "Summarise {text}" },
+  enabled: false,
+  template: "Summarise {text}",
 };
 
 describe("loadCommands", () => {
-  it("reads custom commands and the stored overrides", async () => {
-    const override = { commandId: "help", enabled: false };
-    const f = (async (url: string) =>
+  const routes = (custom: unknown, sys: unknown) =>
+    (async (url: string) =>
       url === "/api/ai/commands/custom"
-        ? json(200, { ok: true, data: { custom: [prompt] } })
-        : json(200, { ok: true, data: { values: { "commands.overrides": [override] } } })) as never;
-    const res = await loadCommands(f);
-    expect(res).toEqual({ status: "ready", overrides: [override], custom: [prompt] });
+        ? custom
+        : url === "/api/ai/commands/system"
+          ? sys
+          : json(404, {})) as never;
+
+  it("reads the own commands and the system commands from the two ai routes", async () => {
+    const f = routes(
+      json(200, { ok: true, data: { custom: [prompt] } }),
+      json(200, { ok: true, data: { commands: system } }),
+    );
+    expect(await loadCommands(f)).toEqual({ status: "ready", custom: [prompt], system });
   });
 
-  it("falls back to no overrides when the stored value is malformed", async () => {
-    const f = (async (url: string) =>
-      url === "/api/ai/commands/custom"
-        ? json(200, { ok: true, data: { custom: [] } })
-        : json(200, { ok: true, data: { values: { "commands.overrides": {} } } })) as never;
-    expect(await loadCommands(f)).toEqual({ status: "ready", overrides: [], custom: [] });
-  });
-
-  it("reports an error when a read fails", async () => {
-    expect((await loadCommands((async () => json(500, {})) as never)).status).toBe("error");
+  it("reports an error when a read fails or the reply does not match the contract", async () => {
+    const ok = json(200, { ok: true, data: { custom: [] } });
+    expect((await loadCommands(routes(ok, json(500, { ok: false, error: "x" })))).status).toBe(
+      "error",
+    );
+    expect(
+      (await loadCommands(routes(json(200, { ok: true, data: { custom: [{}] } }), ok))).status,
+    ).toBe("error");
     expect((await loadCommands((async () => Promise.reject(new Error("x"))) as never)).status).toBe(
       "error",
     );
   });
 });
 
-describe("built-in rows and overrides", () => {
-  it("lists every shipped command with its default alias, on by default", () => {
-    const rows = applyOverrides([]);
-    expect(rows).toHaveLength(BUILTIN_COMMANDS.length);
-    expect(rows.find((r) => r.id === "help")).toMatchObject({
-      name: "help",
-      aliases: ["tro_giup"],
-      enabled: true,
-    });
-  });
-
-  it("applies a disable, a rename and a description", () => {
-    const rows = applyOverrides([
-      { commandId: "help", enabled: false },
-      { commandId: "task", name: "todo", aliases: ["viec"], description: { vi: "a", en: "b" } },
-    ]);
-    expect(rows.find((r) => r.id === "help")?.enabled).toBe(false);
-    expect(rows.find((r) => r.id === "task")).toMatchObject({
-      name: "todo",
-      aliases: ["viec"],
-      description: { vi: "a", en: "b" },
-    });
-  });
-
-  it("patchOverride merges into an existing entry and drops an empty one", () => {
-    const a = patchOverride([], "help", { enabled: false });
-    expect(a).toEqual([{ commandId: "help", enabled: false }]);
-    const b = patchOverride(a, "help", { name: "h" });
-    expect(b).toEqual([{ commandId: "help", enabled: false, name: "h" }]);
-    expect(patchOverride(a, "help", { enabled: undefined })).toEqual([]);
-  });
-
-  it("saves the overrides under the settings key", async () => {
-    const calls: unknown[] = [];
+describe("writes", () => {
+  it("creates with POST, replaces with PUT on the old name, deletes with DELETE", async () => {
+    const calls: Array<[string, string | undefined, unknown]> = [];
     const f = (async (url: string, init?: RequestInit) => {
-      calls.push([url, init?.method, JSON.parse(String(init?.body))]);
+      calls.push([url, init?.method, init?.body ? JSON.parse(String(init.body)) : undefined]);
       return json(200, { ok: true, data: {} });
     }) as never;
-    const o = [{ commandId: "help", enabled: false }];
-    expect(await saveOverrides(o, f)).toBe(true);
-    expect(calls).toEqual([["/api/settings", "PUT", { key: "commands.overrides", value: o }]]);
-    expect(await saveOverrides(o, (async () => json(500, {})) as never)).toBe(false);
+    expect(await createCustom(prompt, f)).toEqual({ ok: true });
+    expect(await replaceCustom("old", prompt, f)).toEqual({ ok: true });
+    expect(await deleteCustom("a b", f)).toEqual({ ok: true });
+    expect(calls).toEqual([
+      ["/api/ai/commands/custom", "POST", prompt],
+      ["/api/ai/commands/custom/old", "PUT", prompt],
+      ["/api/ai/commands/custom/a%20b", "DELETE", undefined],
+    ]);
   });
-});
 
-describe("custom command writes", () => {
-  it("creates through the gateway and reports a refusal code", async () => {
-    const calls: unknown[] = [];
-    const ok = (async (url: string, init?: RequestInit) => {
-      calls.push([url, init?.method, JSON.parse(String(init?.body)).name]);
-      return json(201, { ok: true, data: {} });
-    }) as never;
-    expect(await createCustom(prompt, ok)).toEqual({ ok: true });
-    expect(calls).toEqual([["/api/ai/commands/custom", "POST", "joke"]]);
-    const refused = (async () => json(422, { ok: false, error: "duplicate_name" })) as never;
-    expect(await createCustom(prompt, refused)).toEqual({ ok: false, error: "duplicate_name" });
-    expect(await createCustom(prompt, (async () => json(500, {})) as never)).toEqual({
+  it("returns the refusal code of the route, or failed for anything else", async () => {
+    for (const code of [
+      "duplicate_name",
+      "too_many_custom",
+      "unknown_target",
+      "shortcut_loop",
+    ] as const) {
+      const f = (async () => json(422, { ok: false, error: code })) as never;
+      expect(await createCustom(prompt, f)).toEqual({ ok: false, error: code });
+    }
+    expect(
+      await deleteCustom("x", (async () => json(404, { ok: false, error: "not_found" })) as never),
+    ).toEqual({
+      ok: false,
+      error: "not_found",
+    });
+    expect(await createCustom(prompt, (async () => json(500, "boom")) as never)).toEqual({
+      ok: false,
+      error: "failed",
+    });
+    expect(
+      await createCustom(prompt, (async () => Promise.reject(new Error("x"))) as never),
+    ).toEqual({
       ok: false,
       error: "failed",
     });
   });
-
-  it("deletes by encoded name", async () => {
-    const calls: unknown[] = [];
-    const f = (async (url: string, init?: RequestInit) => {
-      calls.push([url, init?.method]);
-      return json(200, { ok: true, data: {} });
-    }) as never;
-    expect(await deleteCustom("joke", f)).toEqual({ ok: true });
-    expect(calls).toEqual([["/api/ai/commands/custom/joke", "DELETE"]]);
-  });
-
-  it("edits by replacing, and restores the old command when the new one is refused", async () => {
-    const calls: string[] = [];
-    const f = (async (url: string, init?: RequestInit) => {
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
-      calls.push(`${init?.method} ${url} ${body.description?.en ?? ""}`);
-      if (init?.method === "POST" && body.description?.en === "New")
-        return json(422, { ok: false, error: "too_many_custom" });
-      return json(200, { ok: true, data: {} });
-    }) as never;
-    const next = { ...prompt, description: { vi: "Mới", en: "New" } };
-    const res = await updateCustom(prompt, next, f);
-    expect(res).toEqual({ ok: false, error: "too_many_custom" });
-    expect(calls).toEqual([
-      "DELETE /api/ai/commands/custom/joke ",
-      "POST /api/ai/commands/custom New",
-      "POST /api/ai/commands/custom Tell a joke",
-    ]);
-    const ok = (async () => json(200, { ok: true, data: {} })) as never;
-    expect(await updateCustom(prompt, { ...prompt, enabled: false }, ok)).toEqual({ ok: true });
-  });
 });
 
-describe("formToCustomInput", () => {
-  const base = { name: "joke", aliases: "j, kc", descVi: "Kể", descEn: "Tell" };
-  it("builds each kind and splits aliases", () => {
-    const p = formToCustomInput({ ...base, kind: "prompt", template: "x {text}" });
-    expect(p).toMatchObject({ ok: true, input: { kind: "prompt", aliases: ["j", "kc"] } });
-    expect(formToCustomInput({ ...base, kind: "mood", expressionKey: "happy" }).ok).toBe(true);
-    const s = formToCustomInput({
-      ...base,
-      kind: "shortcut",
-      targetCommandId: "task",
-      presetArgs: "a, b",
+describe("the form draft", () => {
+  it("keeps only lowercase letters, digits and underscores, at most 32", () => {
+    expect(normalizeName("/Hop Mới_1!")).toBe("hopmi_1");
+    expect(normalizeName("a".repeat(40))).toHaveLength(32);
+  });
+
+  it("turns a prompt draft into a command; the body is also the description (Q-P)", () => {
+    const input = draftToInput({ ...EMPTY_DRAFT, name: "hop", body: " Summarise {text} " }, system);
+    expect(input).toEqual({
+      kind: "prompt",
+      name: "hop",
+      aliases: [],
+      description: { vi: "Summarise {text}", en: "Summarise {text}" },
+      enabled: true,
+      template: "Summarise {text}",
     });
-    expect(s).toMatchObject({ ok: true, input: { presetArgs: ["a", "b"] } });
   });
-  it("refuses a template without {text} and a bad name", () => {
-    expect(formToCustomInput({ ...base, kind: "prompt", template: "no placeholder" }).ok).toBe(
-      false,
-    );
+
+  it("refuses a prompt with no {text}", () => {
+    expect(draftToInput({ ...EMPTY_DRAFT, name: "hop", body: "no slot" }, system)).toBeNull();
+  });
+
+  it("maps a mood body only when it is a known expression key (Q-Q)", () => {
+    const draft = { ...EMPTY_DRAFT, kind: "mood" as const, name: "vui" };
+    expect(draftToInput({ ...draft, body: "joy" }, system)).toMatchObject({
+      kind: "mood",
+      expressionKey: "joy",
+    });
+    expect(draftToInput({ ...draft, body: "excited" }, system)).toBeNull();
+  });
+
+  it("resolves a shortcut to a system command by name or alias, the rest are arguments", () => {
+    const draft = { ...EMPTY_DRAFT, kind: "shortcut" as const, name: "nghitrua" };
+    expect(draftToInput({ ...draft, body: "/quiet 13:30" }, system)).toMatchObject({
+      kind: "shortcut",
+      targetCommandId: "quiet",
+      presetArgs: ["13:30"],
+    });
+    expect(draftToInput({ ...draft, body: "yen_lang 13:30" }, system)).toMatchObject({
+      targetCommandId: "quiet",
+    });
+    expect(draftToInput({ ...draft, body: "/nope" }, system)).toBeNull();
+  });
+
+  it("keeps the aliases and the switch of the command being edited", () => {
+    const draft = draftFromCustom(prompt, system);
+    expect(draft).toEqual({ kind: "prompt", name: "hop", body: "Summarise {text}", orig: "hop" });
+    expect(draftToInput(draft, system, prompt)).toMatchObject({
+      aliases: ["h"],
+      enabled: false,
+    });
+  });
+
+  it("shows the body of each kind as one line", () => {
+    expect(bodyOf(prompt, system)).toBe("Summarise {text}");
     expect(
-      formToCustomInput({ ...base, name: "Bad Name", kind: "prompt", template: "{text}" }).ok,
-    ).toBe(false);
+      bodyOf({ ...prompt, kind: "mood", expressionKey: "joy" } as CustomCommandInput, system),
+    ).toBe("joy");
+    expect(
+      bodyOf(
+        {
+          kind: "shortcut",
+          name: "nt",
+          aliases: [],
+          description: prompt.description,
+          enabled: true,
+          targetCommandId: "quiet",
+          presetArgs: ["13:30"],
+        },
+        system,
+      ),
+    ).toBe("/quiet 13:30");
+  });
+
+  it("flags a name used by a system command, its alias or another own command", () => {
+    const own = [prompt];
+    const draft = { ...EMPTY_DRAFT, name: "today", body: "x" };
+    expect(nameTaken(draft, own, system)).toBe(true);
+    expect(nameTaken({ ...draft, name: "hom_nay" }, own, system)).toBe(true);
+    expect(nameTaken({ ...draft, name: "hop" }, own, system)).toBe(true);
+    expect(nameTaken({ ...draft, name: "h" }, own, system)).toBe(true);
+    expect(nameTaken({ ...draft, name: "fresh" }, own, system)).toBe(false);
+    expect(nameTaken({ ...draft, name: "hop", orig: "hop" }, own, system)).toBe(false);
+  });
+
+  it("is ready only with a free name and a body the contract accepts", () => {
+    const ok = { ...EMPTY_DRAFT, name: "hop", body: "Do {text}" };
+    expect(isReady(ok, [], system)).toBe(true);
+    expect(isReady({ ...ok, name: "" }, [], system)).toBe(false);
+    expect(isReady({ ...ok, body: "  " }, [], system)).toBe(false);
+    expect(isReady({ ...ok, name: "today" }, [], system)).toBe(false);
   });
 });
 
-const view = {
-  locale: "en",
-  status: "ready",
-  builtins: applyOverrides([{ commandId: "help", enabled: false }]),
-  custom: [prompt],
-  busy: false,
-  notice: null,
-  onToggleBuiltin: () => {},
-  onSaveBuiltin: () => {},
-  onToggleCustom: () => {},
-  onSaveCustom: () => {},
-  onAddCustom: () => {},
-  onDeleteCustom: () => {},
-  onRefresh: () => {},
-};
-const render = (p: object) =>
-  renderToStaticMarkup(createElement(CommandsView, { ...view, ...p } as never));
+describe("try a command", () => {
+  const own: CustomCommandInput[] = [prompt, { ...prompt, name: "on", aliases: [], enabled: true }];
+  const run = (text: string) => tryCommand(text, own, system, "en");
 
-describe("CommandsView", () => {
-  it("lists built-ins with locale descriptions and custom commands", () => {
-    const html = render({});
-    expect(html).toContain(en["commands.title"]);
-    expect(html).toContain("/help");
-    expect(html).toContain(en["commands.desc.help"]);
-    expect(html).toContain("/joke");
-    expect(html).toContain("Tell a joke");
-    expect(render({ locale: "vi" })).toContain(vi["commands.desc.help"]);
-    expect(render({ locale: "vi" })).toContain("Kể chuyện cười");
+  it("answers each canvas case", () => {
+    expect(run("")).toEqual({ kind: "empty" });
+    expect(run("hello")).toEqual({ kind: "plain" });
+    expect(run("/nope")).toEqual({ kind: "unknown" });
+    expect(run("/hop")).toEqual({ kind: "off", name: "/hop" });
+    expect(run("/today now")).toEqual({
+      kind: "hit",
+      name: "/today",
+      description: en["commands.desc.today"],
+    });
+    expect(run("/hom_nay")).toMatchObject({ kind: "hit", name: "/today" });
+    expect(run("/on")).toEqual({ kind: "hit", name: "/on", description: "Summarise {text}" });
   });
 
-  it("offers an add form, edit, enable and delete actions", () => {
-    const html = render({});
-    expect(html).toContain(en["commands.add.submit"]);
-    expect(html).toContain(en["commands.action.edit"]);
-    expect(html).toContain(en["commands.action.delete"]);
-    expect(html).toContain(en["commands.field.enabled"]);
+  it("describes a system command in the chosen locale", () => {
+    expect(tryCommand("/today", [], system, "vi")).toMatchObject({
+      description: vi["commands.desc.today"],
+    });
   });
+});
 
-  it("has loading, empty custom list, error and notice states", () => {
-    expect(render({ status: "loading" })).toContain(en["commands.loading"]);
-    const err = render({ status: "error" });
-    expect(err).toContain(en["commands.error"]);
-    expect(err).toContain(en["commands.retry"]);
-    expect(render({ custom: [] })).toContain(en["commands.empty"]);
-    expect(render({ notice: "saved" })).toContain(en["commands.saved"]);
-    expect(render({ notice: "duplicate_name" })).toContain(en["commands.error.duplicate_name"]);
-    expect(render({ notice: "failed" })).toContain(en["commands.save_failed"]);
-  });
+describe("locale files", () => {
+  const names = (l: Record<string, string>) =>
+    Object.keys(l)
+      .filter((k) => k.startsWith("commands."))
+      .sort();
 
-  it("has the same commands keys in vi and en, and a navigation entry", () => {
-    const names = (l: Record<string, string>) =>
-      Object.keys(l)
-        .filter((k) => k.startsWith("commands.") || k === "nav.commands")
-        .sort();
+  it("has the same commands keys in vi and en", () => {
     expect(names(vi)).toEqual(names(en));
-    expect(names(en).length).toBeGreaterThan(30);
-    expect(NAV_ITEMS.map((i) => i.href)).toContain("/settings/commands");
   });
 
-  it("has a description for every built-in in both locales", () => {
-    for (const b of BUILTIN_COMMANDS) {
-      expect((en as Record<string, string>)[`commands.desc.${b.id}`]).toBeTruthy();
-      expect((vi as Record<string, string>)[`commands.desc.${b.id}`]).toBeTruthy();
+  it("describes every shipped system command in both locales", () => {
+    for (const id of [
+      "help",
+      "model",
+      "usage",
+      "status",
+      "new",
+      "stop",
+      "lang",
+      "strict",
+      "quiet",
+      "skin",
+      "task",
+      "spend",
+      "remember",
+      "forget",
+      "summary",
+      "today",
+      "week",
+      "budget",
+      "happy",
+      "sad",
+      "tired",
+      "stressed",
+      "angry",
+      "reason",
+    ]) {
+      expect((en as Record<string, string>)[`commands.desc.${id}`]).toBeTruthy();
+      expect((vi as Record<string, string>)[`commands.desc.${id}`]).toBeTruthy();
     }
   });
 });

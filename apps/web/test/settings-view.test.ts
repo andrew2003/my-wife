@@ -62,12 +62,24 @@ describe("section menu", () => {
     }
   });
   it("shows the coming-soon text in a card for a section that is not built yet", () => {
-    for (const id of ["cmd", "time", "contract", "model", "channels", "privacy"] as const) {
+    for (const id of ["time", "contract", "model", "channels", "privacy"] as const) {
       const html = render({ section: id });
       expect(html).toContain(en["settings.coming_soon"]);
       expect(html).toContain('class="settings-card"');
     }
     expect(render({ section: "look" })).not.toContain(en["settings.coming_soon"]);
+  });
+});
+
+describe("chat commands section", () => {
+  it("shows the node it is given and no coming-soon text, without waiting for the look values", () => {
+    const html = render({
+      section: "cmd",
+      status: "loading",
+      commands: h("p", { id: "cmd-body" }, "commands here"),
+    });
+    expect(html).toContain("commands here");
+    expect(html).not.toContain(en["settings.coming_soon"]);
   });
 });
 
@@ -197,9 +209,14 @@ describe("states", () => {
 });
 
 describe("wiring", () => {
-  it("removes the three old nav entries but keeps the redirecting routes in the area", () => {
+  it("removes the four old nav entries but keeps the redirecting routes in the area", () => {
     const hrefs = NAV_ITEMS.map((i) => i.href);
-    for (const old of ["/settings/appearance", "/settings/persona", "/settings/expressions"]) {
+    for (const old of [
+      "/settings/appearance",
+      "/settings/persona",
+      "/settings/expressions",
+      "/settings/commands",
+    ]) {
       expect(hrefs).not.toContain(old);
       expect(areaForRoute(old)).toBe("settings");
     }
@@ -214,6 +231,7 @@ describe("wiring", () => {
       [() => import("../app/settings/appearance/page"), "look"],
       [() => import("../app/settings/persona/page"), "look"],
       [() => import("../app/settings/expressions/page"), "expr"],
+      [() => import("../app/settings/commands/page"), "cmd"],
     ] as const;
     for (const [load, section] of pages) {
       const mod = await load();

@@ -1,95 +1,108 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import type { CustomCommandInput } from "@my-wife/contracts";
-import type { Locale } from "../lib/i18n";
+import type { CustomCommandInput, SystemCommand } from "@my-wife/contracts";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  applyOverrides,
   createCustom,
   deleteCustom,
-  formToCustomInput,
+  draftFromCustom,
+  draftToInput,
+  EMPTY_DRAFT,
+  isReady,
   loadCommands,
-  patchOverride,
-  saveOverrides,
-  updateCustom,
-  type CommandOverride,
-  type CustomForm,
+  normalizeName,
+  replaceCustom,
+  type CmdDraft,
   type WriteResult,
 } from "../lib/commands";
-import { CommandsView, type CommandsNotice, type CommandsStatus } from "./commands-view";
+import type { Locale } from "../lib/i18n";
+import { CommandsView, type CommandsActions, type CommandsStatus } from "./commands-view";
 
-/** Loads the command list and persists every change at once, so the list always matches the server. */
+/**
+ * The chat commands section: loads both lists, and every write goes to ai at once. After a
+ * write the lists are read again, so the screen always shows what the server kept. A refused
+ * write leaves the list as it was and shows one alert line with a retry.
+ */
 export function CommandsScreen({ locale }: { locale: Locale }) {
   const [status, setStatus] = useState<CommandsStatus>("loading");
-  const [overrides, setOverrides] = useState<CommandOverride[]>([]);
   const [custom, setCustom] = useState<CustomCommandInput[]>([]);
-  const [notice, setNotice] = useState<CommandsNotice>(null);
+  const [system, setSystem] = useState<SystemCommand[]>([]);
+  const [form, setForm] = useState<CmdDraft | null>(null);
+  const [alert, setAlert] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [tryText, setTryText] = useState("");
+  const lastWrite = useRef<(() => Promise<WriteResult>) | null>(null);
 
   const load = useCallback(async () => {
     const res = await loadCommands();
     if (res.status === "ready") {
-      setOverrides(res.overrides);
       setCustom(res.custom);
+      setSystem(res.system);
     }
     setStatus(res.status);
+    return res.status === "ready";
   }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const saveBuiltins = async (next: CommandOverride[]) => {
-    setNotice("saving");
-    if (await saveOverrides(next)) {
-      setOverrides(next);
-      setNotice("saved");
-    } else {
-      setNotice("failed");
-    }
-  };
-
-  /** Runs a custom-command write, then re-reads the list so it shows what the server kept. */
-  const writeCustom = async (run: () => Promise<WriteResult>): Promise<boolean> => {
-    setNotice("saving");
+  /** Runs a write; on success reads the lists again, on refusal keeps the retry. */
+  const write = async (run: () => Promise<WriteResult>): Promise<boolean> => {
+    lastWrite.current = run;
+    setBusy(true);
+    setAlert(null);
     const result = await run();
-    await load();
-    setNotice(result.ok ? "saved" : result.error);
+    if (result.ok) await load();
+    setBusy(false);
+    if (!result.ok) setAlert(result.error);
     return result.ok;
   };
 
-  const saveCustom = (previous: CustomCommandInput, form: CustomForm) => {
-    const next = formToCustomInput(form, previous.enabled);
-    if (!next.ok) return setNotice("invalid");
-    void writeCustom(() => updateCustom(previous, next.input));
+  const save = async () => {
+    if (!form || !isReady(form, custom, system)) return;
+    const previous = custom.find((c) => c.name === form.orig);
+    const input = draftToInput(form, system, previous);
+    if (!input) return;
+    const done = await write(() =>
+      previous ? replaceCustom(previous.name, input) : createCustom(input),
+    );
+    if (done) setForm(null);
+  };
+
+  const actions: CommandsActions = {
+    onRefresh: () => {
+      setStatus("loading");
+      void load();
+    },
+    onToggleForm: () => setForm((f) => (f ? null : EMPTY_DRAFT)),
+    onPickKind: (kind) => setForm((f) => (f ? { ...f, kind } : f)),
+    onName: (raw) => setForm((f) => (f ? { ...f, name: normalizeName(raw) } : f)),
+    onBody: (body) => setForm((f) => (f ? { ...f, body } : f)),
+    onSave: () => void save(),
+    onCancel: () => setForm(null),
+    onToggle: (command) =>
+      void write(() => replaceCustom(command.name, { ...command, enabled: !command.enabled })),
+    onEdit: (command) => setForm(draftFromCustom(command, system)),
+    onDelete: (command) => void write(() => deleteCustom(command.name)),
+    onRetry: () => {
+      const run = lastWrite.current;
+      if (run) void write(run);
+    },
+    onTry: setTryText,
   };
 
   return (
     <CommandsView
       locale={locale}
       status={status}
-      builtins={applyOverrides(overrides)}
       custom={custom}
-      busy={notice === "saving"}
-      notice={notice}
-      onToggleBuiltin={(id, enabled) =>
-        void saveBuiltins(patchOverride(overrides, id, { enabled: enabled ? undefined : false }))
-      }
-      onSaveBuiltin={(id, patch) => void saveBuiltins(patchOverride(overrides, id, patch))}
-      onToggleCustom={(c, enabled) => void writeCustom(() => updateCustom(c, { ...c, enabled }))}
-      onSaveCustom={saveCustom}
-      onAddCustom={async (form) => {
-        const next = formToCustomInput(form);
-        if (!next.ok) {
-          setNotice("invalid");
-          return false;
-        }
-        return writeCustom(() => createCustom(next.input));
-      }}
-      onDeleteCustom={(name) => void writeCustom(() => deleteCustom(name))}
-      onRefresh={() => {
-        setStatus("loading");
-        void load();
-      }}
+      system={system}
+      form={form}
+      alert={alert}
+      busy={busy}
+      tryText={tryText}
+      actions={actions}
     />
   );
 }

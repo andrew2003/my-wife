@@ -1,143 +1,52 @@
 import {
-  CommandOverrideSchema,
+  CommandRouteErrorResponseSchema,
   CustomCommandInputSchema,
-  GetSettingsResponseSchema,
+  ExpressionKeySchema,
   ListCustomCommandsResponseSchema,
+  ListSystemCommandsResponseSchema,
   type CustomCommandInput,
+  type SystemCommand,
 } from "@my-wife/contracts";
-import { z } from "zod";
+import { translate, type Locale } from "./i18n";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-export type CommandOverride = z.infer<typeof CommandOverrideSchema>;
-
-/** Settings key of the per-user edits of built-ins (spec 02-defaults). */
-export const OVERRIDES_KEY = "commands.overrides";
 const CUSTOM_URL = "/api/ai/commands/custom";
+const SYSTEM_URL = "/api/ai/commands/system";
 
-type BuiltinSpec = readonly [id: string, alias: string];
+export type CustomKind = CustomCommandInput["kind"];
+export const CUSTOM_KINDS: readonly CustomKind[] = ["prompt", "mood", "shortcut"];
 
-/**
- * The shipped built-in commands of ADR 0016: the English name equals the id, and every one has
- * one Vietnamese alias. Descriptions live in the locale files under `commands.desc.<id>`.
- */
-const SPECS: readonly BuiltinSpec[] = [
-  ["help", "tro_giup"],
-  ["model", "mo_hinh"],
-  ["usage", "su_dung"],
-  ["status", "trang_thai"],
-  ["new", "moi"],
-  ["stop", "dung"],
-  ["lang", "ngon_ngu"],
-  ["strict", "nghiem"],
-  ["quiet", "yen_lang"],
-  ["skin", "giao_dien"],
-  ["task", "viec"],
-  ["spend", "chi"],
-  ["remember", "nho"],
-  ["forget", "quen"],
-  ["summary", "tom_tat"],
-  ["today", "hom_nay"],
-  ["week", "tuan"],
-  ["budget", "ngan_sach"],
-  ["happy", "vui"],
-  ["sad", "buon"],
-  ["tired", "met"],
-  ["stressed", "cang_thang"],
-  ["angry", "gian"],
-  ["appeal", "khang_cao"],
-  ["reason", "ly_do"],
-];
-
-export const BUILTIN_COMMANDS: ReadonlyArray<{ id: string; alias: string }> = SPECS.map(
-  ([id, alias]) => ({ id, alias }),
-);
-
-export interface BuiltinRow {
-  id: string;
-  name: string;
-  aliases: string[];
-  enabled: boolean;
-  /** User text per locale; absent means the shipped description from the locale files. */
-  description?: { vi: string; en: string };
-}
-
-/** The built-in list with the user's edits applied. */
-export function applyOverrides(overrides: readonly CommandOverride[]): BuiltinRow[] {
-  return BUILTIN_COMMANDS.map(({ id, alias }) => {
-    const o = overrides.find((x) => x.commandId === id);
-    return {
-      id,
-      name: o?.name ?? id,
-      aliases: o?.aliases ?? [alias],
-      enabled: o?.enabled ?? true,
-      ...(o?.description ? { description: o.description } : {}),
-    };
-  });
-}
-
-/** Merges a change into one built-in's override; an entry with no edit left is dropped. */
-export function patchOverride(
-  overrides: readonly CommandOverride[],
-  commandId: string,
-  patch: Partial<Omit<CommandOverride, "commandId">>,
-): CommandOverride[] {
-  const current = overrides.find((o) => o.commandId === commandId);
-  const merged: Record<string, unknown> = { ...(current ?? {}), ...patch, commandId };
-  for (const k of Object.keys(merged)) if (merged[k] === undefined) delete merged[k];
-  const rest = overrides.filter((o) => o.commandId !== commandId);
-  return Object.keys(merged).length > 1 ? [...rest, merged as CommandOverride] : rest;
-}
+/** Longest description the contract accepts (CommandDescriptionSchema). */
+const DESCRIPTION_MAX = 500;
+const NAME_MAX = 32;
 
 export type CommandsResult =
-  | { status: "ready"; overrides: CommandOverride[]; custom: CustomCommandInput[] }
-  | { status: "error" };
+  { status: "ready"; custom: CustomCommandInput[]; system: SystemCommand[] } | { status: "error" };
 
-/** Reads custom commands from ai and the built-in overrides from the user's settings. */
+/** Reads the own commands and the shipped system commands from the ai service. */
 export async function loadCommands(doFetch: FetchLike = fetch): Promise<CommandsResult> {
   try {
-    const [customRes, settingsRes] = await Promise.all([
+    const [customRes, systemRes] = await Promise.all([
       doFetch(CUSTOM_URL, { cache: "no-store" }),
-      doFetch("/api/settings", { cache: "no-store" }),
+      doFetch(SYSTEM_URL, { cache: "no-store" }),
     ]);
-    if (!customRes.ok || !settingsRes.ok) return { status: "error" };
+    if (!customRes.ok || !systemRes.ok) return { status: "error" };
     const custom = ListCustomCommandsResponseSchema.safeParse(await customRes.json());
-    const settings = GetSettingsResponseSchema.safeParse(await settingsRes.json());
-    if (!custom.success || !settings.success || !settings.data.ok) return { status: "error" };
-    const parsed = z
-      .array(CommandOverrideSchema)
-      .safeParse(settings.data.data.values[OVERRIDES_KEY]);
-    return {
-      status: "ready",
-      overrides: parsed.success ? parsed.data : [],
-      custom: custom.data.data.custom,
-    };
+    const system = ListSystemCommandsResponseSchema.safeParse(await systemRes.json());
+    if (!custom.success || !system.success) return { status: "error" };
+    return { status: "ready", custom: custom.data.data.custom, system: system.data.data.commands };
   } catch {
     return { status: "error" };
   }
 }
 
-export async function saveOverrides(
-  overrides: readonly CommandOverride[],
-  doFetch: FetchLike = fetch,
-): Promise<boolean> {
-  try {
-    const res = await doFetch("/api/settings", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ key: OVERRIDES_KEY, value: overrides }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
+/** A refusal code of the write routes, or `failed` for a network or unexpected error. */
 export type WriteResult = { ok: true } | { ok: false; error: string };
 
 async function send(
   url: string,
-  method: "POST" | "DELETE",
+  method: "POST" | "PUT" | "DELETE",
   body: unknown,
   doFetch: FetchLike,
 ): Promise<WriteResult> {
@@ -149,11 +58,8 @@ async function send(
         : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     });
     if (res.ok) return { ok: true };
-    const parsed = z.object({ error: z.string() }).safeParse(await res.json().catch(() => null));
-    return {
-      ok: false,
-      error: res.status === 422 && parsed.success ? parsed.data.error : "failed",
-    };
+    const parsed = CommandRouteErrorResponseSchema.safeParse(await res.json().catch(() => null));
+    return { ok: false, error: parsed.success ? parsed.data.error : "failed" };
   } catch {
     return { ok: false, error: "failed" };
   }
@@ -162,66 +68,153 @@ async function send(
 export const createCustom = (input: CustomCommandInput, doFetch: FetchLike = fetch) =>
   send(CUSTOM_URL, "POST", input, doFetch);
 
+/** Replaces the named command in one atomic call: an edit, a rename or a switch. */
+export const replaceCustom = (
+  name: string,
+  input: CustomCommandInput,
+  doFetch: FetchLike = fetch,
+) => send(`${CUSTOM_URL}/${encodeURIComponent(name)}`, "PUT", input, doFetch);
+
 export const deleteCustom = (name: string, doFetch: FetchLike = fetch) =>
   send(`${CUSTOM_URL}/${encodeURIComponent(name)}`, "DELETE", undefined, doFetch);
 
-/**
- * ai has no replace route, so an edit deletes the old command and creates the new one. When
- * the new one is refused the old command is created again, so a refused edit changes nothing.
- */
-export async function updateCustom(
-  previous: CustomCommandInput,
-  next: CustomCommandInput,
-  doFetch: FetchLike = fetch,
-): Promise<WriteResult> {
-  const removed = await deleteCustom(previous.name, doFetch);
-  if (!removed.ok) return removed;
-  const created = await createCustom(next, doFetch);
-  if (created.ok) return created;
-  await createCustom(previous, doFetch);
-  return created;
-}
-
-export interface CustomForm {
-  kind: string;
+/** The two-step form: a kind, a name and one free-text body. `orig` is the name being edited. */
+export interface CmdDraft {
+  kind: CustomKind;
   name: string;
-  aliases: string;
-  descVi: string;
-  descEn: string;
-  template?: string;
-  expressionKey?: string;
-  targetCommandId?: string;
-  presetArgs?: string;
+  body: string;
+  orig: string;
 }
 
-const list = (value: string | undefined): string[] =>
-  (value ?? "")
-    .split(",")
-    .map((s) => s.trim().replace(/^\//, ""))
-    .filter((s) => s !== "");
+export const EMPTY_DRAFT: CmdDraft = { kind: "prompt", name: "", body: "", orig: "" };
 
-/** Turns the form fields into a validated custom command; the contract schema decides validity. */
-export function formToCustomInput(
-  form: CustomForm,
-  enabled = true,
-): { ok: true; input: CustomCommandInput } | { ok: false } {
-  const base = {
-    name: form.name.trim().replace(/^\//, ""),
-    aliases: list(form.aliases),
-    description: { vi: form.descVi.trim(), en: form.descEn.trim() },
-    enabled,
-    kind: form.kind,
+/** Keeps lowercase letters, digits and underscores, at most 32 characters. */
+export function normalizeName(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, "")
+    .slice(0, NAME_MAX);
+}
+
+const findSystem = (system: readonly SystemCommand[], word: string) =>
+  system.find((c) => c.name === word || c.aliases.includes(word));
+
+/** The one-line body of an own command, as the list and the form show it. */
+export function bodyOf(command: CustomCommandInput, system: readonly SystemCommand[]): string {
+  if (command.kind === "prompt") return command.template;
+  if (command.kind === "mood") return command.expressionKey;
+  const target =
+    system.find((c) => c.id === command.targetCommandId)?.name ?? command.targetCommandId;
+  return ["/" + target, ...command.presetArgs].join(" ");
+}
+
+export function draftFromCustom(
+  command: CustomCommandInput,
+  system: readonly SystemCommand[],
+): CmdDraft {
+  return {
+    kind: command.kind,
+    name: command.name,
+    body: bodyOf(command, system),
+    orig: command.name,
   };
-  const raw =
-    form.kind === "prompt"
-      ? { ...base, template: form.template ?? "" }
-      : form.kind === "mood"
-        ? { ...base, expressionKey: (form.expressionKey ?? "").trim() }
-        : {
-            ...base,
-            targetCommandId: (form.targetCommandId ?? "").trim(),
-            presetArgs: list(form.presetArgs),
-          };
+}
+
+/**
+ * Turns the draft into a command the contract accepts, or null. The body is also written as
+ * the description in both locales (Q-P). A mood body maps to an expression only when it is a
+ * known key (Q-Q). A shortcut body is `/<command> <arguments>` and must name a system command.
+ * Editing keeps the aliases and the switch of the command being replaced.
+ */
+export function draftToInput(
+  draft: CmdDraft,
+  system: readonly SystemCommand[],
+  previous?: CustomCommandInput,
+): CustomCommandInput | null {
+  const body = draft.body.trim();
+  const description = { vi: body.slice(0, DESCRIPTION_MAX), en: body.slice(0, DESCRIPTION_MAX) };
+  const base = {
+    name: draft.name,
+    aliases: previous?.aliases ?? [],
+    description,
+    enabled: previous?.enabled ?? true,
+  };
+  let raw: unknown;
+  if (draft.kind === "prompt") raw = { ...base, kind: "prompt", template: body };
+  else if (draft.kind === "mood") {
+    const key = ExpressionKeySchema.safeParse(body);
+    if (!key.success) return null;
+    raw = { ...base, kind: "mood", expressionKey: key.data };
+  } else {
+    const [word = "", ...args] = body.replace(/^\//, "").split(/\s+/);
+    const target = findSystem(system, word);
+    if (!target) return null;
+    raw = {
+      ...base,
+      kind: "shortcut",
+      targetCommandId: target.id,
+      presetArgs: args.filter(Boolean),
+    };
+  }
   const parsed = CustomCommandInputSchema.safeParse(raw);
-  return parsed.success ? { ok: true, input: parsed.data } : { ok: false };
+  return parsed.success ? parsed.data : null;
+}
+
+/** True when the name is used by a system command, an alias or another own command. */
+export function nameTaken(
+  draft: CmdDraft,
+  custom: readonly CustomCommandInput[],
+  system: readonly SystemCommand[],
+): boolean {
+  if (draft.name === "" || draft.name === draft.orig) return false;
+  const used = [
+    ...system.flatMap((c) => [c.name, ...c.aliases]),
+    ...custom.flatMap((c) => [c.name, ...c.aliases]),
+  ];
+  return used.includes(draft.name);
+}
+
+export function isReady(
+  draft: CmdDraft,
+  custom: readonly CustomCommandInput[],
+  system: readonly SystemCommand[],
+): boolean {
+  if (draft.name === "" || draft.body.trim() === "" || nameTaken(draft, custom, system))
+    return false;
+  const previous = custom.find((c) => c.name === draft.orig);
+  return draftToInput(draft, system, previous) !== null;
+}
+
+export type TryResult =
+  | { kind: "empty" }
+  | { kind: "plain" }
+  | { kind: "unknown" }
+  | { kind: "off"; name: string }
+  | { kind: "hit"; name: string; description: string };
+
+/** How the bot would read a typed message, worked out here from the two lists. */
+export function tryCommand(
+  text: string,
+  custom: readonly CustomCommandInput[],
+  system: readonly SystemCommand[],
+  locale: Locale,
+): TryResult {
+  if (text === "") return { kind: "empty" };
+  if (!text.startsWith("/")) return { kind: "plain" };
+  const word = text.slice(1).split(" ")[0] ?? "";
+  const own = custom.find((c) => c.name === word || c.aliases.includes(word));
+  if (own) {
+    const name = "/" + own.name;
+    return own.enabled
+      ? { kind: "hit", name, description: bodyOf(own, system) }
+      : { kind: "off", name };
+  }
+  const shipped = findSystem(system, word);
+  if (shipped)
+    return {
+      kind: "hit",
+      name: "/" + shipped.name,
+      description: translate(locale, shipped.descriptionKey),
+    };
+  return { kind: "unknown" };
 }
