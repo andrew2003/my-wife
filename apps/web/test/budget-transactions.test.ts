@@ -291,13 +291,34 @@ describe("Transactions tab", () => {
     expect(text).toContain("You funded Everyday · code MW-F-C04-CT");
   });
 
-  it("marks an assigned unknown expense and shows its result", () => {
-    const row = tx("t9", "2026-11-28T08:02", 40_000, "", "au", 2, {
-      transactionType: "unknown",
-      reconciliationResult: "unknown",
+  const assigned = (over: Partial<Tx>) =>
+    render({
+      overview: withRows([
+        tx("t9", "2026-11-28T08:02", 40_000, "", "au", 2, {
+          transactionType: "unknown",
+          reconciliationResult: "unknown",
+          ...over,
+        }),
+      ]),
     });
-    const text = textOf(render({ overview: withRows([row]) }));
-    expect(text).toContain("Expense without code · assigned 08:02 · Food Unknown −40.000 ₫");
+
+  it("shows an assigned unknown expense with a receipt as matched", () => {
+    const html = assigned({});
+    expect(textOf(html)).toContain(
+      "Expense without code · assigned 08:02 · Food Matched to receipt −40.000 ₫",
+    );
+    expect(html).toMatch(/budget-chip-ok"[^>]*>Matched to receipt</);
+    expect(html).not.toContain("budget-chip-late");
+  });
+
+  it.each<[string, Partial<Tx>]>([
+    ["no receipt", { receiptId: null }],
+    ["no category", { categoryId: null }],
+    ["another kind", { transactionType: "foreign_card" }],
+  ])("keeps the chip of the result with %s", (_name, over) => {
+    const html = assigned(over);
+    expect(html).toMatch(/budget-chip-late"[^>]*>Unknown</);
+    expect(html).not.toContain("budget-chip-ok");
   });
 
   it("titles a row without a memo by its kind, and one without a category by the memo alone", () => {

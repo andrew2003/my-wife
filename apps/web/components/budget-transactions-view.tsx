@@ -144,11 +144,14 @@ function describe({ overview, t }: TransactionsProps, row: TxRow) {
         account.kind === "spending" ? t("budget.transactions.tx.spendingAccount") : account.name,
       code: tx.fundingCode,
     });
+  // An unknown expense the user has assigned and that has its receipt reads as matched.
+  const assigned = tx.transactionType === "unknown" && tx.categoryId && tx.receiptId;
+  const result = assigned ? "matched" : tx.reconciliationResult;
   return {
     title,
     category: found?.name ?? kind,
-    chip: `budget.transactions.chip.${tx.reconciliationResult}`,
-    ok: tx.reconciliationResult === "matched",
+    chip: `budget.transactions.chip.${result}`,
+    ok: result === "matched",
     amount: tx.amountVnd,
     incoming: tx.direction === "in",
   };
