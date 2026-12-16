@@ -2,8 +2,8 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { loadRemark, remarkScreen, showsCompanion } from "../lib/companion";
-import type { Locale } from "../lib/i18n";
+import { fixedRemarkKey, loadRemark, remarkScreen, showsCompanion } from "../lib/companion";
+import { translate, type Locale } from "../lib/i18n";
 import type { Mode, Skin } from "../lib/theme";
 import { CompanionPanelView, type CompanionStatus } from "./companion-panel-view";
 
@@ -23,13 +23,14 @@ export function CompanionPanel({
   const pathname = usePathname() ?? "/";
   const visible = showsCompanion(pathname);
   const screen = remarkScreen(pathname);
+  const fixedKey = fixedRemarkKey(screen);
   const [state, setState] = useState<{ screen: string; status: CompanionStatus; text?: string }>({
     screen,
     status: "loading",
   });
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || fixedKey) return;
     let cancelled = false;
     setState({ screen, status: "loading" });
     void loadRemark(screen, locale).then((res) => {
@@ -43,10 +44,22 @@ export function CompanionPanel({
     return () => {
       cancelled = true;
     };
-  }, [visible, screen, locale]);
+  }, [visible, screen, fixedKey, locale]);
 
   if (!visible) return null;
   // A stale remark from the previous screen is never shown while the new one loads.
+  if (fixedKey) {
+    return (
+      <CompanionPanelView
+        locale={locale}
+        status="ready"
+        text={translate(locale, fixedKey)}
+        artAvailable={artAvailable}
+        {...(skin ? { skin } : {})}
+        {...(mode ? { mode } : {})}
+      />
+    );
+  }
   const current = state.screen === screen ? state : { screen, status: "loading" as const };
   return (
     <CompanionPanelView

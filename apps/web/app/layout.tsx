@@ -14,6 +14,7 @@ import "./schedule.css";
 import "./routines.css";
 import "./focus.css";
 import "./dashboard.css";
+import "./settings.css";
 
 export async function generateMetadata() {
   const locale = await getRequestLocale();

@@ -177,7 +177,8 @@ describe("expressions view", () => {
         .filter((k) => k.startsWith("expressions."))
         .sort();
     expect(names(vi)).toEqual(names(en));
-    expect(NAV_ITEMS.map((i) => i.href)).toContain("/settings/expressions");
+    // The nav entry moved into the Settings section menu (MW-287); the route redirects.
+    expect(NAV_ITEMS.map((i) => i.href)).not.toContain("/settings/expressions");
     expect(areaForRoute("/settings/expressions")).toBe("settings");
     expect(en["nav.expressions"]).toBeDefined();
     expect(vi["nav.expressions"]).toBeDefined();

@@ -171,7 +171,8 @@ describe("PersonaView", () => {
         .sort();
     expect(names(vi)).toEqual(names(en));
     expect(names(en).length).toBeGreaterThan(15);
-    expect(NAV_ITEMS.map((i) => i.href)).toContain("/settings/persona");
+    // The nav entry moved into the Settings section menu (MW-287); the route redirects.
+    expect(NAV_ITEMS.map((i) => i.href)).not.toContain("/settings/persona");
     expect(en["nav.persona"]).toBeDefined();
     expect(vi["nav.persona"]).toBeDefined();
   });

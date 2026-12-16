@@ -26,6 +26,7 @@ import {
   SessionResponseSchema,
   StartLinkResponseSchema,
   SyncStatusResponseSchema,
+  UpdateSettingResponseSchema,
 } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 
@@ -80,7 +81,11 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/me", "gateway", SessionResponseSchema, sessionData),
   r("PUT", "/api/profile/locale", "identity"),
   r("GET", "/api/settings", "identity", GetSettingsResponseSchema, { values: {} }),
-  r("PUT", "/api/settings", "identity"),
+  r("PUT", "/api/settings", "identity", UpdateSettingResponseSchema, {
+    key: "appearance.skin",
+    direction: "tightening",
+    effectiveFrom: "2026-02-01T00:00:00.000Z",
+  }),
   r("GET", "/api/settings/time-zone-switch", "identity"),
   r("GET", "/api/sender-map", "identity", BankSenderMapResponseSchema, { entries: [] }),
   r("GET", "/api/consents", "identity", ConsentListResponseSchema, { consents: [] }),
