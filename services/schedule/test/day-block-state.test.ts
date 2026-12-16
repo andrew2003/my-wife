@@ -86,6 +86,15 @@ describe("deriveBlockState", () => {
       null,
     ],
     [
+      "skipped after starting 20 minutes late",
+      {
+        nowMs: END + MIN,
+        task: { state: "skipped", startedAtMs: START + 20 * MIN, finishedEarly: false },
+      },
+      "missed",
+      20,
+    ],
+    [
       "cancelled",
       { task: { state: "cancelled", startedAtMs: null, finishedEarly: false } },
       "missed",

@@ -2,7 +2,15 @@ import { MemorySampleBudgetStore, MemoryWeeklyMenuStore } from "@my-wife/budget"
 import { loadConfig } from "@my-wife/config";
 import { createMemoryStore } from "@my-wife/identity";
 import { MemoryIngestStore } from "@my-wife/ingest";
-import { createMemoryPlanStore } from "@my-wife/schedule";
+import {
+  createMemoryLedgerStore,
+  createMemoryPlanStore,
+  createMemoryRoutineStore,
+  createMemorySessionStore,
+  createMemoryWakeStore,
+  createTimetableRows,
+  type ScheduleDemoStores,
+} from "@my-wife/schedule";
 import { connectNats } from "@my-wife/service-kit";
 import { aiDemoOptions } from "./ai-options";
 import { seedDemoData } from "./demo-data";
@@ -29,14 +37,27 @@ const demoLogin = await prepareDemoLogin({
 const budgetStore = new MemorySampleBudgetStore();
 const menuStore = new MemoryWeeklyMenuStore();
 const planStore = createMemoryPlanStore();
+const scheduleStores: ScheduleDemoStores = {
+  sessions: createMemorySessionStore(),
+  wake: createMemoryWakeStore(),
+  routines: createMemoryRoutineStore(),
+  ledger: createMemoryLedgerStore(),
+  timetableRows: createTimetableRows(),
+};
+// DEMO_NOW pins the simulated time, as for `pnpm demo:reset`, so the sample week reads as on the canvas.
+const demoNow = process.env.DEMO_NOW ? new Date(process.env.DEMO_NOW) : undefined;
+if (demoNow && Number.isNaN(demoNow.getTime()))
+  throw new Error("DEMO_NOW must be an ISO 8601 date-time");
+const now = () => demoNow ?? new Date();
 const receiptStore = new MemoryIngestStore();
 if (demoLogin) {
   await seedDemoData({
     userId: DEMO_USER_ID,
-    now: () => new Date(),
+    now,
     locale: config.uiLanguage,
     budget: { store: budgetStore, menus: menuStore },
     planStore,
+    schedule: scheduleStores,
     receipts: receiptStore,
   });
 }
@@ -47,7 +68,15 @@ const runner = await startAll(config, {
   deps: { nats },
   identity: { store },
   budget: { store: budgetStore, weeklyMenuStore: menuStore },
-  schedule: { planStore },
+  schedule: {
+    planStore,
+    sessionStore: scheduleStores.sessions,
+    wakeStore: scheduleStores.wake,
+    routineStore: scheduleStores.routines,
+    ledgerStore: scheduleStores.ledger,
+    timetableRows: scheduleStores.timetableRows,
+    ...(demoNow ? { now } : {}),
+  },
   ingest: { store: receiptStore },
   ai: aiDemoOptions(process.env),
 });

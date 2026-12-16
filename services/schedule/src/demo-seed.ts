@@ -1,4 +1,11 @@
-import type { PlanStore } from "./plan";
+import type { SettingKey, Weekday } from "@my-wife/contracts";
+import { SETTINGS } from "@my-wife/contracts";
+import type { PlanStore, PlanTask, TaskState } from "./plan";
+import { zonedInstant, zoneSetting, type LedgerStore } from "./review";
+import type { RoutineStore } from "./routines";
+import type { SessionStore, WorkSession } from "./sessions";
+import type { TimetableRows } from "./timetable-rows";
+import type { WakeStore } from "./wake";
 
 export interface DemoWeekDeps {
   store: PlanStore;
@@ -10,7 +17,8 @@ export interface DemoWeekDeps {
 
 /**
  * Gives the demo user a current week so the planning, routines and review screens have a
- * week to read. Idempotent: a user that already has a week is left as it is.
+ * week to read. Idempotent: a user that already has a week is left as it is. The week is
+ * still open: its review shows the week so far.
  */
 export function seedDemoWeek(deps: DemoWeekDeps): "seeded" | "exists" {
   const { store, userId } = deps;
@@ -20,9 +28,322 @@ export function seedDemoWeek(deps: DemoWeekDeps): "seeded" | "exists" {
     userId,
     firstDay: deps.firstDay,
     state: "active",
-    // The review screen reads a closed week, so the demo week is already announced as closed.
-    closedAnnounced: true,
+    closedAnnounced: false,
     reviewAnnounced: false,
   });
+  return "seeded";
+}
+
+/** User settings the schedule sample data relies on (the demo state writes them to identity). */
+export const DEMO_SCHEDULE_SETTINGS = {
+  "routine.wake.time": "06:30",
+  "routine.wake.level": "track",
+  "routine.meals.level": "remind",
+  "routine.bedtime_lead_minutes": 30,
+} as const satisfies Partial<Record<SettingKey, unknown>>;
+
+/** Storage ports the schedule sample data is written to; the same ones the service reads. */
+export interface ScheduleDemoStores {
+  sessions: SessionStore;
+  wake: WakeStore;
+  routines: RoutineStore;
+  ledger: LedgerStore;
+  timetableRows: TimetableRows;
+}
+
+export interface DemoScheduleDeps {
+  store: PlanStore;
+  stores: ScheduleDemoStores;
+  userId: string;
+  /** First day (Monday) of the open week, `YYYY-MM-DD`. */
+  firstDay: string;
+  /** The simulated clock; days before today read as history, later days as plan. */
+  now: () => Date;
+  locale: "vi" | "en";
+  /** Id of the open week; the closed weeks before it derive theirs from it. */
+  weekId: string;
+}
+
+type RowKey = "wake" | "review" | "deepWork" | "lunch" | "study" | "bed";
+
+/** Demo data, not interface text: block and task names are stored content in the user's language. */
+const NAMES: Record<"vi" | "en", { rows: Record<RowKey, string>; fillers: string[] }> = {
+  en: {
+    rows: {
+      wake: "Wake up and take a photo",
+      review: "Review the weekly plan",
+      deepWork: "Deep work block",
+      lunch: "Lunch",
+      study: "Study English",
+      bed: "Go to bed",
+    },
+    fillers: ["Plan the day", "Tidy the desk", "Read a chapter", "Take a walk", "Review the notes"],
+  },
+  vi: {
+    rows: {
+      wake: "Thức dậy và chụp ảnh",
+      review: "Xem lại kế hoạch tuần",
+      deepWork: "Khối làm việc sâu",
+      lunch: "Ăn trưa",
+      study: "Học tiếng Anh",
+      bed: "Đi ngủ",
+    },
+    fillers: ["Lên kế hoạch ngày", "Dọn bàn làm việc", "Đọc một chương", "Đi bộ", "Ôn lại ghi chú"],
+  },
+};
+
+const ALL_DAYS: Weekday[] = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+];
+const SIX_DAYS = ALL_DAYS.slice(0, 6);
+
+interface RowSpec {
+  key: RowKey;
+  start: string;
+  end: string;
+  type: "task" | "routine_block";
+  monitored: boolean;
+  repeatDays: Weekday[];
+}
+
+const ROWS: RowSpec[] = [
+  {
+    key: "wake",
+    start: "06:30",
+    end: "06:40",
+    type: "routine_block",
+    monitored: false,
+    repeatDays: ALL_DAYS,
+  },
+  {
+    key: "review",
+    start: "08:30",
+    end: "08:50",
+    type: "task",
+    monitored: false,
+    repeatDays: ["monday", "saturday"],
+  },
+  {
+    key: "deepWork",
+    start: "09:00",
+    end: "10:30",
+    type: "task",
+    monitored: true,
+    repeatDays: SIX_DAYS,
+  },
+  {
+    key: "lunch",
+    start: "12:00",
+    end: "13:00",
+    type: "routine_block",
+    monitored: false,
+    repeatDays: ALL_DAYS,
+  },
+  {
+    key: "study",
+    start: "14:00",
+    end: "15:00",
+    type: "task",
+    monitored: false,
+    repeatDays: ["monday", "wednesday", "friday", "saturday"],
+  },
+  {
+    key: "bed",
+    start: "23:00",
+    end: "23:30",
+    type: "routine_block",
+    monitored: false,
+    repeatDays: ALL_DAYS,
+  },
+];
+
+/** Tasks a day holds in the plan, so the review bars read "n/5". */
+const TASKS_PER_DAY = 5;
+const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
+const WEEK_DAYS = 7;
+/** Weeks before the open one that closed without fault points (the clean-week streak). */
+const CLEAN_WEEKS_BEFORE = 2;
+const THURSDAY = 3;
+/** Minutes the Thursday deep work block started late, past the late-start grace. */
+const THURSDAY_LATE_MINUTES = 12;
+/** Minutes after its start that the abandoned review task was begun on the open day. */
+const REVIEW_LATE_MINUTES = 20;
+const LATE_FAULT_POINTS = 1;
+
+const dayAfter = (isoDay: string, n: number) =>
+  new Date(Date.parse(`${isoDay}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/**
+ * Gives the demo user the sample data of the Schedule artboard: the timetable rows, the open
+ * week with its plan tasks, work sessions, wake photos and one late-start fault, and two clean
+ * weeks before it. States follow the simulated clock, so at Saturday 09:35 the week reads as on
+ * the canvas. Idempotent: a user that already has a week is left as it is.
+ */
+export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
+  const { store, stores, userId } = deps;
+  const status = seedDemoWeek({
+    store,
+    userId,
+    firstDay: deps.firstDay,
+    newId: () => deps.weekId,
+  });
+  if (status === "exists") return "exists";
+  for (let k = 1; k <= CLEAN_WEEKS_BEFORE; k++) {
+    store.addWeek({
+      id: `${deps.weekId}-before-${k}`,
+      userId,
+      firstDay: dayAfter(deps.firstDay, -k * WEEK_DAYS),
+      state: "closed",
+      closedAnnounced: true,
+      reviewAnnounced: true,
+    });
+  }
+
+  const names = NAMES[deps.locale];
+  const zone = zoneSetting(SETTINGS["calendar.time_zone"].default);
+  const at = (date: string, hhmm: string) => {
+    const [y, mo, d] = date.split("-").map(Number) as [number, number, number];
+    return zonedInstant(y, mo, d, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3)), zone);
+  };
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const nowMs = deps.now().getTime();
+  const rowOf = Object.fromEntries(ROWS.map((r) => [r.key, r])) as Record<RowKey, RowSpec>;
+
+  for (const r of ROWS) {
+    stores.timetableRows.create(userId, {
+      start: r.start,
+      end: r.end,
+      name: names.rows[r.key],
+      type: r.type,
+      monitored: r.monitored,
+      repeatDays: r.repeatDays,
+    });
+  }
+
+  let seq = 0;
+  const addTask = (
+    date: string,
+    title: string,
+    state: TaskState,
+    row?: RowSpec,
+    minutes = 0,
+  ): PlanTask => {
+    const task: PlanTask = {
+      id: `${deps.weekId}-task-${++seq}`,
+      userId,
+      title,
+      day: date,
+      window: row ? { start: row.start, end: row.end } : null,
+      estimatedMinutes: row ? minutes : 30,
+      energyLevel: null,
+      definitionOfDone: null,
+      monitoringProfile: row?.monitored ? "camera" : "none",
+      kind: "desk",
+      state,
+      carriedCount: 0,
+      priority: "normal",
+      pendingAsk: null,
+      parentRecurrenceId: null,
+    };
+    store.addTask(task);
+    return task;
+  };
+  const addSession = (
+    task: PlanTask,
+    startMs: number,
+    durationMinutes: number,
+    endMs: number | null,
+  ) => {
+    const session: WorkSession = {
+      id: `${task.id}-session`,
+      userId,
+      taskId: task.id,
+      startedAt: iso(startMs),
+      durationMinutes,
+      endedAt: endMs === null ? null : iso(endMs),
+      endAnnounced: endMs !== null,
+      pomodoroBreak: { kind: "break", minutes: 0 },
+    };
+    stores.sessions.add(session);
+  };
+  const rowMinutes = (r: RowSpec) =>
+    (at("2000-01-01", r.end) - at("2000-01-01", r.start)) / MINUTE_MS;
+
+  for (let i = 0; i < WEEK_DAYS; i++) {
+    const date = dayAfter(deps.firstDay, i);
+    const weekday = ALL_DAYS[i]!;
+    const startOfDay = at(date, "00:00");
+    const past = at(dayAfter(date, 1), "00:00") <= nowMs;
+    const today = startOfDay <= nowMs && !past;
+    const rowTasks = ROWS.filter((r) => r.type === "task" && r.repeatDays.includes(weekday));
+    let fillers = 0;
+
+    // Wake photo, checked in on time on every day of the week that has begun.
+    if (at(date, rowOf.wake.start) <= nowMs && rowOf.wake.repeatDays.includes(weekday)) {
+      const id = `${deps.weekId}-wake-${i}`;
+      const wakeMs = at(date, rowOf.wake.start);
+      stores.wake.put({
+        challengeId: id,
+        userId,
+        wakeAt: iso(wakeMs),
+        sentAt: iso(wakeMs),
+        challengeKey: "routine.wake_challenge.fingers",
+        windowEndsAt: iso(wakeMs + 10 * MINUTE_MS),
+        state: "graded",
+        receivedAt: iso(wakeMs),
+        grade: "pass",
+      });
+      stores.wake.putDay(userId, date, id);
+    }
+
+    for (const row of rowTasks) {
+      const minutes = rowMinutes(row);
+      const title = names.rows[row.key];
+      const startMs = at(date, row.start);
+      if (past) {
+        const late = i === THURSDAY && row.key === "deepWork" ? THURSDAY_LATE_MINUTES : 0;
+        const task = addTask(date, title, "done", row, minutes);
+        if (row.key === "deepWork") {
+          const begin = startMs + late * MINUTE_MS;
+          addSession(task, begin, minutes, begin + minutes * MINUTE_MS);
+          if (late > 0) {
+            stores.ledger.addFault({
+              userId,
+              faultId: `${deps.weekId}-fault-late-start`,
+              type: "late_start",
+              points: LATE_FAULT_POINTS,
+              occurredAt: iso(begin),
+              waived: false,
+            });
+          }
+        }
+      } else if (today && row.key === "review" && at(date, row.end) <= nowMs) {
+        // Begun late, then given up: the block reads missed with its lateness.
+        const task = addTask(date, title, "skipped", row, minutes);
+        const begin = startMs + REVIEW_LATE_MINUTES * MINUTE_MS;
+        addSession(task, begin, minutes, begin);
+      } else if (today && row.key === "deepWork" && startMs <= nowMs) {
+        const task = addTask(date, title, "in_progress", row, minutes);
+        addSession(task, startMs, minutes, null);
+      } else {
+        addTask(date, title, "planned", row, minutes);
+      }
+    }
+
+    // Plan tasks without a block of their own fill the day up to the planned count.
+    for (let n = rowTasks.length; n < TASKS_PER_DAY; n++) {
+      const title = names.fillers[fillers++ % names.fillers.length]!;
+      const skipped = past && i === THURSDAY && n === TASKS_PER_DAY - 1;
+      const state: TaskState = skipped ? "skipped" : past || today ? "done" : "planned";
+      addTask(date, title, state);
+    }
+  }
   return "seeded";
 }

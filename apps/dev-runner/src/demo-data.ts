@@ -5,7 +5,12 @@ import {
   type MemoryWeeklyMenuStore,
 } from "@my-wife/budget";
 import type { MemoryIngestStore } from "@my-wife/ingest";
-import { seedDemoWeek, type PlanStore } from "@my-wife/schedule";
+import {
+  seedDemoSchedule,
+  seedDemoWeek,
+  type PlanStore,
+  type ScheduleDemoStores,
+} from "@my-wife/schedule";
 
 /** Id of the demo receipt; the all-screens test opens `/receipts/<this id>`. */
 export const DEMO_RECEIPT_ID = "0190a0a0-0000-7000-8000-00000000f001";
@@ -27,12 +32,14 @@ export interface DemoDataDeps {
   locale: "vi" | "en";
   budget: { store: MemorySampleBudgetStore; menus: MemoryWeeklyMenuStore };
   planStore: PlanStore;
+  /** Schedule storage ports; without them only an empty current week is seeded. */
+  schedule?: ScheduleDemoStores;
   receipts: MemoryIngestStore;
 }
 
 /**
  * Gives the demo user data behind every read path the web opens, so each screen renders
- * without a 4xx: a running cycle with weekly menus, a current week and one parsed receipt.
+ * without a 4xx: a running cycle with weekly menus, a current week with the Schedule artboard sample data and one parsed receipt.
  * Each part is idempotent.
  */
 export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
@@ -45,12 +52,18 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
     now: deps.now,
     locale: deps.locale,
   });
-  seedDemoWeek({
-    store: deps.planStore,
-    userId,
-    firstDay: mondayOf(at),
-    newId: () => `demo-week-${userId}`,
-  });
+  const week = { store: deps.planStore, userId, firstDay: mondayOf(at) };
+  if (deps.schedule) {
+    seedDemoSchedule({
+      ...week,
+      stores: deps.schedule,
+      now: deps.now,
+      locale: deps.locale,
+      weekId: `demo-week-${userId}`,
+    });
+  } else {
+    seedDemoWeek({ ...week, newId: () => `demo-week-${userId}` });
+  }
   if (!(await deps.receipts.findById(DEMO_RECEIPT_ID))) {
     await deps.receipts.save({
       id: DEMO_RECEIPT_ID,
