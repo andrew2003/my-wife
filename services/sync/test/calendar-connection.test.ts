@@ -82,8 +82,11 @@ describe("seedDemoCalendar", () => {
     const coordinator = createDemoCalendar({ links });
     await seedDemoCalendar({ links, coordinator, userId: "u1", now: T0 });
     expect(await coordinator.connectionStatus("u1")).toEqual({
-      google: { connected: true, lastSyncedAt: new Date(T0.getTime() - 34 * 60_000).toISOString(),
-        lastResult: "ok" },
+      google: {
+        connected: true,
+        lastSyncedAt: new Date(T0.getTime() - 34 * 60_000).toISOString(),
+        lastResult: "ok",
+      },
       apple: { connected: false, lastSyncedAt: null, lastResult: null },
     });
   });

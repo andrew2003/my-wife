@@ -61,13 +61,13 @@ export function createDemoCalendar(deps: {
   });
 }
 
+const DEMO_SYNC_AGE_MINUTES = 34;
+
 /**
  * Demo state: Google connected (a ready link without token material) and one sync
  * `DEMO_SYNC_AGE_MINUTES` before `now`.
  * Apple stays not connected. Idempotent. `now` is a parameter so the demo clock can be pinned.
  */
-const DEMO_SYNC_AGE_MINUTES = 34;
-
 export async function seedDemoCalendar(deps: {
   links: LinkStore;
   coordinator: CalendarCoordinator;
