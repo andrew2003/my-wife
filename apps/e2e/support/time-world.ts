@@ -35,8 +35,9 @@ const MINUTE_MS = 60_000;
  * registry default of `monitor.heartbeat_interval_seconds`); turning it off is a lost camera.
  * Chat is emulated: urgent messages handed to notify are collected, not delivered.
  *
- * The dev runner does not route `fault.detected` (monitor to rules) nor `fault.recorded`
- * and `fault.final` (rules to the schedule ledger), so this file bridges them the way the bus would.
+ * The dev runner routes `fault.detected` and `reason.given` (monitor to rules) itself. It does not
+ * route `fault.recorded` and `fault.final` (rules to the schedule ledger), so this file bridges
+ * them the way the bus would.
  */
 export async function startTimeWorld(opts: {
   start: string;
@@ -99,11 +100,7 @@ export async function startTimeWorld(opts: {
       now,
       readSettings,
       state: monitorState,
-      publish: async (e) => {
-        events.push(e);
-        if (e.type === "fault.detected")
-          await post(`${runner.urls.rules}/events/fault-detected`, e);
-      },
+      publish: (e) => void events.push(e),
       sendUrgent: async (m) => void urgentMessages.push(m),
     },
     rules: {

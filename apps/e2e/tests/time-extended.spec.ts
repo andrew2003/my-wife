@@ -112,7 +112,7 @@ it("setup: three planned weeks and the tasks of the first day", async () => {
   expect((await world.post(`${schedule}/tasks/complete`, { taskId: ids.focus })).status).toBe(200);
 });
 
-it("escalation: a silent camera loss goes web, then chat, then one scored fault", async () => {
+it("escalation: a silent camera loss opens one fault, goes web, then chat, then is scored", async () => {
   const gap = SETTINGS["monitor.heartbeat_missing_seconds"].default;
   const started = await world.startMonitoring(ids.focus!);
   expect(started.status).toBe(200);
@@ -124,11 +124,14 @@ it("escalation: a silent camera loss goes web, then chat, then one scored fault"
   expect(sent("web")).toHaveLength(1);
   expect(sent("chat")).toHaveLength(0);
   expect(world.urgentMessages).toHaveLength(1);
+  // The fault exists from the first second, with no points counted yet (spec 21 section 3).
+  expect(world.ofType("fault.detected")).toHaveLength(1);
+  expect(world.types()).not.toContain("fault.recorded");
 
   const chatAfter = SETTINGS["monitor.urgent_chat_after_seconds"].default;
   await world.clock.advanceBy((chatAfter + 10) * SEC);
   expect(sent("chat")).toHaveLength(1);
-  expect(world.types()).not.toContain("fault.detected");
+  expect(world.types()).not.toContain("fault.recorded");
 
   const silent = SETTINGS["monitor.urgent_silent_fault_after_seconds"].default;
   await world.clock.advanceBy((silent + 10) * SEC);
@@ -137,7 +140,7 @@ it("escalation: a silent camera loss goes web, then chat, then one scored fault"
   const recorded = world.ofType("fault.recorded");
   expect(recorded).toHaveLength(1);
   expect(recorded[0]!.payload).toMatchObject({
-    type: "heartbeat_lost",
+    type: "camera_off",
     points: SETTINGS["fault.weight.camera_off"].default,
   });
   faultIds.push((recorded[0]!.payload as { faultId: string }).faultId);
@@ -150,7 +153,7 @@ it("fault card: the fault opened first, was recorded with full points, and canno
   const { rules } = world.urls;
   const opened = world.ofType("fault.opened");
   expect(opened).toHaveLength(1);
-  expect(opened[0]!.payload).toMatchObject({ faultId: faultIds[0], type: "heartbeat_lost" });
+  expect(opened[0]!.payload).toMatchObject({ faultId: faultIds[0], type: "camera_off" });
   // Weeks close on UTC Monday; the deadline is the week close.
   expect((opened[0]!.payload as { faultDeadline: string }).faultDeadline).toBe(
     "2026-12-14T00:00:00.000Z",
