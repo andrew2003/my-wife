@@ -14,3 +14,4 @@ export * from "./sheets/export-sources";
 export * from "./sheets/demo-sheets";
 export * from "./calendar/calendar-connection";
 export * from "./auth/google-auth";
+export { createActionItemPublisher } from "./calendar/publish-action-items";

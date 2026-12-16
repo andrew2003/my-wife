@@ -19,6 +19,7 @@
   "sync.error.unauthorized": "Sign in first.",
   "sync.calendar.action.failed": "Calendar sync with {provider} failed. Open the calendar connection and sync again.",
   "sync.calendar.action.mismatch": "{provider} still differs from the schedule in {count} events after repair. Open the calendar connection to check.",
+  "sync.calendar.action.not_connected": "{provider} Calendar is not connected",
   "sync.export.timetable": "Timetable export",
   "sync.export.history": "Budget history export",
   "sync.export.history_weeks": "Weeks",

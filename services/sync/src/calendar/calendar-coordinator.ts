@@ -1,7 +1,12 @@
-import type { ActionItem, CalendarProvider, CalendarProviderStatus } from "@my-wife/contracts";
+import type {
+  ActionItemReport,
+  CalendarProvider,
+  CalendarProviderStatus,
+} from "@my-wife/contracts";
 import {
   actionItemsFor,
   failedRow,
+  notConnectedItem,
   rowFrom,
   type ProviderReconciliation,
   type ReconciliationReport,
@@ -32,6 +37,8 @@ export type CalendarCoordinatorDeps = {
   autoIntervalMinutes(userId: string): Promise<number>;
   /** Whether the user has a working link or credentials for the provider; default: not connected. */
   connected?(userId: string, provider: CalendarProvider): Promise<boolean>;
+  /** Receives the complete open set after every sync, to hand it to `notify`. */
+  publishActionItems?(userId: string, items: ActionItemReport[]): Promise<void>;
 };
 
 /** Applies the one content setting to the schedule; the result is the same for every provider. */
@@ -82,9 +89,34 @@ export class CalendarCoordinator {
   }
 
   /** Open action items from the latest reconciliation; empty when everything is in sync. */
-  actionItems(userId: string): ActionItem[] {
+  actionItems(userId: string): ActionItemReport[] {
     const r = this.reports.get(userId);
     return r ? actionItemsFor(r) : [];
+  }
+
+  /**
+   * The complete open set: a chosen provider without a connection, and for the connected
+   * ones what the latest reconciliation left open.
+   */
+  async openActionItems(userId: string): Promise<ActionItemReport[]> {
+    const missing: ActionItemReport[] = [];
+    const { connected } = this.deps;
+    if (connected) {
+      for (const p of new Set(await this.deps.chosen(userId))) {
+        if (!(await connected(userId, p))) missing.push(notConnectedItem(p));
+      }
+    }
+    const refs = new Set(missing.map((i) => i.ref));
+    return [...this.actionItems(userId).filter((i) => !refs.has(i.ref)), ...missing];
+  }
+
+  /** Publishing never fails a sync; the next sync sends the complete set again. */
+  private async publish(userId: string): Promise<void> {
+    try {
+      await this.deps.publishActionItems?.(userId, await this.openActionItems(userId));
+    } catch {
+      // notify is unreachable; nothing is lost.
+    }
   }
 
   /** Syncs users whose last sync is at least their interval ago (or who never synced). */
@@ -141,6 +173,7 @@ export class CalendarCoordinator {
     if (Object.keys(rows).length === 0) {
       // An empty report would read as "in sync"; show nothing instead.
       this.reports.delete(userId);
+      await this.publish(userId);
       return out;
     }
     this.reports.set(userId, {
@@ -149,6 +182,7 @@ export class CalendarCoordinator {
       providers: rows,
       inSync: Object.values(rows).every((r) => r?.inSync),
     });
+    await this.publish(userId);
     return out;
   }
 }
