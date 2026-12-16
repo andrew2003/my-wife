@@ -1,8 +1,8 @@
 import { toPublicAccount } from "./bank-accounts";
 import { SETTINGS, type BudgetOverviewResponse, type SettingKey } from "@my-wife/contracts";
 import type { SampleBudgetRecord } from "./onboarding";
-import { effectiveWeeklyLimit } from "./overspend";
-import { weeklyLimitsForRecord } from "./cycle-plan";
+import { effectiveWeeklyLimit, netSpentVnd } from "./overspend";
+import { buildWeekLimits, weeklyLimitsForRecord } from "./cycle-plan";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
@@ -36,6 +36,7 @@ export function buildOverview(
   const start = dayStart(cycle.firstDay) + (weekIndex - 1) * WEEK_DAYS * DAY_MS;
   // The last week also takes any instant after the cycle's nominal end.
   const end = weekIndex === cycle.weeks ? Infinity : start + WEEK_DAYS * DAY_MS;
+  let deductedVnd = 0;
   const categories = record.categories.map((category) => {
     const base = weeklyLimitsForRecord(record, category.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
     const weeklyLimitVnd = effectiveWeeklyLimit(
@@ -44,6 +45,7 @@ export function buildOverview(
       weekIndex,
       record.limitAdjustments,
     );
+    deductedVnd += base - weeklyLimitVnd;
     const spentVnd = record.transactions
       .filter((t) => {
         const at = Date.parse(t.occurredAt);
@@ -58,9 +60,26 @@ export function buildOverview(
       .reduce((sum, t) => sum + t.amountVnd, 0);
     return { category, weeklyLimitVnd, spentVnd, remainingVnd: weeklyLimitVnd - spentVnd };
   });
+  // A record without a stored plan (older data) has the sum of its categories, split evenly.
+  const cycleTotalVnd =
+    record.plan?.totalVnd ?? record.categories.reduce((sum, c) => sum + c.cycleLimitVnd, 0);
+  const plannedWeekVnd = (record.plan?.weekLimitsVnd ??
+    buildWeekLimits({
+      totalVnd: cycleTotalVnd,
+      weeks: cycle.weeks,
+      roundingVnd,
+      weekSplit: "even",
+    }))[weekIndex - 1]!;
+  const weekSpentVnd = record.categories.reduce(
+    (sum, c) => sum + netSpentVnd(record, c.id, start, end),
+    0,
+  );
   return {
     cycle,
     weekIndex,
+    cycleTotalVnd,
+    weekLimitVnd: Math.max(0, plannedWeekVnd - deductedVnd),
+    weekSpentVnd,
     bankAccounts: record.accounts.map(toPublicAccount),
     categories,
     transactions: [...record.transactions]

@@ -22,6 +22,9 @@ const overview: Overview = {
     commitmentId: "k1",
   },
   weekIndex: 2,
+  cycleTotalVnd: 10_000_000,
+  weekLimitVnd: 2_500_000,
+  weekSpentVnd: 225_000,
   bankAccounts: [
     {
       id: "a1",
