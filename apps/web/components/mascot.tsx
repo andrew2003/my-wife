@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { artUrl, type ArtSize } from "../lib/art-url";
+import type { Mode } from "../lib/theme";
 
 /** Original wave motif with initials; stands in whenever there is no private art. */
 export function FallbackArt({ initials, label }: { initials?: string; label?: string }) {
@@ -36,6 +37,11 @@ interface MascotProps {
   /** False when no private art directory is configured. */
   available: boolean;
   initials?: string;
+  /**
+   * Site mode known on the server. `light` or `dark` renders one image of that mode; `system`
+   * (the default) renders a picture whose prefers-color-scheme source picks the dark file.
+   */
+  mode?: Mode;
 }
 
 /** The picture, or the fallback when the file is missing or failed to load. */
@@ -45,28 +51,28 @@ export function MascotView({
   alt,
   available,
   initials,
+  mode = "system",
   failed,
   onError,
 }: MascotProps & { failed: boolean; onError?: () => void }) {
   if (!available || failed) return <FallbackArt label={alt} {...(initials ? { initials } : {})} />;
+  const image = (src: string) => (
+    <img className="mascot-art" src={src} alt={alt} loading="lazy" onError={onError} />
+  );
+  if (mode !== "system") return image(artUrl(artKey, size, mode));
   return (
     <picture>
       <source media="(prefers-color-scheme: dark)" srcSet={artUrl(artKey, size, "dark")} />
-      <img
-        className="mascot-art"
-        src={artUrl(artKey, size)}
-        alt={alt}
-        loading="lazy"
-        onError={onError}
-      />
+      {image(artUrl(artKey, size))}
     </picture>
   );
 }
 
 /**
- * Art by key, size and mode. A picture element lets prefers-color-scheme pick the
- * dark file with no script; without art, or when the file does not load (for example a
- * key with no file in the art directory), the original fallback is drawn.
+ * Art by key, size and mode. In system mode a picture element lets prefers-color-scheme pick
+ * the dark file with no script and no flash; with an explicit mode one image is rendered.
+ * Without art, or when the file does not load (for example a key with no file in the art
+ * directory), the original fallback is drawn.
  */
 export function Mascot(props: MascotProps) {
   const [failed, setFailed] = useState(false);

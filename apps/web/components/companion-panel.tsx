@@ -4,15 +4,20 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { loadRemark, remarkScreen, showsCompanion } from "../lib/companion";
 import type { Locale } from "../lib/i18n";
+import type { Mode, Skin } from "../lib/theme";
 import { CompanionPanelView, type CompanionStatus } from "./companion-panel-view";
 
 /** Loads the remark of the current screen; renders nothing on the dashboard and focus session. */
 export function CompanionPanel({
   locale,
   artAvailable,
+  skin,
+  mode,
 }: {
   locale: Locale;
   artAvailable: boolean;
+  skin?: Skin;
+  mode?: Mode;
 }) {
   // No router context (a bare render) counts as the dashboard: no panel.
   const pathname = usePathname() ?? "/";
@@ -49,6 +54,8 @@ export function CompanionPanel({
       status={current.status}
       {...(current.text ? { text: current.text } : {})}
       artAvailable={artAvailable}
+      {...(skin ? { skin } : {})}
+      {...(mode ? { mode } : {})}
     />
   );
 }

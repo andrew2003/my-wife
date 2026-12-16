@@ -4,6 +4,7 @@ import type {
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from "react";
+import { digitsOnly } from "../../lib/money-input";
 import { cx } from "./cx";
 
 interface FieldChrome {
@@ -47,6 +48,42 @@ export function Input({ id, label, hint, error, className, ...rest }: InputProps
       <input
         {...rest}
         id={id}
+        className={cx("mw-input", className)}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(id, hint, error)}
+      />
+    </Field>
+  );
+}
+
+export type MoneyInputProps = FieldChrome &
+  Omit<InputHTMLAttributes<HTMLInputElement>, "id" | "type" | "value" | "onChange"> & {
+    /** Digits only (integer VND). */
+    value: string;
+    onValueChange: (digits: string) => void;
+  };
+
+/** Money field: a text input with a numeric keypad that keeps digits only. */
+export function MoneyInput({
+  id,
+  label,
+  hint,
+  error,
+  className,
+  value,
+  onValueChange,
+  ...rest
+}: MoneyInputProps) {
+  return (
+    <Field id={id} label={label} hint={hint} error={error}>
+      <input
+        {...rest}
+        id={id}
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        value={value}
+        onChange={(e) => onValueChange(digitsOnly(e.target.value))}
         className={cx("mw-input", className)}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy(id, hint, error)}

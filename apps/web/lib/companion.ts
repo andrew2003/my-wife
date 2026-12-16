@@ -1,5 +1,6 @@
 import { RemarkResponseSchema } from "@my-wife/contracts";
 import type { Locale } from "./i18n";
+import type { Skin } from "./theme";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -48,4 +49,16 @@ export async function loadRemark(
   } catch {
     return { status: "error" };
   }
+}
+
+const FULL_FIGURE: Record<Skin, string> = {
+  navy: "dress-full",
+  hanfu: "hanfu-full",
+  silver: "silver-full",
+  street: "street-full",
+};
+
+/** Art key of the full-length figure of the active skin (the dark file is chosen by mode). */
+export function companionArtKey(skin: Skin): string {
+  return FULL_FIGURE[skin];
 }

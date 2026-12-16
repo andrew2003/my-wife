@@ -1,3 +1,5 @@
+import { companionArtKey } from "../lib/companion";
+import { DEFAULT_SKIN, type Mode, type Skin } from "../lib/theme";
 import { translate, type Locale } from "../lib/i18n";
 import { Mascot } from "./mascot";
 import { SpeechBubble } from "./speech-bubble";
@@ -10,11 +12,15 @@ export function CompanionPanelView({
   status,
   text,
   artAvailable,
+  skin = DEFAULT_SKIN,
+  mode,
 }: {
   locale: Locale;
   status: CompanionStatus;
   text?: string;
   artAvailable: boolean;
+  skin?: Skin;
+  mode?: Mode;
 }) {
   const shown =
     status === "ready" && text
@@ -24,16 +30,20 @@ export function CompanionPanelView({
         : translate(locale, "companion.fallback");
   return (
     <aside className="companion-panel" aria-label={translate(locale, "companion.label")}>
+      <span className="companion-halo" aria-hidden="true" />
       <SpeechBubble
         {...(shown ? { text: shown } : {})}
         typingLabel={translate(locale, "companion.loading")}
       />
-      <Mascot
-        artKey="chibi-greet"
-        size="medium"
-        alt={translate(locale, "companion.art_alt")}
-        available={artAvailable}
-      />
+      <div className="companion-figure">
+        <Mascot
+          artKey={companionArtKey(skin)}
+          size="large"
+          alt={translate(locale, "companion.art_alt")}
+          available={artAvailable}
+          {...(mode ? { mode } : {})}
+        />
+      </div>
     </aside>
   );
 }

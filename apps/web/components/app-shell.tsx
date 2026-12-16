@@ -34,7 +34,12 @@ export function AppShell({
         />
         <div className="shell-body">
           <div className="shell-content content">{children}</div>
-          <CompanionPanel locale={locale} artAvailable={artDirectory(process.env) !== null} />
+          <CompanionPanel
+            locale={locale}
+            skin={skin}
+            mode={mode}
+            artAvailable={artDirectory(process.env) !== null}
+          />
         </div>
         <ProductTour locale={locale} />
         <LocaleCookieSync profileLocale={user.locale} />
