@@ -379,11 +379,11 @@ Known note: 1024 px is not a required width for Settings; the menu stays a left 
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| Own commands: list (name, group, description, on or off) | `GET /api/ai/commands/custom` | `ListCustomCommandsResponseSchema` | ai | OK; on or off field F (gap B-34) |
-| Own commands: create (two steps, three kinds), preview | `POST /api/ai/commands/custom`, `POST /api/ai/commands/custom/try` | `CustomCommandInputSchema` | ai | OK |
-| Own commands: edit, switch on or off | none | none | ai | R (gap B-34) |
-| Own commands: delete | `DELETE /api/ai/commands/custom/:name` | schema missing | ai | C |
-| System commands: name, aliases, description, group | `GET /api/notify/commands/suggest` | response schema missing; aliases and groups not confirmed | notify | C |
+| Own commands: list (name, group, description, on or off) | `GET /api/ai/commands/custom` | `ListCustomCommandsResponseSchema` (`enabled` per command) | ai | OK (B-34 and B-39 closed by #797; own commands persist in `commands.custom`, sample `/hop` seeded) |
+| Own commands: create (two steps, three kinds), preview | `POST /api/ai/commands/custom`, `POST /api/ai/commands/custom/try` | `CustomCommandInputSchema`; reply `CustomCommandMutationResponseSchema`, errors `CommandRouteErrorResponseSchema` | ai | OK (G-C1 closed for these routes by #797, ADR 0045) |
+| Own commands: edit, switch on or off (one atomic call) | `PUT /api/ai/commands/custom/:name` | `ReplaceCustomCommandRequestSchema`, `CustomCommandMutationResponseSchema` | ai | OK (B-34 closed by #797) |
+| Own commands: delete | `DELETE /api/ai/commands/custom/:name` | `CustomCommandMutationResponseSchema`, `CommandRouteErrorResponseSchema` | ai | OK |
+| System commands: name, aliases, description key, on or off, group | `GET /api/ai/commands/system` | `ListSystemCommandsResponseSchema` | ai | OK (B-40 closed by #797) |
 | "Try a command" result | none | none | ai, notify | R (gap B-34) |
 | Time zone: saved zone, choices | `GET`/`PUT /api/settings` | key `calendar.time_zone` | identity | OK |
 | Time zone: what was re-synced after a change | `GET /api/settings/time-zone-switch` | response schema missing | identity | C |
@@ -406,7 +406,7 @@ Known note: 1024 px is not a required width for Settings; the menu stays a left 
 
 ## Contract and route problems that cut across screens
 
-- **G-C1 (blocking):** most read routes the web needs return a service-local type and have no response schema in `packages/contracts`, so the web cannot use contract types and the route-contract test (`60-web.md` acceptance 7) cannot validate them. Routes: `GET /budget/sheet`, `/budget/transfers`, `/budget/plan/checks`, `/budget/over-limit`, `/bank-mail-settings`, `/forwarding/pending`, `/routines`, `/timetable-rows`, `/timetable-rows/day/:date`, `/days-off`, `/checklist`, `/weeks/current`, `/weeks/:id/review`, `/sessions/active`, `/sessions/:id`, `/wake/today`, `/sync/calendar/status`, `/channels/telegram`, `/commands/suggest`, `/onboarding/checklist`, `/onboarding/progress`, `/settings/time-zone-switch`, `/contracts/status`, `/keys`; and the request or response of `PUT /profile/locale`, `POST /remarks` (issue #787), `POST /onboarding/setup-answers`, `POST /faults/:id/answer`, `POST /tasks/:id/finish-early`, `/leave`, `POST /budget/transactions/:id/category`, timetable row writes, `DELETE /commands/custom/:name`. Changing contracts needs an ADR.
+- **G-C1 (blocking):** most read routes the web needs return a service-local type and have no response schema in `packages/contracts`, so the web cannot use contract types and the route-contract test (`60-web.md` acceptance 7) cannot validate them. Routes: `GET /budget/sheet`, `/budget/transfers`, `/budget/plan/checks`, `/budget/over-limit`, `/bank-mail-settings`, `/forwarding/pending`, `/routines`, `/timetable-rows`, `/timetable-rows/day/:date`, `/days-off`, `/checklist`, `/weeks/current`, `/weeks/:id/review`, `/sessions/active`, `/sessions/:id`, `/wake/today`, `/sync/calendar/status`, `/channels/telegram`, `/commands/suggest`, `/onboarding/checklist`, `/onboarding/progress`, `/settings/time-zone-switch`, `/contracts/status`, `/keys`; and the request or response of `PUT /profile/locale`, `POST /remarks` (issue #787), `POST /onboarding/setup-answers`, `POST /faults/:id/answer`, `POST /tasks/:id/finish-early`, `/leave`, `POST /budget/transactions/:id/category`, timetable row writes, `DELETE /commands/custom/:name` (command routes closed by #797). Changing contracts needs an ADR.
 - **Demo seed (blocking for parity):** the demo seed does not hold the canvas sample data (for example the canvas categories Food `AU`, Transport `DL`, Housing and bills `NH`, Eating out `AN` with their cycle amounts, the 16/11 to 13/12 cycle of 10.000.000 ₫, the six blocks of 28 November). The seed must be aligned, with a made-up bank account only, before value-by-value parity is possible (gap B-36).
 
 ## Backend gaps
@@ -448,7 +448,9 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-31 | No per-day done or missed history for the routine week strip | routines | schedule |
 | B-32 | The inbox does not hold the user's own messages, so the conversation cannot be shown | messages | notify, ai |
 | B-33 | No route to answer a quick reply (`/api/notify/questions/answer` does not exist) | messages | notify |
-| B-34 | Own commands cannot be edited or switched on and off; no "try a command" result route | settings | ai |
+| B-34 | Closed by #797 for edit and switch (`PUT /api/ai/commands/custom/:name`); a "try a command" result route is still missing | settings | ai |
+| B-39 | Closed by #797: own commands and overrides persist in `commands.custom` and `commands.overrides`; sample `/hop` seeded | settings | ai |
+| B-40 | Closed by #797: `GET /api/ai/commands/system` lists every system command with its group | settings | ai |
 | B-35 | No route lists the models a key can use with the list update time | settings | ai |
 | B-36 | Demo seed does not match the canvas sample data (home: no tasks or routine rows on 28 November, no action items, cycle not pinned to 16/11 to 13/12 with week 2 and the spent share of the bar) | all | budget, schedule, rules, notify |
 | B-37 | No route gives today's routine rows (wake-up, meals, bedtime) with their state and reminder time, so the home wheel and the schedule day cannot show them beside the tasks | home, schedule today | schedule |
