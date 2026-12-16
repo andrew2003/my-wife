@@ -47,7 +47,7 @@ describe("companion facts", () => {
   it("publishes, reads and clears the facts of a screen", async () => {
     const facts = await import("../lib/companion-facts");
     expect(facts.screenNeedsFacts("schedule")).toBe(true);
-    expect(facts.screenNeedsFacts("budget")).toBe(false);
+    expect(facts.screenNeedsFacts("inbox")).toBe(false);
     expect(facts.readRemarkFacts("schedule")).toBeUndefined();
     let calls = 0;
     const stop = facts.subscribeRemarkFacts(() => (calls += 1));

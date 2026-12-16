@@ -1,4 +1,5 @@
 import {
+  BudgetOverviewResponseSchema,
   ListPenaltiesResponseSchema,
   OpenAppealResponseSchema,
   type PenaltyLedgerEntry,
@@ -64,5 +65,23 @@ export async function submitAppeal(
     return parsed.success && parsed.data.ok;
   } catch {
     return false;
+  }
+}
+
+export type PenaltyAccount = { name: string; code: string };
+
+/** The `penalty_savings` account a due penalty is paid into; null when it cannot be read. */
+export async function loadPenaltyAccount(
+  doFetch: (url: string, init?: RequestInit) => Promise<Response> = fetch,
+): Promise<PenaltyAccount | null> {
+  try {
+    const res = await doFetch("/api/budget/overview", { cache: "no-store" });
+    if (!res.ok) return null;
+    const parsed = BudgetOverviewResponseSchema.safeParse(await res.json());
+    if (!parsed.success || !parsed.data.ok) return null;
+    const account = parsed.data.data.bankAccounts.find((a) => a.kind === "penalty_savings");
+    return account ? { name: account.name, code: account.code } : null;
+  } catch {
+    return null;
   }
 }

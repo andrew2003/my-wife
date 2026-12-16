@@ -53,6 +53,10 @@ interface Palette {
   okInk: string;
   /** Late and delete ink of the canvas (the delete button of a command). */
   lateInk: string;
+  /** Background of late and unknown rows and chips. */
+  lateBg: string;
+  /** Empty part of a progress bar. */
+  track: string;
   /** The knob of a switch: white in both modes. */
   knob: string;
   /** Page background gradient of the canvas; `bg` stays the flat fallback for contrast. */
@@ -88,6 +92,8 @@ const LIGHT_BASE = {
   okBg: "#E7F6EE",
   okInk: "#17694A",
   lateInk: "#9A3D0B",
+  lateBg: "#FFF0E6",
+  track: "#E3E8F4",
   knob: "#FFFFFF",
 };
 
@@ -108,6 +114,8 @@ const DARK_BASE = {
   okBg: "rgb(52 199 137 / 0.16)",
   okInk: "#7FE0B4",
   lateInk: "#FFB38A",
+  lateBg: "rgba(255,140,80,0.16)",
+  track: "#1E2754",
   knob: "#FFFFFF",
 };
 
@@ -148,6 +156,7 @@ const BASE_PALETTES: Record<
     },
     dark: {
       ...DARK_BASE,
+      track: "#1F2B5A",
       bg: "#0F1A3A",
       surface: "#18254D",
       primary: "#9CC3F0",
@@ -169,6 +178,7 @@ const BASE_PALETTES: Record<
     },
     dark: {
       ...DARK_BASE,
+      track: "#1F2766",
       bg: "#12142B",
       surface: "#1C1F3D",
       primary: "#A3ADFF",
@@ -190,6 +200,7 @@ const BASE_PALETTES: Record<
     },
     dark: {
       ...DARK_BASE,
+      track: "#20243A",
       bg: "#0B0B10",
       surface: "#17171F",
       primary: "#FFFFFF",
@@ -291,6 +302,8 @@ const COLOR_VARS: Record<keyof Palette, string> = {
   okBg: "--mw-color-ok-bg",
   okInk: "--mw-color-ok-ink",
   lateInk: "--mw-late-ink",
+  lateBg: "--mw-late-bg",
+  track: "--mw-track",
   knob: "--mw-color-knob",
   bgImage: "--mw-bg-image",
   hero: "--mw-hero",
