@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IdSchema, IsoDateTimeSchema, okOrError } from "../common";
 import {
+  CalendarProviderSchema,
   CellRejectReasonSchema,
   ConflictWinnerSchema,
   SheetKindSchema,
@@ -59,3 +60,23 @@ export const ReadbackConflictRecordSchema = z.object({
   winner: ConflictWinnerSchema,
   resolvedAt: IsoDateTimeSchema,
 });
+
+/** Connection state of one calendar provider (ADR 0050). Never carries tokens or error text. */
+export const CalendarProviderStatusSchema = z.object({
+  connected: z.boolean(),
+  /** UTC time of the last sync run of this provider, or null before the first one. */
+  lastSyncedAt: IsoDateTimeSchema.nullable(),
+  lastResult: z.enum(["ok", "failed"]).nullable(),
+});
+export type CalendarProviderStatus = z.infer<typeof CalendarProviderStatusSchema>;
+
+/** One entry per provider of `CalendarProviderSchema`. */
+export const CalendarStatusResponseSchema = okOrError(
+  z.object(
+    Object.fromEntries(CalendarProviderSchema.options.map((p) => [p, CalendarProviderStatusSchema])) as Record<
+      z.infer<typeof CalendarProviderSchema>,
+      typeof CalendarProviderStatusSchema
+    >,
+  ),
+);
+export type CalendarStatusResponse = z.infer<typeof CalendarStatusResponseSchema>;

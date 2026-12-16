@@ -28,6 +28,7 @@ import {
   RemarkResponseSchema,
   SessionResponseSchema,
   StartLinkResponseSchema,
+  CalendarStatusResponseSchema,
   SyncStatusResponseSchema,
   UpdateSettingResponseSchema,
 } from "@my-wife/contracts";
@@ -139,7 +140,10 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/monitor/tickets/open", "monitor"),
   // sync
   r("GET", "/api/sync/status", "sync", SyncStatusResponseSchema, { links: [] }),
-  r("GET", "/api/sync/calendar/status", "sync"),
+  r("GET", "/api/sync/calendar/status", "sync", CalendarStatusResponseSchema, {
+    google: { connected: true, lastSyncedAt: "2026-12-16T03:00:00.000Z", lastResult: "ok" },
+    apple: { connected: false, lastSyncedAt: null, lastResult: null },
+  }),
   r("POST", "/api/sync/calendar/now", "sync"),
   r("POST", "/api/sync/link/start", "sync", StartLinkResponseSchema, {
     authorizationUrl: "https://accounts.example.com/auth",

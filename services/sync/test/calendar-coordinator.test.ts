@@ -232,7 +232,7 @@ describe("routes", () => {
       url: "/sync/calendar/status",
       headers: { "x-user-id": "u1" },
     });
-    expect(st.json().data.google.ok).toBe(true);
+    expect(st.json().data.google.lastResult).toBe("ok");
   });
 });
 

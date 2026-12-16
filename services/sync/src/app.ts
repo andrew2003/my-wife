@@ -183,7 +183,7 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
     app.get("/sync/calendar/status", async (req, reply) => {
       const user = calendarUser(req.headers["x-user-id"]);
       if (!user) return reply.code(401).send(unauthorized());
-      return { ok: true, data: coordinator.status(user) };
+      return { ok: true, data: await coordinator.connectionStatus(user) };
     });
 
     app.get("/sync/calendar/reconciliation", async (req, reply) => {
