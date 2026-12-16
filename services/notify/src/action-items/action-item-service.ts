@@ -1,4 +1,10 @@
-import { SETTINGS, type ActionItem, type ServiceName } from "@my-wife/contracts";
+import {
+  SETTINGS,
+  type ActionItem,
+  type ActionItemKind,
+  type ActionItemReport,
+  type ServiceName,
+} from "@my-wife/contracts";
 
 /** Per-user value read from the settings registry. */
 export interface ActionItemSettings {
@@ -16,7 +22,7 @@ export interface ActionItemServiceDeps {
 
 export interface ActionItemService {
   /** Replaces the owner's complete set; items it no longer reports are resolved and gone. */
-  sync(userId: string, ownerService: ServiceName, items: ActionItem[]): Promise<void>;
+  sync(userId: string, ownerService: ServiceName, items: ActionItemReport[]): Promise<void>;
   list(userId: string): Promise<ActionItem[]>;
   /**
    * The digest rule: sends one digest of the items not yet messaged (plus those whose due time
@@ -33,7 +39,9 @@ interface Tracked {
 }
 
 const HOUR_MS = 3_600_000;
-const keyOf = (item: ActionItem) => `${item.ownerService}:${item.kind}:${item.ref}`;
+/** Everything on the list waits for the user; leftover optional setup is not pressing (ADR 0058). */
+const isUrgentByDefault = (kind: ActionItemKind) => kind !== "setup_incomplete";
+const keyOf = (item: ActionItemReport) => `${item.ownerService}:${item.kind}:${item.ref}`;
 
 export function createActionItemService(deps: ActionItemServiceDeps): ActionItemService {
   const byUser = new Map<string, Map<string, Tracked>>();
@@ -57,7 +65,12 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
         const known = tracked.get(key);
         // A changed due time restarts the reminder; the first message is never repeated.
         const dueReminded = known && known.item.dueAt === item.dueAt ? known.dueReminded : false;
-        tracked.set(key, { item, messaged: known?.messaged ?? false, dueReminded });
+        const open: ActionItem = {
+          ...item,
+          openedAt: item.openedAt ?? known?.item.openedAt ?? deps.now().toISOString(),
+          urgent: item.urgent ?? isUrgentByDefault(item.kind),
+        };
+        tracked.set(key, { item: open, messaged: known?.messaged ?? false, dueReminded });
       }
     },
 
