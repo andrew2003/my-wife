@@ -2,6 +2,7 @@ import { MemorySampleBudgetStore, MemoryWeeklyMenuStore } from "@my-wife/budget"
 import { loadConfig } from "@my-wife/config";
 import { createMemoryStore } from "@my-wife/identity";
 import { MemoryIngestStore } from "@my-wife/ingest";
+import { InMemoryPenaltyStore } from "@my-wife/rules";
 import {
   createMemoryLedgerStore,
   createMemoryPlanStore,
@@ -58,6 +59,7 @@ if (demoNow && Number.isNaN(demoNow.getTime()))
   throw new Error("DEMO_NOW must be an ISO 8601 date-time");
 const now = () => demoNow ?? new Date();
 const receiptStore = new MemoryIngestStore();
+const penaltyStore = new InMemoryPenaltyStore();
 if (demoLogin) {
   await seedDemoData({
     userId: DEMO_USER_ID,
@@ -67,6 +69,7 @@ if (demoLogin) {
     planStore,
     schedule: scheduleStores,
     receipts: receiptStore,
+    penalties: penaltyStore,
   });
 }
 // Google connected with a recent sync, Apple not: what the Schedule chips show on the canvas.
@@ -105,6 +108,7 @@ const runner = await startAll(config, {
     timetableRows: scheduleStores.timetableRows,
     ...(demoNow ? { now } : {}),
   },
+  rules: { penaltyStore },
   ingest: { store: receiptStore },
   sync: { links: syncLinks, coordinator: calendar, now },
   ai: aiDemoOptions(process.env),
