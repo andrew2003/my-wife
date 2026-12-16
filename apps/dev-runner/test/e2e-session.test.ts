@@ -6,7 +6,7 @@ import { loadConfig } from "@my-wife/config";
 import { createApp as createGateway } from "@my-wife/gateway";
 import { createMemoryStore } from "@my-wife/identity";
 import { startAll, type Runner } from "../src/runner";
-import { E2E_USER_EMAIL, seedE2eSession } from "../src/e2e-session";
+import { E2E_USER_EMAIL, E2E_WALK_USER_EMAIL, seedE2eSession } from "../src/e2e-session";
 
 const SECRET = "s".repeat(40);
 let dir: string;
@@ -97,9 +97,21 @@ describe("seedE2eSession", () => {
       url: "/api/me",
       headers: { cookie: `mw_session=${value}` },
     });
-    await gateway.close();
     expect(res.statusCode).toBe(200);
     expect(res.json().data.user.email).toBe(E2E_USER_EMAIL);
+    // The walkthrough account is a separate user with its own cookie file.
+    expect((await stat(`${file}.walk`)).mode & 0o777).toBe(0o600);
+    const walk = (await readFile(`${file}.walk`, "utf8")).trim();
+    for (const spy of logs) expect(JSON.stringify(spy.mock.calls)).not.toContain(walk);
+    const walkRes = await gateway.inject({
+      method: "GET",
+      url: "/api/me",
+      headers: { cookie: `mw_session=${walk}` },
+    });
+    await gateway.close();
+    expect(walkRes.statusCode).toBe(200);
+    expect(walkRes.json().data.user.email).toBe(E2E_WALK_USER_EMAIL);
+    expect(walkRes.json().data.user.id).not.toBe(res.json().data.user.id);
     vi.restoreAllMocks();
   });
 });
