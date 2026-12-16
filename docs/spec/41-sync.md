@@ -35,7 +35,7 @@ Calendar rules (owner decision):
 
 Acceptance of calendar sync is tested against real Google and Apple calendars of a test account, not only against mocks.
 
-Exports: the timetable and the budget history (per week and per cycle) can be exported to a Google Sheet on demand; an export is a one-way write of a new tab and is never read back.
+Exports: the timetable and the budget history (per week and per cycle) can be exported to a Google Sheet on demand; an export is a one-way write and is never read back. A timetable export overwrites the tabs of one timetable spreadsheet; a history export adds new tabs and keeps the earlier ones (ADR 0055).
 
 Importing existing Google Calendar events as busy blocks is after the demo.
 
