@@ -26,5 +26,5 @@ per-category figures, and the web may not compute money.
 
 - The change only adds fields; readers that ignore unknown fields are unaffected.
 - The route-contract test validates the overview response.
-- The category rows of the same response still show outgoing spending without refunds, so after
-  a refund their sum is higher than `weekSpentVnd`.
+- The category rows of the same response are net of refunds too (#853), so they add up to
+  `weekSpentVnd`.

@@ -46,18 +46,7 @@ export function buildOverview(
       record.limitAdjustments,
     );
     deductedVnd += base - weeklyLimitVnd;
-    const spentVnd = record.transactions
-      .filter((t) => {
-        const at = Date.parse(t.occurredAt);
-        return (
-          t.cycleId === cycle.id &&
-          t.categoryId === category.id &&
-          t.direction === "out" &&
-          at >= start &&
-          at < end
-        );
-      })
-      .reduce((sum, t) => sum + t.amountVnd, 0);
+    const spentVnd = netSpentVnd(record, category.id, start, end);
     return { category, weeklyLimitVnd, spentVnd, remainingVnd: weeklyLimitVnd - spentVnd };
   });
   // A record without a stored plan (older data) has the sum of its categories, split evenly.
@@ -70,10 +59,7 @@ export function buildOverview(
       roundingVnd,
       weekSplit: "even",
     }))[weekIndex - 1]!;
-  const weekSpentVnd = record.categories.reduce(
-    (sum, c) => sum + netSpentVnd(record, c.id, start, end),
-    0,
-  );
+  const weekSpentVnd = categories.reduce((sum, c) => sum + c.spentVnd, 0);
   return {
     cycle,
     weekIndex,
