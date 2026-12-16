@@ -1237,16 +1237,6 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
   };
   const isWeekSplit = (v: unknown): v is WeekSplit => v === "even" || v === "manual";
   const isPosInt = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
-  const isZone = (v: unknown): v is string => {
-    if (typeof v !== "string" || !v) return false;
-    try {
-      new Intl.DateTimeFormat("en-CA", { timeZone: v });
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
   return async function onOnboardingStepCompleted(event: EventEnvelope): Promise<void> {
     if (event.type !== "onboarding.step_completed") return;
     const { step } = (event as EventEnvelope<"onboarding.step_completed">).payload;
@@ -1318,7 +1308,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
       id: deps.newId(),
       sequence: 1,
       weeks,
-      firstDay: localDate(now, pick(values, "calendar.time_zone", isZone)),
+      firstDay: localDate(now, timeZoneFrom(values)),
       state: "draft",
       openedAt: null,
       closedAt: null,
@@ -1374,6 +1364,20 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
       pendingLegs: [],
     };
   }
+}
+
+/** The user's time zone setting, or the registry default when missing or invalid. */
+export function timeZoneFrom(settings: Partial<Record<SettingKey, unknown>>): string {
+  const v = settings["calendar.time_zone"];
+  if (typeof v === "string" && v) {
+    try {
+      new Intl.DateTimeFormat("en-CA", { timeZone: v });
+      return v;
+    } catch {
+      // not an IANA zone
+    }
+  }
+  return SETTINGS["calendar.time_zone"].default;
 }
 
 /** ISO date (YYYY-MM-DD) of `at` in the given IANA time zone. */

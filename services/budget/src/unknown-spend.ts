@@ -101,6 +101,27 @@ function bookAnomalyTransaction(
   };
 }
 
+/** Pure: the categories a user can pick for unknown spend: the `variable` ones. */
+export function offeredCategories<C extends { kind: string }>(categories: readonly C[]): C[] {
+  return categories.filter((c) => c.kind === "variable");
+}
+
+/**
+ * Pure: the open unknown expenses of the current cycle that are not booked yet, so they can be
+ * added to the spending totals without counting money twice.
+ */
+export function unbookedUnknownExpenses(
+  record: Pick<SampleBudgetRecord, "cycle" | "transactions" | "anomalies">,
+): AnomalyRecord[] {
+  const booked = new Set(record.transactions.map((t) => t.bankTransactionRef));
+  return record.anomalies.filter(
+    (a) =>
+      a.state === "open" &&
+      a.cycleId === record.cycle.id &&
+      !booked.has(a.receipt.bankTransactionRef),
+  );
+}
+
 /**
  * Pure: the first `want` category (by `wantOrder`) whose remaining balance covers the amount,
  * else the first `want` category; undefined when the user has none (spec 10 section 7).
@@ -190,8 +211,7 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
  * publish is retried by the next delivery of the same event.
  */
 export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
-  const offered = (record: SampleBudgetRecord) =>
-    record.categories.filter((c) => c.kind === "variable");
+  const offered = (record: SampleBudgetRecord) => offeredCategories(record.categories);
 
   const announceOpened = async (userId: string, record: SampleBudgetRecord, a: AnomalyRecord) => {
     const question = {

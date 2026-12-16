@@ -1,7 +1,8 @@
 import { toPublicAccount } from "./bank-accounts";
 import { SETTINGS, type BudgetOverviewResponse, type SettingKey } from "@my-wife/contracts";
-import type { SampleBudgetRecord } from "./onboarding";
-import { effectiveWeeklyLimit, netSpentVnd } from "./overspend";
+import { localDate, type SampleBudgetRecord } from "./onboarding";
+import { effectiveWeeklyLimit, netSpentVnd, netSpentWhere } from "./overspend";
+import { offeredCategories, unbookedUnknownExpenses } from "./unknown-spend";
 import { buildWeekLimits, weeklyLimitsForRecord } from "./cycle-plan";
 
 const DAY_MS = 86_400_000;
@@ -24,19 +25,25 @@ function weekOf(record: SampleBudgetRecord, occurredAt: string): number {
 
 /**
  * Pure: the overview of the user's cycle at `now` (ADR 0012). Limits follow the weekly plan
- * with deductions from earlier overspends; `roundingVnd` is the user's setting.
+ * with deductions from earlier overspends; `roundingVnd` and `timeZone` are the user's settings.
+ * The cycle, week and today totals also hold the open unknown expenses, which have no category
+ * yet (ADR 0061). Weeks are UTC days; "today" is the day of `now` in `timeZone`.
  */
 export function buildOverview(
   record: SampleBudgetRecord,
   now: Date,
   roundingVnd: number,
+  timeZone: string = SETTINGS["calendar.time_zone"].default,
 ): OverviewData {
   const { cycle } = record;
   const weekIndex = currentWeekIndex(cycle.firstDay, cycle.weeks, now);
   const start = dayStart(cycle.firstDay) + (weekIndex - 1) * WEEK_DAYS * DAY_MS;
   // The last week also takes any instant after the cycle's nominal end.
   const end = weekIndex === cycle.weeks ? Infinity : start + WEEK_DAYS * DAY_MS;
+  const today = localDate(now, timeZone);
+  const isToday = (occurredAt: string) => localDate(new Date(occurredAt), timeZone) === today;
   let deductedVnd = 0;
+  let todaySpentVnd = 0;
   const categories = record.categories.map((category) => {
     const base = weeklyLimitsForRecord(record, category.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
     const weeklyLimitVnd = effectiveWeeklyLimit(
@@ -47,7 +54,16 @@ export function buildOverview(
     );
     deductedVnd += base - weeklyLimitVnd;
     const spentVnd = netSpentVnd(record, category.id, start, end);
-    return { category, weeklyLimitVnd, spentVnd, remainingVnd: weeklyLimitVnd - spentVnd };
+    const cycleSpentVnd = netSpentWhere(record, category.id, () => true);
+    todaySpentVnd += netSpentWhere(record, category.id, isToday);
+    return {
+      category,
+      weeklyLimitVnd,
+      spentVnd,
+      remainingVnd: weeklyLimitVnd - spentVnd,
+      cycleSpentVnd,
+      cycleRemainingVnd: category.cycleLimitVnd - cycleSpentVnd,
+    };
   });
   // A record without a stored plan (older data) has the sum of its categories, split evenly.
   const cycleTotalVnd =
@@ -59,13 +75,24 @@ export function buildOverview(
       roundingVnd,
       weekSplit: "even",
     }))[weekIndex - 1]!;
-  const weekSpentVnd = categories.reduce((sum, c) => sum + c.spentVnd, 0);
+  let weekSpentVnd = categories.reduce((sum, c) => sum + c.spentVnd, 0);
+  let cycleSpentVnd = categories.reduce((sum, c) => sum + c.cycleSpentVnd, 0);
+  for (const { receipt } of unbookedUnknownExpenses(record)) {
+    const at = Date.parse(receipt.occurredAt);
+    cycleSpentVnd += receipt.amountVnd;
+    if (at >= start && at < end) weekSpentVnd += receipt.amountVnd;
+    if (isToday(receipt.occurredAt)) todaySpentVnd += receipt.amountVnd;
+  }
+  const offeredCategoryIds = offeredCategories(record.categories).map((c) => c.id);
   return {
     cycle,
     weekIndex,
     cycleTotalVnd,
     weekLimitVnd: Math.max(0, plannedWeekVnd - deductedVnd),
     weekSpentVnd,
+    cycleSpentVnd,
+    cycleRemainingVnd: cycleTotalVnd - cycleSpentVnd,
+    todaySpentVnd,
     bankAccounts: record.accounts.map(toPublicAccount),
     categories,
     transactions: [...record.transactions]
@@ -90,7 +117,17 @@ export function buildOverview(
       })),
     anomalies: record.anomalies
       .filter((a) => a.state === "open")
-      .map((a) => ({ id: a.id, kind: a.kind, subjectRef: `receipt:${a.receiptId}` })),
+      .map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        subjectRef: `receipt:${a.receiptId}`,
+        expense: {
+          amountVnd: a.receipt.amountVnd,
+          occurredAt: a.receipt.occurredAt,
+          memo: a.receipt.memo,
+          offeredCategoryIds,
+        },
+      })),
   };
 }
 

@@ -154,24 +154,34 @@ export function weekIndexOf(cycleFirstDay: string, firstDay: string): number | u
   return days / WEEK_DAYS + 1;
 }
 
-/**
- * Pure: spending of one category in `[start, end)` (epoch ms) of the current cycle. A refund
- * restores the category by `restoredVnd` (spec 10 section 5); one linked to an original outside
- * this cycle restores nothing, as in `getCategoryBalances`. Never below 0.
- */
+/** Pure: `netSpentWhere` for the instants in `[start, end)` (epoch ms). */
 export function netSpentVnd(
   record: Pick<SampleBudgetRecord, "cycle" | "transactions">,
   categoryId: string,
   start: number,
   end: number,
 ): number {
+  return netSpentWhere(record, categoryId, (occurredAt) => {
+    const at = Date.parse(occurredAt);
+    return at >= start && at < end;
+  });
+}
+
+/**
+ * Pure: spending of one category of the current cycle, over the transactions whose instant
+ * `isInWindow` accepts. A refund restores the category by `restoredVnd` (spec 10 section 5); one
+ * linked to an original outside this cycle restores nothing, as in `getCategoryBalances`. Never
+ * below 0.
+ */
+export function netSpentWhere(
+  record: Pick<SampleBudgetRecord, "cycle" | "transactions">,
+  categoryId: string,
+  isInWindow: (occurredAt: string) => boolean,
+): number {
   const inCategory = record.transactions.filter(
     (t) => t.cycleId === record.cycle.id && t.categoryId === categoryId,
   );
-  const inWindow = inCategory.filter((t) => {
-    const at = Date.parse(t.occurredAt);
-    return at >= start && at < end;
-  });
+  const inWindow = inCategory.filter((t) => isInWindow(t.occurredAt));
   const outVnd = inWindow
     .filter((t) => t.direction === "out")
     .reduce((sum, t) => sum + t.amountVnd, 0);
