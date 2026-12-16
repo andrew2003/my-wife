@@ -9,26 +9,12 @@ import { z } from "zod";
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 export type AdminIncident = z.infer<typeof IncidentSchema>;
-/**
- * The invitation list shape. The identity invitation routes are gone (ADR 0024); the admin screen
- * moves to the allowlist in the web issue that follows, until then this local shape keeps it
- * compiling.
- */
-const InvitationSchema = z.object({
-  id: z.string(),
-  email: z.string(),
-  expiresAt: z.string(),
-  usedAt: z.string().nullable(),
-  revokedAt: z.string().nullable(),
-});
-export type AdminInvitation = z.infer<typeof InvitationSchema>;
 export type AdminAuditEntry = z.infer<typeof AuditLogEntrySchema>;
 export type SenderEntry = z.infer<typeof SenderMapEntryRequestSchema>;
 export type FeatureFlag = z.infer<typeof FeatureFlagSchema>;
 
 export interface AdminData {
   incidents: AdminIncident[];
-  invitations: AdminInvitation[];
   senderMap: SenderEntry[];
   audit: AdminAuditEntry[];
 }
@@ -61,16 +47,11 @@ async function section<T extends z.ZodTypeAny>(
 const wrap = <T extends z.ZodTypeAny>(data: T) => z.object({ ok: z.literal(true), data });
 
 export async function loadAdminData(doFetch: FetchLike = fetch): Promise<AdminResult> {
-  const [incidents, invitations, senders, audit] = await Promise.all([
+  const [incidents, senders, audit] = await Promise.all([
     section(
       doFetch,
       "/api/admin/incidents",
       wrap(z.object({ incidents: z.array(IncidentSchema) })),
-    ),
-    section(
-      doFetch,
-      "/api/admin/invitations",
-      wrap(z.object({ invitations: z.array(InvitationSchema) })),
     ),
     section(
       doFetch,
@@ -83,10 +64,10 @@ export async function loadAdminData(doFetch: FetchLike = fetch): Promise<AdminRe
       wrap(z.object({ entries: z.array(AuditLogEntrySchema) })),
     ),
   ]);
-  if ([incidents, invitations, senders, audit].some((s) => s.forbidden)) {
+  if ([incidents, senders, audit].some((s) => s.forbidden)) {
     return { status: "forbidden" };
   }
-  if (!incidents.value || !invitations.value || !senders.value || !audit.value) {
+  if (!incidents.value || !senders.value || !audit.value) {
     return { status: "error" };
   }
   return {
@@ -95,7 +76,6 @@ export async function loadAdminData(doFetch: FetchLike = fetch): Promise<AdminRe
       incidents: [...incidents.value.data.incidents].sort((a, b) =>
         b.startsAt.localeCompare(a.startsAt),
       ),
-      invitations: invitations.value.data.invitations,
       senderMap: senders.value.data.entries,
       audit: audit.value.data.entries,
     },
@@ -105,8 +85,6 @@ export async function loadAdminData(doFetch: FetchLike = fetch): Promise<AdminRe
 export type AdminAction =
   | { kind: "end_incident"; id: string }
   | { kind: "cancel_incident"; id: string }
-  | { kind: "revoke_invitation"; id: string }
-  | { kind: "create_invitation"; email: string }
   | { kind: "set_flag"; userId: string; flag: FeatureFlag; enabled: boolean }
   | { kind: "save_sender"; entry: SenderEntry }
   | { kind: "remove_sender"; senderKey: string };
@@ -158,14 +136,6 @@ export async function adminAction(
       return send(doFetch, "POST", `/api/admin/incidents/${encodeURIComponent(action.id)}/end`, {});
     case "cancel_incident":
       return send(doFetch, "POST", `/api/admin/incidents/${encodeURIComponent(action.id)}/cancel`);
-    case "revoke_invitation":
-      return send(
-        doFetch,
-        "POST",
-        `/api/admin/invitations/${encodeURIComponent(action.id)}/revoke`,
-      );
-    case "create_invitation":
-      return send(doFetch, "POST", "/api/invitations", { email: action.email.trim() });
     case "set_flag":
       return send(doFetch, "PUT", "/api/admin/feature-flags", {
         userId: action.userId,

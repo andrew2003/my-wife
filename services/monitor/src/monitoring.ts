@@ -827,6 +827,39 @@ export async function giveReason(
   return { ok: true, ticket: t };
 }
 
+/**
+ * The ticket the user can still answer whose deadline comes first. `answerBy` is the end of the
+ * current escalation stage: the web prompt countdown (chat delay from ticket creation), then the
+ * silence deadline (from the delivered first send, else from ticket creation). A ticket past that
+ * deadline counts as expired, delivered or not and whether or not the urgent job has run.
+ */
+export async function findOpenTicket(
+  deps: MonitorDeps,
+  userId: string,
+  now: Date,
+): Promise<{ id: string; answerBy: string } | null> {
+  const unanswered = deps.state.tickets
+    .all()
+    .filter((t) => t.userId === userId && (t.state === "open" || t.state === "escalated"));
+  if (unanswered.length === 0) return null;
+  const delayMs = async (key: PositiveKey) =>
+    (await positiveSetting(deps, userId, key)) * SECOND_MS;
+  const chatMs = await delayMs("monitor.urgent_chat_after_seconds");
+  const silentMs = await delayMs("monitor.urgent_silent_fault_after_seconds");
+  const messages = deps.state.urgent.all();
+  const answerable = unanswered.flatMap((t) => {
+    const msg = messages.find((m) => m.ticketId === t.id);
+    const sentAt = msg?.delivered ? (msg.sentAt ?? msg.createdAt) : t.createdAt;
+    const silentBy = Date.parse(sentAt) + silentMs;
+    if (now.getTime() >= silentBy) return [];
+    const chatBy = Date.parse(t.createdAt) + chatMs;
+    const answerBy = t.state === "open" && now.getTime() < chatBy ? chatBy : silentBy;
+    return [{ id: t.id, answerBy }];
+  });
+  const due = answerable.sort((a, b) => a.answerBy - b.answerBy)[0];
+  return due ? { id: due.id, answerBy: new Date(due.answerBy).toISOString() } : null;
+}
+
 async function sendUrgentOnce(
   deps: MonitorDeps,
   msg: UrgentMessage,

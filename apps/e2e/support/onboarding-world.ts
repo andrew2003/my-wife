@@ -126,7 +126,8 @@ export async function startOnboardingWorld(opts: { start: string }) {
       call("identity", ADMIN_USER, method, path, body, "admin"),
     /**
      * Allowlists an email as the admin and signs it in: returns the new user id. First-time setup
-     * is not part of these scenarios, so the account is then marked active in the store.
+     * is not part of these scenarios, so the account is then marked active in the store and signed
+     * in again: identity publishes the owed `user.activated` at the sign-in of an active account.
      */
     createAccount: async (email: string) => {
       const added = await call(
@@ -145,6 +146,8 @@ export async function startOnboardingWorld(opts: { start: string }) {
       const id = signedIn.json!.data.user.id as string;
       const user = await store.findUserById(id);
       await store.saveUser({ ...user!, state: "active" });
+      const again = await call("identity", ADMIN_USER, "POST", "/auth/google", { idToken: email });
+      if (again.status !== 200) throw new Error(`second sign-in failed: ${again.status}`);
       return id;
     },
     /** Routes a complete event as the bus would. */

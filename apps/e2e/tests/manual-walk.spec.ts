@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { text } from "../support/locale";
 import { test as base } from "@playwright/test";
 import { DEMO_LOGIN_URL } from "../support/env";
-import { expect, test } from "../support/signed-in";
+import { expect, walkTest } from "../support/signed-in";
 
 /**
  * Final verification (#544): the manual part of docs/acceptance-guide.md, walked through by
@@ -24,8 +24,8 @@ async function opens(page: import("@playwright/test").Page, path: string, headin
   await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).toHaveCount(0);
 }
 
-test("manual guide, scenario 1: tour, questions, review, contract", async ({ page }) => {
-  await test.step("1: the tour shows, Skip closes it, the navigation is visible", async () => {
+walkTest("manual guide, scenario 1: tour, questions, review, contract", async ({ page }) => {
+  await walkTest.step("1: the tour shows, Skip closes it, the navigation is visible", async () => {
     await page.goto("/budget");
     const tour = page.getByRole("dialog", { name: text("tour.label") });
     await expect(tour).toBeVisible();
@@ -34,7 +34,7 @@ test("manual guide, scenario 1: tour, questions, review, contract", async ({ pag
     await expect(page.getByRole("navigation", { name: text("nav.label") })).toBeVisible();
   });
 
-  await test.step("1: onboarding questions, review and contract", async () => {
+  await walkTest.step("1: onboarding questions, review and contract", async () => {
     await page.goto("/onboarding");
     await expect(
       page.getByRole("heading", { level: 1, name: text("onboarding.title") }),
