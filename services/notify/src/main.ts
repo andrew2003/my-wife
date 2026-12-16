@@ -2,7 +2,7 @@ import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats } from "@my-wife/service-kit";
 import { createActionItemService } from "./action-items/action-item-service";
 import { createApp, SERVICE_NAME } from "./app";
-import { runAnomalyResolvedConsumer } from "./consumer";
+import { startNotifyConsumer } from "./consumer";
 
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
@@ -14,16 +14,17 @@ const actionItems = createActionItemService({
   sendDigest: async () => {},
 });
 const app = await createApp(config, { nats, actionItems });
-void runAnomalyResolvedConsumer({
+const consumer = await startNotifyConsumer({
   nats,
   prefix: config.natsSubjectPrefix,
-  handler: app.onAnomalyResolved,
+  handlers: app,
   log: app.log,
 });
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
-    void app.close().then(() => nats.drain());
+    consumer.stop();
+    void consumer.done.then(() => app.close()).then(() => nats.drain());
   });
 }

@@ -14,6 +14,7 @@ import { inboxKey, InMemoryInbox, type Inbox, type InboxEntry } from "./dispatch
 import {
   closeResolvedQuestion,
   InMemoryQuestionStore,
+  QuestionService,
   type QuestionStore,
 } from "./questions/question-service";
 import { InvalidBotCredentialError, type TelegramBotService } from "./channels/telegram-bots";
@@ -37,6 +38,8 @@ export type NotifyDeps = ServiceDeps & {
   questionStore?: QuestionStore;
   /** The user's command definitions (built-ins with overrides plus custom); enables autocomplete. */
   commandSource?: (userId: string) => Promise<CommandDefinition[]>;
+  /** Time is a parameter so it can be simulated; defaults to the system clock. */
+  now?: () => Date;
 };
 
 const INBOX_MAX_PAGE = 100;
@@ -91,6 +94,19 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   });
   const inbox = deps.inbox ?? new InMemoryInbox();
   const questionStore = deps.questionStore ?? new InMemoryQuestionStore();
+  const questions = new QuestionService({
+    store: questionStore,
+    clock: { now: deps.now ?? (() => new Date()) },
+    defaultLocale: config.uiLanguage,
+    // Only replies and expiry publish; neither runs through this instance yet.
+    publish: async () => {},
+    deliver: async (userId, message) => {
+      await inbox.add(userId, { message, pendingDigest: false });
+      // Thrown so the question is marked inbox only until a chat channel is wired.
+      throw new Error("no chat channel is configured");
+    },
+  });
+  app.decorate("onAsk", async (event: EventEnvelope) => questions.handleEvent(event));
   app.decorate("onAnomalyResolved", async (event: EventEnvelope) =>
     closeResolvedQuestion(questionStore, event),
   );
@@ -337,6 +353,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
 
 declare module "fastify" {
   interface FastifyInstance {
+    /** Consumer of `ask.*`; creates the question once per question id. Wired by main.ts. */
+    onAsk: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `anomaly.resolved`; closes the pending chat question. Wired by main.ts. */
     onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
   }
