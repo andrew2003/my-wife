@@ -1,196 +1,408 @@
-import type { PenaltyLedgerEntry } from "@my-wife/contracts";
-import type { Overview, PenaltiesResult } from "../lib/budget-overview";
-import type { FundingResult } from "../lib/funding";
+import type { ReactNode } from "react";
+import {
+  barPercent,
+  BUDGET_TABS,
+  cycleRange,
+  duePenalty,
+  localDayMonth,
+  todayRows,
+  type BudgetTab,
+  type Overview,
+  type PenaltiesResult,
+  type TodayRow,
+} from "../lib/budget-overview";
 import { translate, type Locale } from "../lib/i18n";
+import { formatVnd } from "../lib/money-input";
+import type { Mode } from "../lib/theme";
+import { useArt } from "./art-context";
+import { Mascot } from "./mascot";
 import { ScreenState, stateKeys } from "./screen-state";
+import { ScrollArea, Skeleton, Tabs } from "./ui";
 
-const BUDGET_OVERVIEW_STATE_KEYS = stateKeys("budget");
+const STATE_KEYS = stateKeys("budget.overview");
+const SHEET = "/budget/sheet";
 
 export type OverviewStatus = "loading" | "ready" | "empty" | "error";
 
-export interface BudgetOverviewViewProps {
+export interface OverviewViewProps {
   locale: Locale;
+  tab: BudgetTab;
   status: OverviewStatus;
   overview: Overview | null;
   penalties: PenaltiesResult;
-  /** Transfer list of the cycle; the section is hidden while it is not provided. */
-  transfers?: FundingResult;
-  /** IANA zone of the user's `calendar.time_zone`; dates are shown in it. */
-  timeZone: string;
-  onRefresh: () => void;
+  /** IANA zone of the user's `calendar.time_zone`; days and times are shown in it. */
+  zone: string;
+  /** The browser clock of the last load, passed in so the view never reads it. */
+  now: Date;
+  /** Anomaly whose category buttons are shown. */
+  openPickerId: string | null;
+  /** Anomaly whose answer is being saved. */
+  pendingId: string | null;
+  errorKey: string | null;
+  /** Content of the tabs other than the overview. */
+  panels?: Partial<Record<BudgetTab, ReactNode>>;
+  mode?: Mode;
+  onTab: (tab: BudgetTab) => void;
+  onRetry: () => void;
+  onRetryPenalties: () => void;
+  onTogglePicker: (anomalyId: string) => void;
+  onPick: (anomalyId: string, categoryId: string) => void;
 }
 
-/** Presentational budget page; loading and refreshing live in the client wrapper. */
-export function BudgetOverviewView({
-  locale,
-  status,
-  overview,
-  penalties,
-  transfers,
-  timeZone,
-  onRefresh,
-}: BudgetOverviewViewProps) {
-  const t = (key: string, params?: Record<string, string | number>) =>
-    translate(locale, key, params);
-  const money = (vnd: number) =>
-    `${new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(vnd)} ${t("budget.currency")}`;
-  const when = (iso: string) =>
-    new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
-      dateStyle: "medium",
-      timeZone,
-    }).format(new Date(iso));
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+type Props = OverviewViewProps & { t: Translate };
+type ReadyProps = Props & { overview: Overview };
 
-  if (status === "loading")
-    return <ScreenState locale={locale} kind="loading" keys={BUDGET_OVERVIEW_STATE_KEYS} />;
-  if (status === "error") {
-    return (
-      <ScreenState
-        locale={locale}
-        kind="error"
-        keys={BUDGET_OVERVIEW_STATE_KEYS}
-        onRetry={onRefresh}
-      />
-    );
-  }
-
-  if (status === "empty" || !overview)
-    return <ScreenState locale={locale} kind="empty" keys={BUDGET_OVERVIEW_STATE_KEYS} />;
-
-  const names = new Map(overview.categories.map((c) => [c.category.id, c.category.name]));
-  const penaltyAccount = overview.bankAccounts.find((a) => a.kind === "penalty_savings");
-
-  const penaltyCard = (p: PenaltyLedgerEntry) => (
-    <li key={p.id} className="budget-penalty">
-      <p>
-        <strong>{t("budget.penalty.amount")}</strong> {money(p.amountVnd)}
-      </p>
-      {p.dueDate ? (
-        <p>
-          <strong>{t("budget.penalty.due")}</strong> {when(p.dueDate)}
-        </p>
-      ) : null}
-      <p>
-        <strong>{t("budget.penalty.code")}</strong> <code>{p.transferCode}</code>
-      </p>
-      {penaltyAccount ? (
-        <p>
-          <strong>{t("budget.penalty.account")}</strong> {penaltyAccount.name} (
-          {penaltyAccount.code})
-        </p>
-      ) : null}
-      <p>{t("budget.penalty.instructions")}</p>
-    </li>
-  );
-
+/** Presentational Budget screen of the `Budget` artboard; loading lives in the client wrapper. */
+export function BudgetOverviewView(props: OverviewViewProps) {
+  const t: Translate = (key, params) => translate(props.locale, key, params);
+  const all: Props = { ...props, t };
   return (
-    <div>
-      <p>{t("budget.week", { week: overview.weekIndex, weeks: overview.cycle.weeks })}</p>
+    <main className="budget">
+      <div className="budget-head">
+        <h1 className="budget-title">{t("budget.overview.title")}</h1>
+        <a className="budget-primary" href={SHEET}>
+          {t("budget.overview.openSheet")}
+        </a>
+      </div>
+      <Tabs
+        label={t("budget.overview.tabs.label")}
+        value={props.tab}
+        onChange={(id) => props.onTab(id as BudgetTab)}
+        tabs={BUDGET_TABS.map((id) => ({
+          id,
+          label: t(`budget.overview.tabs.${id}`),
+          content: id === "overview" ? <Panel {...all} /> : (props.panels?.[id] ?? null),
+        }))}
+      />
+    </main>
+  );
+}
 
-      {penalties.status === "error" ? (
-        <p role="alert">{t("budget.penalty.error")}</p>
-      ) : penalties.status === "ready" && penalties.due.length > 0 ? (
-        <section aria-label={t("budget.penalty.title")}>
-          <h2>{t("budget.penalty.title")}</h2>
-          <ul className="budget-list">{penalties.due.map(penaltyCard)}</ul>
-        </section>
+function Panel(props: Props) {
+  const { locale, status, overview, t } = props;
+  if (status === "loading")
+    return <ScreenState locale={locale} kind="loading" keys={STATE_KEYS} height="24rem" />;
+  if (status === "error")
+    return <ScreenState locale={locale} kind="error" keys={STATE_KEYS} onRetry={props.onRetry} />;
+  if (status === "empty" || !overview)
+    return (
+      <div className="budget-empty">
+        <ScreenState locale={locale} kind="empty" keys={STATE_KEYS} />
+        <a className="budget-primary" href={SHEET}>
+          {t("budget.overview.empty.action")}
+        </a>
+      </div>
+    );
+  const ready: ReadyProps = { ...props, overview };
+  return (
+    <div className="budget-panel">
+      <div className="budget-tiles">
+        <CycleTile {...ready} />
+        <WeekTile {...ready} />
+        <PenaltyTile {...ready} />
+      </div>
+      <div className="budget-cards">
+        <Categories {...ready} />
+        <Today {...ready} />
+      </div>
+    </div>
+  );
+}
+
+function CycleTile({ overview, t }: ReadyProps) {
+  return (
+    <a className="budget-tile budget-hero" href={SHEET}>
+      <span className="budget-hero-label">
+        {t("budget.overview.cycle.label", {
+          ...cycleRange(overview.cycle),
+          week: overview.weekIndex,
+          weeks: overview.cycle.weeks,
+        })}
+      </span>
+      <span className="budget-hero-total">{formatVnd(overview.cycleTotalVnd)}</span>
+      <span className="budget-hero-line">
+        {t("budget.overview.cycle.spentLeft", {
+          spent: formatVnd(overview.cycleSpentVnd),
+          left: formatVnd(overview.cycleRemainingVnd),
+        })}
+      </span>
+    </a>
+  );
+}
+
+/** The amount without its currency sign, for "270.000 / 3.200.000 ₫". */
+const plain = (vnd: number) => formatVnd(vnd).replace(" ₫", "");
+
+function Bar({ percent, want = false }: { percent: number; want?: boolean }) {
+  return (
+    <span className="budget-track" aria-hidden="true">
+      <span
+        className={want ? "budget-fill budget-fill-want" : "budget-fill"}
+        style={{ width: `${percent}%` }}
+      />
+    </span>
+  );
+}
+
+function WeekTile({ overview, t }: ReadyProps) {
+  return (
+    <a className="budget-tile budget-box" href={SHEET}>
+      <span className="budget-tile-label">{t("budget.overview.week.title")}</span>
+      <span className="budget-tile-value">
+        {plain(overview.weekSpentVnd)}{" "}
+        <span className="budget-tile-of">/ {formatVnd(overview.weekLimitVnd)}</span>
+      </span>
+      <Bar percent={barPercent(overview.weekSpentVnd, overview.weekLimitVnd)} />
+    </a>
+  );
+}
+
+function PenaltyTile({ penalties, zone, t, onTab, onRetryPenalties }: ReadyProps) {
+  const label = <span className="budget-tile-label">{t("budget.overview.penalty.title")}</span>;
+  if (penalties.status === "error")
+    return (
+      <div className="budget-tile budget-box">
+        {label}
+        <span role="alert" className="budget-note">
+          {t("budget.overview.penalty.error")}
+        </span>
+        <button type="button" className="budget-secondary" onClick={onRetryPenalties}>
+          {t("budget.overview.penalty.retry")}
+        </button>
+      </div>
+    );
+  if (penalties.status === "loading")
+    return (
+      <div className="budget-tile budget-box">
+        {label}
+        <Skeleton label={t("budget.overview.loading")} height="3rem" />
+      </div>
+    );
+  const penalty = duePenalty(penalties.due);
+  return (
+    <a
+      className="budget-tile budget-box"
+      href="/budget?tab=penalties"
+      onClick={(event) => {
+        event.preventDefault();
+        onTab("penalties");
+      }}
+    >
+      {label}
+      <span className="budget-tile-value">{formatVnd(penalty?.amountVnd ?? 0)}</span>
+      {penalty?.dueDate ? (
+        <span className="budget-chip-late">
+          {t("budget.overview.penalty.chipDue", { date: localDayMonth(penalty.dueDate, zone) })}
+        </span>
       ) : null}
+    </a>
+  );
+}
 
-      {transfers ? (
-        <section aria-label={t("budget.transfers.title")}>
-          <h2>{t("budget.transfers.title")}</h2>
-          {transfers.status === "error" ? (
-            <p role="alert">{t("budget.transfers.error")}</p>
-          ) : transfers.status === "ready" && transfers.accounts.length > 0 ? (
-            <ul className="budget-list">
-              {transfers.accounts.map((a) => (
-                <li key={a.bankAccountId} className="budget-transfer">
-                  <p>
-                    <strong>{a.name}</strong> ({a.code}) {money(a.requiredVnd)}
-                  </p>
-                  <p>
-                    <strong>{t("funding.code")}</strong> <code>{a.memo}</code>
-                  </p>
-                  <p>{a.funded ? t("funding.status.funded") : t("funding.status.waiting")}</p>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>{t("budget.transfers.empty")}</p>
-          )}
-          <a className="button" href="/budget/funding">
-            {t("budget.transfers.open")}
-          </a>
-        </section>
+function Categories({ overview, t }: ReadyProps) {
+  return (
+    <section className="budget-card budget-categories">
+      <div className="budget-card-head">
+        <h2>{t("budget.overview.categories.title")}</h2>
+        <a className="budget-link" href={SHEET}>
+          {t("budget.overview.categories.edit")}
+        </a>
+      </div>
+      <ScrollArea
+        label={t("budget.overview.categories.list_label")}
+        maxHeight="240px"
+        className="budget-list-categories"
+      >
+        {overview.categories.map((c) => {
+          const want = c.category.priority === "want";
+          return (
+            <a key={c.category.id} className="budget-row-category" href={SHEET}>
+              <span className="budget-row-head">
+                <span className="budget-row-name">{c.category.name}</span>
+                <span className={want ? "budget-tag budget-tag-want" : "budget-tag"}>
+                  {t(`budget.priority.${c.category.priority}`)}
+                </span>
+                <span className="budget-code">
+                  {t("budget.overview.categories.code", { code: c.category.shortCode })}
+                </span>
+                <span className="budget-row-amount">
+                  {plain(c.cycleSpentVnd)} / {formatVnd(c.category.cycleLimitVnd)}
+                </span>
+              </span>
+              <Bar percent={barPercent(c.cycleSpentVnd, c.category.cycleLimitVnd)} want={want} />
+              <span className="budget-row-left">
+                {t("budget.overview.categories.left", {
+                  amount: formatVnd(c.cycleRemainingVnd),
+                })}
+              </span>
+            </a>
+          );
+        })}
+      </ScrollArea>
+      <p className="budget-note">{t("budget.overview.categories.note")}</p>
+    </section>
+  );
+}
+
+function Today(props: ReadyProps) {
+  const { overview, zone, now, t, errorKey } = props;
+  const rows = todayRows(overview, zone, now);
+  return (
+    <section className="budget-card budget-today">
+      <div className="budget-card-head">
+        <h2>{t("budget.overview.today.title")}</h2>
+        <button
+          type="button"
+          className="budget-secondary"
+          onClick={() => props.onTab("transactions")}
+        >
+          {t("budget.overview.today.viewAll")}
+        </button>
+      </div>
+      {errorKey ? (
+        <p role="alert" className="budget-error">
+          {t(errorKey)}
+        </p>
       ) : null}
-
-      <section aria-label={t("budget.categories.title")}>
-        <h2>{t("budget.categories.title")}</h2>
-        {overview.categories.length === 0 ? (
-          <p>{t("budget.categories.empty")}</p>
+      <ScrollArea
+        label={t("budget.overview.today.list_label")}
+        maxHeight="230px"
+        className="budget-list-today"
+      >
+        {rows.length === 0 ? (
+          <p className="budget-note">{t("budget.overview.today.empty")}</p>
         ) : (
-          <ul className="budget-list">
-            {overview.categories.map((c) => (
-              <li key={c.category.id} className="budget-category">
-                <h3>
-                  {c.category.name} <small>{t(`budget.priority.${c.category.priority}`)}</small>
-                </h3>
-                <p>
-                  <strong>{t("budget.remaining")}</strong> {money(c.remainingVnd)}
-                </p>
-                <p>
-                  {t("budget.spent")} {money(c.spentVnd)} / {t("budget.limit")}{" "}
-                  {money(c.weeklyLimitVnd)}
-                </p>
-              </li>
-            ))}
-          </ul>
+          rows.map((row) =>
+            row.kind === "unknown" ? (
+              <UnknownRow key={row.id} {...props} row={row} />
+            ) : (
+              <BookedRow key={row.id} {...props} row={row} />
+            ),
+          )
         )}
-      </section>
-
-      <section aria-label={t("budget.transactions.title")}>
-        <h2>{t("budget.transactions.title")}</h2>
-        {overview.transactions.length === 0 ? (
-          <p>{t("budget.transactions.empty")}</p>
-        ) : (
-          <ul className="budget-list">
-            {overview.transactions.map((tx) => (
-              <li key={tx.id} className="budget-transaction">
-                <p>
-                  <strong>{tx.counterparty ?? tx.memo}</strong> {tx.direction === "in" ? "+" : "-"}
-                  {money(tx.amountVnd)}
-                </p>
-                <p>
-                  {when(tx.occurredAt)}
-                  {tx.categoryId && names.get(tx.categoryId)
-                    ? ` · ${names.get(tx.categoryId)}`
-                    : ""}
-                  {" · "}
-                  {t(`budget.reconciliation.${tx.reconciliationResult}`)}
-                </p>
-              </li>
-            ))}
-          </ul>
+      </ScrollArea>
+      <p className="budget-note">
+        {t(
+          rows.length === 1 ? "budget.overview.today.footer_one" : "budget.overview.today.footer",
+          {
+            amount: formatVnd(overview.todaySpentVnd),
+            count: rows.length,
+          },
         )}
-      </section>
+      </p>
+    </section>
+  );
+}
 
-      <section aria-label={t("budget.anomalies.title")}>
-        <h2>{t("budget.anomalies.title")}</h2>
-        {overview.anomalies.length === 0 ? (
-          <p>{t("budget.anomalies.empty")}</p>
-        ) : (
-          <ul className="budget-list">
-            {overview.anomalies.map((a) => (
-              <li key={a.id} className="budget-anomaly">
-                {t(`budget.anomaly.${a.kind}`)}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+const amountOut = (vnd: number) => `−${formatVnd(vnd)}`;
 
-      <button type="button" className="button" onClick={onRefresh}>
-        {t("budget.refresh")}
-      </button>
+function BookedRow(props: ReadyProps & { row: Extract<TodayRow, { kind: "booked" }> }) {
+  const { row, overview, t } = props;
+  const tx = row.transaction;
+  const category = overview.categories.find((c) => c.category.id === tx.categoryId)?.category;
+  const time = t("budget.overview.tx.today", { time: row.time });
+  // An unknown expense the user has answered keeps its look and says where it went.
+  if (tx.transactionType === "unknown" && category)
+    return (
+      <div className="budget-tx budget-tx-unknown">
+        <Chibi {...props} />
+        <span className="budget-tx-text">
+          <span className="budget-tx-title">
+            {t("budget.overview.unknown.assigned", { category: category.name })}
+          </span>
+          <span className="budget-tx-sub">
+            {time} · {t("budget.overview.unknown.hint", { code: category.shortCode })}
+          </span>
+        </span>
+        <span className="budget-tx-amount">{amountOut(tx.amountVnd)}</span>
+      </div>
+    );
+  const byCode =
+    tx.transactionType === "planned_transfer" || tx.transactionType === "coded_unplanned";
+  const title = [
+    tx.memo,
+    byCode && category ? t("budget.overview.tx.withCode", { code: category.shortCode }) : undefined,
+  ];
+  const sub = [
+    time,
+    category?.name,
+    t(`budget.overview.tx.reconciliation.${tx.reconciliationResult}`),
+  ];
+  const join = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
+  return (
+    <div className="budget-tx">
+      <span className="budget-tx-text">
+        <span className="budget-tx-title">{join(title)}</span>
+        <span className="budget-tx-sub">{join(sub)}</span>
+      </span>
+      <span className="budget-tx-amount">{amountOut(tx.amountVnd)}</span>
+    </div>
+  );
+}
+
+function Chibi({ mode }: Props) {
+  const art = useArt();
+  return (
+    <span className="budget-chibi">
+      <Mascot
+        artKey="chibi-ask"
+        size="small"
+        alt=""
+        available={art.available}
+        {...(mode ? { mode } : {})}
+      />
+    </span>
+  );
+}
+
+function UnknownRow(props: ReadyProps & { row: Extract<TodayRow, { kind: "unknown" }> }) {
+  const { row, overview, t, openPickerId, pendingId } = props;
+  const offered = row.expense.offeredCategoryIds.flatMap((id) => {
+    const found = overview.categories.find((c) => c.category.id === id);
+    return found ? [found.category] : [];
+  });
+  const open = openPickerId === row.id && offered.length > 0;
+  return (
+    <div className="budget-tx budget-tx-unknown">
+      <Chibi {...props} />
+      <span className="budget-tx-text">
+        <span className="budget-tx-title">{t("budget.overview.unknown.title")}</span>
+        <span className="budget-tx-sub">
+          {t("budget.overview.tx.today", { time: row.time })} ·{" "}
+          {t("budget.overview.unknown.question")}
+        </span>
+      </span>
+      <span className="budget-tx-amount">{amountOut(row.expense.amountVnd)}</span>
+      {offered.length > 0 ? (
+        <button
+          type="button"
+          className="budget-primary"
+          aria-expanded={open}
+          onClick={() => props.onTogglePicker(row.id)}
+        >
+          {t("budget.overview.unknown.choose")}
+        </button>
+      ) : null}
+      {open ? (
+        <div
+          role="group"
+          aria-label={t("budget.overview.unknown.group_label")}
+          className="budget-choices"
+        >
+          {offered.map((category) => (
+            <button
+              key={category.id}
+              type="button"
+              className="budget-choice"
+              disabled={pendingId !== null}
+              onClick={() => props.onPick(row.id, category.id)}
+            >
+              {category.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

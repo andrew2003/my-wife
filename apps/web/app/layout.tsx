@@ -15,6 +15,7 @@ import "./schedule.css";
 import "./routines.css";
 import "./focus.css";
 import "./home.css";
+import "./budget.css";
 import "./settings.css";
 import "./signin.css";
 

@@ -1,36 +1,52 @@
 "use client";
 
+import { SETTINGS } from "@my-wife/contracts";
 import { useCallback, useEffect, useState } from "react";
 import {
+  answerUnknownExpense,
+  budgetFacts,
   loadOverview,
   loadPenalties,
   loadTimeZone,
+  parseBudgetTab,
+  type BudgetTab,
   type Overview,
   type PenaltiesResult,
 } from "../lib/budget-overview";
-import { loadTransferList, type FundingResult } from "../lib/funding";
+import { clearRemarkFacts, publishRemarkFacts } from "../lib/companion-facts";
 import type { Locale } from "../lib/i18n";
+import type { Mode } from "../lib/theme";
+import { AnomalyListScreen } from "./anomaly-list-screen";
 import { BudgetOverviewView, type OverviewStatus } from "./budget-overview-view";
+import { DebtsScreen } from "./debts-screen";
+import { FaultLedgerScreen } from "./fault-ledger-screen";
+import { PenaltyLedgerScreen } from "./penalty-ledger-screen";
 
 /** Loads the overview and the due penalties; a penalty failure never hides the overview. */
-export function BudgetOverviewScreen({ locale }: { locale: Locale }) {
+export function BudgetOverviewScreen({
+  locale,
+  initialTab,
+  mode,
+}: {
+  locale: Locale;
+  initialTab?: string;
+  mode?: Mode;
+}) {
+  const [tab, setTab] = useState<BudgetTab>(parseBudgetTab(initialTab));
   const [status, setStatus] = useState<OverviewStatus>("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [penalties, setPenalties] = useState<PenaltiesResult>({ status: "loading" });
-
-  const [timeZone, setTimeZone] = useState<string>("UTC");
-  const [transfers, setTransfers] = useState<FundingResult>({ status: "empty" });
+  const [zone, setZone] = useState<string>(SETTINGS["calendar.time_zone"].default);
+  const [now, setNow] = useState(() => new Date(0));
+  const [openPickerId, setOpenPickerId] = useState<string | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [errorKey, setErrorKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setStatus("loading");
-    const [o, p, zone, tl] = await Promise.all([
-      loadOverview(),
-      loadPenalties(),
-      loadTimeZone(),
-      loadTransferList(),
-    ]);
-    setTimeZone(zone);
-    setTransfers(tl);
+    const [o, p, z] = await Promise.all([loadOverview(), loadPenalties(), loadTimeZone()]);
+    setZone(z);
+    setNow(new Date());
     if (o.status === "ready") setOverview(o.overview);
     setPenalties(p);
     setStatus(o.status);
@@ -40,15 +56,67 @@ export function BudgetOverviewScreen({ locale }: { locale: Locale }) {
     void load();
   }, [load]);
 
+  // A navigation to another `?tab=` keeps this component, so the tab follows it.
+  useEffect(() => setTab(parseBudgetTab(initialTab)), [initialTab]);
+
+  // The companion remark of this screen states the week share and the open unknown expenses.
+  useEffect(() => {
+    if (status === "loading") return;
+    publishRemarkFacts("budget", status === "ready" && overview ? budgetFacts(overview) : null);
+  }, [status, overview]);
+  useEffect(() => () => clearRemarkFacts("budget"), []);
+
+  const onTab = (next: BudgetTab) => {
+    setTab(next);
+    window.history.replaceState(null, "", `/budget?tab=${next}`);
+  };
+
+  const onPick = async (anomalyId: string, categoryId: string) => {
+    setPendingId(anomalyId);
+    setErrorKey(null);
+    const res = await answerUnknownExpense(anomalyId, categoryId);
+    if (!res.ok) setErrorKey(res.errorKey);
+    // Either way the server is the truth; the rows on screen stay while it is read again.
+    const next = await loadOverview();
+    if (next.status === "ready") {
+      setNow(new Date());
+      setOverview(next.overview);
+    }
+    setOpenPickerId(null);
+    setPendingId(null);
+  };
+
   return (
     <BudgetOverviewView
       locale={locale}
+      tab={tab}
       status={status}
       overview={overview}
       penalties={penalties}
-      transfers={transfers}
-      timeZone={timeZone}
-      onRefresh={() => void load()}
+      zone={zone}
+      now={now}
+      openPickerId={openPickerId}
+      pendingId={pendingId}
+      errorKey={errorKey}
+      panels={{
+        unusual: <AnomalyListScreen locale={locale} />,
+        penalties: (
+          <>
+            <FaultLedgerScreen locale={locale} />
+            <PenaltyLedgerScreen locale={locale} />
+          </>
+        ),
+        debts: <DebtsScreen locale={locale} />,
+      }}
+      {...(mode ? { mode } : {})}
+      onTab={onTab}
+      onRetry={() => void load()}
+      onRetryPenalties={() => {
+        setPenalties({ status: "loading" });
+        void loadPenalties().then(setPenalties);
+      }}
+      onTogglePicker={(id) => setOpenPickerId((prev) => (prev === id ? null : id))}
+      onPick={(anomalyId, categoryId) => void onPick(anomalyId, categoryId)}
     />
   );
 }

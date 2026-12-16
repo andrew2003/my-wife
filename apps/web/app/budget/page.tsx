@@ -1,15 +1,21 @@
 import { BudgetOverviewScreen } from "../../components/budget-overview-screen";
-import { translate } from "../../lib/i18n";
 import { getRequestContext } from "../../lib/request-context";
 
 export const dynamic = "force-dynamic";
 
-export default async function BudgetPage() {
-  const { locale } = await getRequestContext();
+/** Budget: six tabs, chosen with `?tab=` (default overview). */
+export default async function BudgetPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string | string[] }>;
+}) {
+  const { locale, appearance } = await getRequestContext();
+  const raw = (await searchParams).tab;
   return (
-    <main>
-      <h1>{translate(locale, "budget.title")}</h1>
-      <BudgetOverviewScreen locale={locale} />
-    </main>
+    <BudgetOverviewScreen
+      locale={locale}
+      initialTab={Array.isArray(raw) ? raw[0] : raw}
+      mode={appearance.mode}
+    />
   );
 }

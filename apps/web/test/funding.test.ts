@@ -7,6 +7,7 @@ import { FundingView } from "../components/funding-view";
 import {
   buildTransferQrPayload,
   loadFunding,
+  loadTransferList,
   qrDataUrl,
   type FundingAccount,
 } from "../lib/funding";
@@ -70,6 +71,18 @@ describe("loadFunding", () => {
     const f = async () =>
       json(200, { ok: true, data: { cycle: { ...cycle, state: "running" }, accounts: [] } });
     expect((await loadFunding(f as never)).status).toBe("empty");
+  });
+});
+
+describe("loadTransferList", () => {
+  it("loads the transfer list of a running cycle", async () => {
+    const f = async () =>
+      json(200, {
+        ok: true,
+        data: { cycle: { ...cycle, state: "running" }, accounts: [funded] },
+      });
+    const res = await loadTransferList(f as never);
+    expect(res.status === "ready" && res.accounts).toHaveLength(1);
   });
 });
 

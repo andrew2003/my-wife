@@ -1,0 +1,367 @@
+/* Budget, the `Budget` artboard. Colours come from the design tokens (tints are mixes of them),
+   so every skin and mode follows. Every flex or grid child may shrink so 390 px never scrolls
+   sideways. */
+.shell-body:has(.budget) > .shell-content {
+  padding: 16px 0 32px;
+}
+@media (min-width: 1100px) {
+  .shell-body:has(.budget) > .shell-content {
+    padding-top: 24px;
+  }
+  .shell-body:has(.budget) .companion-panel {
+    padding-top: 24px;
+  }
+}
+.budget {
+  --budget-card: color-mix(in srgb, var(--mw-color-surface) 80%, transparent);
+  --budget-row: color-mix(in srgb, var(--mw-color-surface) 70%, transparent);
+  --budget-line2: color-mix(in srgb, var(--mw-color-text) 22%, transparent);
+  --budget-track: color-mix(in srgb, var(--mw-color-text) 8%, transparent);
+  --budget-late-bg: color-mix(in srgb, var(--mw-late-ink) 10%, transparent);
+  --budget-gold-bg: color-mix(in srgb, var(--mw-color-gold) 16%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  max-width: 1020px;
+  margin: 0 auto;
+}
+.budget *,
+.budget *::before,
+.budget *::after {
+  box-sizing: border-box;
+}
+.budget-head,
+.budget-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.budget-card-head {
+  gap: 8px;
+}
+.budget-title {
+  margin: 0;
+  color: var(--mw-color-primary);
+  font-family: var(--mw-font-title);
+  font-size: 36px;
+  font-weight: 600;
+}
+.budget-primary,
+.budget-secondary,
+.budget-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--mw-touch-min);
+  padding: 0 16px;
+  border: 1px solid var(--budget-line2);
+  border-radius: 999px;
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font: 600 13px var(--mw-font-ui);
+  cursor: pointer;
+}
+.budget-secondary {
+  color: var(--mw-color-primary);
+}
+.budget-primary {
+  border-color: transparent;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+  text-decoration: none;
+}
+.budget-head .budget-primary {
+  padding: 0 20px;
+  font-size: 14px;
+}
+.budget-choice:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Tabs */
+.budget .mw-tablist {
+  width: auto;
+  align-self: stretch;
+  gap: 4px;
+  padding: 4px;
+  border-color: var(--mw-color-line);
+  border-radius: 26px;
+}
+.budget .mw-tab {
+  height: var(--mw-touch-min);
+  border: 0;
+  color: var(--mw-color-muted);
+  font: 600 13px var(--mw-font-ui);
+  cursor: pointer;
+}
+.budget .mw-tab[aria-selected="true"] {
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.budget .mw-tabpanel {
+  padding-top: 18px;
+}
+
+.budget-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.budget-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 18px;
+}
+.budget-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 22px;
+  border-radius: 26px;
+  color: var(--mw-color-text);
+  text-decoration: none;
+}
+.budget-box,
+.budget-card {
+  border: 1px solid var(--mw-color-line);
+  background: var(--budget-card);
+}
+.budget-hero {
+  gap: 6px;
+  background: var(--mw-hero);
+  color: var(--mw-color-on-hero);
+}
+.budget-hero-label {
+  color: color-mix(in srgb, var(--mw-color-gold) 50%, var(--mw-color-on-hero));
+  font-size: 13px;
+  font-weight: 600;
+}
+.budget-hero-total {
+  font-size: 32px;
+  font-weight: 700;
+}
+.budget-hero-line {
+  font-size: 13px;
+}
+.budget-tile-label {
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.budget-tile-value {
+  font-size: 26px;
+  font-weight: 700;
+}
+.budget-tile-of {
+  color: var(--mw-color-muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.budget-chip-late {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--budget-late-bg);
+  color: var(--mw-late-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.budget-track {
+  display: block;
+  flex: none;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--budget-track);
+}
+.budget-tile .budget-track {
+  height: 10px;
+}
+.budget-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--mw-color-accent);
+}
+.budget-fill-want {
+  background: var(--mw-color-gold);
+}
+
+/* The two cards sit side by side only when both get 406 px. */
+.budget-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.budget-card {
+  display: flex;
+  flex: 1 1 406px;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 22px;
+  border-radius: 26px;
+}
+.budget-today {
+  gap: 10px;
+}
+.budget-card h2 {
+  margin: 0;
+  font-family: var(--mw-font-ui);
+  font-size: 17px;
+  font-weight: 700;
+}
+.budget-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mw-touch-min);
+  color: var(--mw-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.budget-note {
+  margin: 0;
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.budget-error {
+  margin: 0;
+  color: var(--mw-color-danger);
+  font-size: 13px;
+}
+.budget-list-categories,
+.budget-list-today {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: scroll;
+  padding-right: 8px;
+}
+.budget-list-today {
+  gap: 10px;
+}
+.budget-row-category {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--mw-color-text);
+  text-decoration: none;
+}
+.budget-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.budget-row-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+.budget-tag,
+.budget-code {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.budget-code {
+  border-radius: 8px;
+}
+.budget-tag-want {
+  background: var(--budget-gold-bg);
+  color: var(--mw-color-warning);
+}
+.budget-row-amount {
+  margin-left: auto;
+  color: var(--mw-color-muted);
+  font-size: 13px;
+}
+.budget-row-left {
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.budget-tx {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 18px;
+  background: var(--budget-row);
+}
+.budget-tx-unknown {
+  border-color: var(--mw-late-ink);
+  background: var(--budget-late-bg);
+}
+.budget-tx-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.budget-tx-unknown .budget-tx-text {
+  min-width: 140px;
+}
+.budget-tx-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.budget-tx-sub {
+  color: var(--mw-color-muted);
+  font-size: 12px;
+}
+.budget-tx-unknown .budget-tx-sub {
+  color: var(--mw-late-ink);
+}
+.budget-tx-amount {
+  font-size: 15px;
+  font-weight: 700;
+}
+.budget-chibi {
+  flex: none;
+  width: 56px;
+  height: 56px;
+}
+.budget-chibi .mascot-art,
+.budget-chibi .fallback-art {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+.budget-choices {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.budget-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .budget-tile,
+  .budget-card {
+    padding: 16px;
+    border-radius: 20px;
+  }
+  .budget-card {
+    flex-basis: 394px;
+    max-width: 100%;
+  }
+}

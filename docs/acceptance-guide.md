@@ -128,8 +128,8 @@ Automated: `apps/e2e/tests/money.spec.ts` and `money-extended.spec.ts` (run by
 Manual, in the web app (screens: `/budget`, `/budget/funding`, `/receipts/<id>`, `/inbox`,
 `/anomalies`, `/penalties`, `/debts`, `/cycle-close`):
 
-1. Open `/budget`. Expect: the running demo cycle, its categories with limits, recent
-   transactions.
+1. Open `/budget`. Expect: the Overview tab with the cycle, week and penalty tiles, the
+   category progress of the cycle and today's transactions.
 2. Open `/budget/funding`. Expect: the funding screen for the cycle.
 3. Run `inject-emails` (section 2) to send sample bank emails, then open `/inbox` and `/budget`.
    Expect: matching transactions booked, a coded transfer in its category, unknown spends waiting
