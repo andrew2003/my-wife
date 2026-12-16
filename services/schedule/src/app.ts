@@ -18,11 +18,13 @@ import {
   StartTaskRequestSchema,
   SubtaskSchema,
   WeekPlannedItemSchema,
+  type ActionItemReport,
   type EventEnvelope,
   LeaveRequestSchema,
   DayOffParamsSchema,
   DayOffRequestSchema,
 } from "@my-wife/contracts";
+import { lateTaskItems } from "./action-items";
 import { answerCarryOver, runDayEndJob, todayOf } from "./carry-over";
 import { deriveDayOutcome } from "./day-outcome";
 import { LunarRangeError } from "./lunar";
@@ -157,10 +159,14 @@ export type ScheduleDeps = ServiceDeps & {
   sendPhotoRequest?: WakeDeps["sendPhotoRequest"];
   /** Plain chat reply through notify; a no-op without notify. */
   sendReply?: (userId: string, message: MessageRef) => Promise<void>;
+  /** Hands the complete set of schedule action items to notify; a no-op without it. */
+  publishActionItems?: (userId: string, items: ActionItemReport[]) => Promise<void>;
 };
 
 declare module "fastify" {
   interface FastifyInstance {
+    /** Publishes each user's late-task action items; the caller passes `now`. */
+    runActionItemJob: (now: Date) => Promise<{ checked: number; failed: string[] }>;
     /** Ends due sessions and announces `session.ended`; the caller passes `now`. */
     runSessionJob: (now: Date) => Promise<{ ended: string[]; failed: string[] }>;
     /** Advances the `sleep_night` machines and announces bedtime reminders; the caller passes `now`. */
@@ -658,6 +664,48 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         ),
       },
     };
+  });
+
+  const publishActionItems = async (userId: string, at: Date) => {
+    if (!deps.publishActionItems) return;
+    const raw = await readSettings(userId);
+    const date = todayOf(at, zoneSetting(raw["calendar.time_zone"]));
+    const blocks = buildDayBlocks(
+      dayBlocksDeps(),
+      userId,
+      date,
+      timetableRows.on(userId, date),
+      raw,
+      at,
+    );
+    await deps.publishActionItems(
+      userId,
+      lateTaskItems(blocks, plan.store.tasksOn(userId, date), at),
+    );
+  };
+  app.decorate("runActionItemJob", async (at: Date) => {
+    // Tasks, not weeks: a task can exist without a week record.
+    const users = [...new Set(plan.store.allTasks().map((t) => t.userId))];
+    const failed: string[] = [];
+    for (const userId of users) {
+      try {
+        await publishActionItems(userId, at);
+      } catch (err) {
+        app.log.error({ err, userId }, "schedule action items not published");
+        failed.push(userId);
+      }
+    }
+    return { checked: users.length, failed };
+  });
+  // A change to a task resolves or raises its item by the next read (spec 31, section 4).
+  app.addHook("onSend", async (req, reply, payload) => {
+    const userId = userOf(req.headers);
+    if (userId && req.method === "POST" && req.url.startsWith("/tasks") && reply.statusCode < 300) {
+      await publishActionItems(userId, now()).catch((err) =>
+        app.log.error({ err, userId }, "schedule action items not published"),
+      );
+    }
+    return payload;
   });
 
   /** Per-day outcome and blocks for a date range (week and month tabs, day strip). */

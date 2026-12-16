@@ -19,6 +19,7 @@
   "sync.error.unauthorized": "Hãy đăng nhập trước.",
   "sync.calendar.action.failed": "Đồng bộ lịch với {provider} thất bại. Mở phần kết nối lịch và đồng bộ lại.",
   "sync.calendar.action.mismatch": "{provider} vẫn lệch {count} sự kiện so với lịch sau khi sửa. Mở phần kết nối lịch để kiểm tra.",
+  "sync.calendar.action.not_connected": "{provider} Calendar chưa kết nối",
   "sync.export.timetable": "Xuất thời khóa biểu",
   "sync.export.history": "Xuất lịch sử ngân sách",
   "sync.export.history_weeks": "Các tuần",

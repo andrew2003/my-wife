@@ -1,4 +1,4 @@
-import type { ActionItem, CalendarProvider } from "@my-wife/contracts";
+import type { ActionItemReport, CalendarProvider } from "@my-wife/contracts";
 
 /** An event as a provider holds it, keyed by the stable entity id. */
 export type ProviderEvent = {
@@ -87,8 +87,8 @@ export const rowFrom = (
  * a provider still differing after the repair each give one item; the item exists only
  * while the condition holds. Titles are locale keys; no error text is carried.
  */
-export function actionItemsFor(report: ReconciliationReport): ActionItem[] {
-  return Object.values(report.providers).flatMap((row): ActionItem[] => {
+export function actionItemsFor(report: ReconciliationReport): ActionItemReport[] {
+  return Object.values(report.providers).flatMap((row): ActionItemReport[] => {
     if (!row || row.inSync) return [];
     return [
       {
@@ -106,4 +106,21 @@ export function actionItemsFor(report: ReconciliationReport): ActionItem[] {
       },
     ];
   });
+}
+
+/** Brand names, not translatable; they fill the title of the not-connected item. */
+const PROVIDER_NAMES: Record<CalendarProvider, string> = { google: "Google", apple: "Apple" };
+
+export function notConnectedItem(provider: CalendarProvider): ActionItemReport {
+  return {
+    kind: "calendar_not_connected",
+    ownerService: "sync",
+    ref: `calendar:${provider}`,
+    title: {
+      key: "sync.calendar.action.not_connected",
+      params: { provider: PROVIDER_NAMES[provider] },
+    },
+    dueAt: null,
+    link: "/schedule/calendar",
+  };
 }

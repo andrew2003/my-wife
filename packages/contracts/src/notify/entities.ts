@@ -76,17 +76,28 @@ export const SendResultSchema = z.object({
 export type SendResult = z.infer<typeof SendResultSchema>;
 
 /**
- * One thing the user must act on. It exists while its condition is true; there is no read
- * state and no informational item (ADR 0032).
+ * One thing the user must act on, as its owning service reports it. It exists while its
+ * condition is true; there is no read state and no informational item (ADR 0032).
  */
-export const ActionItemSchema = z.object({
+export const ActionItemReportSchema = z.object({
   kind: ActionItemKindSchema,
   ownerService: ServiceNameSchema,
   /** Id of the thing to act on in the owning service; with `kind` it identifies the item. */
   ref: z.string().min(1),
   title: MessageRefSchema,
+  /** When the condition began, if the owner knows; `notify` stamps the first report otherwise. */
+  openedAt: IsoDateTimeSchema.optional(),
+  /** Overrides the default urgency of the kind (ADR 0058). */
+  urgent: z.boolean().optional(),
   dueAt: IsoDateTimeSchema.nullable().default(null),
   /** App route where the item is resolved. */
   link: z.string().startsWith("/"),
+});
+export type ActionItemReport = z.infer<typeof ActionItemReportSchema>;
+
+/** An open action item as `notify` lists it: always with its opened time and urgency. */
+export const ActionItemSchema = ActionItemReportSchema.extend({
+  openedAt: IsoDateTimeSchema,
+  urgent: z.boolean(),
 });
 export type ActionItem = z.infer<typeof ActionItemSchema>;

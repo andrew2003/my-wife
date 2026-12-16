@@ -1163,5 +1163,14 @@
   "settings.expr.state.fault_penalty.title": "Có lỗi hoặc khoản phạt",
   "settings.expr.state.fault_penalty.note": "Khi ghi điểm lỗi hoặc tới hạn nộp phạt",
   "settings.expr.state.bedtime.title": "Giờ đi ngủ",
-  "settings.expr.state.bedtime.note": "Nhắc giờ ngủ và trong giờ yên tĩnh"
+  "settings.expr.state.bedtime.note": "Nhắc giờ ngủ và trong giờ yên tĩnh",
+  "budget.action.transaction_unassigned": "Khoản chi {amountVnd} chưa có hạng mục",
+  "budget.action.commitment_unsigned": "Chu kỳ sau ({fromDate} – {toDate}) chưa ký cam kết",
+  "identity.action.setup_questions": "Phần câu hỏi trong thiết lập ban đầu còn bỏ trống",
+  "rules.action.penalty_due": "Khoản phạt {amountVnd} tới hạn nộp ngày {dueDate}",
+  "schedule.action.task_late": "Việc “{task}” chưa xong, trễ {minutes} phút",
+  "schedule.action.task_missed": "Việc “{task}” chưa xong",
+  "sync.calendar.action.failed": "Đồng bộ lịch với {provider} bị lỗi. Mở kết nối lịch và đồng bộ lại.",
+  "sync.calendar.action.mismatch": "{provider} còn lệch {count} sự kiện so với lịch sau khi sửa. Mở kết nối lịch để kiểm tra.",
+  "sync.calendar.action.not_connected": "{provider} Calendar chưa kết nối"
 }

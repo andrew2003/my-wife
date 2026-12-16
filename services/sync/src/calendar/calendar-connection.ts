@@ -35,14 +35,20 @@ const OFFLINE: ProviderCalendar = {
   upsert: async () => {},
   remove: async () => {},
   reconcile: async () => {},
+  // Nothing is scheduled here, so the offline calendar holds what the web holds; without this
+  // a demo sync would read as failed and raise an action item.
+  verify: async () => ({ providerCount: 0, missing: [], extra: [], different: [] }),
 };
 
-/** The demo user has chosen Google only; Apple is never connected in the demo. */
-const DEMO_CHOSEN: CalendarProvider[] = ["google"];
+/**
+ * The demo user wants both calendars but Apple is never connected, which raises the
+ * "not connected" action item of the Dashboard artboard.
+ */
+const DEMO_CHOSEN: CalendarProvider[] = ["google", "apple"];
 
 /**
  * A coordinator for the development runner and the demo. Content and interval come from the
- * registry defaults. Defaults to the offline Google provider and the demo choice (Google); pass
+ * registry defaults. Defaults to the offline Google provider and the demo choice (both); pass
  * `providers: {}` and `chosen: []` for a runner where nothing syncs.
  */
 export function createDemoCalendar(deps: {
@@ -50,6 +56,7 @@ export function createDemoCalendar(deps: {
   apple?: AppleCredentialStore;
   providers?: CalendarCoordinatorDeps["providers"];
   chosen?: CalendarProvider[];
+  publishActionItems?: CalendarCoordinatorDeps["publishActionItems"];
 }): CalendarCoordinator {
   return new CalendarCoordinator({
     providers: deps.providers ?? { google: OFFLINE },
@@ -58,6 +65,7 @@ export function createDemoCalendar(deps: {
     content: async () => DEFAULT_CONTENT,
     autoIntervalMinutes: async () => SETTINGS["sync.calendar_auto_interval_minutes"].default,
     connected: createCalendarConnection(deps),
+    publishActionItems: deps.publishActionItems,
   });
 }
 

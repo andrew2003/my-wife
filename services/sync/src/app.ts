@@ -208,7 +208,7 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
     app.get("/sync/calendar/action-items", async (req, reply) => {
       const user = calendarUser(req.headers["x-user-id"]);
       if (!user) return reply.code(401).send(unauthorized());
-      return { ok: true, data: { items: coordinator.actionItems(user) } };
+      return { ok: true, data: { items: await coordinator.openActionItems(user) } };
     });
   }
   return app;

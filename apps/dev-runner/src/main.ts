@@ -13,12 +13,14 @@ import {
 } from "@my-wife/schedule";
 import { connectNats } from "@my-wife/service-kit";
 import {
+  createActionItemPublisher,
   createDemoCalendar,
   InMemoryLinkStore,
   seedDemoCalendar,
   seedDemoSheetsLink,
 } from "@my-wife/sync";
 import { aiDemoOptions } from "./ai-options";
+import { seedDemoActionItems } from "./demo-action-items";
 import { seedDemoData } from "./demo-data";
 import { prepareDemoLogin } from "./demo-login";
 import { DEMO_USER_ID } from "./demo-state";
@@ -69,7 +71,15 @@ if (demoLogin) {
 }
 // Google connected with a recent sync, Apple not: what the Schedule chips show on the canvas.
 const syncLinks = new InMemoryLinkStore();
-const calendar = createDemoCalendar({ links: syncLinks });
+// Set once the services listen; syncs before that have nowhere to publish to.
+const notifyAt: { url?: string } = {};
+const publishToNotify = createActionItemPublisher(() => notifyAt.url!);
+const calendar = createDemoCalendar({
+  links: syncLinks,
+  publishActionItems: async (userId, items) => {
+    if (notifyAt.url) await publishToNotify(userId, items);
+  },
+});
 if (demoLogin) {
   await seedDemoCalendar({
     links: syncLinks,
@@ -99,6 +109,10 @@ const runner = await startAll(config, {
   sync: { links: syncLinks, coordinator: calendar, now },
   ai: aiDemoOptions(process.env),
 });
+notifyAt.url = runner.urls.notify;
+if (demoLogin) {
+  await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
+}
 console.log(
   JSON.stringify({ msg: "dev-runner started", urls: runner.urls, demoLogin: demoLogin?.url }),
 );

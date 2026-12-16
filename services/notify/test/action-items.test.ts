@@ -4,7 +4,7 @@ import {
   ActionItemKindSchema,
   ActionItemSchema,
   ActionItemsResponseSchema,
-  type ActionItem,
+  type ActionItemReport,
 } from "@my-wife/contracts";
 import { createApp } from "../src/app";
 import { createActionItemService } from "../src/action-items/action-item-service";
@@ -12,7 +12,7 @@ import { createActionItemService } from "../src/action-items/action-item-service
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const USER = "u1";
 
-function item(ref: string, over: Partial<ActionItem> = {}): ActionItem {
+function item(ref: string, over: Partial<ActionItemReport> = {}): ActionItemReport {
   return {
     kind: "penalty_due",
     ownerService: "rules",
@@ -36,10 +36,14 @@ function setup(reminderHours?: number) {
 }
 
 describe("action item contract", () => {
-  it("has the ten kinds and no read state", () => {
-    expect(ActionItemKindSchema.options).toHaveLength(10);
+  it("has the twelve kinds and no read state", () => {
+    expect(ActionItemKindSchema.options).toHaveLength(12);
     expect(Object.keys(ActionItemSchema.shape)).not.toContain("read");
-    expect(ActionItemSchema.safeParse(item("a")).success).toBe(true);
+    expect(ActionItemKindSchema.options).toContain("task_late");
+    expect(ActionItemKindSchema.options).toContain("calendar_not_connected");
+    expect(ActionItemSchema.safeParse(item("a")).success).toBe(false);
+    const open = item("a", { openedAt: "2026-11-02T00:00:00.000Z", urgent: true });
+    expect(ActionItemSchema.safeParse(open).success).toBe(true);
   });
 });
 
@@ -262,5 +266,66 @@ describe("PUT validation", () => {
     });
     expect(res.statusCode).toBe(400);
     expect((await service.list(USER)).length).toBe(0);
+  });
+});
+
+describe("opened time and urgency", () => {
+  const openedAts = async (service: ReturnType<typeof setup>["service"]) =>
+    (await service.list(USER)).map((i) => i.openedAt);
+
+  it("stamps the time an item was first reported and keeps it while it stays open", async () => {
+    const { service, setNow } = setup();
+    await service.sync(USER, "rules", [item("a")]);
+    setNow("2026-11-03T00:00:00Z");
+    await service.sync(USER, "rules", [item("a")]);
+    expect(await openedAts(service)).toEqual(["2026-11-02T00:00:00.000Z"]);
+  });
+
+  it("opens a resolved item anew when its condition returns", async () => {
+    const { service, setNow } = setup();
+    await service.sync(USER, "rules", [item("a")]);
+    await service.sync(USER, "rules", []);
+    setNow("2026-11-03T00:00:00Z");
+    await service.sync(USER, "rules", [item("a")]);
+    expect(await openedAts(service)).toEqual(["2026-11-03T00:00:00.000Z"]);
+  });
+
+  it("takes the opened time of the owner when it gives one", async () => {
+    const { service } = setup();
+    await service.sync(USER, "rules", [item("a", { openedAt: "2026-11-01T08:00:00.000Z" })]);
+    await service.sync(USER, "rules", [item("a")]);
+    expect(await openedAts(service)).toEqual(["2026-11-01T08:00:00.000Z"]);
+  });
+
+  it.each(ActionItemKindSchema.options)("gives %s its default urgency", async (kind) => {
+    const { service } = setup();
+    await service.sync(USER, "rules", [item("a", { kind })]);
+    expect((await service.list(USER))[0]?.urgent).toBe(kind !== "setup_incomplete");
+  });
+
+  it("takes the urgency of the owner when it gives one", async () => {
+    const { service } = setup();
+    await service.sync(USER, "rules", [item("a", { urgent: false })]);
+    expect((await service.list(USER))[0]?.urgent).toBe(false);
+  });
+
+  it("answers both fields on the list route", async () => {
+    const { service } = setup();
+    const app = await createApp(config, { actionItems: service });
+    const headers = { "x-user-id": USER };
+    const put = await app.inject({
+      method: "PUT",
+      url: "/action-items",
+      headers,
+      payload: { ownerService: "rules", items: [item("a")] },
+    });
+    expect(put.statusCode).toBe(200);
+    const res = await app.inject({ method: "GET", url: "/action-items", headers });
+    const body = ActionItemsResponseSchema.parse(res.json());
+    expect(body).toMatchObject({
+      ok: true,
+      data: { items: [{ openedAt: "2026-11-02T00:00:00.000Z", urgent: true }] },
+    });
+    await app.close();
   });
 });

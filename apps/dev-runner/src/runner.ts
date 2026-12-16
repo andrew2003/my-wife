@@ -14,9 +14,14 @@ import {
   type IngestDeps,
 } from "@my-wife/ingest";
 import { createApp as monitor, type MonitorServiceDeps } from "@my-wife/monitor";
-import { createApp as notify } from "@my-wife/notify";
+import { createActionItemService, createApp as notify } from "@my-wife/notify";
 import { createApp as rules, type RulesDeps } from "@my-wife/rules";
-import { createApp as schedule, createSettingsReader, type ScheduleDeps } from "@my-wife/schedule";
+import {
+  createActionItemPublisher,
+  createApp as schedule,
+  createSettingsReader,
+  type ScheduleDeps,
+} from "@my-wife/schedule";
 import {
   createApp as sync,
   createDemoCalendar,
@@ -56,6 +61,8 @@ export type Runner = {
   publish(event: EventEnvelope): Promise<void>;
   /** Runs the rules trial job with an injected `now`; business code never reads the clock. */
   runTrialJob(now: Date): Promise<void>;
+  /** Publishes the late-task action items with an injected `now`. */
+  runActionItemJob(now: Date): Promise<void>;
   /** Ends due work sessions with an injected `now`. */
   runSessionJob(now: Date): Promise<void>;
   /** Advances the bedtime state machines with an injected `now`. */
@@ -111,6 +118,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
   const apps: FastifyInstance[] = [];
   const urls = {} as Record<ServiceName, string>;
   let trialJob: ((now: Date) => Promise<void>) | undefined;
+  let actionItemJob: ((now: Date) => Promise<unknown>) | undefined;
   let sessionJob: ((now: Date) => Promise<unknown>) | undefined;
   let sleepJob: ((now: Date) => Promise<unknown>) | undefined;
   let gapCheck: ((now: Date) => Promise<unknown>) | undefined;
@@ -208,8 +216,23 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         // Identity starts before schedule; its URL is read lazily, per request.
         const own = opts.schedule?.readSettings;
         const stored = createSettingsReader(() => urls.identity);
-        const withSettings: ScheduleDeps = { ...deps, readSettings: own ?? stored };
+        const withSettings: ScheduleDeps = {
+          ...deps,
+          readSettings: own ?? stored,
+          // Notify starts after schedule; its URL is read lazily as well.
+          publishActionItems:
+            opts.schedule?.publishActionItems ?? createActionItemPublisher(() => urls.notify),
+        };
         deps = withSettings;
+      }
+      if (name === "notify") {
+        // Action items live in memory; digests are not delivered in this runner.
+        const actionItems = createActionItemService({
+          now: opts.schedule?.now ?? (() => new Date()),
+          settings: { get: async () => ({}) },
+          sendDigest: async () => {},
+        });
+        deps = { ...deps, actionItems } as ServiceDeps;
       }
       if (name === "identity") {
         const own = opts.identity?.publish;
@@ -306,6 +329,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           await rulesApp.runFaultJob?.(now);
         };
       }
+      if (name === "schedule") actionItemJob = (app as unknown as ScheduleApp).runActionItemJob;
       if (name === "schedule") sessionJob = (app as unknown as ScheduleApp).runSessionJob;
       if (name === "schedule") sleepJob = (app as unknown as ScheduleApp).runSleepJob;
       if (name === "budget") budgetApp = app as unknown as BudgetApp;
@@ -325,6 +349,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     publish: deliver,
     runTrialJob: async (now) => {
       await trialJob?.(now);
+    },
+    runActionItemJob: async (now) => {
+      await actionItemJob?.(now);
     },
     runSessionJob: async (now) => {
       await sessionJob?.(now);

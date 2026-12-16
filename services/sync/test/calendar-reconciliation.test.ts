@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ActionItemSchema, type CalendarProvider } from "@my-wife/contracts";
+import { ActionItemReportSchema, type CalendarProvider } from "@my-wife/contracts";
 import {
   CalendarCoordinator,
   diffEvents,
@@ -159,7 +159,7 @@ describe("never silent", () => {
     expect(c.reconciliation("u1")!.inSync).toBe(false);
     const items = c.actionItems("u1");
     expect(items).toHaveLength(1);
-    const item = ActionItemSchema.parse(items[0]);
+    const item = ActionItemReportSchema.parse(items[0]);
     expect(item).toMatchObject({
       kind: "channel_unhealthy",
       ownerService: "sync",
