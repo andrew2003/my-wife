@@ -5,7 +5,11 @@ import { createApp } from "../src/index";
 import { MemorySampleBudgetStore, type SampleBudgetRecord } from "../src/onboarding";
 import { buildOverview } from "../src/overview";
 import type { TransactionRecord } from "../src/transactions";
-import type { AnomalyRecord, UnknownReceipt } from "../src/unknown-spend";
+import {
+  createUnknownSpendHandlers,
+  type AnomalyRecord,
+  type UnknownReceipt,
+} from "../src/unknown-spend";
 
 const ROUNDING = 1_000;
 const ZONE = "Asia/Ho_Chi_Minh";
@@ -98,6 +102,7 @@ function record(over: Partial<SampleBudgetRecord> = {}): SampleBudgetRecord {
     transactions: [],
     anomalies: [],
     limitAdjustments: [],
+    audit: [],
     ...over,
   } as unknown as SampleBudgetRecord;
 }
@@ -191,6 +196,26 @@ describe("overview cycle, week and today totals", () => {
       spent(40_000, 40_000, 40_000),
     ],
     [
+      "two open anomalies with the same bank reference count once",
+      { anomalies: [unknown(), unknown({ id: "a2", receiptId: "ru2" })] },
+      spent(40_000, 40_000, 40_000),
+    ],
+    [
+      "open anomalies with different bank references both count",
+      {
+        anomalies: [
+          unknown(),
+          unknown({ id: "a2", receiptId: "ru2" }, { bankTransactionRef: "bu2" }),
+        ],
+      },
+      spent(80_000, 80_000, 80_000),
+    ],
+    [
+      "an earlier cycle's anomaly does not hide a current one with its bank reference",
+      { anomalies: [unknown({ id: "a0", cycleId: "c0" }), unknown()] },
+      spent(40_000, 40_000, 40_000),
+    ],
+    [
       "overspending leaves a negative amount",
       { transactions: [txn({ amountVnd: 12_000_000 })] },
       spent(12_000_000, 12_000_000, 12_000_000),
@@ -257,6 +282,37 @@ describe("overview open unknown expenses", () => {
         },
       },
     ]);
+  });
+});
+
+describe("overview offers only the categories a reply accepts", () => {
+  const cycle = (state: string) => ({ ...record().cycle, state }) as SampleBudgetRecord["cycle"];
+
+  it.each<[string, Partial<SampleBudgetRecord>, string[]]>([
+    ["an anomaly of the running cycle", { anomalies: [unknown()] }, ["food"]],
+    ["an anomaly of an earlier cycle", { anomalies: [unknown({ cycleId: "c0" })] }, []],
+    ["a cycle that is not running", { cycle: cycle("closed"), anomalies: [unknown()] }, []],
+    [
+      "a bank reference that is already booked",
+      { transactions: [txn({ bankTransactionRef: "bu" })], anomalies: [unknown()] },
+      [],
+    ],
+  ])("%s", async (_name, over, offered) => {
+    const store = new MemorySampleBudgetStore();
+    await store.insertIfAbsent(record(over));
+    const stored = (await store.find("u1"))!;
+    const data = buildOverview(stored, NOW, ROUNDING, ZONE);
+    expect(data.anomalies[0]?.expense?.offeredCategoryIds).toEqual(offered);
+
+    const { answer } = createUnknownSpendHandlers({
+      store,
+      now: () => NOW,
+      newId: () => "new-txn",
+      publish: () => {},
+      readReceipt: async () => undefined,
+    });
+    const result = await answer("u1", "a1", "food");
+    expect(result.status === "booked").toBe(offered.includes("food"));
   });
 });
 

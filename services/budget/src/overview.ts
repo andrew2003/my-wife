@@ -2,7 +2,7 @@ import { toPublicAccount } from "./bank-accounts";
 import { SETTINGS, type BudgetOverviewResponse, type SettingKey } from "@my-wife/contracts";
 import { localDate, type SampleBudgetRecord } from "./onboarding";
 import { effectiveWeeklyLimit, netSpentVnd, netSpentWhere } from "./overspend";
-import { offeredCategories, unbookedUnknownExpenses } from "./unknown-spend";
+import { answerableCategories, unbookedUnknownExpenses } from "./unknown-spend";
 import { buildWeekLimits, weeklyLimitsForRecord } from "./cycle-plan";
 
 const DAY_MS = 86_400_000;
@@ -83,7 +83,6 @@ export function buildOverview(
     if (at >= start && at < end) weekSpentVnd += receipt.amountVnd;
     if (isToday(receipt.occurredAt)) todaySpentVnd += receipt.amountVnd;
   }
-  const offeredCategoryIds = offeredCategories(record.categories).map((c) => c.id);
   return {
     cycle,
     weekIndex,
@@ -125,7 +124,7 @@ export function buildOverview(
           amountVnd: a.receipt.amountVnd,
           occurredAt: a.receipt.occurredAt,
           memo: a.receipt.memo,
-          offeredCategoryIds,
+          offeredCategoryIds: answerableCategories(record, a).map((c) => c.id),
         },
       })),
   };

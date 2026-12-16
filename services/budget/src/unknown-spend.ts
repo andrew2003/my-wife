@@ -112,19 +112,36 @@ export function offeredCategories<C extends { kind: string }>(categories: readon
 }
 
 /**
- * Pure: the open unknown expenses of the current cycle that are not booked yet, so they can be
- * added to the spending totals without counting money twice.
+ * Pure: the categories an answer to this open anomaly would book. None when the reply would be
+ * refused whatever the choice: the anomaly is from another cycle, the cycle is not running, or
+ * its bank reference is already booked (the conditions of `resolveAnomaly`).
+ */
+export function answerableCategories<C extends { kind: string }>(
+  record: Pick<SampleBudgetRecord, "cycle" | "transactions"> & { categories: readonly C[] },
+  anomaly: AnomalyRecord,
+): C[] {
+  const refused =
+    anomaly.cycleId !== record.cycle.id ||
+    record.cycle.state !== "running" ||
+    record.transactions.some((t) => t.bankTransactionRef === anomaly.receipt.bankTransactionRef);
+  return refused ? [] : offeredCategories(record.categories);
+}
+
+/**
+ * Pure: the open unknown expenses of the current cycle that are not booked yet, one for each bank
+ * reference (the first opened), so they can be added to the spending totals without counting money
+ * twice.
  */
 export function unbookedUnknownExpenses(
   record: Pick<SampleBudgetRecord, "cycle" | "transactions" | "anomalies">,
 ): AnomalyRecord[] {
-  const booked = new Set(record.transactions.map((t) => t.bankTransactionRef));
-  return record.anomalies.filter(
-    (a) =>
-      a.state === "open" &&
-      a.cycleId === record.cycle.id &&
-      !booked.has(a.receipt.bankTransactionRef),
-  );
+  const counted = new Set(record.transactions.map((t) => t.bankTransactionRef));
+  return record.anomalies.filter((a) => {
+    const ref = a.receipt.bankTransactionRef;
+    if (a.state !== "open" || a.cycleId !== record.cycle.id || counted.has(ref)) return false;
+    counted.add(ref);
+    return true;
+  });
 }
 
 /**
