@@ -82,6 +82,10 @@ export function createFundingHandler(deps: FundingDeps) {
         bankTransactionRef: payload.bankTransactionRef,
         receiptId: payload.receiptId,
         amountVnd: payload.amountVnd,
+        occurredAt: payload.occurredAt,
+        memo: payload.memo,
+        counterparty: payload.counterparty,
+        fundingCode: match.memo,
       },
       at,
     );

@@ -167,6 +167,15 @@ export interface FundingRecord {
   bankTransactionRef: string;
   receiptId: string;
   amountVnd: number;
+  /** When the bank booked the transfer (UTC), as printed in the email. */
+  occurredAt: string;
+  /** Text from the email: untrusted data, shown as is. */
+  memo: string;
+  counterparty: string | null;
+  /** The code the service issued and the memo matched. */
+  fundingCode: string;
+  /** The cycle the receipt funds. */
+  cycleId: string;
 }
 
 /** Persistence port. A Postgres store must enforce one sample draft per user by unique key. */
@@ -229,7 +238,7 @@ export interface SampleBudgetStore {
   recordFunding(
     userId: string,
     cycleId: string,
-    funding: FundingRecord,
+    funding: Omit<FundingRecord, "cycleId">,
     at: Date,
   ): Promise<"recorded" | "duplicate" | "not_awaiting">;
   /**
@@ -563,7 +572,12 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (r) r.fundsAnnounced = true;
   }
 
-  async recordFunding(userId: string, cycleId: string, funding: FundingRecord, at: Date) {
+  async recordFunding(
+    userId: string,
+    cycleId: string,
+    funding: Omit<FundingRecord, "cycleId">,
+    at: Date,
+  ) {
     const r = this.records.get(userId);
     if (!r || r.cycle.id !== cycleId || r.cycle.state !== "awaiting_funds") {
       return "not_awaiting" as const;
@@ -571,7 +585,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (r.fundings.some((f) => f.bankTransactionRef === funding.bankTransactionRef)) {
       return "duplicate" as const;
     }
-    r.fundings.push({ ...funding });
+    r.fundings.push({ ...funding, cycleId });
     r.audit.push({
       at: at.toISOString(),
       userId,
@@ -582,6 +596,8 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         receiptId: funding.receiptId,
         bankTransactionRef: funding.bankTransactionRef,
         amountVnd: funding.amountVnd,
+        occurredAt: funding.occurredAt,
+        fundingCode: funding.fundingCode,
       },
     });
     return "recorded" as const;
@@ -1257,6 +1273,8 @@ export interface OnboardingDeps {
   totalVnd?: (userId: string) => number | undefined;
   /** Override of the sample ratios. */
   template?: readonly SampleCategoryTemplate[];
+  /** Number of the generated cycle; 1 by default, the demo seed shows a later one. */
+  sequence?: number;
 }
 
 const ACCOUNT_CODES = { spending: "MAIN", savings: "SAV", penalty_savings: "PEN" } as const;
@@ -1331,6 +1349,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
         weekSplit: "even",
       }),
     };
+    const sequence = deps.sequence ?? 1;
     const now = deps.now();
     const accounts: BankAccount[] = (["spending", "savings", "penalty_savings"] as const).map(
       (kind) => ({
@@ -1345,7 +1364,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
     const accountOf = (kind: BankAccount["kind"]) => accounts.find((a) => a.kind === kind)!.id;
     const cycle: BudgetCycle = {
       id: deps.newId(),
-      sequence: 1,
+      sequence,
       weeks,
       firstDay: localDate(now, timeZoneFrom(values)),
       state: "draft",
@@ -1375,7 +1394,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
           at: now.toISOString(),
           userId,
           action: "sample_budget_generated",
-          detail: { totalVnd: total, sequence: 1 },
+          detail: { totalVnd: total, sequence },
         },
       ],
       penaltySavingsUnlock: defaultPenaltySavingsUnlock({

@@ -100,6 +100,7 @@ function record(over: Partial<SampleBudgetRecord> = {}): SampleBudgetRecord {
     accounts: [],
     categories: [category("food", 4_000_000), category("rent", 6_000_000, "fixed")],
     transactions: [],
+    fundings: [],
     anomalies: [],
     limitAdjustments: [],
     audit: [],

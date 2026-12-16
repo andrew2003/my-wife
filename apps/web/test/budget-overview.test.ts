@@ -101,6 +101,9 @@ const overview: Overview = {
   cycleSpentVnd: 920_000,
   cycleRemainingVnd: 9_080_000,
   todaySpentVnd: 105_000,
+  todayInVnd: 0,
+  weekInVnd: 0,
+  cycleInVnd: 10_000_000,
   bankAccounts: [],
   categories: [
     category("au", "Food", "AU", "need", 3_200_000, 270_000),

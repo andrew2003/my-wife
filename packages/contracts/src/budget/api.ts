@@ -201,6 +201,10 @@ export const BudgetOverviewResponseSchema = okOrError(
     cycleRemainingVnd: VndAmountSchema,
     /** The same for the current day in the user's time zone. */
     todaySpentVnd: NonNegativeVndSchema,
+    /** Money in of the current cycle for today, this week and the cycle (ADR 0063). */
+    todayInVnd: NonNegativeVndSchema,
+    weekInVnd: NonNegativeVndSchema,
+    cycleInVnd: NonNegativeVndSchema,
     bankAccounts: z.array(PublicBankAccountSchema),
     categories: z.array(OverviewCategorySchema),
     transactions: z.array(TransactionSchema),

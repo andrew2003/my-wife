@@ -112,6 +112,10 @@ describe("GET /budget/funding", () => {
         bankTransactionRef: "ref1",
         receiptId: "r1",
         amountVnd: paid.requiredVnd,
+        occurredAt: NOW.toISOString(),
+        memo: paid.memo,
+        counterparty: null,
+        fundingCode: paid.memo,
       },
       NOW,
     );
@@ -160,6 +164,10 @@ describe("GET /budget/funding", () => {
         bankTransactionRef: "ref1",
         receiptId: "r1",
         amountVnd: paid.requiredVnd - 1,
+        occurredAt: NOW.toISOString(),
+        memo: paid.memo,
+        counterparty: null,
+        fundingCode: paid.memo,
       },
       NOW,
     );

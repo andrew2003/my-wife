@@ -1,5 +1,10 @@
 import { toPublicAccount } from "./bank-accounts";
-import { SETTINGS, type BudgetOverviewResponse, type SettingKey } from "@my-wife/contracts";
+import {
+  SETTINGS,
+  type BudgetOverviewResponse,
+  type SettingKey,
+  type TransactionType,
+} from "@my-wife/contracts";
 import { localDate, type SampleBudgetRecord } from "./onboarding";
 import { effectiveWeeklyLimit, netSpentVnd, netSpentWhere } from "./overspend";
 import { answerableCategories, unbookedUnknownExpenses } from "./unknown-spend";
@@ -37,11 +42,44 @@ function unassignedForeignCardSpend(record: SampleBudgetRecord) {
   );
 }
 
+/** Confirmed funding receipts as ledger rows (ADR 0063); they never touch a category. */
+function fundingTransactions(record: SampleBudgetRecord) {
+  return record.fundings.map((f) => ({
+    id: `funding-${f.receiptId}`,
+    receiptId: f.receiptId,
+    bankAccountId: f.bankAccountId,
+    direction: "in" as const,
+    amountVnd: f.amountVnd,
+    occurredAt: f.occurredAt,
+    memo: f.memo,
+    counterparty: f.counterparty,
+    transactionType: "cycle_funding" as const,
+    reconciliationResult: "matched" as const,
+    categoryId: null,
+    cycleId: f.cycleId,
+    fundingCode: f.fundingCode,
+  }));
+}
+
+/**
+ * Pure: whether incoming money counts as money in. A refund already lowers what was spent, and
+ * an internal transfer only moves the user's own money between accounts.
+ */
+function isMoneyIn(t: { direction: "in" | "out"; transactionType: TransactionType }): boolean {
+  return (
+    t.direction === "in" &&
+    t.transactionType !== "refund" &&
+    t.transactionType !== "internal_transfer"
+  );
+}
+
 /**
  * Pure: the overview of the user's cycle at `now` (ADR 0012). Limits follow the weekly plan
  * with deductions from earlier overspends; `roundingVnd` and `timeZone` are the user's settings.
  * The cycle, week and today totals also hold the open unknown expenses and the unassigned
- * foreign card payments, which have no category yet (ADR 0061). Weeks are UTC days; "today" is the day of `now` in `timeZone`.
+ * foreign card payments, which have no category yet (ADR 0061). Weeks are UTC days; "today" is the
+ * day of `now` in `timeZone`. The money-in totals cover the current cycle only, like the spent
+ * ones, and group a week as the row's `weekIndex` does (ADR 0063).
  */
 export function buildOverview(
   record: SampleBudgetRecord,
@@ -101,6 +139,9 @@ export function buildOverview(
     if (at >= start && at < end) weekSpentVnd += amountVnd;
     if (isToday(occurredAt)) todaySpentVnd += amountVnd;
   }
+  const ledger = [...record.transactions, ...fundingTransactions(record)];
+  const moneyIn = ledger.filter((t) => t.cycleId === cycle.id && isMoneyIn(t));
+  const sumVnd = (rows: typeof moneyIn) => rows.reduce((sum, t) => sum + t.amountVnd, 0);
   return {
     cycle,
     weekIndex,
@@ -110,9 +151,12 @@ export function buildOverview(
     cycleSpentVnd,
     cycleRemainingVnd: cycleTotalVnd - cycleSpentVnd,
     todaySpentVnd,
+    todayInVnd: sumVnd(moneyIn.filter((t) => isToday(t.occurredAt))),
+    weekInVnd: sumVnd(moneyIn.filter((t) => weekOf(record, t.occurredAt) === weekIndex)),
+    cycleInVnd: sumVnd(moneyIn),
     bankAccounts: record.accounts.map(toPublicAccount),
     categories,
-    transactions: [...record.transactions]
+    transactions: ledger
       .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
       .map((t) => ({
         id: t.id,
@@ -131,6 +175,7 @@ export function buildOverview(
         weekIndex: weekOf(record, t.occurredAt),
         linkedTransactionId: null,
         adjustmentOf: null,
+        ...("fundingCode" in t ? { fundingCode: t.fundingCode } : {}),
       })),
     anomalies: record.anomalies
       .filter((a) => a.state === "open")

@@ -54,6 +54,7 @@ function record(over: Partial<SampleBudgetRecord> = {}): SampleBudgetRecord {
     ],
     plan: EVEN,
     transactions: [],
+    fundings: [],
     anomalies: [],
     limitAdjustments: [],
     ...over,

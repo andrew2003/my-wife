@@ -104,10 +104,10 @@ const DEMO_SPENDING: (DemoMoment & {
   amountVnd: number;
   memo: Record<"vi" | "en", string>;
 })[] = [
-  [2, 12, 0, "NH", 450_000, "Tiền điện", "Electricity"] as const,
-  [4, 12, 0, "AU", 210_000, "Đi chợ", "Groceries"] as const,
-  [8, 12, 0, "DL", 35_000, "Đổ xăng", "Petrol"] as const,
-  [10, 12, 0, "AN", 120_000, "Cà phê", "Coffee"] as const,
+  [2, 9, 10, "NH", 450_000, "Tiền điện", "Electricity bill"] as const,
+  [4, 17, 45, "AU", 210_000, "Đi chợ", "Groceries"] as const,
+  [8, 18, 20, "DL", 35_000, "Đổ xăng", "Fuel"] as const,
+  [10, 15, 2, "AN", 120_000, "Cà phê với bạn", "Coffee with a friend"] as const,
   [12, 7, 40, "DL", 5_000, "Gửi xe", "Parking"] as const,
   [12, 12, 14, "AU", 60_000, "Cơm trưa", "Lunch"] as const,
 ].map(([day, hour, minute, shortCode, amountVnd, vi, en]) => ({
@@ -118,6 +118,12 @@ const DEMO_SPENDING: (DemoMoment & {
   amountVnd,
   memo: { vi, en },
 }));
+
+/** The artboard shows the fourth cycle, funded into the spending account `CT`. */
+const DEMO_CYCLE_SEQUENCE = 4;
+const DEMO_SPENDING_ACCOUNT_CODE = "CT";
+/** When the funding arrived; the cycle of the artboard starts at this moment. */
+const DEMO_FUNDING: DemoMoment = { day: 0, hour: 7, minute: 5 };
 
 /** The open unknown expense of the artboard. */
 const DEMO_UNKNOWN: DemoMoment & { amountVnd: number } = {
@@ -158,8 +164,9 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
   const publish = deps.publish ?? (() => undefined);
   const now = deps.now();
   const thisWeek = weekMonday(now);
-  // The cycle began on the Monday of last week; noon keeps that date in the user's time zone.
-  const at = new Date(thisWeek - 7 * DAY_MS + DAY_MS / 2);
+  const firstMonday = thisWeek - 7 * DAY_MS;
+  // The cycle began on the Monday of last week, when the funding arrived.
+  const at = instantOf(DEMO_FUNDING, firstMonday, now);
 
   await createOnboardingHandler({
     store,
@@ -169,6 +176,7 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
     publish,
     readSettings: deps.readSettings,
     template: DEMO_BUDGET_TEMPLATE,
+    sequence: DEMO_CYCLE_SEQUENCE,
   })({
     id: `demo-seed-${userId}`,
     type: "onboarding.step_completed",
@@ -188,6 +196,8 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
       await store.applyPlanEdit(userId, edit, at);
     }
   }
+  const spending = draft.accounts.find((a) => a.kind === "spending")!;
+  await store.setAccountCode(userId, spending.id, DEMO_SPENDING_ACCOUNT_CODE, at);
   const commitmentId = `demo-commitment-${cycle.id}`;
   if ((await store.approveDraft(userId, cycle.id, commitmentId, at)) !== "ok") return "exists";
   await store.markFundsAnnounced(userId);
@@ -206,6 +216,10 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
         bankTransactionRef: `demo-funding-${cycle.id}-${t.bankAccountId}`,
         receiptId: `demo-receipt-${t.bankAccountId}`,
         amountVnd: t.requiredVnd,
+        occurredAt: at.toISOString(),
+        memo: t.memo,
+        counterparty: null,
+        fundingCode: t.memo,
       },
       at,
     );
@@ -213,7 +227,6 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
   await store.openIfFunded(userId, cycle.id, transfers, at);
   await store.markOpenedAnnounced(userId);
 
-  const firstMonday = thisWeek - 7 * DAY_MS;
   for (const [index, spend] of DEMO_SPENDING.entries()) {
     const category = draft.categories.find((c) => c.shortCode === spend.shortCode)!;
     const spentAt = instantOf(spend, firstMonday, now);
@@ -241,7 +254,6 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
   }
 
   const unknownAt = instantOf(DEMO_UNKNOWN, firstMonday, now);
-  const spendingAccount = draft.accounts.find((a) => a.kind === "spending")!;
   // Opened through the same handler as a real unknown receipt, with the facts given here.
   await createUnknownSpendHandlers({
     store,
@@ -251,7 +263,7 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
     readSettings: deps.readSettings,
     readReceipt: async () => ({
       bankTransactionRef: `demo-unknown-${cycle.id}`,
-      bankAccountHint: spendingAccount.code,
+      bankAccountHint: DEMO_SPENDING_ACCOUNT_CODE,
       direction: "out",
       amountVnd: DEMO_UNKNOWN.amountVnd,
       occurredAt: unknownAt.toISOString(),
