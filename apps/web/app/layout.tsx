@@ -1,10 +1,11 @@
+import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "../components/app-shell";
-import { SignInPage, type LoginMethod } from "../components/sign-in-page";
 import { artDirectory } from "../lib/art";
+import { guardRedirect } from "../lib/auth-guard";
 import { translate } from "../lib/i18n";
 import { getRequestContext, getRequestLocale } from "../lib/request-context";
-import { themeColors } from "../lib/theme";
+import { DEFAULT_SKIN, themeColors } from "../lib/theme";
 import "./fonts.css";
 import "./tokens.css";
 import "./globals.css";
@@ -15,6 +16,7 @@ import "./routines.css";
 import "./focus.css";
 import "./dashboard.css";
 import "./settings.css";
+import "./signin.css";
 
 export async function generateMetadata() {
   const locale = await getRequestLocale();
@@ -26,8 +28,8 @@ export async function generateMetadata() {
 }
 
 export async function generateViewport() {
-  const { appearance } = await getRequestContext();
-  const colors = themeColors(appearance.skin);
+  const { appearance, user } = await getRequestContext();
+  const colors = themeColors(user ? appearance.skin : DEFAULT_SKIN);
   return {
     themeColor: [
       { media: "(prefers-color-scheme: light)", color: colors.light },
@@ -39,13 +41,14 @@ export async function generateViewport() {
 export const dynamic = "force-dynamic";
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const { locale, user, appearance } = await getRequestContext();
-  const loginMethod: LoginMethod =
-    process.env.LOGIN_METHOD === "magic_link" ? "magic_link" : "google";
+  const { locale, user, appearance, path } = await getRequestContext();
+  const target = guardRedirect(path, user);
+  if (target) redirect(target);
   return (
     <html
       lang={locale}
-      data-skin={appearance.skin}
+      // The signed-out screen is always navy, whatever the skin cookie says.
+      data-skin={user ? appearance.skin : DEFAULT_SKIN}
       data-art={artDirectory(process.env) ? "private" : "fallback"}
       data-mode={appearance.mode === "system" ? undefined : appearance.mode}
     >
@@ -55,7 +58,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             {children}
           </AppShell>
         ) : (
-          <SignInPage locale={locale} loginMethod={loginMethod} />
+          children
         )}
       </body>
     </html>

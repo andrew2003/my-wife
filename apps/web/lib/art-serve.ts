@@ -16,11 +16,14 @@ function sessionToken(request: Request): string | undefined {
   return undefined;
 }
 
+/** Art of the signed-out sign-in screen (navy); every other key needs a session. */
+const PUBLIC_ART_KEYS = new Set(["logo", "dress-full", "dress-full-dark"]);
+
 const plain = (status: number) => new Response(null, { status });
 
 /**
- * Serves one private art file. Order: session (401), request shape (400),
- * directory and file (404). Files are private-cacheable, never public.
+ * Serves one private art file. Order: session (401, except the sign-in art), request shape
+ * (400), directory and file (404). Files are private-cacheable, never publicly cached.
  */
 export async function serveArt(
   request: Request,
@@ -28,8 +31,10 @@ export async function serveArt(
   query: URLSearchParams,
   deps: ServeDeps,
 ): Promise<Response> {
-  const user = await deps.fetchUser(sessionToken(request));
-  if (!user) return plain(401);
+  if (!PUBLIC_ART_KEYS.has(key)) {
+    const user = await deps.fetchUser(sessionToken(request));
+    if (!user) return plain(401);
+  }
 
   const sizeParam = query.get("size") ?? "large";
   const modeParam = query.get("mode") ?? "light";

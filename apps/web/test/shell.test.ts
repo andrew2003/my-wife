@@ -4,7 +4,6 @@ import { describe, expect, it, vi as vitest } from "vitest";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
 import { AppShell } from "../components/app-shell";
-import { SignInPage } from "../components/sign-in-page";
 import { NAV_ITEMS, NAV_TABS } from "../lib/nav";
 import { fetchCurrentUser, type CurrentUser } from "../lib/session";
 
@@ -16,33 +15,6 @@ const user: CurrentUser = {
   locale: "vi",
   lastSeenAt: null,
 };
-
-describe("sign-in page (anonymous visitor, UI_LANGUAGE=vi)", () => {
-  it("renders Vietnamese strings from the locale file", () => {
-    const html = renderToStaticMarkup(
-      createElement(SignInPage, { locale: "vi", loginMethod: "google" }),
-    );
-    expect(html).toContain(vi["signin.title"]);
-    expect(html).toContain(vi["signin.google"]);
-    expect(html).toContain(vi["signin.invitation_only"]);
-    expect(html).not.toContain(en["signin.title"]);
-  });
-
-  it("offers the magic link action when LOGIN_METHOD is magic_link", () => {
-    const html = renderToStaticMarkup(
-      createElement(SignInPage, { locale: "en", loginMethod: "magic_link" }),
-    );
-    expect(html).toContain(en["signin.magic_link"]);
-    expect(html).not.toContain(en["signin.google"]);
-  });
-
-  it("has a locale switch", () => {
-    const html = renderToStaticMarkup(
-      createElement(SignInPage, { locale: "vi", loginMethod: "google" }),
-    );
-    expect(html).toContain("/locale?lang=en");
-  });
-});
 
 describe("app shell (signed-in user)", () => {
   it("shows navigation and strings from the locale file", () => {

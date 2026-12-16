@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { appearanceCookies, saveMode, toggledMode } from "../lib/appearance";
+import { appearanceCookies, modeCookie, saveMode, toggledMode } from "../lib/appearance";
 import { translate, type Locale } from "../lib/i18n";
 import { DEFAULT_SKIN, type Mode, type Skin } from "../lib/theme";
 
@@ -9,7 +9,20 @@ import { DEFAULT_SKIN, type Mode, type Skin } from "../lib/theme";
  * Round light/dark switch. Sets the mode on the page at once, then saves it to the cookies
  * (read by the layout on the next request) and to the profile.
  */
-export function DarkSwitch({ locale, mode, skin }: { locale: Locale; mode: Mode; skin: Skin }) {
+export function DarkSwitch({
+  locale,
+  mode,
+  skin,
+  signedOut = false,
+  onToggle,
+}: {
+  locale: Locale;
+  mode: Mode;
+  skin: Skin;
+  /** Without a session only the mode cookie is written, and the icon stays the moon. */
+  signedOut?: boolean;
+  onToggle?: (mode: Mode) => void;
+}) {
   const [current, setCurrent] = useState<Mode>(mode);
   const [deviceDark, setDeviceDark] = useState(false);
 
@@ -28,7 +41,12 @@ export function DarkSwitch({ locale, mode, skin }: { locale: Locale; mode: Mode;
     const next = toggledMode(current, deviceDark);
     setCurrent(next);
     document.documentElement.dataset.mode = next;
+    onToggle?.(next);
     const secure = window.location.protocol === "https:";
+    if (signedOut) {
+      document.cookie = modeCookie(next, secure);
+      return;
+    }
     for (const cookie of appearanceCookies({ skin: skin ?? DEFAULT_SKIN, mode: next }, secure)) {
       document.cookie = cookie;
     }
@@ -44,7 +62,7 @@ export function DarkSwitch({ locale, mode, skin }: { locale: Locale; mode: Mode;
       aria-pressed={dark}
       onClick={onClick}
     >
-      {dark ? (
+      {dark && !signedOut ? (
         <svg
           width="18"
           height="18"
