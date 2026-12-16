@@ -1,10 +1,10 @@
 import {
   ActionItemsResponseSchema,
+  ApiErrorSchema,
   CompleteTaskResponseSchema,
   type ActionItem,
   type ActionItemKind,
 } from "@my-wife/contracts";
-import { z } from "zod";
 import type { Overview } from "./budget-overview";
 import { localDayAndTime } from "./dashboard";
 import { translate, type Locale } from "./i18n";
@@ -81,8 +81,11 @@ export function wheelRows(blocks: DayBlock[], zone: string): WheelRow[] {
       chip: text(chipKey(occ.state)),
       tone,
       centre: block === centre,
-      // A leave turns the plan task into a skipped one, which the server refuses to complete.
-      completeId: block.type === "task" && tone !== "done" && !onLeave(block) ? occ.id : null,
+      // The server refuses a missed task, and a leave turns the plan task into a skipped one.
+      completeId:
+        block.type === "task" && (occ.state === "upcoming" || occ.state === "in_progress")
+          ? occ.id
+          : null,
     };
   });
 }
@@ -178,8 +181,6 @@ const COMPLETE_REFUSALS: Readonly<Record<string, string>> = {
   "schedule.task_subtasks_open": "home.error.task_subtasks_open",
 };
 
-const RefusalSchema = z.object({ error: z.object({ code: z.string() }) });
-
 export type CompleteResult = { ok: true } | { ok: false; errorKey: string };
 
 export async function completeTask(
@@ -195,8 +196,8 @@ export async function completeTask(
     });
     const body: unknown = await res.json();
     if (!res.ok) {
-      const refusal = RefusalSchema.safeParse(body);
-      const errorKey = refusal.success ? COMPLETE_REFUSALS[refusal.data.error.code] : undefined;
+      const refusal = ApiErrorSchema.safeParse((body as { error?: unknown } | null)?.error);
+      const errorKey = refusal.success ? COMPLETE_REFUSALS[refusal.data.code] : undefined;
       return errorKey ? { ok: false, errorKey } : failed;
     }
     const parsed = CompleteTaskResponseSchema.safeParse(body);

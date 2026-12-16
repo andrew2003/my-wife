@@ -35,6 +35,8 @@ interface Palette {
   accent: string;
   onAccent: string;
   focus: string;
+  /** Ink of links, counts and actions that carry the accent. */
+  accentText: string;
   danger: string;
   success: string;
   warning: string;
@@ -119,6 +121,7 @@ const BASE_PALETTES: Record<
       bg: "#F4F6FC",
       primary: "#16204A",
       accent: "#2F5BB7",
+      accentText: "#16204A",
       soft: "#EEF3FC",
       bgImage: "linear-gradient(160deg, #FFFFFF 0%, #F3F6FC 55%, #E6EFFA 100%)",
     },
@@ -128,6 +131,7 @@ const BASE_PALETTES: Record<
       surface: "#141D44",
       primary: "#6FB6E8",
       accent: "#6FB6E8",
+      accentText: "#8FD0F5",
       soft: "#1A2450",
       bgImage: "radial-gradient(90% 80% at 50% 55%, #1B2A63 0%, #0B1029 50%, #05070F 100%)",
     },
@@ -138,6 +142,7 @@ const BASE_PALETTES: Record<
       bg: "#F8F6F1",
       primary: "#27407F",
       accent: "#3F63B5",
+      accentText: "#27407F",
       soft: "#EAF2FB",
       bgImage: "linear-gradient(160deg, #FFFFFF 0%, #F4F8FD 50%, #DDEAF8 100%)",
     },
@@ -147,6 +152,7 @@ const BASE_PALETTES: Record<
       surface: "#18254D",
       primary: "#9CC3F0",
       accent: "#9CC3F0",
+      accentText: "#B8D6F7",
       soft: "#1B2854",
       bgImage: "radial-gradient(90% 80% at 50% 55%, #213570 0%, #0B1029 50%, #05070F 100%)",
     },
@@ -157,6 +163,7 @@ const BASE_PALETTES: Record<
       bg: "#F3F4F8",
       primary: "#3443B8",
       accent: "#4C5BCB",
+      accentText: "#2A368F",
       soft: "#EEF0FF",
       bgImage: "linear-gradient(160deg, #FFFFFF 0%, #F3F4FF 50%, #E3E6FF 100%)",
     },
@@ -166,6 +173,7 @@ const BASE_PALETTES: Record<
       surface: "#1C1F3D",
       primary: "#A3ADFF",
       accent: "#A3ADFF",
+      accentText: "#B9C1FF",
       soft: "#1B2260",
       bgImage: "radial-gradient(90% 80% at 50% 55%, #232B7A 0%, #0C0F30 50%, #05061A 100%)",
     },
@@ -176,6 +184,7 @@ const BASE_PALETTES: Record<
       bg: "#F2F2F4",
       primary: "#0B0B10",
       accent: "#2F54EB",
+      accentText: "#0B0B10",
       soft: "#EEF1FB",
       bgImage: "linear-gradient(160deg, #FFFFFF 0%, #F5F6FA 50%, #E6EAFB 100%)",
     },
@@ -185,6 +194,7 @@ const BASE_PALETTES: Record<
       surface: "#17171F",
       primary: "#FFFFFF",
       accent: "#7B93FF",
+      accentText: "#9DB1FF",
       soft: "#171A2A",
       bgImage: "radial-gradient(90% 80% at 50% 55%, #172152 0%, #08090F 55%, #000000 100%)",
     },
@@ -269,6 +279,7 @@ const COLOR_VARS: Record<keyof Palette, string> = {
   accent: "--mw-color-accent",
   onAccent: "--mw-color-on-accent",
   focus: "--mw-color-focus",
+  accentText: "--mw-color-accent-text",
   danger: "--mw-color-danger",
   success: "--mw-color-success",
   warning: "--mw-color-warning",

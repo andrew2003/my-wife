@@ -54,7 +54,7 @@
   font-weight: 700;
 }
 .home a {
-  color: var(--mw-color-primary);
+  color: var(--mw-color-accent-text);
 }
 .home-head,
 .home-budget-head,
@@ -79,7 +79,7 @@
   font-weight: 600;
 }
 .home-count {
-  color: var(--mw-color-primary);
+  color: var(--mw-color-accent-text);
   font-size: 13px;
   font-weight: 600;
 }
@@ -251,7 +251,7 @@ button.home-row:disabled {
   color: var(--mw-late-ink);
 }
 .home-tone-now .home-time {
-  color: var(--mw-color-primary);
+  color: var(--mw-color-accent-text);
 }
 .home-tone-now .home-row {
   border-color: var(--mw-color-accent);
@@ -283,7 +283,7 @@ button.home-row:disabled {
   font-weight: 700;
 }
 .home-next-count {
-  color: var(--mw-color-primary);
+  color: var(--mw-color-accent-text);
   font-size: 40px;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -379,7 +379,8 @@ button.home-row:disabled {
   position: absolute;
   top: 6px;
   left: -14px;
-  max-width: 250px;
+  /* 250px of text, the padding of the bubble and its border. */
+  max-width: 288px;
 }
 .home-bubble .speech-bubble {
   box-shadow: 0 14px 30px rgb(11 16 41 / 0.16);
@@ -464,7 +465,7 @@ button.home-row:disabled {
 .home .home-area {
   padding: 2px 9px;
   background: var(--mw-color-soft);
-  color: var(--mw-color-primary);
+  color: var(--mw-color-accent-text);
   font-size: 11px;
 }
 .home-item-time {
@@ -477,7 +478,7 @@ button.home-row:disabled {
   line-height: 1.4;
 }
 .home-item-cta {
-  color: var(--mw-color-primary);
+  color: var(--mw-color-accent-text);
   font-size: 12px;
   font-weight: 600;
 }

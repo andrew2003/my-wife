@@ -49,9 +49,17 @@ describe("wheelRows", () => {
     ]);
   });
 
-  it("can tick a task that is not done, and never a done or routine row", () => {
-    expect(rows.map((r) => r.completeId !== null)).toEqual([false, true, true, false, true, false]);
-    expect(rows[1]!.completeId).toBe(blocks()[1]!.occurrence.id);
+  it("can tick a running or upcoming task, never a missed, done or routine row", () => {
+    expect(rows.map((r) => r.completeId !== null)).toEqual([
+      false,
+      // Missed: the server refuses it (Q-0024 is open).
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
+    expect(rows[2]!.completeId).toBe(blocks()[2]!.occurrence.id);
   });
 
   it("uses the schedule chips for finished early and leave", () => {

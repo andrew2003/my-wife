@@ -88,12 +88,12 @@ describe("HomeView", () => {
     );
   });
 
-  it("makes a button of each task row that is not done, and of no other row", () => {
-    expect(render().match(/<button[^>]*class="home-row /g)).toHaveLength(3);
+  it("makes a button of each running or upcoming task row, and of no other row", () => {
+    expect(render().match(/<button[^>]*class="home-row /g)).toHaveLength(2);
   });
 
   it("keeps every row with a tick in flight disabled", () => {
-    const pendingIds = new Set([blocks()[1]!.occurrence.id!, blocks()[4]!.occurrence.id!]);
+    const pendingIds = new Set([blocks()[2]!.occurrence.id!, blocks()[4]!.occurrence.id!]);
     expect(render({ pendingIds }).match(/disabled=""/g)).toHaveLength(2);
   });
 
@@ -198,6 +198,27 @@ describe("HomeView", () => {
       "home.todo.empty",
     ] as const) {
       at(html, en[key]);
+    }
+  });
+
+  it("gives the bubble the outer width of the artboard", () => {
+    const css = readFileSync(new URL("../app/home.css", import.meta.url), "utf8");
+    // 250px of text, 18px of padding on each side and the 1px border.
+    expect(css).toMatch(/\.home-bubble \{[^}]*max-width: 288px;/);
+  });
+
+  it("inks links, the count, the head count and the actions with the accent text", () => {
+    const css = readFileSync(new URL("../app/home.css", import.meta.url), "utf8");
+    for (const selector of [
+      ".home a",
+      ".home-count",
+      ".home-next-count",
+      ".home-item-cta",
+      ".home .home-area",
+      ".home-tone-now .home-time",
+    ]) {
+      const rule = css.split("\n}").find((part) => part.includes(`\n${selector} {\n`));
+      expect(rule, selector).toContain("color: var(--mw-color-accent-text);");
     }
   });
 
