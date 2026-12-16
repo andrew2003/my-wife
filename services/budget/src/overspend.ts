@@ -155,6 +155,37 @@ export function weekIndexOf(cycleFirstDay: string, firstDay: string): number | u
 }
 
 /**
+ * Pure: spending of one category in `[start, end)` (epoch ms) of the current cycle. A refund
+ * restores the category by `restoredVnd` (spec 10 section 5); one linked to an original outside
+ * this cycle restores nothing, as in `getCategoryBalances`. Never below 0.
+ */
+export function netSpentVnd(
+  record: Pick<SampleBudgetRecord, "cycle" | "transactions">,
+  categoryId: string,
+  start: number,
+  end: number,
+): number {
+  const inCategory = record.transactions.filter(
+    (t) => t.cycleId === record.cycle.id && t.categoryId === categoryId,
+  );
+  const inWindow = inCategory.filter((t) => {
+    const at = Date.parse(t.occurredAt);
+    return at >= start && at < end;
+  });
+  const outVnd = inWindow
+    .filter((t) => t.direction === "out")
+    .reduce((sum, t) => sum + t.amountVnd, 0);
+  const restoredVnd = inWindow
+    .filter(
+      (t) =>
+        t.transactionType === "refund" &&
+        (!t.refundOfTransactionId || inCategory.some((o) => o.id === t.refundOfTransactionId)),
+    )
+    .reduce((sum, t) => sum + (t.restoredVnd ?? 0), 0);
+  return Math.max(0, outVnd - restoredVnd);
+}
+
+/**
  * Pure: per-category limit and spending of one week (UTC days, as schedule defines the week).
  * The limit already carries the deductions of earlier weeks; refunds restore their category.
  */
@@ -168,26 +199,7 @@ export function weekRows(
   const end = start + WEEK_DAYS * DAY_MS;
   return record.categories.map((c) => {
     const base = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
-    const inWeek = record.transactions.filter((t) => {
-      const at = Date.parse(t.occurredAt);
-      return t.cycleId === record.cycle.id && t.categoryId === c.id && at >= start && at < end;
-    });
-    const inCategory = record.transactions.filter(
-      (t) => t.cycleId === record.cycle.id && t.categoryId === c.id,
-    );
-    const outVnd = inWeek
-      .filter((t) => t.direction === "out")
-      .reduce((sum, t) => sum + t.amountVnd, 0);
-    // A refund restores the category by `restoredVnd` (spec 10 section 5); one linked to an
-    // original outside this cycle restores nothing, as in `getCategoryBalances`.
-    const restoredVnd = inWeek
-      .filter(
-        (t) =>
-          t.transactionType === "refund" &&
-          (!t.refundOfTransactionId || inCategory.some((o) => o.id === t.refundOfTransactionId)),
-      )
-      .reduce((sum, t) => sum + (t.restoredVnd ?? 0), 0);
-    const spentVnd = Math.max(0, outVnd - restoredVnd);
+    const spentVnd = netSpentVnd(record, c.id, start, end);
     return {
       categoryId: c.id,
       priority: c.priority,

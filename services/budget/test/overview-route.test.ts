@@ -101,6 +101,9 @@ describe("GET /budget/overview", () => {
     if (!parsed.ok) throw new Error("expected ok");
     const data = parsed.data;
     expect(data.weekIndex).toBe(1);
+    expect(data.cycleTotalVnd).toBe(record.plan!.totalVnd);
+    expect(data.weekLimitVnd).toBe(record.plan!.weekLimitsVnd[0]);
+    expect(data.weekSpentVnd).toBe(50_000);
     expect(data.cycle.id).toBe(record.cycle.id);
     expect(data.bankAccounts).toHaveLength(record.accounts.length);
     expect(data.categories).toHaveLength(record.categories.length);

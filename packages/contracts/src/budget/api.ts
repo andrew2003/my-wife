@@ -155,6 +155,12 @@ export const BudgetOverviewResponseSchema = okOrError(
   z.object({
     cycle: BudgetCycleSchema,
     weekIndex: z.number().int().positive(),
+    /** The amount of the whole cycle (ADR 0057). */
+    cycleTotalVnd: NonNegativeVndSchema,
+    /** The limit of the current week, after the overspend deductions that apply to it. */
+    weekLimitVnd: NonNegativeVndSchema,
+    /** Spending of the cycle's categories in the current week, net of refunds. */
+    weekSpentVnd: NonNegativeVndSchema,
     bankAccounts: z.array(PublicBankAccountSchema),
     categories: z.array(CategoryStatusSchema),
     transactions: z.array(TransactionSchema),
