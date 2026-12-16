@@ -76,7 +76,7 @@ export interface SessionView {
 
 const plannedEndMs = (s: WorkSession) => Date.parse(s.startedAt) + s.durationMinutes * MINUTE_MS;
 
-const completedNaturally = (s: WorkSession) =>
+export const completedNaturally = (s: WorkSession) =>
   s.endedAt !== null && Date.parse(s.endedAt) >= plannedEndMs(s);
 
 /** Derives the remaining time from the stored start and duration at `now`. */

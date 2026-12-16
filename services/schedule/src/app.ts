@@ -92,6 +92,7 @@ import {
   type WakeDeps,
   type WakeStore,
 } from "./wake";
+import { buildDayBlocks } from "./day-blocks";
 import { createTimetableRows, type RowContext, type SaveResult } from "./timetable-rows";
 import { addDays } from "./week-plan";
 import {
@@ -625,7 +626,21 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       data: {
         date,
         dayOff: timetableRows.isDayOff(userId, date),
-        blocks: timetableRows.on(userId, date),
+        blocks: buildDayBlocks(
+          {
+            tasksOn: (u, d) => plan.store.tasksOn(u, d),
+            sessionsOf: (u, taskId) =>
+              sessionDeps.sessions.all().filter((s) => s.userId === u && s.taskId === taskId),
+            leaves: (u) => leaveDeps.leaves.all(u),
+            routineStore,
+            wakeStore: wakeDeps.store,
+          },
+          userId,
+          date,
+          timetableRows.on(userId, date),
+          await readSettings(userId),
+          now(),
+        ),
       },
     };
   });
