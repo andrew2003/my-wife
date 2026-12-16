@@ -38,6 +38,7 @@ import {
   CalendarStatusResponseSchema,
   CurrentWeekResponseSchema,
   DayOffRequestSchema,
+  DeleteTimetableRowResponseSchema,
   DayTimetableResponseSchema,
   DaysOffResponseSchema,
   DaysResponseSchema,
@@ -329,6 +330,12 @@ const WEB_ROUTES: WebRoute[] = [
     }),
     request: { schema: SaveTimetableRowRequestSchema, body: rowInput },
     errors: rowErrors,
+  },
+  {
+    ...r("DELETE", "/api/timetable-rows/:id", "schedule", DeleteTimetableRowResponseSchema, {
+      row: { ...timetableRow, pendingChange: { ...pendingChange, removal: true } },
+    }),
+    errors: [{ status: 409, error: { code: "schedule.row_locked" } }],
   },
   r("GET", "/api/timetable-rows/day/:date", "schedule", DayTimetableResponseSchema, {
     date: "2026-11-28",

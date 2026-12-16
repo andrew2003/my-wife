@@ -22,7 +22,7 @@ const rowFields = {
   repeatDays: z.array(WeekdaySchema).min(1),
 };
 
-/** A lowering of a monitored block that waits for the next week start. */
+/** A lowering or removal of a monitored block that waits for the next week start. */
 export const PendingChangeSchema = z.object({
   start: rowFields.start,
   end: rowFields.end,
@@ -32,6 +32,8 @@ export const PendingChangeSchema = z.object({
   effectiveFrom: IsoDateTimeSchema,
   /** Local date from which the change applies. */
   effectiveDate: IsoDateSchema,
+  /** Present when the pending change removes the row (ADR 0056). */
+  removal: z.literal(true).optional(),
 });
 
 export const TimetableRowSchema = z.object({
@@ -81,6 +83,11 @@ export const SaveTimetableRowResponseSchema = z.union([
     error: ApiErrorSchema.refine((e) => e.code !== "schedule.row_invalid"),
   }),
 ]);
+
+/** `DELETE /timetable-rows/:id`: null when gone at once, else the row with its pending removal. */
+export const DeleteTimetableRowResponseSchema = okOrError(
+  z.object({ row: TimetableRowSchema.nullable() }),
+);
 
 /** Body of `POST /days-off`. */
 export const DayOffRequestSchema = z.object({ date: IsoDateSchema });
