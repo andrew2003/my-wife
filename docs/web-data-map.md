@@ -186,7 +186,7 @@ Locale note (`en`): the four action titles carry the canvas wording since #668.
 
 Demo seed for Home (gap B-36, Home part): the schedule part matches (#814, #846: six rows of 28 November, wake-up done on time, 08:30 to 08:50 missed 20 minutes late, deep work in progress at 09:35, bedtime reminder 22:30). The six action items match the artboard with `DEMO_NOW` on 28 November 09:35 (#856): unassigned 40.000 ₫ at today 08:02, late "Review the weekly plan" opened 08:50, 50.000 ₫ penalty due 30/11 opened 07:00, next cycle 14/12 to 10/01 unsigned opened yesterday 21:10, Apple Calendar not connected yesterday 20:00, setup questions 26/11 not urgent. Budget part (#668): the dev runner passes the demo clock to the budget service; the seeded cycle starts on Monday 16 November (week 2 of 4, 10.000.000 ₫, weekly limit 2.500.000 ₫) with 260.000 ₫ spent in the week of 23 to 29 November, the figure the `Budget` artboard shows for "This week". That bar reads 10 %; the `Dashboard` artboard draws 9 %, and parity accepts the real value.
 
-Gap: the demo remark provider of `ai` has no sentence for the screen `home`, so the demo bubble shows the fallback sentence of the service instead of the canvas one.
+Demo bubble (#668): the demo remark provider of `ai` answers the screen `home` with the canvas sentence, filled from the fact `nextStart` (the hour as a number for a start on the hour, else `HH:MM`); with no block left it shows the fallback sentence of the service.
 
 ## Schedule (`/schedule`)
 
