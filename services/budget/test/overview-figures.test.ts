@@ -224,6 +224,57 @@ describe("overview cycle, week and today totals", () => {
     expect(figures(record(over))).toEqual(expected);
   });
 
+  const foreign = (over: Partial<TransactionRecord> = {}) =>
+    txn({
+      id: "fx",
+      bankTransactionRef: "bfx",
+      amountVnd: 70_000,
+      transactionType: "foreign_card",
+      reconciliationResult: "unknown",
+      categoryId: null,
+      currency: "USD",
+      ...over,
+    });
+  const foodSpent = (r: SampleBudgetRecord) =>
+    buildOverview(r, NOW, ROUNDING, ZONE).categories.map((c) => [c.spentVnd, c.cycleSpentVnd]);
+
+  it.each<[string, Partial<TransactionRecord>, ReturnType<typeof spent>, number]>([
+    ["unassigned, today: all totals, no category", {}, spent(70_000, 70_000, 70_000), 0],
+    [
+      "unassigned, earlier this week: cycle and week",
+      { occurredAt: "2026-03-09T05:00:00.000Z" },
+      spent(70_000, 70_000, 0),
+      0,
+    ],
+    [
+      "unassigned, earlier week: cycle only",
+      { occurredAt: "2026-03-03T05:00:00.000Z" },
+      spent(70_000, 0, 0),
+      0,
+    ],
+    ["unassigned, another cycle: nowhere", { cycleId: "c0" }, spent(0, 0, 0), 0],
+    ["unassigned money in: nowhere", { direction: "in" }, spent(0, 0, 0), 0],
+    [
+      "assigned: once, in its category",
+      { categoryId: "food" },
+      spent(70_000, 70_000, 70_000),
+      70_000,
+    ],
+  ])("foreign card %s", (_name, over, totals, inFood) => {
+    const r = record({ transactions: [foreign(over)] });
+    expect(figures(r)).toEqual(totals);
+    expect(foodSpent(r)[0]![1]).toBe(inFood);
+    expect(foodSpent(r)[1]).toEqual([0, 0]);
+  });
+
+  it("counts an unassigned foreign card once beside an open unknown expense of its reference", () => {
+    const r = record({
+      transactions: [foreign({ bankTransactionRef: "bu" })],
+      anomalies: [unknown()],
+    });
+    expect(figures(r)).toEqual(spent(70_000, 70_000, 70_000));
+  });
+
   it.each<[string, string, string, number]>([
     ["local midnight starts the day", "2026-03-10T17:00:00.000Z", ZONE, 100_000],
     ["one millisecond earlier is yesterday", "2026-03-10T16:59:59.999Z", ZONE, 0],

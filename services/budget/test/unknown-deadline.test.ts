@@ -134,6 +134,110 @@ describe("unknown spend is booked after the deadline (MW-060)", () => {
   });
 });
 
+describe("anomalies no reply can book are closed by the deadline job (#873)", () => {
+  type Seeded = Awaited<ReturnType<typeof seeded>>;
+  const record = (s: Seeded) => s.store.get("u1")!;
+  /** A second open anomaly for the bank reference of the first one. */
+  const duplicate = (s: Seeded, expiresAt?: string) => {
+    const [first] = record(s).anomalies;
+    record(s).anomalies.push({
+      ...first!,
+      id: "dup",
+      questionId: "q-dup",
+      receiptId: "r-dup",
+      expiresAt: expiresAt ?? first!.expiresAt,
+    });
+  };
+
+  const rows: {
+    name: string;
+    arrange: (s: Seeded) => unknown;
+    after: number;
+    booked: number;
+    reasons: string[];
+  }[] = [
+    {
+      name: "duplicate of an expense booked by the same run",
+      arrange: (s) => duplicate(s),
+      after: 24,
+      booked: 1,
+      reasons: ["already_booked"],
+    },
+    {
+      name: "leftover duplicate of an answered expense, before its deadline",
+      arrange: async (s) => {
+        duplicate(s);
+        const category = record(s).categories.find((c) => c.kind === "variable")!;
+        await s.handlers.answer("u1", record(s).anomalies[0]!.id, category.id);
+      },
+      after: 1,
+      booked: 1,
+      reasons: ["already_booked"],
+    },
+    {
+      name: "anomaly of an earlier cycle",
+      arrange: (s) => (record(s).anomalies[0]!.cycleId = "c-old"),
+      after: 24,
+      booked: 0,
+      reasons: ["earlier_cycle"],
+    },
+    {
+      name: "cycle no longer running",
+      arrange: (s) => (record(s).cycle.state = "closing"),
+      after: 1,
+      booked: 0,
+      reasons: ["cycle_not_running"],
+    },
+  ];
+
+  it.each(rows)("$name", async ({ arrange, after, booked, reasons }) => {
+    const s = await seeded();
+    await s.handlers.onReceiptUnknown(unknownEvent("r1"));
+    await arrange(s);
+    await s.job.run("u1", at(after));
+    await s.job.run("u1", at(after + 1));
+
+    expect(record(s).anomalies.every((a) => a.state === "resolved")).toBe(true);
+    expect(record(s).transactions).toHaveLength(booked);
+    expect(
+      record(s)
+        .audit.filter((a) => a.action === "anomaly_closed")
+        .map((a) => a.detail.reason),
+    ).toEqual(reasons);
+    const closed = (
+      ofType(s.published, "anomaly.resolved") as EventEnvelope<"anomaly.resolved">[]
+    ).filter((e) => e.payload.resolution.startsWith("closed:"));
+    expect(closed.map((e) => e.payload.resolution)).toEqual(reasons.map((r) => `closed:${r}`));
+    expect(ofType(s.published, "txn.recorded")).toHaveLength(booked);
+  });
+
+  it("leaves two answerable duplicates open before the deadline", async () => {
+    const s = await seeded();
+    await s.handlers.onReceiptUnknown(unknownEvent("r1"));
+    duplicate(s);
+    await s.job.run("u1", at(1));
+    expect(record(s).anomalies.map((a) => a.state)).toEqual(["open", "open"]);
+  });
+
+  it("refuses a late reply and never asks again for a closed anomaly", async () => {
+    const s = await seeded();
+    s.fail.publish = true;
+    await expect(s.handlers.onReceiptUnknown(unknownEvent("r1"))).rejects.toThrow();
+    record(s).anomalies[0]!.cycleId = "c-old";
+    await expect(s.job.run("u1", at(1))).rejects.toThrow();
+    s.fail.publish = false;
+    await s.job.run("u1", at(2));
+    await s.handlers.onReceiptUnknown(unknownEvent("r1"));
+    const { id } = record(s).anomalies[0]!;
+    const category = record(s).categories.find((c) => c.kind === "variable")!;
+
+    expect(await s.handlers.answer("u1", id, category.id)).toEqual({ status: "already_answered" });
+    expect(record(s).transactions).toHaveLength(0);
+    expect(ofType(s.published, "anomaly.resolved")).toHaveLength(1);
+    expect(ofType(s.published, "anomaly.opened")).toHaveLength(0);
+  });
+});
+
 describe("pickWantCategory", () => {
   const cat = (id: string, wantOrder: number | null, priority = "want") => ({
     id,

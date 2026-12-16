@@ -16,7 +16,7 @@ import { defaultPenaltySavingsUnlock, type PenaltySavingsUnlock } from "./penalt
 import { buildSampleBudget, type SampleCategoryTemplate } from "./sample-budget";
 import { sampleBankDetails } from "./bank-accounts";
 import type { TransactionRecord } from "./transactions";
-import type { AnomalyRecord } from "./unknown-spend";
+import { unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
 import type { LimitAdjustment, OverspendRecord, PenaltyDebt, WeekCloseOutcome } from "./overspend";
 import type { WeekRecompute } from "./over-limit";
@@ -48,6 +48,7 @@ export interface AuditRecord {
     | "weekly_plan_published"
     | "anomaly_opened"
     | "anomaly_resolved"
+    | "anomaly_closed"
     | "debt_opened"
     | "debt_written_off"
     | "cycle_closed"
@@ -316,6 +317,11 @@ export interface SampleBudgetStore {
     by?: "answer" | "deadline",
   ): Promise<"resolved" | "already_resolved" | "not_found" | "not_running">;
   markAnomalyResolvedAnnounced(userId: string, anomalyId: string): Promise<void>;
+  /**
+   * Atomically resolves, without booking, an open anomaly that no reply can book, with an audit
+   * record. An anomaly that is resolved or still bookable is left unchanged.
+   */
+  closeAnomaly(userId: string, anomalyId: string, at: Date): Promise<void>;
   /**
    * Atomically records the close of a week with its overspends, deductions, debts and an audit
    * record. A (cycle, week) already closed returns `duplicate` and writes nothing.
@@ -837,6 +843,29 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       },
     );
     return "resolved" as const;
+  }
+
+  // Synchronous check-and-set, like `resolveAnomaly`.
+  async closeAnomaly(userId: string, anomalyId: string, at: Date) {
+    const r = this.records.get(userId);
+    const a = r?.anomalies.find((x) => x.id === anomalyId);
+    if (!r || !a || a.state !== "open") return;
+    const reason = unbookableReason(r, a);
+    if (!reason) return;
+    a.state = "resolved";
+    a.closedReason = reason;
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "anomaly_closed",
+      detail: {
+        anomalyId,
+        cycleId: a.cycleId,
+        reason,
+        bankTransactionRef: a.receipt.bankTransactionRef,
+        amountVnd: a.receipt.amountVnd,
+      },
+    });
   }
 
   async markAnomalyResolvedAnnounced(userId: string, anomalyId: string) {

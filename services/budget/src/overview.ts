@@ -24,10 +24,24 @@ function weekOf(record: SampleBudgetRecord, occurredAt: string): number {
 }
 
 /**
+ * Pure: the outgoing foreign card payments of the current cycle that have no category yet. No
+ * category row holds them, so the totals add them separately; once assigned they leave this list.
+ */
+function unassignedForeignCardSpend(record: SampleBudgetRecord) {
+  return record.transactions.filter(
+    (t) =>
+      t.cycleId === record.cycle.id &&
+      t.transactionType === "foreign_card" &&
+      t.direction === "out" &&
+      t.categoryId === null,
+  );
+}
+
+/**
  * Pure: the overview of the user's cycle at `now` (ADR 0012). Limits follow the weekly plan
  * with deductions from earlier overspends; `roundingVnd` and `timeZone` are the user's settings.
- * The cycle, week and today totals also hold the open unknown expenses, which have no category
- * yet (ADR 0061). Weeks are UTC days; "today" is the day of `now` in `timeZone`.
+ * The cycle, week and today totals also hold the open unknown expenses and the unassigned
+ * foreign card payments, which have no category yet (ADR 0061). Weeks are UTC days; "today" is the day of `now` in `timeZone`.
  */
 export function buildOverview(
   record: SampleBudgetRecord,
@@ -77,11 +91,15 @@ export function buildOverview(
     }))[weekIndex - 1]!;
   let weekSpentVnd = categories.reduce((sum, c) => sum + c.spentVnd, 0);
   let cycleSpentVnd = categories.reduce((sum, c) => sum + c.cycleSpentVnd, 0);
-  for (const { receipt } of unbookedUnknownExpenses(record)) {
-    const at = Date.parse(receipt.occurredAt);
-    cycleSpentVnd += receipt.amountVnd;
-    if (at >= start && at < end) weekSpentVnd += receipt.amountVnd;
-    if (isToday(receipt.occurredAt)) todaySpentVnd += receipt.amountVnd;
+  const uncategorized = [
+    ...unbookedUnknownExpenses(record).map((a) => a.receipt),
+    ...unassignedForeignCardSpend(record),
+  ];
+  for (const { amountVnd, occurredAt } of uncategorized) {
+    const at = Date.parse(occurredAt);
+    cycleSpentVnd += amountVnd;
+    if (at >= start && at < end) weekSpentVnd += amountVnd;
+    if (isToday(occurredAt)) todaySpentVnd += amountVnd;
   }
   return {
     cycle,
