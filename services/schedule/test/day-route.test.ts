@@ -124,7 +124,7 @@ describe("GET /timetable-rows/day/:date occurrences", () => {
       state: "in_progress",
       routine: { routineId: "lunch", checkinKind: "button" },
     });
-    expect(typeof before!.occurrence.routine.reminderAt).toBe("string");
+    expect(typeof before!.occurrence.routine?.reminderAt).toBe("string");
     clock = new Date("2026-12-16T05:10:00Z"); // 12:10 local
     await post("/routines/checkins", { routineId: "lunch" });
     const [after] = await day();
