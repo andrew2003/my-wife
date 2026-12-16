@@ -1,8 +1,14 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { fixedRemarkKey, loadRemark, remarkScreen, showsCompanion } from "../lib/companion";
+import {
+  readRemarkFacts,
+  screenNeedsFacts,
+  subscribeRemarkFacts,
+  type RemarkFacts,
+} from "../lib/companion-facts";
 import { translate, type Locale } from "../lib/i18n";
 import type { Mode, Skin } from "../lib/theme";
 import { CompanionPanelView, type CompanionStatus } from "./companion-panel-view";
@@ -24,16 +30,25 @@ export function CompanionPanel({
   const visible = showsCompanion(pathname);
   const screen = remarkScreen(pathname);
   const fixedKey = fixedRemarkKey(screen);
+  // A screen with facts publishes them; until then the bubble keeps its typing dots.
+  const published = useSyncExternalStore(
+    subscribeRemarkFacts,
+    () => readRemarkFacts(screen),
+    () => undefined,
+  );
+  const waiting = screenNeedsFacts(screen) && published === undefined;
+  const factsKey = JSON.stringify(published ?? null);
   const [state, setState] = useState<{ screen: string; status: CompanionStatus; text?: string }>({
     screen,
     status: "loading",
   });
 
   useEffect(() => {
-    if (!visible || fixedKey) return;
+    if (!visible || fixedKey || waiting) return;
     let cancelled = false;
     setState({ screen, status: "loading" });
-    void loadRemark(screen, locale).then((res) => {
+    const facts = (JSON.parse(factsKey) as RemarkFacts | null) ?? {};
+    void loadRemark(screen, locale, fetch, facts).then((res) => {
       if (cancelled) return;
       setState(
         res.status === "ready"
@@ -44,7 +59,7 @@ export function CompanionPanel({
     return () => {
       cancelled = true;
     };
-  }, [visible, screen, fixedKey, locale]);
+  }, [visible, screen, fixedKey, locale, waiting, factsKey]);
 
   if (!visible) return null;
   // A stale remark from the previous screen is never shown while the new one loads.
@@ -60,7 +75,8 @@ export function CompanionPanel({
       />
     );
   }
-  const current = state.screen === screen ? state : { screen, status: "loading" as const };
+  const current =
+    state.screen === screen && !waiting ? state : { screen, status: "loading" as const };
   return (
     <CompanionPanelView
       locale={locale}

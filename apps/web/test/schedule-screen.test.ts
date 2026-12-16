@@ -1,282 +1,663 @@
-import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import en from "../locales/en.json";
 import vi_ from "../locales/vi.json";
-import { BlockDetails, ScheduleView } from "../components/schedule-view";
+import { ScheduleView, type ScheduleViewProps } from "../components/schedule-view";
 import {
-  blockStatus,
-  describeRepeat,
-  localDate,
-  localHm,
-  loadSchedule,
-  type ScheduleData,
+  blockKind,
+  blockNote,
+  canAskLeave,
+  canFinishEarly,
+  finishEarly,
+  gridRange,
+  loadDay,
+  loadDays,
+  loadScheduleSettings,
+  loadSyncChips,
+  monitoringText,
+  monthGrid,
+  parseTab,
+  remarkFacts,
+  repeatText,
+  requestLeave,
+  weekDaysOf,
+  weekStart,
+  type DayBlock,
 } from "../lib/schedule-screen";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-const WEEK = {
-  id: "11111111-1111-4111-8111-111111111111",
-  firstDay: "2026-11-23",
-  state: "active",
-};
-const REC_ID = "44444444-4444-4444-8444-444444444444";
-const task = (over: Record<string, unknown>) => ({
-  id: "22222222-2222-4222-8222-222222222222",
-  title: "Write report",
-  day: "2026-11-28",
-  window: { start: "09:00", end: "10:30" },
-  estimatedMinutes: 90,
-  energyLevel: null,
-  definitionOfDone: null,
-  monitoringProfile: "camera",
-  kind: "desk",
-  state: "planned",
-  carriedCount: 0,
-  parentRecurrenceId: null,
-  ...over,
-});
-const RECS = [
-  { id: REC_ID, calendar: "solar", pattern: { type: "weekly", weekdays: [1, 3] }, exceptions: [] },
-];
+const ID = "22222222-2222-4222-8222-222222222222";
+const ROW = "33333333-3333-4333-8333-333333333333";
+const ZONE = "Asia/Ho_Chi_Minh";
 
-function fetcher(opts: { sync?: boolean; recurrences?: boolean } = {}) {
-  return vi.fn(async (url: string) => {
-    if (url.startsWith("/api/weeks/current")) return json(200, { ok: true, data: { week: WEEK } });
-    if (url.startsWith("/api/checklist")) {
-      const date = new URL(url, "http://x").searchParams.get("date");
-      const tasks =
-        date === "2026-11-28"
-          ? [
-              task({}),
-              task({
-                id: "x",
-                title: "Walk",
-                state: "done",
-                window: { start: "07:00", end: "07:30" },
-              }),
-            ]
-          : [];
-      return json(200, { ok: true, data: { date, tasks } });
-    }
-    if (url.startsWith("/api/recurrences"))
-      return opts.recurrences === false
-        ? json(404, { ok: false })
-        : json(200, { ok: true, data: { recurrences: RECS } });
-    if (url.startsWith("/api/sync/status"))
-      return opts.sync === false
-        ? json(404, { ok: false })
-        : json(200, {
+const block = (over: Record<string, unknown> = {}, occ: Record<string, unknown> = {}): DayBlock =>
+  ({
+    id: ROW,
+    start: "09:00",
+    end: "10:30",
+    name: "Deep work block",
+    type: "task",
+    monitored: true,
+    repeatDays: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"],
+    locked: false,
+    pendingChange: null,
+    occurrence: {
+      id: ID,
+      state: "in_progress",
+      startsAt: "2026-11-28T02:00:00.000Z",
+      endsAt: "2026-11-28T03:30:00.000Z",
+      minutesLate: null,
+      routine: null,
+      ...occ,
+    },
+    ...over,
+  }) as DayBlock;
+
+describe("calendar helpers", () => {
+  it("parses the tab and defaults to today", () => {
+    expect(parseTab("review")).toBe("review");
+    expect(parseTab("month")).toBe("month");
+    expect(parseTab("nope")).toBe("today");
+    expect(parseTab(undefined)).toBe("today");
+  });
+  it("finds the week of a day from the week start setting", () => {
+    expect(weekStart("2026-11-28", "monday")).toBe("2026-11-23");
+    expect(weekStart("2026-11-28", "sunday")).toBe("2026-11-22");
+    expect(weekDaysOf("2026-11-28", "monday")).toEqual([
+      "2026-11-23",
+      "2026-11-24",
+      "2026-11-25",
+      "2026-11-26",
+      "2026-11-27",
+      "2026-11-28",
+      "2026-11-29",
+    ]);
+  });
+  it("builds a 42-day month grid that starts on the week start", () => {
+    const grid = monthGrid("2026-11-28", "monday");
+    expect(grid).toHaveLength(42);
+    expect(grid[0]).toBe("2026-10-26");
+    expect(grid[41]).toBe("2026-12-06");
+    expect(gridRange("2026-11-28", "monday")).toEqual({ from: "2026-10-26", to: "2026-12-06" });
+  });
+});
+
+describe("block presentation", () => {
+  it("maps each state to a row style", () => {
+    expect(blockKind("done")).toBe("done");
+    expect(blockKind("finished_early")).toBe("done");
+    expect(blockKind("missed")).toBe("late");
+    expect(blockKind("leave_granted")).toBe("late");
+    expect(blockKind("in_progress")).toBe("now");
+    expect(blockKind("upcoming")).toBe("next");
+  });
+  it("writes the sub-line of a task block", () => {
+    expect(blockNote(block({}, { state: "upcoming" }), ZONE)).toEqual({
+      key: "schedule.note.minutes_monitored",
+      params: { minutes: 90 },
+    });
+    expect(
+      blockNote(
+        block({ monitored: false, start: "14:00", end: "15:00" }, { state: "upcoming" }),
+        ZONE,
+      ),
+    ).toEqual({ key: "schedule.note.minutes", params: { minutes: 60 } });
+    expect(
+      blockNote(block({ monitored: false }, { state: "missed", minutesLate: 20 }), ZONE),
+    ).toEqual({ key: "schedule.note.late", params: { minutes: 20 } });
+    expect(blockNote(block({}, { state: "leave_granted" }), ZONE)?.key).toBe(
+      "schedule.note.leave_requested",
+    );
+  });
+  it("writes the sub-line of a routine block", () => {
+    const routine = (checkinKind: string, reminderAt: string | null, state: string, late = 0) =>
+      block(
+        { type: "routine_block", start: checkinKind === "reminder_only" ? "12:00" : "06:30" },
+        {
+          state,
+          minutesLate: late,
+          startsAt: "2026-11-27T23:30:00.000Z",
+          routine: { routineId: "r", checkinKind, reminderAt },
+        },
+      );
+    expect(blockNote(routine("wake_photo", "2026-11-27T23:30:00.000Z", "done"), ZONE)).toEqual({
+      key: "schedule.note.routine_on_time",
+      params: {},
+    });
+    const lunch = routine("reminder_only", "2026-11-28T05:00:00.000Z", "upcoming");
+    lunch.start = "12:00";
+    expect(blockNote(lunch, ZONE)).toEqual({ key: "schedule.note.routine_reminder", params: {} });
+    const bed = routine("reminder_only", "2026-11-28T15:30:00.000Z", "upcoming");
+    bed.start = "23:00";
+    expect(blockNote(bed, ZONE)).toEqual({
+      key: "schedule.note.reminder_at",
+      params: { time: "22:30" },
+    });
+  });
+  it("writes the monitoring line", () => {
+    const ctx = { hasCamera: true, supervision: "full", zone: ZONE };
+    expect(monitoringText(block(), ctx).key).toBe("schedule.monitoring.camera_on_device");
+    expect(monitoringText(block(), { ...ctx, hasCamera: false }).key).toBe(
+      "schedule.monitoring.without_camera",
+    );
+    expect(monitoringText(block(), { ...ctx, supervision: "light" }).key).toBe(
+      "schedule.monitoring.without_camera",
+    );
+    expect(monitoringText(block({ monitored: false }), ctx).key).toBe("schedule.monitoring.none");
+    const wake = block(
+      { type: "routine_block" },
+      { routine: { routineId: "r", checkinKind: "wake_photo", reminderAt: null } },
+    );
+    expect(monitoringText(wake, ctx).key).toBe("schedule.monitoring.wake_photo");
+  });
+  it("writes the repeat line", () => {
+    const all = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+    expect(repeatText(all)).toEqual({ key: "schedule.repeat.every_day", params: {} });
+    expect(repeatText(all.slice(0, 6))).toEqual({
+      key: "schedule.repeat.range",
+      params: { from: "mon", to: "sat" },
+    });
+    expect(repeatText(["monday", "wednesday", "friday"])).toEqual({
+      key: "schedule.repeat.list",
+      params: { days: "mon,wed,fri" },
+    });
+    expect(repeatText([]).key).toBe("schedule.repeat.none");
+  });
+  it("offers finish early on a running task and leave on a task not started", () => {
+    const now = Date.parse("2026-11-28T02:35:00Z");
+    expect(canFinishEarly(block())).toBe(true);
+    expect(canFinishEarly(block({}, { state: "upcoming" }))).toBe(false);
+    expect(canAskLeave(block({}, { state: "in_progress" }), now)).toBe(false);
+    expect(
+      canAskLeave(block({}, { state: "upcoming", startsAt: "2026-11-28T05:00:00.000Z" }), now),
+    ).toBe(true);
+    expect(canAskLeave(block({}, { state: "missed" }), now)).toBe(false);
+    expect(
+      canAskLeave(
+        block(
+          { type: "routine_block" },
+          { state: "upcoming", startsAt: "2026-11-28T05:00:00.000Z" },
+        ),
+        now,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("loaders", () => {
+  it("reads zone, week start and supervision with defaults on failure", async () => {
+    const ok = vi.fn(async () =>
+      json(200, {
+        ok: true,
+        data: {
+          values: {
+            "calendar.time_zone": "Asia/Tokyo",
+            "calendar.week_start_day": "sunday",
+            "monitor.supervision_level": "light",
+          },
+        },
+      }),
+    );
+    expect(await loadScheduleSettings(ok)).toEqual({
+      timeZone: "Asia/Tokyo",
+      weekStartDay: "sunday",
+      supervision: "light",
+    });
+    const down = vi.fn(async () => json(500, { ok: false }));
+    expect((await loadScheduleSettings(down)).weekStartDay).toBe("monday");
+  });
+  it("reads one day and a range through the schedule routes", async () => {
+    const fetcher = vi.fn(async (url: string) =>
+      url.includes("/days?")
+        ? json(200, { ok: true, data: { from: "2026-11-01", to: "2026-12-12", days: [] } })
+        : json(200, { ok: true, data: { date: "2026-11-28", dayOff: false, blocks: [block()] } }),
+    );
+    const day = await loadDay("2026-11-28", fetcher);
+    expect(day.status).toBe("ready");
+    expect(fetcher).toHaveBeenCalledWith("/api/timetable-rows/day/2026-11-28", expect.anything());
+    const days = await loadDays({ from: "2026-11-01", to: "2026-12-12" }, fetcher);
+    expect(days.status).toBe("ready");
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/timetable-rows/days?from=2026-11-01&to=2026-12-12",
+      expect.anything(),
+    );
+  });
+  it("is an error for a bad body or a failed route", async () => {
+    expect(
+      (
+        await loadDay(
+          "2026-11-28",
+          vi.fn(async () => json(200, { ok: true })),
+        )
+      ).status,
+    ).toBe("error");
+    expect(
+      (
+        await loadDays(
+          { from: "a", to: "b" },
+          vi.fn(async () => json(500, {})),
+        )
+      ).status,
+    ).toBe("error");
+  });
+  it("reads the calendar chips from both sync routes", async () => {
+    const fetcher = vi.fn(async (url: string) =>
+      url === "/api/sync/status"
+        ? json(200, {
             ok: true,
             data: {
               links: [
                 {
                   target: "calendar",
                   state: "ready",
-                  lastSyncedAt: "2026-11-28T01:00:00.000Z",
+                  lastSyncedAt: "2026-11-28T02:01:00.000Z",
                   maskTitles: false,
                 },
               ],
             },
-          });
-    return json(404, { ok: false });
+          })
+        : json(200, {
+            ok: true,
+            data: {
+              google: {
+                connected: true,
+                lastSyncedAt: "2026-11-28T02:01:00.000Z",
+                lastResult: "ok",
+              },
+              apple: { connected: false, lastSyncedAt: null, lastResult: null },
+            },
+          }),
+    );
+    const chips = await loadSyncChips(fetcher);
+    expect(chips.status).toBe("ready");
+    if (chips.status === "ready") {
+      expect(chips.data.google).toEqual({
+        connected: true,
+        lastSyncedAt: "2026-11-28T02:01:00.000Z",
+      });
+      expect(chips.data.apple.connected).toBe(false);
+    }
   });
-}
+});
 
-describe("blockStatus", () => {
-  const cases: Array<[string, Record<string, unknown>, string]> = [
-    ["finished", { state: "done" }, "done"],
-    ["running", { state: "in_progress" }, "current"],
-    ["window ended and still planned", { window: { start: "07:00", end: "08:00" } }, "late"],
-    ["window not started", { window: { start: "15:00", end: "16:00" } }, "upcoming"],
-    ["inside its window", { window: { start: "09:00", end: "11:00" } }, "current"],
-    ["planned on an earlier day", { day: "2026-11-27" }, "late"],
-    ["planned on a later day", { day: "2026-11-29" }, "upcoming"],
-    ["skipped", { state: "skipped" }, "closed"],
+describe("block actions", () => {
+  it("posts finish early with the occurrence id", async () => {
+    const fetcher = vi.fn(async () =>
+      json(200, { ok: true, data: { task: { id: ID }, session: null } }),
+    );
+    expect(await finishEarly(ID, fetcher)).toEqual({ ok: true });
+    expect(fetcher).toHaveBeenCalledWith(`/api/tasks/${ID}/finish-early`, { method: "POST" });
+  });
+  it("posts the leave reason and trims it", async () => {
+    const fetcher = vi.fn(async () => json(200, { ok: true, data: {} }));
+    expect(await requestLeave(ID, " meeting ", fetcher)).toEqual({ ok: true });
+    expect(fetcher).toHaveBeenCalledWith(`/api/tasks/${ID}/leave`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason: "meeting" }),
+    });
+  });
+  it("maps refusals to locale keys", async () => {
+    const refuse = (code: string, details?: unknown) =>
+      vi.fn(async () => json(409, { ok: false, error: { code, details } }));
+    expect(await finishEarly(ID, refuse("schedule.finish_early_subtasks_open"))).toEqual({
+      ok: false,
+      errorKey: "schedule.error.finish_early_subtasks_open",
+      params: {},
+    });
+    expect(
+      await requestLeave(ID, "x", refuse("schedule.leave_limit_reached", { limit: 2 })),
+    ).toEqual({
+      ok: false,
+      errorKey: "schedule.error.leave_limit_reached",
+      params: { limit: 2 },
+    });
+    expect(
+      (
+        await requestLeave(
+          ID,
+          "x",
+          vi.fn(async () => json(500, {})),
+        )
+      ).ok,
+    ).toBe(false);
+  });
+  it("does not send an empty reason", async () => {
+    const fetcher = vi.fn();
+    expect((await requestLeave(ID, "   ", fetcher)).ok).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe("companion facts", () => {
+  it("sends the tasks of today and the block after the running one", () => {
+    const blocks = [
+      block({ start: "06:30" }, { state: "done" }),
+      block({ start: "09:00", name: "Deep" }, { state: "in_progress" }),
+      block({ start: "12:00", name: "Lunch" }, { state: "upcoming" }),
+    ];
+    expect(remarkFacts(blocks, 5)).toEqual({ tasksToday: 5, nextBlock: "Lunch" });
+    expect(remarkFacts([blocks[0]!], 5)).toBeNull();
+    expect(remarkFacts(blocks, null)).toBeNull();
+  });
+});
+
+const STATE = {
+  settings: { timeZone: ZONE, weekStartDay: "monday" as const, supervision: "full" },
+};
+
+function props(over: Partial<ScheduleViewProps> = {}): ScheduleViewProps {
+  const today = "2026-11-28";
+  const days = weekDaysOf(today, "monday").map((date) => ({
+    date,
+    dayOff: false,
+    outcome: date < today ? ("all_done" as const) : ("nothing_yet" as const),
+    blocks: [block({}, { state: "upcoming" })],
+  }));
+  const blocks = [
+    block(
+      {
+        id: "a",
+        start: "06:30",
+        end: "06:30",
+        name: "Wake up and take a photo",
+        type: "routine_block",
+        monitored: false,
+      },
+      {
+        id: null,
+        state: "done",
+        minutesLate: 0,
+        routine: {
+          routineId: "w",
+          checkinKind: "wake_photo",
+          reminderAt: "2026-11-27T23:30:00.000Z",
+        },
+      },
+    ),
+    block({ id: "b" }, {}),
+    block(
+      {
+        id: "c",
+        start: "12:00",
+        end: "13:00",
+        name: "Lunch",
+        type: "routine_block",
+        monitored: false,
+      },
+      {
+        id: null,
+        state: "upcoming",
+        startsAt: "2026-11-28T05:00:00.000Z",
+        routine: {
+          routineId: "l",
+          checkinKind: "reminder_only",
+          reminderAt: "2026-11-28T05:00:00.000Z",
+        },
+      },
+    ),
+    block(
+      { id: "d", start: "14:00", end: "15:00", name: "Study English", monitored: false },
+      {
+        state: "upcoming",
+        startsAt: "2026-11-28T07:00:00.000Z",
+        endsAt: "2026-11-28T08:00:00.000Z",
+      },
+    ),
   ];
-  it.each(cases)("%s", (_n, over, expected) => {
-    expect(blockStatus(task(over) as never, "2026-11-28", "09:30")).toBe(expected);
-  });
-});
-
-describe("device-local date and time", () => {
-  it("uses the local calendar day and clock, not UTC", () => {
-    const d = new Date(2026, 10, 28, 23, 45); // local time
-    expect(localDate(d)).toBe("2026-11-28");
-    expect(localHm(d)).toBe("23:45");
-  });
-});
-
-describe("tabs stay reachable", () => {
-  it.each(["loading", "empty", "error"])("renders all four tabs when %s", (status) => {
-    const html = renderToStaticMarkup(view({ status }));
-    for (const k of ["today", "week", "calendar", "review"]) {
-      expect(html).toContain(en[`schedule.tab.${k}` as keyof typeof en]);
-    }
-  });
-  it("shows the calendar panel while the week is empty", () => {
-    expect(renderToStaticMarkup(view({ status: "empty", tab: "calendar" }))).toContain("CALPANEL");
-  });
-});
-
-describe("describeRepeat", () => {
-  it("returns null for a one-off block", () => {
-    expect(describeRepeat(task({}) as never, RECS as never)).toBeNull();
-  });
-  it("describes the weekly pattern", () => {
-    expect(describeRepeat(task({ parentRecurrenceId: REC_ID }) as never, RECS as never)).toEqual({
-      key: "schedule.repeat.weekly",
-      weekdays: [1, 3],
-    });
-  });
-  it("falls back to a generic repeat when the pattern is unknown", () => {
-    expect(describeRepeat(task({ parentRecurrenceId: "zzz" }) as never, [])).toEqual({
-      key: "schedule.repeat.unknown",
-    });
-  });
-});
-
-describe("loadSchedule", () => {
-  it("loads the week, the blocks of its seven days, repeats and sync", async () => {
-    const res = await loadSchedule(fetcher());
-    expect(res.status).toBe("ready");
-    if (res.status !== "ready") return;
-    expect(res.data.week.id).toBe(WEEK.id);
-    expect(res.data.tasks).toHaveLength(2);
-    expect(res.data.recurrences).toHaveLength(1);
-    expect(res.data.sync?.[0]?.target).toBe("calendar");
-  });
-  it("still shows blocks when repeats and sync are unavailable", async () => {
-    const res = await loadSchedule(fetcher({ sync: false, recurrences: false }));
-    expect(res.status).toBe("ready");
-    if (res.status === "ready") {
-      expect(res.data.sync).toBeNull();
-      expect(res.data.recurrences).toEqual([]);
-    }
-  });
-  it("is empty when there is no current week", async () => {
-    const f = vi.fn(async () => json(404, { ok: false }));
-    expect((await loadSchedule(f)).status).toBe("empty");
-  });
-  it("is an error when the server fails", async () => {
-    const f = vi.fn(async () => json(500, { ok: false }));
-    expect((await loadSchedule(f)).status).toBe("error");
-  });
-});
-
-async function data(): Promise<ScheduleData> {
-  const res = await loadSchedule(fetcher());
-  if (res.status !== "ready") throw new Error("not ready");
-  return res.data;
-}
-const noop = () => undefined;
-const view = (over: Record<string, unknown>, locale: "en" | "vi" = "en") =>
-  createElement(ScheduleView, {
-    locale,
-    status: "ready",
-    data: null,
-    today: "2026-11-28",
-    nowHm: "09:30",
-    day: "2026-11-28",
+  return {
+    locale: "en",
     tab: "today",
-    detailId: null,
-    onTab: noop,
-    onDay: noop,
-    onDetails: noop,
-    onCloseDetails: noop,
-    onRetry: noop,
-    panels: { week: "WEEKPANEL", calendar: "CALPANEL", review: "REVIEWPANEL" },
+    today,
+    nowMs: Date.parse("2026-11-28T02:35:00Z"),
+    settings: STATE.settings,
+    hasCamera: true,
+    day: { status: "ready", data: { date: today, dayOff: false, blocks } },
+    days: { status: "ready", data: { from: "2026-11-01", to: "2026-12-12", days } },
+    chips: {
+      status: "ready",
+      data: {
+        google: { connected: true, lastSyncedAt: "2026-11-28T02:01:00.000Z" },
+        apple: { connected: false, lastSyncedAt: null },
+      },
+    },
+    review: { status: "loading" },
+    selectedId: null,
+    closed: null,
+    actionError: null,
+    pending: false,
+    onTab: () => {},
+    onSelect: () => {},
+    onFinishEarly: () => {},
+    onLeave: () => {},
+    onRetryDay: () => {},
+    onRetryReview: () => {},
     ...over,
-  } as never);
+  };
+}
+const render = (p: ScheduleViewProps) => renderToStaticMarkup(createElement(ScheduleView, p));
 
-describe("ScheduleView", () => {
-  it("shows the four tabs, the week strip, blocks and a details button per block", async () => {
-    const html = renderToStaticMarkup(view({ data: await data() }));
-    for (const k of ["today", "week", "calendar", "review"]) {
-      expect(html).toContain(en[`schedule.tab.${k}` as keyof typeof en]);
-    }
-    expect(html).toContain("Write report");
-    expect(html).toContain("Walk");
-    expect(html).toContain(en["schedule.status.current"]);
-    expect(html).toContain(en["schedule.status.done"]);
-    expect((html.match(/data-details/g) ?? []).length).toBe(2);
-    expect((html.match(/data-day=/g) ?? []).length).toBe(7);
+describe("ScheduleView today tab", () => {
+  it("shows only the timetable: strip, day card, running card, details, fault card slot", () => {
+    const html = render(props());
+    expect(html).toContain("Schedule");
+    expect(html).toContain("Saturday, 28 November");
+    expect(html).toContain("lunar 20th of the 10th month");
+    expect(html).toContain("Wake up and take a photo");
+    expect(html).toContain("Routine · on time");
+    expect(html).toContain("Routine · reminder");
+    expect(html).toContain("In progress");
+    expect(html).toContain("55:00");
+    expect(html).not.toContain("24:59");
+    expect(html).toContain("Finish early");
+    expect(html).not.toContain("Ask for leave");
+    expect(html).toContain("Details · Deep work block");
+    expect(html).toContain("Mon – Sat");
+    expect(html).toContain("Camera, on device");
+    expect(html).toContain("Google Calendar · synced 09:01");
+    expect(html).toContain("Apple Calendar · not connected");
+    expect(html).toContain("Open in calendar");
+    expect(html).toContain('href="/schedule/timetable"');
+    expect(html).toContain('href="/schedule/calendar"');
+    expect(html).toContain('href="/schedule/focus"');
+    expect(html).toContain("The camera is analysed on your device only");
   });
-  it("renders the week, calendar and review panels on their tabs", async () => {
-    const d = await data();
-    expect(renderToStaticMarkup(view({ data: d, tab: "week" }))).toContain("WEEKPANEL");
-    expect(renderToStaticMarkup(view({ data: d, tab: "calendar" }))).toContain("CALPANEL");
-    expect(renderToStaticMarkup(view({ data: d, tab: "review" }))).toContain("REVIEWPANEL");
+  it("uses Mon..Sun and Done in English, never the outcome dot on today", () => {
+    const html = render(props());
+    for (const d of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) expect(html).toContain(d);
+    expect(html).not.toContain(">T2<");
+    expect(html).toContain(">Done<");
+    expect(html).toContain('data-day="2026-11-28" data-today="true" data-dot="today"');
+    expect(html).toContain('data-day="2026-11-27" data-today="false" data-dot="all_done"');
   });
-  it("has loading, empty and error states", () => {
-    expect(renderToStaticMarkup(view({ status: "loading" }))).toContain(en["schedule.loading"]);
-    expect(renderToStaticMarkup(view({ status: "empty" }))).toContain(en["schedule.empty"]);
-    const err = renderToStaticMarkup(view({ status: "error" }));
-    expect(err).toContain('role="tablist"');
-    expect(err).toContain('role="alert"');
-    expect(err).toContain(en["schedule.retry"]);
+  it("hides the camera note and Open in calendar when they do not apply", () => {
+    const base = props();
+    const html = render(
+      props({
+        day: {
+          status: "ready",
+          data: {
+            date: base.today,
+            dayOff: false,
+            blocks: [block({ monitored: false })],
+          },
+        },
+        chips: {
+          status: "ready",
+          data: {
+            google: { connected: false, lastSyncedAt: null },
+            apple: { connected: false, lastSyncedAt: null },
+          },
+        },
+      }),
+    );
+    expect(html).not.toContain("camera is analysed");
+    expect(html).not.toContain("Open in calendar");
+    expect(html).toContain("Google Calendar · not connected");
   });
-  it("shows an empty day message", async () => {
-    const html = renderToStaticMarkup(view({ data: await data(), day: "2026-11-25" }));
-    expect(html).toContain(en["schedule.day_empty"]);
+  it("offers Ask for leave only on a block not started and no Undo after an action", () => {
+    const html = render(props({ selectedId: "d" }));
+    expect(html).toContain("Ask for leave");
+    expect(html).not.toContain(">Finish early<");
+    expect(render(props({ selectedId: "c" }))).not.toContain("Ask for leave");
+    expect(html).not.toContain("Undo");
+    const closed = render(props({ closed: { blockId: "b", kind: "finish_early" } }));
+    expect(closed).not.toContain("Undo");
+    expect(closed).toContain("I have noted that you finished early");
   });
-  it("renders Vietnamese text from the locale file", async () => {
-    const html = renderToStaticMarkup(view({ data: await data() }, "vi"));
-    expect(html).toContain(vi_["schedule.tab.review"]);
+  it("marks the picked block with aria-pressed and defaults to the running block", () => {
+    const html = render(props());
+    expect(html).toMatch(
+      /aria-pressed="true"[^>]*data-block="b"|data-block="b"[^>]*aria-pressed="true"/,
+    );
+    const other = render(props({ selectedId: "c" }));
+    expect(other).toContain("Details · Lunch");
+  });
+  it("shows loading, empty, day off and error states", () => {
+    expect(render(props({ day: { status: "loading" } }))).toContain(en["schedule.loading"]);
+    expect(render(props({ day: { status: "error" } }))).toContain(en["schedule.error"]);
+    const base = props();
+    expect(
+      render(
+        props({ day: { status: "ready", data: { date: base.today, dayOff: false, blocks: [] } } }),
+      ),
+    ).toContain(en["schedule.empty"]);
+    expect(
+      render(
+        props({ day: { status: "ready", data: { date: base.today, dayOff: true, blocks: [] } } }),
+      ),
+    ).toContain(en["schedule.day_off_empty"]);
+  });
+  it("renders in Vietnamese with the canvas weekday names", () => {
+    const html = render(props({ locale: "vi" }));
+    expect(html).toContain("Lịch trình");
+    expect(html).toContain("Thứ Bảy, 28 tháng 11");
+    expect(html).toContain("20 tháng 10 âm");
+    expect(html).toContain(">T2<");
+    expect(html).toContain("Xong sớm");
   });
 });
 
-describe("BlockDetails", () => {
-  it("shows time, repeat, monitoring, sync per calendar, edit and open in calendar", async () => {
-    const d = await data();
-    const html = renderToStaticMarkup(
-      createElement(BlockDetails, {
-        locale: "en",
-        task: task({ parentRecurrenceId: REC_ID }) as never,
-        recurrences: d.recurrences,
-        sync: d.sync,
-      }),
-    );
-    expect(html).toContain("09:00");
-    expect(html).toContain("10:30");
-    expect(html).toContain(en["schedule.monitoring.camera"]);
-    expect(html).toContain(en["schedule.sync.state.ready"]);
-    expect(html).toContain(en["schedule.details.edit"]);
-    expect(html).toContain('href="/schedule?tab=calendar&amp;day=2026-11-28"');
-    expect(html).toContain("Weekly");
+const REVIEW = {
+  weekId: ID,
+  firstDay: "2026-11-23",
+  open: true,
+  tasks: {
+    planned: 35,
+    completed: 26,
+    carried: 0,
+    open: 9,
+    completedTasks: [],
+    perDay: [
+      ["2026-11-23", 5, 5],
+      ["2026-11-24", 5, 5],
+      ["2026-11-25", 5, 5],
+      ["2026-11-26", 5, 4],
+      ["2026-11-27", 5, 5],
+      ["2026-11-28", 5, 2],
+      ["2026-11-29", 5, 0],
+    ].map(([day, planned, completed]) => ({ day, planned, completed })),
+  },
+  late: { count: 1 },
+  focus: { minutes: 450 },
+  estimates: { measured: 0, overran: 0, estimatedMinutes: 0, actualMinutes: 0 },
+  suggestions: [],
+  faults: { totalPoints: 1, scaleMax: 10, cleanWeekStreak: 2, items: [] },
+  spending: { spentVnd: 0, overspentExcessVnd: 0, overspent: [] },
+  notes: {
+    wentWell: [
+      { messageKey: "schedule.review.well.wake_on_time", params: { days: 6, of: 6 } },
+      {
+        messageKey: "schedule.review.well.block_streak",
+        params: { block: "Deep work block", days: 5, of: 6 },
+      },
+    ],
+    watchOut: [
+      {
+        messageKey: "schedule.review.watch.late_start",
+        params: { weekday: "thursday", block: "Deep work block" },
+      },
+      {
+        messageKey: "schedule.review.watch.late_today",
+        params: { block: "Review the weekly plan", minutes: 20 },
+      },
+    ],
+  },
+} as never;
+
+describe("ScheduleView fault card and other tabs", () => {
+  it("shows the fault points from the review on the today tab", () => {
+    const html = render(props({ review: { status: "ready", data: REVIEW } }));
+    expect(html).toContain("Fault points this week");
+    expect(html).toContain("/ 10 points");
+    expect(html).toContain("2 clean weeks in a row");
   });
-  it("says sync is unknown when the status is unavailable", () => {
-    const html = renderToStaticMarkup(
-      createElement(BlockDetails, {
-        locale: "en",
-        task: task({}) as never,
-        recurrences: [],
-        sync: null,
-      }),
+  it("shows an error with retry for the fault card when the review fails", () => {
+    expect(render(props({ review: { status: "error" } }))).toContain(en["schedule.review_error"]);
+  });
+  it("week tab: label, legend, seven columns and the link to the sheet", () => {
+    const html = render(props({ tab: "week" }));
+    expect(html).toContain("Week 23 – 29 November");
+    expect(html).toContain("Edit the week in the timetable sheet");
+    expect(html.match(/data-week-day=/g)).toHaveLength(7);
+  });
+  it("week tab marks a day off", () => {
+    const base = props();
+    const days = base.days.status === "ready" ? base.days.data.days.slice() : [];
+    days[2] = { ...days[2]!, dayOff: true, blocks: [] };
+    const html = render(
+      props({ tab: "week", days: { status: "ready", data: { from: "a", to: "b", days } } }),
     );
-    expect(html).toContain(en["schedule.sync.unknown"]);
-    expect(html).toContain(en["schedule.repeat.none"]);
+    expect(html).toContain(en["schedule.day_off"]);
+  });
+  it("month tab: heading, lunar labels, 42 cells and dots only on past days", () => {
+    const html = render(props({ tab: "month" }));
+    expect(html).toContain("November 2026 · lunar months 9 and 10");
+    expect(html).toContain("1/10");
+    expect(html).toContain("15 · full moon");
+    expect(html.match(/data-cell=/g)).toHaveLength(42);
+    expect(html).toContain('data-cell="2026-11-28" data-today="true" data-dot="none"');
+    expect(html).toContain('data-cell="2026-11-27" data-today="false" data-dot="all_done"');
+  });
+  it("review tab: tiles, bars and the notes from the message keys", () => {
+    const html = render(props({ tab: "review", review: { status: "ready", data: REVIEW } }));
+    expect(html).toContain("Tasks done");
+    expect(html).toContain("/ 35 tasks");
+    expect(html).toContain("7 h 30");
+    expect(html).toContain("5/5");
+    expect(html).toContain("0/5");
+    expect(html).toContain("Woke up on time all 6 days.");
+    expect(html).toContain("Deep work block done 5 days out of 6.");
+    expect(html).toContain("Thursday&#x27;s deep work block started late.");
+    expect(html).toContain("Open the review in the timetable sheet");
+  });
+  it("review tab: Vietnamese sentences come from the same keys", () => {
+    const html = render(
+      props({ locale: "vi", tab: "review", review: { status: "ready", data: REVIEW } }),
+    );
+    expect(html).toContain("Dậy đúng giờ cả 6 ngày.");
+    expect(html).toContain("Thứ Năm deep work block bắt đầu trễ.");
+  });
+  it("review tab states", () => {
+    expect(render(props({ tab: "review", review: { status: "loading" } }))).toContain(
+      en["schedule.loading"],
+    );
+    expect(render(props({ tab: "review", review: { status: "error" } }))).toContain(
+      en["schedule.review_error"],
+    );
+    expect(render(props({ tab: "review", review: { status: "empty" } }))).toContain(
+      en["schedule.review_empty"],
+    );
   });
 });
 
-describe("locale files and layout", () => {
-  it("vi and en define the same schedule keys", () => {
-    const keys = (o: object) =>
-      Object.keys(o)
-        .filter((k) => k.startsWith("schedule."))
-        .sort();
-    expect(keys(vi_)).toEqual(keys(en));
-    expect(keys(en).length).toBeGreaterThan(20);
-  });
-  it("keeps the 360 px layout from scrolling sideways", () => {
-    const css = readFileSync(new URL("../app/schedule.css", import.meta.url), "utf8");
-    const rule = (sel: string) => css.match(new RegExp(`\\${sel}\\s*\\{[^}]*\\}`))?.[0] ?? "";
-    expect(rule(".schedule-strip")).toContain("minmax(0, 1fr)");
-    expect(rule(".schedule-block")).toContain("overflow-wrap");
-    expect(rule(".schedule-root")).toContain("min-width: 0");
-    const html = renderToStaticMarkup(view({ data: null, status: "loading" }));
-    expect(html).not.toMatch(/style="[^"]*width:\s*\d+px/);
+describe("locale files", () => {
+  it("have the same schedule keys in both locales", () => {
+    const keys = (c: Record<string, string>) =>
+      Object.keys(c).filter((k) => k.startsWith("schedule."));
+    expect(keys(vi_).sort()).toEqual(keys(en).sort());
   });
 });

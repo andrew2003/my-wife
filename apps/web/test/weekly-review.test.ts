@@ -15,7 +15,16 @@ const TASK_ID = "22222222-2222-4222-8222-222222222222";
 const REVIEW: Review = {
   weekId: WEEK_ID,
   firstDay: "2026-11-23",
+  open: false,
+  late: { count: 0 },
+  focus: { minutes: 0 },
+  notes: { wentWell: [], watchOut: [] },
   tasks: {
+    perDay: Array.from({ length: 7 }, (_, i) => ({
+      day: `2026-11-${String(23 + i).padStart(2, "0")}`,
+      planned: 1,
+      completed: 1,
+    })),
     planned: 5,
     completed: 3,
     carried: 1,
@@ -41,6 +50,8 @@ const REVIEW: Review = {
     },
   ],
   faults: {
+    scaleMax: 10,
+    cleanWeekStreak: 0,
     totalPoints: 3,
     items: [
       {
