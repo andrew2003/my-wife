@@ -39,7 +39,11 @@ describe("sync calendar in the dev runner", () => {
     await seedDemoCalendar({ links, coordinator, userId: DEMO_USER_ID, now: NOW });
     runner = await startAll(config, { ephemeralPorts: true, sync: { links, coordinator } });
     expect((await status(runner, DEMO_USER_ID)).data).toEqual({
-      google: { connected: true, lastSyncedAt: NOW.toISOString(), lastResult: "ok" },
+      google: {
+        connected: true,
+        lastSyncedAt: new Date(NOW.getTime() - 34 * 60_000).toISOString(),
+        lastResult: "ok",
+      },
       apple: { connected: false, lastSyncedAt: null, lastResult: null },
     });
     expect((await status(runner, "someone-else")).data.google.connected).toBe(false);
