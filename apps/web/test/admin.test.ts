@@ -19,13 +19,6 @@ const incident = {
   scope: "all",
   reason: "Database outage",
 };
-const invitation = {
-  id: "22222222-2222-4222-8222-222222222222",
-  email: "friend@example.com",
-  expiresAt: "2026-12-10T00:00:00.000Z",
-  usedAt: null,
-  revokedAt: null,
-};
 const entry = {
   senderKey: "vcb",
   senderAddress: "no-reply@vcb.example",
@@ -43,7 +36,6 @@ const audit = {
 function routes(overrides: Record<string, () => Response> = {}) {
   const table: Record<string, () => Response> = {
     "/api/admin/incidents": () => json(200, { ok: true, data: { incidents: [incident] } }),
-    "/api/admin/invitations": () => json(200, { ok: true, data: { invitations: [invitation] } }),
     "/api/sender-map": () => json(200, { ok: true, data: { entries: [entry] } }),
     "/api/admin/audit": () => json(200, { ok: true, data: { entries: [audit] } }),
     ...overrides,
@@ -55,12 +47,18 @@ function routes(overrides: Record<string, () => Response> = {}) {
 }
 
 describe("admin loading", () => {
-  it("loads incidents, invitations, sender map and audit", async () => {
-    const res = await loadAdminData(routes());
+  it("loads incidents, sender map and audit from routes that exist", async () => {
+    const f = routes();
+    const res = await loadAdminData(f);
+    // The invitation routes are gone (ADR 0024); asking for them would fail the page.
+    expect(f.mock.calls.map(([u]) => u).sort()).toEqual([
+      "/api/admin/audit?limit=50",
+      "/api/admin/incidents",
+      "/api/sender-map",
+    ]);
     expect(res.status).toBe("ready");
     if (res.status !== "ready") return;
     expect(res.data.incidents).toHaveLength(1);
-    expect(res.data.invitations).toHaveLength(1);
     expect(res.data.senderMap).toHaveLength(1);
     expect(res.data.audit).toHaveLength(1);
   });
@@ -99,12 +97,10 @@ describe("admin actions", () => {
     expect(res.status).toBe("invalid");
     expect(f).not.toHaveBeenCalled();
   });
-  it("calls the end, cancel, revoke, invite, flag and sender map routes", async () => {
+  it("calls the end, cancel, flag and sender map routes", async () => {
     const f = mock.fn(async (_u: string, _i?: RequestInit) => json(200, { ok: true, data: {} }));
     await adminAction({ kind: "end_incident", id: ID }, f);
     await adminAction({ kind: "cancel_incident", id: ID }, f);
-    await adminAction({ kind: "revoke_invitation", id: ID }, f);
-    await adminAction({ kind: "create_invitation", email: "a@b.co" }, f);
     await adminAction({ kind: "set_flag", userId: ID, flag: "sync", enabled: false }, f);
     await adminAction({ kind: "save_sender", entry }, f);
     await adminAction({ kind: "remove_sender", senderKey: "vcb" }, f);
@@ -112,8 +108,6 @@ describe("admin actions", () => {
     expect(calls).toEqual([
       `POST /api/admin/incidents/${ID}/end`,
       `POST /api/admin/incidents/${ID}/cancel`,
-      `POST /api/admin/invitations/${ID}/revoke`,
-      "POST /api/invitations",
       "PUT /api/admin/feature-flags",
       "PUT /api/admin/sender-map",
       "DELETE /api/admin/sender-map/vcb",
@@ -127,7 +121,6 @@ describe("admin actions", () => {
 
 const data: AdminData = {
   incidents: [incident] as AdminData["incidents"],
-  invitations: [invitation],
   senderMap: [entry],
   audit: [audit] as AdminData["audit"],
 };
@@ -148,11 +141,10 @@ const render = (over: Partial<AdminViewProps> = {}) =>
   );
 
 describe("AdminView", () => {
-  it("shows incidents, invitations, flags, sender map and audit", () => {
+  it("shows incidents, flags, sender map and audit, and no invitations", () => {
     const html = render();
     for (const key of [
       "admin.incidents.title",
-      "admin.invitations.title",
       "admin.flags.title",
       "admin.sender_map.title",
       "admin.audit.title",
@@ -160,7 +152,8 @@ describe("AdminView", () => {
       expect(html).toContain(en[key]);
     }
     expect(html).toContain("Database outage");
-    expect(html).toContain("friend@example.com");
+    expect(html).not.toContain("admin-invitations");
+    expect(html).not.toContain('type="email"');
     expect(html).toContain("vcb.example");
     expect(html).toContain("incident.declared");
     expect(html).toContain(en["admin.flag.camera_supervision"]);
@@ -175,10 +168,9 @@ describe("AdminView", () => {
     expect(err).toContain(en["admin.error"]);
     expect(err).toContain(en["admin.retry"]);
     const empty = render({
-      data: { incidents: [], invitations: [], senderMap: [], audit: [] },
+      data: { incidents: [], senderMap: [], audit: [] },
     });
     expect(empty).toContain(en["admin.incidents.empty"]);
-    expect(empty).toContain(en["admin.invitations.empty"]);
     expect(empty).toContain(en["admin.sender_map.empty"]);
     expect(empty).toContain(en["admin.audit.empty"]);
   });
@@ -193,5 +185,6 @@ describe("admin navigation and locales", () => {
     const keys = Object.keys(en).filter((k) => k.startsWith("admin.") || k === "nav.admin");
     expect(keys.length).toBeGreaterThan(20);
     for (const k of keys) expect(vi).toHaveProperty([k]);
+    expect(keys.filter((k) => k.startsWith("admin.invitation"))).toEqual([]);
   });
 });

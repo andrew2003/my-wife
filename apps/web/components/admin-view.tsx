@@ -22,7 +22,7 @@ export interface AdminViewProps {
   onDeclare: (draft: IncidentDraft) => void;
 }
 
-/** Presentational admin page: five sections, no personal content. */
+/** Presentational admin page: four sections, no personal content. */
 export function AdminView(props: AdminViewProps) {
   const { locale, status, data, timeZone, busy } = props;
   const t = (key: string, params?: Record<string, string | number>) =>
@@ -33,7 +33,6 @@ export function AdminView(props: AdminViewProps) {
       new Date(iso),
     );
 
-  const [email, setEmail] = useState("");
   const [reason, setReason] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [flagUser, setFlagUser] = useState("");
@@ -118,51 +117,6 @@ export function AdminView(props: AdminViewProps) {
                 ) : null}
               </li>
             ))}
-          </ul>
-        )}
-      </section>
-
-      <section aria-labelledby="admin-invitations">
-        <h2 id="admin-invitations">{t("admin.invitations.title")}</h2>
-        <form
-          className="admin-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            props.onAction({ kind: "create_invitation", email });
-            setEmail("");
-          }}
-        >
-          <label>
-            {t("admin.invitations.email")}
-            <input type="email" value={email} required onChange={(e) => setEmail(e.target.value)} />
-          </label>
-          <button type="submit" className="button" disabled={busy || !email}>
-            {t("admin.invitations.create")}
-          </button>
-        </form>
-        {data.invitations.length === 0 ? (
-          <p>{t("admin.invitations.empty")}</p>
-        ) : (
-          <ul>
-            {data.invitations.map((inv) => {
-              const state = inv.revokedAt ? "revoked" : inv.usedAt ? "used" : "open";
-              return (
-                <li key={inv.id} className="admin-item">
-                  {inv.email} - {t(`admin.invitation.state.${state}`)} -{" "}
-                  {t("admin.invitations.expires", { at: when(inv.expiresAt) })}
-                  {state === "open" ? (
-                    <button
-                      type="button"
-                      className="button"
-                      disabled={busy}
-                      onClick={() => props.onAction({ kind: "revoke_invitation", id: inv.id })}
-                    >
-                      {t("admin.invitations.revoke")}
-                    </button>
-                  ) : null}
-                </li>
-              );
-            })}
           </ul>
         )}
       </section>
