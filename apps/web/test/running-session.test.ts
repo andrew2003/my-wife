@@ -30,8 +30,10 @@ function server(tasks: Record<string, unknown[]>, sessions: Record<string, strin
       return json(200, { ok: true, data: { date, tasks: tasks[date] ?? [] } });
     }
     const id = sessions[u.searchParams.get("taskId") ?? ""];
+    const plannedEndAt = new Date(NOW.getTime() + (id?.startsWith("old") ? -1 : 1) * 60_000);
+    const session = { id, plannedEndAt: plannedEndAt.toISOString(), serverNow: NOW.toISOString() };
     return id
-      ? json(200, { ok: true, data: { session: { id } } })
+      ? json(200, { ok: true, data: { session } })
       : json(404, { ok: false, error: { code: "schedule.session_not_found" } });
   });
 }
@@ -57,6 +59,20 @@ describe("findRunningSession", () => {
   it("also looks at the day in the user's time zone", async () => {
     const f = server({ "2026-11-29": [{ id: "t3", state: "in_progress" }] }, { t3: "s3" });
     expect(await findRunningSession(null, NOW, f)).toEqual({ status: "found", sessionId: "s3" });
+  });
+  const twoRunning = {
+    "2026-11-28": [
+      { id: "a", state: "in_progress" },
+      { id: "b", state: "in_progress" },
+    ],
+  };
+  it("does not let a session whose time ran out hide one that still runs", async () => {
+    const f = server(twoRunning, { a: "old-a", b: "s-b" });
+    expect(await findRunningSession(null, NOW, f)).toEqual({ status: "found", sessionId: "s-b" });
+  });
+  it("falls back to an unended session whose time ran out", async () => {
+    const f = server(twoRunning, { a: "old-a" });
+    expect(await findRunningSession(null, NOW, f)).toEqual({ status: "found", sessionId: "old-a" });
   });
   it("reports none when nothing runs", async () => {
     const f = server({ "2026-11-28": [{ id: "t4", state: "in_progress" }] }, {});

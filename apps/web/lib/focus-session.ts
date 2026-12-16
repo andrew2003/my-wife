@@ -51,7 +51,7 @@ export type RunningSession =
 
 /**
  * Finds the running session: of the given task, or, when the screen is opened without one, of a
- * task in progress today. A day is read both as the UTC date (checklist days) and as the date in
+ * task in progress today, preferring one with time left over one that has run out. A day is read both as the UTC date (checklist days) and as the date in
  * the user's time zone (timetable days).
  */
 export async function findRunningSession(
@@ -70,18 +70,25 @@ export async function findRunningSession(
         list.tasks.filter((task) => task.state === "in_progress").map((task) => task.id),
       );
     }
+    let ranOut: string | null = null;
     for (const id of new Set(taskIds)) {
       const res = await doFetch(`/api/sessions/active?taskId=${encodeURIComponent(id)}`, {
         cache: "no-store",
       });
       // A task in progress without a running session is normal; keep looking.
       if (res.status === 404) continue;
-      const body = (await res.json()) as { ok?: boolean; data?: { session?: { id: string } } };
-      const sessionId = body.data?.session?.id;
-      if (!res.ok || !body.ok || !sessionId) return { status: "error" };
-      return { status: "found", sessionId };
+      const body = (await res.json()) as {
+        ok?: boolean;
+        data?: { session?: { id: string; plannedEndAt: string; serverNow: string } };
+      };
+      const session = body.data?.session;
+      if (!res.ok || !body.ok || !session) return { status: "error" };
+      if (Date.parse(session.plannedEndAt) > Date.parse(session.serverNow)) {
+        return { status: "found", sessionId: session.id };
+      }
+      ranOut ??= session.id;
     }
-    return { status: "none" };
+    return ranOut ? { status: "found", sessionId: ranOut } : { status: "none" };
   } catch {
     return { status: "error" };
   }
