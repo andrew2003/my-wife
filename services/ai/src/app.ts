@@ -1,12 +1,15 @@
 import { servicePort, type AppConfig } from "@my-wife/config";
 import {
   ListCustomCommandsResponseSchema,
+  ListSystemCommandsResponseSchema,
   ChatMessageRequestSchema,
   ChatMessageResponseSchema,
   CommandSettingsSchema,
   CustomCommandInputSchema,
+  type CommandSettings,
   DegradedStatusSchema,
   RemarkRequestSchema,
+  ReplaceCustomCommandRequestSchema,
   SaveLlmKeyRequestSchema,
   SwitchModelRequestSchema,
   SETTINGS,
@@ -22,6 +25,8 @@ import {
   createRulesPorts,
   createSummaryPorts,
   CustomCommandManager,
+  BUILTIN_GROUPS,
+  sampleCommands,
   type CapturePorts,
   type ControlPorts,
   type ModelSwitchOutcome,
@@ -72,7 +77,7 @@ import {
   type MemoryStore,
 } from "./memory";
 import { RemarkService, type RemarkFacts } from "./remarks";
-import { createSettingsReader } from "./settings";
+import { createSettingsReader, createSettingsWriter } from "./settings";
 import { InMemoryAuditLog, ToolExecutor, type ToolBackends } from "./tools";
 import {
   createVisionModel,
@@ -170,8 +175,12 @@ export interface AiDeps extends ServiceDeps {
   memoryLimits?: { maxFactLength: number; maxPerTurn: number };
   /** Targets of the control commands (/lang, /strict, ...); none are wired yet. */
   commandPorts?: ControlPorts;
-  /** Per-user command overrides and custom commands; in memory until the database lands. */
+  /** Per-user command overrides and custom commands; defaults to the settings keys in identity. */
   commandStore?: Pick<CustomCommandStore, "load" | "save">;
+  /** Writes one setting through identity; defaults to `PUT /settings`. */
+  writeSetting?: (userId: string, key: string, value: unknown) => Promise<void>;
+  /** Gives a user with no stored commands the canvas sample `/hop` once per process. */
+  seedSampleCommands?: boolean;
   /** Targets of /task, /spend, /remember and /forget; defaults to the budget and schedule REST routes. */
   capturePorts?: CapturePorts;
   /** Read routes of /summary, /today, /week and /budget; defaults to the schedule, budget and rules REST routes. */
@@ -287,12 +296,32 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     switchModel: modelSwitchPort,
   };
   const now = deps.now ?? (() => new Date());
-  const commandSettings = new Map<string, unknown>();
+  const writeSetting = deps.writeSetting ?? createSettingsWriter(identityUrl);
+  const seeded = new Set<string>();
+  const readCommandSettings = async (userId: string): Promise<CommandSettings> => {
+    const values = await readSettings(userId);
+    return CommandSettingsSchema.parse({
+      overrides: values["commands.overrides"] ?? SETTINGS["commands.overrides"].default,
+      custom: values["commands.custom"] ?? SETTINGS["commands.custom"].default,
+    });
+  };
   const commandStore = deps.commandStore ?? {
-    load: async (userId: string) =>
-      CommandSettingsSchema.parse(commandSettings.get(userId) ?? { overrides: [], custom: [] }),
-    save: async (userId: string, settings: unknown) => {
-      commandSettings.set(userId, settings);
+    load: async (userId: string) => {
+      const stored = await readCommandSettings(userId);
+      if (!deps.seedSampleCommands || seeded.has(userId)) return stored;
+      seeded.add(userId);
+      if (stored.custom.length > 0 || stored.overrides.length > 0) return stored;
+      const custom = sampleCommands();
+      await writeSetting(userId, "commands.custom", custom);
+      return { ...stored, custom };
+    },
+    // One write per key that changed, so an edit of one own command is one call.
+    save: async (userId: string, settings: CommandSettings) => {
+      const before = await readCommandSettings(userId);
+      if (JSON.stringify(before.custom) !== JSON.stringify(settings.custom))
+        await writeSetting(userId, "commands.custom", settings.custom);
+      if (JSON.stringify(before.overrides) !== JSON.stringify(settings.overrides))
+        await writeSetting(userId, "commands.overrides", settings.overrides);
     },
   };
   const unavailable = async (): Promise<never> => {
@@ -672,6 +701,39 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         return commandError(error, reply);
       }
     });
+  // Replaces one own command in one save: edit, switch on or off, rename.
+  app.put<{ Params: { name: string } }>("/commands/custom/:name", async (req, reply) => {
+    const parsed = ReplaceCustomCommandRequestSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_request" });
+    try {
+      await customCommands.replace(userOf(req.headers["x-user-id"]), req.params.name, parsed.data);
+      return { ok: true, data: {} };
+    } catch (error) {
+      if (error instanceof CommandRegistryError && error.code === "unknown_command")
+        return reply.code(404).send({ ok: false, error: "not_found" });
+      return commandError(error, reply);
+    }
+  });
+  // The shipped system commands with their group and whether the user's overrides keep them on.
+  app.get("/commands/system", async (req) => {
+    const registry = await customCommands.registry(userOf(req.headers["x-user-id"]));
+    return ListSystemCommandsResponseSchema.parse({
+      ok: true,
+      data: {
+        commands: registry
+          .list()
+          .filter((e) => e.def.builtin)
+          .map((e) => ({
+            id: e.def.id,
+            name: e.def.name,
+            aliases: e.def.aliases,
+            descriptionKey: e.def.descriptionKey,
+            enabled: e.def.enabled,
+            group: BUILTIN_GROUPS.get(e.def.id),
+          })),
+      },
+    });
+  });
   app.delete<{ Params: { name: string } }>("/commands/custom/:name", async (req, reply) => {
     try {
       await customCommands.remove(userOf(req.headers["x-user-id"]), req.params.name);

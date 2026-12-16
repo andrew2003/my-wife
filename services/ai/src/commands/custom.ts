@@ -49,6 +49,20 @@ export class CustomCommandManager {
     return registry;
   }
 
+  /**
+   * Replaces the command called `name` with `input` in one save (edit, switch on or off, rename).
+   * The registry is built first, so a clash or a broken shortcut saves nothing.
+   */
+  async replace(userId: string, name: string, input: CustomCommandInput): Promise<CommandRegistry> {
+    const settings = await this.store.load(userId);
+    if (!settings.custom.some((c) => c.name === name))
+      throw new CommandRegistryError("unknown_command", `${CUSTOM_ID_PREFIX}${name}`);
+    const next = { ...settings, custom: settings.custom.map((c) => (c.name === name ? input : c)) };
+    const registry = buildRegistry(next, await this.store.maxCustom(userId));
+    await this.store.save(userId, next);
+    return registry;
+  }
+
   private async withInput(userId: string, input: CustomCommandInput): Promise<CommandSettings> {
     const settings = await this.store.load(userId);
     return { ...settings, custom: [...settings.custom, input] };

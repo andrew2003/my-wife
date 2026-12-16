@@ -20,3 +20,21 @@ export function createSettingsReader(
     }
   };
 }
+
+/**
+ * Writes one setting through identity (`PUT /settings` with `x-user-id`). Identity validates the
+ * value against the registry; a failed write throws so the caller does not report a save.
+ */
+export function createSettingsWriter(
+  identityUrl: string,
+  fetchFn: typeof fetch = fetch,
+): (userId: string, key: string, value: unknown) => Promise<void> {
+  return async (userId, key, value) => {
+    const res = await fetchFn(`${identityUrl}/settings`, {
+      method: "PUT",
+      headers: { "x-user-id": userId, "content-type": "application/json" },
+      body: JSON.stringify({ key, value }),
+    });
+    if (!res.ok) throw new Error(`settings write failed: ${res.status}`);
+  };
+}
