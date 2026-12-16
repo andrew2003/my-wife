@@ -5,12 +5,14 @@ import {
   type MemoryWeeklyMenuStore,
 } from "@my-wife/budget";
 import type { MemoryIngestStore } from "@my-wife/ingest";
+import type { PenaltyStore } from "@my-wife/rules";
 import {
   seedDemoSchedule,
   seedDemoWeek,
   type PlanStore,
   type ScheduleDemoStores,
 } from "@my-wife/schedule";
+import { seedDemoPenalty } from "./demo-penalty";
 
 /** Id of the demo receipt; the all-screens test opens `/receipts/<this id>`. */
 export const DEMO_RECEIPT_ID = "0190a0a0-0000-7000-8000-00000000f001";
@@ -35,11 +37,13 @@ export interface DemoDataDeps {
   /** Schedule storage ports; without them only an empty current week is seeded. */
   schedule?: ScheduleDemoStores;
   receipts: MemoryIngestStore;
+  /** The ledger of `rules`; without it no penalty is seeded. */
+  penalties?: PenaltyStore;
 }
 
 /**
  * Gives the demo user data behind every read path the web opens, so each screen renders
- * without a 4xx: a running cycle with weekly menus, a current week with the Schedule artboard sample data and one parsed receipt.
+ * without a 4xx: a running cycle with weekly menus, one due penalty, a current week with the Schedule artboard sample data and one parsed receipt.
  * Each part is idempotent.
  */
 export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
@@ -52,6 +56,7 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
     now: deps.now,
     locale: deps.locale,
   });
+  if (deps.penalties) seedDemoPenalty({ store: deps.penalties, userId, now: at });
   const week = { store: deps.planStore, userId, firstDay: mondayOf(at) };
   if (deps.schedule) {
     seedDemoSchedule({
