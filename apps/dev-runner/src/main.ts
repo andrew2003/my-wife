@@ -4,6 +4,7 @@ import { createMemoryStore } from "@my-wife/identity";
 import { MemoryIngestStore } from "@my-wife/ingest";
 import { createMemoryPlanStore } from "@my-wife/schedule";
 import { connectNats } from "@my-wife/service-kit";
+import { aiDemoOptions } from "./ai-options";
 import { seedDemoData } from "./demo-data";
 import { prepareDemoLogin } from "./demo-login";
 import { DEMO_USER_ID } from "./demo-state";
@@ -48,6 +49,7 @@ const runner = await startAll(config, {
   budget: { store: budgetStore, weeklyMenuStore: menuStore },
   schedule: { planStore },
   ingest: { store: receiptStore },
+  ai: aiDemoOptions(process.env),
 });
 console.log(
   JSON.stringify({ msg: "dev-runner started", urls: runner.urls, demoLogin: demoLogin?.url }),
