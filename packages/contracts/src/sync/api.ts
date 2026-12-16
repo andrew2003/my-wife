@@ -80,3 +80,20 @@ export const CalendarStatusResponseSchema = okOrError(
   ),
 );
 export type CalendarStatusResponse = z.infer<typeof CalendarStatusResponseSchema>;
+
+/** What can be exported to a Google Sheet on demand (ADR 0055). */
+export const SheetExportKindSchema = z.enum(["timetable", "history"]);
+export type SheetExportKind = z.infer<typeof SheetExportKindSchema>;
+export const SheetExportRequestSchema = z.object({ kind: SheetExportKindSchema });
+export const SheetExportSchema = z.object({
+  kind: SheetExportKindSchema,
+  /** Opens the spreadsheet. */
+  url: z.string().url(),
+  exportedAt: IsoDateTimeSchema,
+});
+export type SheetExport = z.infer<typeof SheetExportSchema>;
+export const SheetExportResponseSchema = okOrError(z.object({ export: SheetExportSchema }));
+/** The last export of one kind, or null before the first one. */
+export const LastSheetExportResponseSchema = okOrError(
+  z.object({ export: SheetExportSchema.nullable() }),
+);
