@@ -92,6 +92,7 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/onboarding/setup-answers", "identity"),
   r("POST", "/api/onboarding/finish", "identity"),
   r("GET", "/api/auth/google", "identity"),
+  r("GET", "/api/auth/google/callback", "identity"),
   r("POST", "/api/auth/sign-out", "identity"),
   // ai
   r("GET", "/api/keys", "ai"),
@@ -188,7 +189,6 @@ const WEB_ROUTES: WebRoute[] = [
  * that starts to exist fails the test until it is removed here, so this table only shrinks.
  */
 const KNOWN_GAPS: Record<string, string> = {
-  "GET /api/auth/google": "B-02 identity: OAuth start and callback routes",
   "GET /api/monitor/tickets/open": "B-19 monitor: open urgent ticket",
   "POST /api/notify/questions/answer": "B-33 notify: answer a quick reply",
   "GET /api/rewards": "B-23 rules: reward progress route",

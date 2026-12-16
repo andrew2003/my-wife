@@ -1,3 +1,5 @@
+import type { FastifyReply, FastifyRequest } from "fastify";
+import type { Writable } from "node:stream";
 import type { AppConfig } from "@my-wife/config";
 import { servicePort } from "@my-wife/config";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
@@ -8,6 +10,8 @@ export const USER_ID_HEADER = "x-user-id";
 export const USER_ROLE_HEADER = "x-user-role";
 
 export type GatewayOptions = {
+  /** Log destination; tests capture it to prove sign-in secrets never reach logs. */
+  logStream?: Writable;
   fetch?: typeof fetch;
   upstreams?: {
     identity: string;
@@ -23,7 +27,10 @@ export type GatewayOptions = {
 };
 
 /** Routes reachable without a session. Everything else under /api needs one. */
-const PUBLIC_ROUTES = new Set<string>();
+const PUBLIC_ROUTES = new Set<string>(["GET /api/auth/google", "GET /api/auth/google/callback"]);
+
+/** Public routes answer with a redirect and cookies; these headers pass through untouched. */
+const PASSTHROUGH_HEADERS = ["location", "set-cookie", "cache-control"] as const;
 
 /** Paths owned by the schedule service (daily checklist and task actions). */
 const SCHEDULE_PREFIXES = [
@@ -105,6 +112,7 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
     name: SERVICE_NAME,
     logLevel: config.logLevel,
     nats: deps.nats,
+    logStream: options.logStream,
   });
   const doFetch = options.fetch ?? fetch;
   const url = (envName: string, service: Parameters<typeof servicePort>[0]) =>
@@ -139,108 +147,120 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
       headers["content-type"] = "application/json";
       payload = JSON.stringify(body);
     }
-    return doFetch(`${base}${path}`, { method, headers, body: payload });
+    return doFetch(`${base}${path}`, { method, headers, body: payload, redirect: "manual" });
   }
 
-  app.route({
-    method: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    url: "/api/*",
-    handler: async (req, reply) => {
-      const [rawPath = "", query] = req.url.split("?");
-      const path = rawPath.replace(/^\/api/, "") || "/";
-      const normalized = normalizePath(path);
-      if (normalized === undefined) return reply.code(400).send(badRequest);
-      const suffix = query ? `?${query}` : "";
-      const send = async (res: Response) => {
-        const text = await res.text();
-        reply.code(res.status);
-        const type = res.headers.get("content-type");
-        if (type) reply.header("content-type", type);
-        return reply.send(text);
+  const handler = async (req: FastifyRequest, reply: FastifyReply) => {
+    const [rawPath = "", query] = req.url.split("?");
+    const path = rawPath.replace(/^\/api/, "") || "/";
+    const normalized = normalizePath(path);
+    if (normalized === undefined) return reply.code(400).send(badRequest);
+    const suffix = query ? `?${query}` : "";
+    const send = async (res: Response) => {
+      const text = await res.text();
+      reply.code(res.status);
+      const type = res.headers.get("content-type");
+      if (type) reply.header("content-type", type);
+      return reply.send(text);
+    };
+
+    try {
+      if (PUBLIC_ROUTES.has(`${req.method} /api${normalized.clean}`)) {
+        const res = await forward(
+          upstreams.identity,
+          normalized.clean + suffix,
+          req.method,
+          req.body,
+        );
+        for (const name of PASSTHROUGH_HEADERS) {
+          const values = name === "set-cookie" ? res.headers.getSetCookie() : [];
+          const one = res.headers.get(name);
+          if (values.length > 0) reply.header(name, values);
+          else if (one) reply.header(name, one);
+        }
+        return await send(res);
+      }
+
+      const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+
+      // Sign-out is idempotent: no session still answers 204 and clears the cookie.
+      if (req.method === "POST" && normalized.key === "/auth/sign-out") {
+        if (token) {
+          const res = await forward(upstreams.identity, "/auth/sign-out", "POST", { token });
+          if (!res.ok) return reply.code(502).send(unavailable);
+        }
+        return reply.header("set-cookie", CLEARED_SESSION_COOKIE).code(204).send();
+      }
+
+      if (!token) return reply.code(401).send(unauthorized);
+      const verified = await doFetch(`${upstreams.identity}/sessions/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      if (!verified.ok) return reply.code(401).send(unauthorized);
+      const session = (await verified.json()) as {
+        data: { user: { id: string; role?: string }; fresh?: boolean };
       };
 
-      try {
-        if (PUBLIC_ROUTES.has(`${req.method} ${rawPath}`)) {
-          return await send(
-            await forward(upstreams.identity, normalized.clean + suffix, req.method, req.body),
-          );
-        }
+      if (isUnder(normalized.key, ADMIN_PREFIXES) && session.data.user.role !== "admin") {
+        return reply.code(403).send(forbidden);
+      }
 
-        const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+      // Admin screens need a recent sign-in; a missing answer counts as stale (fail closed).
+      if (isUnder(normalized.key, ADMIN_PREFIXES) && session.data.fresh !== true) {
+        return reply.code(401).send(freshRequired);
+      }
 
-        // Sign-out is idempotent: no session still answers 204 and clears the cookie.
-        if (req.method === "POST" && normalized.key === "/auth/sign-out") {
-          if (token) {
-            const res = await forward(upstreams.identity, "/auth/sign-out", "POST", { token });
-            if (!res.ok) return reply.code(502).send(unavailable);
-          }
-          return reply.header("set-cookie", CLEARED_SESSION_COOKIE).code(204).send();
-        }
+      if (normalized.key === "/me") return reply.code(200).send(session);
 
-        if (!token) return reply.code(401).send(unauthorized);
-        const verified = await doFetch(`${upstreams.identity}/sessions/verify`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ token }),
-        });
-        if (!verified.ok) return reply.code(401).send(unauthorized);
-        const session = (await verified.json()) as {
-          data: { user: { id: string; role?: string }; fresh?: boolean };
-        };
-
-        if (isUnder(normalized.key, ADMIN_PREFIXES) && session.data.user.role !== "admin") {
-          return reply.code(403).send(forbidden);
-        }
-
-        // Admin screens need a recent sign-in; a missing answer counts as stale (fail closed).
-        if (isUnder(normalized.key, ADMIN_PREFIXES) && session.data.fresh !== true) {
-          return reply.code(401).send(freshRequired);
-        }
-
-        if (normalized.key === "/me") return reply.code(200).send(session);
-
-        const owner = STRIPPED_PREFIXES.find((p) => isUnder(normalized.key, [p]));
-        if (owner) {
-          const rest = normalized.clean.slice(owner.length) || "/";
-          return await send(
-            await forward(
-              upstreams[owner.slice(1) as StrippedService],
-              rest + suffix,
-              req.method,
-              req.body,
-              session.data.user.id,
-            ),
-          );
-        }
-
-        const base = isUnder(normalized.key, AI_PREFIXES)
-          ? upstreams.ai
-          : isUnder(normalized.key, NOTIFY_PREFIXES)
-            ? upstreams.notify
-            : isUnder(normalized.key, SYNC_PREFIXES)
-              ? upstreams.sync
-              : isUnder(normalized.key, BUDGET_PREFIXES)
-                ? upstreams.budget
-                : isUnder(normalized.key, SCHEDULE_PREFIXES)
-                  ? upstreams.schedule
-                  : isUnder(normalized.key, RULES_PREFIXES)
-                    ? upstreams.rules
-                    : upstreams.identity;
+      const owner = STRIPPED_PREFIXES.find((p) => isUnder(normalized.key, [p]));
+      if (owner) {
+        const rest = normalized.clean.slice(owner.length) || "/";
         return await send(
           await forward(
-            base,
-            normalized.clean + suffix,
+            upstreams[owner.slice(1) as StrippedService],
+            rest + suffix,
             req.method,
             req.body,
             session.data.user.id,
-            session.data.user.role,
           ),
         );
-      } catch (err) {
-        req.log.error({ err: (err as Error).message }, "upstream request failed");
-        return reply.code(502).send(unavailable);
       }
-    },
-  });
+
+      const base = isUnder(normalized.key, AI_PREFIXES)
+        ? upstreams.ai
+        : isUnder(normalized.key, NOTIFY_PREFIXES)
+          ? upstreams.notify
+          : isUnder(normalized.key, SYNC_PREFIXES)
+            ? upstreams.sync
+            : isUnder(normalized.key, BUDGET_PREFIXES)
+              ? upstreams.budget
+              : isUnder(normalized.key, SCHEDULE_PREFIXES)
+                ? upstreams.schedule
+                : isUnder(normalized.key, RULES_PREFIXES)
+                  ? upstreams.rules
+                  : upstreams.identity;
+      return await send(
+        await forward(
+          base,
+          normalized.clean + suffix,
+          req.method,
+          req.body,
+          session.data.user.id,
+          session.data.user.role,
+        ),
+      );
+    } catch (err) {
+      req.log.error({ err: (err as Error).message }, "upstream request failed");
+      return reply.code(502).send(unavailable);
+    }
+  };
+
+  // The sign-in query holds the Google code and state, so these two do not log requests.
+  for (const url of ["/api/auth/google", "/api/auth/google/callback"]) {
+    app.route({ method: "GET", url, logLevel: "silent", handler });
+  }
+  app.route({ method: ["GET", "POST", "PUT", "PATCH", "DELETE"], url: "/api/*", handler });
   return app;
 }

@@ -1,3 +1,4 @@
+import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
@@ -48,6 +49,12 @@ function setup() {
       return token === "good"
         ? json(200, session)
         : json(401, { ok: false, error: { code: "identity.invalid_session" } });
+    }
+    if (url.startsWith("http://identity/auth/google")) {
+      const headers = new Headers({ location: "/onboarding" });
+      headers.append("set-cookie", "mw_session=t; Path=/; HttpOnly");
+      headers.append("set-cookie", "mw_oauth=; Path=/; Max-Age=0");
+      return new Response(null, { status: 302, headers });
     }
     if (url === "http://identity/auth/sign-out") return new Response(null, { status: 204 });
     if (url.startsWith("http://identity/admin/"))
@@ -292,6 +299,20 @@ describe("gateway session proxy", () => {
     ).inject({ method: "POST", url: "/api/invitations/accept", payload: { token: "t" } });
     expect(res.statusCode).toBe(401);
     expect(calls).toHaveLength(0);
+  });
+
+  it("serves the two Google sign-in routes without a session and keeps redirect and cookies", async () => {
+    const { app, calls } = setup();
+    for (const url of ["/api/auth/google", "/api/auth/google/callback?state=s&code=c"]) {
+      const res = await (await app).inject({ method: "GET", url });
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe("/onboarding");
+      expect(res.headers["set-cookie"]).toHaveLength(2);
+    }
+    expect(calls.map((c) => c.url)).toEqual([
+      "http://identity/auth/google",
+      "http://identity/auth/google/callback?state=s&code=c",
+    ]);
   });
 
   it("forwards schedule-owned routines, days-off, sleep, special-modes and subtasks", async () => {
@@ -559,5 +580,43 @@ describe("gateway sign-out", () => {
     });
     expect(res.statusCode).toBe(502);
     expect(res.headers["set-cookie"]).toBeUndefined();
+  });
+});
+
+describe("gateway logs", () => {
+  it("never log the Google code or state of the sign-in callback", async () => {
+    const logs: string[] = [];
+    const logStream = new Writable({
+      write(chunk, _enc, cb) {
+        logs.push(String(chunk));
+        cb();
+      },
+    });
+    const app = createApp(
+      loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "info" }),
+      {},
+      {
+        logStream,
+        upstreams: {
+          identity: "http://identity",
+          budget: "http://budget",
+          schedule: "http://schedule",
+          rules: "http://rules",
+        },
+        fetch: (async () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "/" },
+          })) as unknown as typeof fetch,
+      },
+    );
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/auth/google/callback?state=STATE123&code=CODE456",
+    });
+    expect(res.statusCode).toBe(302);
+    const all = logs.join("\n");
+    expect(all).not.toContain("CODE456");
+    expect(all).not.toContain("STATE123");
   });
 });
