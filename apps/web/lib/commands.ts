@@ -146,6 +146,18 @@ export function bodyOf(
   return ["/" + target, ...command.presetArgs].join(" ");
 }
 
+/**
+ * What a list row and the try answer show: the description of the current locale. An empty
+ * description falls back to the body; a mood never shows its raw key.
+ */
+export function rowText(
+  command: CustomCommandInput,
+  system: readonly SystemCommand[],
+  locale: Locale,
+): string {
+  return command.description[locale].trim() || bodyOf(command, system, locale);
+}
+
 export function draftFromCustom(
   command: CustomCommandInput,
   system: readonly SystemCommand[],
@@ -173,10 +185,12 @@ export function draftToInput(
 ): CustomCommandInput | null {
   const body = draft.body.trim();
   const description = { vi: body.slice(0, DESCRIPTION_MAX), en: body.slice(0, DESCRIPTION_MAX) };
+  // A mood body only names an expression, so editing it keeps the stored description.
+  const keep = draft.kind === "mood" && previous?.kind === "mood";
   const base = {
     name: draft.name,
     aliases: previous?.aliases ?? [],
-    description,
+    description: keep ? previous.description : description,
     enabled: previous?.enabled ?? true,
   };
   let raw: unknown;
@@ -247,7 +261,7 @@ export function tryCommand(
   if (own) {
     const name = "/" + own.name;
     return own.enabled
-      ? { kind: "hit", name, description: bodyOf(own, system, locale) }
+      ? { kind: "hit", name, description: rowText(own, system, locale) }
       : { kind: "off", name };
   }
   const shipped = findSystem(system, word);

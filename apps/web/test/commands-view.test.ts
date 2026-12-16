@@ -46,9 +46,9 @@ const hop: CustomCommandInput = {
   kind: "prompt",
   name: "hop",
   aliases: [],
-  description: { vi: "x", en: "x" },
+  description: { vi: "Tóm tắt cuộc họp này: {text}", en: "Summarise this meeting: {text}" },
   enabled: true,
-  template: "Summarise this meeting: {text}",
+  template: "Tóm tắt cuộc họp này: {text}",
 };
 
 const base: CommandsViewProps = {
@@ -85,6 +85,11 @@ describe("commands section", () => {
     expect(html).toContain("Summarise this meeting: {text}");
     expect(html).toContain(`>${en["commands.action.edit"]}<`);
     expect(html).toContain(`>${en["commands.action.delete"]}<`);
+  });
+
+  it("shows the description of the locale in a row, not the template", () => {
+    expect(render()).toContain("Summarise this meeting: {text}");
+    expect(render({ locale: "vi" })).toContain("Tóm tắt cuộc họp này: {text}");
   });
 
   it("shows a switched off command with aria-checked false", () => {

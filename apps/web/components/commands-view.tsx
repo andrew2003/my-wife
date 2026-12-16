@@ -4,7 +4,7 @@ import {
   type SystemCommand,
 } from "@my-wife/contracts";
 import {
-  bodyOf,
+  rowText,
   CUSTOM_KINDS,
   expressionName,
   isReady,
@@ -274,7 +274,7 @@ function CustomCard(props: CommandsViewProps) {
                 <span className="cmd-name">{`/${command.name}`}</span>
                 <span className="cmd-chip">{t(`commands.kind.${command.kind}`)}</span>
               </span>
-              <span className="cmd-desc">{bodyOf(command, system, locale)}</span>
+              <span className="cmd-desc">{rowText(command, system, locale)}</span>
             </span>
             <button
               type="button"

@@ -12,6 +12,7 @@ import {
   nameTaken,
   normalizeName,
   replaceCustom,
+  rowText,
   tryCommand,
 } from "../lib/commands";
 import en from "../locales/en.json";
@@ -247,6 +248,44 @@ describe("the form draft", () => {
     expect(isReady({ ...ok, name: "" }, [], system, "en")).toBe(false);
     expect(isReady({ ...ok, body: "  " }, [], system, "en")).toBe(false);
     expect(isReady({ ...ok, name: "today" }, [], system, "en")).toBe(false);
+  });
+});
+
+describe("row text", () => {
+  const mood = {
+    kind: "mood",
+    name: "hh",
+    aliases: [],
+    description: { vi: "Mô tả vui", en: "Happy note" },
+    enabled: true,
+    expressionKey: "joy",
+  } as CustomCommandInput;
+
+  it("shows the description of the locale, for a mood and a prompt", () => {
+    expect(rowText(mood, system, "en")).toBe("Happy note");
+    expect(rowText(mood, system, "vi")).toBe("Mô tả vui");
+    expect(rowText(prompt, system, "vi")).toBe("Tóm tắt {text}");
+    expect(rowText(prompt, system, "en")).toBe("Summarise {text}");
+  });
+
+  it("falls back to the expression name, never the raw key, for an empty description", () => {
+    const empty = { ...mood, description: { vi: " ", en: "" } } as CustomCommandInput;
+    expect(rowText(empty, system, "en")).toBe("Joyful");
+    expect(rowText(empty, system, "vi")).toBe("Vui");
+  });
+
+  it("keeps the stored description when a mood is edited and saved again", () => {
+    const draft = draftFromCustom(mood, system, "en");
+    expect(draft.body).toBe("Joyful");
+    expect(draftToInput(draft, system, mood, "en")?.description).toEqual(mood.description);
+    expect(draftToInput({ ...draft, body: "Loving" }, system, mood, "en")).toMatchObject({
+      expressionKey: "love",
+      description: mood.description,
+    });
+  });
+
+  it("uses it in the try answer", () => {
+    expect(tryCommand("/hh", [mood], system, "en")).toMatchObject({ description: "Happy note" });
   });
 });
 
