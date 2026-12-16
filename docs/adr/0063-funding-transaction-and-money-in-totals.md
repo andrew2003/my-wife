@@ -22,11 +22,17 @@ funding receipt was kept only in the `fundings` list of `budget`, without a time
   `fundings`; it is not copied into the booked transactions, so no category, overspend or surplus
   figure can see it.
 - A receipt recorded as funding is not processed further as a transfer, refund or bank event.
+- When the funding comes from another own account, the outgoing receipt of that account (same
+  amount, within the internal transfer match window) is tied to the funding, one for one, and is
+  not held to wait for another pair. It is not listed as its own row.
 
 Money-in rules:
 
-- Incoming rows of the current cycle count, except `refund` (already netted in the spent totals)
-  and `internal_transfer` (the user's own money moving between accounts).
+- Incoming rows of the current cycle count, except `internal_transfer` (the user's own money
+  moving between accounts).
+- Of a `refund` only the income part counts: the amount minus the part restored to the category,
+  which is already netted in the spent totals. A refund of a previous cycle's expense restores
+  nothing, so all of it is money in.
 - Today is the calendar day in `calendar.time_zone`; the week is the row's `weekIndex`, so the
   total agrees with the rows of the week. A funding booked before the first day is in week 1.
 

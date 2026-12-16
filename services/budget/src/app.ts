@@ -115,6 +115,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
   const fundAccount = createFundingHandler({
     store,
     now,
+    readSettings: deps.readSettings,
     publish: deps.publish ?? (() => undefined),
   });
   const recordTransaction = createTransactionHandler({

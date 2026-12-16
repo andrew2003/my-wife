@@ -62,15 +62,18 @@ function fundingTransactions(record: SampleBudgetRecord) {
 }
 
 /**
- * Pure: whether incoming money counts as money in. A refund already lowers what was spent, and
- * an internal transfer only moves the user's own money between accounts.
+ * Pure: how much of a ledger row is money in. Of a refund only the income part counts, as the
+ * restored part already lowers what was spent; an internal transfer only moves the user's own
+ * money between accounts.
  */
-function isMoneyIn(t: { direction: "in" | "out"; transactionType: TransactionType }): boolean {
-  return (
-    t.direction === "in" &&
-    t.transactionType !== "refund" &&
-    t.transactionType !== "internal_transfer"
-  );
+function moneyInVnd(t: {
+  direction: "in" | "out";
+  transactionType: TransactionType;
+  amountVnd: number;
+  restoredVnd?: number;
+}): number {
+  if (t.direction !== "in" || t.transactionType === "internal_transfer") return 0;
+  return t.transactionType === "refund" ? t.amountVnd - (t.restoredVnd ?? 0) : t.amountVnd;
 }
 
 /**
@@ -140,8 +143,8 @@ export function buildOverview(
     if (isToday(occurredAt)) todaySpentVnd += amountVnd;
   }
   const ledger = [...record.transactions, ...fundingTransactions(record)];
-  const moneyIn = ledger.filter((t) => t.cycleId === cycle.id && isMoneyIn(t));
-  const sumVnd = (rows: typeof moneyIn) => rows.reduce((sum, t) => sum + t.amountVnd, 0);
+  const moneyIn = ledger.filter((t) => t.cycleId === cycle.id);
+  const sumVnd = (rows: typeof moneyIn) => rows.reduce((sum, t) => sum + moneyInVnd(t), 0);
   return {
     cycle,
     weekIndex,

@@ -38,6 +38,7 @@ export interface AuditRecord {
     | "account_email_confirmed"
     | "cycle_approved"
     | "account_funded"
+    | "funding_source_matched"
     | "cycle_opened"
     | "transaction_recorded"
     | "income_recorded"
@@ -176,6 +177,8 @@ export interface FundingRecord {
   fundingCode: string;
   /** The cycle the receipt funds. */
   cycleId: string;
+  /** The outgoing leg from another own account that this receipt answers, once seen. */
+  sourceLegRef?: string;
 }
 
 /** Persistence port. A Postgres store must enforce one sample draft per user by unique key. */
@@ -252,6 +255,11 @@ export interface SampleBudgetStore {
     at: Date,
   ): Promise<"opened" | "not_ready" | "not_awaiting">;
   markOpenedAnnounced(userId: string): Promise<void>;
+  /**
+   * Ties the outgoing leg of an own-account transfer to the funding receipt it paid, with an
+   * audit record, and drops it from the pending legs. A funding takes one leg only.
+   */
+  settleFundingSource(userId: string, fundingRef: string, legRef: string, at: Date): Promise<void>;
   /**
    * Books a transaction with an audit record. A `bankTransactionRef` already booked for the user
    * is `duplicate` and changes nothing; a cycle that is not `running` is `not_running`.
@@ -628,6 +636,20 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   async markOpenedAnnounced(userId: string) {
     const r = this.records.get(userId);
     if (r) r.openedAnnounced = true;
+  }
+
+  async settleFundingSource(userId: string, fundingRef: string, legRef: string, at: Date) {
+    const r = this.records.get(userId);
+    const funding = r?.fundings.find((f) => f.bankTransactionRef === fundingRef);
+    if (!r || !funding || funding.sourceLegRef) return;
+    funding.sourceLegRef = legRef;
+    r.pendingLegs = r.pendingLegs.filter((l) => l.bankTransactionRef !== legRef);
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "funding_source_matched",
+      detail: { bankTransactionRef: fundingRef, sourceLegRef: legRef },
+    });
   }
 
   async recordTransaction(

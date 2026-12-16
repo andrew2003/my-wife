@@ -174,6 +174,84 @@ describe("cycle funding in the overview", () => {
   });
 });
 
+describe("the sending leg of a funding transfer between own accounts", () => {
+  /** The spending account is funded from the savings account; both banks send an email. */
+  async function setup() {
+    const s = await awaitingFunds();
+    const spending = s.record().accounts.find((a) => a.kind === "spending")!;
+    const main = s.paid.find((t) => t.bankAccountId === spending.id)!;
+    const amount = main.requiredVnd;
+    const out = (ref: string, hint = "SAV") =>
+      s.app.onReceiptParsed(receipt({ ref, hint, memo: main.memo, amount, direction: "out" }));
+    return { ...s, amount, out };
+  }
+
+  const expectNoOrphan = async (s: Awaited<ReturnType<typeof setup>>) => {
+    expect(s.record().pendingLegs).toEqual([]);
+    await s.app.onReceiptParsed(receipt({ ref: "unrelated", memo: "gift", amount: s.amount }));
+    expect(s.record().transactions).toEqual([]);
+  };
+
+  it("is not held when its email arrives after the funding opened the cycle", async () => {
+    const s = await setup();
+    await s.fund();
+    await s.out("leg");
+    await s.out("leg");
+    expect(s.record().audit.filter((a) => a.action === "funding_source_matched")).toHaveLength(1);
+    await expectNoOrphan(s);
+  });
+
+  it("is not held when its email arrives before the other accounts are funded", async () => {
+    const s = await setup();
+    const spending = s.record().accounts.find((a) => a.kind === "spending")!;
+    const main = s.paid.find((t) => t.bankAccountId === spending.id)!;
+    await s.app.onReceiptParsed(receipt({ ref: "in", memo: main.memo, amount: s.amount }));
+    await s.out("leg");
+    await s.fund();
+    await s.out("leg");
+    expect(s.record().pendingLegs).toEqual([]);
+  });
+
+  it("is dropped when it was already held as the funding arrived", async () => {
+    const s = await setup();
+    const savings = s.record().accounts.find((a) => a.code === "SAV")!;
+    await s.store.holdLeg(USER, {
+      receiptId: "r-held",
+      bankTransactionRef: "held",
+      bankAccountId: savings.id,
+      direction: "out",
+      amountVnd: s.amount,
+      occurredAt: BOOKED_AT,
+      memo: "",
+    });
+    await s.fund();
+    await expectNoOrphan(s);
+  });
+
+  it("keeps a second outgoing amount of the same size waiting for its own pair", async () => {
+    const s = await setup();
+    await s.fund();
+    await s.out("leg");
+    await s.out("second");
+    expect(s.record().pendingLegs.map((l) => l.bankTransactionRef)).toEqual(["second"]);
+  });
+
+  it("keeps an outgoing leg outside the match window", async () => {
+    const s = await setup();
+    await s.fund();
+    const e = receipt({
+      ref: "late",
+      hint: "SAV",
+      memo: "",
+      amount: s.amount,
+      direction: "out",
+    });
+    (e.payload as { occurredAt: string }).occurredAt = "2026-03-05T02:00:00.000Z";
+    await s.app.onReceiptParsed(e);
+    expect(s.record().pendingLegs.map((l) => l.bankTransactionRef)).toEqual(["late"]);
+  });
+});
+
 describe("money-in totals", () => {
   /** Wednesday of week 2 of a cycle that began on Monday 2 March. */
   const AT = new Date("2026-03-11T10:00:00.000Z");
@@ -233,12 +311,22 @@ describe("money-in totals", () => {
     ["debt_repayment_in", "in", 100_000],
     ["loan_in", "in", 100_000],
     ["penalty_payment", "in", 100_000],
-    ["refund", "in", 0],
     ["internal_transfer", "in", 0],
     ["internal_transfer", "out", 0],
     ["planned_transfer", "out", 0],
   ])("%s (%s) adds %i", (transactionType, direction, expected) => {
     const r = record({ transactions: [txn({ transactionType, direction })] });
+    expect(moneyIn(r)).toEqual([expected, expected, expected]);
+  });
+
+  it.each<[string, number, number | undefined, number]>([
+    ["refund of this cycle's expense, nothing over", 200_000, 200_000, 0],
+    ["excess refund: 300,000 against an original of 200,000", 300_000, 200_000, 100_000],
+    ["refund of a previous cycle's expense", 300_000, 0, 300_000],
+  ])("%s", (_name, amountVnd, restoredVnd, expected) => {
+    const r = record({
+      transactions: [txn({ transactionType: "refund", amountVnd, restoredVnd })],
+    });
     expect(moneyIn(r)).toEqual([expected, expected, expected]);
   });
 

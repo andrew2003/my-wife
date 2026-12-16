@@ -1,6 +1,8 @@
-import type { EventEnvelope } from "@my-wife/contracts";
+import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { buildFundRequests } from "./approval";
-import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import type { FundingRecord, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { matchWindowFromSettings } from "./refund-wiring";
+import { isInternalTransferPair, type PairLeg } from "./refunds";
 import { matchTransferCode } from "./transfer-codes";
 
 export interface FundingReceipt {
@@ -27,7 +29,35 @@ export function matchFunding(
   return transfer;
 }
 
+/**
+ * Pure: the funding, not yet tied to a sending leg, that `leg` paid from another own account
+ * (same pair rule as an internal transfer).
+ */
+export function findFundingOfLeg(
+  leg: PairLeg,
+  fundings: readonly FundingRecord[],
+  ownAccountIds: readonly string[],
+  windowMinutes: number,
+): FundingRecord | undefined {
+  return fundings.find(
+    (f) =>
+      !f.sourceLegRef &&
+      isInternalTransferPair(
+        leg,
+        {
+          accountId: f.bankAccountId,
+          direction: "in",
+          amountVnd: f.amountVnd,
+          occurredAt: f.occurredAt,
+        },
+        ownAccountIds,
+        windowMinutes,
+      ),
+  );
+}
+
 export interface FundingDeps {
+  readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
   store: SampleBudgetStore;
   now: () => Date;
   publish: (event: EventEnvelope) => void | Promise<void>;
@@ -51,6 +81,30 @@ export function createFundingHandler(deps: FundingDeps) {
       payload: { cycleId: cycle.id, sequence: cycle.sequence, firstDay: cycle.firstDay },
     } as EventEnvelope);
     await deps.store.markOpenedAnnounced(record.userId);
+  };
+
+  /** A sending leg that was held before its funding arrived must not wait for another pair. */
+  const dropHeldSource = async (userId: string, at: Date) => {
+    const record = await deps.store.find(userId);
+    if (!record?.pendingLegs.length) return;
+    const windowMinutes = matchWindowFromSettings((await deps.readSettings?.(userId)) ?? {});
+    const ownIds = record.accounts.map((a) => a.id);
+    for (const leg of [...record.pendingLegs]) {
+      const funding = findFundingOfLeg(
+        { ...leg, accountId: leg.bankAccountId },
+        record.fundings,
+        ownIds,
+        windowMinutes,
+      );
+      if (funding) {
+        await deps.store.settleFundingSource(
+          userId,
+          funding.bankTransactionRef,
+          leg.bankTransactionRef,
+          at,
+        );
+      }
+    }
   };
 
   return async function onFundingReceipt(event: EventEnvelope): Promise<void> {
@@ -89,6 +143,7 @@ export function createFundingHandler(deps: FundingDeps) {
       },
       at,
     );
+    await dropHeldSource(event.userId, at);
     const result = await deps.store.openIfFunded(event.userId, record.cycle.id, transfers, at);
     if (result !== "opened") return;
     record = await deps.store.find(event.userId);
