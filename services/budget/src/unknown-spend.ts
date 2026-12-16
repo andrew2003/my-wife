@@ -36,6 +36,11 @@ export interface AnomalyRecord {
   resolvedByDeadline?: boolean;
 }
 
+/** Outcome of answering an unknown expense; only `booked` changed the ledger. */
+export type AnswerResult =
+  | { status: "booked"; categoryId: string; transactionId: string }
+  | { status: "not_found" | "category_not_offered" | "already_answered" | "not_running" };
+
 export interface UnknownSpendDeps {
   store: SampleBudgetStore;
   now: () => Date;
@@ -201,13 +206,14 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
 }
 
 /**
- * Handles `receipt.unknown` and the answer to its question (`notify.reply_received`).
+ * Handles `receipt.unknown` and the answer to its question (`notify.reply_received` or the web
+ * route).
  *
  * Opening stores one anomaly per receipt, then publishes `anomaly.opened` (inbox only, carrying
  * the question for reference) and `ask.budget_category` (the only chat question), both with
- * deterministic ids. Nothing is booked before the answer. The answer is accepted only from the
- * `budget` source, only for a known open question and only when the value is one of the offered
- * categories; it books the transaction and resolves the anomaly atomically, once. A failed
+ * deterministic ids. Nothing is booked before the answer. A chat answer is accepted only from the
+ * `budget` source; any answer only for a known open anomaly of the user and only when the value is
+ * one of the offered categories; it books the transaction and resolves the anomaly atomically, once. A failed
  * publish is retried by the next delivery of the same event.
  */
 export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
@@ -302,34 +308,52 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     if (!anomaly.openedAnnounced) await announceOpened(event.userId, record, anomaly);
   }
 
+  /**
+   * The one booking rule of an answer, shared by the chat reply and the web route. A resolved
+   * anomaly is never booked again, but events still owed by an earlier failed publish go out.
+   */
+  async function answer(
+    userId: string,
+    anomalyId: string,
+    categoryId: string,
+  ): Promise<AnswerResult> {
+    const record = await deps.store.find(userId);
+    const anomaly = record?.anomalies.find((a) => a.id === anomalyId);
+    if (!record || !anomaly) return { status: "not_found" };
+
+    let booked: AnswerResult | undefined;
+    if (anomaly.state === "open") {
+      const category = offered(record).find((c) => c.id === categoryId);
+      if (!category) return { status: "category_not_offered" };
+      const txn = bookAnomalyTransaction(record, anomaly, category, deps.newId());
+      const result = await deps.store.resolveAnomaly(
+        userId,
+        anomaly.id,
+        category.id,
+        txn,
+        deps.now(),
+      );
+      if (result === "not_found" || result === "not_running") return { status: result };
+      if (result === "resolved") {
+        booked = { status: "booked", categoryId: category.id, transactionId: txn.id };
+      }
+    }
+    const fresh = await deps.store.find(userId);
+    const stored = fresh?.anomalies.find((a) => a.id === anomaly.id);
+    if (fresh && stored && stored.state === "resolved" && !stored.resolvedAnnounced) {
+      await announceResolved(userId, fresh, stored);
+    }
+    return booked ?? { status: "already_answered" };
+  }
+
   async function onReplyReceived(event: EventEnvelope): Promise<void> {
     if (event.type !== "notify.reply_received") return;
     const { payload } = event as EventEnvelope<"notify.reply_received">;
     if (payload.sourceService !== BUDGET_SOURCE || payload.kind !== ASK_KIND) return;
     const record = await deps.store.find(event.userId);
     const anomaly = record?.anomalies.find((a) => a.questionId === payload.questionId);
-    if (!record || !anomaly) return;
-
-    if (anomaly.state === "open") {
-      const category = offered(record).find((c) => c.id === payload.value);
-      if (!category) return;
-      const txn = bookAnomalyTransaction(record, anomaly, category, deps.newId());
-      const result = await deps.store.resolveAnomaly(
-        event.userId,
-        anomaly.id,
-        category.id,
-        txn,
-        deps.now(),
-      );
-      if (result !== "resolved" && result !== "already_resolved") return;
-    }
-    // Also when already resolved: a first reply whose publish failed leaves events owed.
-    const fresh = await deps.store.find(event.userId);
-    const stored = fresh?.anomalies.find((a) => a.id === anomaly.id);
-    if (fresh && stored && stored.state === "resolved" && !stored.resolvedAnnounced) {
-      await announceResolved(event.userId, fresh, stored);
-    }
+    if (anomaly) await answer(event.userId, anomaly.id, payload.value);
   }
 
-  return { onReceiptUnknown, onReplyReceived };
+  return { onReceiptUnknown, onReplyReceived, answer };
 }

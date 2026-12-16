@@ -15,6 +15,8 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
   ActionItemsResponseSchema,
+  AnswerUnknownExpenseRequestSchema,
+  AnswerUnknownExpenseResponseSchema,
   BankSenderMapResponseSchema,
   BudgetOverviewResponseSchema,
   ConsentListResponseSchema,
@@ -333,6 +335,21 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/budget/cycles/next-draft", "budget"),
   r("POST", "/api/budget/balance-snapshots", "budget"),
   r("POST", "/api/budget/transactions/:id/category", "budget"),
+  {
+    ...r(
+      "POST",
+      "/api/budget/anomalies/:id/category",
+      "budget",
+      AnswerUnknownExpenseResponseSchema,
+      {
+        anomalyId: "a1",
+        transactionId: "t1",
+        categoryId: "c1",
+      },
+    ),
+    request: { schema: AnswerUnknownExpenseRequestSchema, body: { categoryId: "c1" } },
+    errors: [{ status: 409, error: { code: "budget.anomaly_already_answered" } }],
+  },
   // rules
   r("GET", "/api/contracts/status", "rules"),
   r("POST", "/api/contracts/sign", "rules"),

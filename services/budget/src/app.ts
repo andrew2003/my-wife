@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AppConfig } from "@my-wife/config";
 import {
+  AnswerUnknownExpenseRequestSchema,
   ApprovePlanRequestSchema,
   CellEditRequestSchema,
   SubmitBalanceSnapshotRequestSchema,
@@ -179,6 +180,31 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
   });
   app.decorate("onReceiptUnknown", unknownSpend.onReceiptUnknown);
   app.decorate("onReplyReceived", unknownSpend.onReplyReceived);
+  // Web answer to an open unknown expense (ADR 0062): the same booking as the chat reply.
+  const ANSWER_ERRORS = {
+    not_found: [404, "budget.anomaly_not_found"],
+    category_not_offered: [400, "budget.category_not_offered"],
+    already_answered: [409, "budget.anomaly_already_answered"],
+    not_running: [409, "budget.cycle_not_running"],
+  } as const;
+  app.post("/budget/anomalies/:id/category", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const body = AnswerUnknownExpenseRequestSchema.safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const { id } = req.params as { id: string };
+    const result = await unknownSpend.answer(userId, id, body.data.categoryId);
+    if (result.status !== "booked") {
+      const [status, code] = ANSWER_ERRORS[result.status];
+      return reply.code(status).send({ ok: false, error: { code } });
+    }
+    const { categoryId, transactionId } = result;
+    return { ok: true, data: { anomalyId: id, categoryId, transactionId } };
+  });
   app.decorate("onContractSigned", createContractSignedHandler({ store }));
   app.decorate(
     "onWeekClosed",

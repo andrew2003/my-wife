@@ -172,6 +172,16 @@ export const AnomalyViewSchema = z.object({
 });
 export type AnomalyView = z.infer<typeof AnomalyViewSchema>;
 
+/** `POST /budget/anomalies/:id/category`: the answer to an open unknown expense (ADR 0062). */
+export const AnswerUnknownExpenseRequestSchema = z.object({
+  /** One of the `offeredCategoryIds` of the anomaly. */
+  categoryId: IdSchema,
+});
+export const AnswerUnknownExpenseResponseSchema = okOrError(
+  z.object({ anomalyId: IdSchema, categoryId: IdSchema, transactionId: IdSchema }),
+);
+export type AnswerUnknownExpenseResponse = z.infer<typeof AnswerUnknownExpenseResponseSchema>;
+
 /** `GET /budget/overview` for the signed-in user (ADR 0012). */
 export const BudgetOverviewResponseSchema = okOrError(
   z.object({
