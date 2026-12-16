@@ -477,19 +477,25 @@ export function TimetableView(props: TimetableViewProps) {
         <>
           <Problems props={props} />
           <ExportCard props={props} />
-          <Tabs
-            label={t("timetable.tabs.label")}
-            value={props.tab}
-            onChange={(id) => props.onTab(id as SheetTab)}
-            tabs={[
-              {
-                id: "blocks",
-                label: t("timetable.tab.blocks"),
-                content: <BlocksPanel props={props} />,
-              },
-              { id: "week", label: t("timetable.tab.week"), content: <WeekPanel props={props} /> },
-            ]}
-          />
+          <div className="timetable-tabs">
+            <Tabs
+              label={t("timetable.tabs.label")}
+              value={props.tab}
+              onChange={(id) => props.onTab(id as SheetTab)}
+              tabs={[
+                {
+                  id: "blocks",
+                  label: t("timetable.tab.blocks"),
+                  content: <BlocksPanel props={props} />,
+                },
+                {
+                  id: "week",
+                  label: t("timetable.tab.week"),
+                  content: <WeekPanel props={props} />,
+                },
+              ]}
+            />
+          </div>
         </>
       )}
     </div>

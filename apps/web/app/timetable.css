@@ -3,7 +3,8 @@
    own cards, so 390 px never scrolls sideways. */
 .shell-body:has(.timetable) > .shell-content {
   max-width: calc(1220px + 28px);
-  padding: 16px 14px 40px;
+  /* .shell-body already keeps the 14 px page margin below the wide breakpoint. */
+  padding: 16px 0 40px;
 }
 .timetable {
   --tt-line2: color-mix(in srgb, var(--mw-color-text) 22%, transparent);
@@ -35,8 +36,8 @@
 .timetable-title {
   margin: 0;
   font-family: var(--mw-font-title);
-  font-size: 30px;
-  font-weight: 600;
+  font-size: 28px;
+  font-weight: 700;
   color: var(--mw-color-primary);
 }
 .timetable-intro,
@@ -172,7 +173,7 @@
 }
 
 /* Tab switch and panel; the shared Tabs supplies the roles and keyboard moves. */
-.timetable > div:last-child {
+.timetable-tabs > div {
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -388,7 +389,7 @@
 
 @media (min-width: 1100px) {
   .shell-body:has(.timetable) > .shell-content {
-    padding-top: 24px;
+    padding: 24px 14px 40px;
   }
   .timetable-title {
     font-size: 36px;

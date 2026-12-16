@@ -441,6 +441,14 @@ describe("states, locales and layout", () => {
     expect(css).toMatch(/\.timetable \{[^}]*min-width: 0/);
     expect(css).toMatch(/\.timetable \.mw-tabpanel[^{]*\{[^}]*min-width: 0/);
   });
+  it("keeps the page margin single and leaves the shared states alone", () => {
+    const css = readFileSync(`${root}/app/timetable.css`, "utf8");
+    expect(css).toMatch(/> \.shell-content \{[^}]*padding: 16px 0 40px;/);
+    expect(css).not.toContain("div:last-child");
+    expect(css).toMatch(/\.timetable-title \{[^}]*font-size: 28px;\s*font-weight: 700;/);
+    expect(render()).toContain('class="timetable-tabs"');
+    expect(render({ status: "error" })).not.toContain("timetable-tabs");
+  });
   it("has no companion and replaces the old sheet page", () => {
     expect(showsCompanion("/schedule/timetable")).toBe(false);
     expect(areaForRoute("/schedule/timetable")).toBe("schedule");
