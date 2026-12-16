@@ -8,6 +8,8 @@
   "ai.persona.tone.5": "Giọng điệu: rất nghiêm khắc. Cứng rắn, không nhượng bộ về cam kết, không khen khi bỏ lỡ. Vẫn giữ sự tôn trọng.",
   "ai.handover.q.budget_left": "Tuần này ngân sách ăn uống của anh còn lại bao nhiêu?",
   "ai.handover.q.late_task": "Anh thường trễ công việc nào nhất?",
+  "ai.persona.default.address_user": "anh yêu|chồng yêu|anh ơi",
+  "ai.persona.default.self_reference": "em",
   "ai.persona.address.self": "em",
   "ai.persona.address.user": "anh",
   "ai.chat.error": "Xin lỗi, em chưa trả lời được lúc này. Anh thử lại sau một lát nhé.",

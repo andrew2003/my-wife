@@ -235,6 +235,15 @@ export class ChatService {
     }
   }
 
+  /** The saved settings that hold the persona address lists; empty on any failure. */
+  private async personaSettings(userId: string): Promise<Record<string, unknown>> {
+    try {
+      return (await this.deps.readSettings?.(userId)) ?? {};
+    } catch {
+      return {};
+    }
+  }
+
   /**
    * Current strictness (registry default when unset or invalid). A change since the last reply
    * bumps the persona version and announces `persona.updated`; the first sight is the baseline.
@@ -325,7 +334,13 @@ export class ChatService {
     const threshold = await this.threshold(userId);
     const strictness = await this.strictness(userId);
     const [memories, summaries] = await this.recallSafely(userId);
-    const baseSystem = buildSystemPrompt(locale, memories, summaries, strictness);
+    const baseSystem = buildSystemPrompt(
+      locale,
+      memories,
+      summaries,
+      strictness,
+      await this.personaSettings(userId),
+    );
     const withCommandContext = command
       ? `${baseSystem}\n${renderMessage({ key: "ai.command.context", params: { name: command.name, description: command.description } }, locale)}`
       : baseSystem;
