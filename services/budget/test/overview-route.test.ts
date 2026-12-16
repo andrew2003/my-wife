@@ -84,7 +84,15 @@ describe("GET /budget/overview", () => {
       cycleId: record.cycle.id,
       questionId: "q1",
       expiresAt: "2026-03-06T00:00:00.000Z",
-      receipt: {} as never,
+      receipt: {
+        bankTransactionRef: "bu",
+        bankAccountHint: "",
+        direction: "out" as const,
+        amountVnd: 40_000,
+        occurredAt: "2026-03-05T01:02:00.000Z",
+        memo: "ck",
+        counterparty: null,
+      },
       resolvedCategoryId: null,
       transactionId: null,
       openedAnnounced: true,
@@ -103,7 +111,8 @@ describe("GET /budget/overview", () => {
     expect(data.weekIndex).toBe(1);
     expect(data.cycleTotalVnd).toBe(record.plan!.totalVnd);
     expect(data.weekLimitVnd).toBe(record.plan!.weekLimitsVnd[0]);
-    expect(data.weekSpentVnd).toBe(50_000);
+    // The booked 50.000 plus the open unknown expense of 40.000.
+    expect(data.weekSpentVnd).toBe(90_000);
     expect(data.cycle.id).toBe(record.cycle.id);
     expect(data.bankAccounts).toHaveLength(record.accounts.length);
     expect(data.categories).toHaveLength(record.categories.length);
@@ -113,7 +122,19 @@ describe("GET /budget/overview", () => {
     expect(data.transactions.map((t) => t.id).sort()).toEqual(["t-other-week", "t-this-week"]);
     expect(data.transactions.find((t) => t.id === "t-other-week")!.weekIndex).toBe(2);
     expect(data.anomalies).toEqual([
-      { id: "a1", kind: "unknown_receipt", subjectRef: "receipt:r9" },
+      {
+        id: "a1",
+        kind: "unknown_receipt",
+        subjectRef: "receipt:r9",
+        expense: {
+          amountVnd: 40_000,
+          occurredAt: "2026-03-05T01:02:00.000Z",
+          memo: "ck",
+          offeredCategoryIds: record.categories
+            .filter((c) => c.kind === "variable")
+            .map((c) => c.id),
+        },
+      },
     ]);
   });
 

@@ -160,6 +160,9 @@ describe("budget card", () => {
       cycleTotalVnd: 10_000_000,
       weekLimitVnd: 2_500_000,
       weekSpentVnd: 260_000,
+      cycleSpentVnd: 920_000,
+      cycleRemainingVnd: 9_080_000,
+      todaySpentVnd: 105_000,
       ...over,
     }) as Overview;
 

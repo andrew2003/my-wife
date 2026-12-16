@@ -142,11 +142,33 @@ export const CategoryStatusSchema = z.object({
 });
 export type CategoryStatus = z.infer<typeof CategoryStatusSchema>;
 
+/** A category row of the overview: the current week plus the whole cycle (ADR 0061). */
+export const OverviewCategorySchema = CategoryStatusSchema.extend({
+  /** Spending of the category in the whole cycle, net of refunds. */
+  cycleSpentVnd: NonNegativeVndSchema,
+  /** Cycle amount of the category minus `cycleSpentVnd`; negative when overspent. */
+  cycleRemainingVnd: VndAmountSchema,
+});
+export type OverviewCategory = z.infer<typeof OverviewCategorySchema>;
+
+/** An unknown expense as read from its receipt, and what the user can do with it (ADR 0061). */
+export const UnknownExpenseSchema = z.object({
+  amountVnd: NonNegativeVndSchema,
+  occurredAt: IsoDateTimeSchema,
+  /** Untrusted text from the bank email; show it, never interpret it. */
+  memo: z.string(),
+  /** Ids of the entries of `categories` the user can choose from. */
+  offeredCategoryIds: z.array(IdSchema),
+});
+export type UnknownExpense = z.infer<typeof UnknownExpenseSchema>;
+
 /** An open item of the anomaly inbox; the same id, kind and subject as `anomaly.opened`. */
 export const AnomalyViewSchema = z.object({
   id: IdSchema,
   kind: AnomalyKindSchema,
   subjectRef: z.string().min(1),
+  /** Present on an unknown expense; other kinds have none. */
+  expense: UnknownExpenseSchema.optional(),
 });
 export type AnomalyView = z.infer<typeof AnomalyViewSchema>;
 
@@ -159,10 +181,18 @@ export const BudgetOverviewResponseSchema = okOrError(
     cycleTotalVnd: NonNegativeVndSchema,
     /** The limit of the current week, after the overspend deductions that apply to it. */
     weekLimitVnd: NonNegativeVndSchema,
-    /** Spending of the cycle's categories in the current week, net of refunds. */
+    /**
+     * Spending of the current week, net of refunds, including open unknown expenses (ADR 0061).
+     */
     weekSpentVnd: NonNegativeVndSchema,
+    /** The same for the whole cycle. */
+    cycleSpentVnd: NonNegativeVndSchema,
+    /** `cycleTotalVnd` minus `cycleSpentVnd`; negative when overspent. */
+    cycleRemainingVnd: VndAmountSchema,
+    /** The same for the current day in the user's time zone. */
+    todaySpentVnd: NonNegativeVndSchema,
     bankAccounts: z.array(PublicBankAccountSchema),
-    categories: z.array(CategoryStatusSchema),
+    categories: z.array(OverviewCategorySchema),
     transactions: z.array(TransactionSchema),
     anomalies: z.array(AnomalyViewSchema),
   }),

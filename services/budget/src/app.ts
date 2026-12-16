@@ -63,6 +63,7 @@ import {
   createOnboardingHandler,
   MemorySampleBudgetStore,
   type SampleBudgetStore,
+  timeZoneFrom,
 } from "./onboarding";
 
 export const SERVICE_NAME = "budget";
@@ -516,7 +517,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
     const settings = (await deps.readSettings?.(userId)) ?? {};
-    return { ok: true, data: buildOverview(record, now(), roundingFrom(settings)) };
+    const data = buildOverview(record, now(), roundingFrom(settings), timeZoneFrom(settings));
+    return { ok: true, data };
   });
   // Over-limit list (spec 12 section 3): excess per closed week and the deduction it caused.
   app.get("/budget/over-limit", async (req, reply) => {

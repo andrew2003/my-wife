@@ -25,6 +25,9 @@ const overview: Overview = {
   cycleTotalVnd: 10_000_000,
   weekLimitVnd: 2_500_000,
   weekSpentVnd: 225_000,
+  cycleSpentVnd: 920_000,
+  cycleRemainingVnd: 9_080_000,
+  todaySpentVnd: 105_000,
   bankAccounts: [
     {
       id: "a1",
@@ -67,6 +70,8 @@ const overview: Overview = {
       weeklyLimitVnd: 1_000_000,
       spentVnd: 400_000,
       remainingVnd: 600_000,
+      cycleSpentVnd: 400_000,
+      cycleRemainingVnd: 3_600_000,
     },
   ],
   transactions: [
