@@ -1,4 +1,4 @@
-export { createApp, SERVICE_NAME } from "./app";
+export { createApp, SERVICE_NAME, sheetLabels, type SyncServiceDeps } from "./app";
 export * from "./sheets/sheet-sync";
 export * from "./sheets/sheet-readback";
 export * from "./sheets/sheet-conflicts";
@@ -10,5 +10,7 @@ export * from "./calendar/calendar-coordinator";
 export * from "./calendar/calendar-timer";
 export * from "./calendar/calendar-reconciliation";
 export * from "./sheets/sheet-export";
+export * from "./sheets/export-sources";
+export * from "./sheets/demo-sheets";
 export * from "./calendar/calendar-connection";
 export * from "./auth/google-auth";
