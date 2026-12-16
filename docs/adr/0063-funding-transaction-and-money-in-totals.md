@@ -40,4 +40,5 @@ Money-in rules:
 
 - Consumers of the overview see incoming funding rows and must keep filtering by direction before
   they call a row spending.
-- The weekly balance check still reads booked transactions only, as before.
+- The weekly balance check read booked transactions only. Since #887 it also counts funding
+  receipts: into the funded account and, once the sending leg is tied, out of its source account.

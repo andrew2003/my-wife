@@ -179,7 +179,14 @@ export interface FundingRecord {
   cycleId: string;
   /** The outgoing leg from another own account that this receipt answers, once seen. */
   sourceLegRef?: string;
+  /** Account and bank time of that leg; its amount equals the funding amount. */
+  sourceLeg?: { bankAccountId: string; occurredAt: string };
 }
+
+export type FundingSourceLeg = Pick<
+  PendingLeg,
+  "bankTransactionRef" | "bankAccountId" | "occurredAt"
+>;
 
 /** Persistence port. A Postgres store must enforce one sample draft per user by unique key. */
 export interface SampleBudgetStore {
@@ -259,7 +266,12 @@ export interface SampleBudgetStore {
    * Ties the outgoing leg of an own-account transfer to the funding receipt it paid, with an
    * audit record, and drops it from the pending legs. A funding takes one leg only.
    */
-  settleFundingSource(userId: string, fundingRef: string, legRef: string, at: Date): Promise<void>;
+  settleFundingSource(
+    userId: string,
+    fundingRef: string,
+    leg: FundingSourceLeg,
+    at: Date,
+  ): Promise<void>;
   /**
    * Books a transaction with an audit record. A `bankTransactionRef` already booked for the user
    * is `duplicate` and changes nothing; a cycle that is not `running` is `not_running`.
@@ -638,17 +650,24 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (r) r.openedAnnounced = true;
   }
 
-  async settleFundingSource(userId: string, fundingRef: string, legRef: string, at: Date) {
+  async settleFundingSource(userId: string, fundingRef: string, leg: FundingSourceLeg, at: Date) {
+    const { bankTransactionRef: legRef, bankAccountId, occurredAt } = leg;
     const r = this.records.get(userId);
     const funding = r?.fundings.find((f) => f.bankTransactionRef === fundingRef);
     if (!r || !funding || funding.sourceLegRef) return;
     funding.sourceLegRef = legRef;
+    funding.sourceLeg = { bankAccountId, occurredAt };
     r.pendingLegs = r.pendingLegs.filter((l) => l.bankTransactionRef !== legRef);
     r.audit.push({
       at: at.toISOString(),
       userId,
       action: "funding_source_matched",
-      detail: { bankTransactionRef: fundingRef, sourceLegRef: legRef },
+      detail: {
+        bankTransactionRef: fundingRef,
+        sourceLegRef: legRef,
+        sourceAccountId: bankAccountId,
+        sourceOccurredAt: occurredAt,
+      },
     });
   }
 

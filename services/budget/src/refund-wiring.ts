@@ -141,8 +141,45 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
       matchWindowFromSettings((await deps.readSettings?.(userId)) ?? {}),
     );
     if (!funding) return false;
-    await deps.store.settleFundingSource(userId, funding.bankTransactionRef, ref, deps.now());
+    await deps.store.settleFundingSource(
+      userId,
+      funding.bankTransactionRef,
+      { bankTransactionRef: ref, bankAccountId: account.id, occurredAt: payload.occurredAt },
+      deps.now(),
+    );
     return true;
+  }
+
+  const toLeg = (
+    payload: EventEnvelope<"receipt.parsed">["payload"],
+    bankAccountId: string,
+  ): PendingLeg => ({
+    receiptId: payload.receiptId,
+    bankTransactionRef: payload.bankTransactionRef,
+    bankAccountId,
+    direction: payload.direction,
+    amountVnd: payload.amountVnd,
+    occurredAt: payload.occurredAt,
+    memo: payload.memo,
+  });
+
+  /**
+   * While the cycle awaits funds nothing can be booked here, but the sending leg of a funding
+   * can arrive before the funding itself, so an unbooked outgoing leg of a declared account is
+   * held for it. A leg no funding claims stays held, like any leg without a pair.
+   */
+  async function holdSendingLeg(
+    userId: string,
+    record: SampleBudgetRecord,
+    payload: EventEnvelope<"receipt.parsed">["payload"],
+  ): Promise<void> {
+    if (payload.direction !== "out" || payload.amountVnd <= 0) return;
+    if (parseInternalTransferMemo(payload.memo)) return;
+    const ref = payload.bankTransactionRef;
+    if (record.transactions.some((t) => t.bankTransactionRef === ref)) return;
+    const hint = payload.bankAccountHint.trim().toUpperCase();
+    const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
+    if (account) await deps.store.holdLeg(userId, toLeg(payload, account.id));
   }
 
   return async function onRefundOrTransfer(event: EventEnvelope): Promise<void> {
@@ -151,6 +188,10 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     const userId = event.userId;
     const record = await deps.store.find(userId);
     if (!record || (await isFundingSource(userId, record, payload))) return;
+    if (record.cycle.state === "awaiting_funds") {
+      await holdSendingLeg(userId, record, payload);
+      return;
+    }
     if (record.cycle.state !== "running") return;
 
     const existing = record.transactions.find(
@@ -170,15 +211,7 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
     if (!account || payload.amountVnd <= 0) return;
     const cycleId = record.cycle.id;
-    const leg: PendingLeg = {
-      receiptId: payload.receiptId,
-      bankTransactionRef: payload.bankTransactionRef,
-      bankAccountId: account.id,
-      direction: payload.direction,
-      amountVnd: payload.amountVnd,
-      occurredAt: payload.occurredAt,
-      memo: payload.memo,
-    };
+    const leg = toLeg(payload, account.id);
 
     const bookTransfer = async (legs: { leg: PendingLeg; id: string }[]) => {
       const txns = legs.map((l) => legTxn(l.leg, cycleId, null, l.id));
