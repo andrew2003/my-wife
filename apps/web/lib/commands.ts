@@ -5,6 +5,7 @@ import {
   ListCustomCommandsResponseSchema,
   ListSystemCommandsResponseSchema,
   type CustomCommandInput,
+  type ExpressionKey,
   type SystemCommand,
 } from "@my-wife/contracts";
 import { translate, type Locale } from "./i18n";
@@ -99,10 +100,47 @@ export function normalizeName(raw: string): string {
 const findSystem = (system: readonly SystemCommand[], word: string) =>
   system.find((c) => c.name === word || c.aliases.includes(word));
 
+/** The name of an expression in the current locale (the same words as the Expressions card). */
+export function expressionName(key: string, locale: Locale): string {
+  const name = translate(locale, `settings.expr.option.${key}`);
+  return name.startsWith("settings.expr.option.") ? key : name;
+}
+
+/** Lowercase, no accents, single spaces: so "Vui", "vui" and "VUI" match alike. */
+function fold(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Finds the expression a mood body names (Q-Q): the raw key, or the localized name of an
+ * expression, as a whole word of a comma part ("excited, Joyful expression").
+ */
+export function expressionOf(body: string, locale: Locale): ExpressionKey | null {
+  const names = ExpressionKeySchema.options.map((key) => ({
+    key,
+    words: [fold(key), fold(expressionName(key, locale))],
+  }));
+  for (const part of body.split(",").map(fold)) {
+    for (const { key, words } of names)
+      if (words.some((w) => ` ${part} `.includes(` ${w} `))) return key;
+  }
+  return null;
+}
+
 /** The one-line body of an own command, as the list and the form show it. */
-export function bodyOf(command: CustomCommandInput, system: readonly SystemCommand[]): string {
+export function bodyOf(
+  command: CustomCommandInput,
+  system: readonly SystemCommand[],
+  locale: Locale,
+): string {
   if (command.kind === "prompt") return command.template;
-  if (command.kind === "mood") return command.expressionKey;
+  if (command.kind === "mood") return expressionName(command.expressionKey, locale);
   const target =
     system.find((c) => c.id === command.targetCommandId)?.name ?? command.targetCommandId;
   return ["/" + target, ...command.presetArgs].join(" ");
@@ -111,11 +149,12 @@ export function bodyOf(command: CustomCommandInput, system: readonly SystemComma
 export function draftFromCustom(
   command: CustomCommandInput,
   system: readonly SystemCommand[],
+  locale: Locale,
 ): CmdDraft {
   return {
     kind: command.kind,
     name: command.name,
-    body: bodyOf(command, system),
+    body: bodyOf(command, system, locale),
     orig: command.name,
   };
 }
@@ -129,7 +168,8 @@ export function draftFromCustom(
 export function draftToInput(
   draft: CmdDraft,
   system: readonly SystemCommand[],
-  previous?: CustomCommandInput,
+  previous: CustomCommandInput | undefined,
+  locale: Locale,
 ): CustomCommandInput | null {
   const body = draft.body.trim();
   const description = { vi: body.slice(0, DESCRIPTION_MAX), en: body.slice(0, DESCRIPTION_MAX) };
@@ -142,9 +182,9 @@ export function draftToInput(
   let raw: unknown;
   if (draft.kind === "prompt") raw = { ...base, kind: "prompt", template: body };
   else if (draft.kind === "mood") {
-    const key = ExpressionKeySchema.safeParse(body);
-    if (!key.success) return null;
-    raw = { ...base, kind: "mood", expressionKey: key.data };
+    const key = expressionOf(body, locale);
+    if (key === null) return null;
+    raw = { ...base, kind: "mood", expressionKey: key };
   } else {
     const [word = "", ...args] = body.replace(/^\//, "").split(/\s+/);
     const target = findSystem(system, word);
@@ -178,11 +218,12 @@ export function isReady(
   draft: CmdDraft,
   custom: readonly CustomCommandInput[],
   system: readonly SystemCommand[],
+  locale: Locale,
 ): boolean {
   if (draft.name === "" || draft.body.trim() === "" || nameTaken(draft, custom, system))
     return false;
   const previous = custom.find((c) => c.name === draft.orig);
-  return draftToInput(draft, system, previous) !== null;
+  return draftToInput(draft, system, previous, locale) !== null;
 }
 
 export type TryResult =
@@ -206,7 +247,7 @@ export function tryCommand(
   if (own) {
     const name = "/" + own.name;
     return own.enabled
-      ? { kind: "hit", name, description: bodyOf(own, system) }
+      ? { kind: "hit", name, description: bodyOf(own, system, locale) }
       : { kind: "off", name };
   }
   const shipped = findSystem(system, word);

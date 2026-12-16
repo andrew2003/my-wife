@@ -31,7 +31,7 @@ export function CommandsScreen({ locale }: { locale: Locale }) {
   const [alert, setAlert] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [tryText, setTryText] = useState("");
-  const lastWrite = useRef<(() => Promise<WriteResult>) | null>(null);
+  const lastWrite = useRef<{ run: () => Promise<WriteResult>; closesForm: boolean } | null>(null);
 
   const load = useCallback(async () => {
     const res = await loadCommands();
@@ -47,27 +47,30 @@ export function CommandsScreen({ locale }: { locale: Locale }) {
     void load();
   }, [load]);
 
-  /** Runs a write; on success reads the lists again, on refusal keeps the retry. */
-  const write = async (run: () => Promise<WriteResult>): Promise<boolean> => {
-    lastWrite.current = run;
+  /**
+   * Runs a write; on success reads the lists again (and closes the form after a save), on
+   * refusal keeps the write for the retry.
+   */
+  const write = async (run: () => Promise<WriteResult>, closesForm = false): Promise<boolean> => {
+    lastWrite.current = { run, closesForm };
     setBusy(true);
     setAlert(null);
     const result = await run();
-    if (result.ok) await load();
+    if (result.ok) {
+      if (closesForm) setForm(null);
+      await load();
+    }
     setBusy(false);
     if (!result.ok) setAlert(result.error);
     return result.ok;
   };
 
   const save = async () => {
-    if (!form || !isReady(form, custom, system)) return;
+    if (!form || !isReady(form, custom, system, locale)) return;
     const previous = custom.find((c) => c.name === form.orig);
-    const input = draftToInput(form, system, previous);
+    const input = draftToInput(form, system, previous, locale);
     if (!input) return;
-    const done = await write(() =>
-      previous ? replaceCustom(previous.name, input) : createCustom(input),
-    );
-    if (done) setForm(null);
+    await write(() => (previous ? replaceCustom(previous.name, input) : createCustom(input)), true);
   };
 
   const actions: CommandsActions = {
@@ -83,11 +86,11 @@ export function CommandsScreen({ locale }: { locale: Locale }) {
     onCancel: () => setForm(null),
     onToggle: (command) =>
       void write(() => replaceCustom(command.name, { ...command, enabled: !command.enabled })),
-    onEdit: (command) => setForm(draftFromCustom(command, system)),
+    onEdit: (command) => setForm(draftFromCustom(command, system, locale)),
     onDelete: (command) => void write(() => deleteCustom(command.name)),
     onRetry: () => {
-      const run = lastWrite.current;
-      if (run) void write(run);
+      const last = lastWrite.current;
+      if (last) void write(last.run, last.closesForm);
     },
     onTry: setTryText,
   };

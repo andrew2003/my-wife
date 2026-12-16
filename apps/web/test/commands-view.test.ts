@@ -1,4 +1,5 @@
 import type { CustomCommandInput, SystemCommand } from "@my-wife/contracts";
+import { readFileSync } from "node:fs";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -158,8 +159,11 @@ describe("the two-step form", () => {
     const form = { ...EMPTY_DRAFT, name: "hop", body: "Do {text}" };
     expect(open({ form: EMPTY_DRAFT })).toContain(en["commands.preview.empty"]);
     expect(open({ form })).toContain("I send the AI this request: Do content");
-    expect(open({ form: { ...form, kind: "mood", body: "joy" } })).toContain(
-      "I understand you are feeling joy",
+    const mood = open({ form: { ...form, kind: "mood", body: "joy" } });
+    expect(mood).toContain("I understand you are feeling Joyful");
+    expect(mood).not.toContain("feeling joy");
+    expect(render({ locale: "vi", form: { ...form, kind: "mood", body: "joy" } })).toContain(
+      "em hiểu anh đang Vui",
     );
     expect(open({ form: { ...form, kind: "shortcut", body: "/quiet 13:30" } })).toContain(
       "I run the command /quiet 13:30",
@@ -175,6 +179,13 @@ describe("the two-step form", () => {
     expect(empty).toContain(en["commands.add.wait"]);
     const taken = open({ form: { ...EMPTY_DRAFT, name: "today", body: "Do {text}" } });
     expect(taken).toContain(en["commands.add.taken"].replace("{name}", "today"));
+  });
+
+  it("keeps the canvas label and placeholder of the mood body", () => {
+    expect(vi["commands.body.mood.label"]).toBe("Tâm trạng và biểu cảm đi kèm");
+    expect(vi["commands.body.mood.placeholder"]).toBe("Ví dụ: hào hứng, biểu cảm Vui");
+    expect(en["commands.body.mood.label"]).toBe("Mood and the expression that goes with it");
+    expect(en["commands.body.mood.placeholder"]).toBe("Example: excited, Joyful expression");
   });
 
   it("has a Cancel button", () => {
@@ -216,6 +227,24 @@ describe("try a command", () => {
   it("speaks Vietnamese when asked", () => {
     expect(render({ locale: "vi", tryText: "/today" })).toContain(
       `Em hiểu đây là lệnh /today: ${vi["commands.desc.today"]}`,
+    );
+  });
+});
+
+describe("styles", () => {
+  const read = (file: string) => readFileSync(new URL(`../app/${file}`, import.meta.url), "utf8");
+  it("uses a white knob token and the late-ink token for Delete", () => {
+    const css = read("settings.css");
+    expect(css).toMatch(/\.cmd-switch-thumb\s*{[^}]*var\(--mw-color-knob\)/);
+    expect(css).toMatch(/\.cmd-delete\s*{[^}]*var\(--mw-late-ink\)/);
+    const tokens = read("tokens.css");
+    expect(tokens).toContain("--mw-late-ink: #9A3D0B;");
+    expect(tokens).toContain("--mw-late-ink: #FFB38A;");
+    expect(tokens).toMatch(/--mw-color-knob: #FFFFFF;/);
+  });
+  it("lets the system card head wrap on a phone", () => {
+    expect(read("settings.css")).toMatch(
+      /\.settings-card-head\.cmd-system-head\s*{[^}]*flex-wrap: wrap/,
     );
   });
 });

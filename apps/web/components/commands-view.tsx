@@ -1,7 +1,12 @@
-import type { CustomCommandInput, SystemCommand } from "@my-wife/contracts";
+import {
+  ExpressionKeySchema,
+  type CustomCommandInput,
+  type SystemCommand,
+} from "@my-wife/contracts";
 import {
   bodyOf,
   CUSTOM_KINDS,
+  expressionName,
   isReady,
   nameTaken,
   tryCommand,
@@ -59,11 +64,18 @@ export interface CommandsViewProps {
   actions: CommandsActions;
 }
 
+/** A body that is just a raw key shows as the localized name, never as a key. */
+function moodWords(body: string, locale: Locale): string {
+  const key = ExpressionKeySchema.options.find((k) => k === body.trim().toLowerCase());
+  return key ? expressionName(key, locale) : body;
+}
+
 function preview(locale: Locale, draft: CmdDraft): string {
   const t = (key: string, params?: Record<string, string | number>) =>
     translate(locale, key, params);
   if (draft.name === "") return t("commands.preview.empty");
-  const body = draft.body.trim() === "" ? "…" : draft.body;
+  const typed = draft.body.trim() === "" ? "…" : draft.body;
+  const body = draft.kind === "mood" ? moodWords(typed, locale) : typed;
   if (draft.kind === "prompt")
     return t("commands.preview.prompt", {
       name: draft.name,
@@ -126,7 +138,7 @@ function CommandForm({
 }: Pick<CommandsViewProps, "locale" | "custom" | "system" | "actions"> & { draft: CmdDraft }) {
   const t = (key: string, params?: Record<string, string | number>) =>
     translate(locale, key, params);
-  const ready = isReady(draft, custom, system);
+  const ready = isReady(draft, custom, system, locale);
   const taken = nameTaken(draft, custom, system);
   return (
     <form
@@ -262,7 +274,7 @@ function CustomCard(props: CommandsViewProps) {
                 <span className="cmd-name">{`/${command.name}`}</span>
                 <span className="cmd-chip">{t(`commands.kind.${command.kind}`)}</span>
               </span>
-              <span className="cmd-desc">{bodyOf(command, system)}</span>
+              <span className="cmd-desc">{bodyOf(command, system, locale)}</span>
             </span>
             <button
               type="button"
@@ -293,7 +305,7 @@ function SystemCard({ locale, system }: Pick<CommandsViewProps, "locale" | "syst
     translate(locale, key, params);
   return (
     <section className="settings-card" aria-labelledby="commands-system-title">
-      <div className="settings-card-head">
+      <div className="settings-card-head cmd-system-head">
         <h2 id="commands-system-title" className="settings-card-title">
           {t("commands.system.title")}
         </h2>

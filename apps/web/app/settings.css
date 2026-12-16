@@ -558,6 +558,12 @@
   font-size: 11px;
   font-weight: 600;
 }
+/* The system card head wraps at 390 px: the chip drops under the heading on its own line. */
+@media (max-width: 820px) {
+  .settings-card-head.cmd-system-head {
+    flex-wrap: wrap;
+  }
+}
 .cmd-chip-muted {
   padding: 4px 10px;
   color: var(--mw-color-muted);
@@ -590,7 +596,7 @@
   color: var(--mw-color-muted);
 }
 .cmd-delete {
-  color: var(--mw-color-warning);
+  color: var(--mw-late-ink);
 }
 .cmd-switch {
   padding: 9px 0;
@@ -622,5 +628,5 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--mw-color-on-primary);
+  background: var(--mw-color-knob);
 }

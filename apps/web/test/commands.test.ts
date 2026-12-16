@@ -132,7 +132,12 @@ describe("the form draft", () => {
   });
 
   it("turns a prompt draft into a command; the body is also the description (Q-P)", () => {
-    const input = draftToInput({ ...EMPTY_DRAFT, name: "hop", body: " Summarise {text} " }, system);
+    const input = draftToInput(
+      { ...EMPTY_DRAFT, name: "hop", body: " Summarise {text} " },
+      system,
+      undefined,
+      "en",
+    );
     expect(input).toEqual({
       kind: "prompt",
       name: "hop",
@@ -144,45 +149,70 @@ describe("the form draft", () => {
   });
 
   it("refuses a prompt with no {text}", () => {
-    expect(draftToInput({ ...EMPTY_DRAFT, name: "hop", body: "no slot" }, system)).toBeNull();
+    expect(
+      draftToInput({ ...EMPTY_DRAFT, name: "hop", body: "no slot" }, system, undefined, "en"),
+    ).toBeNull();
+  });
+
+  it("maps a mood body by the localized expression name or the raw key (Q-Q)", () => {
+    const vi = { ...EMPTY_DRAFT, kind: "mood" as const, name: "haohung" };
+    const key = (body: string, locale: "vi" | "en") =>
+      draftToInput({ ...vi, body }, system, undefined, locale);
+    // The canvas example: a feeling word, then the expression name.
+    expect(key("hào hứng, biểu cảm Vui", "vi")).toMatchObject({ expressionKey: "joy" });
+    expect(key("VUI", "vi")).toMatchObject({ expressionKey: "joy" });
+    expect(key("Thương", "vi")).toMatchObject({ expressionKey: "love" });
+    expect(key("buon ngu", "vi")).toMatchObject({ expressionKey: "sleep" });
+    expect(key("Dỗi", "vi")).toMatchObject({ expressionKey: "sulk" });
+    expect(key("excited, Joyful expression", "en")).toMatchObject({ expressionKey: "joy" });
+    expect(key("sulk", "en")).toMatchObject({ expressionKey: "sulk" });
+    expect(key("hào hứng", "vi")).toBeNull();
+    expect(key("excited", "en")).toBeNull();
   });
 
   it("maps a mood body only when it is a known expression key (Q-Q)", () => {
     const draft = { ...EMPTY_DRAFT, kind: "mood" as const, name: "vui" };
-    expect(draftToInput({ ...draft, body: "joy" }, system)).toMatchObject({
+    expect(draftToInput({ ...draft, body: "joy" }, system, undefined, "en")).toMatchObject({
       kind: "mood",
       expressionKey: "joy",
     });
-    expect(draftToInput({ ...draft, body: "excited" }, system)).toBeNull();
+    expect(draftToInput({ ...draft, body: "excited" }, system, undefined, "en")).toBeNull();
   });
 
   it("resolves a shortcut to a system command by name or alias, the rest are arguments", () => {
     const draft = { ...EMPTY_DRAFT, kind: "shortcut" as const, name: "nghitrua" };
-    expect(draftToInput({ ...draft, body: "/quiet 13:30" }, system)).toMatchObject({
-      kind: "shortcut",
+    expect(draftToInput({ ...draft, body: "/quiet 13:30" }, system, undefined, "en")).toMatchObject(
+      {
+        kind: "shortcut",
+        targetCommandId: "quiet",
+        presetArgs: ["13:30"],
+      },
+    );
+    expect(
+      draftToInput({ ...draft, body: "yen_lang 13:30" }, system, undefined, "en"),
+    ).toMatchObject({
       targetCommandId: "quiet",
-      presetArgs: ["13:30"],
     });
-    expect(draftToInput({ ...draft, body: "yen_lang 13:30" }, system)).toMatchObject({
-      targetCommandId: "quiet",
-    });
-    expect(draftToInput({ ...draft, body: "/nope" }, system)).toBeNull();
+    expect(draftToInput({ ...draft, body: "/nope" }, system, undefined, "en")).toBeNull();
   });
 
   it("keeps the aliases and the switch of the command being edited", () => {
-    const draft = draftFromCustom(prompt, system);
+    const draft = draftFromCustom(prompt, system, "en");
     expect(draft).toEqual({ kind: "prompt", name: "hop", body: "Summarise {text}", orig: "hop" });
-    expect(draftToInput(draft, system, prompt)).toMatchObject({
+    expect(draftToInput(draft, system, prompt, "en")).toMatchObject({
       aliases: ["h"],
       enabled: false,
     });
   });
 
   it("shows the body of each kind as one line", () => {
-    expect(bodyOf(prompt, system)).toBe("Summarise {text}");
+    expect(bodyOf(prompt, system, "en")).toBe("Summarise {text}");
     expect(
-      bodyOf({ ...prompt, kind: "mood", expressionKey: "joy" } as CustomCommandInput, system),
-    ).toBe("joy");
+      bodyOf({ ...prompt, kind: "mood", expressionKey: "joy" } as CustomCommandInput, system, "en"),
+    ).toBe("Joyful");
+    expect(
+      bodyOf({ ...prompt, kind: "mood", expressionKey: "joy" } as CustomCommandInput, system, "vi"),
+    ).toBe("Vui");
     expect(
       bodyOf(
         {
@@ -195,6 +225,7 @@ describe("the form draft", () => {
           presetArgs: ["13:30"],
         },
         system,
+        "en",
       ),
     ).toBe("/quiet 13:30");
   });
@@ -212,10 +243,10 @@ describe("the form draft", () => {
 
   it("is ready only with a free name and a body the contract accepts", () => {
     const ok = { ...EMPTY_DRAFT, name: "hop", body: "Do {text}" };
-    expect(isReady(ok, [], system)).toBe(true);
-    expect(isReady({ ...ok, name: "" }, [], system)).toBe(false);
-    expect(isReady({ ...ok, body: "  " }, [], system)).toBe(false);
-    expect(isReady({ ...ok, name: "today" }, [], system)).toBe(false);
+    expect(isReady(ok, [], system, "en")).toBe(true);
+    expect(isReady({ ...ok, name: "" }, [], system, "en")).toBe(false);
+    expect(isReady({ ...ok, body: "  " }, [], system, "en")).toBe(false);
+    expect(isReady({ ...ok, name: "today" }, [], system, "en")).toBe(false);
   });
 });
 
