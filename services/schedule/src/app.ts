@@ -19,6 +19,7 @@ import {
   SubtaskSchema,
   WeekPlannedItemSchema,
   type EventEnvelope,
+  LeaveRequestSchema,
 } from "@my-wife/contracts";
 import { answerCarryOver, runDayEndJob, todayOf } from "./carry-over";
 import { deriveDayOutcome } from "./day-outcome";
@@ -842,9 +843,14 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   app.post("/tasks/:id/leave", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    const reason = (req.body as { reason?: unknown } | null)?.reason;
-    if (typeof reason !== "string") return fail(reply, 400, "schedule.invalid_request");
-    const res = await requestLeave(leaveDeps, userId, (req.params as { id: string }).id, reason);
+    const body = LeaveRequestSchema.safeParse(req.body);
+    if (!body.success) return fail(reply, 400, "schedule.invalid_request");
+    const res = await requestLeave(
+      leaveDeps,
+      userId,
+      (req.params as { id: string }).id,
+      body.data.reason,
+    );
     if (res.ok) {
       const { userId: _u, ...leave } = res.leave;
       return {
