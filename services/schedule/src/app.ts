@@ -20,6 +20,8 @@ import {
   WeekPlannedItemSchema,
   type EventEnvelope,
   LeaveRequestSchema,
+  DayOffParamsSchema,
+  DayOffRequestSchema,
 } from "@my-wife/contracts";
 import { answerCarryOver, runDayEndJob, todayOf } from "./carry-over";
 import { deriveDayOutcome } from "./day-outcome";
@@ -712,11 +714,11 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   app.post("/days-off", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    const date = IsoDateSchema.safeParse((req.body as { date?: unknown } | null)?.date);
-    if (!date.success) return fail(reply, 400, "schedule.invalid_request");
-    if (date.data < (await rowContext(userId)).today)
+    const body = DayOffRequestSchema.safeParse(req.body);
+    if (!body.success) return fail(reply, 400, "schedule.invalid_request");
+    if (body.data.date < (await rowContext(userId)).today)
       return fail(reply, 422, "schedule.day_off_past");
-    timetableRows.addDayOff(userId, date.data);
+    timetableRows.addDayOff(userId, body.data.date);
     reply.code(201);
     return { ok: true, data: { dates: timetableRows.daysOff(userId) } };
   });
@@ -724,7 +726,12 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   app.delete("/days-off/:date", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    if (!timetableRows.removeDayOff(userId, (req.params as { date: string }).date))
+    const params = DayOffParamsSchema.safeParse(req.params);
+    if (!params.success) return fail(reply, 400, "schedule.invalid_request");
+    // A past day off is a fact the fault rules already used; it stays.
+    if (params.data.date < (await rowContext(userId)).today)
+      return fail(reply, 422, "schedule.day_off_past");
+    if (!timetableRows.removeDayOff(userId, params.data.date))
       return fail(reply, 404, "schedule.day_off_not_found");
     return { ok: true, data: { dates: timetableRows.daysOff(userId) } };
   });
