@@ -14,6 +14,9 @@ import {
   WEEK_PLANNED_SUBJECT,
 } from "./consumer";
 
+/** How often events owed after a failed publish are sent again; a technical tick, not a user rule. */
+const OWED_EVENT_TICK_MS = 60_000;
+
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const prefix = config.natsSubjectPrefix;
@@ -83,8 +86,15 @@ void runEventConsumer({
 
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 
+const owedEventTimer = setInterval(() => {
+  app
+    .runOwedEventRetry(new Date())
+    .catch((err: unknown) => app.log.error({ err }, "event retry failed"));
+}, OWED_EVENT_TICK_MS);
+
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
+    clearInterval(owedEventTimer);
     void app.close().then(() => nats.drain());
   });
 }

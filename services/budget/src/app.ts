@@ -54,6 +54,8 @@ import {
 import { buildOverview, roundingFrom } from "./overview";
 import { buildHistory, paginate, parsePaging } from "./history";
 import {
+  createOwedResolutionRetry,
+  createResolutionAnnouncer,
   createUnknownDeadlineJob,
   createUnknownSpendHandlers,
   type UnknownSpendDeps,
@@ -156,7 +158,20 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     await recordRefundOrTransfer(event);
     await detectPenaltyWithdrawal(event);
   });
+  const announceResolution = createResolutionAnnouncer({
+    store,
+    publish: deps.publish ?? (() => undefined),
+  });
+  app.decorate(
+    "runOwedEventRetry",
+    createOwedResolutionRetry({
+      store,
+      announce: announceResolution,
+      onError: (err, anomalyId) => app.log.error({ err, anomalyId }, "event retry failed"),
+    }),
+  );
   const unknownSpend = createUnknownSpendHandlers({
+    announce: announceResolution,
     store,
     now,
     newId: randomUUID,
@@ -166,6 +181,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     readSettings: deps.readSettings,
   });
   const unknownDeadline = createUnknownDeadlineJob({
+    announce: announceResolution,
     store,
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),
@@ -772,6 +788,8 @@ declare module "fastify" {
     onOnboardingStepCompleted: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `receipt.parsed`; confirms the account the receipt resolves to. */
     onReceiptParsed: (event: EventEnvelope) => Promise<void>;
+    /** Publishes the events still owed after a failed publish; run on a timer by main.ts. */
+    runOwedEventRetry: (now: Date) => Promise<void>;
     /** Consumer of `receipt.unknown`; opens an anomaly and asks for a category. */
     onReceiptUnknown: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `notify.reply_received`; books the answered anomaly. */
