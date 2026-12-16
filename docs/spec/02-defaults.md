@@ -72,6 +72,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `fault.reason_multiplier_percent.honest` | 50 | user | rules |
 | `fault.reason_multiplier_percent.silent` | 100 | user | rules |
 | `fault.thresholds` | `[{points: 6, amount_vnd: 20000}, {points: 12, amount_vnd: 50000}, {points: 20, amount_vnd: 100000}]` | user | rules (weekly) |
+| `fault.week_scale_max` | 10 | user | rules (maximum of the weekly fault scale in the weekly review) |
 | `fault.waivers_per_week` | 0 (waiver cards are not offered in the web) | user | rules |
 | `fault.clean_week_clears_points` | true | user | rules |
 | `reward.clean_streak_days` | 7 | user | rules |

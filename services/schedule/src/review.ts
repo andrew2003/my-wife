@@ -1,6 +1,7 @@
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import type { PlanDeps, PlanStore, PlanWeek } from "./plan";
 import type { SessionStore } from "./sessions";
+import { chooseReviewNotes, countCleanWeekStreak } from "./review-notes";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
@@ -302,6 +303,16 @@ export const DEFAULT_REVIEW_OVERRUN: ReviewOverrunOptions = {
 };
 
 const MINUTE_MS = 60_000;
+/** Fault types that count as "late" in the review: a late block start or a late wake-up. */
+const LATE_FAULT_TYPES = ["late_start", "wake_late"];
+
+/** The seven local-independent dates of the week, in order (UTC date strings of `firstDay`). */
+const weekDays = (w: PlanWeek) =>
+  new Set(
+    Array.from({ length: WEEK_DAYS }, (_, i) =>
+      new Date(weekStart(w) + i * DAY_MS).toISOString().slice(0, 10),
+    ),
+  );
 
 /** Every number is computed from the stored plan and ledgers; nothing is an LLM figure. */
 export function buildReview(
@@ -310,13 +321,11 @@ export function buildReview(
   week: PlanWeek,
   sessions?: SessionStore,
   overrunOptions?: Partial<ReviewOverrunOptions>,
+  /** Fault scale maximum from the `fault.week_scale_max` setting (the caller reads it). */
+  scaleMax: number = SETTINGS["fault.week_scale_max"].default,
 ) {
   const opts = { ...DEFAULT_REVIEW_OVERRUN, ...overrunOptions };
-  const days = new Set(
-    Array.from({ length: WEEK_DAYS }, (_, i) =>
-      new Date(weekStart(week) + i * DAY_MS).toISOString().slice(0, 10),
-    ),
-  );
+  const days = weekDays(week);
   const tasks = [...days]
     .flatMap((d) => store.tasksOn(week.userId, d))
     .filter((t) => t.state !== "cancelled");
@@ -356,10 +365,54 @@ export function buildReview(
         ]
       : [];
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+  const faultPoints = sum(faults.map((f) => f.points));
+  const dayOf = (iso: string) => new Date(iso).toISOString().slice(0, 10);
+  const perDay = [...days].map((day) => {
+    const mine = tasks.filter((t) => t.day === day);
+    return { day, planned: mine.length, completed: mine.filter((t) => t.state === "done").length };
+  });
+  const lateCount = faults.filter((f) => LATE_FAULT_TYPES.includes(f.type)).length;
+  const focusMs = sum(
+    ended
+      .filter((x) => days.has(dayOf(x.startedAt)))
+      .map((x) => Date.parse(x.endedAt!) - Date.parse(x.startedAt)),
+  );
+  const streakWeeks = store
+    .allWeeks()
+    .filter((w) => w.userId === week.userId)
+    .map((w) => ({
+      firstDay: w.firstDay,
+      closed: w.closedAnnounced,
+      points: sum(
+        ledgers
+          .faults(w.userId)
+          .filter((f) => !f.waived && weekDays(w).has(dayOf(f.occurredAt)))
+          .map((f) => f.points),
+      ),
+    }));
+  const cleanWeekStreak = countCleanWeekStreak(week.firstDay, week.closedAnnounced, streakWeeks);
+  const notes = chooseReviewNotes({
+    open: !week.closedAnnounced,
+    planned: tasks.length,
+    completed: completed.length,
+    openTasks: tasks.filter((t) => t.state === "planned" || t.state === "in_progress").length,
+    carried: tasks.filter((t) => t.state === "carried").length,
+    lateCount,
+    faultPoints,
+    scaleMax,
+    cleanWeekStreak,
+    overspentExcessVnd: sum(overspent.map((o) => o.excessVnd)),
+    overranCount: overranTasks.length,
+  });
   return {
     weekId: week.id,
     firstDay: week.firstDay,
+    open: !week.closedAnnounced,
+    late: { count: lateCount },
+    focus: { minutes: Math.round(focusMs / MINUTE_MS) },
+    notes,
     tasks: {
+      perDay,
       planned: tasks.length,
       completed: completed.length,
       carried: tasks.filter((t) => t.state === "carried").length,
@@ -374,7 +427,9 @@ export function buildReview(
     },
     suggestions,
     faults: {
-      totalPoints: sum(faults.map((f) => f.points)),
+      totalPoints: faultPoints,
+      scaleMax,
+      cleanWeekStreak,
       items: faults.map(({ userId: _u, waived: _w, ...f }) => f),
     },
     spending: {
