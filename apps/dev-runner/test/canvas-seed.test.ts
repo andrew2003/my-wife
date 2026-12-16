@@ -192,6 +192,23 @@ describe("canvas demo seed", () => {
       expect(review.focus.minutes).toBe(450);
       expect(review.faults).toMatchObject({ totalPoints: 1, scaleMax: 10, cleanWeekStreak: 2 });
       expect(planStore.allWeeks()).toHaveLength(3);
+      expect(review.notes.wentWell).toEqual([
+        { messageKey: "schedule.review.well.wake_on_time", params: { days: 6, of: 6 } },
+        {
+          messageKey: "schedule.review.well.block_streak",
+          params: { block: "Deep work block", days: 5, of: 6 },
+        },
+      ]);
+      expect(review.notes.watchOut).toEqual([
+        {
+          messageKey: "schedule.review.watch.late_start",
+          params: { weekday: "thursday", block: "Deep work block" },
+        },
+        {
+          messageKey: "schedule.review.watch.late_today",
+          params: { block: "Review the weekly plan", minutes: 20 },
+        },
+      ]);
     });
 
     it("is idempotent", async () => {
