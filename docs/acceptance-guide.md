@@ -48,12 +48,13 @@ Run each command in its own terminal from the repository root. This is the same 
 pnpm demo:reset                                       # 1. build and print the demo state
 pnpm --filter @my-wife/web build                      # 2. production build of the web app (once)
 DEMO_LOGIN=1 DEV_RUNNER_NO_NATS=1 pnpm dev            # 3. all services (ports 4000-4009, sign-in helper on 4100)
-pnpm --filter @my-wife/web start                      # 4. web app on http://localhost:3000
+pnpm --filter @my-wife/web start -H 127.0.0.1         # 4. web app on http://localhost:3000
 xdg-open http://localhost:4100/demo-login             # 5. sign in as the demo account
 ```
 
 - Use `localhost`, not `127.0.0.1`, in the browser: the session cookie is set for the host you
   open.
+- Keep `-H 127.0.0.1` in step 4: the demo signs in any email address without a password.
 - `DEMO_LOGIN=1` is for the demo only; the runner refuses to start with `NODE_ENV=production`.
 - The runner resets the demo user in its own in-memory store at startup. The demo state is the
   user `demo@example.test` (locale `vi`) with a running four-week budget cycle, a sample day
