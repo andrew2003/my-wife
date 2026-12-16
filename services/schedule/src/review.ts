@@ -1,7 +1,14 @@
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import type { PlanDeps, PlanStore, PlanWeek } from "./plan";
 import type { SessionStore } from "./sessions";
-import { chooseReviewNotes, countCleanWeekStreak } from "./review-notes";
+import type { WakeStore } from "./wake";
+import {
+  chooseReviewNotes,
+  countCleanWeekStreak,
+  type BlockFact,
+  type TimelineFacts,
+  type WakeDayFact,
+} from "./review-notes";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
@@ -314,6 +321,65 @@ const weekDays = (w: PlanWeek) =>
     ),
   );
 
+/** What the timeline notes need beyond the plan: the clock, the zone and the wake store. */
+export interface ReviewClock {
+  now: Date;
+  zone: string;
+  wake?: WakeStore;
+  /** `monitor.late_start_grace_minutes`. */
+  lateGraceMinutes: number;
+  /** `routine.wake_grace_minutes`. */
+  wakeGraceMinutes: number;
+}
+
+/** Hard facts of the days so far: wake check-ins and the start of every task block. */
+function timelineFacts(
+  week: PlanWeek,
+  days: Set<string>,
+  tasks: PlanStore["tasksOn"] extends (u: string, d: string) => infer R ? R : never,
+  ended: { taskId: string; startedAt: string }[],
+  clock: ReviewClock,
+): TimelineFacts {
+  const nowMs = clock.now.getTime();
+  const p = zoneParts(nowMs, clock.zone);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+  const wakeDays: WakeDayFact[] = [];
+  for (const day of [...days].sort()) {
+    const c = day <= today ? clock.wake?.forDay(week.userId, day) : undefined;
+    if (!c) continue;
+    // A photo still awaited inside its window is not a miss yet.
+    if (c.state === "sent" && Date.parse(c.windowEndsAt) > nowMs) continue;
+    const lateMs =
+      c.receivedAt === null ? Infinity : Date.parse(c.receivedAt) - Date.parse(c.wakeAt);
+    wakeDays.push({
+      day,
+      onTime: c.grade === "pass" && lateMs <= clock.wakeGraceMinutes * MINUTE_MS,
+    });
+  }
+  const blocks: BlockFact[] = [];
+  for (const t of tasks) {
+    if (!t.window || t.state === "cancelled" || t.day > today) continue;
+    const [y, mo, d] = t.day.split("-").map(Number) as [number, number, number];
+    const startMs = zonedInstant(
+      y,
+      mo,
+      d,
+      Number(t.window.start.slice(0, 2)),
+      Number(t.window.start.slice(3)),
+      clock.zone,
+    );
+    if (startMs > nowMs) continue;
+    const starts = ended.filter((x) => x.taskId === t.id).map((x) => Date.parse(x.startedAt));
+    const lateMinutes =
+      starts.length === 0
+        ? 0
+        : Math.max(0, Math.floor((Math.min(...starts) - startMs) / MINUTE_MS));
+    blocks.push({ title: t.title, day: t.day, done: t.state === "done", lateMinutes });
+  }
+  return { today, lateGraceMinutes: clock.lateGraceMinutes, wakeDays, blocks };
+}
+
 /** Every number is computed from the stored plan and ledgers; nothing is an LLM figure. */
 export function buildReview(
   store: PlanStore,
@@ -323,6 +389,8 @@ export function buildReview(
   overrunOptions?: Partial<ReviewOverrunOptions>,
   /** Fault scale maximum from the `fault.week_scale_max` setting (the caller reads it). */
   scaleMax: number = SETTINGS["fault.week_scale_max"].default,
+  /** Without a clock the timeline notes (wake, block streak, late blocks) are not chosen. */
+  clock?: ReviewClock,
 ) {
   const opts = { ...DEFAULT_REVIEW_OVERRUN, ...overrunOptions };
   const days = weekDays(week);
@@ -392,6 +460,7 @@ export function buildReview(
     }));
   const cleanWeekStreak = countCleanWeekStreak(week.firstDay, week.closedAnnounced, streakWeeks);
   const notes = chooseReviewNotes({
+    timeline: clock ? timelineFacts(week, days, tasks, ended, clock) : undefined,
     open: !week.closedAnnounced,
     planned: tasks.length,
     completed: completed.length,

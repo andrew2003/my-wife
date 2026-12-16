@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chooseReviewNotes, countCleanWeekStreak } from "../src/review-notes";
+import { chooseReviewNotes, countCleanWeekStreak, type TimelineFacts } from "../src/review-notes";
 
 const base = {
   open: false,
@@ -41,10 +41,16 @@ describe("chooseReviewNotes", () => {
       ["faults_at_max"],
     ],
     [
-      "a clean streak of two weeks",
+      "a clean streak of two weeks (two notes per list at most)",
       { cleanWeekStreak: 2 },
-      ["all_done", "no_faults", "clean_streak"],
+      ["all_done", "no_faults"],
       [],
+    ],
+    [
+      "a clean streak of two weeks with faults",
+      { cleanWeekStreak: 2, faultPoints: 1 },
+      ["all_done", "clean_streak"],
+      ["faults"],
     ],
     ["overspending", { overspentExcessVnd: 1000 }, ["all_done", "no_faults"], ["overspent"]],
     ["overran estimates", { overranCount: 2 }, ["all_done", "no_faults"], ["estimates_overran"]],
@@ -68,7 +74,7 @@ describe("chooseReviewNotes", () => {
     });
   });
   it("reports the streak weeks", () => {
-    const n = chooseReviewNotes({ ...base, cleanWeekStreak: 3 });
+    const n = chooseReviewNotes({ ...base, cleanWeekStreak: 3, faultPoints: 1 });
     expect(n.wentWell.find((x) => x.messageKey.endsWith(".clean_streak"))?.params).toEqual({
       weeks: 3,
     });
@@ -118,5 +124,107 @@ describe("countCleanWeekStreak", () => {
   ];
   it.each(cases)("%s", (_n, firstDay, closed, weeks, expected) => {
     expect(countCleanWeekStreak(firstDay, closed, weeks)).toBe(expected);
+  });
+});
+
+describe("timeline notes (ADR 0052)", () => {
+  const block = (title: string, day: string, done: boolean, lateMinutes = 0) => ({
+    title,
+    day,
+    done,
+    lateMinutes,
+  });
+  const timeline = (over: Partial<TimelineFacts>): TimelineFacts => ({
+    today: "2026-11-28",
+    lateGraceMinutes: 5,
+    wakeDays: [],
+    blocks: [],
+    ...over,
+  });
+  const days = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"];
+  const woke = (n: number) => days.slice(0, n).map((day) => ({ day, onTime: true }));
+  const keys = (notes: { messageKey: string }[]) => notes.map((n) => n.messageKey.split(".").pop());
+
+  it("an empty week has no timeline notes", () => {
+    const n = chooseReviewNotes({
+      ...base,
+      open: true,
+      planned: 0,
+      completed: 0,
+      timeline: timeline({}),
+    });
+    expect(keys(n.wentWell)).toEqual(["no_faults"]);
+    expect(n.watchOut).toEqual([]);
+  });
+
+  it("no late block: wake and the most kept block lead, then the old keys, two at most", () => {
+    const deep = days.map((d, i) => block("Deep", d, i < 5));
+    const n = chooseReviewNotes({
+      ...base,
+      timeline: timeline({ wakeDays: woke(6), blocks: deep }),
+    });
+    expect(n.wentWell).toEqual([
+      { messageKey: "schedule.review.well.wake_on_time", params: { days: 6, of: 6 } },
+      {
+        messageKey: "schedule.review.well.block_streak",
+        params: { block: "Deep", days: 5, of: 6 },
+      },
+    ]);
+    expect(n.watchOut).toEqual([]);
+  });
+
+  it("a missed wake check-in drops wake_on_time", () => {
+    const wakeDays = woke(6).map((w, i) => ({ ...w, onTime: i !== 2 }));
+    const n = chooseReviewNotes({ ...base, timeline: timeline({ wakeDays }) });
+    expect(keys(n.wentWell)).toEqual(["all_done", "no_faults"]);
+  });
+
+  it("the block with the most kept days wins; a single kept day is not a streak", () => {
+    const blocks = [
+      ...days.slice(0, 3).map((d) => block("Study", d, true)),
+      ...days.slice(0, 4).map((d, i) => block("Walk", d, i < 4)),
+      block("Once", days[0]!, true),
+    ];
+    const n = chooseReviewNotes({ ...base, timeline: timeline({ blocks }) });
+    expect(n.wentWell[0]).toEqual({
+      messageKey: "schedule.review.well.block_streak",
+      params: { block: "Walk", days: 4, of: 4 },
+    });
+  });
+
+  it("several late blocks: the latest earlier day, then the longest late block today", () => {
+    const blocks = [
+      block("A", "2026-11-24", true, 30),
+      block("B", "2026-11-26", true, 12),
+      block("C", "2026-11-26", true, 20),
+      block("D", "2026-11-28", true, 8),
+      block("E", "2026-11-28", false, 20),
+      block("F", "2026-11-27", true, 5),
+    ];
+    const n = chooseReviewNotes({ ...base, timeline: timeline({ blocks }) });
+    expect(n.watchOut).toEqual([
+      {
+        messageKey: "schedule.review.watch.late_start",
+        params: { weekday: "thursday", block: "C" },
+      },
+      { messageKey: "schedule.review.watch.late_today", params: { block: "E", minutes: 20 } },
+    ]);
+  });
+
+  it("lateness inside the grace is not late", () => {
+    const n = chooseReviewNotes({
+      ...base,
+      timeline: timeline({ blocks: [block("A", "2026-11-26", true, 5)] }),
+    });
+    expect(n.watchOut).toEqual([]);
+  });
+
+  it("only today late: late_today alone, then the old keys fill the cap", () => {
+    const n = chooseReviewNotes({
+      ...base,
+      lateCount: 1,
+      timeline: timeline({ blocks: [block("A", "2026-11-28", false, 20)] }),
+    });
+    expect(keys(n.watchOut)).toEqual(["late_today", "late"]);
   });
 });

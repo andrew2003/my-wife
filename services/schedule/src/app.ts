@@ -57,6 +57,7 @@ import {
   type SessionStore,
 } from "./sessions";
 import { zoneSetting } from "./review";
+import { wakeGraceMinutes } from "./checkin-lateness";
 import {
   buildReview,
   type ReviewOverrunOptions,
@@ -1209,7 +1210,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
     const week = plan.store.getWeek(userId, (req.params as { id: string }).id);
     if (!week) return fail(reply, 404, "schedule.week_not_found");
-    const raw = (await readSettings(userId))["fault.week_scale_max"];
+    const settings = await readSettings(userId);
+    const raw = settings["fault.week_scale_max"];
+    const lateGrace = settings["monitor.late_start_grace_minutes"];
     const scaleMax = Number.isInteger(raw) && (raw as number) > 0 ? (raw as number) : undefined;
     return {
       ok: true,
@@ -1221,6 +1224,16 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
           sessionDeps.sessions,
           deps.reviewOverrun,
           scaleMax,
+          {
+            now: now(),
+            zone: zoneSetting(settings["calendar.time_zone"]),
+            wake: wakeDeps.store,
+            lateGraceMinutes:
+              Number.isInteger(lateGrace) && (lateGrace as number) > 0
+                ? (lateGrace as number)
+                : SETTINGS["monitor.late_start_grace_minutes"].default,
+            wakeGraceMinutes: wakeGraceMinutes(settings),
+          },
         ),
       },
     };

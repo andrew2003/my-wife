@@ -3,7 +3,46 @@ import type { ReviewNote } from "@my-wife/contracts";
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
 
+const WEEKDAY_NAMES = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+];
+/** Notes shown per list; the canvas has room for two. */
+export const REVIEW_NOTES_PER_LIST = 2;
+/** A repeating block needs at least this many kept days to be called a streak. */
+const MIN_BLOCK_STREAK_DAYS = 2;
+
+/** A wake check-in that was due on a day of the week so far. */
+export interface WakeDayFact {
+  day: string;
+  /** Photo accepted and sent within the wake grace. */
+  onTime: boolean;
+}
+/** One occurrence of a task block that has begun (day so far; today only once its start passed). */
+export interface BlockFact {
+  title: string;
+  day: string;
+  done: boolean;
+  /** Minutes between the block start and the first session start; 0 when it never started. */
+  lateMinutes: number;
+}
+export interface TimelineFacts {
+  /** Local date of "now", `YYYY-MM-DD`. */
+  today: string;
+  /** A block is late only beyond this many minutes (`monitor.late_start_grace_minutes`). */
+  lateGraceMinutes: number;
+  wakeDays: WakeDayFact[];
+  blocks: BlockFact[];
+}
+
 export interface ReviewNoteInput {
+  /** Facts of the days so far; without them the timeline notes are skipped. */
+  timeline?: TimelineFacts;
   /** The week is still running: unfinished tasks are not yet a problem. */
   open: boolean;
   planned: number;
@@ -37,6 +76,51 @@ export function chooseReviewNotes(i: ReviewNoteInput): {
 } {
   const wentWell: ReviewNote[] = [];
   const watchOut: ReviewNote[] = [];
+  if (i.timeline) {
+    const t = i.timeline;
+    // Wake on time: only when every check-in due so far was on time.
+    const onTime = t.wakeDays.filter((w) => w.onTime).length;
+    if (t.wakeDays.length > 0 && onTime === t.wakeDays.length) {
+      wentWell.push(well("wake_on_time", { days: onTime, of: t.wakeDays.length }));
+    }
+    // Block streak: the repeating block kept on the most days; ties go to the higher share,
+    // then to the block seen first.
+    const byTitle = new Map<string, { days: number; of: number }>();
+    for (const b of t.blocks) {
+      const e = byTitle.get(b.title) ?? { days: 0, of: 0 };
+      e.of++;
+      if (b.done) e.days++;
+      byTitle.set(b.title, e);
+    }
+    let best: { block: string; days: number; of: number } | undefined;
+    for (const [block, e] of byTitle) {
+      if (e.days < MIN_BLOCK_STREAK_DAYS) continue;
+      if (
+        !best ||
+        e.days > best.days ||
+        (e.days === best.days && e.days * best.of > best.days * e.of)
+      )
+        best = { block, ...e };
+    }
+    if (best) wentWell.push(well("block_streak", best));
+    // Late start: the latest earlier day with a late block (longest first), then the longest late
+    // block today.
+    const late = t.blocks.filter((b) => b.lateMinutes > t.lateGraceMinutes);
+    const earlier = late
+      .filter((b) => b.day < t.today)
+      .sort((a, b) =>
+        a.day === b.day ? b.lateMinutes - a.lateMinutes : a.day < b.day ? 1 : -1,
+      )[0];
+    if (earlier) {
+      const weekday = WEEKDAY_NAMES[new Date(`${earlier.day}T00:00:00Z`).getUTCDay()]!;
+      watchOut.push(watch("late_start", { weekday, block: earlier.title }));
+    }
+    const today = late
+      .filter((b) => b.day === t.today)
+      .sort((a, b) => b.lateMinutes - a.lateMinutes)[0];
+    if (today)
+      watchOut.push(watch("late_today", { block: today.title, minutes: today.lateMinutes }));
+  }
   if (!i.open && i.planned > 0 && i.completed === i.planned) {
     wentWell.push(well("all_done", { completed: i.completed, planned: i.planned }));
   }
@@ -54,7 +138,10 @@ export function chooseReviewNotes(i: ReviewNoteInput): {
   if (i.overspentExcessVnd > 0)
     watchOut.push(watch("overspent", { excessVnd: i.overspentExcessVnd }));
   if (i.overranCount > 0) watchOut.push(watch("estimates_overran", { count: i.overranCount }));
-  return { wentWell, watchOut };
+  return {
+    wentWell: wentWell.slice(0, REVIEW_NOTES_PER_LIST),
+    watchOut: watchOut.slice(0, REVIEW_NOTES_PER_LIST),
+  };
 }
 
 export interface StreakWeek {
