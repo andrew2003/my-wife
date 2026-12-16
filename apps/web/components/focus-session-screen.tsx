@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createCountdown, documentVisibility, systemClock } from "../lib/countdown";
 import {
+  findRunningSession,
   finishEarly,
   giveReason,
   leaveWithReason,
@@ -31,12 +32,16 @@ const POLL_MS = 15_000;
 /** Loads the session, runs the server-clock countdown and wires every action. */
 export function FocusSessionScreen(props: {
   locale: Locale;
+  /** Empty when the screen was opened without one; the running session is looked up then. */
   sessionId: string;
+  /** The task whose session to open, as linked from the schedule screen. */
+  taskId?: string;
   heartbeatEverySeconds: number;
   forcedDelegate?: string;
 }) {
-  const { locale, sessionId } = props;
-  const [status, setStatus] = useState<"loading" | "ready" | "error" | "ended">("loading");
+  const { locale, taskId } = props;
+  const [sessionId, setSessionId] = useState(props.sessionId);
+  const [status, setStatus] = useState<"loading" | "ready" | "error" | "ended" | "none">("loading");
   const [session, setSession] = useState<FocusSession | null>(null);
   const [remaining, setRemaining] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -48,12 +53,17 @@ export function FocusSessionScreen(props: {
   const offsetRef = useRef(0);
 
   const load = useCallback(async () => {
+    if (sessionId === "") {
+      const found = await findRunningSession(taskId ?? null, new Date(systemClock.now()));
+      if (found.status === "found") return setSessionId(found.sessionId);
+      return setStatus(found.status);
+    }
     const s = await loadFocusSession(sessionId);
     if (!s) return setStatus("error");
     offsetRef.current = s.serverOffsetMs;
     setSession(s);
     setStatus(s.phase === "done" ? "ended" : "ready");
-  }, [sessionId]);
+  }, [sessionId, taskId]);
 
   useEffect(() => {
     void load();
@@ -117,7 +127,7 @@ export function FocusSessionScreen(props: {
     }
   };
 
-  if (sessionId === "") {
+  if (status === "none") {
     return <EmptyState title={translate(locale, "focus.empty")} />;
   }
   if (status === "loading") return <Skeleton label={translate(locale, "focus.loading")} />;

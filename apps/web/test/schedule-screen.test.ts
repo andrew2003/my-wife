@@ -494,7 +494,7 @@ describe("ScheduleView today tab", () => {
     expect(html).toContain("Open in calendar");
     expect(html).toContain('href="/schedule/timetable"');
     expect(html).toContain('href="/schedule/calendar"');
-    expect(html).toContain('href="/schedule/focus"');
+    expect(html).toContain(`href="/schedule/focus?taskId=${ID}"`);
     expect(html).toContain("The camera is analysed on your device only");
   });
   it("uses Mon..Sun and Done in English, never the outcome dot on today", () => {

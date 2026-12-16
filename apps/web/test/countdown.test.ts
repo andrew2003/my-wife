@@ -125,6 +125,30 @@ describe("createCountdown", () => {
   });
 });
 
+describe("a countdown with no time left", () => {
+  // A worker stopped while its script is still loading leaves that request pending for ever.
+  it("shows zero and reports the end without ever starting the ticker", () => {
+    const f = fake(END + 1000);
+    let started = 0;
+    let ended = 0;
+    const seen: number[] = [];
+    const c = createCountdown({
+      endsAtMs: END,
+      clock: f.clock,
+      ticker: (fn) => {
+        started++;
+        return f.ticker(fn);
+      },
+      onTick: (s) => seen.push(s),
+      onEnd: () => void ended++,
+    });
+    expect(started).toBe(0);
+    expect(seen).toEqual([0]);
+    expect(ended).toBe(1);
+    c.stop();
+  });
+});
+
 describe("SessionCountdownView", () => {
   it("renders the time and a localized label in both locales", () => {
     const html = renderToStaticMarkup(

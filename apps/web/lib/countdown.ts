@@ -94,8 +94,10 @@ export function createCountdown(opts: CountdownOptions): { stop: () => void } {
       opts.onEnd?.();
     }
   };
-  stopTicker = (opts.ticker ?? workerTicker)(refresh);
   refresh();
+  // With no time left no ticker is started: a worker stopped while its script is still loading
+  // leaves that request pending, and the page never becomes idle.
+  if (!ended) stopTicker = (opts.ticker ?? workerTicker)(refresh);
   let stopped = false;
   const unsubscribe = opts.visibility?.subscribe(() => {
     refresh();

@@ -1,6 +1,14 @@
-import { ListFaultsResponseSchema, ReasonKindSchema } from "@my-wife/contracts";
+import {
+  ListFaultsResponseSchema,
+  OpenReasonTicketResponseSchema,
+  ReasonKindSchema,
+  SessionViewSchema,
+} from "@my-wife/contracts";
 import type { z } from "zod";
+import { loadTimeZone } from "./budget-overview";
+import { loadChecklist, utcDate } from "./checklist";
 import { systemClock, type Clock } from "./countdown";
+import { localDayAndTime } from "./dashboard";
 
 export type ReasonKind = z.infer<typeof ReasonKindSchema>;
 /** Every reason the monitor accepts, in contract order. */
@@ -41,6 +49,52 @@ export function urgentSecondsLeft(deadlineMs: number, serverNowMs: number): numb
 /** How many items happened at or after the session start. */
 export function countSince(items: { occurredAt: string }[], sinceMs: number): number {
   return items.filter((i) => Date.parse(i.occurredAt) >= sinceMs).length;
+}
+
+export type RunningSession =
+  { status: "found"; sessionId: string } | { status: "none" } | { status: "error" };
+
+/**
+ * Finds the running session: of the given task, or, when the screen is opened without one, of a
+ * task in progress today, preferring one with time left over one that has run out. A day is read
+ * both as the UTC date (checklist days) and as the date in the user's time zone (timetable days).
+ */
+export async function findRunningSession(
+  taskId: string | null,
+  now: Date,
+  doFetch: FetchLike = fetch,
+): Promise<RunningSession> {
+  try {
+    let taskIds = taskId ? [taskId] : [];
+    if (!taskId) {
+      const zone = await loadTimeZone(doFetch);
+      const days = new Set([utcDate(now), localDayAndTime(now, zone).day]);
+      const lists = await Promise.all([...days].map((day) => loadChecklist(day, doFetch)));
+      if (lists.some((list) => !list.ok)) return { status: "error" };
+      taskIds = lists.flatMap((list) =>
+        list.tasks.filter((task) => task.state === "in_progress").map((task) => task.id),
+      );
+    }
+    let ranOut: string | null = null;
+    for (const id of new Set(taskIds)) {
+      const res = await doFetch(`/api/sessions/active?taskId=${encodeURIComponent(id)}`, {
+        cache: "no-store",
+      });
+      // A task in progress without a running session is normal; keep looking.
+      if (res.status === 404) continue;
+      const body = (await res.json()) as { ok?: boolean; data?: { session?: unknown } };
+      const parsed = SessionViewSchema.safeParse(body.data?.session);
+      if (!res.ok || !body.ok || !parsed.success) return { status: "error" };
+      const session = parsed.data;
+      if (Date.parse(session.plannedEndAt) > Date.parse(session.serverNow)) {
+        return { status: "found", sessionId: session.id };
+      }
+      ranOut ??= session.id;
+    }
+    return ranOut ? { status: "found", sessionId: ranOut } : { status: "none" };
+  } catch {
+    return { status: "error" };
+  }
 }
 
 /** Reads one session from the schedule service; null on any failure. */
@@ -155,26 +209,22 @@ export async function leaveWithReason(
 
 export interface OpenTicket {
   ticketId: string;
-  /** Server time (UTC ms) when the silence fault would be raised. */
+  /**
+   * Server time (UTC ms) when the current escalation stage ends: the chat delay first, then the
+   * silence deadline.
+   */
   answerByMs: number;
 }
 
-/**
- * Reads the open urgent ticket, if any. The monitor service has no read route for tickets yet,
- * so a 404 or any failure means "none"; the prompt appears once the route exists.
- */
+/** Reads the open urgent ticket, if any; no ticket and any failure both mean "none". */
 export async function loadOpenTicket(doFetch: FetchLike = fetch): Promise<OpenTicket | null> {
   try {
     const res = await doFetch("/api/monitor/tickets/open", { cache: "no-store" });
     if (!res.ok) return null;
-    const body = (await res.json()) as {
-      ok?: boolean;
-      data?: { ticket?: { id: string; answerBy: string } | null };
-    };
-    const t = body.data?.ticket;
-    if (!body.ok || !t) return null;
-    const answerByMs = Date.parse(t.answerBy);
-    return Number.isFinite(answerByMs) ? { ticketId: t.id, answerByMs } : null;
+    const parsed = OpenReasonTicketResponseSchema.safeParse(await res.json());
+    if (!parsed.success || !parsed.data.ok) return null;
+    const t = parsed.data.data.ticket;
+    return t ? { ticketId: t.id, answerByMs: Date.parse(t.answerBy) } : null;
   } catch {
     return null;
   }
