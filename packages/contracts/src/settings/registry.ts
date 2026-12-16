@@ -131,6 +131,8 @@ export const SETTINGS = {
   "evidence.max_file_mb": def(posInt, 10, "rules", "admin"),
   "evidence.review_max_hours": def(posInt, 24, "rules", "admin"),
   "evidence.retention_days": def(posInt, 30, "rules", "admin"),
+  /** Maximum of the weekly fault scale shown in the weekly review (ADR 0048). */
+  "fault.week_scale_max": def(posInt, 10, "rules"),
   "fault.waivers_per_week": def(nonNegInt, 0, "rules"),
   /** A fault near the week close keeps this long to be answered (docs/spec/12-rules.md). */
   "fault.min_answer_hours": def(posInt, 12, "rules"),

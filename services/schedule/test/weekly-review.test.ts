@@ -269,12 +269,13 @@ describe("weekly review", () => {
     expect(faults.items.map((f: { faultId: string }) => f.faultId)).toEqual(["f2"]);
   });
 
-  it("refuses the review of a week that is not closed or not the caller's", async () => {
+  it("serves the open week so far and refuses a week that is not the caller's", async () => {
     const { appP, setNow } = setup();
     const app = await appP;
     const weekId = await plannedWeek(app);
     const early = await app.inject({ method: "GET", url: `/weeks/${weekId}/review`, headers: H });
-    expect(early.statusCode).toBe(409);
+    expect(early.statusCode).toBe(200);
+    expect(early.json().data.review.open).toBe(true);
     setNow("2026-11-30T00:00:01Z");
     await job(app);
     const other = await app.inject({

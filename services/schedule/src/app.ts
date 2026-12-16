@@ -1148,11 +1148,19 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
     const week = plan.store.getWeek(userId, (req.params as { id: string }).id);
     if (!week) return fail(reply, 404, "schedule.week_not_found");
-    if (!week.closedAnnounced) return fail(reply, 409, "schedule.review_not_ready");
+    const raw = (await readSettings(userId))["fault.week_scale_max"];
+    const scaleMax = Number.isInteger(raw) && (raw as number) > 0 ? (raw as number) : undefined;
     return {
       ok: true,
       data: {
-        review: buildReview(plan.store, ledgers, week, sessionDeps.sessions, deps.reviewOverrun),
+        review: buildReview(
+          plan.store,
+          ledgers,
+          week,
+          sessionDeps.sessions,
+          deps.reviewOverrun,
+          scaleMax,
+        ),
       },
     };
   });
