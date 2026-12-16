@@ -50,6 +50,9 @@
   --mw-color-ok-bg: #E7F6EE;
   --mw-color-ok-ink: #17694A;
   --mw-bg-image: linear-gradient(160deg, #FFFFFF 0%, #F3F6FC 55%, #E6EFFA 100%);
+  --mw-hero: linear-gradient(135deg, #16204A 0%, #2F5BB7 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(111,182,232,0.42) 0%, rgba(111,182,232,0) 68%);
 }
 
 [data-skin="navy"] {
@@ -74,6 +77,9 @@
   --mw-color-ok-bg: #E7F6EE;
   --mw-color-ok-ink: #17694A;
   --mw-bg-image: linear-gradient(160deg, #FFFFFF 0%, #F3F6FC 55%, #E6EFFA 100%);
+  --mw-hero: linear-gradient(135deg, #16204A 0%, #2F5BB7 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(111,182,232,0.42) 0%, rgba(111,182,232,0) 68%);
 }
 
 [data-skin="hanfu"] {
@@ -98,6 +104,9 @@
   --mw-color-ok-bg: #E7F6EE;
   --mw-color-ok-ink: #17694A;
   --mw-bg-image: linear-gradient(160deg, #FFFFFF 0%, #F4F8FD 50%, #DDEAF8 100%);
+  --mw-hero: linear-gradient(135deg, #27407F 0%, #4F7FC4 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(127,166,220,0.42) 0%, rgba(127,166,220,0) 68%);
 }
 
 [data-skin="silver"] {
@@ -122,6 +131,9 @@
   --mw-color-ok-bg: #E7F6EE;
   --mw-color-ok-ink: #17694A;
   --mw-bg-image: linear-gradient(160deg, #FFFFFF 0%, #F3F4FF 50%, #E3E6FF 100%);
+  --mw-hero: linear-gradient(135deg, #2A368F 0%, #5565E6 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(124,140,248,0.38) 0%, rgba(124,140,248,0) 68%);
 }
 
 [data-skin="street"] {
@@ -146,6 +158,9 @@
   --mw-color-ok-bg: #E7F6EE;
   --mw-color-ok-ink: #17694A;
   --mw-bg-image: linear-gradient(160deg, #FFFFFF 0%, #F5F6FA 50%, #E6EAFB 100%);
+  --mw-hero: linear-gradient(135deg, #0B0B10 0%, #2F54EB 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(47,84,235,0.26) 0%, rgba(47,84,235,0) 68%);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -172,6 +187,9 @@
     --mw-color-ok-bg: rgb(52 199 137 / 0.16);
     --mw-color-ok-ink: #7FE0B4;
     --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #1B2A63 0%, #0B1029 50%, #05070F 100%);
+    --mw-hero: linear-gradient(135deg, #121A3A 0%, #24367C 100%);
+    --mw-color-on-hero: #FFFFFF;
+    --mw-halo: radial-gradient(circle, rgba(111,182,232,0.3) 0%, rgba(111,182,232,0) 68%);
   }
   [data-skin="navy"]:not([data-mode]) {
     color-scheme: dark;
@@ -196,6 +214,9 @@
     --mw-color-ok-bg: rgb(52 199 137 / 0.16);
     --mw-color-ok-ink: #7FE0B4;
     --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #1B2A63 0%, #0B1029 50%, #05070F 100%);
+    --mw-hero: linear-gradient(135deg, #121A3A 0%, #24367C 100%);
+    --mw-color-on-hero: #FFFFFF;
+    --mw-halo: radial-gradient(circle, rgba(111,182,232,0.3) 0%, rgba(111,182,232,0) 68%);
   }
   [data-skin="hanfu"]:not([data-mode]) {
     color-scheme: dark;
@@ -220,6 +241,9 @@
     --mw-color-ok-bg: rgb(52 199 137 / 0.16);
     --mw-color-ok-ink: #7FE0B4;
     --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #213570 0%, #0B1029 50%, #05070F 100%);
+    --mw-hero: linear-gradient(135deg, #15214A 0%, #2E4C8F 100%);
+    --mw-color-on-hero: #FFFFFF;
+    --mw-halo: radial-gradient(circle, rgba(127,166,220,0.42) 0%, rgba(127,166,220,0) 68%);
   }
   [data-skin="silver"]:not([data-mode]) {
     color-scheme: dark;
@@ -244,6 +268,9 @@
     --mw-color-ok-bg: rgb(52 199 137 / 0.16);
     --mw-color-ok-ink: #7FE0B4;
     --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #232B7A 0%, #0C0F30 50%, #05061A 100%);
+    --mw-hero: linear-gradient(135deg, #141A4A 0%, #2E3AA6 100%);
+    --mw-color-on-hero: #FFFFFF;
+    --mw-halo: radial-gradient(circle, rgba(124,140,248,0.38) 0%, rgba(124,140,248,0) 68%);
   }
   [data-skin="street"]:not([data-mode]) {
     color-scheme: dark;
@@ -268,6 +295,9 @@
     --mw-color-ok-bg: rgb(52 199 137 / 0.16);
     --mw-color-ok-ink: #7FE0B4;
     --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #172152 0%, #08090F 55%, #000000 100%);
+    --mw-hero: linear-gradient(135deg, #000000 0%, #1E3BB8 100%);
+    --mw-color-on-hero: #FFFFFF;
+    --mw-halo: radial-gradient(circle, rgba(47,84,235,0.26) 0%, rgba(47,84,235,0) 68%);
   }
 }
 
@@ -294,6 +324,9 @@
   --mw-color-ok-bg: rgb(52 199 137 / 0.16);
   --mw-color-ok-ink: #7FE0B4;
   --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #1B2A63 0%, #0B1029 50%, #05070F 100%);
+  --mw-hero: linear-gradient(135deg, #121A3A 0%, #24367C 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(111,182,232,0.3) 0%, rgba(111,182,232,0) 68%);
 }
 
 [data-skin="hanfu"][data-mode="dark"] {
@@ -319,6 +352,9 @@
   --mw-color-ok-bg: rgb(52 199 137 / 0.16);
   --mw-color-ok-ink: #7FE0B4;
   --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #213570 0%, #0B1029 50%, #05070F 100%);
+  --mw-hero: linear-gradient(135deg, #15214A 0%, #2E4C8F 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(127,166,220,0.42) 0%, rgba(127,166,220,0) 68%);
 }
 
 [data-skin="silver"][data-mode="dark"] {
@@ -344,6 +380,9 @@
   --mw-color-ok-bg: rgb(52 199 137 / 0.16);
   --mw-color-ok-ink: #7FE0B4;
   --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #232B7A 0%, #0C0F30 50%, #05061A 100%);
+  --mw-hero: linear-gradient(135deg, #141A4A 0%, #2E3AA6 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(124,140,248,0.38) 0%, rgba(124,140,248,0) 68%);
 }
 
 [data-skin="street"][data-mode="dark"] {
@@ -369,6 +408,9 @@
   --mw-color-ok-bg: rgb(52 199 137 / 0.16);
   --mw-color-ok-ink: #7FE0B4;
   --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #172152 0%, #08090F 55%, #000000 100%);
+  --mw-hero: linear-gradient(135deg, #000000 0%, #1E3BB8 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(47,84,235,0.26) 0%, rgba(47,84,235,0) 68%);
 }
 
 :root[data-mode="dark"]:not([data-skin]) {
@@ -394,6 +436,9 @@
   --mw-color-ok-bg: rgb(52 199 137 / 0.16);
   --mw-color-ok-ink: #7FE0B4;
   --mw-bg-image: radial-gradient(90% 80% at 50% 55%, #1B2A63 0%, #0B1029 50%, #05070F 100%);
+  --mw-hero: linear-gradient(135deg, #121A3A 0%, #24367C 100%);
+  --mw-color-on-hero: #FFFFFF;
+  --mw-halo: radial-gradient(circle, rgba(111,182,232,0.3) 0%, rgba(111,182,232,0) 68%);
 }
 
 @media (prefers-reduced-motion: reduce) {

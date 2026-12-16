@@ -37,6 +37,7 @@ export function AppShell({
           <CompanionPanel
             locale={locale}
             skin={skin}
+            mode={mode}
             artAvailable={artDirectory(process.env) !== null}
           />
         </div>

@@ -92,18 +92,27 @@ describe("view", () => {
 });
 
 describe("system mode art", () => {
-  it("follows the site mode with no media-query source and no script", () => {
+  it("uses a prefers-color-scheme dark source with no script", () => {
     const out = renderToStaticMarkup(
-      createElement(Mascot, {
-        artKey: "dress-full",
-        size: "medium",
-        alt: "a",
-        available: true,
-        mode: "dark",
-      }),
+      createElement(Mascot, { artKey: "dress-full", size: "medium", alt: "a", available: true }),
     );
-    expect(out).toContain("mode=dark");
-    expect(out).not.toContain("<source");
+    expect(out).toContain('media="(prefers-color-scheme: dark)"');
     expect(out).not.toContain("<script");
+  });
+  it("renders one image of the explicit mode, with no picture", () => {
+    for (const mode of ["light", "dark"] as const) {
+      const out = renderToStaticMarkup(
+        createElement(Mascot, {
+          artKey: "dress-full",
+          size: "medium",
+          alt: "a",
+          available: true,
+          mode,
+        }),
+      );
+      expect(out).not.toContain("<picture");
+      expect(out).not.toContain("<source");
+      expect(out.includes("mode=dark")).toBe(mode === "dark");
+    }
   });
 });

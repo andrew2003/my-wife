@@ -1,6 +1,5 @@
-import type { ArtMode } from "../lib/art-url";
 import { companionArtKey } from "../lib/companion";
-import { DEFAULT_SKIN, type Skin } from "../lib/theme";
+import { DEFAULT_SKIN, type Mode, type Skin } from "../lib/theme";
 import { translate, type Locale } from "../lib/i18n";
 import { Mascot } from "./mascot";
 import { SpeechBubble } from "./speech-bubble";
@@ -21,7 +20,7 @@ export function CompanionPanelView({
   text?: string;
   artAvailable: boolean;
   skin?: Skin;
-  mode?: ArtMode;
+  mode?: Mode;
 }) {
   const shown =
     status === "ready" && text

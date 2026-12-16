@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { artUrl, type ArtMode, type ArtSize } from "../lib/art-url";
+import { useState } from "react";
+import { artUrl, type ArtSize } from "../lib/art-url";
+import type { Mode } from "../lib/theme";
 
 /** Original wave motif with initials; stands in whenever there is no private art. */
 export function FallbackArt({ initials, label }: { initials?: string; label?: string }) {
@@ -29,30 +30,6 @@ export function FallbackArt({ initials, label }: { initials?: string; label?: st
   );
 }
 
-/** The site mode (data-mode, or the system setting when none is set), never the OS alone. */
-export function useSiteMode(): ArtMode {
-  const [mode, setMode] = useState<ArtMode>("light");
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const read = () => {
-      const set = document.documentElement.dataset.mode;
-      setMode(set === "dark" || (set !== "light" && media.matches) ? "dark" : "light");
-    };
-    read();
-    media.addEventListener("change", read);
-    const observer = new MutationObserver(read);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-mode"],
-    });
-    return () => {
-      media.removeEventListener("change", read);
-      observer.disconnect();
-    };
-  }, []);
-  return mode;
-}
-
 interface MascotProps {
   artKey: string;
   size: ArtSize;
@@ -60,8 +37,11 @@ interface MascotProps {
   /** False when no private art directory is configured. */
   available: boolean;
   initials?: string;
-  /** Resolved site mode; the dark file is requested directly. Read from the page when unset. */
-  mode?: ArtMode;
+  /**
+   * Site mode known on the server. `light` or `dark` renders one image of that mode; `system`
+   * (the default) renders a picture whose prefers-color-scheme source picks the dark file.
+   */
+  mode?: Mode;
 }
 
 /** The picture, or the fallback when the file is missing or failed to load. */
@@ -71,36 +51,29 @@ export function MascotView({
   alt,
   available,
   initials,
-  mode = "light",
+  mode = "system",
   failed,
   onError,
 }: MascotProps & { failed: boolean; onError?: () => void }) {
   if (!available || failed) return <FallbackArt label={alt} {...(initials ? { initials } : {})} />;
+  const image = (src: string) => (
+    <img className="mascot-art" src={src} alt={alt} loading="lazy" onError={onError} />
+  );
+  if (mode !== "system") return image(artUrl(artKey, size, mode));
   return (
-    <img
-      className="mascot-art"
-      src={artUrl(artKey, size, mode)}
-      alt={alt}
-      loading="lazy"
-      onError={onError}
-    />
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcSet={artUrl(artKey, size, "dark")} />
+      {image(artUrl(artKey, size))}
+    </picture>
   );
 }
 
 /**
- * Art by key, size and the site mode (not the OS setting): the dark file is requested
- * directly. Without art, or when the file does not load (for example a
+ * Art by key, size and mode. In system mode a picture element lets prefers-color-scheme pick
+ * the dark file with no script and no flash; with an explicit mode one image is rendered. Without art, or when the file does not load (for example a
  * key with no file in the art directory), the original fallback is drawn.
  */
 export function Mascot(props: MascotProps) {
   const [failed, setFailed] = useState(false);
-  const siteMode = useSiteMode();
-  return (
-    <MascotView
-      {...props}
-      mode={props.mode ?? siteMode}
-      failed={failed}
-      onError={() => setFailed(true)}
-    />
-  );
+  return <MascotView {...props} failed={failed} onError={() => setFailed(true)} />;
 }

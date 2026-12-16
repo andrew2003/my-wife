@@ -51,6 +51,11 @@ interface Palette {
   okInk: string;
   /** Page background gradient of the canvas; `bg` stays the flat fallback for contrast. */
   bgImage: string;
+  /** Hero gradient behind the speech bubble and hero cards (text on it is white). */
+  hero: string;
+  onHero: string;
+  /** Soft glow behind the companion figure. */
+  halo: string;
 }
 
 /** Brand gold is decorative only: it fails contrast on light surfaces. */
@@ -93,7 +98,10 @@ const DARK_BASE = {
   okInk: "#7FE0B4",
 };
 
-export const PALETTES: Record<Skin, Record<ResolvedMode, Palette>> = {
+const BASE_PALETTES: Record<
+  Skin,
+  Record<ResolvedMode, Omit<Palette, "hero" | "onHero" | "halo">>
+> = {
   navy: {
     light: {
       ...LIGHT_BASE,
@@ -192,6 +200,42 @@ const STATIC_TOKENS: Record<string, string> = {
   "--mw-font-title": '"Playfair Display", Georgia, serif',
 };
 
+const g = (a: string, b: string) => `linear-gradient(135deg, ${a} 0%, ${b} 100%)`;
+const glow = (rgb: string, alpha: number) =>
+  `radial-gradient(circle, rgba(${rgb},${alpha}) 0%, rgba(${rgb},0) 68%)`;
+
+/** Hero gradient and halo per skin and mode (canvas values). */
+const HERO_HALO: Record<Skin, Record<ResolvedMode, { hero: string; halo: string }>> = {
+  navy: {
+    light: { hero: g("#16204A", "#2F5BB7"), halo: glow("111,182,232", 0.42) },
+    dark: { hero: g("#121A3A", "#24367C"), halo: glow("111,182,232", 0.3) },
+  },
+  hanfu: {
+    light: { hero: g("#27407F", "#4F7FC4"), halo: glow("127,166,220", 0.42) },
+    dark: { hero: g("#15214A", "#2E4C8F"), halo: glow("127,166,220", 0.42) },
+  },
+  silver: {
+    light: { hero: g("#2A368F", "#5565E6"), halo: glow("124,140,248", 0.38) },
+    dark: { hero: g("#141A4A", "#2E3AA6"), halo: glow("124,140,248", 0.38) },
+  },
+  street: {
+    light: { hero: g("#0B0B10", "#2F54EB"), halo: glow("47,84,235", 0.26) },
+    dark: { hero: g("#000000", "#1E3BB8"), halo: glow("47,84,235", 0.26) },
+  },
+};
+
+export const PALETTES = Object.fromEntries(
+  SKINS.map((skin) => [
+    skin,
+    Object.fromEntries(
+      (["light", "dark"] as const).map((mode) => [
+        mode,
+        { ...BASE_PALETTES[skin][mode], onHero: "#FFFFFF", ...HERO_HALO[skin][mode] },
+      ]),
+    ),
+  ]),
+) as Record<Skin, Record<ResolvedMode, Palette>>;
+
 const COLOR_VARS: Record<keyof Palette, string> = {
   bg: "--mw-color-bg",
   surface: "--mw-color-surface",
@@ -214,6 +258,9 @@ const COLOR_VARS: Record<keyof Palette, string> = {
   okBg: "--mw-color-ok-bg",
   okInk: "--mw-color-ok-ink",
   bgImage: "--mw-bg-image",
+  hero: "--mw-hero",
+  onHero: "--mw-color-on-hero",
+  halo: "--mw-halo",
 };
 
 export interface ContrastPair {
