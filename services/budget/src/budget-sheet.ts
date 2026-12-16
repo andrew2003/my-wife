@@ -1,7 +1,7 @@
 import { maskAccountNumber } from "./bank-accounts";
 import type { CellRejectReason } from "@my-wife/contracts";
 import { effectiveWeeklyLimit } from "./overspend";
-import { currentWeekIndex } from "./overview";
+import { currentWeekIndex } from "./cycle-week";
 import type { PlanEdit, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { weeklyLimitsForRecord } from "./cycle-plan";
 
@@ -50,17 +50,18 @@ const penaltyId = (cycleId: string, categoryId: string) => `penalty:${cycleId}:$
 /**
  * Pure: the five tabs of the budget sheet at `now`. Only plan cells of an open cycle are
  * editable; transactions, faults, penalties and computed cells are always locked.
- * `roundingVnd` is the user's weekly-limit rounding setting.
+ * `roundingVnd` and `timeZone` are the user's settings.
  */
 export function buildBudgetSheet(
   record: SampleBudgetRecord,
   now: Date,
   roundingVnd: number,
   only?: BudgetSheetTab,
+  timeZone?: string,
 ) {
   const { cycle } = record;
   const open = !cycleIsPast(record);
-  const weekIndex = currentWeekIndex(cycle.firstDay, cycle.weeks, now);
+  const weekIndex = currentWeekIndex(cycle.firstDay, cycle.weeks, now, timeZone);
   const cell = (
     field: string,
     value: BudgetSheetCell["value"],

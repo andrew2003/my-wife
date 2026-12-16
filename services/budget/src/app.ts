@@ -486,6 +486,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     now,
     newId: () => randomUUID(),
     publish: deps.publish ?? (() => undefined),
+    readSettings: deps.readSettings,
   });
   app.post("/budget/cycles/next-draft", async (req, reply) => {
     const userId = req.headers["x-user-id"];
@@ -589,7 +590,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     const record = await store.find(userId);
     if (!record) return undefined;
     const settings = (await deps.readSettings?.(userId)) ?? {};
-    return buildHistory(record, roundingFrom(settings));
+    return buildHistory(record, roundingFrom(settings), timeZoneFrom(settings));
   };
   for (const kind of ["weeks", "cycles"] as const) {
     app.get(`/budget/history/${kind}`, async (req, reply) => {
@@ -666,6 +667,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         now(),
         roundingFrom(settings),
         tab as BudgetSheetTab | undefined,
+        timeZoneFrom(settings),
       ),
     };
   });

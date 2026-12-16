@@ -117,8 +117,8 @@ describe("overview cycle and week totals", () => {
     [
       "other weeks and other cycles do not count",
       [
-        { occurredAt: "2026-03-08T23:59:59.999Z" },
-        { occurredAt: "2026-03-16T00:00:00.000Z" },
+        { occurredAt: "2026-03-08T16:59:59.999Z" },
+        { occurredAt: "2026-03-15T17:00:00.000Z" },
         { cycleId: "c0" },
       ],
       0,

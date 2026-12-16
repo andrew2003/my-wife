@@ -12,6 +12,8 @@ import {
   type PenaltyDebt,
   type WeekCloseOutcome,
 } from "./overspend";
+import { currentWeekIndex } from "./cycle-week";
+import { timeZoneFrom } from "./onboarding";
 
 export { deductionOf };
 
@@ -98,6 +100,8 @@ export interface RecomputeOptions {
   roundingVnd: number;
   needMode: NeedOverspendMode;
   deductionPercent: number;
+  /** The user's time zone; the registry default when omitted. */
+  timeZone?: string;
 }
 
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
@@ -130,6 +134,7 @@ export function recomputeClosedWeeks(
       week,
       firstDay,
       options.roundingVnd,
+      options.timeZone,
     );
     const funded = new Map<string, number>();
     for (const c of record.exceptionClaims) {
@@ -202,12 +207,6 @@ export interface TransactionReclassifierDeps {
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
 }
 
-/** 1-based week of `occurredAt` inside the cycle, clamped like the overview does. */
-function weekOfTransaction(record: SampleBudgetRecord, occurredAt: string): number {
-  const days = Math.floor((Date.parse(occurredAt) - dayStart(record.cycle.firstDay)) / DAY_MS);
-  return Math.min(Math.max(Math.floor(days / WEEK_DAYS) + 1, 1), record.cycle.weeks);
-}
-
 /**
  * Corrects the category of a booked transaction (spec 12 section 3). The change is audited; when
  * the transaction's week has already closed, the excess and the next-week deduction of that week
@@ -226,11 +225,17 @@ export function createTransactionReclassifier(deps: TransactionReclassifierDeps)
 
     const record = await deps.store.find(userId);
     if (!record) return "not_found";
-    const week = weekOfTransaction(record, changed.transaction.occurredAt);
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const timeZone = timeZoneFrom(settings);
+    const week = currentWeekIndex(
+      record.cycle.firstDay,
+      record.cycle.weeks,
+      new Date(changed.transaction.occurredAt),
+      timeZone,
+    );
     if (!record.closedWeeks.some((w) => w.cycleId === record.cycle.id && w.weekIndex >= week)) {
       return "reclassified";
     }
-    const settings = (await deps.readSettings?.(userId)) ?? {};
     const mode = settings["penalty.need_overspend_mode"];
     const weeks = recomputeClosedWeeks(record, week, {
       roundingVnd: roundingFrom(settings),
@@ -239,6 +244,7 @@ export function createTransactionReclassifier(deps: TransactionReclassifierDeps)
           ? mode
           : SETTINGS["penalty.need_overspend_mode"].default,
       deductionPercent: percentFrom(settings),
+      timeZone,
     });
     await deps.store.applyWeekRecompute(userId, record.cycle.id, weeks, at, {
       transactionId,

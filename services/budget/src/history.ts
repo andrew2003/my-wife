@@ -53,7 +53,11 @@ const addDays = (day: string, days: number) =>
  * Penalties are the limit deductions and penalty debt the excess caused; the penalty ledger
  * itself belongs to `rules`.
  */
-export function buildHistory(record: SampleBudgetRecord, roundingVnd: number): History {
+export function buildHistory(
+  record: SampleBudgetRecord,
+  roundingVnd: number,
+  timeZone?: string,
+): History {
   const { cycle } = record;
   const closed = [
     ...new Set(record.closedWeeks.filter((w) => w.cycleId === cycle.id).map((w) => w.weekIndex)),
@@ -61,7 +65,7 @@ export function buildHistory(record: SampleBudgetRecord, roundingVnd: number): H
   const overLimit = buildOverLimitList(record);
   const weeks = closed.map((weekIndex): WeekSummary => {
     const firstDay = addDays(cycle.firstDay, (weekIndex - 1) * WEEK_DAYS);
-    const rows = weekRows(record, weekIndex, firstDay, roundingVnd).filter(
+    const rows = weekRows(record, weekIndex, firstDay, roundingVnd, timeZone).filter(
       (r) => r.kind === "variable" && r.priority !== "fund",
     );
     const items = overLimit.filter((i) => i.weekIndex === weekIndex);

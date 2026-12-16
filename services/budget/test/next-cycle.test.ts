@@ -51,9 +51,9 @@ async function seeded(state: "draft" | "running" | "closing" | "closed" = "runni
 describe("canDraftNextCycle", () => {
   const cases: [string, "draft" | "running" | "closing" | "closed", string, boolean][] = [
     ["first week of a running cycle", "running", "2026-03-02T00:00:00Z", false],
-    ["third week of a running cycle", "running", "2026-03-21T23:59:59Z", false],
-    ["first instant of the last week", "running", "2026-03-22T00:00:00Z", true],
-    ["last day of the last week", "running", "2026-03-28T23:59:59Z", true],
+    ["third week of a running cycle", "running", "2026-03-21T16:59:59Z", false],
+    ["first instant of the last week", "running", "2026-03-21T17:00:00Z", true],
+    ["last day of the last week", "running", "2026-03-28T16:59:59Z", true],
     ["a closing cycle", "closing", "2026-03-29T08:00:00Z", true],
     ["a closed cycle", "closed", "2026-04-02T08:00:00Z", true],
     ["a draft cycle", "draft", "2026-03-25T08:00:00Z", false],

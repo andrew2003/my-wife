@@ -5,28 +5,13 @@ import {
   type SettingKey,
   type TransactionType,
 } from "@my-wife/contracts";
+import { currentWeekIndex, weekNumberOf } from "./cycle-week";
 import { localDate, type SampleBudgetRecord } from "./onboarding";
-import { effectiveWeeklyLimit, netSpentVnd, netSpentWhere } from "./overspend";
+import { effectiveWeeklyLimit, netSpentWhere } from "./overspend";
 import { answerableCategories, unbookedUnknownExpenses } from "./unknown-spend";
 import { buildWeekLimits, weeklyLimitsForRecord } from "./cycle-plan";
 
-const DAY_MS = 86_400_000;
-const WEEK_DAYS = 7;
-const dayStart = (day: string) => Date.parse(`${day}T00:00:00.000Z`);
-
 type OverviewData = Extract<BudgetOverviewResponse, { ok: true }>["data"];
-
-/** Pure: 1-based week of `at` inside the cycle, clamped to `1..weeks` (UTC days, as schedule). */
-export function currentWeekIndex(firstDay: string, weeks: number, at: Date): number {
-  const days = Math.floor((at.getTime() - dayStart(firstDay)) / DAY_MS);
-  const index = Math.floor(days / WEEK_DAYS) + 1;
-  return Math.min(Math.max(index, 1), weeks);
-}
-
-/** Pure: weekIndex of a transaction instant, same rule as `currentWeekIndex`. */
-function weekOf(record: SampleBudgetRecord, occurredAt: string): number {
-  return currentWeekIndex(record.cycle.firstDay, record.cycle.weeks, new Date(occurredAt));
-}
 
 /**
  * Pure: the outgoing foreign card payments of the current cycle that have no category yet. No
@@ -80,9 +65,11 @@ function moneyInVnd(t: {
  * Pure: the overview of the user's cycle at `now` (ADR 0012). Limits follow the weekly plan
  * with deductions from earlier overspends; `roundingVnd` and `timeZone` are the user's settings.
  * The cycle, week and today totals also hold the open unknown expenses and the unassigned
- * foreign card payments, which have no category yet (ADR 0061). Weeks are UTC days; "today" is the
- * day of `now` in `timeZone`. The money-in totals cover the current cycle only, like the spent
- * ones, and group a week as the row's `weekIndex` does (ADR 0063).
+ * foreign card payments, which have no category yet (ADR 0061). Weeks and "today" are local dates
+ * in `timeZone`. The money-in totals cover the current cycle only, like the spent ones, and group
+ * a week as the row's `weekIndex` does (ADR 0063). A booked row after the nominal end of the cycle
+ * belongs to the last week; an open unknown expense dated there belongs to no week, as the row
+ * list places it by its date.
  */
 export function buildOverview(
   record: SampleBudgetRecord,
@@ -91,10 +78,16 @@ export function buildOverview(
   timeZone: string = SETTINGS["calendar.time_zone"].default,
 ): OverviewData {
   const { cycle } = record;
-  const weekIndex = currentWeekIndex(cycle.firstDay, cycle.weeks, now);
-  const start = dayStart(cycle.firstDay) + (weekIndex - 1) * WEEK_DAYS * DAY_MS;
-  // The last week also takes any instant after the cycle's nominal end.
-  const end = weekIndex === cycle.weeks ? Infinity : start + WEEK_DAYS * DAY_MS;
+  const weekIndex = currentWeekIndex(cycle.firstDay, cycle.weeks, now, timeZone);
+  const weekNumber = (occurredAt: string) =>
+    weekNumberOf(cycle.firstDay, new Date(occurredAt), timeZone);
+  const weekOf = (occurredAt: string) =>
+    currentWeekIndex(cycle.firstDay, cycle.weeks, new Date(occurredAt), timeZone);
+  // A booked row of this week; the last week also takes any row after the cycle's nominal end.
+  const isThisWeek = (occurredAt: string) => {
+    const week = weekNumber(occurredAt);
+    return weekIndex === cycle.weeks ? week >= weekIndex : week === weekIndex;
+  };
   const today = localDate(now, timeZone);
   const isToday = (occurredAt: string) => localDate(new Date(occurredAt), timeZone) === today;
   let deductedVnd = 0;
@@ -108,7 +101,7 @@ export function buildOverview(
       record.limitAdjustments,
     );
     deductedVnd += base - weeklyLimitVnd;
-    const spentVnd = netSpentVnd(record, category.id, start, end);
+    const spentVnd = netSpentWhere(record, category.id, isThisWeek);
     const cycleSpentVnd = netSpentWhere(record, category.id, () => true);
     todaySpentVnd += netSpentWhere(record, category.id, isToday);
     return {
@@ -133,13 +126,18 @@ export function buildOverview(
   let weekSpentVnd = categories.reduce((sum, c) => sum + c.spentVnd, 0);
   let cycleSpentVnd = categories.reduce((sum, c) => sum + c.cycleSpentVnd, 0);
   const uncategorized = [
-    ...unbookedUnknownExpenses(record).map((a) => a.receipt),
-    ...unassignedForeignCardSpend(record),
+    ...unbookedUnknownExpenses(record).map((a) => ({
+      ...a.receipt,
+      inWeek: weekNumber(a.receipt.occurredAt) === weekIndex,
+    })),
+    ...unassignedForeignCardSpend(record).map((t) => ({
+      ...t,
+      inWeek: isThisWeek(t.occurredAt),
+    })),
   ];
-  for (const { amountVnd, occurredAt } of uncategorized) {
-    const at = Date.parse(occurredAt);
+  for (const { amountVnd, occurredAt, inWeek } of uncategorized) {
     cycleSpentVnd += amountVnd;
-    if (at >= start && at < end) weekSpentVnd += amountVnd;
+    if (inWeek) weekSpentVnd += amountVnd;
     if (isToday(occurredAt)) todaySpentVnd += amountVnd;
   }
   const ledger = [...record.transactions, ...fundingTransactions(record)];
@@ -155,7 +153,7 @@ export function buildOverview(
     cycleRemainingVnd: cycleTotalVnd - cycleSpentVnd,
     todaySpentVnd,
     todayInVnd: sumVnd(moneyIn.filter((t) => isToday(t.occurredAt))),
-    weekInVnd: sumVnd(moneyIn.filter((t) => weekOf(record, t.occurredAt) === weekIndex)),
+    weekInVnd: sumVnd(moneyIn.filter((t) => weekOf(t.occurredAt) === weekIndex)),
     cycleInVnd: sumVnd(moneyIn),
     bankAccounts: record.accounts.map(toPublicAccount),
     categories,
@@ -175,7 +173,7 @@ export function buildOverview(
         categoryId: t.categoryId,
         plannedItemId: null,
         cycleId: t.cycleId,
-        weekIndex: weekOf(record, t.occurredAt),
+        weekIndex: weekOf(t.occurredAt),
         linkedTransactionId: null,
         adjustmentOf: null,
         ...("fundingCode" in t ? { fundingCode: t.fundingCode } : {}),

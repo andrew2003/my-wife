@@ -4,7 +4,8 @@ import {
   type EventEnvelope,
   type SettingKey,
 } from "@my-wife/contracts";
-import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
+import { localDayEnd, weekNumberOf } from "./cycle-week";
 import { deductionOf } from "./deduction";
 import { weeklyLimitsForRecord } from "./cycle-plan";
 import { writeOffOverdueReceivables } from "./debts";
@@ -154,19 +155,6 @@ export function weekIndexOf(cycleFirstDay: string, firstDay: string): number | u
   return days / WEEK_DAYS + 1;
 }
 
-/** Pure: `netSpentWhere` for the instants in `[start, end)` (epoch ms). */
-export function netSpentVnd(
-  record: Pick<SampleBudgetRecord, "cycle" | "transactions">,
-  categoryId: string,
-  start: number,
-  end: number,
-): number {
-  return netSpentWhere(record, categoryId, (occurredAt) => {
-    const at = Date.parse(occurredAt);
-    return at >= start && at < end;
-  });
-}
-
 /**
  * Pure: spending of one category of the current cycle, over the transactions whose instant
  * `isInWindow` accepts. A refund restores the category by `restoredVnd` (spec 10 section 5); one
@@ -196,7 +184,7 @@ export function netSpentWhere(
 }
 
 /**
- * Pure: per-category limit and spending of one week (UTC days, as schedule defines the week).
+ * Pure: per-category limit and spending of one week (local dates in `timeZone`).
  * The limit already carries the deductions of earlier weeks; refunds restore their category.
  */
 export function weekRows(
@@ -204,12 +192,13 @@ export function weekRows(
   weekIndex: number,
   firstDay: string,
   roundingVnd: number,
+  timeZone: string = SETTINGS["calendar.time_zone"].default,
 ): WeeklyCategoryRow[] {
-  const start = dayStart(firstDay);
-  const end = start + WEEK_DAYS * DAY_MS;
+  const inWeek = (occurredAt: string) =>
+    weekNumberOf(firstDay, new Date(occurredAt), timeZone) === 1;
   return record.categories.map((c) => {
     const base = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
-    const spentVnd = netSpentVnd(record, c.id, start, end);
+    const spentVnd = netSpentWhere(record, c.id, inWeek);
     return {
       categoryId: c.id,
       priority: c.priority,
@@ -232,7 +221,7 @@ export interface WeekClosedDeps {
 
 /**
  * Handles `week.closed` from schedule (spec 10 section 8). For each category, spending of the
- * closed week (UTC days, as schedule defines the week) is compared with the effective weekly
+ * closed week (local dates in the user's time zone) is compared with the effective weekly
  * limit. The result, the deductions and an audit record are stored atomically once per
  * (cycle, week); a second delivery detects nothing. `overspend.detected` has the deterministic
  * id `overspend-<cycleId>-<weekIndex>-<categoryId>`; a failed publish is retried by the next
@@ -292,9 +281,10 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
     roundingVnd: number,
     needMode: NeedOverspendMode,
     deductionPercent: number,
+    timeZone: string,
     newId: (categoryId: string) => string,
   ): WeekCloseOutcome => {
-    const rows = weekRows(record, weekIndex, firstDay, roundingVnd);
+    const rows = weekRows(record, weekIndex, firstDay, roundingVnd, timeZone);
     // Exceptions claimed before the close fund the excess from the contingency fund; the funded
     // part is neither penalized nor deducted from a later limit (spec 10 section 8).
     const claimed = new Set(
@@ -357,12 +347,16 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
 
     const settings = (await deps.readSettings?.(event.userId)) ?? {};
     // Overdue receivables become expenses before the week is compared with its limits (spec 10
-    // section 6); booked at the end of the closing week so they count in it.
+    // section 6); booked at the end of the closing week's last local day so they count in it.
+    const timeZone = timeZoneFrom(settings);
+    const lastDay = new Date(dayStart(payload.firstDay) + (WEEK_DAYS - 1) * DAY_MS)
+      .toISOString()
+      .slice(0, 10);
     await writeOffOverdueReceivables(
       { store: deps.store, now: deps.now, newId, publish: deps.publish, settings },
       event.userId,
       deps.now(),
-      new Date(dayStart(payload.firstDay) + WEEK_DAYS * DAY_MS - 1),
+      localDayEnd(lastDay, timeZone),
     );
     const fresh = (await deps.store.find(event.userId)) ?? record;
     const rounding = settings["budget.weekly_limit_rounding_vnd"];
@@ -378,6 +372,7 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
         ? mode
         : SETTINGS["penalty.need_overspend_mode"].default,
       percentFrom(settings),
+      timeZone,
       (categoryId) => `os-${cycleId}-${weekIndex}-${categoryId}`,
     );
 
