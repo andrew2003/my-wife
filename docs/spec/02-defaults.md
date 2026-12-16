@@ -101,6 +101,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `schedule.long_session_suggest_break_hours` | 2 | user | schedule |
 | `schedule.special_mode_days_per_cycle` | 5 | user | schedule (sick, travel, holiday) |
 | `schedule.sick_retroactive_hours` | 24 | user | schedule |
+| `schedule.days_range_max_days` | 42 | user | schedule |
 | `schedule.leave_per_week` | 2 | user | schedule (leave requests for monitored blocks) |
 | `monitor.heartbeat_interval_seconds` | 10 | admin | monitor |
 | `monitor.heartbeat_missing_seconds` | 30 | user | monitor |

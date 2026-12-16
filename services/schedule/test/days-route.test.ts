@@ -75,7 +75,12 @@ describe("GET /timetable-rows/days", () => {
   it("marks a day off", async () => {
     const { app, get, row } = await setup();
     await row({});
-    await app.inject({ method: "POST", url: "/days-off", headers: H, payload: { date: "2026-12-17" } });
+    await app.inject({
+      method: "POST",
+      url: "/days-off",
+      headers: H,
+      payload: { date: "2026-12-17" },
+    });
     const days = (await get("?from=2026-12-17&to=2026-12-17")).json().data.days;
     expect(days[0]).toMatchObject({ dayOff: true, outcome: "nothing_yet", blocks: [] });
   });

@@ -657,7 +657,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!q.success || q.data.from > q.data.to) return fail(reply, 400, "schedule.invalid_request");
     const { from, to } = q.data;
     const raw = await readSettings(userId);
-    const intSetting = (key: "schedule.days_range_max_days" | "monitor.late_start_grace_minutes") => {
+    const intSetting = (
+      key: "schedule.days_range_max_days" | "monitor.late_start_grace_minutes",
+    ) => {
       const v = raw[key];
       return typeof v === "number" && Number.isInteger(v) && v >= 0
         ? v
@@ -670,7 +672,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (span > maxDays) return fail(reply, 400, "schedule.invalid_request");
     const at = now();
     const days = Array.from({ length: span }, (_, i) => {
-      const date = new Date(Date.parse(`${from}T00:00:00Z`) + i * DAY_MS).toISOString().slice(0, 10);
+      const date = new Date(Date.parse(`${from}T00:00:00Z`) + i * DAY_MS)
+        .toISOString()
+        .slice(0, 10);
       const blocks = buildDayBlocks(
         dayBlocksDeps(),
         userId,

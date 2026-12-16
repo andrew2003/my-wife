@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { BlockStateSchema, DayTimetableResponseSchema, DaysQuerySchema, DaysResponseSchema } from "../src";
+import {
+  BlockStateSchema,
+  DayTimetableResponseSchema,
+  DaysQuerySchema,
+  DaysResponseSchema,
+} from "../src";
 
 const occurrence = {
   id: "t1",
@@ -22,7 +27,10 @@ const block = (over: Record<string, unknown> = {}) => ({
   occurrence,
   ...over,
 });
-const reply = (b: unknown) => ({ ok: true, data: { date: "2026-12-16", dayOff: false, blocks: [b] } });
+const reply = (b: unknown) => ({
+  ok: true,
+  data: { date: "2026-12-16", dayOff: false, blocks: [b] },
+});
 
 describe("DayTimetableResponseSchema", () => {
   const table: [string, unknown, boolean][] = [
@@ -44,7 +52,18 @@ describe("DayTimetableResponseSchema", () => {
     ["unknown state", reply(block({ occurrence: { ...occurrence, state: "late" } })), false],
     ["negative lateness", reply(block({ occurrence: { ...occurrence, minutesLate: -1 } })), false],
     ["missing occurrence", reply(block({ occurrence: undefined })), false],
-    ["bad check-in kind", reply(block({ occurrence: { ...occurrence, routine: { routineId: "x", checkinKind: "qr", reminderAt: null } } })), false],
+    [
+      "bad check-in kind",
+      reply(
+        block({
+          occurrence: {
+            ...occurrence,
+            routine: { routineId: "x", checkinKind: "qr", reminderAt: null },
+          },
+        }),
+      ),
+      false,
+    ],
   ];
   it.each(table)("%s", (_n, value, ok) => {
     expect(DayTimetableResponseSchema.safeParse(value).success).toBe(ok);
@@ -69,7 +88,11 @@ describe("DaysResponseSchema", () => {
   });
   const table: [string, unknown, boolean][] = [
     ["a day with blocks", reply([entry()]), true],
-    ["a day off with none", reply([entry({ dayOff: true, outcome: "nothing_yet", blocks: [] })]), true],
+    [
+      "a day off with none",
+      reply([entry({ dayOff: true, outcome: "nothing_yet", blocks: [] })]),
+      true,
+    ],
     ["unknown outcome", reply([entry({ outcome: "great" })]), false],
     ["bad date", reply([entry({ date: "16/12" })]), false],
   ];

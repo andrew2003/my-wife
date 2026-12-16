@@ -7,13 +7,24 @@ import {
   SpecialModePeriodSchema,
   TaskSchema,
 } from "./entities";
-import { CheckinKindSchema, PhotoGradeSchema, RoutineLevelSchema, SpecialModeKindSchema } from "./enums";
+import {
+  CheckinKindSchema,
+  PhotoGradeSchema,
+  RoutineLevelSchema,
+  SpecialModeKindSchema,
+} from "./enums";
 
 export const CreateTaskRequestSchema = TaskSchema.omit({
   id: true,
   state: true,
   carriedCount: true,
-}).partial({ window: true, energyLevel: true, definitionOfDone: true, parentRecurrenceId: true, estimatedMinutes: true });
+}).partial({
+  window: true,
+  energyLevel: true,
+  definitionOfDone: true,
+  parentRecurrenceId: true,
+  estimatedMinutes: true,
+});
 export const CreateTaskResponseSchema = okOrError(z.object({ task: TaskSchema }));
 
 export const StartTaskRequestSchema = z.object({ taskId: IdSchema });
@@ -28,7 +39,10 @@ export const PlanWeekResponseSchema = okOrError(
   }),
 );
 
-export const PickTopTasksRequestSchema = z.object({ date: IsoDateSchema, taskIds: z.array(IdSchema) });
+export const PickTopTasksRequestSchema = z.object({
+  date: IsoDateSchema,
+  taskIds: z.array(IdSchema),
+});
 export const RhythmResponseSchema = okOrError(z.object({ entry: DailyRhythmEntrySchema }));
 
 export const StartSpecialModeRequestSchema = z.object({
@@ -70,7 +84,14 @@ export const WakeGradeResultSchema = z.object({
 
 export const SolarLunarConversionRequestSchema = z.object({
   solar: IsoDateSchema.optional(),
-  lunar: z.object({ year: z.number().int(), month: z.number().int().min(1).max(12), day: z.number().int().min(1).max(30), leap: z.boolean() }).optional(),
+  lunar: z
+    .object({
+      year: z.number().int(),
+      month: z.number().int().min(1).max(12),
+      day: z.number().int().min(1).max(30),
+      leap: z.boolean(),
+    })
+    .optional(),
 });
 
 /** State of one block on one day (ADR 0046). */
@@ -125,7 +146,12 @@ export const DayTimetableResponseSchema = okOrError(
   z.object({ date: IsoDateSchema, dayOff: z.boolean(), blocks: z.array(DayBlockSchema) }),
 );
 
-export const DayOutcomeSchema = z.enum(["all_done", "something_late", "in_progress", "nothing_yet"]);
+export const DayOutcomeSchema = z.enum([
+  "all_done",
+  "something_late",
+  "in_progress",
+  "nothing_yet",
+]);
 
 export const DaysQuerySchema = z.object({ from: IsoDateSchema, to: IsoDateSchema });
 

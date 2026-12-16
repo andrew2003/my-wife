@@ -9,7 +9,11 @@ import {
   TimeRangeSchema,
   WeekdaySchema,
 } from "../common";
-import { CommandNameSchema, CommandOverrideSchema, CustomCommandInputSchema } from "../commands/entities";
+import {
+  CommandNameSchema,
+  CommandOverrideSchema,
+  CustomCommandInputSchema,
+} from "../commands/entities";
 import { SupervisionLevelSchema } from "../monitor/enums";
 import { NeedOverspendModeSchema } from "../rules/enums";
 import { PenaltyThresholdSchema } from "../rules/entities";
