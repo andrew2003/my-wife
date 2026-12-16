@@ -26,6 +26,7 @@ import {
   createMemoryTicketStore,
   createMemoryUrgentStore,
   endMonitoring,
+  findOpenTicket,
   giveReason,
   recordHeartbeat,
   runGapCheck,
@@ -173,6 +174,12 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     const s = await endMonitoring(monitor, userId, (req.params as { id: string }).id);
     if (!s) return fail(reply, 404, "monitor.session_not_found");
     return { ok: true, data: { sessionId: s.id, endedAt: s.endedAt } };
+  });
+
+  app.get("/tickets/open", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "monitor.unauthenticated");
+    return { ok: true, data: { ticket: await findOpenTicket(monitor, userId, monitor.now()) } };
   });
 
   app.post("/reasons", async (req, reply) => {

@@ -273,7 +273,7 @@ Artboard: `Focus`.
 | Leave with a reason | `POST /api/tasks/:id/leave` | schema missing | schedule | C |
 | Heartbeat and presence signal | `POST /api/monitor/heartbeat` | `HeartbeatRequestSchema` | monitor | OK |
 | Distraction count, fault points of this session, session log | none | none | monitor | R (gap B-19) |
-| Urgent prompt: open ticket and seconds left | `GET /api/monitor/tickets/open` (called by the current web) | no such monitor route | monitor | R (gap B-19) |
+| Urgent prompt: open ticket and seconds left | `GET /api/monitor/tickets/open` (called by the current web) | `OpenReasonTicketResponseSchema` | monitor | OK (ADR 0053) |
 | Urgent prompt: reason choices and send | `POST /api/monitor/reasons` | `GiveReasonRequestSchema` | monitor | OK |
 | Camera status and note | browser | none | web | LOCAL |
 | "View faults and penalties" | navigation | none | web | OK |
@@ -494,7 +494,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-16 | No route to delete a timetable row | timetable sheet | schedule |
 | B-17 | No read route for the timetable problems (overlap, completeness) with field links | timetable sheet | schedule |
 | B-18 | No export to Google Sheets (timetable and budget history) and no sheet link | timetable sheet, budget history | sync |
-| B-19 | Focus session lacks distraction count, session fault points, session log and the open urgent ticket (`/api/monitor/tickets/open` does not exist) | focus session | monitor |
+| B-19 | Focus session lacks distraction count, session fault points and session log (the open urgent ticket is served, ADR 0053) | focus session | monitor |
 | B-20 | An anomaly has no amount, time or title; the web would need one receipt call per anomaly | budget unusual transactions | budget |
 | B-21 | A fault has no fact line (block, interval) and a penalty has no week reference | budget faults | rules |
 | B-22 | No evidence catalogue (accepted evidence kinds per fault type) | budget faults | rules |
