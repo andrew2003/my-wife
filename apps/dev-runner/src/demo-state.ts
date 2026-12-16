@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { SETTINGS, type ChannelKind, type CycleState, type SettingKey } from "@my-wife/contracts";
 import { buildSampleBudget, DEFAULT_SAMPLE_TOTAL_VND } from "@my-wife/budget";
 import type { IdentityStore } from "@my-wife/identity";
+import { DEMO_SCHEDULE_SETTINGS } from "@my-wife/schedule";
 
 /** Fixed ids make the reset repeatable: the same demo user is rewritten, never duplicated. */
 export const DEMO_USER_ID = "0190a0a0-0000-7000-8000-0000000000d1";
@@ -110,6 +111,7 @@ const DAY_MS = 86_400_000;
 export function buildDemoState(now: Date): DemoState {
   const settings: Partial<Record<SettingKey, unknown>> = {
     "notify.channel": "telegram",
+    ...DEMO_SCHEDULE_SETTINGS,
   };
   const weeks = SETTINGS["budget.cycle_weeks"].default as number;
   const rounding = SETTINGS["budget.weekly_limit_rounding_vnd"].default as number;

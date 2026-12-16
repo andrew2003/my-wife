@@ -58,7 +58,13 @@ export function deriveBlockState(i: StateInput): { state: BlockState; minutesLat
       minutesLate: t.startedAtMs === null ? null : lateMinutes(t.startedAtMs, i.startMs),
     };
   }
-  if (t && t.state !== "planned") return { state: "missed", minutesLate: null };
+  // A task given up after it started keeps how late it started; one never started has none.
+  if (t && t.state !== "planned") {
+    return {
+      state: "missed",
+      minutesLate: t.startedAtMs === null ? null : lateMinutes(t.startedAtMs, i.startMs),
+    };
+  }
   if (i.nowMs < i.startMs) return { state: "upcoming", minutesLate: null };
   if (i.nowMs < i.endMs)
     return { state: "in_progress", minutesLate: lateMinutes(i.nowMs, i.startMs) };

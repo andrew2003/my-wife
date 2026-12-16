@@ -96,7 +96,12 @@ import {
   type WakeStore,
 } from "./wake";
 import { buildDayBlocks, type DayBlocksDeps } from "./day-blocks";
-import { createTimetableRows, type RowContext, type SaveResult } from "./timetable-rows";
+import {
+  createTimetableRows,
+  type RowContext,
+  type SaveResult,
+  type TimetableRows,
+} from "./timetable-rows";
 import { addDays } from "./week-plan";
 import {
   covers,
@@ -127,6 +132,8 @@ export type ScheduleDeps = ServiceDeps & {
   sessionStore?: SessionStore;
   /** Granted leave storage port; in memory until the Drizzle store lands. */
   leaveStore?: LeaveStore;
+  /** Timetable rows and days off storage port; in memory for now. */
+  timetableRows?: TimetableRows;
   /** Fault and overspend ledger copies for the weekly review; in memory for now. */
   ledgerStore?: LedgerStore;
   /** `sleep_night` storage port; in memory until the Drizzle store lands. */
@@ -195,7 +202,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     now,
     cycleFirstDays: (userId) => ledgers.cycleFirstDays(userId),
   };
-  const timetableRows = createTimetableRows();
+  const timetableRows = deps.timetableRows ?? createTimetableRows();
   const periods: SpecialModePeriod[] = [];
   /** Faults waived because they fall in a special-mode period: `userId:faultId` -> period id. */
   const specialWaivers = new Map<string, string>();

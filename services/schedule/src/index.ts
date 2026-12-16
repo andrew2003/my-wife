@@ -1,5 +1,17 @@
 export { createApp, SERVICE_NAME } from "./app";
 export type { ScheduleDeps } from "./app";
-export { seedDemoWeek, type DemoWeekDeps } from "./demo-seed";
+export {
+  DEMO_SCHEDULE_SETTINGS,
+  seedDemoSchedule,
+  seedDemoWeek,
+  type DemoScheduleDeps,
+  type DemoWeekDeps,
+  type ScheduleDemoStores,
+} from "./demo-seed";
 export { createMemoryPlanStore, type PlanStore } from "./plan";
+export { createMemoryLedgerStore, type LedgerStore } from "./review";
+export { createMemoryRoutineStore, type RoutineStore } from "./routines";
+export { createMemorySessionStore, type SessionStore } from "./sessions";
 export { createSettingsReader } from "./settings";
+export { createTimetableRows, type TimetableRows } from "./timetable-rows";
+export { createMemoryWakeStore, type WakeStore } from "./wake";
