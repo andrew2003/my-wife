@@ -54,6 +54,8 @@ export interface UnknownSpendDeps {
   /** Reads the receipt facts from ingest; undefined when it cannot be read. */
   readReceipt: (userId: string, receiptId: string) => Promise<UnknownReceipt | undefined>;
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
+  /** Shared with the deadline job and the retry; see `createResolutionAnnouncer`. */
+  announce?: ReturnType<typeof createResolutionAnnouncer>;
 }
 
 const HOUR_MS = 3_600_000;
@@ -175,10 +177,73 @@ export function pickWantCategory<
   return wants.find(room) ?? wants[0];
 }
 
+/**
+ * Publishes the events still owed by a resolved anomaly: `txn.recorded` (when it booked money),
+ * then `anomaly.resolved`, each marked once sent. A call that overlaps a running one for the same
+ * anomaly joins it, so the web answer and the retry never send the same event side by side.
+ */
+export function createResolutionAnnouncer(
+  deps: Pick<UnknownSpendDeps, "store" | "publish">,
+): (userId: string, anomalyId: string, at: Date) => Promise<void> {
+  const running = new Map<string, Promise<void>>();
+
+  const send = async (userId: string, anomalyId: string, at: Date) => {
+    const record = await deps.store.find(userId);
+    const a = record?.anomalies.find((x) => x.id === anomalyId);
+    if (!record || !a || a.state !== "resolved" || a.resolvedAnnounced) return;
+    const txn = record.transactions.find((t) => t.id === a.transactionId);
+    if (txn && !txn.announced) {
+      await deps.publish(txnRecordedEvent(userId, txn));
+      await deps.store.markTransactionAnnounced(userId, txn.id);
+    }
+    await deps.publish({
+      id: `anomaly-resolved-${a.id}`,
+      type: "anomaly.resolved",
+      occurredAt: at.toISOString(),
+      userId,
+      schemaVersion: 1,
+      payload: { anomalyId: a.id, resolution: resolutionOf(a) },
+    } as EventEnvelope);
+    await deps.store.markAnomalyResolvedAnnounced(userId, a.id);
+  };
+
+  return (userId, anomalyId, at) => {
+    const key = JSON.stringify([userId, anomalyId]);
+    let sending = running.get(key);
+    if (!sending) {
+      sending = send(userId, anomalyId, at).finally(() => running.delete(key));
+      running.set(key, sending);
+    }
+    return sending;
+  };
+}
+
+/**
+ * Sends the events owed by every resolved anomaly, however it was resolved. A failure leaves that
+ * anomaly owed for the next run and does not stop the others.
+ */
+export function createOwedResolutionRetry(deps: {
+  store: SampleBudgetStore;
+  announce: ReturnType<typeof createResolutionAnnouncer>;
+  onError: (err: unknown, anomalyId: string) => void;
+}) {
+  return async (now: Date): Promise<void> => {
+    for (const { userId, anomalyId } of await deps.store.listOwedResolutions()) {
+      try {
+        await deps.announce(userId, anomalyId, now);
+      } catch (err) {
+        deps.onError(err, anomalyId);
+      }
+    }
+  };
+}
+
 export interface UnknownDeadlineDeps {
   store: SampleBudgetStore;
   newId: () => string;
   publish: (event: EventEnvelope) => void | Promise<void>;
+  /** Shared with the answer handlers so one anomaly is never announced twice at once. */
+  announce?: ReturnType<typeof createResolutionAnnouncer>;
 }
 
 /**
@@ -191,6 +256,8 @@ export interface UnknownDeadlineDeps {
  * deadline, with an audit record and `anomaly.resolved` with resolution `closed:<reason>`.
  */
 export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
+  const announce = deps.announce ?? createResolutionAnnouncer(deps);
+
   async function run(userId: string, now: Date): Promise<{ booked: number }> {
     const record = await deps.store.find(userId);
     if (!record) return { booked: 0 };
@@ -223,20 +290,7 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
     for (const a of fresh?.anomalies ?? []) {
       if (a.state !== "resolved" || a.resolvedAnnounced) continue;
       if (!a.resolvedByDeadline && !a.closedReason) continue;
-      const txn = fresh!.transactions.find((t) => t.id === a.transactionId);
-      if (txn && !txn.announced) {
-        await deps.publish(txnRecordedEvent(userId, txn));
-        await deps.store.markTransactionAnnounced(userId, txn.id);
-      }
-      await deps.publish({
-        id: `anomaly-resolved-${a.id}`,
-        type: "anomaly.resolved",
-        occurredAt: now.toISOString(),
-        userId,
-        schemaVersion: 1,
-        payload: { anomalyId: a.id, resolution: resolutionOf(a) },
-      } as EventEnvelope);
-      await deps.store.markAnomalyResolvedAnnounced(userId, a.id);
+      await announce(userId, a.id, now);
     }
     return { booked };
   }
@@ -256,6 +310,7 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
  */
 export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
   const offered = (record: SampleBudgetRecord) => offeredCategories(record.categories);
+  const announce = deps.announce ?? createResolutionAnnouncer(deps);
 
   const announceOpened = async (userId: string, record: SampleBudgetRecord, a: AnomalyRecord) => {
     const question = {
@@ -284,23 +339,6 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
       payload: question,
     } as EventEnvelope);
     await deps.store.markAnomalyOpenedAnnounced(userId, a.id);
-  };
-
-  const announceResolved = async (userId: string, record: SampleBudgetRecord, a: AnomalyRecord) => {
-    const txn = record.transactions.find((t) => t.id === a.transactionId);
-    if (txn && !txn.announced) {
-      await deps.publish(txnRecordedEvent(userId, txn));
-      await deps.store.markTransactionAnnounced(userId, txn.id);
-    }
-    await deps.publish({
-      id: `anomaly-resolved-${a.id}`,
-      type: "anomaly.resolved",
-      occurredAt: deps.now().toISOString(),
-      userId,
-      schemaVersion: 1,
-      payload: { anomalyId: a.id, resolution: resolutionOf(a) },
-    } as EventEnvelope);
-    await deps.store.markAnomalyResolvedAnnounced(userId, a.id);
   };
 
   async function onReceiptUnknown(event: EventEnvelope): Promise<void> {
@@ -377,11 +415,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
         booked = { status: "booked", categoryId: category.id, transactionId: txn.id };
       }
     }
-    const fresh = await deps.store.find(userId);
-    const stored = fresh?.anomalies.find((a) => a.id === anomaly.id);
-    if (fresh && stored && stored.state === "resolved" && !stored.resolvedAnnounced) {
-      await announceResolved(userId, fresh, stored);
-    }
+    await announce(userId, anomaly.id, deps.now());
     return booked ?? { status: "already_answered" };
   }
 

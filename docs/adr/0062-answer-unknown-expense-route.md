@@ -32,6 +32,7 @@ A refusal changes no money and writes no audit record.
 
 ## Consequences
 
-- If publishing fails after the booking, the request fails with 500. Posting again books nothing,
-  publishes the owed events and answers 409.
-- The chat question stays pending in `notify` after a web answer; a later chat reply books nothing.
+- If publishing fails after the booking, the request fails with 500. `budget` sends the owed
+  events again on a timer (#870); posting again also books nothing, sends them and answers 409.
+- `notify` consumes `anomaly.resolved` and cancels the pending question of that anomaly, matched on
+  the user, the `budget` source and the question's `subjectRef` (`anomaly:<id>`).

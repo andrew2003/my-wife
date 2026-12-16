@@ -5,12 +5,17 @@ import {
   PushSubscriptionRequestSchema,
   SyncActionItemsRequestSchema,
   type CommandDefinition,
+  type EventEnvelope,
 } from "@my-wife/contracts";
 import type { ActionItemService } from "./action-items/action-item-service";
 import { suggestCommands } from "./commands/menu";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { inboxKey, InMemoryInbox, type Inbox, type InboxEntry } from "./dispatch/dispatcher";
-import { InMemoryQuestionStore, type QuestionStore } from "./questions/question-service";
+import {
+  closeResolvedQuestion,
+  InMemoryQuestionStore,
+  type QuestionStore,
+} from "./questions/question-service";
 import { InvalidBotCredentialError, type TelegramBotService } from "./channels/telegram-bots";
 import { type DiscordBotService } from "./channels/discord-bots";
 import { InvalidPushEndpointError, type PushService } from "./push/push-service";
@@ -86,6 +91,9 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   });
   const inbox = deps.inbox ?? new InMemoryInbox();
   const questionStore = deps.questionStore ?? new InMemoryQuestionStore();
+  app.decorate("onAnomalyResolved", async (event: EventEnvelope) =>
+    closeResolvedQuestion(questionStore, event),
+  );
   {
     const questionOf = (userId: string, entry: InboxEntry) => {
       const { id, class: cls } = entry.message;
@@ -325,4 +333,11 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     });
   }
   return app;
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Consumer of `anomaly.resolved`; closes the pending chat question. Wired by main.ts. */
+    onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
+  }
 }
