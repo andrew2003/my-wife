@@ -1,4 +1,4 @@
-import type { ActionItem, CalendarProvider } from "@my-wife/contracts";
+import type { ActionItem, CalendarProvider, CalendarProviderStatus } from "@my-wife/contracts";
 import {
   actionItemsFor,
   failedRow,
@@ -30,6 +30,8 @@ export type CalendarCoordinatorDeps = {
   content(userId: string): Promise<CalendarContent>;
   /** The user's `sync.calendar_auto_interval_minutes`. */
   autoIntervalMinutes(userId: string): Promise<number>;
+  /** Whether the user has a working link or credentials for the provider; default: not connected. */
+  connected?(userId: string, provider: CalendarProvider): Promise<boolean>;
 };
 
 /** Applies the one content setting to the schedule; the result is the same for every provider. */
@@ -57,6 +59,21 @@ export class CalendarCoordinator {
       if (r) out[p] = r;
     }
     return out;
+  }
+
+  /** Connection state per provider for the schedule chips (ADR 0050); no error text. */
+  async connectionStatus(
+    userId: string,
+  ): Promise<Record<CalendarProvider, CalendarProviderStatus>> {
+    const one = async (p: CalendarProvider): Promise<CalendarProviderStatus> => {
+      const r = this.results.get(`${userId}:${p}`);
+      return {
+        connected: (await this.deps.connected?.(userId, p)) ?? false,
+        lastSyncedAt: r?.at ?? null,
+        lastResult: r ? (r.ok ? "ok" : "failed") : null,
+      };
+    };
+    return { google: await one("google"), apple: await one("apple") };
   }
 
   /** The latest reconciliation table: web count and, per provider, what was repaired. */
