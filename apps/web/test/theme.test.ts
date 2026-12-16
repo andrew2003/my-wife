@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   MODES,
+  PALETTES,
   SKINS,
   contrastRatio,
   generateTokensCss,
@@ -97,5 +98,24 @@ describe("hex colors live only in the token source", () => {
       );
     const offenders = files.filter((f) => /#[0-9a-fA-F]{3,8}\b/.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("accent text of the canvas", () => {
+  it.each([
+    ["navy", "#16204A", "#8FD0F5"],
+    ["hanfu", "#27407F", "#B8D6F7"],
+    ["silver", "#2A368F", "#B9C1FF"],
+    ["street", "#0B0B10", "#9DB1FF"],
+  ] as const)("is the canvas ink in the %s skin, light and dark", (skin, light, dark) => {
+    expect(PALETTES[skin].light.accentText).toBe(light);
+    expect(PALETTES[skin].dark.accentText).toBe(dark);
+    for (const mode of ["light", "dark"] as const) {
+      const palette = PALETTES[skin][mode];
+      for (const background of [palette.bg, palette.surface]) {
+        expect(contrastRatio(palette.accentText, background)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(generateTokensCss()).toContain(`--mw-color-accent-text: ${dark};`);
   });
 });

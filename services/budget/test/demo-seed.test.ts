@@ -109,3 +109,39 @@ describe("demo user budget routes", () => {
     expect(res.statusCode).toBe(200);
   });
 });
+
+describe("seedDemoBudget on the canvas clock", () => {
+  /** Saturday 2026-11-28 09:35 in Asia/Ho_Chi_Minh, the moment the artboards draw. */
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  async function overviewAt(now: Date) {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => now, locale: "en" });
+    const app = await createApp(config, { store, now: () => now });
+    const res = await app.inject({ method: "GET", url: "/budget/overview", headers });
+    const body = BudgetOverviewResponseSchema.parse(res.json());
+    if (!body.ok) throw new Error("no overview");
+    return body.data;
+  }
+
+  it("is in week 2 of the cycle that started on Monday 16 November", async () => {
+    const data = await overviewAt(CANVAS_NOW);
+    expect(data.cycle.firstDay).toBe("2026-11-16");
+    expect([data.weekIndex, data.cycle.weeks]).toEqual([2, 4]);
+    expect(data.cycleTotalVnd).toBe(10_000_000);
+    expect(data.weekLimitVnd).toBe(2_500_000);
+    expect(data.weekSpentVnd).toBe(260_000);
+  });
+
+  it.each([
+    ["just after the week began", "2026-11-23T00:00:00.000Z"],
+    ["Sunday late at night local", "2026-11-29T16:59:00.000Z"],
+  ])("spends in the current week and never in the future (%s)", async (_name, iso) => {
+    const data = await overviewAt(new Date(iso));
+    expect(data.weekIndex).toBe(2);
+    expect(data.weekSpentVnd).toBe(260_000);
+    for (const t of data.transactions) {
+      expect(Date.parse(t.occurredAt)).toBeLessThanOrEqual(Date.parse(iso));
+    }
+  });
+});

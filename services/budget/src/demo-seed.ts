@@ -47,21 +47,35 @@ const DEMO_DISHES: Record<"vi" | "en", MenuDish[]> = {
   ],
 };
 
+const DAY_MS = 86_400_000;
+/** What the `Budget` artboard shows as spent in the current week. */
+const DEMO_WEEK_SPENT_VND = 260_000;
+
+/** Monday 00:00 of the week of `at`, in UTC as `budget` counts the weeks of a cycle. */
+function weekMonday(at: Date): number {
+  const midnight = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
+  return midnight - ((at.getUTCDay() + 6) % 7) * DAY_MS;
+}
+
 /**
  * Gives the demo user a running cycle through the same store operations a real user goes
  * through (draft, approval, funding receipts, opening), so every step keeps its audit record.
+ * The cycle is in its second week, as on the canvas, with some spending in that week.
  * Idempotent: a user that already has a cycle is left as it is.
  */
 export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "exists"> {
   const { store, userId } = deps;
   if (await store.find(userId)) return "exists";
   const publish = deps.publish ?? (() => undefined);
-  const at = deps.now();
+  const now = deps.now();
+  const thisWeek = weekMonday(now);
+  // The cycle began on the Monday of last week; noon keeps that date in the user's time zone.
+  const at = new Date(thisWeek - 7 * DAY_MS + DAY_MS / 2);
 
   await createOnboardingHandler({
     store,
     locale: deps.locale,
-    now: deps.now,
+    now: () => at,
     newId: randomUUID,
     publish,
     readSettings: deps.readSettings,
@@ -101,6 +115,33 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
   }
   await store.openIfFunded(userId, cycle.id, transfers, at);
   await store.markOpenedAnnounced(userId);
+
+  const food = draft.categories.find((c) => c.key === "food");
+  if (food) {
+    // Never in the future: early on a Monday the spending is dated now.
+    const spentAt = new Date(Math.min(thisWeek + DAY_MS / 2, now.getTime()));
+    await store.recordTransaction(
+      userId,
+      cycle.id,
+      {
+        id: randomUUID(),
+        cycleId: cycle.id,
+        receiptId: `demo-spend-receipt-${cycle.id}`,
+        bankTransactionRef: `demo-spend-${cycle.id}`,
+        bankAccountId: food.bankAccountId,
+        direction: "out",
+        amountVnd: DEMO_WEEK_SPENT_VND,
+        occurredAt: spentAt.toISOString(),
+        memo: food.shortCode,
+        counterparty: null,
+        transactionType: "coded_unplanned",
+        reconciliationResult: "unplanned",
+        categoryId: food.id,
+        announced: true,
+      },
+      spentAt,
+    );
+  }
 
   if (deps.menus) {
     const menus = createWeeklyMenuService({

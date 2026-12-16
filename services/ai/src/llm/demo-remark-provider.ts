@@ -15,6 +15,16 @@ function inline(title: unknown, locale: Locale): string | undefined {
 
 /** The canvas sentence of each screen, filled from the request facts. */
 const SENTENCES: Record<string, Sentence> = {
+  // Dashboard artboard: the start of the next monitored block, an hour (9) or a time (14:30).
+  home: (facts, locale) => {
+    const start = facts.nextStart;
+    if (typeof start !== "number" && typeof start !== "string") return undefined;
+    if (locale === "en") {
+      return `You are up, honey? I have arranged today's schedule, we start at ${start}.`;
+    }
+    const time = typeof start === "number" ? `${start} giờ` : start;
+    return `Anh yêu dậy rồi à? Em xếp lịch hôm nay xong rồi nè, ${time} mình bắt đầu nha.`;
+  },
   // Schedule artboard: tasks today and the block after the running one.
   schedule: (facts, locale) => {
     const count = facts.tasksToday;

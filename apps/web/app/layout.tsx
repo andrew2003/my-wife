@@ -14,7 +14,7 @@ import "./topbar.css";
 import "./schedule.css";
 import "./routines.css";
 import "./focus.css";
-import "./dashboard.css";
+import "./home.css";
 import "./settings.css";
 import "./signin.css";
 

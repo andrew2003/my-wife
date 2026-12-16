@@ -70,3 +70,22 @@ describe("demo remark provider", () => {
     expect(res.text).toBe("hello");
   });
 });
+
+describe("demo remark of the home screen", () => {
+  const facts = { tasksDone: 1, tasksToday: 6, nextBlock: "Deep work block" };
+
+  it.each([
+    ["en", 9, "You are up, honey? I have arranged today's schedule, we start at 9."],
+    ["vi", 9, "Anh yêu dậy rồi à? Em xếp lịch hôm nay xong rồi nè, 9 giờ mình bắt đầu nha."],
+    ["en", "14:30", "You are up, honey? I have arranged today's schedule, we start at 14:30."],
+    ["vi", "14:30", "Anh yêu dậy rồi à? Em xếp lịch hôm nay xong rồi nè, 14:30 mình bắt đầu nha."],
+  ])("answers in %s with the canvas sentence (start %s)", async (locale, nextStart, text) => {
+    const data = await ask({ screen: "home", facts: { ...facts, nextStart }, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+
+  it("returns the localized fallback when no block is left to start", async () => {
+    const data = await ask({ screen: "home", facts, locale: "vi" });
+    expect(data).toEqual({ text: "Em ở đây với anh nè.", source: "fallback" });
+  });
+});

@@ -95,7 +95,7 @@ const nats = process.env.DEV_RUNNER_NO_NATS
 const runner = await startAll(config, {
   deps: { nats },
   identity: { store },
-  budget: { store: budgetStore, weeklyMenuStore: menuStore },
+  budget: { store: budgetStore, weeklyMenuStore: menuStore, ...(demoNow ? { now } : {}) },
   schedule: {
     planStore,
     sessionStore: scheduleStores.sessions,

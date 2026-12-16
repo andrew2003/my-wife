@@ -266,3 +266,10 @@ describe("canvas demo seed", () => {
     });
   });
 });
+
+describe("canvas demo clock", () => {
+  it("is passed to the budget service by the dev runner entry point", () => {
+    const main = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
+    expect(main).toMatch(/budget: \{[^}]*demoNow \? \{ now \} : \{\}/);
+  });
+});

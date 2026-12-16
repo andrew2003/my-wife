@@ -57,19 +57,25 @@ export interface ChipProps {
   tone?: "neutral" | "success" | "warning" | "danger";
   /** When set the chip is a button and gets the touch size. */
   onClick?: () => void;
+  /** Screen colours of the chip, on top of the shared shape. */
+  className?: string;
   children: ReactNode;
 }
 
-export function Chip({ tone = "neutral", onClick, children }: ChipProps) {
+export function Chip({ tone = "neutral", onClick, className, children }: ChipProps) {
   const toneClass = tone !== "neutral" && `mw-chip-${tone}`;
   if (onClick) {
     return (
-      <button type="button" onClick={onClick} className={cx("mw-chip-button", toneClass)}>
+      <button
+        type="button"
+        onClick={onClick}
+        className={cx("mw-chip-button", toneClass, className)}
+      >
         {children}
       </button>
     );
   }
-  return <span className={cx("mw-chip", toneClass)}>{children}</span>;
+  return <span className={cx("mw-chip", toneClass, className)}>{children}</span>;
 }
 
 export interface SegmentedOption {
