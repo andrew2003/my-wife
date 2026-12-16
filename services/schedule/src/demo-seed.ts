@@ -1,5 +1,6 @@
 import type { SettingKey, Weekday } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
+import { todayOf } from "./carry-over";
 import type { PlanStore, PlanTask, TaskState } from "./plan";
 import { zonedInstant, zoneSetting, type LedgerStore } from "./review";
 import type { RoutineStore } from "./routines";
@@ -219,15 +220,17 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
   const nowMs = deps.now().getTime();
   const rowOf = Object.fromEntries(ROWS.map((r) => [r.key, r])) as Record<RowKey, RowSpec>;
 
+  const ctx = { today: todayOf(deps.now(), zone) };
   for (const r of ROWS) {
-    stores.timetableRows.create(userId, {
+    const body = {
       start: r.start,
       end: r.end,
       name: names.rows[r.key],
       type: r.type,
       monitored: r.monitored,
       repeatDays: r.repeatDays,
-    });
+    };
+    stores.timetableRows.create(userId, body, ctx);
   }
 
   let seq = 0;

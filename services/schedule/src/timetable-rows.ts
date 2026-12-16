@@ -78,16 +78,14 @@ export function readRowInput(body: unknown): { input: RowInput; problems: RowPro
   };
 }
 
+const intersects = (a: { start: string; end: string }, b: { start: string; end: string }) =>
+  minutes(a.start) < minutes(b.end) && minutes(b.start) < minutes(a.end);
+
 /** Overlap errors against the other saved rows: same weekday and intersecting times. */
 export function findOverlaps(input: RowInput, others: TimetableRow[]): RowProblem[] {
   const problems: RowProblem[] = [];
   for (const day of input.repeatDays) {
-    const clash = others.find(
-      (o) =>
-        o.repeatDays.includes(day) &&
-        minutes(input.start) < minutes(o.end) &&
-        minutes(o.start) < minutes(input.end),
-    );
+    const clash = others.find((o) => o.repeatDays.includes(day) && intersects(input, o));
     if (clash) problems.push({ code: "overlap", field: "start", day, otherRowId: clash.id });
   }
   return problems;
@@ -132,14 +130,18 @@ export type RemoveResult =
 
 export interface TimetableRows {
   list(userId: string, ctx: RowContext): TimetableRow[];
-  create(userId: string, body: unknown): SaveResult;
+  /** Saves a new row; changes already due are applied first, so a removed slot is free. */
+  create(userId: string, body: unknown, ctx: Pick<RowContext, "today">): SaveResult;
   open(userId: string, id: string, ctx: RowContext): TimetableRow | undefined;
   save(userId: string, id: string, body: unknown, ctx: RowContext): SaveResult;
   /** Deletes an open row; a monitored one waits for the next week start. */
   remove(userId: string, id: string, ctx: RowContext): RemoveResult;
   /** Removes a pending change; undefined when the row is unknown or has none. */
   cancelPending(userId: string, id: string, ctx: RowContext): TimetableRow | undefined;
-  /** Blocks that appear on the weekday of `date`, ordered by start; none on a day off. */
+  /**
+   * Blocks that appear on the weekday of `date`, ordered by start; none on a day off.
+   * A deleted row stays on the days before its removal.
+   */
   on(userId: string, date: string): TimetableRow[];
   isDayOff(userId: string, date: string): boolean;
   daysOff(userId: string): string[];
@@ -151,16 +153,24 @@ export function createTimetableRows(): TimetableRows {
   const byUser = new Map<string, TimetableRow[]>();
   const offByUser = new Map<string, Set<string>>();
   const rowsOf = (u: string) => byUser.get(u) ?? [];
-  const drop = (userId: string, id: string) =>
+  /** Deleted rows, oldest removal first, kept so that past days stay as they were. */
+  const removedByUser = new Map<string, Array<{ row: TimetableRow; removedFrom: string }>>();
+  /** Takes a row off the sheet; it no longer shows from the local date `removedFrom` on. */
+  const drop = (userId: string, row: TimetableRow, removedFrom: string) => {
+    removedByUser.set(userId, [
+      ...(removedByUser.get(userId) ?? []),
+      { row: { ...row, locked: true, pendingChange: null }, removedFrom },
+    ]);
     byUser.set(
       userId,
-      rowsOf(userId).filter((r) => r.id !== id),
+      rowsOf(userId).filter((r) => r.id !== row.id),
     );
+  };
   /** Applies every pending change whose week has started. */
-  const settle = (userId: string, ctx: RowContext) => {
+  const settle = (userId: string, ctx: Pick<RowContext, "today">) => {
     for (const r of rowsOf(userId)) {
       if (r.pendingChange && r.pendingChange.effectiveDate <= ctx.today) {
-        if (r.pendingChange.removal) drop(userId, r.id);
+        if (r.pendingChange.removal) drop(userId, r, r.pendingChange.effectiveDate);
         else Object.assign(r, monitoringOf(r.pendingChange), { pendingChange: null });
       }
     }
@@ -176,7 +186,8 @@ export function createTimetableRows(): TimetableRows {
       settle(u, ctx);
       return [...rowsOf(u)];
     },
-    create(userId, body) {
+    create(userId, body, ctx) {
+      settle(userId, ctx);
       const { input, problems } = validate(userId, body);
       if (problems.length > 0) return { status: "invalid", problems };
       const row: TimetableRow = { id: randomUUID(), ...input, locked: true, pendingChange: null };
@@ -217,7 +228,7 @@ export function createTimetableRows(): TimetableRows {
       if (!row) return { status: "not_found" };
       if (row.locked) return { status: "locked" };
       if (!row.monitored) {
-        drop(userId, id);
+        drop(userId, row, ctx.today);
         return { status: "removed", row: null };
       }
       // Removing monitoring is a loosening, so it waits like any other (spec 20 section 1a).
@@ -241,10 +252,18 @@ export function createTimetableRows(): TimetableRows {
     on(userId, date) {
       if (offByUser.get(userId)?.has(date)) return [];
       const day = WEEKDAY_ORDER[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7]!;
-      return rowsOf(userId)
+      const onDay = (r: TimetableRow | null): r is TimetableRow =>
+        r !== null && r.repeatDays.includes(day);
+      // A slot freed by a delete may be filled again; on the days before, the deleted row wins.
+      const removed: TimetableRow[] = [];
+      for (const { row, removedFrom } of removedByUser.get(userId) ?? [])
+        if (date < removedFrom && onDay(row) && !removed.some((o) => intersects(o, row)))
+          removed.push(row);
+      const live = rowsOf(userId)
         .map((r) => viewOn(r, date))
-        .filter((r): r is TimetableRow => r !== null && r.repeatDays.includes(day))
-        .sort((a, b) => minutes(a.start) - minutes(b.start));
+        .filter(onDay)
+        .filter((r) => !removed.some((o) => intersects(o, r)));
+      return [...removed, ...live].sort((a, b) => minutes(a.start) - minutes(b.start));
     },
     isDayOff: (u, date) => offByUser.get(u)?.has(date) ?? false,
     daysOff: (u) => [...(offByUser.get(u) ?? [])].sort(),
