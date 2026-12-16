@@ -172,24 +172,54 @@ Artboard: `Dashboard`. Three columns at 1440 px (left: "Your day" card with the 
 
 ## Schedule (`/schedule`)
 
-Artboard: `Schedule` (tabs today, week, calendar, weekly review).
+Artboard: `Schedule`. Rows re-checked against `main` at `f224e0a` for MW-271 (#669). Layout at 1440 px: main column (title "Schedule" with the four-tab switch on the right; then the two calendar chips and the buttons "Open timetable sheet" and "Connect calendars"; then the tab panel) and the shared companion on the right. At 820 and 390 px the companion moves below the main column; at 390 px the tab switch wraps under the title and every row puts its "Details" button under the text. Today panel: a seven-day strip (Mon to Sun, a state dot per day, today filled), then a day card (left, wide) and a side column (running-block card, details card, fault points card); at 390 px the side column follows the day card. Tabs are client-side on the canvas; the web keeps the chosen tab in `?tab=today|week|month|review` (default `today`).
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| Calendar link status line (Google synced at HH:MM, Apple not connected) | `GET /api/sync/status`, `GET /api/sync/calendar/status` | `SyncStatusResponseSchema`; calendar status response schema missing (`ProviderResult` local) | sync | C |
-| Today: date with the lunar date | `GET /api/checklist`; lunar none | `SolarLunarConversionRequestSchema` exists, no route | schedule | R (gap B-11) |
-| Today: block time, title, note, chip | `GET /api/checklist?date=` | `TaskSchema` | schedule | C |
-| Block details: time, repeat days, monitoring | `GET /api/timetable-rows` | local `TimetableRow` `start`, `end`, `repeatDays`, `monitored` | schedule | C |
-| "Finished early" | `POST /api/tasks/:id/finish-early` | request and response schemas missing | schedule | C |
-| "Ask for leave" with a reason | `POST /api/tasks/:id/leave` | request and response schemas missing | schedule | C |
-| Undo of finish early or leave | none | none | schedule | R or Q (gap B-13) |
-| Running block card and "Open focus session" | `GET /api/sessions/active` | local session view | schedule | C |
-| Block details "Open in calendar" | none (link to the provider event) | no event URL in the calendar status | sync | F (gap B-12) |
-| Fault points this week, "/ 10 points", clean weeks in a row | none | no weekly point total, threshold scale or clean streak in any response | rules | R (gap B-14) |
-| Week tab: week label, per-day blocks with done or late state | `GET /api/weeks/current`, `GET /api/timetable-rows/day/:date`, `GET /api/days-off` | `ScheduleWeekSchema`; day and days-off responses local | schedule | C, and G for `/api/days-off` (gap B-15) |
-| Calendar tab: month grid with solar and lunar days, all done or late per day | none | none | schedule | R (gap B-11) |
-| Weekly review: tasks done, late, focus time, fault points, done per day, went well, watch out | `GET /api/weeks/:id/review` | response schema missing | schedule | C |
-| Links: open timetable sheet, calendar connection | navigation | none | web | OK |
+| Chip "Google Calendar · synced HH:MM" | `GET /api/sync/status` | `SyncStatusResponseSchema` `links[target=calendar]` `state`, `lastSyncedAt` | sync | OK (time shown in `calendar.time_zone`) |
+| Chip "Apple Calendar · not connected" (link to `/schedule/calendar`) | `GET /api/sync/calendar/status`, `GET /api/settings` key `sync.calendar_providers` | calendar status is a local `Partial<Record<provider, ProviderResult>>`; no Apple connection state | sync | C, F (gap B-12) |
+| Buttons "Open timetable sheet", "Connect calendars" | navigation to `/schedule/timetable`, `/schedule/calendar` | none | web | OK (see L-3 for the target pages until #670 and #671 merge) |
+| Day strip: weekday name and day number of the seven days of this week | `GET /api/settings` keys `calendar.week_start_day`, `calendar.time_zone`; browser clock | `GetSettingsResponseSchema` | identity | DERIVED |
+| Day strip: state dot per day (all done green, something late gold, today, future none) | none | no per-day outcome in any response | schedule | R (gap B-42) |
+| Day card heading: weekday, date, and the lunar date ("lunar 20th of the 10th month") | browser clock in `calendar.time_zone`; lunar from `apps/web/lib/lunar.ts` | none (pure calendar conversion, copy decided 2026-11-27, MW-097; shared package #434) | web | DERIVED |
+| Day rows: time, title | `GET /api/timetable-rows/day/:date` | local `TimetableRow` `start`, `end`, `name`, `type`, `monitored` | schedule | C (G-C1, #722) |
+| Day rows: state chip and row style (Done, Not done, In progress, Upcoming; after the actions: finished early, leave requested) | none | `/timetable-rows/day/:date` has no per-occurrence state; `/api/checklist` has `TaskSchema.state` but a task carries no timetable row id, so blocks and tasks cannot be joined | schedule | R (gap B-41) |
+| Day rows: sub-line ("90 minutes · focus monitoring", "60 minutes") | `GET /api/timetable-rows/day/:date` | `start`, `end`, `monitored` | schedule | DERIVED once B-41 lands |
+| Day rows: sub-line "20 minutes late" | none | no lateness | schedule | R (gaps B-08, B-41) |
+| Day rows: routine sub-lines ("Routine · on time", "Routine · reminder", "I will remind you at 22:30") | none | no routine state or reminder time per occurrence | schedule | R (gaps B-37, B-41) |
+| "Details" on a row selects it (`aria-pressed`); the running block is selected by default | none | none | web | LOCAL |
+| Running card: label "In progress", block title | B-41 route | running occurrence | schedule | R (gap B-41) |
+| Running card: big countdown | B-41 route (block end) and the server clock | time left in the running block (Q-0021 Q-I answered A for the same card on Home) | schedule | DERIVED once B-41 lands |
+| Running card: camera note | none | none | web | LOCAL text; shown only when the block is monitored (Q-U) |
+| Running card: "Open focus session" | navigation to `/schedule/focus` | none | web | OK |
+| Running card: "Finished early" | `POST /api/tasks/:id/finish-early` | request and response schemas missing; needs the task id of the occurrence (B-41) | schedule | C (G-C1), R (B-41) |
+| Running card: "Ask for leave", reason field, "Send reason" (disabled while empty), "Cancel" | `POST /api/tasks/:id/leave` body `{ reason }` | schemas missing; error `schedule.leave_limit_reached` with `details.limit`, `schedule.leave_already_started` | schedule | C (G-C1), R (B-41), Q (Q-T: the route refuses a started block, the canvas offers leave on the running block) |
+| Closed state: "Finished early" or "Leave requested" label, confirmation sentence, "Undo" | none for undo | no undo route | schedule | R or Q (gap B-13, Q-S) |
+| Details card: "Details · <title>", Time, Repeats | `GET /api/timetable-rows/day/:date` | `start`, `end`, `repeatDays` | schedule | C (G-C1) |
+| Details card: Monitoring ("Camera, on device", "Without camera", "Not monitored", "Reminder only", "Wake-up photo", "Reminder at 22:30") | `GET /api/timetable-rows/day/:date` | one `monitored` boolean and `type`; no camera or check-in kind per block | schedule | Q (Q-A), R (B-41 for the routine kinds) |
+| Details card: Google Calendar "Synced", Apple Calendar "Not connected" | `GET /api/sync/calendar/status` | no per-event sync state; provider state as in the chips | sync | F (gap B-12) |
+| Details card: "Edit" | navigation to `/schedule/timetable` | none | web | OK |
+| Details card: "Open in calendar" | link to `https://calendar.google.com` as drawn | none | web | LOCAL (Q-U: hidden when Google is not connected) |
+| Fault points this week, "/ 10 points", "2 clean weeks in a row" | none | no weekly total, scale maximum or clean streak | rules | R (gap B-14) |
+| Week tab: label "Week 23 – 29 November", legend | browser clock and `calendar.week_start_day` | none | web | DERIVED |
+| Week tab: seven day columns, each with its blocks (time, title) and a state colour (done, late, in progress, upcoming) | `GET /api/timetable-rows/day/:date` per day (blocks); state none | blocks local; no state | schedule | C, R (gaps B-41, B-42) |
+| Week tab: a day off | `GET /api/days-off` | local `{ dates }` | schedule | C (gateway forwards it since #657) |
+| Week tab: "Edit the week in the timetable sheet" | navigation to `/schedule/timetable` | none | web | OK |
+| Month tab: heading "November 2026 · lunar months 9 and 10", legend, 6 x 7 grid with the solar day, the lunar day ("1/10" on the first, "15 · full moon"), today | browser clock; `apps/web/lib/lunar.ts` | none | web | DERIVED (checked: 2026-11-28 is lunar 20/10, 2026-11-09 is 1/10, as drawn) |
+| Month tab: dot per past day (all done, something late) | none | no per-day outcome | schedule | R (gap B-42) |
+| Review tab: "Tasks done 26 / 35", "Late 1", "Focus time 7 h 30", "Fault points 1 / 10" | `GET /api/weeks/:id/review` | response schema missing; `tasks.completed`, `tasks.planned`; no late count (#221), no focus minutes, faults `totalPoints` without the scale maximum | schedule | C, F (gap B-43) |
+| Review tab: done per day bars ("5/5" ... with the day name) | `GET /api/weeks/:id/review` | `tasks.completedTasks[].day` gives the done count; no planned count per day | schedule | F (gap B-43) |
+| Review tab: "Went well" and "Watch out" sentences | none | no review notes | schedule | R (gap B-43) |
+| Review tab: which week | `GET /api/weeks/current` then `/weeks/:id/review` | the review refuses an open week (409 `schedule.review_not_ready`); the canvas shows the current week (Sunday 0/5) | schedule | F (gap B-43) |
+| Review tab: "Open the review in the timetable sheet" | navigation to `/schedule/timetable` | none | web | OK |
+| Companion bubble ("You have 5 tasks today. After the deep work block we have lunch, honey.") | `POST /api/ai/remarks` with `screen: "schedule"` | `RemarkRequestSchema`, `RemarkResponseSchema` | ai | OK (#788; facts: block count of today and the next block) |
+| Loading, empty (no block today, day off), error per panel | the routes above | none | web | LOCAL (`ScreenState`, canvas components) |
+
+Notes for MW-271:
+
+- The English canvas leaves Vietnamese words in place ("T2" ... "CN", "Xong"). 60-web acceptance 2 wins: `en` uses "Mon" ... "Sun" and "Done".
+- Spec 60 section 6 says "the tab only shows the timetable": the day and week lists show timetable blocks (with routine blocks), not free checklist tasks.
+- The current pages `/schedule/today`, `/schedule/review` and the month grid at `/schedule/calendar` belong to the old design (L-3).
 
 ### Timetable sheet (`/schedule/timetable`)
 
@@ -375,6 +405,31 @@ Rows checked against `main` at `59f1531`. `GET /api/settings` answers `values` a
 
 Known note: 1024 px is not a required width for Settings; the menu stays a left column there and main may be narrower than 800 px. Left as is.
 
+### Chat commands (MW-288, #686)
+
+Rows checked against `main` at `59f1531`. Section `cmd` of the `Settings` artboard: three cards in this order, "Your commands" (with the two-step form), "System default commands", "Try a command". Needs the section menu of #685 on `main` first (today `/settings` is a placeholder); the old `/settings/commands` page redirects to `/settings?section=cmd` in the same PR (L-2 rule). Built-ins are no longer edited on the web: the override editor of `apps/web/components/commands-view.tsx` and the local built-in list in `apps/web/lib/commands.ts` go away (60-web section 11: system commands are read-only and always on).
+
+| Value or action | Gateway route | Contract schema and field | Service | Status |
+| --- | --- | --- | --- | --- |
+| Own commands: list rows (switch, `/name`, kind chip, body text, Edit, Delete) | `GET /api/ai/commands/custom` | `ListCustomCommandsResponseSchema` `data.custom[]`: `name`, `kind`, `enabled`, and the body from `template` (prompt), `expressionKey` (mood) or `/<target> <presetArgs>` (shortcut) | ai | OK for the read; but the store is in memory only (gap B-39) |
+| Own commands: kind chip text | none | `CustomCommandKindSchema` value mapped to the locale title of the kind | web | DERIVED |
+| Own commands: body line of a row | none | see the first row; the canvas shows the body, not `description` | web | DERIVED; Q-P (what fills the required `description`) |
+| Own commands: empty list | none | `data.custom` is empty | web | LOCAL text |
+| Own commands: switch on or off | none (needs a replace route) | `CustomCommandInputSchema.enabled` | ai | R (gap B-34) |
+| Own commands: create (Step 1 kind cards, Step 2 name and body, live preview, Save) | `POST /api/ai/commands/custom` | `CustomCommandInputSchema` (request); response `{ ok, data: {} }` has no schema | ai | C (G-C1 for the response); Q-P, Q-Q |
+| Own commands: "name already taken" and other refusals before Save | `POST /api/ai/commands/custom/try` (validates only), plus a local check against both lists | 422 body `{ ok: false, error: CommandRegistryErrorCode }`, not `ApiErrorSchema`; no schema | ai | C (G-C1) |
+| Own commands: form preview sentence | none | none | web | LOCAL (locale template filled with the draft name and body, canvas logic) |
+| Own commands: edit (same form, title "Edit command /name", may rename) | none (needs a replace route) | `CustomCommandInputSchema` | ai | R (gap B-34); the web's delete-then-create workaround is not atomic and is not accepted |
+| Own commands: delete (immediate, no confirmation on the canvas) | `DELETE /api/ai/commands/custom/:name` | response `{ ok, data: {} }` and 404 `not_found` have no schema | ai | C (G-C1) |
+| Own commands: a write that fails (limit `too_many_custom`, `duplicate_name`, `unknown_target`, `shortcut_loop`, network) | the write route's error | error code as above | ai | LOCAL alert line under the card heading with "Try again" (Q-O rule of MW-287); codes have locale keys `commands.error.*` |
+| System commands: rows (`/name`, "or /alias", description, group chip), always on, read-only | none | `CommandDefinitionSchema` has `name`, `aliases`, `descriptionKey`, `enabled`, but no group, and no route lists the built-ins | ai | R (gap B-40). `GET /api/notify/commands/suggest` is not a substitute: prefix search only, no aliases or group, and `commandSource` is wired nowhere, so it is not mounted |
+| System commands: description text | none | `descriptionKey` `commands.desc.<id>` rendered from the web locale files | web | DERIVED once B-40 lands; locale text must match the canvas wording |
+| System commands: the set itself (canvas 25, ai 24) | see B-40 | ai `BUILTIN_COMMANDS` | ai | Q-R (`/appeal`, canvas aliases) |
+| System commands: chip "Always on · cannot be edited" | none | none | web | LOCAL |
+| Try a command: input and result sentence | none | none | web | DERIVED from the two lists above (canvas logic: not a command, unknown, switched off, or "I understand this as the command /x: <description>"); no route needed |
+| Companion bubble on Settings | none | none | web | LOCAL (fixed locale sentence, Q-M decision) |
+| Whole section loading and error | `GET /api/ai/commands/custom` and the B-40 route pending or failed | none | web | LOCAL (`ScreenState`) |
+
 ### Other sections
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
@@ -384,7 +439,7 @@ Known note: 1024 px is not a required width for Settings; the menu stays a left 
 | Own commands: edit, switch on or off (one atomic call) | `PUT /api/ai/commands/custom/:name` | `ReplaceCustomCommandRequestSchema`, `CustomCommandMutationResponseSchema` | ai | OK (B-34 closed by #797) |
 | Own commands: delete | `DELETE /api/ai/commands/custom/:name` | `CustomCommandMutationResponseSchema`, `CommandRouteErrorResponseSchema` | ai | OK |
 | System commands: name, aliases, description key, on or off, group | `GET /api/ai/commands/system` | `ListSystemCommandsResponseSchema` | ai | OK (B-40 closed by #797) |
-| "Try a command" result | none | none | ai, notify | R (gap B-34) |
+| "Try a command" result | none | none | web | DERIVED locally from the own and system command lists, no route (OK) |
 | Time zone: saved zone, choices | `GET`/`PUT /api/settings` | key `calendar.time_zone` | identity | OK |
 | Time zone: what was re-synced after a change | `GET /api/settings/time-zone-switch` | response schema missing | identity | C |
 | Browser time zone | browser | none | web | LOCAL |
@@ -406,7 +461,7 @@ Known note: 1024 px is not a required width for Settings; the menu stays a left 
 
 ## Contract and route problems that cut across screens
 
-- **G-C1 (blocking):** most read routes the web needs return a service-local type and have no response schema in `packages/contracts`, so the web cannot use contract types and the route-contract test (`60-web.md` acceptance 7) cannot validate them. Routes: `GET /budget/sheet`, `/budget/transfers`, `/budget/plan/checks`, `/budget/over-limit`, `/bank-mail-settings`, `/forwarding/pending`, `/routines`, `/timetable-rows`, `/timetable-rows/day/:date`, `/days-off`, `/checklist`, `/weeks/current`, `/weeks/:id/review`, `/sessions/active`, `/sessions/:id`, `/wake/today`, `/sync/calendar/status`, `/channels/telegram`, `/commands/suggest`, `/onboarding/checklist`, `/onboarding/progress`, `/settings/time-zone-switch`, `/contracts/status`, `/keys`; and the request or response of `PUT /profile/locale`, `POST /remarks` (issue #787), `POST /onboarding/setup-answers`, `POST /faults/:id/answer`, `POST /tasks/:id/finish-early`, `/leave`, `POST /budget/transactions/:id/category`, timetable row writes, `DELETE /commands/custom/:name` (command routes closed by #797). Changing contracts needs an ADR.
+- **G-C1 (blocking):** most read routes the web needs return a service-local type and have no response schema in `packages/contracts`, so the web cannot use contract types and the route-contract test (`60-web.md` acceptance 7) cannot validate them. Routes: `GET /budget/sheet`, `/budget/transfers`, `/budget/plan/checks`, `/budget/over-limit`, `/bank-mail-settings`, `/forwarding/pending`, `/routines`, `/timetable-rows`, `/timetable-rows/day/:date`, `/days-off`, `/checklist`, `/weeks/current`, `/weeks/:id/review`, `/sessions/active`, `/sessions/:id`, `/wake/today`, `/sync/calendar/status`, `/channels/telegram`, `/commands/suggest`, `/onboarding/checklist`, `/onboarding/progress`, `/settings/time-zone-switch`, `/contracts/status`, `/keys`; and the request or response of `PUT /profile/locale`, `POST /remarks` (issue #787), `POST /onboarding/setup-answers`, `POST /faults/:id/answer`, `POST /tasks/:id/finish-early`, `/leave`, `POST /budget/transactions/:id/category`, timetable row writes, `DELETE /commands/custom/:name`, the responses and 422 error bodies of `POST /commands/custom` and `POST /commands/custom/try`. Changing contracts needs an ADR.
 - **Demo seed (blocking for parity):** the demo seed does not hold the canvas sample data (for example the canvas categories Food `AU`, Transport `DL`, Housing and bills `NH`, Eating out `AN` with their cycle amounts, the 16/11 to 13/12 cycle of 10.000.000 ₫, the six blocks of 28 November). The seed must be aligned, with a made-up bank account only, before value-by-value parity is possible (gap B-36).
 
 ## Backend gaps
@@ -429,7 +484,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-12 | Calendar connection lacks Apple connect, disconnect, account email, next auto sync time, event links and the reconciliation counts with "reconcile again" | schedule calendar connection, setup, settings | sync |
 | B-13 | No undo of "Finished early" or "Ask for leave" (the canvas shows "Undo") | schedule | schedule, or owner question |
 | B-14 | No weekly fault point total, tier reached, scale maximum, clean-week streak or reason quota left | schedule, budget faults | rules |
-| B-15 | Gateway does not forward `/routines`, `/days-off` (and `/sleep`, `/special-modes`, `/subtasks`) to schedule; they reach identity and fail | routines, timetable sheet, schedule week | gateway |
+| B-15 | Closed by #657 (MW-259): the gateway forwards `/routines`, `/days-off`, `/sleep`, `/special-modes`, `/subtasks` to schedule | routines, timetable sheet, schedule week | gateway |
 | B-16 | No route to delete a timetable row | timetable sheet | schedule |
 | B-17 | No read route for the timetable problems (overlap, completeness) with field links | timetable sheet | schedule |
 | B-18 | No export to Google Sheets (timetable and budget history) and no sheet link | timetable sheet, budget history | sync |
@@ -455,6 +510,9 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-36 | Demo seed does not match the canvas sample data (home: no tasks or routine rows on 28 November, no action items, cycle not pinned to 16/11 to 13/12 with week 2 and the spent share of the bar) | all | budget, schedule, rules, notify |
 | B-37 | No route gives today's routine rows (wake-up, meals, bedtime) with their state and reminder time, so the home wheel and the schedule day cannot show them beside the tasks | home, schedule today | schedule |
 | B-38 | The ai persona ignores `persona.address_user`, `persona.self_reference` and `persona.wife_label`: the system prompt always uses the locale keys `ai.persona.address.*`, so the forms of address edited in Settings never reach the bot. The registry default is empty and the defaults live only in the web locale files, so ai needs the same defaults. Does not block the Settings screen (every value it shows has a route) | settings, messages | ai |
+| B-41 | No day view of the timetable with per-occurrence state. The schedule day list, the running card and the details need, for each block of a date: the row id, the task (or routine occurrence) id used by `finish-early`, `leave` and sessions, `start`, `end`, `name`, `type`, `monitored`, the state (`done`, `missed`, `in_progress`, `upcoming`, `finished_early`, `leave_requested`, `leave_granted`), minutes late (B-08), and for a routine block its routine id, check-in kind (wake photo, reminder) and reminder time (B-37). Today timetable rows and plan tasks are two unlinked stores (`PlanTask` has no row id; `/timetable-rows/day/:date` has no state). Proposal: extend `GET /api/timetable-rows/day/:date` with an `occurrence` object per block, response schema in contracts (ADR, with #722) | schedule today, home | schedule, contracts |
+| B-42 | No per-day outcome for a date range (all done, something late, in progress, nothing yet) for the day strip, the week tab colours and the month tab dots. Proposal: a new read route for the days of a date range, under timetable-rows, with from and to dates; its name is decided in the backend issue. It returns per date the outcome and, for the week tab, the B-41 occurrences; response schema in contracts | schedule | schedule, contracts |
+| B-43 | The weekly review cannot fill the review tab: it refuses the open week (409 `schedule.review_not_ready`) while the canvas shows the current week so far; it has no late count (#221), no focus minutes, no planned count per day, no fault scale maximum (B-14) and no "went well" or "watch out" notes (message keys with parameters, chosen by code). Response schema missing (G-C1) | schedule review | schedule, rules, contracts |
 | G-C1 | Response and request schemas missing in `packages/contracts` for the routes listed above (needs an ADR) | all | architect |
 
 ## Questions for the owner
@@ -471,6 +529,13 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 - **Q-J (home):** The artboard lets a tap on a done row mark it not done again (with a sad reaction). `60-web.md` section 5 says only "mark done", and no route reopens a task. Build the undo (backend route first) or mark done only?
 - **Q-K (home):** The budget cycle bar is at 9 % with a total of 10.000.000 ₫ and a weekly limit of 2.500.000 ₫. Does it measure the cycle spent over the cycle total, or this week's spent over the weekly limit?
 - **Q-L (home):** The wheel holds routine rows (wake-up with a photo, lunch, bedtime). Does a tap on a routine row check it in (`POST /api/routines/checkins`), or are routine rows read-only on Home (wake-up needs its photo)?
+- **Q-P (settings, commands):** The canvas form has only a name and one body field, and a row shows the body. `CustomCommandInputSchema` requires `description` in `vi` and `en` (1 to 500 characters each; it is what the Telegram and Discord menus show). Option A (recommended, no contract change): the web writes the body text as the description in both locales. Option B: make `description` optional for custom commands (contracts ADR) and let notify fall back to the body for the menu.
+- **Q-Q (settings, commands):** For the mood kind the canvas body is free text ("hào hứng, biểu cảm Vui") and the preview reads "I understand you are feeling <body>". The contract stores `expressionKey` (free string, 1 to 64), which ai echoes back as the expression. Option A: keep one free text field as drawn and store it in `expressionKey`. Option B: a mood word plus a select of `ExpressionKeySchema` (rule 4, typed inputs), which adds a control not on the canvas and a contract field for the mood word.
+- **Q-R (settings, commands):** The canvas lists 25 system commands with aliases without underscores (`trogiup`, `luongdung`, `trangphuc`, `cang`, `khieunai`, ...) and includes `/appeal`. ai ships 24 (ADR 0016 aliases with underscores, `su_dung`, `giao_dien`, `cang_thang`, ...) and has no `/appeal`, which matches `00-final-decisions.md` (the fault answer replaces the separate appeal). Recommendation: the rule wins, so no `/appeal` (as for the privacy and timetable artboards); for the aliases, which are behaviour the bot accepts, either (A) change the shipped aliases to the canvas spelling, or (B) keep ADR 0016's aliases and accept that the "or /alias" lines differ from the artboard. The system descriptions follow the canvas wording in both locales either way.
+- **Q-S (schedule):** After "Finished early" or "Ask for leave" the canvas shows a confirmation with "Undo". No route undoes either, and spec 20 calls a leave a hard fact stored with its time. Option A (recommended): no "Undo"; the confirmation line stays as drawn without the button. Option B: add undo routes (finish early only while the block has not ended; leave only while it is still `requested`).
+- **Q-T (schedule):** The canvas offers "Ask for leave" on the running block's card, but spec 20 and the route allow leave only before a block starts. Option A (recommended): the card follows the block picked with "Details": a running block shows "Finished early" only, a block not yet started shows "Ask for leave" only (with the reason form as drawn), a past block shows neither. Option B: keep both buttons as drawn and show the server's refusal ("the block has already started") under them.
+- **Q-U (schedule):** Two small states the canvas does not draw: (1) the camera note on the running card when the running block is not monitored (recommended: hidden); (2) "Open in calendar" when Google Calendar is not connected (recommended: hidden), and the day with no running block (recommended: the running card is not shown and the details card moves up).
+- **L-3 (schedule, lead decision proposed):** The tabs live on `/schedule?tab=`; `/schedule/today` and `/schedule/review` redirect there in the same PR. The old month grid at `/schedule/calendar` moves into the month tab and the path is left for the calendar connection screen (#671); until #671 and #670 merge, `/schedule/calendar` and `/schedule/timetable` show the canvas card with the coming-soon text (L-1 pattern), and `/schedule/timetable` may redirect to the current `/schedule/sheet` instead.
 - **Q-M (settings):** The `Settings` artboard gives the companion one fixed sentence on every section ("Anh thích em gọi anh là gì cũng được, cứ thêm vào đây. Em sẽ dùng xen kẽ cho tự nhiên." / "Call me whatever you like, just add it here. I will mix them so it sounds natural."). The shared companion asks `POST /api/ai/remarks` for a model remark, which will differ from the canvas. Option A: on Settings the bubble shows this sentence from the locale files, as on Sign-in (recommended: it is help text, and Settings has no facts to send). Option B: the bubble shows the remark of `screen: "settings"`.
 - **Q-N (settings):** In English the canvas shows "Your wife calls herself: em (on), wife (off)": "em" is an untranslated Vietnamese word, "wife" is the translation of "vợ". The web locale defaults are "I" (on) and "me" (off). Option A: "em" and "wife" as drawn. Option B: "I" (on) and "wife" (off) (recommended: keeps the canvas second term and fixes the missed translation). Option C: keep "I" and "me". The other English defaults follow the canvas: "my wife" (on), "wifey", "dear", "missus" (off).
 - **Q-O (settings):** Settings saves every change at once and the canvas draws no failed save. Proposal: the control goes back to the saved value and one line with `role="alert"` appears under the heading of that card in the muted danger colour of the canvas tokens, with a "Try again" text button; the rest of the card stays as drawn. Is that the place?

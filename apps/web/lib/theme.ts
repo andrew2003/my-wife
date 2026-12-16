@@ -49,6 +49,10 @@ interface Palette {
   ok: string;
   okBg: string;
   okInk: string;
+  /** Late and delete ink of the canvas (the delete button of a command). */
+  lateInk: string;
+  /** The knob of a switch: white in both modes. */
+  knob: string;
   /** Page background gradient of the canvas; `bg` stays the flat fallback for contrast. */
   bgImage: string;
   /** Hero gradient behind the speech bubble and hero cards (text on it is white). */
@@ -81,6 +85,8 @@ const LIGHT_BASE = {
   ok: "#1E9E6A",
   okBg: "#E7F6EE",
   okInk: "#17694A",
+  lateInk: "#9A3D0B",
+  knob: "#FFFFFF",
 };
 
 const DARK_BASE = {
@@ -99,6 +105,8 @@ const DARK_BASE = {
   ok: "#2DBE82",
   okBg: "rgb(52 199 137 / 0.16)",
   okInk: "#7FE0B4",
+  lateInk: "#FFB38A",
+  knob: "#FFFFFF",
 };
 
 const BASE_PALETTES: Record<
@@ -271,6 +279,8 @@ const COLOR_VARS: Record<keyof Palette, string> = {
   ok: "--mw-color-ok",
   okBg: "--mw-color-ok-bg",
   okInk: "--mw-color-ok-ink",
+  lateInk: "--mw-late-ink",
+  knob: "--mw-color-knob",
   bgImage: "--mw-bg-image",
   hero: "--mw-hero",
   onHero: "--mw-color-on-hero",

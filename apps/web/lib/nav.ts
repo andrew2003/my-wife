@@ -106,7 +106,6 @@ export const NAV_AREAS: readonly NavArea[] = [
     items: [
       { href: "/settings", labelKey: "nav.settings" },
       { href: "/settings/models", labelKey: "nav.models" },
-      { href: "/settings/commands", labelKey: "nav.commands" },
       { href: "/settings/privacy", labelKey: "nav.privacy" },
       { href: "/credits", labelKey: "nav.credits" },
       { href: "/admin", labelKey: "nav.admin", adminOnly: true },

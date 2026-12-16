@@ -1,4 +1,5 @@
 import { ExpressionKeySchema, type ExpressionState } from "@my-wife/contracts";
+import type { ReactNode } from "react";
 import {
   EXPRESSION_SETS,
   EXPRESSION_STATES,
@@ -71,6 +72,8 @@ export interface SettingsViewProps {
   edit: TermEdit | null;
   artAvailable: boolean;
   mode: Mode;
+  /** The chat commands section; it loads and saves on its own. */
+  commands?: ReactNode;
   actions: SettingsActions;
 }
 
@@ -407,7 +410,8 @@ export function SettingsView(props: SettingsViewProps) {
   const t = (key: string) => translate(locale, key);
   const built = section === "look" || section === "expr";
   let body;
-  if (!built) body = <ComingSoon locale={locale} section={section} />;
+  if (section === "cmd") body = props.commands;
+  else if (!built) body = <ComingSoon locale={locale} section={section} />;
   else if (status === "loading")
     body = <ScreenState locale={locale} kind="loading" keys={SETTINGS_STATE_KEYS} height="16rem" />;
   else if (status === "error")

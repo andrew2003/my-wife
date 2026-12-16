@@ -73,6 +73,12 @@ describe("own commands persist in the settings registry (B-39)", () => {
     const app = await start(identity, { seedSampleCommands: true });
     const res = await app.inject({ method: "GET", url: "/commands/custom" });
     expect(res.json().data.custom.map((c: { name: string }) => c.name)).toEqual(["hop"]);
+    // The canvas sample is a prompt command whose template keeps the {text} slot.
+    expect(res.json().data.custom[0]).toMatchObject({
+      kind: "prompt",
+      enabled: true,
+      template: "Tóm tắt cuộc họp này thành 3 ý chính và việc cần làm: {text}",
+    });
     const again = await start(identity, { seedSampleCommands: true });
     const list = await again.inject({ method: "GET", url: "/commands/custom" });
     expect(list.json().data.custom).toHaveLength(1);

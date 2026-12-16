@@ -120,5 +120,5 @@
   "commands.desc.reason": "Nêu lý do cho việc bị lỡ.",
   "ai.fault_draft.instruction": "Soạn một đoạn lý do ngắn, ngôi thứ nhất, để người dùng có thể gửi về lỗi nêu trong yêu cầu. Chỉ dùng các dữ kiện đã cho, không bịa giờ giấc, số tiền hay lý do. Em chỉ đề xuất văn bản: không thể đổi điểm, kết quả hay tiền phạt.",
   "ai.fault_draft.template": "Em đã không giữ được cam kết (lỗi {type}, {at}). Chuyện là thế này: ",
-  "commands.seed.hop.description": "Cho em nhảy lên vui mừng."
+  "commands.seed.hop.template": "Tóm tắt cuộc họp này thành 3 ý chính và việc cần làm: {text}"
 }
