@@ -1,5 +1,6 @@
 import type { ActionItemReport, ServiceName } from "@my-wife/contracts";
 import type { CalendarCoordinator } from "@my-wife/sync";
+import { DEMO_PENALTY_VND, demoPenaltyDueAt, demoPenaltyDueDate } from "./demo-penalty";
 import type { Runner } from "./runner";
 
 const DAY_MS = 86_400_000;
@@ -28,6 +29,7 @@ export async function seedDemoActionItems(deps: DemoActionItemDeps): Promise<voi
     return new Date(Math.min(instant, deps.now.getTime())).toISOString();
   };
   const monday = -((new Date(today).getUTCDay() + 6) % 7);
+  const dueDate = demoPenaltyDueDate(deps.now);
 
   const put = async (ownerService: ServiceName, items: ActionItemReport[]) => {
     const res = await fetch(`${deps.runner.urls.notify}/action-items`, {
@@ -69,11 +71,11 @@ export async function seedDemoActionItems(deps: DemoActionItemDeps): Promise<voi
       ref: "demo-penalty",
       title: {
         key: "rules.action.penalty_due",
-        params: { amountVnd: 50_000, dueDate: date(2) },
+        params: { amountVnd: DEMO_PENALTY_VND, dueDate },
       },
       openedAt: at(0, 7),
       // The last second of the due day, local time.
-      dueAt: new Date(today + 3 * DAY_MS - ZONE_OFFSET_MS - 1_000).toISOString(),
+      dueAt: demoPenaltyDueAt(deps.now),
       link: "/penalties",
     },
   ]);

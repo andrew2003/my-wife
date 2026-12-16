@@ -145,3 +145,88 @@ describe("seedDemoBudget on the canvas clock", () => {
     }
   });
 });
+
+describe("overview demo data of the Budget artboard", () => {
+  /** Saturday 2026-11-28 09:35 in Asia/Ho_Chi_Minh. */
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  async function canvas(locale: "vi" | "en") {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale });
+    const app = await createApp(config, { store, now: () => CANVAS_NOW });
+    const res = await app.inject({ method: "GET", url: "/budget/overview", headers });
+    const body = BudgetOverviewResponseSchema.parse(res.json());
+    if (!body.ok) throw new Error("no overview");
+    return { store, data: body.data };
+  }
+
+  it.each([
+    ["vi", ["Ăn uống", "Đi lại", "Nhà cửa, hoá đơn", "Ăn ngoài, cà phê", "Giải trí"]],
+    ["en", ["Food", "Transport", "Housing and bills", "Eating out and coffee", "Entertainment"]],
+  ] as const)("has the five categories of the artboard (%s)", async (locale, names) => {
+    const { data } = await canvas(locale);
+    expect(
+      data.categories.map(({ category: c }) => [
+        c.name,
+        c.shortCode,
+        c.priority,
+        c.kind,
+        c.cycleLimitVnd,
+      ]),
+    ).toEqual([
+      [names[0], "AU", "need", "variable", 3_200_000],
+      [names[1], "DL", "need", "variable", 1_200_000],
+      [names[2], "NH", "need", "variable", 2_400_000],
+      [names[3], "AN", "want", "variable", 1_600_000],
+      [names[4], "GT", "want", "variable", 1_600_000],
+    ]);
+    expect(data.cycleTotalVnd).toBe(10_000_000);
+  });
+
+  it.each([
+    ["vi", ["Cơm trưa", "Gửi xe", "Cà phê", "Đổ xăng", "Đi chợ", "Tiền điện"]],
+    ["en", ["Lunch", "Parking", "Coffee", "Petrol", "Groceries", "Electricity"]],
+  ] as const)("has the six booked rows, newest first (%s)", async (locale, memos) => {
+    const { data } = await canvas(locale);
+    const code = (id: string | null) =>
+      data.categories.find((c) => c.category.id === id)?.category.shortCode;
+    expect(
+      data.transactions.map((t) => [
+        t.occurredAt,
+        t.memo,
+        t.amountVnd,
+        code(t.categoryId),
+        t.direction,
+        t.reconciliationResult,
+      ]),
+    ).toEqual([
+      ["2026-11-28T05:14:00.000Z", memos[0], 60_000, "AU", "out", "matched"],
+      ["2026-11-28T00:40:00.000Z", memos[1], 5_000, "DL", "out", "matched"],
+      ["2026-11-26T05:00:00.000Z", memos[2], 120_000, "AN", "out", "matched"],
+      ["2026-11-24T05:00:00.000Z", memos[3], 35_000, "DL", "out", "matched"],
+      ["2026-11-20T05:00:00.000Z", memos[4], 210_000, "AU", "out", "matched"],
+      ["2026-11-18T05:00:00.000Z", memos[5], 450_000, "NH", "out", "matched"],
+    ]);
+  });
+
+  it("has one open unknown expense that is offered all five categories", async () => {
+    const { store, data } = await canvas("en");
+    expect(data.anomalies).toHaveLength(1);
+    expect(data.anomalies[0]!.expense).toEqual({
+      amountVnd: 40_000,
+      occurredAt: "2026-11-28T01:02:00.000Z",
+      memo: "",
+      offeredCategoryIds: data.categories.map((c) => c.category.id),
+    });
+    expect(store.get(USER)!.audit.some((a) => a.action === "anomaly_opened")).toBe(true);
+  });
+
+  it("adds up to the figures the artboard shows", async () => {
+    const { data } = await canvas("en");
+    expect(data.weekSpentVnd).toBe(260_000);
+    expect(data.todaySpentVnd).toBe(105_000);
+    expect(data.cycleSpentVnd).toBe(920_000);
+    expect(data.cycleRemainingVnd).toBe(9_080_000);
+    expect(data.categories[0]!.cycleSpentVnd).toBe(270_000);
+  });
+});
