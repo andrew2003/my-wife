@@ -7,9 +7,12 @@ import { canDraftNextCycle } from "../src/next-cycle";
 import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
 import { createTransactionReclassifier } from "../src/over-limit";
 import { buildOverview } from "../src/overview";
-import { createWeekClosedHandler } from "../src/overspend";
+import { createDueWeekCloses, createWeekClosedHandler } from "../src/overspend";
+import { createApp } from "../src/index";
+import { loadConfig } from "@my-wife/config";
 import { createTransactionHandler } from "../src/transactions";
 
+const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const ROUNDING = 1_000;
 const HCM = "Asia/Ho_Chi_Minh";
 const NEW_YORK = "America/New_York";
@@ -17,11 +20,27 @@ const FIRST_DAY = "2026-03-02";
 /** Monday of week 2, 03:00 in Vietnam: still Sunday in UTC. */
 const WEEK_2_EARLY = "2026-03-08T20:00:00.000Z";
 
+const weekClosed = (index: number, firstDay: string) =>
+  ({
+    id: `wc-${index}`,
+    type: "week.closed",
+    occurredAt: `${firstDay}T00:00:00.000Z`,
+    userId: "u1",
+    schemaVersion: 1,
+    payload: { weekId: `w-${firstDay}`, firstDay, weekIndexInCycle: index },
+  }) as unknown as EventEnvelope;
+
 async function seeded(timeZone: string = HCM) {
   const store = new MemorySampleBudgetStore();
   let n = 0;
   const newId = () => `id-${++n}`;
-  const now = () => new Date("2026-03-03T10:00:00.000Z");
+  let clock = new Date("2026-03-03T10:00:00.000Z");
+  const now = () => clock;
+  const setNow = (at: string) => void (clock = new Date(at));
+  const published: EventEnvelope[] = [];
+  const publish = (e: EventEnvelope) => void published.push(e);
+  let zone = timeZone;
+  const setZone = (next: string) => void (zone = next);
   await createOnboardingHandler({ store, locale: "en", now, newId, publish: () => undefined })({
     id: "e0",
     type: "onboarding.step_completed",
@@ -63,18 +82,23 @@ async function seeded(timeZone: string = HCM) {
       },
     } as unknown as EventEnvelope);
   };
-  const readSettings = async () => ({ "calendar.time_zone": timeZone });
-  const handle = createWeekClosedHandler({ store, now, publish: () => undefined, readSettings });
-  const close = (index: number, firstDay: string) =>
-    handle({
-      id: `wc-${index}`,
-      type: "week.closed",
-      occurredAt: now().toISOString(),
-      userId: "u1",
-      schemaVersion: 1,
-      payload: { weekId: `w-${firstDay}`, firstDay, weekIndexInCycle: index },
-    } as unknown as EventEnvelope);
-  return { store, record, gt, book, close, newId, readSettings };
+  const readSettings = async () => ({ "calendar.time_zone": zone });
+  const handle = createWeekClosedHandler({ store, now, publish, readSettings });
+  const close = (index: number, firstDay: string) => handle(weekClosed(index, firstDay));
+  return {
+    store,
+    record,
+    gt,
+    book,
+    close,
+    newId,
+    readSettings,
+    now,
+    setNow,
+    setZone,
+    published,
+    publish,
+  };
 }
 
 describe("a spend belongs to the week of its local date", () => {
@@ -225,5 +249,124 @@ describe("unknown expense around the end of a closing cycle", () => {
     const data = buildOverview(s.record, LAST_WEEK, ROUNDING, HCM);
     expect(data.weekSpentVnd).toBe(30_000);
     expect(data.transactions.map((t) => t.weekIndex)).toEqual([4]);
+  });
+});
+
+// New York week 1 is 2026-03-02 (UTC-5) to 2026-03-08; DST starts on 03-08, so it ends at 04:00Z.
+// `schedule` closes it at Monday 00:00 UTC, four hours earlier.
+describe("a week close that arrives before the local week has ended", () => {
+  const BOUNDARY = "2026-03-09T00:00:30.000Z";
+  const LATE_SUNDAY = "2026-03-09T02:00:00.000Z";
+  const LOCAL_END = "2026-03-09T04:00:00.000Z";
+  const overspent = (published: EventEnvelope[]) =>
+    published.filter((e) => e.type === "overspend.detected");
+
+  async function deferred() {
+    const s = await seeded(NEW_YORK);
+    await s.book("GT", 90_000, "2026-03-04T15:00:00.000Z");
+    s.setNow(BOUNDARY);
+    await s.close(1, FIRST_DAY);
+    return s;
+  }
+
+  it("is applied only when the week has ended, with the late spend in it", async () => {
+    const s = await deferred();
+    await s.book("GT", 60_000, LATE_SUNDAY);
+    const run = createDueWeekCloses({
+      store: s.store,
+      now: s.now,
+      publish: s.publish,
+      readSettings: s.readSettings,
+    });
+    await run(new Date(Date.parse(LOCAL_END) - 1));
+    expect(s.store.get("u1")!.closedWeeks).toEqual([]);
+    expect(overspent(s.published)).toEqual([]);
+    s.setNow(LOCAL_END);
+    await run(new Date(LOCAL_END));
+    await run(new Date(LOCAL_END));
+    const record = s.store.get("u1")!;
+    expect(record.overspends).toMatchObject([{ weekIndex: 1, excessVnd: 50_000 }]);
+    expect(record.limitAdjustments).toEqual([
+      { categoryId: s.gt.id, weekIndex: 2, deductionVnd: 50_000 },
+    ]);
+    expect(overspent(s.published)).toHaveLength(1);
+  });
+
+  it("an exception claim without a week is for the week still running locally", async () => {
+    const s = await deferred();
+    const claim = createExceptionClaimer({
+      store: s.store,
+      now: () => new Date(LATE_SUNDAY),
+      newId: s.newId,
+      readSettings: s.readSettings,
+    });
+    expect(await claim("u1", { categoryId: s.gt.id })).toMatchObject({ ok: true });
+    expect(s.store.get("u1")!.exceptionClaims).toMatchObject([{ weekIndex: 1 }]);
+  });
+
+  it("is applied by the service's retry tick", async () => {
+    const s = await seeded(NEW_YORK);
+    await s.book("GT", 150_000, LATE_SUNDAY);
+    const app = createApp(config, {
+      store: s.store,
+      now: s.now,
+      publish: s.publish,
+      readSettings: s.readSettings,
+    });
+    s.setNow(BOUNDARY);
+    await app.onWeekClosed(weekClosed(1, FIRST_DAY));
+    expect(s.store.get("u1")!.closedWeeks).toEqual([]);
+    s.setNow(LOCAL_END);
+    await app.runOwedEventRetry(new Date(LOCAL_END));
+    expect(s.store.get("u1")!.overspends).toMatchObject([{ excessVnd: 50_000 }]);
+    await app.close();
+  });
+});
+
+describe("a time zone change does not move a closed week", () => {
+  // Week 1 closes in Vietnam: it ends at 2026-03-08T17:00Z.
+  const WEEK_2 = "2026-03-11T12:00:00.000Z";
+
+  it.each<[string, string, string, number]>([
+    ["westward: just after the stored end is week 2", NEW_YORK, "2026-03-08T18:00:00.000Z", 2],
+    [
+      "eastward: just before the stored end is week 1",
+      "Pacific/Auckland",
+      "2026-03-08T16:00:00.000Z",
+      1,
+    ],
+  ])("%s", async (_name, zone, at, week) => {
+    const s = await seeded(HCM);
+    await s.book("GT", 150_000, at);
+    s.setNow("2026-03-09T00:00:30.000Z");
+    await s.close(1, FIRST_DAY);
+    s.setZone(zone);
+    const data = buildOverview(s.record, new Date(WEEK_2), ROUNDING, zone);
+    expect(data.transactions.map((t) => t.weekIndex)).toEqual([week]);
+    s.setNow("2026-03-16T12:00:00.000Z");
+    await s.close(2, "2026-03-09");
+    // Counted once: in one of the two weeks, never in both or neither.
+    const weeks = buildHistory(s.store.get("u1")!, ROUNDING, zone).weeks;
+    expect(weeks.map((w) => [w.weekIndex, w.spentVnd])).toEqual([
+      [2, week === 2 ? 150_000 : 0],
+      [1, week === 1 ? 150_000 : 0],
+    ]);
+    expect(s.store.get("u1")!.overspends).toMatchObject([{ weekIndex: week }]);
+  });
+
+  it("a deferred close keeps the closing instant it was given", async () => {
+    const s = await seeded(NEW_YORK);
+    await s.book("GT", 150_000, "2026-03-09T03:00:00.000Z");
+    s.setNow("2026-03-09T00:00:30.000Z");
+    await s.close(1, FIRST_DAY);
+    s.setZone(HCM);
+    s.setNow("2026-03-09T04:00:00.000Z");
+    await createDueWeekCloses({
+      store: s.store,
+      now: s.now,
+      publish: s.publish,
+      readSettings: s.readSettings,
+    })(s.now());
+    expect(s.store.get("u1")!.overspends).toMatchObject([{ weekIndex: 1, excessVnd: 50_000 }]);
   });
 });

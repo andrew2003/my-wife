@@ -1,7 +1,7 @@
 import { maskAccountNumber } from "./bank-accounts";
 import type { CellRejectReason } from "@my-wife/contracts";
 import { effectiveWeeklyLimit } from "./overspend";
-import { currentWeekIndex } from "./cycle-week";
+import { weekIndexIn } from "./cycle-week";
 import type { PlanEdit, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { weeklyLimitsForRecord } from "./cycle-plan";
 
@@ -61,7 +61,7 @@ export function buildBudgetSheet(
 ) {
   const { cycle } = record;
   const open = !cycleIsPast(record);
-  const weekIndex = currentWeekIndex(cycle.firstDay, cycle.weeks, now, timeZone);
+  const weekIndex = weekIndexIn(record, now, timeZone);
   const cell = (
     field: string,
     value: BudgetSheetCell["value"],

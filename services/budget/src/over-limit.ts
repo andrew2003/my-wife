@@ -12,7 +12,7 @@ import {
   type PenaltyDebt,
   type WeekCloseOutcome,
 } from "./overspend";
-import { currentWeekIndex } from "./cycle-week";
+import { weekIndexIn } from "./cycle-week";
 import { timeZoneFrom } from "./onboarding";
 
 export { deductionOf };
@@ -227,12 +227,7 @@ export function createTransactionReclassifier(deps: TransactionReclassifierDeps)
     if (!record) return "not_found";
     const settings = (await deps.readSettings?.(userId)) ?? {};
     const timeZone = timeZoneFrom(settings);
-    const week = currentWeekIndex(
-      record.cycle.firstDay,
-      record.cycle.weeks,
-      new Date(changed.transaction.occurredAt),
-      timeZone,
-    );
+    const week = weekIndexIn(record, new Date(changed.transaction.occurredAt), timeZone);
     if (!record.closedWeeks.some((w) => w.cycleId === record.cycle.id && w.weekIndex >= week)) {
       return "reclassified";
     }

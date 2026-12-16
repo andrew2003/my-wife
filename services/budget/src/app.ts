@@ -25,7 +25,7 @@ import {
   createWeekPlannedHandler,
   parsePublishWeeklyPlanRequest,
 } from "./plan-publish";
-import { createWeekClosedHandler } from "./overspend";
+import { createDueWeekCloses, createWeekClosedHandler } from "./overspend";
 import { buildOverLimitList, createTransactionReclassifier } from "./over-limit";
 import { createExceptionClaimer } from "./exceptions";
 import { createDebtOpener, toDebt } from "./debts";
@@ -172,14 +172,23 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     store,
     publish: deps.publish ?? (() => undefined),
   });
-  app.decorate(
-    "runOwedEventRetry",
-    createOwedResolutionRetry({
-      store,
-      announce: announceResolution,
-      onError: (err, anomalyId) => app.log.error({ err, anomalyId }, "event retry failed"),
-    }),
-  );
+  const retryResolutions = createOwedResolutionRetry({
+    store,
+    announce: announceResolution,
+    onError: (err, anomalyId) => app.log.error({ err, anomalyId }, "event retry failed"),
+  });
+  const runDueWeekCloses = createDueWeekCloses({
+    store,
+    now,
+    newId: randomUUID,
+    publish: deps.publish ?? (() => undefined),
+    readSettings: deps.readSettings,
+    onError: (err, eventId) => app.log.error({ err, eventId }, "week close failed"),
+  });
+  app.decorate("runOwedEventRetry", async (at: Date) => {
+    await runDueWeekCloses(at);
+    await retryResolutions(at);
+  });
   const unknownSpend = createUnknownSpendHandlers({
     announce: announceResolution,
     store,
@@ -808,7 +817,7 @@ declare module "fastify" {
     onReplyReceived: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `contract.signed`; records the contract the approval guard checks. */
     onContractSigned: (event: EventEnvelope) => Promise<void>;
-    /** Consumer of `week.closed`; detects overspending once per week. */
+    /** Consumer of `week.closed`; detects overspending once per week, when the week has ended. */
     onWeekClosed: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `week.planned`; publishes the approved planned items of the week. */
     onWeekPlanned: (event: EventEnvelope) => Promise<void>;

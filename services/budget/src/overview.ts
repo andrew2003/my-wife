@@ -5,7 +5,7 @@ import {
   type SettingKey,
   type TransactionType,
 } from "@my-wife/contracts";
-import { currentWeekIndex, weekNumberOf } from "./cycle-week";
+import { weekIndexIn, weekNumberIn } from "./cycle-week";
 import { localDate, type SampleBudgetRecord } from "./onboarding";
 import { effectiveWeeklyLimit, netSpentWhere } from "./overspend";
 import { answerableCategories, unbookedUnknownExpenses } from "./unknown-spend";
@@ -78,11 +78,9 @@ export function buildOverview(
   timeZone: string = SETTINGS["calendar.time_zone"].default,
 ): OverviewData {
   const { cycle } = record;
-  const weekIndex = currentWeekIndex(cycle.firstDay, cycle.weeks, now, timeZone);
-  const weekNumber = (occurredAt: string) =>
-    weekNumberOf(cycle.firstDay, new Date(occurredAt), timeZone);
-  const weekOf = (occurredAt: string) =>
-    currentWeekIndex(cycle.firstDay, cycle.weeks, new Date(occurredAt), timeZone);
+  const weekIndex = weekIndexIn(record, now, timeZone);
+  const weekNumber = (occurredAt: string) => weekNumberIn(record, new Date(occurredAt), timeZone);
+  const weekOf = (occurredAt: string) => weekIndexIn(record, new Date(occurredAt), timeZone);
   // A booked row of this week; the last week also takes any row after the cycle's nominal end.
   const isThisWeek = (occurredAt: string) => {
     const week = weekNumber(occurredAt);

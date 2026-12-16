@@ -18,7 +18,13 @@ import { sampleBankDetails } from "./bank-accounts";
 import type { TransactionRecord } from "./transactions";
 import { unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
-import type { LimitAdjustment, OverspendRecord, PenaltyDebt, WeekCloseOutcome } from "./overspend";
+import type {
+  LimitAdjustment,
+  OverspendRecord,
+  PenaltyDebt,
+  DeferredWeekClose,
+  WeekCloseOutcome,
+} from "./overspend";
 import type { WeekRecompute } from "./over-limit";
 import type { ExceptionClaim } from "./exceptions";
 import type { CycleCloseRecord } from "./surplus";
@@ -85,7 +91,7 @@ export interface SampleBudgetRecord {
   /** Receipt legs of own accounts waiting for their pair (internal transfers, spec 10 section 5). */
   pendingLegs: PendingLeg[];
   /** Weeks whose close was processed (MW-026): one entry per (cycle, week index). */
-  closedWeeks: { cycleId: string; weekIndex: number }[];
+  closedWeeks: { cycleId: string; weekIndex: number; endsAt?: string }[];
   /** Overspends found at week close; `announced` flips after `overspend.detected` was published. */
   overspends: OverspendRecord[];
   /** Deductions from a later week's limit, caused by an overspend. */
@@ -364,6 +370,10 @@ export interface SampleBudgetStore {
     outcome: WeekCloseOutcome,
     at: Date,
   ): Promise<"closed" | "duplicate" | "not_running">;
+  /** Keeps a week close until the week has ended; a second call for the same event keeps the first. */
+  deferWeekClose(deferred: DeferredWeekClose): Promise<void>;
+  listDeferredWeekCloses(): Promise<DeferredWeekClose[]>;
+  removeDeferredWeekClose(eventId: string): Promise<void>;
   /**
    * Changes the category of an outgoing transaction of the running cycle with an audit record.
    * The same category returns `unchanged` and writes nothing.
@@ -941,6 +951,20 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   }
 
   private readonly overspendClaims = new Set<string>();
+  private readonly deferredWeekCloses = new Map<string, DeferredWeekClose>();
+
+  async deferWeekClose(deferred: DeferredWeekClose) {
+    const { id } = deferred.event;
+    if (!this.deferredWeekCloses.has(id)) this.deferredWeekCloses.set(id, deferred);
+  }
+
+  async listDeferredWeekCloses() {
+    return [...this.deferredWeekCloses.values()];
+  }
+
+  async removeDeferredWeekClose(eventId: string) {
+    this.deferredWeekCloses.delete(eventId);
+  }
 
   async closeWeek(
     userId: string,
@@ -956,7 +980,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (r.closedWeeks.some((w) => w.cycleId === cycleId && w.weekIndex === weekIndex)) {
       return "duplicate" as const;
     }
-    r.closedWeeks.push({ cycleId, weekIndex });
+    r.closedWeeks.push({ cycleId, weekIndex, ...(outcome.endsAt && { endsAt: outcome.endsAt }) });
     // Claims of the week are settled with the close: funded ones debit the contingency fund.
     for (const c of r.exceptionClaims) {
       if (c.cycleId !== cycleId || c.weekIndex !== weekIndex || c.state !== "claimed") continue;
