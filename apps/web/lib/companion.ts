@@ -41,18 +41,19 @@ export type RemarkResult =
 
 /**
  * Asks `ai` for the remark of a screen. The service answers from its daily cache, so this is
- * cheap to repeat. No facts are sent from here: the page text is not a source of numbers.
+ * cheap to repeat. Facts are the numbers the screen computed from its own routes, never page text.
  */
 export async function loadRemark(
   screen: string,
   locale: Locale,
   doFetch: FetchLike = fetch,
+  facts: Record<string, string | number> = {},
 ): Promise<RemarkResult> {
   try {
     const res = await doFetch("/api/ai/remarks", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ screen, facts: {}, locale }),
+      body: JSON.stringify({ screen, facts, locale }),
     });
     if (!res.ok) return { status: "error" };
     const parsed = RemarkResponseSchema.safeParse(await res.json());

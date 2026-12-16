@@ -99,7 +99,8 @@ test("the countdown of a hidden tab stays within one second of the server clock"
     }, hidden);
 
   await test.step("the visible countdown matches the server end time", async () => {
-    await page.goto("/schedule/today");
+    // The session countdown lives on the focus session screen; /schedule/today now redirects.
+    await page.goto("/monitor");
     await expect(timer()).toBeVisible({ timeout: 30_000 });
     expect(Math.abs(await drift())).toBeLessThanOrEqual(ONE_SECOND);
   });

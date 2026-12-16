@@ -26,7 +26,7 @@ export const NAV_AREAS: readonly NavArea[] = [
   {
     id: "home",
     labelKey: "nav.home",
-    routes: ["/", "/schedule/today", "/monitor"],
+    routes: ["/", "/schedule/today", "/schedule/focus", "/monitor"],
     items: [
       { href: "/", labelKey: "nav.home" },
       { href: "/schedule/today", labelKey: "nav.today" },
@@ -35,7 +35,13 @@ export const NAV_AREAS: readonly NavArea[] = [
   {
     id: "schedule",
     labelKey: "nav.schedule",
-    routes: ["/schedule", "/schedule/review", "/schedule/calendar", "/schedule/sheet"],
+    routes: [
+      "/schedule",
+      "/schedule/review",
+      "/schedule/calendar",
+      "/schedule/sheet",
+      "/schedule/timetable",
+    ],
     items: [
       { href: "/schedule", labelKey: "nav.schedule" },
       { href: "/schedule/calendar", labelKey: "nav.calendar" },
