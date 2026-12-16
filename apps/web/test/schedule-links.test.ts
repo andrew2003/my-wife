@@ -1,0 +1,24 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const read = (path: string) => readFileSync(`${root}/${path}`, "utf8");
+
+describe("internal links of the schedule screen", () => {
+  const sources = readdirSync(`${root}/components`)
+    .filter((name) => name.startsWith("schedule-"))
+    .map((name) => read(`components/${name}`));
+  const links = [...new Set(sources.join("\n").match(/(?<=href=")\/[^"?#]*/g) ?? [])];
+
+  it("finds the links", () => {
+    expect(links.length).toBeGreaterThan(0);
+  });
+  it.each(links)("%s has a page", (href) => {
+    expect(existsSync(`${root}/app${href}/page.tsx`)).toBe(true);
+  });
+  it("sends the pages that are not built yet to the ones that exist today", () => {
+    expect(read("app/schedule/timetable/page.tsx")).toContain('redirect("/schedule/sheet")');
+    expect(read("app/schedule/focus/page.tsx")).toContain('redirect("/monitor")');
+  });
+});

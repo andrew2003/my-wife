@@ -13,6 +13,7 @@ import {
   loadScheduleSettings,
   loadSyncChips,
   parseTab,
+  performAction,
   remarkFacts,
   requestLeave,
   type ActionResult,
@@ -129,13 +130,13 @@ export function ScheduleScreen({ locale, initialTab }: { locale: Locale; initial
   const act = async (run: () => Promise<ActionResult>, record: ClosedAction) => {
     setPending(true);
     setActionError(null);
-    const res = await run();
-    if (res.ok) {
-      setClosed(record);
-      await Promise.all([fetchDay(effective.timeZone), fetchReview()]);
-    } else {
-      setActionError({ key: res.errorKey, params: res.params });
-    }
+    await performAction(run, record, {
+      select: setSelectedId,
+      close: setClosed,
+      fail: setActionError,
+      refresh: () =>
+        Promise.all([fetchDay(effective.timeZone), fetchDays(effective), fetchReview()]),
+    });
     setPending(false);
   };
 

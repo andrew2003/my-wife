@@ -453,3 +453,27 @@ export async function requestLeave(
     return failed();
   }
 }
+
+/**
+ * Runs an action of the running card. The acted block is selected first: its new state moves the
+ * default selection to another block, and the result must stay on the card the user used.
+ */
+export async function performAction<R extends { blockId: string }>(
+  run: () => Promise<ActionResult>,
+  record: R,
+  ui: {
+    select: (blockId: string) => void;
+    close: (record: R) => void;
+    fail: (error: Text) => void;
+    refresh: () => Promise<unknown>;
+  },
+): Promise<void> {
+  ui.select(record.blockId);
+  const res = await run();
+  if (!res.ok) {
+    ui.fail({ key: res.errorKey, params: res.params });
+    return;
+  }
+  ui.close(record);
+  await ui.refresh();
+}

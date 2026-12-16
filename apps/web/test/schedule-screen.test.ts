@@ -18,6 +18,7 @@ import {
   monitoringText,
   monthGrid,
   parseTab,
+  performAction,
   remarkFacts,
   repeatText,
   requestLeave,
@@ -659,5 +660,63 @@ describe("locale files", () => {
     const keys = (c: Record<string, string>) =>
       Object.keys(c).filter((k) => k.startsWith("schedule."));
     expect(keys(vi_).sort()).toEqual(keys(en).sort());
+  });
+});
+
+describe("the card stays on the block that was acted on", () => {
+  /** The screen's UI state, driven by the same function as the component. */
+  async function act(
+    record: NonNullable<ScheduleViewProps["closed"]>,
+    result: Awaited<ReturnType<typeof finishEarly>> = { ok: true },
+  ) {
+    const state: Pick<ScheduleViewProps, "selectedId" | "closed" | "actionError"> = {
+      selectedId: null,
+      closed: null,
+      actionError: null,
+    };
+    const refresh = vi.fn(async () => {});
+    await performAction(async () => result, record, {
+      select: (id) => (state.selectedId = id),
+      close: (done) => (state.closed = done),
+      fail: (error) => (state.actionError = error),
+      refresh,
+    });
+    return { state, refresh };
+  }
+  /** The day as the server returns it after the action: block `id` has the new state. */
+  function dayAfter(id: string, state: DayBlock["occurrence"]["state"]) {
+    const { day } = props();
+    if (day.status !== "ready") throw new Error("fixture");
+    const blocks = day.data.blocks.map((b) =>
+      b.id === id ? { ...b, occurrence: { ...b.occurrence, state } } : b,
+    );
+    return { status: "ready" as const, data: { ...day.data, blocks } };
+  }
+
+  it("keeps the confirmation after Finish early on the default block", async () => {
+    const { state, refresh } = await act({ blockId: "b", kind: "finish_early" });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    const html = render(props({ ...state, day: dayAfter("b", "finished_early") }));
+    expect(html).toContain("Details · Deep work block");
+    expect(html).toContain("I have noted that you finished early");
+  });
+  it("keeps the confirmation after Ask for leave on the default block", async () => {
+    const { state } = await act({ blockId: "d", kind: "leave", reason: "dentist" });
+    const html = render(props({ ...state, day: dayAfter("d", "leave_granted") }));
+    expect(html).toContain("Details · Study English");
+    expect(html).toContain("dentist");
+    expect(html).toContain("Leave requested");
+  });
+  it("keeps a refusal on the acted block and does not refetch", async () => {
+    const { state, refresh } = await act(
+      { blockId: "b", kind: "finish_early" },
+      { ok: false, errorKey: "schedule.error.action", params: {} },
+    );
+    expect(state).toEqual({
+      selectedId: "b",
+      closed: null,
+      actionError: { key: "schedule.error.action", params: {} },
+    });
+    expect(refresh).not.toHaveBeenCalled();
   });
 });
