@@ -31,6 +31,7 @@ import {
   type LinkStore,
   type SheetsClient,
 } from "@my-wife/sync";
+import { signInDeps } from "./sign-in";
 
 type ScheduleApp = Awaited<ReturnType<typeof schedule>>;
 type MonitorApp = Awaited<ReturnType<typeof monitor>>;
@@ -68,6 +69,8 @@ export type RunnerOptions = {
   /** Let the OS pick ports (tests). */
   ephemeralPorts?: boolean;
   deps?: ServiceDeps;
+  /** Environment the sign-in wiring is read from (default: `process.env`). */
+  env?: Record<string, string | undefined>;
   /** Extra dependencies for the identity service (for example a pre-seeded store). */
   identity?: IdentityDeps;
   /** Extra dependencies for the rules service (publisher, stores, settings reader). */
@@ -211,6 +214,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       if (name === "identity") {
         const own = opts.identity?.publish;
         const withPublish: IdentityDeps = {
+          ...signInDeps(opts.env ?? process.env),
           ...deps,
           publish: publishVia(own),
         };

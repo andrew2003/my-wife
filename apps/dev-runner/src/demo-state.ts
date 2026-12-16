@@ -206,6 +206,8 @@ async function applyDemoState(opts: ResetOptions, state: DemoState): Promise<Dem
     lastSeenAt: null,
     activatedEventAt: existing?.activatedEventAt ?? at,
   });
+  // Sign-in refuses an address that is not listed (ADR 0024); a listed one is left as it is.
+  await store.insertAllowlistEntry({ email: state.user.email, addedBy: DEMO_ACTOR, addedAt: at });
 
   const current = await store.getSettingOverrides(state.user.id);
   const wanted: Record<string, unknown> = { ...state.settings };

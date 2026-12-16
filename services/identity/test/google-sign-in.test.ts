@@ -69,6 +69,19 @@ describe("GET /auth/google", () => {
   });
 });
 
+describe("GET /auth/google without a provider", () => {
+  it.each([
+    [undefined, ""],
+    ["https://app.example.test/", "https://app.example.test"],
+  ])("redirects to the sign-in screen (web %s)", async (webUrl, base) => {
+    const app = createApp(loadConfig({ SESSION_SECRET: "s".repeat(32) }), { webUrl });
+    const res = await app.inject({ method: "GET", url: "/auth/google" });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe(`${base}/login?error=identity.sign_in_failed`);
+    expect(cookies(res).some((c) => c.startsWith("mw_session="))).toBe(false);
+  });
+});
+
 describe("GET /auth/google/callback", () => {
   it("signs in a listed active account and redirects to /", async () => {
     const { app, store } = setup();
