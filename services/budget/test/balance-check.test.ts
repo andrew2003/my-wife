@@ -369,7 +369,12 @@ async function awaitingFunds() {
     now: () => NOW,
     publish: (e) => void published.push(e),
   });
-  const receipt = (ref: string, hint: string, direction: "in" | "out") =>
+  const receipt = (
+    ref: string,
+    hint: string,
+    direction: "in" | "out",
+    memo: string = transfer.memo,
+  ) =>
     app.onReceiptParsed({
       id: `ev-${ref}`,
       type: "receipt.parsed",
@@ -384,7 +389,7 @@ async function awaitingFunds() {
         amountVnd: transfer.requiredVnd,
         currency: "VND",
         counterparty: null,
-        memo: transfer.memo,
+        memo,
         occurredAt: "2026-03-05T00:00:00.000Z",
         source: "email",
         fxProvisional: false,
@@ -399,7 +404,7 @@ async function awaitingFunds() {
     });
   const discrepancies = () => published.filter((e) => e.type === "balance.discrepancy_found");
   const amount = transfer.requiredVnd;
-  return { store, app, spending, source, amount, receipt, snapshot, discrepancies };
+  return { store, record, app, spending, source, amount, receipt, snapshot, discrepancies };
 }
 
 describe("weekly balance check with a funding between the snapshots", () => {
@@ -447,6 +452,68 @@ describe("weekly balance check with a funding between the snapshots", () => {
     await s.receipt("in", s.spending.code, "in");
     await s.snapshot(s.source.id, 50_000_000 - s.amount, T1);
     expect(s.discrepancies()).toEqual([]);
+    await s.app.close();
+  });
+});
+
+describe("sending leg that arrives before its funding", () => {
+  it("is held and counted for its source account once the funding arrives", async () => {
+    const s = await awaitingFunds();
+    await s.snapshot(s.source.id, 50_000_000, T0);
+    await s.receipt("out", s.source.code, "out");
+    await s.receipt("out", s.source.code, "out"); // redelivery
+    expect(s.record.pendingLegs.map((l) => l.bankTransactionRef)).toEqual(["out"]);
+    await s.receipt("in", s.spending.code, "in");
+    await s.snapshot(s.source.id, 50_000_000 - s.amount, T1);
+    expect(s.discrepancies()).toEqual([]);
+    expect(s.record.pendingLegs).toEqual([]);
+    expect(s.record.transactions).toEqual([]);
+    await s.app.close();
+  });
+
+  it("stays held and unbooked when no funding claims it", async () => {
+    const s = await awaitingFunds();
+    await s.snapshot(s.source.id, 50_000_000, T0);
+    await s.receipt("out", s.source.code, "out", "rent");
+    await s.snapshot(s.source.id, 50_000_000 - s.amount, T1);
+    expect(s.record.pendingLegs).toHaveLength(1);
+    expect(s.record.transactions).toEqual([]);
+    // Money the ledger does not explain is still reported.
+    expect(s.discrepancies()).toHaveLength(1);
+    await s.app.close();
+  });
+
+  it("is not held when the previous cycle already booked it", async () => {
+    const s = await awaitingFunds();
+    s.record.previousCycle = {
+      id: "prev-cycle",
+      state: "closed",
+      categories: s.record.categories.map((c) => ({ id: `prev-${c.id}`, shortCode: c.shortCode })),
+    };
+    const { shortCode } = s.record.categories[0]!;
+    await s.snapshot(s.source.id, 50_000_000, T0);
+    await s.receipt("spend", s.source.code, "out", shortCode);
+    expect(s.record.transactions).toHaveLength(1);
+    expect(s.record.pendingLegs).toEqual([]);
+    await s.receipt("in", s.spending.code, "in");
+    await s.snapshot(s.source.id, 50_000_000 - s.amount, T1);
+    expect(s.discrepancies()).toEqual([]);
+    await s.app.close();
+  });
+
+  it.each([
+    { name: "from an undeclared account", hint: "NOPE", memo: "rent" },
+    { name: "with an own-transfer memo", hint: "source", memo: "named" },
+  ])("is not held $name", async ({ hint, memo }) => {
+    const s = await awaitingFunds();
+    const named = `MW-DC-${s.source.code}-${s.spending.code}`;
+    await s.receipt(
+      "out",
+      hint === "source" ? s.source.code : hint,
+      "out",
+      memo === "named" ? named : memo,
+    );
+    expect(s.record.pendingLegs).toEqual([]);
     await s.app.close();
   });
 });
