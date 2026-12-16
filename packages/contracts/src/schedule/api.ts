@@ -25,6 +25,9 @@ export const CreateTaskRequestSchema = TaskSchema.omit({
   parentRecurrenceId: true,
   estimatedMinutes: true,
 });
+/** `GET /weeks/current`: the latest week of the user; 404 `schedule.week_not_found` when none. */
+export const CurrentWeekResponseSchema = okOrError(z.object({ week: ScheduleWeekSchema }));
+
 export const CreateTaskResponseSchema = okOrError(z.object({ task: TaskSchema }));
 
 export const StartTaskRequestSchema = z.object({ taskId: IdSchema });
