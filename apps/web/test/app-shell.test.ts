@@ -78,7 +78,7 @@ describe("shell rendering", () => {
       "/monitor",
       "/receipts/[id]",
       "/schedule/focus",
-      "/schedule/timetable",
+      "/schedule/sheet",
       "/settings/appearance",
       "/settings/commands",
       "/settings/expressions",

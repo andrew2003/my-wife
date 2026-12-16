@@ -1,8 +1,15 @@
-import { redirect } from "next/navigation";
+import { TimetableScreen } from "../../../components/timetable-screen";
+import { getRequestContext } from "../../../lib/request-context";
 
 export const dynamic = "force-dynamic";
 
-/** Until the timetable sheet screen (issue 670) exists, its path opens the current sheet (L-3). */
-export default function TimetablePage() {
-  redirect("/schedule/sheet");
+/** Timetable sheet: `?tab=blocks|week` (default blocks). */
+export default async function TimetablePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string | string[] }>;
+}) {
+  const { locale } = await getRequestContext();
+  const raw = (await searchParams).tab;
+  return <TimetableScreen locale={locale} initialTab={Array.isArray(raw) ? raw[0] : raw} />;
 }

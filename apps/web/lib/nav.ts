@@ -46,7 +46,7 @@ export const NAV_AREAS: readonly NavArea[] = [
       { href: "/schedule", labelKey: "nav.schedule" },
       { href: "/schedule/calendar", labelKey: "nav.calendar" },
       { href: "/schedule/review", labelKey: "nav.review" },
-      { href: "/schedule/sheet", labelKey: "nav.sheet" },
+      { href: "/schedule/timetable", labelKey: "nav.sheet" },
     ],
   },
   {
