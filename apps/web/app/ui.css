@@ -503,24 +503,28 @@ h3,
   padding: 1rem 0;
   position: relative;
 }
-/* Dashboard bubble: white card, dark text, soft shadow, tail pointing down. */
+/* Dashboard bubble: themed card, soft shadow, tail pointing down. */
 .speech-bubble {
   position: relative;
   flex: 1;
-  padding: 0.75rem 1rem;
-  border-radius: 1rem;
-  background: rgb(255 255 255);
-  color: rgb(31 36 48);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+  padding: 14px 18px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 26px;
+  background: var(--mw-bubble);
+  color: var(--mw-bubble-ink);
+  font-size: 15px;
+  box-shadow: 0 14px 30px rgb(11 16 41 / 0.16);
 }
 .speech-bubble::after {
   content: "";
   position: absolute;
-  left: 28px;
-  bottom: -7px;
+  right: 34px;
+  bottom: -8px;
   width: 14px;
   height: 14px;
-  background: inherit;
+  background: var(--mw-bubble);
+  border-right: 1px solid var(--mw-color-line);
+  border-bottom: 1px solid var(--mw-color-line);
   transform: rotate(45deg);
   border-radius: 0 0 3px 0;
 }
@@ -531,6 +535,7 @@ h3,
   border-radius: 22px 22px 22px 8px;
   background: var(--mw-hero);
   color: var(--mw-color-on-hero);
+  border: 0;
   box-shadow: none;
   padding: 14px 18px;
   line-height: 1.5;

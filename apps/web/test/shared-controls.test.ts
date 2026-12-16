@@ -146,10 +146,20 @@ describe("companion panel", () => {
     expect(css).toMatch(/min-width: 1100px\) \{\s*\.shell-body \{\s*padding: 0 46px;/);
     expect(css).toMatch(/\.shell-body > \.shell-content \{[^}]*padding: 1rem 0;/s);
   });
+  it("themes the dashboard bubble: dark navy in dark mode, white in light, tail at right 34px", () => {
+    const css = readFileSync(join(import.meta.dirname, "..", "app", "ui.css"), "utf8");
+    const tokens = readFileSync(join(import.meta.dirname, "..", "app", "tokens.css"), "utf8");
+    expect(tokens).toContain("--mw-bubble: #141C40;");
+    expect(tokens).toContain("--mw-bubble-ink: #F4F6FF;");
+    expect(tokens).toContain("--mw-bubble: #FFFFFF;");
+    expect(css).toMatch(/\n\.speech-bubble \{[^}]*border-radius: 26px;[^}]*font-size: 15px;/s);
+    expect(css).toMatch(/\n\.speech-bubble \{[^}]*0 14px 30px rgb\(11 16 41 \/ 0\.16\)/s);
+    expect(css).toMatch(/\.speech-bubble::after \{[^}]*right: 34px;[^}]*var\(--mw-bubble\)/s);
+  });
   it("scopes the navy hero bubble to the companion panel", () => {
     const css = readFileSync(join(import.meta.dirname, "..", "app", "ui.css"), "utf8");
     expect(css).toMatch(/\.companion-panel \.speech-bubble \{[^}]*var\(--mw-hero\)/s);
-    expect(css).toMatch(/\n\.speech-bubble \{[^}]*background: rgb\(255 255 255\);/s);
+    expect(css).toMatch(/\n\.speech-bubble \{[^}]*background: var\(--mw-bubble\);/s);
   });
   it("uses the canvas fallback sentence in vi", () => {
     expect(vi["companion.fallback"]).toBe("Em ở đây với anh nè.");

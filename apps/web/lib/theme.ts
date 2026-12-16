@@ -56,6 +56,9 @@ interface Palette {
   onHero: string;
   /** Soft glow behind the companion figure. */
   halo: string;
+  /** Dashboard speech bubble surface and its text. */
+  bubble: string;
+  bubbleInk: string;
 }
 
 /** Brand gold is decorative only: it fails contrast on light surfaces. */
@@ -100,7 +103,7 @@ const DARK_BASE = {
 
 const BASE_PALETTES: Record<
   Skin,
-  Record<ResolvedMode, Omit<Palette, "hero" | "onHero" | "halo">>
+  Record<ResolvedMode, Omit<Palette, "hero" | "onHero" | "halo" | "bubble" | "bubbleInk">>
 > = {
   navy: {
     light: {
@@ -224,13 +227,24 @@ const HERO_HALO: Record<Skin, Record<ResolvedMode, { hero: string; halo: string 
   },
 };
 
+/** Dashboard bubble colours from the canvas: white in light mode, deep navy in dark mode. */
+const BUBBLE: Record<ResolvedMode, { bubble: string; bubbleInk: string }> = {
+  light: { bubble: "#FFFFFF", bubbleInk: "#0B0B10" },
+  dark: { bubble: "#141C40", bubbleInk: "#F4F6FF" },
+};
+
 export const PALETTES = Object.fromEntries(
   SKINS.map((skin) => [
     skin,
     Object.fromEntries(
       (["light", "dark"] as const).map((mode) => [
         mode,
-        { ...BASE_PALETTES[skin][mode], onHero: "#FFFFFF", ...HERO_HALO[skin][mode] },
+        {
+          ...BASE_PALETTES[skin][mode],
+          onHero: "#FFFFFF",
+          ...HERO_HALO[skin][mode],
+          ...BUBBLE[mode],
+        },
       ]),
     ),
   ]),
@@ -261,6 +275,8 @@ const COLOR_VARS: Record<keyof Palette, string> = {
   hero: "--mw-hero",
   onHero: "--mw-color-on-hero",
   halo: "--mw-halo",
+  bubble: "--mw-bubble",
+  bubbleInk: "--mw-bubble-ink",
 };
 
 export interface ContrastPair {
