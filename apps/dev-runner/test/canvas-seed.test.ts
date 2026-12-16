@@ -172,6 +172,16 @@ describe("canvas demo seed", () => {
       ]);
     });
 
+    it("draws the earlier weeks of November as the canvas month does", async () => {
+      const { get } = await seeded();
+      const { days } = await get("/timetable-rows/days?from=2026-11-01&to=2026-11-25");
+      expect(days).toHaveLength(25);
+      const notOnTime = days
+        .filter((d: any) => d.outcome !== "all_done")
+        .map((d: any) => [d.date, d.outcome]);
+      expect(notOnTime).toEqual([["2026-11-12", "something_late"]]);
+    });
+
     it("fills the review tab of the open week", async () => {
       const { get, planStore } = await seeded();
       const week = (await get("/weeks/current")).week;
