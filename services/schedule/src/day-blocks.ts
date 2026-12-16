@@ -1,0 +1,245 @@
+import { SETTINGS } from "@my-wife/contracts";
+import type { LeaveRecord } from "./leave";
+import type { PlanTask } from "./plan";
+import { zonedInstant, zoneSetting } from "./review";
+import {
+  effectiveLevel,
+  buildStarterRoutines,
+  type RoutineLevel,
+  type RoutineStore,
+} from "./routines";
+import { planRoutineBlocks, wakeTimeOf } from "./routine-blocks";
+import type { WorkSession } from "./sessions";
+import type { WakeStore } from "./wake";
+import type { TimetableRow } from "./timetable-rows";
+
+const MINUTE_MS = 60_000;
+
+export type BlockState =
+  | "done"
+  | "missed"
+  | "in_progress"
+  | "upcoming"
+  | "finished_early"
+  | "leave_requested"
+  | "leave_granted";
+export type BlockCheckinKind = "wake_photo" | "button" | "reminder_only" | "none";
+
+export interface StateInput {
+  nowMs: number;
+  startMs: number;
+  endMs: number;
+  /** The plan task of the block, summarised; null when the block has none. */
+  task: { state: PlanTask["state"]; startedAtMs: number | null; finishedEarly: boolean } | null;
+  /** A leave was granted for this occurrence. */
+  leave: boolean;
+}
+
+const lateMinutes = (fromMs: number, startMs: number): number =>
+  Math.max(0, Math.floor((fromMs - startMs) / MINUTE_MS));
+
+/**
+ * Pure: the state of a task block and how late it started. A granted leave wins over the
+ * clock. The clock decides only where the plan is silent: a planned task inside its window
+ * counts as running, and one left unstarted past the end is missed.
+ */
+export function deriveBlockState(i: StateInput): { state: BlockState; minutesLate: number | null } {
+  if (i.leave) return { state: "leave_granted", minutesLate: null };
+  const t = i.task;
+  if (t?.state === "done") {
+    return {
+      state: t.finishedEarly ? "finished_early" : "done",
+      minutesLate: t.startedAtMs === null ? null : lateMinutes(t.startedAtMs, i.startMs),
+    };
+  }
+  if (t?.state === "in_progress") {
+    return {
+      state: "in_progress",
+      minutesLate: t.startedAtMs === null ? null : lateMinutes(t.startedAtMs, i.startMs),
+    };
+  }
+  if (t && t.state !== "planned") return { state: "missed", minutesLate: null };
+  if (i.nowMs < i.startMs) return { state: "upcoming", minutesLate: null };
+  if (i.nowMs < i.endMs)
+    return { state: "in_progress", minutesLate: lateMinutes(i.nowMs, i.startMs) };
+  return { state: "missed", minutesLate: null };
+}
+
+export interface DayBlocksDeps {
+  tasksOn(userId: string, day: string): PlanTask[];
+  sessionsOf(userId: string, taskId: string): WorkSession[];
+  leaves(userId: string): LeaveRecord[];
+  routineStore: RoutineStore;
+  wakeStore: WakeStore;
+}
+
+const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+
+interface RoutineMatch {
+  routineId: string;
+  level: RoutineLevel;
+  checkinKind: BlockCheckinKind;
+  /** Minutes after local midnight; the reminder of a bedtime can fall on the day before. */
+  reminderMinutes: number | null;
+}
+
+/** Which routine a routine block stands for, by the times the routine is planned at. */
+function matchRoutine(
+  row: TimetableRow,
+  raw: Record<string, unknown>,
+  date: string,
+  store: RoutineStore,
+  userId: string,
+  at: Date,
+): RoutineMatch | null {
+  const plan = planRoutineBlocks(raw, date, []);
+  const rs = buildStarterRoutines(raw);
+  const start = toMinutes(row.start);
+  const end = toMinutes(row.end);
+  const found = rs.find((r) => {
+    if (r.kind === "wake") return row.start === wakeTimeOf(raw, date);
+    if (r.kind === "sleep") {
+      const b = plan.blocks.find((x) => x.id === r.id);
+      return !!b?.start && row.start === b.start;
+    }
+    // A meal block is the row that overlaps the meal window.
+    return !!r.window && start < toMinutes(r.window.to) && toMinutes(r.window.from) < end;
+  });
+  if (!found) return null;
+  const level = effectiveLevel(store, userId, found, at);
+  if (level === "off") return null;
+  const placed = plan.blocks.find((x) => x.id === found.id);
+  let reminderMinutes: number | null = null;
+  if (found.kind === "wake") reminderMinutes = toMinutes(wakeTimeOf(raw, date));
+  else if (found.kind === "meal" && found.window) reminderMinutes = toMinutes(found.window.from);
+  else if (found.kind === "sleep" && placed?.start) {
+    const lead = raw["routine.bedtime_lead_minutes"];
+    const leadMin =
+      typeof lead === "number" && Number.isInteger(lead) && lead > 0
+        ? lead
+        : (SETTINGS["routine.bedtime_lead_minutes"].default as number);
+    reminderMinutes = toMinutes(placed.start) - leadMin;
+  }
+  const checkinKind: BlockCheckinKind =
+    level === "remind"
+      ? "reminder_only"
+      : found.kind === "wake"
+        ? "wake_photo"
+        : found.kind === "sleep"
+          ? "none"
+          : "button";
+  return {
+    routineId: found.id,
+    level,
+    checkinKind,
+    reminderMinutes,
+  };
+}
+
+export interface DayBlockOccurrence {
+  id: string | null;
+  state: BlockState;
+  startsAt: string;
+  endsAt: string;
+  minutesLate: number | null;
+  routine: { routineId: string; checkinKind: BlockCheckinKind; reminderAt: string | null } | null;
+}
+
+/** Adds the occurrence (ids, state, lateness, routine facts) to each block of one local day. */
+export function buildDayBlocks(
+  deps: DayBlocksDeps,
+  userId: string,
+  date: string,
+  rows: TimetableRow[],
+  raw: Record<string, unknown>,
+  now: Date,
+): Array<TimetableRow & { occurrence: DayBlockOccurrence }> {
+  const zone = zoneSetting(raw["calendar.time_zone"]);
+  const [y, mo, d] = date.split("-").map(Number) as [number, number, number];
+  const at = (hhmm: string) =>
+    zonedInstant(y, mo, d, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3)), zone);
+  const tasks = deps.tasksOn(userId, date);
+  const leaves = deps.leaves(userId);
+  const taken = new Set<string>();
+  const nowMs = now.getTime();
+
+  return rows.map((row) => {
+    const startMs = at(row.start);
+    const endMs = at(row.end);
+    const base = {
+      startsAt: new Date(startMs).toISOString(),
+      endsAt: new Date(endMs).toISOString(),
+    };
+    const routine =
+      row.type === "routine_block"
+        ? matchRoutine(row, raw, date, deps.routineStore, userId, now)
+        : null;
+
+    if (routine) {
+      const occurrenceId = `${routine.routineId}:${date}`;
+      let checkinMs: number | null = null;
+      if (routine.checkinKind === "wake_photo") {
+        const rec = deps.wakeStore.forDay(userId, date)?.receivedAt;
+        checkinMs = rec ? Date.parse(rec) : null;
+      } else if (routine.checkinKind === "button") {
+        const rec = deps.routineStore.getCheckin(userId, routine.routineId, date);
+        checkinMs = rec ? Date.parse(rec) : null;
+      }
+      const confirms = routine.checkinKind === "wake_photo" || routine.checkinKind === "button";
+      let state: BlockState;
+      let minutesLate: number | null = null;
+      if (checkinMs !== null) {
+        state = "done";
+        minutesLate = lateMinutes(checkinMs, startMs);
+      } else if (nowMs < startMs) state = "upcoming";
+      else if (nowMs < endMs) {
+        state = "in_progress";
+        minutesLate = confirms ? lateMinutes(nowMs, startMs) : null;
+      } else state = confirms ? "missed" : "done";
+      return {
+        ...row,
+        occurrence: {
+          id: occurrenceId,
+          state,
+          ...base,
+          minutesLate,
+          routine: {
+            routineId: routine.routineId,
+            checkinKind: routine.checkinKind,
+            reminderAt:
+              routine.reminderMinutes === null
+                ? null
+                : new Date(
+                    startMs - (toMinutes(row.start) - routine.reminderMinutes) * MINUTE_MS,
+                  ).toISOString(),
+          },
+        },
+      };
+    }
+
+    // A task block: the plan task on that day with the same window (same title preferred).
+    const matches = tasks.filter(
+      (t) => !taken.has(t.id) && t.window?.start === row.start && t.window.end === row.end,
+    );
+    const task = matches.find((t) => t.title === row.name) ?? matches[0];
+    if (task) taken.add(task.id);
+    const sessions = task ? deps.sessionsOf(userId, task.id) : [];
+    const first = sessions.map((s) => Date.parse(s.startedAt)).sort((a, b) => a - b)[0] ?? null;
+    const finishedEarly = sessions.some(
+      (s) =>
+        s.endedAt !== null &&
+        Date.parse(s.endedAt) < Date.parse(s.startedAt) + s.durationMinutes * MINUTE_MS,
+    );
+    const { state, minutesLate } = deriveBlockState({
+      nowMs,
+      startMs,
+      endMs,
+      task: task ? { state: task.state, startedAtMs: first, finishedEarly } : null,
+      leave: !!task && leaves.some((l) => l.taskId === task.id),
+    });
+    return {
+      ...row,
+      occurrence: { id: task?.id ?? null, state, ...base, minutesLate, routine: null },
+    };
+  });
+}
