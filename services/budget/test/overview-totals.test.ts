@@ -154,3 +154,45 @@ describe("overview cycle and week totals", () => {
     expect(totals(r, new Date("2026-04-02T01:00:00.000Z")).weekSpentVnd).toBe(100_000);
   });
 });
+
+describe("overview category rows", () => {
+  const refund = (over: Partial<TransactionRecord> = {}): Partial<TransactionRecord> => ({
+    id: "f",
+    direction: "in",
+    transactionType: "refund",
+    refundOfTransactionId: "o",
+    restoredVnd: 40_000,
+    ...over,
+  });
+
+  it.each<[string, Partial<TransactionRecord>[], number]>([
+    ["a refunded expense is net of the refund", [{ id: "o" }, refund()], 60_000],
+    ["a fully refunded expense spends nothing", [{ id: "o" }, refund({ restoredVnd: 100_000 })], 0],
+    [
+      "only the restored part counts, the excess is income",
+      [{ id: "o" }, refund({ amountVnd: 150_000, restoredVnd: 100_000 })],
+      0,
+    ],
+    [
+      "a refund of an earlier week of this cycle restores this week, never below 0",
+      [{ id: "o", occurredAt: "2026-03-03T05:00:00.000Z" }, refund()],
+      0,
+    ],
+    [
+      "a refund linked to another cycle restores nothing",
+      [{ id: "o", cycleId: "c0" }, { id: "p" }, refund()],
+      100_000,
+    ],
+    [
+      "a refund of another week does not change this week",
+      [{ id: "o" }, refund({ occurredAt: "2026-03-17T05:00:00.000Z" })],
+      100_000,
+    ],
+  ])("%s", (_name, list, expected) => {
+    const data = buildOverview(record({ transactions: list.map(txn) }), WEEK_2, ROUNDING);
+    const food = data.categories.find((c) => c.category.id === "food")!;
+    expect(food.spentVnd).toBe(expected);
+    expect(food.remainingVnd).toBe(food.weeklyLimitVnd - expected);
+    expect(data.categories.reduce((sum, c) => sum + c.spentVnd, 0)).toBe(data.weekSpentVnd);
+  });
+});
