@@ -41,6 +41,7 @@ import { signInDeps } from "./sign-in";
 type ScheduleApp = Awaited<ReturnType<typeof schedule>>;
 type MonitorApp = Awaited<ReturnType<typeof monitor>>;
 type BudgetApp = Awaited<ReturnType<typeof budget>>;
+type NotifyApp = Awaited<ReturnType<typeof notify>>;
 
 const FACTORIES: Record<ServiceName, CreateApp> = {
   gateway,
@@ -110,7 +111,7 @@ export type RunnerOptions = {
   /** Called with every event routed in process, before delivery (tests, tracing). */
   onEvent?: (event: EventEnvelope) => void;
   /** Called after a consumer service has handled an event. */
-  onDelivered?: (service: "budget" | "rules" | "schedule", event: EventEnvelope) => void;
+  onDelivered?: (service: "budget" | "rules" | "schedule" | "notify", event: EventEnvelope) => void;
 };
 
 /** Mounts the ten services in this one Node process (ADR 0007). */
@@ -123,6 +124,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
   let sleepJob: ((now: Date) => Promise<unknown>) | undefined;
   let gapCheck: ((now: Date) => Promise<unknown>) | undefined;
   let budgetApp: BudgetApp | undefined;
+  let notifyApp: NotifyApp | undefined;
   const post = async (url: string, event: EventEnvelope, service: string) => {
     const res = await fetch(url, {
       method: "POST",
@@ -137,9 +139,14 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
    */
   const deliver = async (event: EventEnvelope): Promise<void> => {
     opts.onEvent?.(event);
-    const to = (service: "budget" | "rules" | "schedule", run: () => Promise<void> | undefined) =>
-      Promise.resolve(run()).then(() => opts.onDelivered?.(service, event));
+    const to = (
+      service: "budget" | "rules" | "schedule" | "notify",
+      run: () => Promise<void> | undefined,
+    ) => Promise.resolve(run()).then(() => opts.onDelivered?.(service, event));
     const jobs: Array<Promise<void>> = [];
+    if (event.type.startsWith("ask.")) {
+      jobs.push(to("notify", () => notifyApp?.onAsk(event)));
+    }
     switch (event.type) {
       case "onboarding.step_completed":
         jobs.push(to("budget", () => budgetApp?.onOnboardingStepCompleted(event)));
@@ -182,8 +189,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       case "reason.given":
         jobs.push(to("rules", () => post(`${urls.rules}/events/reason-given`, event, "rules")));
         break;
-      default:
-        return;
+      case "anomaly.resolved":
+        jobs.push(to("notify", () => notifyApp?.onAnomalyResolved(event)));
+        break;
     }
     const results = await Promise.allSettled(jobs);
     const failed = results.find((r) => r.status === "rejected");
@@ -222,6 +230,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           // Notify starts after schedule; its URL is read lazily as well.
           publishActionItems:
             opts.schedule?.publishActionItems ?? createActionItemPublisher(() => urls.notify),
+          // Only the questions are routed: the other schedule events have no consumer here yet.
+          publish: async (event) => {
+            await opts.schedule?.publish?.(event);
+            if (event.type.startsWith("ask.")) await deliver(event);
+          },
         };
         deps = withSettings;
       }
@@ -232,7 +245,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           settings: { get: async () => ({}) },
           sendDigest: async () => {},
         });
-        deps = { ...deps, actionItems } as ServiceDeps;
+        deps = { ...deps, actionItems, now: opts.schedule?.now } as ServiceDeps;
       }
       if (name === "identity") {
         const own = opts.identity?.publish;
@@ -333,6 +346,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       if (name === "schedule") sessionJob = (app as unknown as ScheduleApp).runSessionJob;
       if (name === "schedule") sleepJob = (app as unknown as ScheduleApp).runSleepJob;
       if (name === "budget") budgetApp = app as unknown as BudgetApp;
+      if (name === "notify") notifyApp = app as unknown as NotifyApp;
       if (name === "monitor") gapCheck = (app as unknown as MonitorApp).runGapCheck;
       apps.push(app);
       await app.listen({ host: "127.0.0.1", port: opts.ephemeralPorts ? 0 : servicePort(name) });

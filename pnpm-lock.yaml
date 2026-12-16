@@ -429,6 +429,9 @@ importers:
       fastify:
         specifier: ^5.2.0
         version: 5.12.8
+      nats:
+        specifier: ^2.28.0
+        version: 2.29.3
     devDependencies:
       '@my-wife/test-kit':
         specifier: workspace:*
