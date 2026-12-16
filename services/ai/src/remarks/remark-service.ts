@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { SETTINGS, type Locale } from "@my-wife/contracts";
 import { renderMessage } from "../i18n";
 import type { LlmProvider } from "../llm";
@@ -7,6 +8,8 @@ import { checkNumbers, type RemarkFacts } from "./number-check";
 /** The registry has no key for the cache window yet; it is read from settings when present. */
 export const REMARK_CACHE_HOURS_KEY = "ai.companion_remark_cache_hours";
 export const DEFAULT_REMARK_CACHE_HOURS = 24;
+/** Memory bound, not a business setting: every new set of facts adds one cache entry. */
+export const DEFAULT_REMARK_CACHE_ENTRIES = 500;
 
 export interface RemarkResult {
   text: string;
@@ -29,12 +32,22 @@ export interface RemarkServiceDeps {
   isDegraded?: (userId: string) => boolean;
   /** Overrides `ai.request_timeout_seconds`, mainly for tests. */
   timeoutMs?: number;
+  /** The least recently used remark is dropped beyond this size. */
+  maxCacheEntries?: number;
   warn?: (fields: Record<string, unknown>, message: string) => void;
 }
 
 interface Entry {
   result: RemarkResult;
   expiresAt: number;
+}
+
+/** A digest of the facts that ignores key order and keeps numbers and strings apart. */
+function factsDigest(facts: RemarkFacts): string {
+  const sorted = Object.keys(facts)
+    .sort()
+    .map((name) => [name, facts[name]]);
+  return createHash("sha256").update(JSON.stringify(sorted)).digest("base64url");
 }
 
 /** True when the text is not plain prose: JSON, a code fence, or a copy of the request. */
@@ -51,8 +64,9 @@ export function isEchoOrStructured(text: string, userText: string): boolean {
 
 /**
  * Writes the short remark shown beside each screen. The model only phrases; code supplies the
- * facts and rejects any text whose numbers are not among them. One generation per user, screen
- * and day is cached; a failure, a timeout or a failed check caches the fixed fallback sentence.
+ * facts and rejects any text whose numbers are not among them. One generation per user, screen,
+ * locale, day and set of facts is cached; a failure, a timeout or a failed check caches the fixed
+ * fallback sentence.
  */
 export class RemarkService {
   private readonly cache = new Map<string, Entry>();
@@ -61,24 +75,39 @@ export class RemarkService {
   constructor(private readonly deps: RemarkServiceDeps) {}
 
   async remark(request: RemarkRequest): Promise<RemarkResult> {
-    const { userId, screen, locale } = request;
+    const { userId, screen, locale, facts } = request;
     // Degraded mode: nothing was tried, so nothing is cached and the next request may recover.
     if (this.deps.isDegraded?.(userId)) return this.fallback(locale);
     const at = this.deps.now();
-    const key = `${userId}|${screen}|${locale}|${at.toISOString().slice(0, 10)}`;
+    const day = at.toISOString().slice(0, 10);
+    const key = `${userId}|${screen}|${locale}|${day}|${factsDigest(facts)}`;
     const hit = this.cache.get(key);
-    if (hit && hit.expiresAt > at.getTime()) return hit.result;
+    if (hit && hit.expiresAt > at.getTime()) {
+      this.store(key, hit);
+      return hit.result;
+    }
     const pending = this.inFlight.get(key);
     if (pending) return pending;
     const run = this.generate(request)
       .then(async (result) => {
         const hours = await this.cacheHours(userId);
-        this.cache.set(key, { result, expiresAt: at.getTime() + hours * 3_600_000 });
+        this.store(key, { result, expiresAt: at.getTime() + hours * 3_600_000 });
         return result;
       })
       .finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, run);
     return run;
+  }
+
+  /** Puts the entry last in insertion order, so the first one is the least recently used. */
+  private store(key: string, entry: Entry): void {
+    this.cache.delete(key);
+    this.cache.set(key, entry);
+    const max = this.deps.maxCacheEntries ?? DEFAULT_REMARK_CACHE_ENTRIES;
+    for (const oldest of this.cache.keys()) {
+      if (this.cache.size <= max) break;
+      this.cache.delete(oldest);
+    }
   }
 
   private fallback(locale: Locale): RemarkResult {
