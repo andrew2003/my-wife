@@ -115,6 +115,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
   const fundAccount = createFundingHandler({
     store,
     now,
+    readSettings: deps.readSettings,
     publish: deps.publish ?? (() => undefined),
   });
   const recordTransaction = createTransactionHandler({
@@ -149,9 +150,18 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     store,
     publish: deps.publish ?? (() => undefined),
   });
+  const isFunding = async (event: EventEnvelope) => {
+    if (event.type !== "receipt.parsed") return false;
+    const { payload } = event as EventEnvelope<"receipt.parsed">;
+    const record = await store.find(event.userId);
+    return !!record?.fundings.some((f) => f.bankTransactionRef === payload.bankTransactionRef);
+  };
   app.decorate("onReceiptParsed", async (event: EventEnvelope) => {
     await confirmAccount(event);
     await fundAccount(event);
+    // A funding receipt is already in the ledger of fundings; booking it again as a transfer
+    // or a refund would list it twice and could lower what was spent.
+    if (await isFunding(event)) return;
     await recordTransaction(event);
     await recordBankEvent(event);
     await recordForeignCard(event);

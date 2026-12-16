@@ -102,6 +102,8 @@ export const TransactionSchema = z.object({
   weekIndex: z.number().int().positive(),
   linkedTransactionId: IdSchema.nullable(),
   adjustmentOf: IdSchema.nullable(),
+  /** `cycle_funding` only: the funding code the receipt matched (ADR 0063). */
+  fundingCode: z.string().min(1).optional(),
 });
 export type Transaction = z.infer<typeof TransactionSchema>;
 

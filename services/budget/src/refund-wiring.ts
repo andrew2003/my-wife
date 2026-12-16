@@ -1,4 +1,5 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
+import { findFundingOfLeg } from "./funding";
 import {
   findRefundOriginal,
   isInternalTransferPair,
@@ -111,12 +112,46 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     announced: false,
   });
 
+  /**
+   * Whether an outgoing receipt is the sending leg of a funding transfer. The funding row
+   * already shows that money, so the leg is not held for another pair. This also applies while
+   * the cycle still awaits funds.
+   */
+  async function isFundingSource(
+    userId: string,
+    record: SampleBudgetRecord,
+    payload: EventEnvelope<"receipt.parsed">["payload"],
+  ): Promise<boolean> {
+    const ref = payload.bankTransactionRef;
+    if (payload.direction !== "out" || parseInternalTransferMemo(payload.memo)) return false;
+    if (record.transactions.some((t) => t.bankTransactionRef === ref)) return false;
+    if (record.fundings.some((f) => f.sourceLegRef === ref)) return true;
+    const hint = payload.bankAccountHint.trim().toUpperCase();
+    const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
+    if (!account) return false;
+    const funding = findFundingOfLeg(
+      {
+        accountId: account.id,
+        direction: "out",
+        amountVnd: payload.amountVnd,
+        occurredAt: payload.occurredAt,
+      },
+      record.fundings,
+      record.accounts.map((a) => a.id),
+      matchWindowFromSettings((await deps.readSettings?.(userId)) ?? {}),
+    );
+    if (!funding) return false;
+    await deps.store.settleFundingSource(userId, funding.bankTransactionRef, ref, deps.now());
+    return true;
+  }
+
   return async function onRefundOrTransfer(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.parsed") return;
     const { payload } = event as EventEnvelope<"receipt.parsed">;
     const userId = event.userId;
     const record = await deps.store.find(userId);
-    if (!record || record.cycle.state !== "running") return;
+    if (!record || (await isFundingSource(userId, record, payload))) return;
+    if (record.cycle.state !== "running") return;
 
     const existing = record.transactions.find(
       (t) => t.bankTransactionRef === payload.bankTransactionRef,

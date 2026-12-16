@@ -46,7 +46,7 @@ describe("budget overview demo data through the dev runner", () => {
     await runner?.stop();
   });
 
-  it("answers the overview with the five categories, six rows and one unknown expense", async () => {
+  it("answers the overview with the five categories, seven rows and one unknown expense", async () => {
     const res = await fetch(`${runner.urls.budget}/budget/overview`, { headers });
     const body = BudgetOverviewResponseSchema.parse(await res.json());
     if (!body.ok) throw new Error("no overview");
@@ -58,7 +58,8 @@ describe("budget overview demo data through the dev runner", () => {
       "GT",
     ]);
     expect(body.data.cycleTotalVnd).toBe(10_000_000);
-    expect(body.data.transactions).toHaveLength(6);
+    expect(body.data.transactions).toHaveLength(7);
+    expect(body.data.cycleInVnd).toBe(10_000_000);
     expect(body.data.anomalies.map((a) => a.expense?.amountVnd)).toEqual([40_000]);
   });
 

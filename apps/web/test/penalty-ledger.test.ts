@@ -202,6 +202,9 @@ describe("loadPenaltyAccount", () => {
     cycleSpentVnd: 0,
     cycleRemainingVnd: 0,
     todaySpentVnd: 0,
+    todayInVnd: 0,
+    weekInVnd: 0,
+    cycleInVnd: 10_000_000,
     bankAccounts: [
       account("spending", "Daily bank", "VCB"),
       account("penalty_savings", "Penalty bank", "TCB"),

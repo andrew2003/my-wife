@@ -184,9 +184,9 @@ describe("overview demo data of the Budget artboard", () => {
   });
 
   it.each([
-    ["vi", ["Cơm trưa", "Gửi xe", "Cà phê", "Đổ xăng", "Đi chợ", "Tiền điện"]],
-    ["en", ["Lunch", "Parking", "Coffee", "Petrol", "Groceries", "Electricity"]],
-  ] as const)("has the six booked rows, newest first (%s)", async (locale, memos) => {
+    ["vi", ["Cơm trưa", "Gửi xe", "Cà phê với bạn", "Đổ xăng", "Đi chợ", "Tiền điện"]],
+    ["en", ["Lunch", "Parking", "Coffee with a friend", "Fuel", "Groceries", "Electricity bill"]],
+  ] as const)("has the funding and six booked rows, newest first (%s)", async (locale, memos) => {
     const { data } = await canvas(locale);
     const code = (id: string | null) =>
       data.categories.find((c) => c.category.id === id)?.category.shortCode;
@@ -202,11 +202,26 @@ describe("overview demo data of the Budget artboard", () => {
     ).toEqual([
       ["2026-11-28T05:14:00.000Z", memos[0], 60_000, "AU", "out", "matched"],
       ["2026-11-28T00:40:00.000Z", memos[1], 5_000, "DL", "out", "matched"],
-      ["2026-11-26T05:00:00.000Z", memos[2], 120_000, "AN", "out", "matched"],
-      ["2026-11-24T05:00:00.000Z", memos[3], 35_000, "DL", "out", "matched"],
-      ["2026-11-20T05:00:00.000Z", memos[4], 210_000, "AU", "out", "matched"],
-      ["2026-11-18T05:00:00.000Z", memos[5], 450_000, "NH", "out", "matched"],
+      ["2026-11-26T08:02:00.000Z", memos[2], 120_000, "AN", "out", "matched"],
+      ["2026-11-24T11:20:00.000Z", memos[3], 35_000, "DL", "out", "matched"],
+      ["2026-11-20T10:45:00.000Z", memos[4], 210_000, "AU", "out", "matched"],
+      ["2026-11-18T02:10:00.000Z", memos[5], 450_000, "NH", "out", "matched"],
+      ["2026-11-16T00:05:00.000Z", "MW-F-C04-CT", 10_000_000, undefined, "in", "matched"],
     ]);
+  });
+
+  it("funds the spending account CT with the code of cycle 4", async () => {
+    const { data } = await canvas("en");
+    const spending = data.bankAccounts.find((a) => a.kind === "spending")!;
+    expect(spending.code).toBe("CT");
+    expect(data.cycle.sequence).toBe(4);
+    expect(data.transactions.at(-1)).toMatchObject({
+      transactionType: "cycle_funding",
+      bankAccountId: spending.id,
+      fundingCode: "MW-F-C04-CT",
+      weekIndex: 1,
+    });
+    expect([data.todayInVnd, data.weekInVnd, data.cycleInVnd]).toEqual([0, 0, 10_000_000]);
   });
 
   it("has one open unknown expense that is offered all five categories", async () => {

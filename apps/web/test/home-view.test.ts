@@ -17,6 +17,9 @@ const overview = {
   cycleSpentVnd: 920_000,
   cycleRemainingVnd: 9_080_000,
   todaySpentVnd: 105_000,
+  todayInVnd: 0,
+  weekInVnd: 0,
+  cycleInVnd: 10_000_000,
 } as Overview;
 
 const dayOf = (list = blocks()) => ({
