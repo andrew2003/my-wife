@@ -43,29 +43,74 @@ Locale text (headings, help paragraphs, button labels) is not listed: it lives i
 
 ## Shared: top bar and companion
 
-Artboards: `TopBar`, `Companion`, `Main`, `DarkMode`, `Skin*`.
+Artboards: `TopBar`, `Companion`, `Main`, `DarkMode`, `Skin*`, `Theme*`, `AppDark`. Top bar rows re-checked against `main` at `bb42fcb` for MW-264 (#662).
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| Account initial, email, role | `GET /api/me` | `SessionResponseSchema` `user.email`, `user.role` | identity | OK |
+| Logo mark and "My Wife" link to Home | private art (`/art/<key>`, `MASCOT_ART_DIR`); name from locale | none | web | LOCAL |
+| Seven tabs: Home, Schedule, Budget, Routines, Messages, To do, Settings; active tab | navigation; active tab from the path | none | web | DERIVED (`/todo` has no page yet, see MW-264 notes) |
+| Account initial on the avatar button and in the menu | `GET /api/me` | `SessionResponseSchema` `user.email` | identity | DERIVED (Q-C answered A: first letter of the email) |
+| Account display name in the menu ("Anh" on the canvas) | none | `UserSchema` has no name | identity | not shown (Q-C answered A: email only) |
+| Account email in the menu | `GET /api/me` | `SessionResponseSchema` `user.email` | identity | OK |
+| Signed-in state chip ("Signed in · sample account" on the canvas) | `GET /api/me` | `user.state` | identity | not shown (Q-C answered A) |
+| "Account settings" in the account menu | navigation to `/settings` | none | web | OK |
+| Role (admin entry) | `GET /api/me` | `UserSchema.role` | identity | OK (Q-E answered A: "Admin" link in the account menu, admins only) |
 | VI/EN switch (read) | `GET /api/me` | `UserSchema.locale` | identity | OK |
-| VI/EN switch (save) | `PUT /api/profile/locale` | request schema missing | identity | C |
-| Dark switch (read, save) | `GET`/`PUT /api/settings` | `GetSettingsResponseSchema`, `UpdateSettingRequestSchema`, key `appearance.mode` | identity | OK |
+| VI/EN switch (save) | `PUT /api/profile/locale` | request and response schemas missing (route returns `{ ok, data: { locale } }`) | identity | C (G-C1) |
+| Dark switch (read, save) | `GET`/`PUT /api/settings` | `GetSettingsResponseSchema`, `UpdateSettingRequestSchema`, key `appearance.mode` (`ThemeModeSchema`: `light`, `dark`, `system`, default `system`) | identity | OK |
+| Dark switch icon while the mode is `system` | browser `prefers-color-scheme` | none | web | LOCAL |
 | Skin | `GET /api/settings` | key `appearance.skin` (`SkinSchema`) | identity | OK |
-| "Sign out" in the account menu | none | none | identity | R (gap B-01) |
-| Companion speech bubble text | `POST /api/ai/remarks` | request and response schemas missing | ai | C |
-| Companion expression per state | `GET /api/settings` | keys `appearance.expression_set`, `appearance.expression_map` | identity | OK |
-| To do badge count in the nav | `GET /api/notify/action-items` | `ActionItemsResponseSchema` `items.length` | notify | DERIVED |
+| "Sign out" in the account menu | `POST /api/auth/sign-out` (gateway ends the session and clears `mw_session`) | no body used | identity, gateway | OK (B-01 closed by #782) |
+
+The `TopBar` artboard has no count badge on any tab; the earlier row "To do badge count in the nav" is removed because it is not on the canvas.
+
+### Companion panel (MW-265, #663)
+
+Artboard: `Companion` (300 px wide: speech bubble above the full-length character of the active skin, halo behind, slow float). It sits beside `main` on Schedule (every tab), Calendar connection, Budget (every tab), Routines, Messages, To do and Settings. It is **not** on Home (Home has its own character), Timetable sheet, Budget sheet, Focus session, First-time setup or Sign-in. Rows re-checked against `main` at `b3646b2`.
+
+| Value or action | Gateway route | Contract schema and field | Service | Status |
+| --- | --- | --- | --- | --- |
+| Speech bubble text | `POST /api/ai/remarks` (request `{ screen, facts, locale }`) | request and response schemas missing; the web redeclares `RemarkResponseSchema` in `apps/web/lib/companion.ts` (`data.text`, `data.source`) | ai | C (G-C1, issue #787) |
+| Speech bubble text in the demo | same | same | ai | bug #785: the fake provider echoes the request JSON, so the bubble shows `{"screen":…}` |
+| Facts sent with the remark (the canvas bubbles quote numbers, for example "10% of the week limit") | per-screen routes of each screen issue | per screen | per screen | DERIVED; this issue sends `facts: {}`, each screen issue adds its own facts from its mapped values |
+| Character art: full-length figure of the active skin, light or dark | private art `/art/<key>` (`MASCOT_ART_DIR`); keys `dress-full` (navy), `hanfu-full`, `silver-full`, `street-full`, dark files `<key>-dark` | none | web | LOCAL; fallback without art as in `private-art.test.ts` |
+| Active skin | `GET /api/settings` | key `appearance.skin` (`SkinSchema`) | identity | OK |
+| Light or dark | `GET /api/settings` | key `appearance.mode` (`ThemeModeSchema`) | identity | OK |
+| Bubble while the remark loads | none | none | web | LOCAL (Q-F answered A: typing dots) |
+
+The earlier row "Companion expression per state" (`appearance.expression_set`, `appearance.expression_map`) is removed from the companion: the `Companion` artboard shows the full-length skin figure, never an expression. The expression keys stay mapped on the screens that show expressions (Home reactions, Messages stickers, Settings expressions).
+
+### Shared components (MW-265, #663)
+
+Cards, tabs, locked rows, bounded scroll areas and typed inputs carry no data of their own: every value inside them is mapped on the screen that uses them. Lock state (open or locked row), the selected tab and scroll position are browser state (LOCAL) and are never saved. Canvas patterns the components reproduce:
+
+| Component | Canvas source | Pattern |
+| --- | --- | --- |
+| Card | `.mw-card` (every screen) | radius 26 px, padding 22 px, `--mw-card` fill, `--mw-line` border, gap 12 px; at 820 px and below padding 16 px, radius 20 px. Hero card uses `--mw-hero` with white text |
+| Tabs | `role="tablist"` on Schedule, Budget, Budget sheet, Timetable | pill track (padding 4 px, radius 999 px, `--mw-chip`, `--mw-line` border), tab 44 px high, padding 0 18 px, 600 13 px, selected tab `--mw-primary` fill; the track **wraps** to more rows on narrow widths (radius 20 px at 820 px and below), it never scrolls sideways |
+| Bounded scroll area | every list with `max-height` and `tabindex="0"` (Budget 10 lists, Budget sheet 3, Dashboard, Focus, Inbox, Notifications, Settings 5, Timetable 2) | own vertical scroll bar, focusable, `aria-label` "<list name>, scroll to see more" from the locale files, max height set by the screen |
+| Wide table | `.mw-table` (Timetable, Budget sheet, Focus) | `overflow-x: auto` and `overflow-y: auto` inside the card, max height 420 px; the page never scrolls sideways |
+| Locked row | `.mw-tr` rows on Timetable and Budget sheet | every field `disabled` while locked; an "Edit" button (`aria-pressed=false`, surface fill) opens the row and turns into "Lock" (`aria-pressed=true`, primary fill); "Delete" is disabled (opacity 0.4) while locked; a new row is added open |
+| Typed inputs | `.mw-in` | 44 px high, radius 14 px, `--mw-line2` border (darker per Q-D A), `--mw-surface` fill, 500 14 px; time `type="time"`, date `type="date"`, choice `select`, money `type="text" inputmode="numeric"` that keeps digits only (integer VND) with the unit "(₫)" in the label, shown as `2.500.000 ₫` when read-only |
 
 ## Sign-in (`/login`)
 
-Artboard: `Login`.
+Artboard: `Login` (signed-out header: logo, "My Wife", "Not signed in" chip, VI/EN switch, dark switch; then the full-length navy character with halo and a fixed speech bubble, and one card with heading, one paragraph and one "Sign in with Gmail" button). No top bar tabs, no account menu, no companion panel. Rows re-checked against `main` at `4d04e36` for MW-266 (#664).
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| "Sign in with Gmail" button (start Google sign-in) | `GET /api/auth/google` (what the web links to) | none | identity | G, R (gap B-02): identity only has `POST /auth/google`, the gateway requires a session on it, and there is no OAuth start or callback route |
-| Signed-out state label | none | none | web | LOCAL |
-| Not on the allowlist error | `POST /auth/google` error code | `ApiErrorSchema.code` | identity | C (gap B-02) |
+| "Sign in with Gmail" button (start Google sign-in, full-page navigation) | `GET /api/auth/google` (what the web links to) | none (redirect) | identity, gateway | R, G (gap B-02): identity has only `POST /auth/google`, the gateway puts every path behind a session (`PUBLIC_ROUTES` is empty), and no route builds the Google authorization URL |
+| Google callback: verify, set `mw_session`, redirect | callback route added by B-02 (its path enters this table and `WEB_ROUTES` in that PR, ADR 0041) | none | identity, gateway | R (gap B-02): no callback route; `googleVerifier` is never wired in identity, so `POST /auth/google` always answers `identity.invalid_credentials`; nothing sets the `mw_session` cookie except the dev-only demo login |
+| Where the callback sends the user: Home for `active`, first-time setup for `onboarding` | callback redirect (B-02) | `UserSchema.state` | identity, gateway | R (gap B-02); acceptance "second sign-in does not show setup" depends on it |
+| Refusal: address not on the allowlist (plain message, no account) | callback redirect to `/login` with an error code (B-02) | error code enum missing (identity answers `identity.not_allowed` inside `ApiErrorSchema.code`, a free string) | identity | R, C (gap B-02); text exists as `signin.not_allowed`; placement Q (Q-G) |
+| Other sign-in errors: suspended account, Google cancelled or failed, service down | same | same enum (`identity.account_unavailable`, `identity.invalid_credentials`, a generic failure) | identity | R, C (gap B-02); placement Q (Q-G) |
+| Already signed in on `/login` | `GET /api/me` | `SessionResponseSchema` `user.state` | identity | OK (redirect away from `/login`) |
+| "Not signed in" chip | none | none | web | LOCAL |
+| VI/EN switch while signed out | web `/locale?lang=` (cookie `mw_locale` only; no profile write without a session) | none | web | LOCAL |
+| Dark switch while signed out | cookie `mw_mode` | `ThemeModeSchema` values | web | LOCAL |
+| Skin while signed out | cookie `mw_skin`, default `navy` as on the artboard | `SkinSchema` values | web | LOCAL |
+| Speech bubble text ("Anh về rồi à? …") | none: locale text, not a remark (`POST /api/ai/remarks` needs a session) | none | web | LOCAL |
+| Logo and full-length navy character (light and dark) | private art `/art/<key>` (`logo`, `dress-full`, `dress-full-dark`) | none | web | Q (Q-H): the art route answers 401 without a session by design |
 
 ## First-time setup (`/onboarding`)
 
@@ -96,23 +141,34 @@ Artboard: `Onboarding` (five steps).
 
 ## Home (`/`)
 
-Artboard: `Dashboard`.
+Artboard: `Dashboard`. Three columns at 1440 px (left: "Your day" card with the wheel, then "Next up" card; centre: the full-length character with halo, her speech bubble and the "Start focus session" button; right: "Budget cycle" card, then "To handle" card); one column at 820 and 390 px in the order left, centre, right. Home has its own character and bubble, not the shared companion panel. Rows re-checked against `main` at `59f1531` for MW-270 (#668).
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
 | Today's date and "Now HH:MM" | browser clock in `calendar.time_zone` | `GET /api/settings` key `calendar.time_zone` | identity | LOCAL, OK |
-| Wheel rows: time, title, sub-line, state chip (done, not done, in progress, upcoming) | `GET /api/checklist?date=` | response wrapper missing; items follow `TaskSchema` `window.start`, `title`, `estimatedMinutes`, `kind`, `monitoringProfile`, `state` | schedule | C |
+| Wheel task rows: time, title, sub-line (time range and "focus monitoring", or duration), state chip (done, not done, in progress, upcoming) | `GET /api/checklist?date=` | response wrapper missing; items follow `TaskSchema` `window`, `title`, `estimatedMinutes`, `monitoringProfile`, `state` | schedule | C (G-C1) |
+| Wheel routine rows (wake-up, lunch, bedtime) with "Routine · on time", "Routine · reminder", "I'll remind you at 22:30" and their state | none: `/checklist` holds tasks only; `GET /api/timetable-rows/day/:date` has blocks without state; `GET /api/routines` has no per-day state or reminder time | none | schedule | R (gap B-37) |
 | Late by N minutes on a row | `GET /api/checklist` | no lateness field on `TaskSchema` | schedule | F (gap B-08) |
-| "N/M tasks" and the progress bar | `GET /api/checklist` | count of `state` | schedule | DERIVED |
-| Tap a row to mark it done | `POST /api/tasks/complete` | `CompleteTaskRequestSchema` | schedule | OK |
-| Next up: block title, time range, with camera or not | `GET /api/checklist` | first future task with `monitoringProfile` not `none` | schedule | DERIVED |
-| Next up: countdown | `GET /api/checklist` and the clock | `window.start` | schedule | DERIVED |
-| "Start focus session" | `POST /api/tasks/start`, then navigation to the focus session | `StartTaskRequestSchema` | schedule | OK |
-| Budget cycle: week N of M | `GET /api/budget/overview` | `BudgetOverviewResponseSchema` `weekIndex`, `cycle.weeks` | budget | OK |
-| Budget cycle: cycle total | `GET /api/budget/overview` | no cycle total field (`plan.totalVnd` is internal) | budget | F (gap B-09) |
-| Budget cycle: spent bar and weekly limit of this week | `GET /api/budget/overview` | no week total limit or week spent; only per category `weeklyLimitVnd`, `spentVnd` | budget | F (gap B-09) |
-| To do card: count, area, time, title, action link | `GET /api/notify/action-items` | `ActionItemSchema` `ownerService`, `title`, `link`; no opened-at time | notify | F (gap B-10) |
-| Companion bubble | see shared table | | ai | C |
+| "N/M tasks" and the progress bar | `GET /api/checklist` (plus routine rows of B-37) | count of `state` | schedule | DERIVED |
+| Tap a row to mark it done | `POST /api/tasks/complete` | `CompleteTaskRequestSchema` | schedule | OK for tasks; routine rows Q (Q-L) |
+| Tap a done row to mark it not done again (the artboard toggles both ways) | none | none | schedule | R, Q (Q-J) |
+| Reaction after a tap: bubble text, hop, small expression sticker | locale keys; sticker from `GET /api/settings` keys `appearance.expression_set`, `appearance.expression_map` | `GetSettingsResponseSchema` | identity | OK (only after the server saved the change) |
+| Bubble text before any tap ("You are up, honey? …") | `POST /api/ai/remarks` with `screen: "home"` and facts from this table | `RemarkRequestSchema`, `RemarkResponseSchema` | ai | OK (#788) |
+| Next up: block title, time range, with camera or not | `GET /api/checklist` | current or next task with `monitoringProfile` not `none` | schedule | DERIVED |
+| Next up: the big countdown ("24:59" at 09:35 for a 09:00 to 10:30 block in progress) | unknown | unknown | schedule | Q (Q-I) |
+| "Start focus session" | `POST /api/tasks/start`, then navigation to `/schedule/focus` | `StartTaskRequestSchema` | schedule | OK |
+| Budget cycle: "Week N/M" chip | `GET /api/budget/overview` | `BudgetOverviewResponseSchema` `weekIndex`, `cycle.weeks` | budget | OK |
+| Budget cycle: cycle total | `GET /api/budget/overview` | no cycle total field | budget | F (gap B-09) |
+| Budget cycle: progress bar (9 % on the canvas) | `GET /api/budget/overview` | no cycle spent field; what the bar measures is not stated | budget | F (gap B-09), Q (Q-K) |
+| Budget cycle: "Weekly limit" of this week | `GET /api/budget/overview` | no week total limit; only per category `weeklyLimitVnd` | budget | F (gap B-09) |
+| To handle: "N tasks" count | `GET /api/notify/action-items` | `ActionItemsResponseSchema` `items.length` | notify | DERIVED |
+| To handle row: area chip (Budget, Schedule, Budget sheet, Settings) | same | `ActionItemSchema.link` mapped to the screen name of the top bar | notify | DERIVED |
+| To handle row: title | same | `ActionItemSchema.title` (`MessageRef`); the web locale files hold none of the producers' keys | notify | F (gap B-10) |
+| To handle row: call to action label | locale key per `ActionItemSchema.kind` | `ActionItemKindSchema` | web | DERIVED |
+| To handle row: time ("Today 08:02", "Yesterday 21:10", "26/11") | same | no opened-at field | notify | F (gap B-10) |
+| To handle row: urgent border (orange) or normal | same | no urgency field | notify | F (gap B-10) |
+| To handle rows the canvas shows: unassigned expense, late task, penalty due, next cycle unsigned, Apple Calendar not connected, setup questions left | same | kinds exist for 4 of 6 (no late-task kind, no calendar-not-connected kind); only `sync` publishes action items today | budget, rules, schedule, identity, sync | F (gap B-10) |
+| "View schedule", "View budget", "View all" links | navigation to `/schedule`, `/budget`, `/todo` | none | web | OK |
 
 ## Schedule (`/schedule`)
 
@@ -291,14 +347,36 @@ Artboard: `Notifications`.
 
 ## Settings (`/settings`)
 
-Artboards: `Settings`, `Expressions`, `Character`.
+Artboards: `Settings`, `Expressions`, `Character`. One page: a section menu (`<nav>` with the "Settings" heading and eight section buttons, `aria-current="page"` on the open one) beside `main` (max 800 px), then the shared companion panel. At 1440 px the menu is a left column (max 240 px) and the companion sits to the right; at 820 and 390 px the menu wraps into rows of pills above `main` and the companion sits below `main`. The open section is browser state; the canvas sections are `look`, `expr`, `cmd`, `time`, `contract`, `model`, `channels`, `privacy`. Issues: #685 (look, expr, the menu), #686 (cmd), #687 (time, contract), #688 (model, channels), #689 (privacy).
+
+### Look and forms of address, expressions by situation (MW-287, #685)
+
+Rows checked against `main` at `59f1531`. `GET /api/settings` answers `values` as `record<SettingKey, unknown>` with registry defaults filled in by identity; the web parses each value with `SETTINGS[key].schema` from `packages/contracts` (never a local schema). Every change is saved at once with `PUT /api/settings` `{ key, value }` (`UpdateSettingRequestSchema`, response `UpdateSettingResponseSchema`); the canvas has no Save button for these sections.
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| Look: skin | `GET`/`PUT /api/settings` | key `appearance.skin` | identity | OK |
-| Forms of address: list, add, edit, delete, active | `GET`/`PUT /api/settings` | keys `persona.address_user`, `persona.self_reference`, `persona.wife_label` (`PersonaListSchema`) | identity | OK |
-| Strictness slider | `GET`/`PUT /api/settings` | key `ai.persona_strictness` | identity | OK |
-| Expression set and expression per state | `GET`/`PUT /api/settings` | keys `appearance.expression_set`, `appearance.expression_map` | identity | OK |
+| Section menu: eight labels and the open section | none | none | web | LOCAL |
+| Appearance: four skin cards (full-length figure of each skin and its name), selected card outlined | `GET /api/settings` | key `appearance.skin` (`SkinSchema`: `navy`, `hanfu`, `silver`, `street`) | identity | OK; demo value `navy` (registry default) |
+| Appearance: pick a skin (applies to the whole site at once) | `PUT /api/settings` | `{ key: "appearance.skin", value }` | identity | OK |
+| Appearance: figure on each skin card | private art `/art/<key>`: `dress-full`, `hanfu-full`, `silver-full`, `street-full` | none | web | LOCAL; the artboard passes no dark flag, so the cards show the light figure in both modes |
+| Appearance: note that light and dark are switched in the top bar | none | none | web | LOCAL (no mode control here: the dark switch is in the top bar only) |
+| Forms of address: three groups (wife calls you, wife calls herself, you call your wife) with their terms in order | `GET /api/settings` | keys `persona.address_user`, `persona.self_reference`, `persona.wife_label` (`PersonaListSchema`), the array of the current UI locale, each `PersonaTermSchema` `text`, `enabled` | identity | OK |
+| Forms of address: terms when the stored list is the registry default (`{ vi: [], en: [] }`) | none | none | web | DERIVED from the locale keys `persona.default.<field>` (on) and `persona.offered.<field>` (off), as `apps/web/lib/persona.ts` does today; demo uses these |
+| Forms of address: term on or off (a tap on the term), add, edit (pen), remove (×) | `PUT /api/settings` | `{ key: "persona.<field>", value: PersonaList }`; both locale arrays are written, only the current one changes; `text` 1 to 40 characters, at most 30 terms per locale | identity | OK |
+| Forms of address: a group with no term | none | none | web | LOCAL: only the "+ Add" button remains (canvas logic) |
+| How strict your wife is: value and name ("3 / 5 · Balanced"), slider 1 to 5 | `GET`/`PUT /api/settings` | key `ai.persona_strictness` (integer 1 to 5) | identity | OK; demo value 3 (registry default); read by ai for the tone |
+| Expressions: set (Chibi, Blue hair, Silver hair), selected chip filled | `GET`/`PUT /api/settings` | key `appearance.expression_set` (`ExpressionSetSchema`: `chibi`, `blue_face`, `silver_face`) | identity | OK; demo value `chibi` |
+| Expressions: seven situation rows (title, note, picture, select) | `GET`/`PUT /api/settings` | key `appearance.expression_map` (`ExpressionMapSchema`), states in `ExpressionStateSchema` order, values from `ExpressionKeySchema` | identity | OK; demo value `DEFAULT_EXPRESSION_MAP`, equal to the canvas |
+| Expressions: picture of a row | private art `/art/<set>-<key>` (for example `blue-face-joy`, `expressionArtKey`) | none | web | LOCAL |
+| Companion bubble on Settings | none: the fixed sentence `settings.companion` from the locale files (decision Q-M); the panel does not call `ai` on `/settings` | none | web | LOCAL |
+| Whole screen loading and error | `GET /api/settings` failed or pending | none | web | LOCAL (`ScreenState`, MW-193 decision) |
+| A change that fails to save | `PUT /api/settings` error | the saved value is restored and one alert line with "Try again" shows under the card heading (decision Q-O) | identity | LOCAL |
+| The bot uses the forms of address in its replies ("I will mix them" in the bubble) | none | `services/ai/src/chat/persona.ts` reads only the locale keys `ai.persona.address.*`, never the three persona settings | ai | F (gap B-38), does not block the screen |
+
+### Other sections
+
+| Value or action | Gateway route | Contract schema and field | Service | Status |
+| --- | --- | --- | --- | --- |
 | Own commands: list (name, group, description, on or off) | `GET /api/ai/commands/custom` | `ListCustomCommandsResponseSchema` | ai | OK; on or off field F (gap B-34) |
 | Own commands: create (two steps, three kinds), preview | `POST /api/ai/commands/custom`, `POST /api/ai/commands/custom/try` | `CustomCommandInputSchema` | ai | OK |
 | Own commands: edit, switch on or off | none | none | ai | R (gap B-34) |
@@ -321,12 +399,12 @@ Artboards: `Settings`, `Expressions`, `Character`.
 | Calendars: Google and Apple status | `GET /api/sync/status`, `GET /api/sync/calendar/status` | see calendar connection | sync | C |
 | Consents: list, revoke, camera blocked notice | `GET /api/consents`, `DELETE /api/consents/:kind`, browser permission | `ConsentListResponseSchema`; camera state LOCAL | identity | OK |
 | Account: sign-in Gmail address | `GET /api/me` | `UserSchema.email` | identity | OK |
-| Account: sign out | none | none | identity | R (gap B-01) |
+| Account: sign out | `POST /api/auth/sign-out` | no body used | identity, gateway | OK (B-01 closed by #782) |
 | "Open first-time setup again" | navigation | none | web | OK |
 
 ## Contract and route problems that cut across screens
 
-- **G-C1 (blocking):** most read routes the web needs return a service-local type and have no response schema in `packages/contracts`, so the web cannot use contract types and the route-contract test (`60-web.md` acceptance 7) cannot validate them. Routes: `GET /budget/sheet`, `/budget/transfers`, `/budget/plan/checks`, `/budget/over-limit`, `/bank-mail-settings`, `/forwarding/pending`, `/routines`, `/timetable-rows`, `/timetable-rows/day/:date`, `/days-off`, `/checklist`, `/weeks/current`, `/weeks/:id/review`, `/sessions/active`, `/sessions/:id`, `/wake/today`, `/sync/calendar/status`, `/channels/telegram`, `/commands/suggest`, `/onboarding/checklist`, `/onboarding/progress`, `/settings/time-zone-switch`, `/contracts/status`, `/keys`; and the request or response of `PUT /profile/locale`, `POST /remarks`, `POST /onboarding/setup-answers`, `POST /faults/:id/answer`, `POST /tasks/:id/finish-early`, `/leave`, `POST /budget/transactions/:id/category`, timetable row writes, `DELETE /commands/custom/:name`. Changing contracts needs an ADR.
+- **G-C1 (blocking):** most read routes the web needs return a service-local type and have no response schema in `packages/contracts`, so the web cannot use contract types and the route-contract test (`60-web.md` acceptance 7) cannot validate them. Routes: `GET /budget/sheet`, `/budget/transfers`, `/budget/plan/checks`, `/budget/over-limit`, `/bank-mail-settings`, `/forwarding/pending`, `/routines`, `/timetable-rows`, `/timetable-rows/day/:date`, `/days-off`, `/checklist`, `/weeks/current`, `/weeks/:id/review`, `/sessions/active`, `/sessions/:id`, `/wake/today`, `/sync/calendar/status`, `/channels/telegram`, `/commands/suggest`, `/onboarding/checklist`, `/onboarding/progress`, `/settings/time-zone-switch`, `/contracts/status`, `/keys`; and the request or response of `PUT /profile/locale`, `POST /remarks` (issue #787), `POST /onboarding/setup-answers`, `POST /faults/:id/answer`, `POST /tasks/:id/finish-early`, `/leave`, `POST /budget/transactions/:id/category`, timetable row writes, `DELETE /commands/custom/:name`. Changing contracts needs an ADR.
 - **Demo seed (blocking for parity):** the demo seed does not hold the canvas sample data (for example the canvas categories Food `AU`, Transport `DL`, Housing and bills `NH`, Eating out `AN` with their cycle amounts, the 16/11 to 13/12 cycle of 10.000.000 ₫, the six blocks of 28 November). The seed must be aligned, with a made-up bank account only, before value-by-value parity is possible (gap B-36).
 
 ## Backend gaps
@@ -335,8 +413,8 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 
 | Id | Gap | Screens | Owner |
 | --- | --- | --- | --- |
-| B-01 | No sign-out route (end the session, clear `mw_session`) | top bar, settings | identity, gateway |
-| B-02 | Google sign-in cannot start: the web links `GET /api/auth/google`, identity has only `POST /auth/google`, the gateway requires a session, and there is no OAuth callback route; error codes have no schema | sign-in | identity, gateway |
+| B-01 | Closed by #782: `POST /api/auth/sign-out` ends the session and clears `mw_session` | top bar, settings | identity, gateway |
+| B-02 | Google sign-in cannot start or finish: the web links `GET /api/auth/google`, identity has only `POST /auth/google` (and its Google verifier is never wired), the gateway requires a session on every path, there is no callback route, nothing sets `mw_session` outside the dev-only demo login, the sign-in error codes have no contract enum, the demo user is not on the allowlist, and there is no fake Google provider for the demo and end-to-end tests | sign-in | identity, gateway, contracts, dev-runner |
 | B-03 | No Discord bot link (token, application id, public key, six-digit code) or status route; no "send a test message" route for any channel | setup, settings | notify |
 | B-04 | No route to record the commitment that receipts arrive at the sign-in Gmail | setup step 4 | identity or ingest |
 | B-05 | No route to add, edit or delete a bank account; the sheet accounts tab is read-only and lacks the managed categories and the computed amount per cycle | setup step 4, budget sheet | budget |
@@ -344,7 +422,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-07 | No preview of the unsigned commitment before signing | setup step 5 | rules |
 | B-08 | No lateness on a checklist task (minutes late) | home, schedule today | schedule |
 | B-09 | Budget totals are missing: cycle total, cycle spent and left, week limit and week spent, per-category cycle spent and left, spent today and per day, week or cycle range | home, budget | budget |
-| B-10 | Action items lack opened-at time, detail, action label key, "already messaged" flag; no done-today count and no next-digest preview | home, to do | notify |
+| B-10 | Action items: no opened-at time, no urgency, no late-task or calendar-not-connected kind, no "already messaged" flag, no done-today count, no next-digest preview; budget, rules, schedule and identity never publish their items to notify (only sync does), and the producers' title keys are not in the web locale files | home, to do | notify, budget, rules, schedule, identity, contracts |
 | B-11 | No lunar date route (month grid and today's lunar date) | schedule | schedule |
 | B-12 | Calendar connection lacks Apple connect, disconnect, account email, next auto sync time, event links and the reconciliation counts with "reconcile again" | schedule calendar connection, setup, settings | sync |
 | B-13 | No undo of "Finished early" or "Ask for leave" (the canvas shows "Undo") | schedule | schedule, or owner question |
@@ -370,10 +448,25 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-33 | No route to answer a quick reply (`/api/notify/questions/answer` does not exist) | messages | notify |
 | B-34 | Own commands cannot be edited or switched on and off; no "try a command" result route | settings | ai |
 | B-35 | No route lists the models a key can use with the list update time | settings | ai |
-| B-36 | Demo seed does not match the canvas sample data | all | budget, schedule, rules, notify |
+| B-36 | Demo seed does not match the canvas sample data (home: no tasks or routine rows on 28 November, no action items, cycle not pinned to 16/11 to 13/12 with week 2 and the spent share of the bar) | all | budget, schedule, rules, notify |
+| B-37 | No route gives today's routine rows (wake-up, meals, bedtime) with their state and reminder time, so the home wheel and the schedule day cannot show them beside the tasks | home, schedule today | schedule |
+| B-38 | The ai persona ignores `persona.address_user`, `persona.self_reference` and `persona.wife_label`: the system prompt always uses the locale keys `ai.persona.address.*`, so the forms of address edited in Settings never reach the bot. The registry default is empty and the defaults live only in the web locale files, so ai needs the same defaults. Does not block the Settings screen (every value it shows has a route) | settings, messages | ai |
 | G-C1 | Response and request schemas missing in `packages/contracts` for the routes listed above (needs an ADR) | all | architect |
 
 ## Questions for the owner
 
 - **Q-A:** The timetable artboard offers four block types (work, study, routine, break) and three monitoring choices (none, without camera, camera on the device). `00-final-decisions.md` and `20-schedule.md` (decisions S12 and S21) define a block as `task` or `routine_block` with one `monitored` flag. Which is right?
 - **Q-B:** The messages artboard offers stickers from the active expression set. Is a sticker a chat message the bot stores and answers, or a local decoration only?
+- **Q-C (answered A, Q-0017: email only):** The account menu on the `TopBar` artboard shows a name ("Anh"), its initial ("A") and the chip "Signed in · sample account". The user profile holds only the email. Should the name be the Google account name (needs a profile field), the active form of address from `persona.address_user`, or should the menu show the email only? Is the chip text "Signed in" for a real account?
+- **Q-D (answered A, Q-0017: controls get a darker border, decorative card borders stay):** The canvas draws card and control borders with hairline tokens (`--mw-line` `rgba(22,32,74,0.12)`). The web test `apps/web/test/theme.test.ts` requires every border and control boundary to reach 3:1 contrast (WCAG AA), which these tokens cannot meet. Which wins: the canvas tokens or the 3:1 rule?
+- **Q-E (answered A, Q-0017: "Admin" link in the account menu, admins only):** The canvas top bar and account menu have no entry for the admin page (`50-admin.md`). Where does an admin reach it?
+- **Q-F (answered A, Q-0019: typing dots while loading; fallback is the canvas sentence):** The `Companion` artboard draws only a bubble with text. While the remark loads (it can take seconds when a model answers), should the bubble show typing dots (the current web, not on the canvas), stay hidden until the text arrives, or show the localized fallback sentence at once and swap to the remark? The canvas default sentence is "Em ở đây với anh nè."; the web fallback is "Em ở đây với anh. Mình làm từng bước một nhé." and the ai fallback is "Cứ từng bước một nhé, em luôn ở đây.". Which sentence is the fallback?
+- **Q-G:** The `Login` artboard has no error state, but spec 40 section 1 requires a plain refusal when the address is not on the allowlist, and 60-web rule 8 requires an error state. Proposal: one line inside the sign-in card between the paragraph and the button (`role="alert"`, muted danger colour of the canvas tokens), text from `signin.not_allowed` and one key per other error (suspended account, Google cancelled or failed, service unavailable); the bubble and everything else stay as drawn. Is that the place and are these the states?
+- **Q-H:** The `Login` artboard shows the logo and the full-length navy character to a signed-out visitor. The web art route serves private art to signed-in users only (401 otherwise), so today the sign-in screen can only show the no-art fallback. Option A: serve the three files `logo`, `dress-full`, `dress-full-dark` without a session (they become reachable by anyone who opens the sign-in page). Option B: keep all art behind the session and show the fallback frame on sign-in (differs from the artboard). Which?
+- **Q-I (home):** The "Next up" card shows a large "24:59" at 09:35 for "Deep work block 09:00 to 10:30", which is already in progress. Is it (A) the time left in the current focus session (needs the work-session length and the active session), (B) the time until the next monitored block starts, or (C) the time left in the block (would be 55:00)? What does the card show when no monitored block is left today?
+- **Q-J (home):** The artboard lets a tap on a done row mark it not done again (with a sad reaction). `60-web.md` section 5 says only "mark done", and no route reopens a task. Build the undo (backend route first) or mark done only?
+- **Q-K (home):** The budget cycle bar is at 9 % with a total of 10.000.000 ₫ and a weekly limit of 2.500.000 ₫. Does it measure the cycle spent over the cycle total, or this week's spent over the weekly limit?
+- **Q-L (home):** The wheel holds routine rows (wake-up with a photo, lunch, bedtime). Does a tap on a routine row check it in (`POST /api/routines/checkins`), or are routine rows read-only on Home (wake-up needs its photo)?
+- **Q-M (settings):** The `Settings` artboard gives the companion one fixed sentence on every section ("Anh thích em gọi anh là gì cũng được, cứ thêm vào đây. Em sẽ dùng xen kẽ cho tự nhiên." / "Call me whatever you like, just add it here. I will mix them so it sounds natural."). The shared companion asks `POST /api/ai/remarks` for a model remark, which will differ from the canvas. Option A: on Settings the bubble shows this sentence from the locale files, as on Sign-in (recommended: it is help text, and Settings has no facts to send). Option B: the bubble shows the remark of `screen: "settings"`.
+- **Q-N (settings):** In English the canvas shows "Your wife calls herself: em (on), wife (off)": "em" is an untranslated Vietnamese word, "wife" is the translation of "vợ". The web locale defaults are "I" (on) and "me" (off). Option A: "em" and "wife" as drawn. Option B: "I" (on) and "wife" (off) (recommended: keeps the canvas second term and fixes the missed translation). Option C: keep "I" and "me". The other English defaults follow the canvas: "my wife" (on), "wifey", "dear", "missus" (off).
+- **Q-O (settings):** Settings saves every change at once and the canvas draws no failed save. Proposal: the control goes back to the saved value and one line with `role="alert"` appears under the heading of that card in the muted danger colour of the canvas tokens, with a "Try again" text button; the rest of the card stays as drawn. Is that the place?
