@@ -5,13 +5,32 @@ import { describe, expect, it, vi } from "vitest";
 let cookieValues: Record<string, string> = {};
 vi.mock("next/headers", () => ({
   cookies: async () => ({
-    get: (n: string) => (n in cookieValues ? { value: cookieValues[n] } : undefined),
+    get: (n: string) => {
+      if (n === "mw_session") return { value: "t" };
+      return n in cookieValues ? { value: cookieValues[n] } : undefined;
+    },
   }),
-  headers: async () => new Headers(),
+  headers: async () => new Headers({ "x-mw-path": "/" }),
 }));
 vi.mock("../lib/session", async (orig) => ({
   ...(await orig<typeof import("../lib/session")>()),
-  fetchCurrentUser: async () => null,
+  // The stored skin applies to a signed-in user; the signed-out screen is always navy.
+  fetchSession: async () => ({
+    user: {
+      id: "00000000-0000-4000-8000-000000000001",
+      email: "an@example.test",
+      state: "active",
+      role: "user",
+      locale: "en",
+      lastSeenAt: null,
+    },
+    unavailable: false,
+  }),
+}));
+
+vi.mock("next/navigation", async (orig) => ({
+  ...(await orig<typeof import("next/navigation")>()),
+  usePathname: () => "/",
 }));
 
 async function render() {

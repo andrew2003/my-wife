@@ -18,8 +18,8 @@ export interface NavArea {
   items: readonly NavItem[];
 }
 
-/** Routes that belong to no area: first-run flows with no navigation. */
-export const EXCLUDED_ROUTES: readonly string[] = ["/onboarding"];
+/** Routes that belong to no area: sign-in and first-run flows with no navigation. */
+export const EXCLUDED_ROUTES: readonly string[] = ["/login", "/onboarding"];
 
 /** Seven navigation areas. Every page route is in exactly one area or in EXCLUDED_ROUTES. */
 export const NAV_AREAS: readonly NavArea[] = [

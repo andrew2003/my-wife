@@ -1,0 +1,195 @@
+/* The signed-out screen of the locked canvas (artboard Login). */
+.signin-screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  overflow-x: clip;
+  color: var(--mw-color-text);
+}
+.signin-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 28px;
+}
+.signin-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.signin-spacer {
+  flex: 1;
+}
+.signin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: var(--mw-radius-control);
+  background: var(--mw-color-chip);
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.signin-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mw-color-muted);
+}
+.signin-header .locale-switch,
+.signin-header .mw-icon-button {
+  border-color: var(--mw-color-line);
+}
+.signin-screen a:focus-visible,
+.signin-screen button:focus-visible {
+  outline: 2px solid var(--mw-color-focus);
+  outline-offset: 2px;
+}
+.signin-body {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 40px;
+  padding: 16px 28px 40px;
+}
+.signin-stage {
+  position: relative;
+  flex: 0 1 420px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 280px;
+  min-height: 620px;
+}
+.signin-halo {
+  position: absolute;
+  top: 90px;
+  left: 50%;
+  width: 480px;
+  height: 480px;
+  margin-left: -240px;
+  border-radius: 50%;
+  background: var(--mw-halo);
+  pointer-events: none;
+}
+.signin-figure {
+  position: relative;
+}
+.signin-figure img,
+.signin-figure .fallback-art {
+  display: block;
+  width: 336px;
+  height: 560px;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+}
+.signin-bubble {
+  position: absolute;
+  top: 10px;
+  left: 0;
+  max-width: 240px;
+  margin: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 24px 24px 24px 6px;
+  background: var(--mw-color-surface);
+  box-shadow: 0 14px 30px rgb(11 16 41 / 0.16);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.signin-main {
+  flex: 1 1 360px;
+  min-width: 0;
+  max-width: 440px;
+}
+.signin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 36px 32px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--mw-color-surface) 80%, transparent);
+  backdrop-filter: blur(12px);
+}
+.signin-card h1 {
+  margin: 0;
+  color: var(--mw-color-primary);
+  font-family: var(--mw-font-title);
+  font-size: 36px;
+}
+.signin-intro,
+.signin-error {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.signin-intro {
+  color: var(--mw-color-muted);
+}
+.signin-error {
+  color: var(--mw-color-danger);
+}
+.signin-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 54px;
+  border-radius: var(--mw-radius-control);
+  background: var(--mw-color-primary);
+  box-shadow: 0 10px 24px rgb(11 16 41 / 0.22);
+  color: var(--mw-color-on-primary);
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.signin-button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.7;
+}
+@media (max-width: 820px) {
+  .signin-header {
+    padding: 12px 14px;
+  }
+  .signin-body {
+    gap: 20px;
+    padding: 10px 14px 28px;
+  }
+  .signin-card h1 {
+    font-size: 28px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .signin-figure {
+    animation: signin-float 6s ease-in-out infinite;
+  }
+  .signin-button {
+    transition:
+      transform var(--mw-motion-fast) ease,
+      filter var(--mw-motion-fast) ease;
+  }
+  .signin-button:hover {
+    filter: brightness(1.06);
+  }
+  .signin-button:active {
+    transform: scale(0.96);
+  }
+}
+@keyframes signin-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}

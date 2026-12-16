@@ -22,10 +22,17 @@ export const APPEARANCE_KEYS = { skin: "appearance.skin", mode: "appearance.mode
 
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365;
 
+const cookieTail = (secure: boolean) =>
+  `; path=/; max-age=${ONE_YEAR_SECONDS}; samesite=lax${secure ? "; secure" : ""}`;
+
+/** The mode cookie alone: the signed-out switch must not touch the stored skin. */
+export function modeCookie(mode: Mode, secure: boolean): string {
+  return `${MODE_COOKIE}=${mode}${cookieTail(secure)}`;
+}
+
 /** Cookie strings the client control writes (not HttpOnly; the server reads them per request). */
 export function appearanceCookies(value: Appearance, secure: boolean): [string, string] {
-  const tail = `; path=/; max-age=${ONE_YEAR_SECONDS}; samesite=lax${secure ? "; secure" : ""}`;
-  return [`${SKIN_COOKIE}=${value.skin}${tail}`, `${MODE_COOKIE}=${value.mode}${tail}`];
+  return [`${SKIN_COOKIE}=${value.skin}${cookieTail(secure)}`, modeCookie(value.mode, secure)];
 }
 
 export type AppearanceResult = { status: "ready"; appearance: Appearance } | { status: "error" };

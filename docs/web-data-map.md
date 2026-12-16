@@ -95,22 +95,22 @@ Cards, tabs, locked rows, bounded scroll areas and typed inputs carry no data of
 
 ## Sign-in (`/login`)
 
-Artboard: `Login` (signed-out header: logo, "My Wife", "Not signed in" chip, VI/EN switch, dark switch; then the full-length navy character with halo and a fixed speech bubble, and one card with heading, one paragraph and one "Sign in with Gmail" button). No top bar tabs, no account menu, no companion panel. Rows re-checked against `main` at `4d04e36` for MW-266 (#664).
+Artboard: `Login` (signed-out header: logo, "My Wife", "Not signed in" chip, VI/EN switch, dark switch; then the full-length navy character with halo and a fixed speech bubble, and one card with heading, one paragraph and one "Sign in with Gmail" button). No top bar tabs, no account menu, no companion panel. Every other path sends a visitor without a session here. Rows re-checked for MW-266 (#664).
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| "Sign in with Gmail" button (start Google sign-in, full-page navigation) | `GET /api/auth/google` (what the web links to) | none (redirect) | identity, gateway | R, G (gap B-02): identity has only `POST /auth/google`, the gateway puts every path behind a session (`PUBLIC_ROUTES` is empty), and no route builds the Google authorization URL |
-| Google callback: verify, set `mw_session`, redirect | callback route added by B-02 (its path enters this table and `WEB_ROUTES` in that PR, ADR 0041) | none | identity, gateway | R (gap B-02): no callback route; `googleVerifier` is never wired in identity, so `POST /auth/google` always answers `identity.invalid_credentials`; nothing sets the `mw_session` cookie except the dev-only demo login |
-| Where the callback sends the user: Home for `active`, first-time setup for `onboarding` | callback redirect (B-02) | `UserSchema.state` | identity, gateway | R (gap B-02); acceptance "second sign-in does not show setup" depends on it |
-| Refusal: address not on the allowlist (plain message, no account) | callback redirect to `/login` with an error code (B-02) | error code enum missing (identity answers `identity.not_allowed` inside `ApiErrorSchema.code`, a free string) | identity | R, C (gap B-02); text exists as `signin.not_allowed`; placement Q (Q-G) |
-| Other sign-in errors: suspended account, Google cancelled or failed, service down | same | same enum (`identity.account_unavailable`, `identity.invalid_credentials`, a generic failure) | identity | R, C (gap B-02); placement Q (Q-G) |
-| Already signed in on `/login` | `GET /api/me` | `SessionResponseSchema` `user.state` | identity | OK (redirect away from `/login`) |
+| "Sign in with Gmail" button (full-page navigation, disabled after the click) | `GET /api/auth/google` through the web `/api` proxy | none (302 to Google, sets the `mw_oauth` cookie) | identity, gateway | OK |
+| Google callback (not called by web code): verify, set `mw_session`, redirect | `GET /api/auth/google/callback` through the web `/api` proxy | `GoogleCallbackQuerySchema` (query) | identity, gateway | OK |
+| Where the callback sends the user: Home for `active`, first-time setup for `onboarding` | callback redirect | `UserSchema.state` | identity | OK |
+| Alert line: not on the list, account locked, Google cancelled or failed (also any unknown code) | callback redirect to `/login?error=` | `SignInErrorCodeSchema` | identity | OK |
+| Alert line: service unavailable | `GET /api/me` unreachable or 5xx while `/login` renders | none | gateway | OK |
+| Already signed in on `/login` | `GET /api/me` | `SessionResponseSchema` `user.state` | identity | OK (redirect to `/` or `/onboarding`) |
 | "Not signed in" chip | none | none | web | LOCAL |
-| VI/EN switch while signed out | web `/locale?lang=` (cookie `mw_locale` only; no profile write without a session) | none | web | LOCAL |
-| Dark switch while signed out | cookie `mw_mode` | `ThemeModeSchema` values | web | LOCAL |
-| Skin while signed out | cookie `mw_skin`, default `navy` as on the artboard | `SkinSchema` values | web | LOCAL |
-| Speech bubble text ("Anh về rồi à? …") | none: locale text, not a remark (`POST /api/ai/remarks` needs a session) | none | web | LOCAL |
-| Logo and full-length navy character (light and dark) | private art `/art/<key>` (`logo`, `dress-full`, `dress-full-dark`) | none | web | Q (Q-H): the art route answers 401 without a session by design |
+| VI/EN switch while signed out | web `/locale?lang=` (cookie `mw_locale` only) | none | web | LOCAL |
+| Dark switch while signed out | cookie `mw_mode` only | `ThemeModeSchema` values | web | LOCAL |
+| Skin while signed out | none: always `navy`, whatever `mw_skin` says (`docs/decisions.md`) | `SkinSchema` values | web | LOCAL |
+| Speech bubble text | none: locale text, not a remark | none | web | LOCAL |
+| Logo and full-length navy character (light and dark) | web `/art/logo`, `/art/dress-full`, `/art/dress-full-dark`, served without a session (every other key needs one) | none | web | LOCAL |
 
 ## First-time setup (`/onboarding`)
 
@@ -490,7 +490,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | Id | Gap | Screens | Owner |
 | --- | --- | --- | --- |
 | B-01 | Closed by #782: `POST /api/auth/sign-out` ends the session and clears `mw_session` | top bar, settings | identity, gateway |
-| B-02 | Closed by #792 and #793 (contract codes, redirect routes, public gateway routes), the rest (dev runner and demo wiring, gateway cookie) by #842, see B-52 | sign-in | identity, gateway, contracts, dev-runner |
+| B-02 | Closed by #792 and #793 (contract codes, redirect routes, public gateway routes); dev runner and demo wiring and the gateway cookie followed in B-52 | sign-in | identity, gateway, contracts |
 | B-03 | No Discord bot link (token, application id, public key, six-digit code) or status route; no "send a test message" route for any channel | setup, settings | notify |
 | B-04 | No route to record the commitment that receipts arrive at the sign-in Gmail | setup step 4 | identity or ingest |
 | B-05 | No route to add, edit or delete a bank account; the sheet accounts tab is read-only and lacks the managed categories and the computed amount per cycle | setup step 4, budget sheet | budget |
@@ -536,7 +536,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-45 | `GET /sync/calendar/status` has no schema and no connection state per provider (the schedule slice of B-12); issue #807 | schedule | sync, contracts |
 | B-50 | Timetable row and day-off routes have no contract schemas (the timetable slice of G-C1): row list, open, save, create, cancel-pending, the 422 problem details (codes `required`, `end_before_start`, `overlap`), the days-off request and response. `DayBlockSchema.pendingChange` is `z.null()` while the service returns the pending change, so `GET /timetable-rows/day/:date` and `/days` fail their schema for a row with a pending lowering. `DELETE /days-off/:date` accepts a past date | timetable sheet, schedule | schedule, contracts |
 | B-51 | Demo seed: wake-up ends 06:40 and bedtime 23:30; the Timetable and Routines artboards draw 06:45 and 23:15 | timetable sheet | schedule |
-| B-52 | Closed by #842: the dev runner passed identity no provider, web URL or first admin, the demo user was not on the allowlist, the start route answered 503 without a provider, and the gateway did not forward the `mw_oauth` cookie, so every callback through it failed | sign-in | dev-runner, identity, gateway |
+| B-52 | Closed by #844: the dev runner passed identity no provider, web URL or first admin, the demo user was not on the allowlist, the start route answered 503 without a provider, and the gateway did not forward the `mw_oauth` cookie | sign-in | dev-runner, identity, gateway |
 | G-C1 | Response and request schemas missing in `packages/contracts` for the routes listed above (needs an ADR) | all | architect |
 
 ## Questions for the owner
@@ -547,8 +547,8 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 - **Q-D (answered A, Q-0017: controls get a darker border, decorative card borders stay):** The canvas draws card and control borders with hairline tokens (`--mw-line` `rgba(22,32,74,0.12)`). The web test `apps/web/test/theme.test.ts` requires every border and control boundary to reach 3:1 contrast (WCAG AA), which these tokens cannot meet. Which wins: the canvas tokens or the 3:1 rule?
 - **Q-E (answered A, Q-0017: "Admin" link in the account menu, admins only):** The canvas top bar and account menu have no entry for the admin page (`50-admin.md`). Where does an admin reach it?
 - **Q-F (answered A, Q-0019: typing dots while loading; fallback is the canvas sentence):** The `Companion` artboard draws only a bubble with text. While the remark loads (it can take seconds when a model answers), should the bubble show typing dots (the current web, not on the canvas), stay hidden until the text arrives, or show the localized fallback sentence at once and swap to the remark? The canvas default sentence is "Em ở đây với anh nè."; the web fallback is "Em ở đây với anh. Mình làm từng bước một nhé." and the ai fallback is "Cứ từng bước một nhé, em luôn ở đây.". Which sentence is the fallback?
-- **Q-G:** The `Login` artboard has no error state, but spec 40 section 1 requires a plain refusal when the address is not on the allowlist, and 60-web rule 8 requires an error state. Proposal: one line inside the sign-in card between the paragraph and the button (`role="alert"`, muted danger colour of the canvas tokens), text from `signin.not_allowed` and one key per other error (suspended account, Google cancelled or failed, service unavailable); the bubble and everything else stay as drawn. Is that the place and are these the states?
-- **Q-H:** The `Login` artboard shows the logo and the full-length navy character to a signed-out visitor. The web art route serves private art to signed-in users only (401 otherwise), so today the sign-in screen can only show the no-art fallback. Option A: serve the three files `logo`, `dress-full`, `dress-full-dark` without a session (they become reachable by anyone who opens the sign-in page). Option B: keep all art behind the session and show the fallback frame on sign-in (differs from the artboard). Which?
+- **Q-G (answered, Q-0020: one alert line in the card, four error kinds):** The `Login` artboard has no error state, but spec 40 section 1 requires a plain refusal when the address is not on the allowlist, and 60-web rule 8 requires an error state. Proposal: one line inside the sign-in card between the paragraph and the button (`role="alert"`, muted danger colour of the canvas tokens), text from `signin.not_allowed` and one key per other error (suspended account, Google cancelled or failed, service unavailable); the bubble and everything else stay as drawn. Is that the place and are these the states?
+- **Q-H (answered, Q-0020: the three files load without a session):** The `Login` artboard shows the logo and the full-length navy character to a signed-out visitor. The web art route serves private art to signed-in users only (401 otherwise), so today the sign-in screen can only show the no-art fallback. Option A: serve the three files `logo`, `dress-full`, `dress-full-dark` without a session (they become reachable by anyone who opens the sign-in page). Option B: keep all art behind the session and show the fallback frame on sign-in (differs from the artboard). Which?
 - **Q-I (home):** The "Next up" card shows a large "24:59" at 09:35 for "Deep work block 09:00 to 10:30", which is already in progress. Is it (A) the time left in the current focus session (needs the work-session length and the active session), (B) the time until the next monitored block starts, or (C) the time left in the block (would be 55:00)? What does the card show when no monitored block is left today?
 - **Q-J (home):** The artboard lets a tap on a done row mark it not done again (with a sad reaction). `60-web.md` section 5 says only "mark done", and no route reopens a task. Build the undo (backend route first) or mark done only?
 - **Q-K (home):** The budget cycle bar is at 9 % with a total of 10.000.000 ₫ and a weekly limit of 2.500.000 ₫. Does it measure the cycle spent over the cycle total, or this week's spent over the weekly limit?

@@ -15,6 +15,7 @@
   },
   "include": [
     "app",
+    "middleware.ts",
     "components",
     "lib",
     "next-env.d.ts",
