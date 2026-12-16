@@ -16,8 +16,6 @@
   --budget-card: color-mix(in srgb, var(--mw-color-surface) 80%, transparent);
   --budget-row: color-mix(in srgb, var(--mw-color-surface) 70%, transparent);
   --budget-line2: color-mix(in srgb, var(--mw-color-text) 22%, transparent);
-  --budget-track: color-mix(in srgb, var(--mw-color-text) 8%, transparent);
-  --budget-late-bg: color-mix(in srgb, var(--mw-late-ink) 10%, transparent);
   --budget-gold-bg: color-mix(in srgb, var(--mw-color-gold) 16%, transparent);
   display: flex;
   flex-direction: column;
@@ -166,7 +164,7 @@
   align-self: flex-start;
   padding: 4px 10px;
   border-radius: 999px;
-  background: var(--budget-late-bg);
+  background: var(--mw-late-bg);
   color: var(--mw-late-ink);
   font-size: 12px;
   font-weight: 600;
@@ -177,7 +175,7 @@
   height: 8px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--budget-track);
+  background: var(--mw-track);
 }
 .budget-tile .budget-track {
   height: 10px;
@@ -303,7 +301,7 @@
 }
 .budget-tx-unknown {
   border-color: var(--mw-late-ink);
-  background: var(--budget-late-bg);
+  background: var(--mw-late-bg);
 }
 .budget-tx-text {
   display: flex;

@@ -321,7 +321,8 @@ function BookedRow(props: ReadyProps & { row: Extract<TodayRow, { kind: "booked"
   const byCode =
     tx.transactionType === "planned_transfer" || tx.transactionType === "coded_unplanned";
   const title = [
-    tx.memo,
+    // A foreign card payment may come without a memo.
+    tx.memo.trim() || tx.counterparty?.trim(),
     byCode && category ? t("budget.overview.tx.withCode", { code: category.shortCode }) : undefined,
   ];
   const sub = [

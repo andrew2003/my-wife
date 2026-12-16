@@ -127,6 +127,17 @@ export type TodayRow = { id: string; time: string; occurredAt: string } & (
   { kind: "booked"; transaction: Transaction } | { kind: "unknown"; expense: UnknownExpense }
 );
 
+/**
+ * Whether the service adds this row to `todaySpentVnd`: an outgoing payment of the current cycle
+ * that sits in a category, or a foreign card payment that has none yet (ADR 0061). Transfers
+ * between own accounts and other money without a category are not spending.
+ */
+function isSpending(overview: Overview, t: Transaction): boolean {
+  if (t.direction !== "out" || t.cycleId !== overview.cycle.id) return false;
+  if (t.categoryId === null) return t.transactionType === "foreign_card";
+  return overview.categories.some((c) => c.category.id === t.categoryId);
+}
+
 /** Today's spending in the user's zone, booked rows and open unknown expenses, newest first. */
 export function todayRows(overview: Overview, zone: string, now: Date): TodayRow[] {
   const today = localDayAndTime(now, zone).day;
@@ -134,7 +145,7 @@ export function todayRows(overview: Overview, zone: string, now: Date): TodayRow
   const rows: TodayRow[] = [];
   for (const transaction of overview.transactions) {
     const { day, time } = at(transaction.occurredAt);
-    if (transaction.direction === "out" && day === today)
+    if (day === today && isSpending(overview, transaction))
       rows.push({
         kind: "booked",
         id: transaction.id,

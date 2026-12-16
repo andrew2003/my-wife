@@ -5,7 +5,7 @@ import en from "../locales/en.json";
 import vi from "../locales/vi.json";
 import { PenaltyLedgerView } from "../components/penalty-ledger-view";
 import { NAV_ITEMS } from "../lib/nav";
-import { canAppeal, loadLedger, submitAppeal } from "../lib/penalty-ledger";
+import { canAppeal, loadLedger, loadPenaltyAccount, submitAppeal } from "../lib/penalty-ledger";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -66,6 +66,29 @@ describe("penalty ledger", () => {
   it("shows the due date in the user's time zone", () => {
     // 17:30 UTC on 30 Nov is already 1 Dec in Ho Chi Minh City.
     expect(render({})).toContain("Dec 1, 2026");
+  });
+
+  it("shows where to pay a due penalty", () => {
+    const html = render({ account: { name: "Penalty bank", code: "TCB" } });
+    // Only the due entry, not the suspended or the paid one.
+    expect(html.split("Penalty bank (TCB)").length - 1).toBe(1);
+    expect(html.split(en["penalty.instructions"]).length - 1).toBe(1);
+    expect(html).toContain("MW-P-1");
+  });
+
+  it("keeps the instruction when the account is unknown", () => {
+    const html = render({ account: null });
+    expect(html).toContain(en["penalty.instructions"]);
+    expect(html).not.toContain(en["penalty.account"]);
+  });
+
+  it("shows no payment instruction when nothing is due", () => {
+    const html = render({
+      penalties: [penalties[2]],
+      account: { name: "Penalty bank", code: "TCB" },
+    });
+    expect(html).not.toContain(en["penalty.instructions"]);
+    expect(html).not.toContain("Penalty bank");
   });
 
   it("has empty, loading and error states", () => {
@@ -145,5 +168,58 @@ describe("submitAppeal", () => {
     expect(await submitAppeal(overspend, "  ", f as never)).toBe(false);
     expect(calls).toHaveLength(2);
     expect(await submitAppeal(overspend, "x", (async () => json(500, {})) as never)).toBe(false);
+  });
+});
+
+describe("loadPenaltyAccount", () => {
+  const account = (kind: string, name: string, code: string) => ({
+    id: name,
+    name,
+    code,
+    bankBin: "970400",
+    accountNumberMasked: "******0101",
+    holderName: "NGUYEN VAN MAU",
+    mailSender: "alerts@bank.example",
+    mailSubjectKeyword: "Balance change",
+    kind,
+    emailNotificationsConfirmed: true,
+  });
+  const overview = {
+    cycle: {
+      id: "c1",
+      sequence: 1,
+      weeks: 4,
+      firstDay: "2026-11-16",
+      state: "running",
+      openedAt: "2026-11-16T00:00:00.000Z",
+      closedAt: null,
+      commitmentId: "k1",
+    },
+    weekIndex: 1,
+    cycleTotalVnd: 0,
+    weekLimitVnd: 0,
+    weekSpentVnd: 0,
+    cycleSpentVnd: 0,
+    cycleRemainingVnd: 0,
+    todaySpentVnd: 0,
+    bankAccounts: [
+      account("spending", "Daily bank", "VCB"),
+      account("penalty_savings", "Penalty bank", "TCB"),
+    ],
+    categories: [],
+    transactions: [],
+    anomalies: [],
+  };
+
+  it("reads the penalty_savings account of the overview", async () => {
+    const res = await loadPenaltyAccount((async (url: string) => {
+      expect(url).toBe("/api/budget/overview");
+      return json(200, { ok: true, data: overview });
+    }) as never);
+    expect(res).toEqual({ name: "Penalty bank", code: "TCB" });
+  });
+
+  it("is null when the overview cannot be read", async () => {
+    expect(await loadPenaltyAccount((async () => json(500, {})) as never)).toBeNull();
   });
 });

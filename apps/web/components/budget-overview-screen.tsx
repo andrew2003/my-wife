@@ -14,7 +14,7 @@ import {
   type PenaltiesResult,
 } from "../lib/budget-overview";
 import { clearRemarkFacts, publishRemarkFacts } from "../lib/companion-facts";
-import type { Locale } from "../lib/i18n";
+import { translate, type Locale } from "../lib/i18n";
 import type { Mode } from "../lib/theme";
 import { AnomalyListScreen } from "./anomaly-list-screen";
 import { BudgetOverviewView, type OverviewStatus } from "./budget-overview-view";
@@ -86,6 +86,13 @@ export function BudgetOverviewScreen({
     setPendingId(null);
   };
 
+  const comingSoon = (tabKey: "transactions" | "history") => (
+    <section className="budget-card">
+      <h2>{translate(locale, `budget.overview.tabs.${tabKey}`)}</h2>
+      <p className="budget-note">{translate(locale, `budget.overview.${tabKey}.coming_soon`)}</p>
+    </section>
+  );
+
   return (
     <BudgetOverviewView
       locale={locale}
@@ -99,6 +106,8 @@ export function BudgetOverviewScreen({
       pendingId={pendingId}
       errorKey={errorKey}
       panels={{
+        transactions: comingSoon("transactions"),
+        history: comingSoon("history"),
         unusual: <AnomalyListScreen locale={locale} />,
         penalties: (
           <>

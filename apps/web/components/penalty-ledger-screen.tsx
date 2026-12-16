@@ -4,7 +4,12 @@ import type { PenaltyLedgerEntry } from "@my-wife/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { loadTimeZone } from "../lib/budget-overview";
 import type { Locale } from "../lib/i18n";
-import { loadLedger, submitAppeal } from "../lib/penalty-ledger";
+import {
+  loadLedger,
+  loadPenaltyAccount,
+  submitAppeal,
+  type PenaltyAccount,
+} from "../lib/penalty-ledger";
 import { PenaltyLedgerView, type AppealState, type LedgerStatus } from "./penalty-ledger-view";
 
 /** Loads the ledger and the user's time zone, and runs the appeal form. */
@@ -12,13 +17,19 @@ export function PenaltyLedgerScreen({ locale }: { locale: Locale }) {
   const [status, setStatus] = useState<LedgerStatus>("loading");
   const [penalties, setPenalties] = useState<PenaltyLedgerEntry[]>([]);
   const [timeZone, setTimeZone] = useState("UTC");
+  const [account, setAccount] = useState<PenaltyAccount | null>(null);
   const [appealingId, setAppealingId] = useState<string | null>(null);
   const [appealState, setAppealState] = useState<AppealState>("idle");
 
   const load = useCallback(async () => {
     setStatus("loading");
-    const [res, zone] = await Promise.all([loadLedger(), loadTimeZone()]);
+    const [res, zone, payInto] = await Promise.all([
+      loadLedger(),
+      loadTimeZone(),
+      loadPenaltyAccount(),
+    ]);
     setTimeZone(zone);
+    setAccount(payInto);
     if (res.status === "ready") setPenalties(res.penalties);
     setStatus(res.status);
   }, []);
@@ -41,6 +52,7 @@ export function PenaltyLedgerScreen({ locale }: { locale: Locale }) {
       status={status}
       penalties={penalties}
       timeZone={timeZone}
+      account={account}
       appealingId={appealingId}
       appealState={appealState}
       onAppeal={(id) => {

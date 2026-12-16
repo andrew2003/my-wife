@@ -1,6 +1,6 @@
 import type { PenaltyLedgerEntry } from "@my-wife/contracts";
 import { translate, type Locale } from "../lib/i18n";
-import { canAppeal } from "../lib/penalty-ledger";
+import { canAppeal, type PenaltyAccount } from "../lib/penalty-ledger";
 import { ScreenState, stateKeys } from "./screen-state";
 
 const PENALTY_LEDGER_STATE_KEYS = stateKeys("penalty");
@@ -13,6 +13,8 @@ export interface PenaltyLedgerViewProps {
   status: LedgerStatus;
   penalties: PenaltyLedgerEntry[];
   timeZone: string;
+  /** Where a due penalty is paid; null or missing while it is unknown. */
+  account?: PenaltyAccount | null;
   appealingId: string | null;
   appealState: AppealState;
   onAppeal: (id: string) => void;
@@ -67,6 +69,16 @@ export function PenaltyLedgerView(props: PenaltyLedgerViewProps) {
             <p>
               {t("penalty.code")} <code>{p.transferCode}</code>
             </p>
+            {p.status === "due" ? (
+              <>
+                {props.account ? (
+                  <p>
+                    {t("penalty.account")} {props.account.name} ({props.account.code})
+                  </p>
+                ) : null}
+                <p>{t("penalty.instructions")}</p>
+              </>
+            ) : null}
             {canAppeal(p.status) && appealingId !== p.id ? (
               <button type="button" className="button" onClick={() => props.onAppeal(p.id)}>
                 {t("penalty.appeal.action")}

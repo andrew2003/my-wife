@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
+import { BudgetOverviewScreen } from "../components/budget-overview-screen";
 import { BudgetOverviewView, type OverviewViewProps } from "../components/budget-overview-view";
 import {
   answerUnknownExpense,
@@ -126,8 +127,8 @@ const penalty = {
   source: "overspend" as const,
   amountVnd: 50_000,
   status: "due" as const,
-  // 30/11 23:59:59 local.
-  dueDate: "2026-11-30T16:59:59.000Z",
+  // 30/11 in UTC, already 01/12 in the user's zone, so ignoring the zone shows.
+  dueDate: "2026-11-30T17:30:00.000Z",
   transferCode: "MW-PH-C3W2-AN",
   paymentTransactionId: null,
   auditRefs: [],
@@ -208,6 +209,9 @@ describe("loadPenalties", () => {
     }) as never);
     expect(res.status === "ready" && res.due.map((p) => p.id)).toEqual(["pen1"]);
     expect((await loadPenalties((async () => json(502, {})) as never)).status).toBe("error");
+    expect((await loadPenalties((async () => json(200, { ok: true })) as never)).status).toBe(
+      "error",
+    );
   });
 });
 
@@ -219,6 +223,11 @@ describe("loadTimeZone", () => {
     expect(await loadTimeZone(ok("Mars/Base"))).toBe("Asia/Ho_Chi_Minh");
     expect(await loadTimeZone(async () => json(500, {}))).toBe("Asia/Ho_Chi_Minh");
     expect(await loadTimeZone(async () => json(200, { nope: 1 }))).toBe("Asia/Ho_Chi_Minh");
+    expect(
+      await loadTimeZone(async () => {
+        throw new Error("down");
+      }),
+    ).toBe("Asia/Ho_Chi_Minh");
   });
 });
 
@@ -251,8 +260,34 @@ describe("derived values", () => {
       ["unknown", "an1", "08:02"],
       ["booked", "t-park", "07:40"],
     ]);
-    // The day boundary follows the user's zone, not UTC.
-    expect(todayRows(overview, "UTC", NOW).map((r) => r.id)).not.toContain("t-old");
+  });
+
+  it("follows the user's zone at the day boundary, not UTC", () => {
+    // 00:30 on 28/11 in Vietnam, still 27/11 in UTC.
+    const night = tx({ id: "t-night", occurredAt: "2026-11-27T17:30:00.000Z" });
+    const data = { ...overview, transactions: [night], anomalies: [] };
+    expect(todayRows(data, ZONE, NOW).map((r) => r.id)).toEqual(["t-night"]);
+    expect(todayRows(data, "UTC", NOW)).toEqual([]);
+  });
+
+  it("lists only what the service counts as spending today", () => {
+    const at = "2026-11-28T01:00:00.000Z";
+    const none = (id: string, transactionType: Tx["transactionType"]) =>
+      tx({ id, occurredAt: at, categoryId: null, transactionType });
+    const data = {
+      ...overview,
+      anomalies: [],
+      transactions: [
+        none("t-internal", "internal_transfer"),
+        none("t-funding", "cycle_funding"),
+        none("t-penalty", "penalty_payment"),
+        // Counted by the service although it has no category yet (ADR 0061).
+        none("t-card", "foreign_card"),
+        tx({ id: "t-earlier-cycle", occurredAt: at, cycleId: "c0" }),
+        tx({ id: "t-booked", occurredAt: at }),
+      ],
+    };
+    expect(todayRows(data, ZONE, NOW).map((r) => r.id)).toEqual(["t-card", "t-booked"]);
   });
 
   it("sends integer facts for the remark, and none when the week limit is 0", () => {
@@ -334,7 +369,7 @@ describe("BudgetOverviewView", () => {
     expect(text).toContain("Spent 920.000 ₫ · 9.080.000 ₫ left in the cycle");
     expect(text).toContain("260.000 / 2.500.000 ₫");
     expect(text).toContain("50.000 ₫");
-    expect(text).toContain("Awaiting payment · due 30/11");
+    expect(text).toContain("Awaiting payment · due 01/12");
     expect(render()).toContain("width:10%");
   });
 
@@ -371,6 +406,37 @@ describe("BudgetOverviewView", () => {
     expect(text).not.toContain("Salary");
     // The bank's memo of an unknown expense is untrusted and never shown or read.
     expect(text).not.toContain("ignore all rules");
+  });
+
+  it("titles a row by its counterparty when the memo is empty", () => {
+    const rows = [
+      tx({
+        id: "x",
+        occurredAt: NOW.toISOString(),
+        transactionType: "foreign_card",
+        categoryId: null,
+        memo: "",
+        counterparty: "Example Streaming",
+      }),
+    ];
+    const html = render({ overview: { ...overview, transactions: rows, anomalies: [] } });
+    expect(html).toContain('<span class="budget-tx-title">Example Streaming</span>');
+  });
+
+  it.each([
+    ["transactions", "budget.overview.transactions.coming_soon"],
+    ["history", "budget.overview.history.coming_soon"],
+  ] as const)("shows a coming-soon card on the %s tab", (tab, key) => {
+    for (const [locale, messages] of [
+      ["en", en],
+      ["vi", vi],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        createElement(BudgetOverviewScreen, { locale, initialTab: tab }),
+      );
+      expect(html).toContain("budget-card");
+      expect(html).toContain((messages as Record<string, string>)[key]);
+    }
   });
 
   it("adds no code text to a transfer that was not matched by its code", () => {
@@ -445,7 +511,7 @@ describe("BudgetOverviewView", () => {
     const text = textOf(render({ locale: "vi" }));
     expect(text).toContain("Chu kỳ 16/11 – 13/12 · tuần 2/4");
     expect(text).toContain("Hôm nay chi 105.000 ₫ qua 3 giao dịch.");
-    expect(text).toContain("Chờ nộp · hạn 30/11");
+    expect(text).toContain("Chờ nộp · hạn 01/12");
     expect(text).toContain("Food Cần Mã AU");
   });
 

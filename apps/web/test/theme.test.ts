@@ -119,3 +119,24 @@ describe("accent text of the canvas", () => {
     expect(generateTokensCss()).toContain(`--mw-color-accent-text: ${dark};`);
   });
 });
+
+describe("canvas track and late background tokens", () => {
+  const css = (name: string) => readFileSync(join(import.meta.dirname, "..", "app", name), "utf8");
+
+  it("defines them per mode and skin", () => {
+    const generated = generateTokensCss();
+    expect(generated).toContain("--mw-track: #E3E8F4;");
+    for (const dark of ["#1E2754", "#1F2B5A", "#1F2766", "#20243A"])
+      expect(generated).toContain(`--mw-track: ${dark};`);
+    expect(generated).toContain("--mw-late-bg: #FFF0E6;");
+    expect(generated).toContain("--mw-late-bg: rgba(255,140,80,0.16);");
+  });
+
+  it("uses them on the budget screen", () => {
+    const budget = css("budget.css");
+    expect(budget).toContain("var(--mw-track)");
+    expect(budget).toContain("var(--mw-late-bg)");
+    expect(budget).not.toContain("--budget-track");
+    expect(budget).not.toContain("--budget-late-bg");
+  });
+});
