@@ -12,7 +12,12 @@ import {
   type ScheduleDemoStores,
 } from "@my-wife/schedule";
 import { connectNats } from "@my-wife/service-kit";
-import { createDemoCalendar, InMemoryLinkStore, seedDemoCalendar } from "@my-wife/sync";
+import {
+  createDemoCalendar,
+  InMemoryLinkStore,
+  seedDemoCalendar,
+  seedDemoSheetsLink,
+} from "@my-wife/sync";
 import { aiDemoOptions } from "./ai-options";
 import { seedDemoData } from "./demo-data";
 import { prepareDemoLogin } from "./demo-login";
@@ -72,6 +77,7 @@ if (demoLogin) {
     userId: DEMO_USER_ID,
     now: now(),
   });
+  await seedDemoSheetsLink({ links: syncLinks, userId: DEMO_USER_ID });
 }
 const nats = process.env.DEV_RUNNER_NO_NATS
   ? undefined
@@ -90,7 +96,7 @@ const runner = await startAll(config, {
     ...(demoNow ? { now } : {}),
   },
   ingest: { store: receiptStore },
-  sync: { links: syncLinks, coordinator: calendar },
+  sync: { links: syncLinks, coordinator: calendar, now },
   ai: aiDemoOptions(process.env),
 });
 console.log(

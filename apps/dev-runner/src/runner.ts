@@ -20,9 +20,16 @@ import { createApp as schedule, createSettingsReader, type ScheduleDeps } from "
 import {
   createApp as sync,
   createDemoCalendar,
+  createFakeSheetsClient,
+  createHistorySource,
+  createTimetableSource,
   InMemoryLinkStore,
+  InMemorySheetExportStore,
+  SheetExportService,
+  sheetLabels,
   type CalendarCoordinator,
   type LinkStore,
+  type SheetsClient,
 } from "@my-wife/sync";
 
 type ScheduleApp = Awaited<ReturnType<typeof schedule>>;
@@ -82,8 +89,14 @@ export type RunnerOptions = {
   /**
    * The sync service always serves the calendar routes. Without these, nothing is connected and
    * nothing syncs; given a link store and coordinator (the demo seed), their state is reported.
+   * Sheet exports go to a fake in-memory client; a user with a ready `sheets` link may export.
    */
-  sync?: { links?: LinkStore; coordinator?: CalendarCoordinator };
+  sync?: {
+    links?: LinkStore;
+    coordinator?: CalendarCoordinator;
+    sheets?: SheetsClient;
+    now?: () => Date;
+  };
   /** Called with every event routed in process, before delivery (tests, tracing). */
   onEvent?: (event: EventEnvelope) => void;
   /** Called after a consumer service has handled an event. */
@@ -227,8 +240,26 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         const links = opts.sync?.links ?? new InMemoryLinkStore();
         const coordinator =
           opts.sync?.coordinator ?? createDemoCalendar({ links, providers: {}, chosen: [] });
+        const now = opts.sync?.now ?? (() => new Date());
+        const exporter = new SheetExportService({
+          client: opts.sync?.sheets ?? createFakeSheetsClient(),
+          store: new InMemorySheetExportStore(),
+          accessToken: async (userId) =>
+            (await links.get(userId, "sheets"))?.state === "ready" ? "offline" : null,
+          folderId: async () => undefined,
+          // Identity and schedule start before sync; their URLs are read per request.
+          timetable: createTimetableSource({
+            scheduleUrl: () => urls.schedule,
+            identityUrl: () => urls.identity,
+            now,
+          }),
+          history: createHistorySource(() => urls.budget),
+          labels: sheetLabels(config.uiLanguage),
+          now,
+        });
         deps = {
           ...deps,
+          exporter,
           calendar: { coordinator },
           syncAuth: {
             store: links,
