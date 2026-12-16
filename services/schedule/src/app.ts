@@ -6,6 +6,7 @@ import {
   CellEditRequestSchema,
   CompleteTaskRequestSchema,
   CreateTaskRequestSchema,
+  DaysQuerySchema,
   IdSchema,
   IsoDateSchema,
   IsoDateTimeSchema,
@@ -20,6 +21,7 @@ import {
   type EventEnvelope,
 } from "@my-wife/contracts";
 import { answerCarryOver, runDayEndJob, todayOf } from "./carry-over";
+import { deriveDayOutcome } from "./day-outcome";
 import { LunarRangeError } from "./lunar";
 import { lunarOccurrences, materializeWeekRecurrences, type StoredRecurrence } from "./recurrence";
 import { resolvePomodoroSettings } from "./pomodoro";
@@ -92,7 +94,7 @@ import {
   type WakeDeps,
   type WakeStore,
 } from "./wake";
-import { buildDayBlocks } from "./day-blocks";
+import { buildDayBlocks, type DayBlocksDeps } from "./day-blocks";
 import { createTimetableRows, type RowContext, type SaveResult } from "./timetable-rows";
 import { addDays } from "./week-plan";
 import {
@@ -616,6 +618,15 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     return { ok: true, data: { rows: timetableRows.list(userId, await rowContext(userId)) } };
   });
 
+  const dayBlocksDeps = (): DayBlocksDeps => ({
+    tasksOn: (u: string, d: string) => plan.store.tasksOn(u, d),
+    sessionsOf: (u: string, taskId: string) =>
+      sessionDeps.sessions.all().filter((s) => s.userId === u && s.taskId === taskId),
+    leaves: (u: string) => leaveDeps.leaves.all(u),
+    routineStore,
+    wakeStore: wakeDeps.store,
+  });
+
   app.get("/timetable-rows/day/:date", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
@@ -627,14 +638,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         date,
         dayOff: timetableRows.isDayOff(userId, date),
         blocks: buildDayBlocks(
-          {
-            tasksOn: (u, d) => plan.store.tasksOn(u, d),
-            sessionsOf: (u, taskId) =>
-              sessionDeps.sessions.all().filter((s) => s.userId === u && s.taskId === taskId),
-            leaves: (u) => leaveDeps.leaves.all(u),
-            routineStore,
-            wakeStore: wakeDeps.store,
-          },
+          dayBlocksDeps(),
           userId,
           date,
           timetableRows.on(userId, date),
@@ -643,6 +647,50 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         ),
       },
     };
+  });
+
+  /** Per-day outcome and blocks for a date range (week and month tabs, day strip). */
+  app.get("/timetable-rows/days", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const q = DaysQuerySchema.safeParse(req.query);
+    if (!q.success || q.data.from > q.data.to) return fail(reply, 400, "schedule.invalid_request");
+    const { from, to } = q.data;
+    const raw = await readSettings(userId);
+    const intSetting = (
+      key: "schedule.days_range_max_days" | "monitor.late_start_grace_minutes",
+    ) => {
+      const v = raw[key];
+      return typeof v === "number" && Number.isInteger(v) && v >= 0
+        ? v
+        : (SETTINGS[key].default as number);
+    };
+    const maxDays = Math.max(1, intSetting("schedule.days_range_max_days"));
+    const grace = intSetting("monitor.late_start_grace_minutes");
+    const DAY_MS = 86_400_000;
+    const span = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS + 1;
+    if (span > maxDays) return fail(reply, 400, "schedule.invalid_request");
+    const at = now();
+    const days = Array.from({ length: span }, (_, i) => {
+      const date = new Date(Date.parse(`${from}T00:00:00Z`) + i * DAY_MS)
+        .toISOString()
+        .slice(0, 10);
+      const blocks = buildDayBlocks(
+        dayBlocksDeps(),
+        userId,
+        date,
+        timetableRows.on(userId, date),
+        raw,
+        at,
+      );
+      return {
+        date,
+        dayOff: timetableRows.isDayOff(userId, date),
+        outcome: deriveDayOutcome(blocks, grace),
+        blocks,
+      };
+    });
+    return { ok: true, data: { from, to, days } };
   });
 
   app.get("/days-off", async (req, reply) => {

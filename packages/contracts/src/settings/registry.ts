@@ -9,7 +9,11 @@ import {
   TimeRangeSchema,
   WeekdaySchema,
 } from "../common";
-import { CommandNameSchema, CommandOverrideSchema, CustomCommandInputSchema } from "../commands/entities";
+import {
+  CommandNameSchema,
+  CommandOverrideSchema,
+  CustomCommandInputSchema,
+} from "../commands/entities";
 import { SupervisionLevelSchema } from "../monitor/enums";
 import { NeedOverspendModeSchema } from "../rules/enums";
 import { PenaltyThresholdSchema } from "../rules/entities";
@@ -160,6 +164,7 @@ export const SETTINGS = {
   "schedule.long_session_suggest_break_hours": def(posInt, 2, "schedule"),
   "schedule.special_mode_days_per_cycle": def(nonNegInt, 5, "schedule"),
   "schedule.sick_retroactive_hours": def(nonNegInt, 24, "schedule"),
+  "schedule.days_range_max_days": def(posInt, 42, "schedule"),
   "schedule.leave_per_week": def(nonNegInt, 2, "schedule"),
   "monitor.heartbeat_interval_seconds": def(posInt, 10, "monitor", "admin"),
   "monitor.heartbeat_missing_seconds": def(posInt, 30, "monitor"),
