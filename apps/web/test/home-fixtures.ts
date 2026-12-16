@@ -29,6 +29,7 @@ export function block(spec: BlockSpec = {}): DayBlock {
     end,
     name: spec.name ?? "Block",
     type: spec.routine ? "routine_block" : "task",
+    displayType: spec.routine ? "routine" : "work",
     monitored: spec.monitored ?? false,
     repeatDays: [],
     locked: true,
