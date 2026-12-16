@@ -1,18 +1,17 @@
-import { DashboardScreen } from "../components/dashboard-screen";
-import { WakeCard } from "../components/wake-card";
+import { HomeScreen } from "../components/home-screen";
 import { artDirectory } from "../lib/art";
-import { translate } from "../lib/i18n";
-import { getRequestLocale } from "../lib/request-context";
+import { getRequestContext } from "../lib/request-context";
 
 export default async function HomePage() {
-  const locale = await getRequestLocale();
+  const { locale, appearance } = await getRequestContext();
   return (
     <main>
-      <WakeCard locale={locale} />
-      <DashboardScreen locale={locale} artAvailable={artDirectory(process.env) !== null} />
-      <p>
-        <a href="/onboarding">{translate(locale, "onboarding.open")}</a>
-      </p>
+      <HomeScreen
+        locale={locale}
+        skin={appearance.skin}
+        mode={appearance.mode}
+        artAvailable={artDirectory(process.env) !== null}
+      />
     </main>
   );
 }
