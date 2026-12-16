@@ -121,6 +121,7 @@ describe("canvas demo seed", () => {
       ]);
       expect(rows[0]).toMatchObject({
         type: "routine_block",
+        end: "06:45",
         minutesLate: 0,
         checkin: "wake_photo",
       });
@@ -141,6 +142,7 @@ describe("canvas demo seed", () => {
       expect(rows[4]).toMatchObject({ type: "task", end: "15:00" });
       expect(rows[5]).toMatchObject({
         type: "routine_block",
+        end: "23:15",
         reminderAt: "2026-11-28T15:30:00.000Z",
       });
     });

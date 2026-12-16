@@ -116,7 +116,7 @@ const ROWS: RowSpec[] = [
   {
     key: "wake",
     start: "06:30",
-    end: "06:40",
+    end: "06:45",
     type: "routine_block",
     monitored: false,
     repeatDays: ALL_DAYS,
@@ -156,7 +156,7 @@ const ROWS: RowSpec[] = [
   {
     key: "bed",
     start: "23:00",
-    end: "23:30",
+    end: "23:15",
     type: "routine_block",
     monitored: false,
     repeatDays: ALL_DAYS,
