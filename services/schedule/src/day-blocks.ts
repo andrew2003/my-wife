@@ -9,7 +9,7 @@ import {
   type RoutineStore,
 } from "./routines";
 import { planRoutineBlocks, wakeTimeOf } from "./routine-blocks";
-import type { WorkSession } from "./sessions";
+import { completedNaturally, type WorkSession } from "./sessions";
 import type { WakeStore } from "./wake";
 import type { TimetableRow } from "./timetable-rows";
 
@@ -225,11 +225,11 @@ export function buildDayBlocks(
     if (task) taken.add(task.id);
     const sessions = task ? deps.sessionsOf(userId, task.id) : [];
     const first = sessions.map((s) => Date.parse(s.startedAt)).sort((a, b) => a - b)[0] ?? null;
-    const finishedEarly = sessions.some(
-      (s) =>
-        s.endedAt !== null &&
-        Date.parse(s.endedAt) < Date.parse(s.startedAt) + s.durationMinutes * MINUTE_MS,
-    );
+    // Judge the latest-ended session: an earlier early stop does not count once a later one ran out.
+    const latest = sessions
+      .filter((x) => x.endedAt !== null)
+      .sort((x, y) => Date.parse(y.endedAt as string) - Date.parse(x.endedAt as string))[0];
+    const finishedEarly = !!latest && !completedNaturally(latest);
     const { state, minutesLate } = deriveBlockState({
       nowMs,
       startMs,
