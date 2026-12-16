@@ -2,15 +2,14 @@ import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contract
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { deductionOf } from "./deduction";
 import type { OverspendFinding } from "./overspend";
+import { weekNumberIn } from "./cycle-week";
+import { timeZoneFrom } from "./onboarding";
 
 /**
  * Short code of the contingency fund category in the sample budget. The fund is found by this
  * code because categories carry no other stable key (decisions.md, MW-064).
  */
 export const CONTINGENCY_SHORT_CODE = "DP";
-
-const DAY_MS = 86_400_000;
-const WEEK_DAYS = 7;
 
 /** An exception the user claimed for one category and week, before the week closed. */
 export interface ExceptionClaim {
@@ -115,13 +114,6 @@ export interface ExceptionClaimerDeps {
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
 }
 
-/** The 1-based week of the cycle containing `at` (UTC days, as schedule defines weeks). */
-function currentWeekIndex(cycleFirstDay: string, at: Date): number {
-  const today = Date.parse(`${at.toISOString().slice(0, 10)}T00:00:00Z`);
-  const days = Math.floor((today - Date.parse(`${cycleFirstDay}T00:00:00Z`)) / DAY_MS);
-  return days < 0 ? 0 : Math.floor(days / WEEK_DAYS) + 1;
-}
-
 /**
  * Claims an exception for a category in a week that has not closed. The quota is
  * `budget.exceptions_per_cycle` (user setting). The claim is recorded atomically with an audit
@@ -142,11 +134,12 @@ export function createExceptionClaimer(deps: ExceptionClaimerDeps) {
       return fail("budget.exception_not_allowed");
     }
     const at = deps.now();
-    const weekIndex = input.weekIndex ?? currentWeekIndex(record.cycle.firstDay, at);
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const weekIndex = input.weekIndex ?? weekNumberIn(record, at, timeZoneFrom(settings));
     if (!Number.isInteger(weekIndex) || weekIndex < 1 || weekIndex > record.cycle.weeks) {
       return fail("budget.week_not_open");
     }
-    const configured = (await deps.readSettings?.(userId))?.["budget.exceptions_per_cycle"];
+    const configured = settings["budget.exceptions_per_cycle"];
     const quota =
       typeof configured === "number" && Number.isSafeInteger(configured) && configured >= 0
         ? configured

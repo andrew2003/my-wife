@@ -3,6 +3,7 @@ import { loadConfig } from "@my-wife/config";
 import { BudgetOverviewResponseSchema, type EventEnvelope } from "@my-wife/contracts";
 import { buildFundRequests, createApp, MemorySampleBudgetStore } from "../src/index";
 import { seedDemoBudget } from "../src/demo-seed";
+import { buildOverview } from "../src/overview";
 import { MemoryWeeklyMenuStore } from "../src/weekly-menu";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
@@ -55,6 +56,20 @@ describe("seedDemoBudget", () => {
     });
     expect(again).toBe("exists");
     expect(JSON.stringify(store.get(USER))).toBe(before);
+  });
+});
+
+describe("seeding early on a Monday in Vietnam", () => {
+  it.each<[string, string]>([
+    ["Monday 00:00", "2026-03-01T17:00:00.000Z"],
+    ["Monday 06:59", "2026-03-01T23:59:00.000Z"],
+    ["Sunday 23:59 of the same week", "2026-03-08T16:59:00.000Z"],
+  ])("%s: the cycle is in its second week", async (_name, at) => {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => new Date(at), locale: "en" });
+    const record = store.get(USER)!;
+    expect(record.cycle.firstDay).toBe("2026-02-23");
+    expect(buildOverview(record, new Date(at), 1_000).weekIndex).toBe(2);
   });
 });
 

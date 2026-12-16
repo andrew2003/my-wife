@@ -206,7 +206,7 @@ describe("criterion 1: want category over the weekly limit by 50,000", () => {
     const s = await seeded();
     await s.book(80_000, new Date("2026-03-03T10:00:00Z"));
     await s.book(500_000, new Date("2026-03-09T00:00:00Z")); // next week
-    await s.book(500_000, new Date("2026-03-01T23:59:59Z")); // previous week
+    await s.book(500_000, new Date("2026-03-01T16:59:59Z")); // previous week (local)
     await s.handle(s.weekClosed(1));
     expect(overspends(s.published)).toHaveLength(0);
   });

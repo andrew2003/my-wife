@@ -4,7 +4,8 @@ import {
   type EventEnvelope,
   type SettingKey,
 } from "@my-wife/contracts";
-import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
+import { localDayEnd, weekNumberIn } from "./cycle-week";
 import { deductionOf } from "./deduction";
 import { weeklyLimitsForRecord } from "./cycle-plan";
 import { writeOffOverdueReceivables } from "./debts";
@@ -49,6 +50,15 @@ export interface WeekCloseOutcome {
   debts: PenaltyDebt[];
   /** Exceptions applied at this close: the excess funded from the contingency fund. */
   exceptions: AppliedException[];
+  /** The first instant after the closed week, kept with it. */
+  endsAt?: string;
+}
+
+/** A `week.closed` event that arrived before the week had ended for the user. */
+export interface DeferredWeekClose {
+  event: EventEnvelope;
+  /** The closing instant of the week, fixed when the event arrived. */
+  endsAt: string;
 }
 
 export type NeedOverspendMode = "penalize" | "warn_only";
@@ -154,19 +164,6 @@ export function weekIndexOf(cycleFirstDay: string, firstDay: string): number | u
   return days / WEEK_DAYS + 1;
 }
 
-/** Pure: `netSpentWhere` for the instants in `[start, end)` (epoch ms). */
-export function netSpentVnd(
-  record: Pick<SampleBudgetRecord, "cycle" | "transactions">,
-  categoryId: string,
-  start: number,
-  end: number,
-): number {
-  return netSpentWhere(record, categoryId, (occurredAt) => {
-    const at = Date.parse(occurredAt);
-    return at >= start && at < end;
-  });
-}
-
 /**
  * Pure: spending of one category of the current cycle, over the transactions whose instant
  * `isInWindow` accepts. A refund restores the category by `restoredVnd` (spec 10 section 5); one
@@ -196,7 +193,7 @@ export function netSpentWhere(
 }
 
 /**
- * Pure: per-category limit and spending of one week (UTC days, as schedule defines the week).
+ * Pure: per-category limit and spending of one week (local dates in `timeZone`).
  * The limit already carries the deductions of earlier weeks; refunds restore their category.
  */
 export function weekRows(
@@ -204,12 +201,21 @@ export function weekRows(
   weekIndex: number,
   firstDay: string,
   roundingVnd: number,
+  timeZone: string = SETTINGS["calendar.time_zone"].default,
 ): WeeklyCategoryRow[] {
-  const start = dayStart(firstDay);
-  const end = start + WEEK_DAYS * DAY_MS;
+  // The first day of the cycle as the closed week's first day implies it.
+  const cycle = {
+    id: record.cycle.id,
+    firstDay: new Date(dayStart(firstDay) - (weekIndex - 1) * WEEK_DAYS * DAY_MS)
+      .toISOString()
+      .slice(0, 10),
+  };
+  const inWeek = (occurredAt: string) =>
+    weekNumberIn({ cycle, closedWeeks: record.closedWeeks }, new Date(occurredAt), timeZone) ===
+    weekIndex;
   return record.categories.map((c) => {
     const base = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
-    const spentVnd = netSpentVnd(record, c.id, start, end);
+    const spentVnd = netSpentWhere(record, c.id, inWeek);
     return {
       categoryId: c.id,
       priority: c.priority,
@@ -230,15 +236,7 @@ export interface WeekClosedDeps {
   newId?: () => string;
 }
 
-/**
- * Handles `week.closed` from schedule (spec 10 section 8). For each category, spending of the
- * closed week (UTC days, as schedule defines the week) is compared with the effective weekly
- * limit. The result, the deductions and an audit record are stored atomically once per
- * (cycle, week); a second delivery detects nothing. `overspend.detected` has the deterministic
- * id `overspend-<cycleId>-<weekIndex>-<categoryId>`; a failed publish is retried by the next
- * delivery, never by detecting twice. Time is a parameter: nothing here reads the clock.
- */
-export function createWeekClosedHandler(deps: WeekClosedDeps) {
+function createWeekCloser(deps: WeekClosedDeps) {
   const announce = async (userId: string, cycleId: string, weekIndex: number, at: Date) => {
     const owed = await deps.store.claimOverspends(userId, cycleId, weekIndex);
     try {
@@ -292,9 +290,10 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
     roundingVnd: number,
     needMode: NeedOverspendMode,
     deductionPercent: number,
+    timeZone: string,
     newId: (categoryId: string) => string,
   ): WeekCloseOutcome => {
-    const rows = weekRows(record, weekIndex, firstDay, roundingVnd);
+    const rows = weekRows(record, weekIndex, firstDay, roundingVnd, timeZone);
     // Exceptions claimed before the close fund the excess from the contingency fund; the funded
     // part is neither penalized nor deducted from a later limit (spec 10 section 8).
     const claimed = new Set(
@@ -344,7 +343,8 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
 
   const newId = deps.newId ?? (() => globalThis.crypto.randomUUID());
 
-  return async function onWeekClosed(event: EventEnvelope): Promise<void> {
+  /** The record and the closing instant of the week a `week.closed` names, or undefined. */
+  const locate = async (event: EventEnvelope) => {
     if (event.type !== "week.closed") return;
     const { payload } = event as EventEnvelope<"week.closed">;
     const record = await deps.store.find(event.userId);
@@ -353,22 +353,48 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
     const weekIndex =
       payload.weekIndexInCycle ?? weekIndexOf(record.cycle.firstDay, payload.firstDay);
     if (weekIndex === undefined || weekIndex < 1 || weekIndex > record.cycle.weeks) return;
+    const settings = (await deps.readSettings?.(event.userId)) ?? {};
+    const lastDay = new Date(dayStart(payload.firstDay) + (WEEK_DAYS - 1) * DAY_MS)
+      .toISOString()
+      .slice(0, 10);
+    const fixed =
+      record.closedWeeks.find((w) => w.cycleId === record.cycle.id && w.weekIndex === weekIndex)
+        ?.endsAt ??
+      (await deps.store.listDeferredWeekCloses()).find((d) => d.event.id === event.id)?.endsAt;
+    const endsAt =
+      fixed ?? new Date(localDayEnd(lastDay, timeZoneFrom(settings)).getTime() + 1).toISOString();
+    return { payload, record, weekIndex, settings, endsAt };
+  };
+
+  const close = async (
+    event: EventEnvelope,
+    {
+      payload,
+      record,
+      weekIndex,
+      settings,
+      endsAt,
+    }: NonNullable<Awaited<ReturnType<typeof locate>>>,
+  ): Promise<void> => {
     const cycleId = record.cycle.id;
 
-    const settings = (await deps.readSettings?.(event.userId)) ?? {};
     // Overdue receivables become expenses before the week is compared with its limits (spec 10
-    // section 6); booked at the end of the closing week so they count in it.
+    // section 6); booked at the last instant of the closing week so they count in it.
     await writeOffOverdueReceivables(
       { store: deps.store, now: deps.now, newId, publish: deps.publish, settings },
       event.userId,
       deps.now(),
-      new Date(dayStart(payload.firstDay) + WEEK_DAYS * DAY_MS - 1),
+      new Date(Date.parse(endsAt) - 1),
     );
     const fresh = (await deps.store.find(event.userId)) ?? record;
     const rounding = settings["budget.weekly_limit_rounding_vnd"];
     const mode = settings["penalty.need_overspend_mode"];
+    const closedWeeks = [
+      ...fresh.closedWeeks.filter((w) => w.cycleId !== cycleId || w.weekIndex !== weekIndex),
+      { cycleId, weekIndex, endsAt },
+    ];
     const outcome = compute(
-      fresh,
+      { ...fresh, closedWeeks },
       weekIndex,
       payload.firstDay,
       Number.isSafeInteger(rounding) && (rounding as number) > 0
@@ -378,14 +404,70 @@ export function createWeekClosedHandler(deps: WeekClosedDeps) {
         ? mode
         : SETTINGS["penalty.need_overspend_mode"].default,
       percentFrom(settings),
+      timeZoneFrom(settings),
       (categoryId) => `os-${cycleId}-${weekIndex}-${categoryId}`,
     );
 
     const at = deps.now();
-    const result = await deps.store.closeWeek(event.userId, cycleId, weekIndex, outcome, at);
+    const result = await deps.store.closeWeek(
+      event.userId,
+      cycleId,
+      weekIndex,
+      { ...outcome, endsAt },
+      at,
+    );
     if (result === "not_running") return;
     // Also on `duplicate`: a first delivery whose publish failed leaves events owed.
     await announce(event.userId, cycleId, weekIndex, at);
     await announceExceptions(event.userId, cycleId, weekIndex, at);
+  };
+  return { locate, close };
+}
+
+/**
+ * Handles `week.closed` from schedule (spec 10 section 8). For each category, spending of the
+ * closed week (local dates in the user's time zone) is compared with the effective weekly limit.
+ * The result, the deductions and an audit record are stored atomically once per (cycle, week); a
+ * second delivery detects nothing. `overspend.detected` has the deterministic id
+ * `overspend-<cycleId>-<weekIndex>-<categoryId>`; a failed publish is retried by the next
+ * delivery, never by detecting twice. `schedule` closes at Monday 00:00 UTC, which west of UTC is
+ * before the week has ended: such a close is kept for `createDueWeekCloses`. Time is a parameter:
+ * nothing here reads the clock.
+ */
+export function createWeekClosedHandler(deps: WeekClosedDeps) {
+  const { locate, close } = createWeekCloser(deps);
+  return async function onWeekClosed(event: EventEnvelope): Promise<void> {
+    const week = await locate(event);
+    if (!week) return;
+    const at = deps.now().getTime();
+    const boundary = dayStart(week.payload.firstDay) + WEEK_DAYS * DAY_MS;
+    // Before the UTC boundary the close is not the scheduled one and is applied as asked.
+    if (at >= boundary && at < Date.parse(week.endsAt)) {
+      await deps.store.deferWeekClose({ event, endsAt: week.endsAt });
+      return;
+    }
+    await close(event, week);
+  };
+}
+
+/**
+ * Applies the kept week closes whose week has ended at `now`. One that fails stays for the next
+ * call, so call it on a technical tick.
+ */
+export function createDueWeekCloses(
+  deps: WeekClosedDeps & { onError?: (err: unknown, eventId: string) => void },
+) {
+  const { locate, close } = createWeekCloser(deps);
+  return async (now: Date): Promise<void> => {
+    for (const { event, endsAt } of await deps.store.listDeferredWeekCloses()) {
+      if (now.getTime() < Date.parse(endsAt)) continue;
+      try {
+        const week = await locate(event);
+        if (week) await close(event, week);
+        await deps.store.removeDeferredWeekClose(event.id);
+      } catch (err) {
+        deps.onError?.(err, event.id);
+      }
+    }
   };
 }

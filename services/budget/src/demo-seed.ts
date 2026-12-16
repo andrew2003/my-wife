@@ -140,15 +140,20 @@ const DEMO_UNKNOWN: DemoMoment & { amountVnd: number } = {
  */
 function instantOf(moment: DemoMoment, firstMonday: number, now: Date): Date {
   const day = firstMonday + moment.day * DAY_MS;
-  const today = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
+  const today = localMidnight(now);
   if (day > today) return now;
   return new Date(day + (moment.hour * 60 + moment.minute) * MINUTE_MS - ZONE_OFFSET_MS);
 }
 
-/** Monday 00:00 of the week of `at`, in UTC as `budget` counts the weeks of a cycle. */
+/** The local date of `at` in the demo's zone, as the UTC instant of that date's 00:00. */
+function localMidnight(at: Date): number {
+  return Math.floor((at.getTime() + ZONE_OFFSET_MS) / DAY_MS) * DAY_MS;
+}
+
+/** The Monday of the local week of `at`, as `budget` counts the weeks of a cycle. */
 function weekMonday(at: Date): number {
-  const midnight = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
-  return midnight - ((at.getUTCDay() + 6) % 7) * DAY_MS;
+  const day = localMidnight(at);
+  return day - ((new Date(day).getUTCDay() + 6) % 7) * DAY_MS;
 }
 
 /**
