@@ -327,6 +327,7 @@ Artboards: `Budget`, `BudgetPenalties` (tabs overview, transactions, unusual tra
 | Faults: reason and evidence in one action, upload state | `POST /api/faults/:id/answer` | request and response schemas missing | rules | C |
 | Faults: accepted evidence per fault type (the evidence catalogue) | none | none | rules | R (gap B-22) |
 | Weekly penalties list: week, status, amount, "View faults of the week" | `GET /api/penalties` | `PenaltyLedgerEntrySchema`; no week reference | rules | F (gap B-21) |
+| Due penalty: where to pay (account name and code) and the transfer-it-yourself instruction | `GET /api/budget/overview` | `bankAccounts[]` with `kind` `penalty_savings`: `name`, `code`; the memo code is `PenaltyLedgerEntrySchema` `transferCode` | budget, rules | OK (spec 12: the receipt must arrive in that account) |
 | Over-limit list: week, category, excess, deduction | `GET /api/budget/over-limit` | local `OverLimitItem` | budget | C |
 | Rules in force: tiers, cap, signed date | `GET /api/contracts/status` | `CommitmentContractSchema.summary`; response wrapper local | rules | C |
 | Reward: clean days N of M, unlocked date and amount | none (the current web calls `/api/rewards`, which does not exist) | none | rules | R (gap B-23) |
@@ -353,7 +354,7 @@ Artboard: `Budget` with the tab "Overview" (reference `Budget-<width>-<locale>.p
 | Category bar colour (accent for need, gold for want) | same | `category.priority` | budget | DERIVED |
 | Category "270.000 / 3.200.000 ₫" and "Left: 2.930.000 ₫ in the cycle" | same | `categories[].cycleSpentVnd`, `categories[].category.cycleLimitVnd`, `categories[].cycleRemainingVnd` (net of refunds, #859; never `spentVnd` or `remainingVnd`, which are the current week) | budget | OK (#865) |
 | Category bar | same | `cycleSpentVnd` / `category.cycleLimitVnd`, capped at 100 %, empty when the limit is 0 | budget | DERIVED |
-| Today's transactions: booked rows of today, newest first | same | `transactions[]` with `direction` `out` and `occurredAt` on today's date in `calendar.time_zone` | budget | DERIVED |
+| Today's transactions: booked rows of today, newest first | same | `transactions[]` of the current cycle (`cycleId`) with `direction` `out`, `occurredAt` on today's date in `calendar.time_zone`, and counted as spending: `categoryId` set, or `transactionType` `foreign_card` with none (so internal transfers are not listed or counted) | budget | DERIVED |
 | Booked row title "Lunch · transfer with code AU" | same | `memo`, then `budget.overview.tx.withCode` with the category `shortCode` when `transactionType` is `coded_unplanned` or `planned_transfer` | budget | DERIVED (L-4, decided); seed memo "Cơm trưa" / "Lunch", `transactionType` `planned_transfer` (#869) |
 | Booked row sub-line "Today 12:14 · Food · matched to receipt" | same, plus `GET /api/settings` `calendar.time_zone` | `occurredAt`, category `name` by `categoryId`, `reconciliationResult` (new sub-line keys `budget.overview.tx.reconciliation.*`) | budget, identity | DERIVED |
 | Booked row amount "−60.000 ₫" | same | `amountVnd`, `direction` | budget | OK |
