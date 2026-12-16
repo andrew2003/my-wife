@@ -176,6 +176,8 @@ const THURSDAY_LATE_MINUTES = 12;
 /** Minutes after its start that the abandoned review task was begun on the open day. */
 const REVIEW_LATE_MINUTES = 20;
 const LATE_FAULT_POINTS = 1;
+/** The Thursday of the earlier weeks that the canvas month draws late, in days before the open week. */
+const EARLIER_LATE_DAYS_BEFORE = 11;
 
 const dayAfter = (isoDay: string, n: number) =>
   new Date(Date.parse(`${isoDay}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
@@ -183,7 +185,8 @@ const dayAfter = (isoDay: string, n: number) =>
 /**
  * Gives the demo user the sample data of the Schedule artboard: the timetable rows, the open
  * week with its plan tasks, work sessions, wake photos and one late-start fault, and two clean
- * weeks before it. States follow the simulated clock, so at Saturday 09:35 the week reads as on
+ * weeks before it, and the earlier days of the month with their wake photos and finished blocks.
+ * States follow the simulated clock, so at Saturday 09:35 the week reads as on
  * the canvas. Idempotent: a user that already has a week is left as it is.
  */
 export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
@@ -275,6 +278,33 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
   };
   const rowMinutes = (r: RowSpec) =>
     (at("2000-01-01", r.end) - at("2000-01-01", r.start)) / MINUTE_MS;
+  const taskRowsOn = (weekday: Weekday) =>
+    ROWS.filter((r) => r.type === "task" && r.repeatDays.includes(weekday));
+  /** A wake photo sent and passed on time. */
+  const addWake = (date: string, id: string) => {
+    const wakeMs = at(date, rowOf.wake.start);
+    stores.wake.put({
+      challengeId: id,
+      userId,
+      wakeAt: iso(wakeMs),
+      sentAt: iso(wakeMs),
+      challengeKey: "routine.wake_challenge.fingers",
+      windowEndsAt: iso(wakeMs + 10 * MINUTE_MS),
+      state: "graded",
+      receivedAt: iso(wakeMs),
+      grade: "pass",
+    });
+    stores.wake.putDay(userId, date, id);
+  };
+  /** A finished task block; the deep work block also has its session, `late` minutes after start. */
+  const addDoneBlock = (date: string, row: RowSpec, late: number) => {
+    const minutes = rowMinutes(row);
+    const task = addTask(date, names.rows[row.key], "done", row, minutes);
+    if (row.key !== "deepWork") return null;
+    const begin = at(date, row.start) + late * MINUTE_MS;
+    addSession(task, begin, minutes, begin + minutes * MINUTE_MS);
+    return begin;
+  };
 
   for (let i = 0; i < WEEK_DAYS; i++) {
     const date = dayAfter(deps.firstDay, i);
@@ -282,25 +312,12 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
     const startOfDay = at(date, "00:00");
     const past = at(dayAfter(date, 1), "00:00") <= nowMs;
     const today = startOfDay <= nowMs && !past;
-    const rowTasks = ROWS.filter((r) => r.type === "task" && r.repeatDays.includes(weekday));
+    const rowTasks = taskRowsOn(weekday);
     let fillers = 0;
 
     // Wake photo, checked in on time on every day of the week that has begun.
     if (at(date, rowOf.wake.start) <= nowMs && rowOf.wake.repeatDays.includes(weekday)) {
-      const id = `${deps.weekId}-wake-${i}`;
-      const wakeMs = at(date, rowOf.wake.start);
-      stores.wake.put({
-        challengeId: id,
-        userId,
-        wakeAt: iso(wakeMs),
-        sentAt: iso(wakeMs),
-        challengeKey: "routine.wake_challenge.fingers",
-        windowEndsAt: iso(wakeMs + 10 * MINUTE_MS),
-        state: "graded",
-        receivedAt: iso(wakeMs),
-        grade: "pass",
-      });
-      stores.wake.putDay(userId, date, id);
+      addWake(date, `${deps.weekId}-wake-${i}`);
     }
 
     for (const row of rowTasks) {
@@ -309,20 +326,16 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
       const startMs = at(date, row.start);
       if (past) {
         const late = i === THURSDAY && row.key === "deepWork" ? THURSDAY_LATE_MINUTES : 0;
-        const task = addTask(date, title, "done", row, minutes);
-        if (row.key === "deepWork") {
-          const begin = startMs + late * MINUTE_MS;
-          addSession(task, begin, minutes, begin + minutes * MINUTE_MS);
-          if (late > 0) {
-            stores.ledger.addFault({
-              userId,
-              faultId: `${deps.weekId}-fault-late-start`,
-              type: "late_start",
-              points: LATE_FAULT_POINTS,
-              occurredAt: iso(begin),
-              waived: false,
-            });
-          }
+        const begin = addDoneBlock(date, row, late);
+        if (begin !== null && late > 0) {
+          stores.ledger.addFault({
+            userId,
+            faultId: `${deps.weekId}-fault-late-start`,
+            type: "late_start",
+            points: LATE_FAULT_POINTS,
+            occurredAt: iso(begin),
+            waived: false,
+          });
         }
       } else if (today && row.key === "review" && at(date, row.end) <= nowMs) {
         // Begun late, then given up: the block reads missed with its lateness.
@@ -343,6 +356,19 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
       const skipped = past && i === THURSDAY && n === TASKS_PER_DAY - 1;
       const state: TaskState = skipped ? "skipped" : past || today ? "done" : "planned";
       addTask(date, title, state);
+    }
+  }
+
+  // Earlier days of the month, so the month view has a history. No fault is recorded for the
+  // late one: the weeks before the open one count as clean.
+  const lateDate = dayAfter(deps.firstDay, -EARLIER_LATE_DAYS_BEFORE);
+  const monthStart = `${deps.now().toISOString().slice(0, 7)}-01`;
+  for (let date = monthStart; date < deps.firstDay; date = dayAfter(date, 1)) {
+    const weekday = ALL_DAYS[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7]!;
+    addWake(date, `${deps.weekId}-wake-${date}`);
+    for (const row of taskRowsOn(weekday)) {
+      const late = date === lateDate && row.key === "deepWork" ? THURSDAY_LATE_MINUTES : 0;
+      addDoneBlock(date, row, late);
     }
   }
   return "seeded";
