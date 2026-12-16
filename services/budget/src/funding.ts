@@ -97,12 +97,7 @@ export function createFundingHandler(deps: FundingDeps) {
         windowMinutes,
       );
       if (funding) {
-        await deps.store.settleFundingSource(
-          userId,
-          funding.bankTransactionRef,
-          leg.bankTransactionRef,
-          at,
-        );
+        await deps.store.settleFundingSource(userId, funding.bankTransactionRef, leg, at);
       }
     }
   };

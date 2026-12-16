@@ -141,7 +141,12 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
       matchWindowFromSettings((await deps.readSettings?.(userId)) ?? {}),
     );
     if (!funding) return false;
-    await deps.store.settleFundingSource(userId, funding.bankTransactionRef, ref, deps.now());
+    await deps.store.settleFundingSource(
+      userId,
+      funding.bankTransactionRef,
+      { bankTransactionRef: ref, bankAccountId: account.id, occurredAt: payload.occurredAt },
+      deps.now(),
+    );
     return true;
   }
 

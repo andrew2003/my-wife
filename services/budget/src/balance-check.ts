@@ -1,5 +1,5 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
-import type { SampleBudgetStore } from "./onboarding";
+import type { FundingRecord, SampleBudgetStore } from "./onboarding";
 import type { TransactionRecord } from "./transactions";
 
 /** A balance of one account at one moment (contracts: BalanceSnapshotSchema). */
@@ -30,23 +30,62 @@ export interface EvaluateBalanceInput {
   bankAccountId: string;
   previous: Pick<BalanceSnapshot, "balanceVnd" | "takenAt">;
   actual: Pick<BalanceSnapshot, "balanceVnd" | "takenAt">;
-  transactions: readonly Pick<
+  transactions: readonly (Pick<
     TransactionRecord,
     "direction" | "amountVnd" | "occurredAt" | "bankAccountId"
+  > & { bankTransactionRef?: string })[];
+  /** Funding receipts are not booked as transactions, so they are passed separately. */
+  fundings?: readonly Pick<
+    FundingRecord,
+    | "bankAccountId"
+    | "bankTransactionRef"
+    | "amountVnd"
+    | "occurredAt"
+    | "sourceLegRef"
+    | "sourceLeg"
   >[];
   toleranceVnd: number;
 }
 
+type Movement = EvaluateBalanceInput["transactions"][number];
+
+/**
+ * The money funding receipts moved: into the funded account and, once the sending leg is known,
+ * out of its source account. A side already booked as a transaction is left out.
+ */
+function fundingMovements(input: EvaluateBalanceInput): Movement[] {
+  const sides = (input.fundings ?? []).flatMap((f): Movement[] => {
+    const incoming: Movement = { ...f, direction: "in" };
+    if (!f.sourceLeg || !f.sourceLegRef) return [incoming];
+    const outgoing: Movement = {
+      ...f.sourceLeg,
+      bankTransactionRef: f.sourceLegRef,
+      amountVnd: f.amountVnd,
+      direction: "out",
+    };
+    return [incoming, outgoing];
+  });
+  return sides.filter(
+    (m) =>
+      !input.transactions.some(
+        (t) =>
+          t.bankTransactionRef === m.bankTransactionRef &&
+          t.bankAccountId === m.bankAccountId &&
+          t.direction === m.direction,
+      ),
+  );
+}
+
 /**
  * Pure: `expected = previous snapshot + inflows - outflows` of the account for transactions
- * after the previous snapshot up to and including the new one (spec 10 section 9). The gap
- * exceeds the tolerance only when strictly larger.
+ * and funding receipts after the previous snapshot up to and including the new one (spec 10
+ * section 9). The gap exceeds the tolerance only when strictly larger.
  */
 export function evaluateBalance(input: EvaluateBalanceInput): BalanceEvaluation {
   const from = Date.parse(input.previous.takenAt);
   const to = Date.parse(input.actual.takenAt);
   let expectedVnd = input.previous.balanceVnd;
-  for (const t of input.transactions) {
+  for (const t of [...input.transactions, ...fundingMovements(input)]) {
     if (t.bankAccountId !== input.bankAccountId) continue;
     const at = Date.parse(t.occurredAt);
     if (at <= from || at > to) continue;
@@ -124,6 +163,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
         previous,
         actual: b,
         transactions: record.transactions,
+        fundings: record.fundings,
         toleranceVnd,
       });
       if (!result.exceeds) continue;
