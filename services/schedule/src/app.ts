@@ -684,7 +684,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     );
   };
   app.decorate("runActionItemJob", async (at: Date) => {
-    const users = [...new Set(plan.store.allWeeks().map((w) => w.userId))];
+    // Tasks, not weeks: a task can exist without a week record.
+    const users = [...new Set(plan.store.allTasks().map((t) => t.userId))];
     const failed: string[] = [];
     for (const userId of users) {
       try {

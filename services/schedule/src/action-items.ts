@@ -24,8 +24,8 @@ export function lateTaskItems(
         ownerService: "schedule",
         ref: task.id,
         title,
-        // Given up early, the block is not over yet: the report time stands in.
-        openedAt: over ? endsAt : now.toISOString(),
+        // Given up early, the block is not over yet: notify stamps its first report.
+        ...(over ? { openedAt: endsAt } : {}),
         dueAt: null,
         link: "/schedule",
       },
