@@ -62,12 +62,28 @@ describe("createCalendarConnection", () => {
 });
 
 describe("seedDemoCalendar", () => {
-  it("connects Google with a sync at the given time and leaves Apple out", async () => {
+  it("records the Google sync 34 minutes before the demo clock", async () => {
+    const links = new InMemoryLinkStore();
+    const coordinator = createDemoCalendar({ links });
+    const demoNow = new Date("2026-11-28T02:35:00Z");
+    await seedDemoCalendar({ links, coordinator, userId: "u1", now: demoNow });
+    const status = await coordinator.connectionStatus("u1");
+    expect(status.google).toEqual({
+      connected: true,
+      lastSyncedAt: "2026-11-28T02:01:00.000Z",
+      lastResult: "ok",
+    });
+    expect(status.apple).toEqual({ connected: false, lastSyncedAt: null, lastResult: null });
+    expect(links.dump()[0]?.lastSyncedAt).toBe("2026-11-28T02:01:00.000Z");
+  });
+
+  it("connects Google with a sync before the given time and leaves Apple out", async () => {
     const links = new InMemoryLinkStore();
     const coordinator = createDemoCalendar({ links });
     await seedDemoCalendar({ links, coordinator, userId: "u1", now: T0 });
     expect(await coordinator.connectionStatus("u1")).toEqual({
-      google: { connected: true, lastSyncedAt: T0.toISOString(), lastResult: "ok" },
+      google: { connected: true, lastSyncedAt: new Date(T0.getTime() - 34 * 60_000).toISOString(),
+        lastResult: "ok" },
       apple: { connected: false, lastSyncedAt: null, lastResult: null },
     });
   });

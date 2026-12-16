@@ -62,23 +62,27 @@ export function createDemoCalendar(deps: {
 }
 
 /**
- * Demo state: Google connected (a ready link without token material) and one sync at `now`.
+ * Demo state: Google connected (a ready link without token material) and one sync
+ * `DEMO_SYNC_AGE_MINUTES` before `now`.
  * Apple stays not connected. Idempotent. `now` is a parameter so the demo clock can be pinned.
  */
+const DEMO_SYNC_AGE_MINUTES = 34;
+
 export async function seedDemoCalendar(deps: {
   links: LinkStore;
   coordinator: CalendarCoordinator;
   userId: string;
   now: Date;
 }): Promise<void> {
+  const syncedAt = new Date(deps.now.getTime() - DEMO_SYNC_AGE_MINUTES * 60_000);
   await deps.links.put({
     userId: deps.userId,
     target: "calendar",
     state: "ready",
     pendingState: null,
     refreshTokenEnc: null,
-    lastSyncedAt: deps.now.toISOString(),
+    lastSyncedAt: syncedAt.toISOString(),
     maskTitles: false,
   });
-  await deps.coordinator.syncNow(deps.userId, "google", deps.now);
+  await deps.coordinator.syncNow(deps.userId, "google", syncedAt);
 }
