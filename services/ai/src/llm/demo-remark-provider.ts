@@ -13,6 +13,25 @@ function inline(title: unknown, locale: Locale): string | undefined {
     : undefined;
 }
 
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+
+/** Budget artboard: the share of the week limit used and the expenses still without a category. */
+function budgetSentence(facts: Facts, locale: Locale): string | undefined {
+  const { weekPercent, unknownCount, unknownVnd } = facts;
+  if (!isCount(weekPercent) || !isCount(unknownCount) || !isCount(unknownVnd)) return undefined;
+  // The canvas only praises a week that is within its limit.
+  if (weekPercent >= 100) return undefined;
+  const say = (key: string, params: Record<string, string | number>): string =>
+    renderMessage({ key, params }, locale);
+  const week = say("ai.remark.budget.week", { percent: weekPercent });
+  if (unknownCount === 0) return week;
+  // Grouped as the screens of the locale show it: 40.000 in vi, 40,000 in en.
+  const amount = new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(unknownVnd);
+  const key = unknownCount === 1 ? "unknown_one" : "unknown_many";
+  return `${week} ${say(`ai.remark.budget.${key}`, { count: unknownCount, amount })}`;
+}
+
 /** The canvas sentence of each screen, filled from the request facts. */
 const SENTENCES: Record<string, Sentence> = {
   // Dashboard artboard: the start of the next monitored block, an hour (9) or a time (14:30).
@@ -25,6 +44,7 @@ const SENTENCES: Record<string, Sentence> = {
     const time = typeof start === "number" ? `${start} giờ` : start;
     return `Anh yêu dậy rồi à? Em xếp lịch hôm nay xong rồi nè, ${time} mình bắt đầu nha.`;
   },
+  budget: budgetSentence,
   // Schedule artboard: tasks today and the block after the running one.
   schedule: (facts, locale) => {
     const count = facts.tasksToday;
