@@ -1,3 +1,4 @@
+import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
@@ -579,5 +580,43 @@ describe("gateway sign-out", () => {
     });
     expect(res.statusCode).toBe(502);
     expect(res.headers["set-cookie"]).toBeUndefined();
+  });
+});
+
+describe("gateway logs", () => {
+  it("never log the Google code or state of the sign-in callback", async () => {
+    const logs: string[] = [];
+    const logStream = new Writable({
+      write(chunk, _enc, cb) {
+        logs.push(String(chunk));
+        cb();
+      },
+    });
+    const app = createApp(
+      loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "info" }),
+      {},
+      {
+        logStream,
+        upstreams: {
+          identity: "http://identity",
+          budget: "http://budget",
+          schedule: "http://schedule",
+          rules: "http://rules",
+        },
+        fetch: (async () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "/" },
+          })) as unknown as typeof fetch,
+      },
+    );
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/auth/google/callback?state=STATE123&code=CODE456",
+    });
+    expect(res.statusCode).toBe(302);
+    const all = logs.join("\n");
+    expect(all).not.toContain("CODE456");
+    expect(all).not.toContain("STATE123");
   });
 });
