@@ -43,6 +43,13 @@ import {
   CurrentWeekResponseSchema,
   CompleteTaskRequestSchema,
   CompleteTaskResponseSchema,
+  CompleteOnboardingStepRequestSchema,
+  CompleteOnboardingStepResponseSchema,
+  SetupAnswersRequestSchema,
+  SetupAnswersResponseSchema,
+  SetupProgressResponseSchema,
+  UpdateLocaleRequestSchema,
+  UpdateLocaleResponseSchema,
   StartTaskRequestSchema,
   StartTaskResponseSchema,
   DayOffRequestSchema,
@@ -217,7 +224,11 @@ const r = (
 const WEB_ROUTES: WebRoute[] = [
   // gateway and identity
   r("GET", "/api/me", "gateway", SessionResponseSchema, sessionData),
-  r("PUT", "/api/profile/locale", "identity"),
+  {
+    ...r("PUT", "/api/profile/locale", "identity", UpdateLocaleResponseSchema, { locale: "en" }),
+    request: { schema: UpdateLocaleRequestSchema, body: { locale: "en" } },
+    errors: [{ status: 400, error: { code: "identity.invalid_locale" } }],
+  },
   r("GET", "/api/settings", "identity", GetSettingsResponseSchema, { values: {} }),
   r("PUT", "/api/settings", "identity", UpdateSettingResponseSchema, {
     key: "appearance.skin",
@@ -230,9 +241,39 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/consents", "identity"),
   r("DELETE", "/api/consents/:kind", "identity"),
   r("GET", "/api/onboarding/checklist", "identity"),
-  r("GET", "/api/onboarding/progress", "identity"),
-  r("POST", "/api/onboarding/steps", "identity"),
-  r("POST", "/api/onboarding/setup-answers", "identity"),
+  r("GET", "/api/onboarding/progress", "identity", SetupProgressResponseSchema, {
+    state: "onboarding",
+    items: [
+      { step: "tour", status: "skipped", checked: false, required: false },
+      { step: "llm_key", status: "pending", checked: true, required: true },
+    ],
+    resumeStep: "llm_key",
+    missing: ["llm_key"],
+  }),
+  {
+    ...r("POST", "/api/onboarding/steps", "identity", CompleteOnboardingStepResponseSchema, {
+      step: "tour",
+      skipped: false,
+    }),
+    request: {
+      schema: CompleteOnboardingStepRequestSchema,
+      body: { step: "tour", skipped: false },
+    },
+    errors: [
+      { status: 400, error: { code: "identity.step_required" } },
+      { status: 503, error: { code: "identity.event_unavailable" } },
+    ],
+  },
+  {
+    ...r("POST", "/api/onboarding/setup-answers", "identity", SetupAnswersResponseSchema, {
+      changedKeys: ["routine.wake.time"],
+    }),
+    request: {
+      schema: SetupAnswersRequestSchema,
+      body: { answers: { "routine.wake.time": "06:00" } },
+    },
+    errors: [{ status: 400, error: { code: "identity.invalid_setting" } }],
+  },
   r("POST", "/api/onboarding/finish", "identity"),
   r("GET", "/api/auth/google", "identity"),
   r("GET", "/api/auth/google/callback", "identity"),
