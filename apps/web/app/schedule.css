@@ -432,6 +432,10 @@
   font-weight: 600;
   text-align: right;
 }
+/* The two calendar sync rows are the only ones with a toned value. */
+.schedule-detail-line:has(> .schedule-detail-ok, > .schedule-detail-off) {
+  gap: 0;
+}
 .schedule-detail-ok {
   color: var(--mw-color-ok-ink);
 }
@@ -445,7 +449,7 @@
 }
 .schedule-detail-actions > * {
   flex: 1;
-  padding: 0 8px;
+  padding: 0;
   font-size: 13px;
   text-align: center;
   overflow-wrap: normal;

@@ -217,6 +217,7 @@ Artboard: `Schedule`. Rows re-checked against `main` at `503341d` for MW-271 (#6
 
 Notes for MW-271:
 
+- In `en`, block names are user data and are shown as entered; the week grid follows each block's repeat days, not the artboard's identical columns.
 - The English canvas leaves Vietnamese words in place ("T2" ... "CN", "Xong"). 60-web acceptance 2 wins: `en` uses "Mon" ... "Sun" and "Done".
 - Spec 60 section 6 says "the tab only shows the timetable": the day and week lists show timetable blocks (with routine blocks), not free checklist tasks.
 - The current pages `/schedule/today`, `/schedule/review` and the month grid at `/schedule/calendar` belong to the old design (L-3).
