@@ -38,7 +38,7 @@ A reply is idempotent: the second tap on a button of an answered question change
 
 **Conversation** ("Messages"): every bot message and question, with the buttons usable from the web, filterable by service and state. Retention `notify.inbox_retention_days`. Wherever other specs say "inbox", they mean this conversation.
 
-**Action items** ("To do"): the list of things the user must act on, computed from current state by the owning services and collected by `notify`. An item has `kind`, `owner_service`, `ref`, `title` key and parameters, `due_at?` and a link to where it is resolved. It exists while its condition is true and disappears when it is resolved; there is no read or unread state and no informational item.
+**Action items** ("To do"): the list of things the user must act on, computed from current state by the owning services and collected by `notify`. An item has `kind`, `owner_service`, `ref`, `title` key and parameters, `opened_at`, `urgent`, `due_at?` and a link to where it is resolved. It exists while its condition is true and disappears when it is resolved; there is no read or unread state and no informational item. `opened_at` is when the condition began (the owner's time, else the first time `notify` heard of it). `urgent` is true for every kind except `setup_incomplete`, unless the owner says otherwise (ADR 0058).
 
 | Kind | Exists while |
 | --- | --- |
@@ -52,6 +52,8 @@ A reply is idempotent: the second tap on a button of an answered question change
 | `channel_unhealthy` | the chat bot, the API key, bank mail forwarding or a calendar link fails |
 | `setup_incomplete` | an optional setup item is still empty |
 | `question_open` | a bot question waits for an answer |
+| `task_late` | a task block of today is over and its task is not done, cancelled, carried or on leave |
+| `calendar_not_connected` | a calendar the user chose to sync has no connection |
 
 Digest rule: the bot sends an action-item digest only when the list is not empty, at the digest times, and never repeats an item it has already sent a message about (an item is mentioned again only when its `due_at` comes within `notify.todo_due_reminder_hours`).
 
