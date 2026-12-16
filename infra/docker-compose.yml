@@ -16,6 +16,16 @@ x-service: &service
     NATS_URL: nats://nats:4222
     NATS_SUBJECT_PREFIX: ${NATS_SUBJECT_PREFIX:-}
     SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+    # Internal REST addresses; without them a container would look on its own localhost.
+    IDENTITY_URL: http://identity:4001
+    BUDGET_URL: http://budget:4002
+    INGEST_URL: http://ingest:4003
+    SCHEDULE_URL: http://schedule:4004
+    MONITOR_URL: http://monitor:4005
+    RULES_URL: http://rules:4006
+    AI_URL: http://ai:4007
+    NOTIFY_URL: http://notify:4008
+    SYNC_URL: http://sync:4009
 
 services:
   postgres:
@@ -57,7 +67,14 @@ services:
   identity:
     <<: *service
     build: { context: .., dockerfile: services/identity/Dockerfile }
-    environment: { <<: *service-env, PORT: "4001" }
+    environment:
+      <<: *service-env
+      PORT: "4001"
+      # Google sign-in (ADR 0044). The redirect URI is <WEB_URL>/api/auth/google/callback.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      WEB_URL: ${WEB_URL:-http://localhost:3100}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
   budget:
     <<: *service
     build: { context: .., dockerfile: services/budget/Dockerfile }
@@ -69,7 +86,7 @@ services:
   schedule:
     <<: *service
     build: { context: .., dockerfile: services/schedule/Dockerfile }
-    environment: { <<: *service-env, PORT: "4004", NOTIFY_URL: "http://notify:4008" }
+    environment: { <<: *service-env, PORT: "4004" }
   monitor:
     <<: *service
     build: { context: .., dockerfile: services/monitor/Dockerfile }
@@ -92,11 +109,16 @@ services:
     environment: { <<: *service-env, PORT: "4009" }
 
   web:
-    build: { context: .., dockerfile: apps/web/Dockerfile }
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      # Next.js fixes the /api rewrite target when it builds.
+      args: { GATEWAY_URL: "http://gateway:4000" }
     restart: unless-stopped
     mem_limit: 256m
     environment:
       UI_LANGUAGE: ${UI_LANGUAGE:-vi}
+      GATEWAY_URL: http://gateway:4000
     depends_on: [gateway]
     ports: ["${BIND_ADDR:-0.0.0.0}:3100:3100"]
 
