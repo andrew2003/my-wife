@@ -1,5 +1,21 @@
-import { SETTINGS, type Locale } from "@my-wife/contracts";
+import { PersonaListSchema, SETTINGS, type Locale } from "@my-wife/contracts";
 import { renderMessage } from "../i18n";
+
+type Field = "address_user" | "self_reference";
+
+/**
+ * The enabled terms of the user's locale from the saved list. An empty, missing or invalid
+ * list falls back to the defaults in the ai locale files (same values as the web defaults).
+ */
+function resolveTerms(locale: Locale, values: Record<string, unknown>, field: Field): string {
+  const parsed = PersonaListSchema.safeParse(values[`persona.${field}`]);
+  const enabled = parsed.success
+    ? parsed.data[locale].filter((t) => t.enabled).map((t) => t.text)
+    : [];
+  if (enabled.length > 0) return enabled.join(" / ");
+  const defaults = renderMessage({ key: `ai.persona.default.${field}`, params: {} }, locale);
+  return defaults.split("|").join(" / ");
+}
 
 /** Basic persona: voice text and address terms come from the locale files. */
 export function buildSystemPrompt(
@@ -7,9 +23,10 @@ export function buildSystemPrompt(
   memories: readonly string[] = [],
   summaries: readonly string[] = [],
   strictness: number = SETTINGS["ai.persona_strictness"].default,
+  settings: Record<string, unknown> = {},
 ): string {
-  const self = renderMessage({ key: "ai.persona.address.self", params: {} }, locale);
-  const user = renderMessage({ key: "ai.persona.address.user", params: {} }, locale);
+  const self = resolveTerms(locale, settings, "self_reference");
+  const user = resolveTerms(locale, settings, "address_user");
   const voice = renderMessage({ key: "ai.persona.voice", params: { self, user } }, locale);
   // Tone only: the strictness level never reaches money or penalty decisions, which are code.
   const tone = renderMessage({ key: `ai.persona.tone.${strictness}`, params: {} }, locale);

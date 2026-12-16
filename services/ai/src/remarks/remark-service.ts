@@ -118,7 +118,7 @@ export class RemarkService {
         timer = setTimeout(() => reject(new Error("remark timeout")), limit);
       });
       const system = [
-        buildSystemPrompt(locale),
+        buildSystemPrompt(locale, [], [], undefined, await this.settings(userId)),
         renderMessage({ key: "ai.remark.instruction", params: {} }, locale),
       ].join("\n");
       // Facts are code-computed data; the screen name only picks the topic.
