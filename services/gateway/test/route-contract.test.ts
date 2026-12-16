@@ -27,11 +27,17 @@ import {
   ListPenaltiesResponseSchema,
   OpenReasonTicketResponseSchema,
   RemarkResponseSchema,
+  SaveTimetableRowRequestSchema,
+  SaveTimetableRowResponseSchema,
+  TimetableRowResponseSchema,
+  TimetableRowsResponseSchema,
   SessionResponseSchema,
   StartLinkResponseSchema,
   CalendarStatusResponseSchema,
   CurrentWeekResponseSchema,
+  DayOffRequestSchema,
   DayTimetableResponseSchema,
+  DaysOffResponseSchema,
   DaysResponseSchema,
   FinishEarlyResponseSchema,
   LeaveResponseSchema,
@@ -66,6 +72,10 @@ type WebRoute = {
   schema?: Schema;
   /** Valid `data` payload for the schema; sent by the stub upstream. */
   fixture?: unknown;
+  /** Contract request body; it must reach the owning service unchanged and validate. */
+  request?: { schema: Schema; body: object };
+  /** Contract refusals: status and `error` body the service answers with. */
+  errors?: { status: number; error: object }[];
 };
 
 const user = {
@@ -111,6 +121,38 @@ const dayBlock = {
     routine: null,
   },
 };
+const rowInput = {
+  start: "09:00",
+  end: "10:00",
+  name: "Write report",
+  type: "task",
+  monitored: true,
+  repeatDays: ["saturday"],
+};
+const pendingChange = {
+  start: "09:00",
+  end: "10:00",
+  monitored: false,
+  repeatDays: ["saturday"],
+  effectiveFrom: "2026-11-29T17:00:00.000Z",
+  effectiveDate: "2026-11-30",
+};
+const timetableRow = { id: "row1", ...rowInput, locked: true, pendingChange };
+const rowErrors = [
+  {
+    status: 422,
+    error: {
+      code: "schedule.row_invalid",
+      details: [
+        { code: "required", field: "name" },
+        { code: "end_before_start", field: "end" },
+        { code: "overlap", field: "start", day: "saturday", otherRowId: "row2" },
+      ],
+    },
+  },
+];
+const dayOffPast = [{ status: 422, error: { code: "schedule.day_off_past" } }];
+const dates = { dates: ["2026-11-30"] };
 const reviewDay = (day: string) => ({ day, planned: 1, completed: 1 });
 const review = {
   weekId: "w1",
@@ -261,24 +303,56 @@ const WEB_ROUTES: WebRoute[] = [
     week: { id: "w1", firstDay: "2026-11-23", state: "active" },
   }),
   r("GET", "/api/weeks/:id/review", "schedule", WeeklyReviewResponseSchema, { review }),
-  r("GET", "/api/timetable-rows", "schedule"),
-  r("POST", "/api/timetable-rows", "schedule"),
-  r("PUT", "/api/timetable-rows/:id", "schedule"),
+  r("GET", "/api/timetable-rows", "schedule", TimetableRowsResponseSchema, {
+    rows: [timetableRow],
+  }),
+  {
+    ...r("POST", "/api/timetable-rows", "schedule", SaveTimetableRowResponseSchema, {
+      row: timetableRow,
+    }),
+    request: { schema: SaveTimetableRowRequestSchema, body: rowInput },
+    errors: rowErrors,
+  },
+  {
+    ...r("PUT", "/api/timetable-rows/:id", "schedule", SaveTimetableRowResponseSchema, {
+      row: timetableRow,
+    }),
+    request: { schema: SaveTimetableRowRequestSchema, body: rowInput },
+    errors: rowErrors,
+  },
   r("GET", "/api/timetable-rows/day/:date", "schedule", DayTimetableResponseSchema, {
     date: "2026-11-28",
     dayOff: false,
-    blocks: [dayBlock],
+    blocks: [{ ...dayBlock, pendingChange }],
   }),
   r("GET", "/api/timetable-rows/days", "schedule", DaysResponseSchema, {
     from: "2026-11-23",
     to: "2026-11-29",
-    days: [{ date: "2026-11-28", dayOff: false, outcome: "in_progress", blocks: [dayBlock] }],
+    days: [
+      {
+        date: "2026-11-28",
+        dayOff: false,
+        outcome: "in_progress",
+        blocks: [{ ...dayBlock, pendingChange }],
+      },
+    ],
   }),
-  r("POST", "/api/timetable-rows/:id/open", "schedule"),
-  r("POST", "/api/timetable-rows/:id/cancel-pending", "schedule"),
-  r("GET", "/api/days-off", "schedule"),
-  r("POST", "/api/days-off", "schedule"),
-  r("DELETE", "/api/days-off/:date", "schedule"),
+  r("POST", "/api/timetable-rows/:id/open", "schedule", TimetableRowResponseSchema, {
+    row: { ...timetableRow, locked: false },
+  }),
+  r("POST", "/api/timetable-rows/:id/cancel-pending", "schedule", TimetableRowResponseSchema, {
+    row: { ...timetableRow, pendingChange: null },
+  }),
+  r("GET", "/api/days-off", "schedule", DaysOffResponseSchema, dates),
+  {
+    ...r("POST", "/api/days-off", "schedule", DaysOffResponseSchema, dates),
+    request: { schema: DayOffRequestSchema, body: { date: "2026-11-30" } },
+    errors: dayOffPast,
+  },
+  {
+    ...r("DELETE", "/api/days-off/:date", "schedule", DaysOffResponseSchema, dates),
+    errors: dayOffPast,
+  },
   r("GET", "/api/routines", "schedule"),
   r("POST", "/api/routines/level-changes", "schedule"),
   r("DELETE", "/api/routines/level-changes/:routineId", "schedule"),
@@ -356,9 +430,10 @@ function serves(service: Service, method: Method, upstreamPath: string): boolean
   });
 }
 
-type Call = { url: string; method: string };
+type Call = { url: string; method: string; body: unknown };
+type Refusal = NonNullable<WebRoute["errors"]>[number];
 
-function build(fixture?: unknown) {
+function build(fixture?: unknown, refusal?: Refusal) {
   const calls: Call[] = [];
   const fetchFn = (async (url: string, init: RequestInit = {}) => {
     const json = (status: number, body: unknown) =>
@@ -368,7 +443,9 @@ function build(fixture?: unknown) {
       });
     if (url === "http://identity/sessions/verify")
       return json(200, { ok: true, data: sessionData });
-    calls.push({ url, method: init.method ?? "GET" });
+    const body = init.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
+    calls.push({ url, method: init.method ?? "GET", body });
+    if (refusal) return json(refusal.status, { ok: false, error: refusal.error });
     return json(200, { ok: true, data: fixture ?? {} });
   }) as unknown as typeof fetch;
   const names: Service[] = [
@@ -398,13 +475,14 @@ function build(fixture?: unknown) {
 }
 
 /** Drives one route through the gateway and reports where it went. */
-async function probe(route: WebRoute) {
-  const { app, calls } = build(route.fixture);
+async function probe(route: WebRoute, refusal?: Refusal) {
+  const { app, calls } = build(route.fixture, refusal);
   const res = await app.inject({
     method: route.method,
     url: sample(route.path),
     headers: { cookie: "mw_session=good" },
-    payload: route.method === "GET" || route.method === "DELETE" ? undefined : {},
+    payload:
+      route.method === "GET" || route.method === "DELETE" ? undefined : (route.request?.body ?? {}),
   });
   await app.close();
   const call = calls[0];
@@ -413,6 +491,7 @@ async function probe(route: WebRoute) {
     res,
     service: upstream?.hostname as Service | undefined,
     upstreamPath: upstream?.pathname,
+    forwarded: call?.body,
   };
 }
 
@@ -450,6 +529,27 @@ describe("web route contract (docs/web-data-map.md)", () => {
       expect(res.statusCode, name).toBe(200);
       const parsed = route.schema!.safeParse(res.json());
       expect(parsed.success, `${name}: ${parsed.error?.message ?? ""}`).toBe(true);
+    },
+  );
+
+  it.each(working.filter((route) => route.request).map((route) => [keyOf(route), route] as const))(
+    "request validates against its contract schema: %s",
+    async (name, route) => {
+      const { forwarded } = await probe(route);
+      const parsed = route.request!.schema.safeParse(forwarded);
+      expect(parsed.success, `${name}: ${parsed.error?.message ?? ""}`).toBe(true);
+    },
+  );
+
+  it.each(working.filter((route) => route.errors).map((route) => [keyOf(route), route] as const))(
+    "refusals validate against the contract schema: %s",
+    async (name, route) => {
+      for (const refusal of route.errors!) {
+        const { res } = await probe(route, refusal);
+        expect(res.statusCode, name).toBe(refusal.status);
+        const parsed = route.schema!.safeParse(res.json());
+        expect(parsed.success, `${name}: ${parsed.error?.message ?? ""}`).toBe(true);
+      }
     },
   );
 
