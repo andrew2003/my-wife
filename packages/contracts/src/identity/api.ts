@@ -87,3 +87,25 @@ export const SenderMapEntryRequestSchema = z.object({
   dkimDomain: z.string().min(1),
 });
 export const AuditQueryResponseSchema = okOrError(z.object({ entries: z.array(AuditLogEntrySchema) }));
+
+// Google sign-in (ADR 0044). The web reads the error code from `/login?error=<code>`.
+export const SignInErrorCodeSchema = z.enum([
+  "identity.not_allowed",
+  "identity.account_unavailable",
+  "identity.sign_in_cancelled",
+  "identity.sign_in_failed",
+]);
+export type SignInErrorCode = z.infer<typeof SignInErrorCodeSchema>;
+
+// Query of `GET /api/auth/google/callback`. Google sends `code` on success and
+// `error` when the user cancels; `state` is always present.
+export const GoogleCallbackQuerySchema = z
+  .object({
+    code: z.string().min(1).optional(),
+    state: z.string().min(1),
+    error: z.string().min(1).optional(),
+  })
+  .refine((q) => q.code !== undefined || q.error !== undefined, {
+    message: "code or error is required",
+  });
+export type GoogleCallbackQuery = z.infer<typeof GoogleCallbackQuerySchema>;
