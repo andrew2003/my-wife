@@ -114,6 +114,10 @@
   text-decoration: none;
   cursor: pointer;
 }
+.schedule-card > .schedule-button,
+.schedule-panel > .schedule-button {
+  align-self: flex-start;
+}
 .schedule-button-line {
   background: var(--mw-color-surface);
   color: var(--mw-color-primary);
@@ -372,6 +376,10 @@
   color: rgb(255 255 255 / 0.8);
   cursor: not-allowed;
 }
+.schedule-hero-button-solid:disabled {
+  color: var(--mw-color-primary);
+  opacity: 0.55;
+}
 .schedule-hero-form {
   display: flex;
   flex-direction: column;
@@ -414,8 +422,13 @@
   justify-content: space-between;
   gap: 12px;
   font-size: 14px;
+  overflow-wrap: normal;
+}
+.schedule-detail-line > :first-child {
+  white-space: nowrap;
 }
 .schedule-detail-line > :last-child {
+  min-width: 0;
   font-weight: 600;
   text-align: right;
 }
@@ -432,7 +445,10 @@
 }
 .schedule-detail-actions > * {
   flex: 1;
+  padding: 0 8px;
   font-size: 13px;
+  text-align: center;
+  overflow-wrap: normal;
 }
 .schedule-faults-value {
   font-size: 30px;
@@ -705,6 +721,7 @@
 }
 .schedule-note-card h2 {
   margin: 0;
+  font-family: var(--mw-font-ui);
   font-size: 15px;
   font-weight: 700;
 }

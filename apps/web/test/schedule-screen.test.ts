@@ -6,6 +6,7 @@ import vi_ from "../locales/vi.json";
 import { ScheduleView, type ScheduleViewProps } from "../components/schedule-view";
 import {
   blockKind,
+  weekKind,
   blockNote,
   canAskLeave,
   canFinishEarly,
@@ -128,15 +129,45 @@ describe("block presentation", () => {
       key: "schedule.note.routine_on_time",
       params: {},
     });
-    const lunch = routine("reminder_only", "2026-11-28T05:00:00.000Z", "upcoming");
-    lunch.start = "12:00";
-    expect(blockNote(lunch, ZONE)).toEqual({ key: "schedule.note.routine_reminder", params: {} });
-    const bed = routine("reminder_only", "2026-11-28T15:30:00.000Z", "upcoming");
-    bed.start = "23:00";
-    expect(blockNote(bed, ZONE)).toEqual({
-      key: "schedule.note.reminder_at",
-      params: { time: "22:30" },
-    });
+  });
+  // Lunch is reminder_only at 11:30; going to bed has no check-in and a reminder at 22:30.
+  it.each([
+    ["reminder_only", "2026-11-28T04:30:00.000Z", "12:00", "routine_reminder", {}, "reminder_only"],
+    ["reminder_only", null, "12:00", "routine_reminder", {}, "reminder_only"],
+    ["none", "2026-11-28T15:30:00.000Z", "23:00", "reminder_at", { time: "22:30" }, "reminder_at"],
+    [
+      "button",
+      "2026-11-28T15:30:00.000Z",
+      "23:00",
+      "reminder_at",
+      { time: "22:30" },
+      "reminder_at",
+    ],
+    ["none", null, "23:00", "routine", {}, "none"],
+  ])(
+    "writes the sub-line and monitoring of a %s routine (reminder %s)",
+    (checkinKind, reminderAt, start, note, params, monitoring) => {
+      const b = block(
+        { type: "routine_block", start, monitored: false },
+        { state: "upcoming", routine: { routineId: "r", checkinKind, reminderAt } },
+      );
+      expect(blockNote(b, ZONE)).toEqual({ key: `schedule.note.${note}`, params });
+      expect(monitoringText(b, { hasCamera: true, supervision: "full", zone: ZONE })).toEqual({
+        key: `schedule.monitoring.${monitoring}`,
+        params,
+      });
+    },
+  );
+  it.each([
+    ["done", 0, "done"],
+    ["done", null, "done"],
+    ["done", 5, "late"],
+    ["finished_early", 0, "done"],
+    ["missed", null, "late"],
+    ["in_progress", 5, "now"],
+    ["upcoming", null, "next"],
+  ] as const)("colours a week block %s with %s minutes late as %s", (state, late, kind) => {
+    expect(weekKind(block({}, { state, minutesLate: late }).occurrence)).toBe(kind);
   });
   it("writes the monitoring line", () => {
     const ctx = { hasCamera: true, supervision: "full", zone: ZONE };
@@ -601,7 +632,7 @@ describe("ScheduleView fault card and other tabs", () => {
   });
   it("week tab: label, legend, seven columns and the link to the sheet", () => {
     const html = render(props({ tab: "week" }));
-    expect(html).toContain("Week 23 – 29 November");
+    expect(html).toContain("Week of 23 – 29 November");
     expect(html).toContain("Edit the week in the timetable sheet");
     expect(html.match(/data-week-day=/g)).toHaveLength(7);
   });

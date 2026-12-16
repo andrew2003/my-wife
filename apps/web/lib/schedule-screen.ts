@@ -136,6 +136,11 @@ export function blockKind(state: BlockState): RowKind {
   }
 }
 
+/** The colour of a week block: a block done late counts as late. */
+export function weekKind(occ: Pick<DayBlock["occurrence"], "state" | "minutesLate">): RowKind {
+  return occ.state === "done" && (occ.minutesLate ?? 0) > 0 ? "late" : blockKind(occ.state);
+}
+
 export interface Text {
   key: string;
   params: Record<string, string | number>;
@@ -170,11 +175,11 @@ export function blockNote(block: DayBlock, zone: string): Text {
   if (block.type === "routine_block" || routine) {
     if (late > 0) return { key: "schedule.note.late", params: { minutes: late } };
     if (occ.state === "done") return { key: "schedule.note.routine_on_time", params: {} };
-    if (routine?.checkinKind === "reminder_only") {
-      const at = routine.reminderAt ? localHm(routine.reminderAt, zone) : null;
-      return at && at !== block.start
-        ? { key: "schedule.note.reminder_at", params: { time: at } }
-        : { key: "schedule.note.routine_reminder", params: {} };
+    if (routine?.checkinKind === "reminder_only")
+      return { key: "schedule.note.routine_reminder", params: {} };
+    if (routine?.reminderAt && routine.checkinKind !== "wake_photo") {
+      const time = localHm(routine.reminderAt, zone);
+      return { key: "schedule.note.reminder_at", params: { time } };
     }
     return { key: "schedule.note.routine", params: {} };
   }
@@ -199,11 +204,11 @@ export function monitoringText(block: DayBlock, ctx: MonitoringContext): Text {
   if (routine) {
     if (routine.checkinKind === "wake_photo")
       return { key: "schedule.monitoring.wake_photo", params: {} };
-    if (routine.checkinKind === "reminder_only") {
-      const at = routine.reminderAt ? localHm(routine.reminderAt, ctx.zone) : null;
-      return at && at !== block.start
-        ? { key: "schedule.monitoring.reminder_at", params: { time: at } }
-        : { key: "schedule.monitoring.reminder_only", params: {} };
+    if (routine.checkinKind === "reminder_only")
+      return { key: "schedule.monitoring.reminder_only", params: {} };
+    if (routine.reminderAt) {
+      const time = localHm(routine.reminderAt, ctx.zone);
+      return { key: "schedule.monitoring.reminder_at", params: { time } };
     }
     return { key: "schedule.monitoring.none", params: {} };
   }

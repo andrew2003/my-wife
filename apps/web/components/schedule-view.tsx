@@ -428,7 +428,7 @@ function TodayPanel(props: ScheduleViewProps) {
               <ScreenState locale={locale} kind="empty" keys={keys} />
             )
           ) : (
-            <ScrollArea label={t("schedule.day_list")} maxHeight="70vh">
+            <ScrollArea label={t("schedule.day_list")} maxHeight="min(760px, 85vh)">
               <div className="schedule-rows">
                 {blocks.map((b) => {
                   const state = b.occurrence.state;

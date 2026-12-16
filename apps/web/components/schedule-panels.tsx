@@ -2,9 +2,9 @@ import { translate, type Locale } from "../lib/i18n";
 import { formatVnd } from "../lib/money-input";
 import { focusText, lunarCell, monthTitle, weekdayLabel, weekLabel } from "../lib/schedule-format";
 import {
-  blockKind,
   monthGrid,
   weekDaysOf,
+  weekKind,
   type DayBlock,
   type DaysData,
   type DayOutcome,
@@ -104,7 +104,7 @@ export function WeekPanel(props: {
                     <div
                       key={b.id}
                       className="schedule-week-item"
-                      data-kind={blockKind(b.occurrence.state)}
+                      data-kind={weekKind(b.occurrence)}
                     >
                       <small>{b.start}</small>
                       <span>{b.name}</span>
