@@ -13,6 +13,7 @@ import {
   RoutineLevelSchema,
   SpecialModeKindSchema,
 } from "./enums";
+import { PendingChangeSchema } from "./timetable";
 
 export const CreateTaskRequestSchema = TaskSchema.omit({
   id: true,
@@ -141,7 +142,7 @@ export const DayBlockSchema = z.object({
   monitored: z.boolean(),
   repeatDays: z.array(z.string()),
   locked: z.boolean(),
-  pendingChange: z.null(),
+  pendingChange: PendingChangeSchema.nullable(),
   occurrence: DayBlockOccurrenceSchema,
 });
 
