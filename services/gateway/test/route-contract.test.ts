@@ -38,6 +38,10 @@ import {
   StartLinkResponseSchema,
   CalendarStatusResponseSchema,
   CurrentWeekResponseSchema,
+  CompleteTaskRequestSchema,
+  CompleteTaskResponseSchema,
+  StartTaskRequestSchema,
+  StartTaskResponseSchema,
   DayOffRequestSchema,
   DeleteTimetableRowResponseSchema,
   DayTimetableResponseSchema,
@@ -185,6 +189,12 @@ const sheetExport = {
   exportedAt: "2026-12-16T03:00:00.000Z",
 };
 
+/** Refusals of `POST /tasks/start` and `POST /tasks/complete`. */
+const taskErrors = [
+  { status: 404, error: { code: "schedule.task_not_in_plan" } },
+  { status: 409, error: { code: "schedule.task_invalid_state" } },
+];
+
 const r = (
   method: Method,
   path: string,
@@ -309,8 +319,20 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/rewards", "rules"),
   // schedule
   r("GET", "/api/checklist", "schedule"),
-  r("POST", "/api/tasks/start", "schedule"),
-  r("POST", "/api/tasks/complete", "schedule"),
+  {
+    ...r("POST", "/api/tasks/start", "schedule", StartTaskResponseSchema, {
+      task: { ...task, state: "in_progress" },
+    }),
+    request: { schema: StartTaskRequestSchema, body: { taskId: "t1" } },
+    errors: taskErrors,
+  },
+  {
+    ...r("POST", "/api/tasks/complete", "schedule", CompleteTaskResponseSchema, {
+      task: { ...task, state: "done" },
+    }),
+    request: { schema: CompleteTaskRequestSchema, body: { taskId: "t1" } },
+    errors: [...taskErrors, { status: 409, error: { code: "schedule.task_subtasks_open" } }],
+  },
   r("POST", "/api/tasks/:id/finish-early", "schedule", FinishEarlyResponseSchema, {
     task: { ...task, state: "done" },
     session: null,
