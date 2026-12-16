@@ -77,7 +77,7 @@ import {
   type MemoryStore,
 } from "./memory";
 import { RemarkService, type RemarkFacts } from "./remarks";
-import { createSettingsReader, createSettingsWriter } from "./settings";
+import { createSettingsReader, createSettingsWriter, createStrictSettingsReader } from "./settings";
 import { InMemoryAuditLog, ToolExecutor, type ToolBackends } from "./tools";
 import {
   createVisionModel,
@@ -298,8 +298,10 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   const now = deps.now ?? (() => new Date());
   const writeSetting = deps.writeSetting ?? createSettingsWriter(identityUrl);
   const seeded = new Set<string>();
+  // Strict: a failed read must throw so load and save never treat it as "nothing stored".
+  const readCommandValues = deps.readSettings ?? createStrictSettingsReader(identityUrl);
   const readCommandSettings = async (userId: string): Promise<CommandSettings> => {
-    const values = await readSettings(userId);
+    const values = await readCommandValues(userId);
     return CommandSettingsSchema.parse({
       overrides: values["commands.overrides"] ?? SETTINGS["commands.overrides"].default,
       custom: values["commands.custom"] ?? SETTINGS["commands.custom"].default,

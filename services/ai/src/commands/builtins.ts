@@ -39,7 +39,15 @@ const SPECS: readonly BuiltinSpec[] = [
 export const BUILTIN_GROUPS: ReadonlyMap<string, SystemCommandGroup> = new Map(
   SPECS.map(([id], index): [string, SystemCommandGroup] => [
     id,
-    index < 10 ? "control" : index < 14 ? "capture" : index < 18 ? "summary" : index < 23 ? "mood" : "rules",
+    index < 10
+      ? "control"
+      : index < 14
+        ? "capture"
+        : index < 18
+          ? "summary"
+          : index < 23
+            ? "mood"
+            : "rules",
   ]),
 );
 

@@ -9,8 +9,13 @@ import {
 } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { FakeLlmProvider } from "../src/llm";
+import { createStrictSettingsReader } from "../src/settings";
 
-const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent", UI_LANGUAGE: "en" });
+const config = loadConfig({
+  SESSION_SECRET: "x".repeat(32),
+  LOG_LEVEL: "silent",
+  UI_LANGUAGE: "en",
+});
 
 const eli5 = {
   kind: "prompt",
@@ -30,7 +35,11 @@ function fakeIdentity() {
     readSettings: async (userId: string) => ({
       "commands.custom": SETTINGS["commands.custom"].default,
       "commands.overrides": SETTINGS["commands.overrides"].default,
-      ...Object.fromEntries([...values].filter(([k]) => k.startsWith(`${userId}|`)).map(([k, v]) => [k.slice(userId.length + 1), v])),
+      ...Object.fromEntries(
+        [...values]
+          .filter(([k]) => k.startsWith(`${userId}|`))
+          .map(([k, v]) => [k.slice(userId.length + 1), v]),
+      ),
     }),
     writeSetting: async (userId: string, key: string, value: unknown) => {
       writes.push({ key, value });
@@ -48,10 +57,14 @@ describe("own commands persist in the settings registry (B-39)", () => {
   it("are still listed after the service restarts", async () => {
     const identity = fakeIdentity();
     const first = await start(identity);
-    expect((await first.inject({ method: "POST", url: "/commands/custom", payload: eli5 })).statusCode).toBe(201);
+    expect(
+      (await first.inject({ method: "POST", url: "/commands/custom", payload: eli5 })).statusCode,
+    ).toBe(201);
     const second = await start(identity);
     const res = await second.inject({ method: "GET", url: "/commands/custom" });
-    expect(ListCustomCommandsResponseSchema.parse(res.json()).data.custom.map((c) => c.name)).toEqual(["eli5"]);
+    expect(
+      ListCustomCommandsResponseSchema.parse(res.json()).data.custom.map((c) => c.name),
+    ).toEqual(["eli5"]);
     expect(identity.writes.map((w) => w.key)).toEqual(["commands.custom"]);
   });
 
@@ -88,10 +101,18 @@ describe("PUT /commands/custom/:name (B-34)", () => {
     const identity = fakeIdentity();
     const app = await start(identity);
     await app.inject({ method: "POST", url: "/commands/custom", payload: eli5 });
-    await app.inject({ method: "PUT", url: "/commands/custom/eli5", payload: { ...eli5, enabled: false } });
+    await app.inject({
+      method: "PUT",
+      url: "/commands/custom/eli5",
+      payload: { ...eli5, enabled: false },
+    });
     let list = await app.inject({ method: "GET", url: "/commands/custom" });
     expect(list.json().data.custom[0].enabled).toBe(false);
-    await app.inject({ method: "PUT", url: "/commands/custom/eli5", payload: { ...eli5, name: "simple" } });
+    await app.inject({
+      method: "PUT",
+      url: "/commands/custom/eli5",
+      payload: { ...eli5, name: "simple" },
+    });
     list = await app.inject({ method: "GET", url: "/commands/custom" });
     expect(list.json().data.custom.map((c: { name: string }) => c.name)).toEqual(["simple"]);
   });
@@ -100,15 +121,32 @@ describe("PUT /commands/custom/:name (B-34)", () => {
     const identity = fakeIdentity();
     const app = await start(identity);
     await app.inject({ method: "POST", url: "/commands/custom", payload: eli5 });
-    await app.inject({ method: "POST", url: "/commands/custom", payload: { ...eli5, name: "other" } });
+    await app.inject({
+      method: "POST",
+      url: "/commands/custom",
+      payload: { ...eli5, name: "other" },
+    });
     identity.writes.length = 0;
-    const missing = await app.inject({ method: "PUT", url: "/commands/custom/nope", payload: eli5 });
-    const bad = await app.inject({ method: "PUT", url: "/commands/custom/eli5", payload: { kind: "prompt" } });
-    const clash = await app.inject({ method: "PUT", url: "/commands/custom/eli5", payload: { ...eli5, name: "other" } });
+    const missing = await app.inject({
+      method: "PUT",
+      url: "/commands/custom/nope",
+      payload: eli5,
+    });
+    const bad = await app.inject({
+      method: "PUT",
+      url: "/commands/custom/eli5",
+      payload: { kind: "prompt" },
+    });
+    const clash = await app.inject({
+      method: "PUT",
+      url: "/commands/custom/eli5",
+      payload: { ...eli5, name: "other" },
+    });
     expect([missing.statusCode, bad.statusCode, clash.statusCode]).toEqual([404, 400, 422]);
     expect(missing.json().error).toBe("not_found");
     expect(clash.json().error).toBe("duplicate_name");
-    for (const r of [missing, bad, clash]) expect(CommandRouteErrorResponseSchema.safeParse(r.json()).success).toBe(true);
+    for (const r of [missing, bad, clash])
+      expect(CommandRouteErrorResponseSchema.safeParse(r.json()).success).toBe(true);
     expect(identity.writes).toEqual([]);
   });
 });
@@ -117,7 +155,11 @@ describe("response schemas of the other routes (G-C1)", () => {
   it("POST, try and DELETE answer with the mutation schema; a missing delete with the error schema", async () => {
     const app = await start(fakeIdentity());
     const created = await app.inject({ method: "POST", url: "/commands/custom", payload: eli5 });
-    const tried = await app.inject({ method: "POST", url: "/commands/custom/try", payload: { ...eli5, name: "x" } });
+    const tried = await app.inject({
+      method: "POST",
+      url: "/commands/custom/try",
+      payload: { ...eli5, name: "x" },
+    });
     const deleted = await app.inject({ method: "DELETE", url: "/commands/custom/eli5" });
     for (const r of [created, tried, deleted])
       expect(CustomCommandMutationResponseSchema.safeParse(r.json()).success).toBe(true);
@@ -134,7 +176,12 @@ describe("GET /commands/system (B-40)", () => {
     const body = ListSystemCommandsResponseSchema.parse(res.json());
     const byName = Object.fromEntries(body.data.commands.map((c) => [c.name, c]));
     expect(body.data.commands).toHaveLength(24);
-    expect(byName.help).toMatchObject({ group: "control", aliases: ["tro_giup"], descriptionKey: "commands.desc.help", enabled: true });
+    expect(byName.help).toMatchObject({
+      group: "control",
+      aliases: ["tro_giup"],
+      descriptionKey: "commands.desc.help",
+      enabled: true,
+    });
     expect(byName.spend?.group).toBe("capture");
     expect(byName.today?.group).toBe("summary");
     expect(byName.tired?.group).toBe("mood");
@@ -143,9 +190,38 @@ describe("GET /commands/system (B-40)", () => {
 
   it("shows a command switched off by an override", async () => {
     const identity = fakeIdentity();
-    await identity.writeSetting("local", "commands.overrides", [{ commandId: "quiet", enabled: false }]);
+    await identity.writeSetting("local", "commands.overrides", [
+      { commandId: "quiet", enabled: false },
+    ]);
     const app = await start(identity);
     const res = await app.inject({ method: "GET", url: "/commands/system" });
-    expect(res.json().data.commands.find((c: { id: string }) => c.id === "quiet").enabled).toBe(false);
+    expect(res.json().data.commands.find((c: { id: string }) => c.id === "quiet").enabled).toBe(
+      false,
+    );
+  });
+});
+
+describe("failed settings reads never overwrite commands", () => {
+  it("load and save throw and write nothing when identity cannot be read", async () => {
+    const identity = fakeIdentity();
+    const app = await start(identity, {
+      readSettings: async () => {
+        throw new Error("down");
+      },
+      seedSampleCommands: true,
+    });
+    const list = await app.inject({ method: "GET", url: "/commands/custom" });
+    const post = await app.inject({ method: "POST", url: "/commands/custom", payload: eli5 });
+    expect(list.statusCode).toBe(500);
+    expect(post.statusCode).toBe(500);
+    expect(identity.writes).toEqual([]);
+  });
+
+  it("the strict reader throws on a non-OK reply", async () => {
+    const read = createStrictSettingsReader(
+      "http://id",
+      async () => new Response("{}", { status: 503 }),
+    );
+    await expect(read("u1")).rejects.toThrow();
   });
 });
