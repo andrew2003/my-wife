@@ -47,8 +47,8 @@ export const GiveReasonRequestSchema = z.object({
 export const StartBreakRequestSchema = z.object({ sessionId: IdSchema });
 
 /**
- * `GET /tickets/open`: the signed-in user's newest reason ticket that can still be answered, or
- * `null`. `answerBy` is the server time the current stage of the urgent escalation ends.
+ * `GET /tickets/open`: the signed-in user's reason ticket that can still be answered and is due
+ * first, or `null`. `answerBy` is the server time the current stage of the urgent escalation ends.
  */
 export const OpenReasonTicketResponseSchema = okOrError(
   z.object({ ticket: z.object({ id: IdSchema, answerBy: IsoDateTimeSchema }).nullable() }),

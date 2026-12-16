@@ -9,11 +9,11 @@ The focus session screen polls `GET /api/monitor/tickets/open` for the urgent re
 ## Decision
 
 - `monitor` serves `GET /tickets/open` for the signed-in user. `OpenReasonTicketResponseSchema` in `packages/contracts` is `{ ticket: { id, answerBy } | null }` in the usual envelope.
-- A ticket is returned while it is `open` or `escalated`; if there are several, the newest one.
-- `answerBy` is the end of the current escalation stage: ticket creation plus `monitor.urgent_chat_after_seconds` (the countdown of the web prompt), then the silence deadline, which is the delivered first send plus `monitor.urgent_silent_fault_after_seconds`.
-- A delivered ticket past the silence deadline is not returned, even before the urgent job has marked it `expired`.
+- A ticket is returned while it is `open` or `escalated`; if there are several, the one with the earliest `answerBy`.
+- `answerBy` is the end of the current escalation stage: ticket creation plus `monitor.urgent_chat_after_seconds` (the countdown of the web prompt), then the silence deadline, which is the delivered first send (ticket creation when nothing was delivered) plus `monitor.urgent_silent_fault_after_seconds`.
+- A ticket past the silence deadline is not returned, delivered or not, even before the urgent job has marked it `expired`.
 
 ## Consequences
 
 - The countdown restarts once, when the prompt escalates to chat.
-- A ticket whose urgent message was never delivered does not expire (the urgent job's rule), so it stays returned until answered.
+- The urgent job still marks only delivered tickets `expired`, so an undelivered ticket keeps the state `open` after this route stops returning it.

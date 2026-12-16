@@ -11,12 +11,15 @@ const CHAT = SETTINGS["monitor.urgent_chat_after_seconds"].default;
 const SILENT = SETTINGS["monitor.urgent_silent_fault_after_seconds"].default;
 
 /** A session of `u1` whose heartbeat is missing, so one ticket is open at `GAP` seconds. */
-async function setup(settings: Record<string, unknown> = {}) {
+async function setup(
+  settings: Record<string, unknown> = {},
+  sendUrgent: () => Promise<void> = async () => undefined,
+) {
   let nowMs = T0;
   const app = await createApp(config, {
     now: () => new Date(nowMs),
     readSettings: async () => settings,
-    sendUrgent: async () => undefined,
+    sendUrgent,
   });
   const setNow = (sec: number) => void (nowMs = T0 + sec * 1000);
   const open = async (user = "u1") => {
@@ -118,5 +121,31 @@ describe("GET /tickets/open", () => {
     await s.app.runUrgentJob(at(GAP));
     s.setNow(GAP + SILENT);
     expect(await s.open()).toEqual({ ticket: null });
+  });
+
+  it("does not return an undelivered ticket past the silence delay from its creation", async () => {
+    const s = await setup({}, async () => {
+      throw new Error("notify is down");
+    });
+    const id = await s.loseHeartbeat();
+    await s.app.runUrgentJob(at(GAP));
+    s.setNow(GAP + SILENT - 1);
+    expect((await s.open()).ticket?.id).toBe(id);
+    s.setNow(GAP + SILENT);
+    expect(await s.open()).toEqual({ ticket: null });
+  });
+
+  it("returns the answerable ticket whose deadline comes first", async () => {
+    const s = await setup();
+    const id = await s.loseHeartbeat();
+    const first = s.app.monitorState.tickets.all()[0]!;
+    s.app.monitorState.tickets.add({
+      ...first,
+      id: "later",
+      signalRef: "later",
+      createdAt: at(GAP + 10).toISOString(),
+    });
+    s.setNow(GAP + 10);
+    expect((await s.open()).ticket).toEqual({ id, answerBy: at(GAP + CHAT).toISOString() });
   });
 });
