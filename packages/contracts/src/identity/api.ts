@@ -3,6 +3,7 @@ import {
   ConsentKindSchema,
   IdSchema,
   IsoDateTimeSchema,
+  LocaleSchema,
   okOrError,
 } from "../common";
 import { SaveLlmKeyRequestSchema } from "../ai/api";
@@ -17,7 +18,12 @@ import {
   UserFeatureFlagSchema,
   UserSchema,
 } from "./entities";
-import { FeatureFlagSchema, OnboardingStepSchema } from "./enums";
+import {
+  AccountStateSchema,
+  FeatureFlagSchema,
+  OnboardingStepSchema,
+  SetupItemStatusSchema,
+} from "./enums";
 
 export const SessionResponseSchema = okOrError(
   z.object({ user: UserSchema, expiresAt: IsoDateTimeSchema }),
@@ -52,6 +58,43 @@ export const CompleteOnboardingStepRequestSchema = z.object({
   step: OnboardingStepSchema,
   skipped: z.boolean().default(false),
 });
+export const CompleteOnboardingStepResponseSchema = okOrError(
+  z.object({ step: OnboardingStepSchema, skipped: z.boolean() }),
+);
+
+/** `PUT /profile/locale` (ADR 0064). */
+export const UpdateLocaleRequestSchema = z.object({ locale: LocaleSchema });
+export const UpdateLocaleResponseSchema = okOrError(z.object({ locale: LocaleSchema }));
+
+/**
+ * `POST /onboarding/setup-answers`: answers keyed by setting key, at least one. Identity decides
+ * which keys setup accepts and validates each value against the registry.
+ */
+export const SetupAnswersRequestSchema = z.object({
+  answers: z
+    .record(SettingKeySchema, z.unknown())
+    .refine((answers) => Object.keys(answers).length > 0, { message: "no answers" }),
+});
+export const SetupAnswersResponseSchema = okOrError(
+  z.object({ changedKeys: z.array(SettingKeySchema) }),
+);
+
+export const SetupItemSchema = z.object({
+  step: OnboardingStepSchema,
+  status: SetupItemStatusSchema,
+  /** True when the status came from a real check, false when it reflects the recorded step. */
+  checked: z.boolean(),
+  required: z.boolean(),
+});
+/** `GET /onboarding/progress`. An active account has no resume step and nothing missing. */
+export const SetupProgressResponseSchema = okOrError(
+  z.object({
+    state: AccountStateSchema,
+    items: z.array(SetupItemSchema),
+    resumeStep: OnboardingStepSchema.nullable(),
+    missing: z.array(OnboardingStepSchema),
+  }),
+);
 export const RequestDeletionResponseSchema = okOrError(
   z.object({ state: z.enum(["closing", "closed"]), exportOffered: z.boolean() }),
 );

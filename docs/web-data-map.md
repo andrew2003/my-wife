@@ -56,7 +56,7 @@ Artboards: `TopBar`, `Companion`, `Main`, `DarkMode`, `Skin*`, `Theme*`, `AppDar
 | "Account settings" in the account menu | navigation to `/settings` | none | web | OK |
 | Role (admin entry) | `GET /api/me` | `UserSchema.role` | identity | OK (Q-E answered A: "Admin" link in the account menu, admins only) |
 | VI/EN switch (read) | `GET /api/me` | `UserSchema.locale` | identity | OK |
-| VI/EN switch (save) | `PUT /api/profile/locale` | request and response schemas missing (route returns `{ ok, data: { locale } }`) | identity | C (G-C1) |
+| VI/EN switch (save) | `PUT /api/profile/locale` | `UpdateLocaleRequestSchema`, `UpdateLocaleResponseSchema` | identity | OK |
 | Dark switch (read, save) | `GET`/`PUT /api/settings` | `GetSettingsResponseSchema`, `UpdateSettingRequestSchema`, key `appearance.mode` (`ThemeModeSchema`: `light`, `dark`, `system`, default `system`) | identity | OK |
 | Dark switch icon while the mode is `system` | browser `prefers-color-scheme` | none | web | LOCAL |
 | Skin | `GET /api/settings` | key `appearance.skin` (`SkinSchema`) | identity | OK |
@@ -119,10 +119,10 @@ Artboard: `Onboarding` (five steps).
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
 | Signed-in email in the header and step 4 | `GET /api/me` | `UserSchema.email` | identity | OK |
-| Step list, required or optional tag, done state, "N required items left" | `GET /api/onboarding/checklist`, `GET /api/onboarding/progress` | response schemas missing | identity | C |
-| Step 1: language choice | `PUT /api/profile/locale` | request schema missing | identity | C |
-| Step 1: tour done or skipped | `POST /api/onboarding/steps` | `CompleteOnboardingStepRequestSchema` | identity | OK |
-| Step 2: wake, sleep, work start and end, best focus window, cycle total, weeks per cycle, fixed expenses, bank in use | `POST /api/onboarding/setup-answers` | request schema missing | identity | C |
+| Step list, required or optional tag, done state, "N required items left" | `GET /api/onboarding/checklist`, `GET /api/onboarding/progress` | `SetupProgressResponseSchema`; checklist response schema missing | identity | C |
+| Step 1: language choice | `PUT /api/profile/locale` | `UpdateLocaleRequestSchema` | identity | OK |
+| Step 1: tour done or skipped | `POST /api/onboarding/steps` | `CompleteOnboardingStepRequestSchema`, `CompleteOnboardingStepResponseSchema` | identity | OK |
+| Step 2: wake, sleep, work start and end, best focus window, cycle total, weeks per cycle, fixed expenses, bank in use | `POST /api/onboarding/setup-answers` | `SetupAnswersRequestSchema`, `SetupAnswersResponseSchema`; identity accepts only wake, sleep and weeks per cycle (#895) | identity | C |
 | Step 3: Telegram bot token and username, six-digit code, linked state | `POST`/`GET /api/notify/channels/telegram` | request and response schemas not used by the route (local types) | notify | C |
 | Step 3: Discord bot token, application id, public key, six-digit code | none | none | notify | R (gap B-03) |
 | Step 3: LLM key test call, detected provider | `POST /api/keys` | `SaveLlmKeyRequestSchema`; response schema missing | ai | C |
@@ -554,7 +554,7 @@ Rows checked against `main` at `59f1531`. Section `cmd` of the `Settings` artboa
 
 ## Contract and route problems that cut across screens
 
-- **G-C1 (blocking):** most read routes the web needs return a service-local type and have no response schema in `packages/contracts`, so the web cannot use contract types and the route-contract test (`60-web.md` acceptance 7) cannot validate them. Routes: `GET /budget/sheet`, `/budget/transfers`, `/budget/plan/checks`, `/budget/over-limit`, `/bank-mail-settings`, `/forwarding/pending`, `/routines`, `/timetable-rows`, `/timetable-rows/day/:date`, `/days-off`, `/checklist`, `/weeks/current`, `/weeks/:id/review`, `/sessions/active`, `/sessions/:id`, `/wake/today`, `/sync/calendar/status`, `/channels/telegram`, `/commands/suggest`, `/onboarding/checklist`, `/onboarding/progress`, `/settings/time-zone-switch`, `/contracts/status`, `/keys`; and the request or response of `PUT /profile/locale`, `POST /remarks` (issue #787), `POST /onboarding/setup-answers`, `POST /faults/:id/answer`, `POST /tasks/:id/finish-early`, `/leave`, `POST /budget/transactions/:id/category`, timetable row writes, `DELETE /commands/custom/:name`, the responses and 422 error bodies of `POST /commands/custom` and `POST /commands/custom/try`. Changing contracts needs an ADR.
+- **G-C1 (blocking):** most read routes the web needs return a service-local type and have no response schema in `packages/contracts`, so the web cannot use contract types and the route-contract test (`60-web.md` acceptance 7) cannot validate them. Routes: `GET /budget/sheet`, `/budget/transfers`, `/budget/plan/checks`, `/budget/over-limit`, `/bank-mail-settings`, `/forwarding/pending`, `/routines`, `/timetable-rows`, `/timetable-rows/day/:date`, `/days-off`, `/checklist`, `/weeks/current`, `/weeks/:id/review`, `/sessions/active`, `/sessions/:id`, `/wake/today`, `/sync/calendar/status`, `/channels/telegram`, `/commands/suggest`, `/onboarding/checklist`, `/settings/time-zone-switch`, `/contracts/status`, `/keys`; and the request or response of `POST /remarks` (issue #787), `POST /faults/:id/answer`, `POST /tasks/:id/finish-early`, `/leave`, `POST /budget/transactions/:id/category`, timetable row writes, `DELETE /commands/custom/:name`, the responses and 422 error bodies of `POST /commands/custom` and `POST /commands/custom/try`. Changing contracts needs an ADR.
 - **Demo seed (blocking for parity):** the demo seed does not hold the canvas sample data (for example the canvas categories Food `AU`, Transport `DL`, Housing and bills `NH`, Eating out `AN` with their cycle amounts, the 16/11 to 13/12 cycle of 10.000.000 ₫, the six blocks of 28 November). The seed must be aligned, with a made-up bank account only, before value-by-value parity is possible (gap B-36).
 
 ## Backend gaps

@@ -23,6 +23,8 @@ export const OnboardingStepSchema = z.enum([
   "qa_templates",
   "sign_contract",
 ]);
+/** How one first-time setup item stands. */
+export const SetupItemStatusSchema = z.enum(["done", "skipped", "pending"]);
 export const SettingScopeSchema = z.enum(["user", "admin"]);
 export const SettingOwnerSchema = z.enum([
   "identity",
