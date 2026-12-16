@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SETTINGS } from "@my-wife/contracts";
 import { createMemoryStore } from "@my-wife/identity";
 import {
+  DEMO_USER_EMAIL,
   DEMO_USER_ID,
   buildDemoState,
   createDemoWorld,
@@ -32,6 +33,14 @@ describe("demo state", () => {
     expect(sum).toBe(world.state!.cycle.totalVnd);
     expect(world.state?.routines.length).toBeGreaterThan(0);
     expect(world.state?.routines.map((r) => r.key)).toContain("wake");
+  });
+
+  it("puts the demo user on the sign-in allowlist, once", async () => {
+    const store = createMemoryStore();
+    const world = createDemoWorld();
+    await resetDemoState({ store, world, now: NOW });
+    await resetDemoState({ store, world, now: NOW });
+    expect((await store.listAllowlist()).map((e) => e.email)).toEqual([DEMO_USER_EMAIL]);
   });
 
   it("is idempotent: a second run changes nothing", async () => {

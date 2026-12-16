@@ -110,7 +110,7 @@ export type IdentityDeps = ServiceDeps & {
   settings?: Partial<Record<SettingKey, number>>;
   /** Verifies a Google ID token and returns the verified email, or null. */
   googleVerifier?: (idToken: string) => Promise<{ email: string } | null>;
-  /** Google sign-in provider for the redirect flow (ADR 0044); without one the routes answer 503. */
+  /** Google sign-in provider for the redirect flow (ADR 0044); without one sign-in fails back to the login screen. */
   googleSignIn?: GoogleSignIn;
   /** Public address of the web app, used for redirects and the Google redirect URI (default: relative). */
   webUrl?: string;
@@ -327,7 +327,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
   // The query holds the one-time code, so these routes do not log requests.
   app.get("/auth/google", { logLevel: "silent" }, async (_req, reply) => {
     const provider = deps.googleSignIn;
-    if (!provider) return fail(reply, 503, "identity.sign_in_failed");
+    if (!provider) return toLogin(reply, "identity.sign_in_failed");
     const binding = newOAuthBinding(now());
     const url = provider.authorizationUrl({
       state: binding.state,
