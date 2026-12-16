@@ -17,7 +17,13 @@ import { createApp as monitor, type MonitorServiceDeps } from "@my-wife/monitor"
 import { createApp as notify } from "@my-wife/notify";
 import { createApp as rules, type RulesDeps } from "@my-wife/rules";
 import { createApp as schedule, createSettingsReader, type ScheduleDeps } from "@my-wife/schedule";
-import { createApp as sync } from "@my-wife/sync";
+import {
+  createApp as sync,
+  createDemoCalendar,
+  InMemoryLinkStore,
+  type CalendarCoordinator,
+  type LinkStore,
+} from "@my-wife/sync";
 
 type ScheduleApp = Awaited<ReturnType<typeof schedule>>;
 type MonitorApp = Awaited<ReturnType<typeof monitor>>;
@@ -73,6 +79,11 @@ export type RunnerOptions = {
    * a random webhook secret (or `INGEST_WEBHOOK_SECRET`).
    */
   ingest?: Partial<IngestDeps>;
+  /**
+   * The sync service always serves the calendar routes. Without these, nothing is connected and
+   * nothing syncs; given a link store and coordinator (the demo seed), their state is reported.
+   */
+  sync?: { links?: LinkStore; coordinator?: CalendarCoordinator };
   /** Called with every event routed in process, before delivery (tests, tracing). */
   onEvent?: (event: EventEnvelope) => void;
   /** Called after a consumer service has handled an event. */
@@ -213,9 +224,14 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         const offline = async () => {
           throw new Error("Google is not reachable in the development runner");
         };
+        const links = opts.sync?.links ?? new InMemoryLinkStore();
+        const coordinator =
+          opts.sync?.coordinator ?? createDemoCalendar({ links, providers: {}, chosen: [] });
         deps = {
           ...deps,
+          calendar: { coordinator },
           syncAuth: {
+            store: links,
             google: {
               buildAuthorizationUrl: () => "",
               exchangeCode: offline,

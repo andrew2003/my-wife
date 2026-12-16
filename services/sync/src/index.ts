@@ -10,3 +10,5 @@ export * from "./calendar/calendar-coordinator";
 export * from "./calendar/calendar-timer";
 export * from "./calendar/calendar-reconciliation";
 export * from "./sheets/sheet-export";
+export * from "./calendar/calendar-connection";
+export * from "./auth/google-auth";

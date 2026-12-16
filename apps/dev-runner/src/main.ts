@@ -12,6 +12,7 @@ import {
   type ScheduleDemoStores,
 } from "@my-wife/schedule";
 import { connectNats } from "@my-wife/service-kit";
+import { createDemoCalendar, InMemoryLinkStore, seedDemoCalendar } from "@my-wife/sync";
 import { aiDemoOptions } from "./ai-options";
 import { seedDemoData } from "./demo-data";
 import { prepareDemoLogin } from "./demo-login";
@@ -61,6 +62,17 @@ if (demoLogin) {
     receipts: receiptStore,
   });
 }
+// Google connected with a recent sync, Apple not: what the Schedule chips show on the canvas.
+const syncLinks = new InMemoryLinkStore();
+const calendar = createDemoCalendar({ links: syncLinks });
+if (demoLogin) {
+  await seedDemoCalendar({
+    links: syncLinks,
+    coordinator: calendar,
+    userId: DEMO_USER_ID,
+    now: now(),
+  });
+}
 const nats = process.env.DEV_RUNNER_NO_NATS
   ? undefined
   : await connectNats(config.natsUrl, "dev-runner");
@@ -78,6 +90,7 @@ const runner = await startAll(config, {
     ...(demoNow ? { now } : {}),
   },
   ingest: { store: receiptStore },
+  sync: { links: syncLinks, coordinator: calendar },
   ai: aiDemoOptions(process.env),
 });
 console.log(
