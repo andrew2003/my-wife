@@ -136,3 +136,50 @@ export const ListCustomCommandsResponseSchema = z.object({
   ok: z.literal(true),
   data: z.object({ custom: z.array(CustomCommandInputSchema) }),
 });
+
+/** Error codes of the custom command routes (registry checks plus request and lookup errors). */
+export const CommandRouteErrorSchema = z.enum([
+  "invalid_request",
+  "not_found",
+  "duplicate_name",
+  "shortcut_loop",
+  "unknown_target",
+  "unknown_command",
+  "too_many_custom",
+]);
+
+/** Failure reply of `POST`, `PUT` and `DELETE /commands/custom` and `POST /commands/custom/try`. */
+export const CommandRouteErrorResponseSchema = z.object({
+  ok: z.literal(false),
+  error: CommandRouteErrorSchema,
+});
+
+/** Success reply of `POST`, `PUT` and `DELETE /commands/custom` and `POST /commands/custom/try`. */
+export const CustomCommandMutationResponseSchema = z.object({
+  ok: z.literal(true),
+  data: z.object({}),
+});
+
+/** `PUT /commands/custom/:name` replaces the named command with this body in one step. */
+export const ReplaceCustomCommandRequestSchema = CustomCommandInputSchema;
+
+/** Groups of the shipped system commands, in the order the settings screen shows them. */
+export const SystemCommandGroupSchema = z.enum(["control", "capture", "summary", "mood", "rules"]);
+export type SystemCommandGroup = z.infer<typeof SystemCommandGroupSchema>;
+
+export const SystemCommandSchema = z.object({
+  id: IdSchema,
+  name: CommandNameSchema,
+  aliases: z.array(CommandNameSchema).max(10),
+  /** Locale-file key of the shipped description. */
+  descriptionKey: z.string().min(1),
+  enabled: z.boolean(),
+  group: SystemCommandGroupSchema,
+});
+export type SystemCommand = z.infer<typeof SystemCommandSchema>;
+
+/** `GET /commands/system` response of the ai service. */
+export const ListSystemCommandsResponseSchema = z.object({
+  ok: z.literal(true),
+  data: z.object({ commands: z.array(SystemCommandSchema) }),
+});

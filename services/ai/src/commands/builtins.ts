@@ -1,4 +1,4 @@
-import type { CommandDefinition } from "@my-wife/contracts";
+import type { CommandDefinition, SystemCommandGroup } from "@my-wife/contracts";
 
 /** Shipped defaults of ADR 0016: an English name and a Vietnamese alias per command. */
 type BuiltinSpec = readonly [id: string, alias: string, ai: boolean, args?: readonly string[]];
@@ -34,6 +34,22 @@ const SPECS: readonly BuiltinSpec[] = [
   // Rules.
   ["reason", "ly_do", false, ["text"]],
 ];
+
+/** Group of each shipped command, in the order of the table above. */
+export const BUILTIN_GROUPS: ReadonlyMap<string, SystemCommandGroup> = new Map(
+  SPECS.map(([id], index): [string, SystemCommandGroup] => [
+    id,
+    index < 10
+      ? "control"
+      : index < 14
+        ? "capture"
+        : index < 18
+          ? "summary"
+          : index < 23
+            ? "mood"
+            : "rules",
+  ]),
+);
 
 export const BUILTIN_COMMANDS: readonly CommandDefinition[] = SPECS.map(
   ([id, alias, ai, args = []]) => ({

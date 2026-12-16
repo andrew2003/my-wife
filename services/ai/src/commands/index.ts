@@ -1,4 +1,4 @@
-export { BUILTIN_COMMANDS } from "./builtins";
+export { BUILTIN_COMMANDS, BUILTIN_GROUPS } from "./builtins";
 export { parseCommand, type ParsedCommand } from "./parser";
 export {
   buildRegistry,
@@ -23,3 +23,4 @@ export {
 export { RULES_HANDLERS, type RulesPorts } from "./rules";
 export { runSummary, SUMMARY_SCOPES, type SummaryPorts, type SummaryScope } from "./summary";
 export { createRulesPorts, createSummaryPorts, type SummaryPortsDeps } from "./summary-ports";
+export { sampleCommands } from "./seed";

@@ -20,7 +20,14 @@ const promptCommand = {
 
 async function setup() {
   const provider = new FakeLlmProvider({ reply: () => ({ text: "model answer", toolCalls: [] }) });
-  const app = await createApp(config, { provider, readSettings: async () => ({}) });
+  const stored = new Map<string, unknown>();
+  const app = await createApp(config, {
+    provider,
+    readSettings: async () => Object.fromEntries(stored),
+    writeSetting: async (_userId, key, value) => {
+      stored.set(key, value);
+    },
+  });
   const post = async (url: string, payload: unknown) => {
     const res = await app.inject({ method: "POST", url, payload: payload as object });
     return res;

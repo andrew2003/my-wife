@@ -8,7 +8,11 @@ const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const publish = async (event: { name: string; payload: unknown }) =>
   nats.publish(subject(config.natsSubjectPrefix, event.name), JSON.stringify(event));
-const app = await createApp(config, { nats, publish });
+const app = await createApp(config, {
+  nats,
+  publish,
+  seedSampleCommands: process.env.DEMO_LOGIN === "1",
+});
 
 // `template.read_requested` from ingest: the model has no tools and returns fields only.
 void runTemplateReadConsumer({
