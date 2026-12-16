@@ -32,6 +32,8 @@ import {
   TimetableRowResponseSchema,
   TimetableRowsResponseSchema,
   SessionResponseSchema,
+  LastSheetExportResponseSchema,
+  SheetExportResponseSchema,
   StartLinkResponseSchema,
   CalendarStatusResponseSchema,
   CurrentWeekResponseSchema,
@@ -175,6 +177,12 @@ const review = {
   notes: { wentWell: [], watchOut: [] },
 };
 
+const sheetExport = {
+  kind: "timetable",
+  url: "https://docs.google.com/spreadsheets/d/s1",
+  exportedAt: "2026-12-16T03:00:00.000Z",
+};
+
 const r = (
   method: Method,
   path: string,
@@ -251,6 +259,8 @@ const WEB_ROUTES: WebRoute[] = [
     apple: { connected: false, lastSyncedAt: null, lastResult: null },
   }),
   r("POST", "/api/sync/calendar/now", "sync"),
+  r("POST", "/api/sync/export", "sync", SheetExportResponseSchema, { export: sheetExport }),
+  r("GET", "/api/sync/export", "sync", LastSheetExportResponseSchema, { export: null }),
   r("POST", "/api/sync/link/start", "sync", StartLinkResponseSchema, {
     authorizationUrl: "https://accounts.example.com/auth",
   }),

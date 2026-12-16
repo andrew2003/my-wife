@@ -1,4 +1,5 @@
 import type { AppConfig } from "@my-wife/config";
+import { SheetExportKindSchema, SheetExportRequestSchema } from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import {
   GoogleAuthService,
@@ -17,6 +18,12 @@ import vi from "./locales/vi.json";
 export const SERVICE_NAME = "sync";
 
 const CATALOGS: Record<"en" | "vi", Record<string, string>> = { en, vi };
+
+/** Locale lookup for sheet titles, tab names and cells. */
+export const sheetLabels =
+  (language: "en" | "vi") =>
+  (key: string): string =>
+    CATALOGS[language][key] ?? CATALOGS.en[key] ?? key;
 
 export type SyncAuthDeps = {
   google: GoogleOAuthClient;
@@ -116,27 +123,33 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
 
   if (deps.exporter) {
     const exporter = deps.exporter;
+    const error = (code: string) => ({
+      ok: false as const,
+      error: { code, message: msg(code) },
+    });
+    const statusOf = { not_linked: 409, source_unavailable: 502, export_failed: 502 } as const;
+
     // On-demand one-way export; the result is never read back (spec 41 section 2).
     app.post("/sync/export", async (req, reply) => {
       const user = req.headers["x-user-id"];
       if (typeof user !== "string" || user === "") {
-        return reply
-          .code(401)
-          .send({ ok: false, error: { code: "unauthorized", message: msg("unauthorized") } });
+        return reply.code(401).send(error("unauthorized"));
       }
-      const kind = (req.body as { kind?: unknown } | null)?.kind;
-      if (kind !== "timetable" && kind !== "history") {
-        return reply
-          .code(400)
-          .send({ ok: false, error: { code: "bad_request", message: msg("bad_request") } });
+      const body = SheetExportRequestSchema.safeParse(req.body);
+      if (!body.success) return reply.code(400).send(error("bad_request"));
+      const r = await exporter.export(user, body.data.kind);
+      if (!r.ok) return reply.code(statusOf[r.reason]).send(error(r.reason));
+      return { ok: true, data: { export: r.export } };
+    });
+
+    app.get("/sync/export", async (req, reply) => {
+      const user = req.headers["x-user-id"];
+      if (typeof user !== "string" || user === "") {
+        return reply.code(401).send(error("unauthorized"));
       }
-      const r = await exporter.export(user, kind);
-      if (!r.ok) {
-        return reply
-          .code(409)
-          .send({ ok: false, error: { code: r.reason, message: msg(r.reason) } });
-      }
-      return { ok: true, data: { spreadsheetRef: r.spreadsheetRef } };
+      const kind = SheetExportKindSchema.safeParse((req.query as { kind?: unknown }).kind);
+      if (!kind.success) return reply.code(400).send(error("bad_request"));
+      return { ok: true, data: { export: await exporter.last(user, kind.data) } };
     });
   }
 
