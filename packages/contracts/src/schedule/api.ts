@@ -72,3 +72,55 @@ export const SolarLunarConversionRequestSchema = z.object({
   solar: IsoDateSchema.optional(),
   lunar: z.object({ year: z.number().int(), month: z.number().int().min(1).max(12), day: z.number().int().min(1).max(30), leap: z.boolean() }).optional(),
 });
+
+/** State of one block on one day (ADR 0046). */
+export const BlockStateSchema = z.enum([
+  "done",
+  "missed",
+  "in_progress",
+  "upcoming",
+  "finished_early",
+  "leave_requested",
+  "leave_granted",
+]);
+/** How a routine block is confirmed: a wake-up photo, a button, or a reminder only. */
+export const BlockCheckinKindSchema = z.enum(["wake_photo", "button", "reminder_only", "none"]);
+
+export const DayBlockRoutineSchema = z.object({
+  routineId: z.string().min(1),
+  checkinKind: BlockCheckinKindSchema,
+  /** UTC time the reminder goes out, or null when none is sent. */
+  reminderAt: IsoDateTimeSchema.nullable(),
+});
+
+export const DayBlockOccurrenceSchema = z.object({
+  /** Plan task id (usable by sessions, finish-early and leave), a routine occurrence id, or null. */
+  id: IdSchema.nullable(),
+  state: BlockStateSchema,
+  /** UTC instants of the block on this day. */
+  startsAt: IsoDateTimeSchema,
+  endsAt: IsoDateTimeSchema,
+  /** Whole minutes between the block start and the real start or check-in; null when not applicable. */
+  minutesLate: z.number().int().nonnegative().nullable(),
+  /** Present only for a routine block whose routine is on. */
+  routine: DayBlockRoutineSchema.nullable(),
+});
+
+export const DayBlockSchema = z.object({
+  /** Timetable row id. */
+  id: IdSchema,
+  /** Local `HH:MM`. */
+  start: z.string(),
+  end: z.string(),
+  name: z.string().min(1),
+  type: z.enum(["task", "routine_block"]),
+  monitored: z.boolean(),
+  repeatDays: z.array(z.string()),
+  locked: z.boolean(),
+  pendingChange: z.null(),
+  occurrence: DayBlockOccurrenceSchema,
+});
+
+export const DayTimetableResponseSchema = okOrError(
+  z.object({ date: IsoDateSchema, dayOff: z.boolean(), blocks: z.array(DayBlockSchema) }),
+);
