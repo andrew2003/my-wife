@@ -12,7 +12,7 @@ export interface TimetableRow {
   repeatDays: Weekday[];
   /** Rows are locked by default; the user opens one to edit it. */
   locked: boolean;
-  /** A lowering of a monitored block, applied from the next week start (spec 20 section 1a). */
+  /** A lowering or removal of a monitored block, applied from the next week start (spec 20 1a). */
   pendingChange: PendingChange | null;
 }
 
@@ -26,6 +26,8 @@ export interface PendingChange {
   effectiveFrom: string;
   /** Local date of the next week start; the change applies on this day and after. */
   effectiveDate: string;
+  /** Set when the change removes the row. */
+  removal?: true;
 }
 
 /** Where a pending lowering lands and which local day it is now. */
@@ -110,10 +112,11 @@ const monitoringOf = (r: Monitoring): Monitoring => ({
   repeatDays: r.repeatDays,
 });
 
-/** The row as it is on `date`: a pending lowering counts from its effective date. */
-function viewOn(row: TimetableRow, date: string): TimetableRow {
+/** The row as it is on `date`: a pending change counts from its effective date. */
+function viewOn(row: TimetableRow, date: string): TimetableRow | null {
   const p = row.pendingChange;
   if (!p || date < p.effectiveDate) return row;
+  if (p.removal) return null;
   return { ...row, ...monitoringOf(p), pendingChange: null };
 }
 
@@ -123,12 +126,18 @@ export type SaveResult =
   | { status: "locked" }
   | { status: "not_found" };
 
+export type RemoveResult =
+  /** `row` is null when it is gone at once, else it carries the pending removal. */
+  { status: "removed"; row: TimetableRow | null } | { status: "locked" } | { status: "not_found" };
+
 export interface TimetableRows {
   list(userId: string, ctx: RowContext): TimetableRow[];
   create(userId: string, body: unknown): SaveResult;
   open(userId: string, id: string, ctx: RowContext): TimetableRow | undefined;
   save(userId: string, id: string, body: unknown, ctx: RowContext): SaveResult;
-  /** Removes a pending lowering; undefined when the row is unknown or has none. */
+  /** Deletes an open row; a monitored one waits for the next week start. */
+  remove(userId: string, id: string, ctx: RowContext): RemoveResult;
+  /** Removes a pending change; undefined when the row is unknown or has none. */
   cancelPending(userId: string, id: string, ctx: RowContext): TimetableRow | undefined;
   /** Blocks that appear on the weekday of `date`, ordered by start; none on a day off. */
   on(userId: string, date: string): TimetableRow[];
@@ -142,11 +151,17 @@ export function createTimetableRows(): TimetableRows {
   const byUser = new Map<string, TimetableRow[]>();
   const offByUser = new Map<string, Set<string>>();
   const rowsOf = (u: string) => byUser.get(u) ?? [];
-  /** Applies every pending lowering whose week has started. */
+  const drop = (userId: string, id: string) =>
+    byUser.set(
+      userId,
+      rowsOf(userId).filter((r) => r.id !== id),
+    );
+  /** Applies every pending change whose week has started. */
   const settle = (userId: string, ctx: RowContext) => {
     for (const r of rowsOf(userId)) {
       if (r.pendingChange && r.pendingChange.effectiveDate <= ctx.today) {
-        Object.assign(r, monitoringOf(r.pendingChange), { pendingChange: null });
+        if (r.pendingChange.removal) drop(userId, r.id);
+        else Object.assign(r, monitoringOf(r.pendingChange), { pendingChange: null });
       }
     }
   };
@@ -196,6 +211,26 @@ export function createTimetableRows(): TimetableRows {
       }
       return { status: "saved", row };
     },
+    remove(userId, id, ctx) {
+      settle(userId, ctx);
+      const row = rowsOf(userId).find((r) => r.id === id);
+      if (!row) return { status: "not_found" };
+      if (row.locked) return { status: "locked" };
+      if (!row.monitored) {
+        drop(userId, id);
+        return { status: "removed", row: null };
+      }
+      // Removing monitoring is a loosening, so it waits like any other (spec 20 section 1a).
+      row.locked = true;
+      row.pendingChange = {
+        ...monitoringOf(row),
+        monitored: false,
+        effectiveFrom: ctx.effectiveFrom,
+        effectiveDate: ctx.effectiveDate,
+        removal: true,
+      };
+      return { status: "removed", row };
+    },
     cancelPending(userId, id, ctx) {
       settle(userId, ctx);
       const row = rowsOf(userId).find((r) => r.id === id);
@@ -208,7 +243,7 @@ export function createTimetableRows(): TimetableRows {
       const day = WEEKDAY_ORDER[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7]!;
       return rowsOf(userId)
         .map((r) => viewOn(r, date))
-        .filter((r) => r.repeatDays.includes(day))
+        .filter((r): r is TimetableRow => r !== null && r.repeatDays.includes(day))
         .sort((a, b) => minutes(a.start) - minutes(b.start));
     },
     isDayOff: (u, date) => offByUser.get(u)?.has(date) ?? false,

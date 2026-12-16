@@ -785,6 +785,16 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     return rowReply(reply, timetableRows.save(userId, id, req.body, await rowContext(userId)), 200);
   });
 
+  app.delete("/timetable-rows/:id", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const id = (req.params as { id: string }).id;
+    const res = timetableRows.remove(userId, id, await rowContext(userId));
+    if (res.status === "not_found") return fail(reply, 404, "schedule.row_not_found");
+    if (res.status === "locked") return fail(reply, 409, "schedule.row_locked");
+    return { ok: true, data: { row: res.row } };
+  });
+
   app.get("/timetable-sheet", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
