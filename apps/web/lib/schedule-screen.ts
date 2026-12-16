@@ -36,7 +36,7 @@ export function parseTab(raw: string | undefined): ScheduleTab {
 // Calendar arithmetic on `YYYY-MM-DD` strings (pure; the clock is always a parameter).
 // ---------------------------------------------------------------------------------------------
 
-const WEEKDAYS: readonly Weekday[] = [
+export const WEEKDAYS: readonly Weekday[] = [
   "sunday",
   "monday",
   "tuesday",

@@ -13,6 +13,7 @@ import {
   type Overview,
   type PenaltiesResult,
 } from "../lib/budget-overview";
+import { budgetTabUrl, parseTxRange, type TxRange } from "../lib/budget-transactions";
 import { clearRemarkFacts, publishRemarkFacts } from "../lib/companion-facts";
 import { translate, type Locale } from "../lib/i18n";
 import type { Mode } from "../lib/theme";
@@ -26,13 +27,16 @@ import { PenaltyLedgerScreen } from "./penalty-ledger-screen";
 export function BudgetOverviewScreen({
   locale,
   initialTab,
+  initialRange,
   mode,
 }: {
   locale: Locale;
   initialTab?: string;
+  initialRange?: string;
   mode?: Mode;
 }) {
   const [tab, setTab] = useState<BudgetTab>(parseBudgetTab(initialTab));
+  const [range, setRange] = useState<TxRange>(parseTxRange(initialRange));
   const [status, setStatus] = useState<OverviewStatus>("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [penalties, setPenalties] = useState<PenaltiesResult>({ status: "loading" });
@@ -56,8 +60,9 @@ export function BudgetOverviewScreen({
     void load();
   }, [load]);
 
-  // A navigation to another `?tab=` keeps this component, so the tab follows it.
+  // A navigation to another `?tab=` keeps this component, so the tab and range follow it.
   useEffect(() => setTab(parseBudgetTab(initialTab)), [initialTab]);
+  useEffect(() => setRange(parseTxRange(initialRange)), [initialRange]);
 
   // The companion remark of this screen states the week share and the open unknown expenses.
   useEffect(() => {
@@ -66,9 +71,10 @@ export function BudgetOverviewScreen({
   }, [status, overview]);
   useEffect(() => () => clearRemarkFacts("budget"), []);
 
-  const onTab = (next: BudgetTab) => {
-    setTab(next);
-    window.history.replaceState(null, "", `/budget?tab=${next}`);
+  const show = (nextTab: BudgetTab, nextRange: TxRange) => {
+    setTab(nextTab);
+    setRange(nextRange);
+    window.history.replaceState(null, "", budgetTabUrl(nextTab, nextRange));
   };
 
   const onPick = async (anomalyId: string, categoryId: string) => {
@@ -86,7 +92,7 @@ export function BudgetOverviewScreen({
     setPendingId(null);
   };
 
-  const comingSoon = (tabKey: "transactions" | "history") => (
+  const comingSoon = (tabKey: "history") => (
     <section className="budget-card">
       <h2>{translate(locale, `budget.overview.tabs.${tabKey}`)}</h2>
       <p className="budget-note">{translate(locale, `budget.overview.${tabKey}.coming_soon`)}</p>
@@ -97,6 +103,7 @@ export function BudgetOverviewScreen({
     <BudgetOverviewView
       locale={locale}
       tab={tab}
+      range={range}
       status={status}
       overview={overview}
       penalties={penalties}
@@ -106,7 +113,6 @@ export function BudgetOverviewScreen({
       pendingId={pendingId}
       errorKey={errorKey}
       panels={{
-        transactions: comingSoon("transactions"),
         history: comingSoon("history"),
         unusual: <AnomalyListScreen locale={locale} />,
         penalties: (
@@ -118,7 +124,9 @@ export function BudgetOverviewScreen({
         debts: <DebtsScreen locale={locale} />,
       }}
       {...(mode ? { mode } : {})}
-      onTab={onTab}
+      onTab={(next) => show(next, range)}
+      onViewAll={() => show("transactions", "day")}
+      onRange={(next) => show("transactions", next)}
       onRetry={() => void load()}
       onRetryPenalties={() => {
         setPenalties({ status: "loading" });

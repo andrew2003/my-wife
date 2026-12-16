@@ -234,7 +234,8 @@
   font-size: 13px;
 }
 .budget-list-categories,
-.budget-list-today {
+.budget-list-today,
+.budget-list-ledger {
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -338,6 +339,70 @@
   width: 56px;
   height: 56px;
   object-fit: contain;
+}
+/* Transactions tab */
+.budget-ledger {
+  gap: 12px;
+}
+.budget-range {
+  display: flex;
+  padding: 4px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mw-color-surface) 90%, transparent);
+}
+.budget-range button {
+  min-height: var(--mw-touch-min);
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--mw-color-muted);
+  font: 600 13px var(--mw-font-ui);
+  cursor: pointer;
+}
+.budget-range button[aria-pressed="true"] {
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.budget-summary {
+  margin: 0;
+  color: var(--mw-color-muted);
+  font-size: 14px;
+}
+.budget-day {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+.budget-day h3 {
+  margin: 0;
+  color: var(--mw-color-primary);
+  font-family: var(--mw-font-ui);
+  font-size: 13px;
+  font-weight: 700;
+}
+.budget-ledger .budget-tx-text {
+  flex: 1 1 200px;
+}
+.budget-ledger .budget-tx-amount {
+  min-width: 110px;
+  text-align: right;
+}
+.budget-tx-in {
+  color: var(--mw-color-ok-ink);
+}
+.budget-ledger .budget-chip-late {
+  align-self: center;
+}
+.budget-chip-ok {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+  font-size: 12px;
+  font-weight: 600;
 }
 .budget-choices {
   display: flex;

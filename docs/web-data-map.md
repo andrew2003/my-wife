@@ -392,7 +392,7 @@ Artboard: `Budget` with the tab "Transactions" (`startTab` `tx`; no reference sc
 | Chip "Matched to receipt" | same | `reconciliationResult` `matched` | budget | OK (other results: Q-AH) |
 | Amount "−60.000 ₫", "+10.000.000 ₫" | same | `amountVnd`, `direction` | budget | OK |
 | Open unknown expense row "Unknown expense, no code", "08:02 · No category yet", chip "Waiting for you to assign", "−40.000 ₫" | same | `anomalies[]` with `expense`: `expense.occurredAt`, `expense.amountVnd`; title, sub-line and chip are locale keys | budget | OK (#865) |
-| The same expense after it is assigned on the overview: "Expense without code · assigned", "08:02 · Food", "Matched to receipt" | same | the booked row in `transactions[]` with `transactionType` `unknown` and `categoryId` set; category `name` | budget | OK (#868), DERIVED; the chip follows `reconciliationResult` (Q-AH) |
+| The same expense after it is assigned on the overview: "Expense without code · assigned", "08:02 · Food", "Matched to receipt" | same | the booked row in `transactions[]` with `transactionType` `unknown` and `categoryId` set; category `name` | budget | OK (#868), DERIVED; with `categoryId` and `receiptId` both set the chip is the matched one, else it follows `reconciliationResult` (Q-AH) |
 | "Day", "Week", "Cycle" | none (filters the rows above, no new request) | none | web | OK |
 | Loading, empty (no cycle: 404 `budget.cycle_not_found`), error with retry | same route | `ScreenState` with the overview's state keys | web | OK (as Q-AE) |
 | Empty range (no row in the range) | same | none | web | Q-AH |

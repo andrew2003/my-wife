@@ -3,18 +3,20 @@ import { getRequestContext } from "../../lib/request-context";
 
 export const dynamic = "force-dynamic";
 
-/** Budget: six tabs, chosen with `?tab=` (default overview). */
+/** Budget: six tabs, chosen with `?tab=` (default overview); transactions take `?range=`. */
 export default async function BudgetPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string | string[] }>;
+  searchParams: Promise<{ tab?: string | string[]; range?: string | string[] }>;
 }) {
   const { locale, appearance } = await getRequestContext();
-  const raw = (await searchParams).tab;
+  const { tab, range } = await searchParams;
+  const first = (raw?: string | string[]) => (Array.isArray(raw) ? raw[0] : raw);
   return (
     <BudgetOverviewScreen
       locale={locale}
-      initialTab={Array.isArray(raw) ? raw[0] : raw}
+      initialTab={first(tab)}
+      initialRange={first(range)}
       mode={appearance.mode}
     />
   );

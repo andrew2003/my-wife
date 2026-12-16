@@ -11,10 +11,12 @@ import {
   type PenaltiesResult,
   type TodayRow,
 } from "../lib/budget-overview";
+import type { TxRange } from "../lib/budget-transactions";
 import { translate, type Locale } from "../lib/i18n";
 import { formatVnd } from "../lib/money-input";
 import type { Mode } from "../lib/theme";
 import { useArt } from "./art-context";
+import { BudgetTransactions } from "./budget-transactions-view";
 import { Mascot } from "./mascot";
 import { ScreenState, stateKeys } from "./screen-state";
 import { ScrollArea, Skeleton, Tabs } from "./ui";
@@ -27,6 +29,8 @@ export type OverviewStatus = "loading" | "ready" | "empty" | "error";
 export interface OverviewViewProps {
   locale: Locale;
   tab: BudgetTab;
+  /** Range of the transactions tab. */
+  range: TxRange;
   status: OverviewStatus;
   overview: Overview | null;
   penalties: PenaltiesResult;
@@ -39,10 +43,13 @@ export interface OverviewViewProps {
   /** Anomaly whose answer is being saved. */
   pendingId: string | null;
   errorKey: string | null;
-  /** Content of the tabs other than the overview. */
+  /** Content of the tabs other than the overview and the transactions. */
   panels?: Partial<Record<BudgetTab, ReactNode>>;
   mode?: Mode;
   onTab: (tab: BudgetTab) => void;
+  /** "View all transactions": the transactions tab on the day. */
+  onViewAll: () => void;
+  onRange: (range: TxRange) => void;
   onRetry: () => void;
   onRetryPenalties: () => void;
   onTogglePicker: (anomalyId: string) => void;
@@ -72,14 +79,19 @@ export function BudgetOverviewView(props: OverviewViewProps) {
         tabs={BUDGET_TABS.map((id) => ({
           id,
           label: t(`budget.overview.tabs.${id}`),
-          content: id === "overview" ? <Panel {...all} /> : (props.panels?.[id] ?? null),
+          content:
+            id === "overview" || id === "transactions" ? (
+              <Panel {...all} view={id} />
+            ) : (
+              (props.panels?.[id] ?? null)
+            ),
         }))}
       />
     </main>
   );
 }
 
-function Panel(props: Props) {
+function Panel(props: Props & { view: "overview" | "transactions" }) {
   const { locale, status, overview, t } = props;
   if (status === "loading")
     return <ScreenState locale={locale} kind="loading" keys={STATE_KEYS} height="24rem" />;
@@ -95,6 +107,7 @@ function Panel(props: Props) {
       </div>
     );
   const ready: ReadyProps = { ...props, overview };
+  if (props.view === "transactions") return <BudgetTransactions {...ready} />;
   return (
     <div className="budget-panel">
       <div className="budget-tiles">
@@ -252,11 +265,7 @@ function Today(props: ReadyProps) {
     <section className="budget-card budget-today">
       <div className="budget-card-head">
         <h2>{t("budget.overview.today.title")}</h2>
-        <button
-          type="button"
-          className="budget-secondary"
-          onClick={() => props.onTab("transactions")}
-        >
+        <button type="button" className="budget-secondary" onClick={props.onViewAll}>
           {t("budget.overview.today.viewAll")}
         </button>
       </div>
