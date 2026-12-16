@@ -186,6 +186,7 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/timetable-rows", "schedule"),
   r("PUT", "/api/timetable-rows/:id", "schedule"),
   r("GET", "/api/timetable-rows/day/:date", "schedule"),
+  r("GET", "/api/timetable-rows/days", "schedule"),
   r("POST", "/api/timetable-rows/:id/open", "schedule"),
   r("POST", "/api/timetable-rows/:id/cancel-pending", "schedule"),
   r("GET", "/api/days-off", "schedule"),
