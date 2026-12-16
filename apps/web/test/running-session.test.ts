@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import en from "../locales/en.json";
 import { FocusSessionScreen } from "../components/focus-session-screen";
-import { findRunningSession } from "../lib/focus-session";
+import { findRunningSession, loadOpenTicket } from "../lib/focus-session";
 
 // Like the real `redirect`, this one never returns.
 const redirect = vi.fn((to: string): never => {
@@ -31,7 +31,19 @@ function server(tasks: Record<string, unknown[]>, sessions: Record<string, strin
     }
     const id = sessions[u.searchParams.get("taskId") ?? ""];
     const plannedEndAt = new Date(NOW.getTime() + (id?.startsWith("old") ? -1 : 1) * 60_000);
-    const session = { id, plannedEndAt: plannedEndAt.toISOString(), serverNow: NOW.toISOString() };
+    const session = {
+      id,
+      taskId: u.searchParams.get("taskId"),
+      startedAt: NOW.toISOString(),
+      durationMinutes: 25,
+      endedAt: null,
+      plannedEndAt: plannedEndAt.toISOString(),
+      remainingSeconds: 60,
+      phase: "work",
+      monitoringPaused: false,
+      break: null,
+      serverNow: NOW.toISOString(),
+    };
     return id
       ? json(200, { ok: true, data: { session } })
       : json(404, { ok: false, error: { code: "schedule.session_not_found" } });
@@ -82,6 +94,29 @@ describe("findRunningSession", () => {
     const f = vi.fn(async () => json(500, { ok: false }));
     expect(await findRunningSession(null, NOW, f)).toEqual({ status: "error" });
     expect(await findRunningSession("t1", NOW, f)).toEqual({ status: "error" });
+  });
+  it("reports an error for a session that does not match the contract", async () => {
+    const session = { id: "s1", plannedEndAt: NOW.toISOString(), serverNow: NOW.toISOString() };
+    const f = vi.fn(async () => json(200, { ok: true, data: { session } }));
+    expect(await findRunningSession("t1", NOW, f)).toEqual({ status: "error" });
+  });
+});
+
+describe("loadOpenTicket", () => {
+  const read = (body: unknown, status = 200) =>
+    loadOpenTicket(vi.fn(async () => json(status, body)));
+  const answerBy = "2026-11-28T18:31:00.000Z";
+
+  it("reads the open ticket and its deadline", async () => {
+    expect(await read({ ok: true, data: { ticket: { id: "k1", answerBy } } })).toEqual({
+      ticketId: "k1",
+      answerByMs: Date.parse(answerBy),
+    });
+  });
+  it("is null without a ticket, on a refusal or on an off-contract answer", async () => {
+    expect(await read({ ok: true, data: { ticket: null } })).toBeNull();
+    expect(await read({ ok: false, error: { code: "monitor.unauthenticated" } }, 401)).toBeNull();
+    expect(await read({ ok: true, data: { ticket: { id: "", answerBy } } })).toBeNull();
   });
 });
 
