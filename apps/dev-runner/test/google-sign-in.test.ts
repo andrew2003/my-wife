@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
+import { createApp as createGateway } from "@my-wife/gateway";
 import { createMemoryStore } from "@my-wife/identity";
 import { createDemoWorld, DEMO_USER_EMAIL, resetDemoState } from "../src/demo-state";
 import { startAll, type Runner } from "../src/runner";
@@ -20,6 +21,28 @@ async function start(env: Record<string, string | undefined>) {
   await resetDemoState({ store, world: createDemoWorld(), now: new Date() });
   runner = await startAll(config, { ephemeralPorts: true, env, identity: { store } });
   return runner.urls.identity;
+}
+
+/** The same flow as a browser sees it: through the gateway, keeping its cookies. */
+async function signInThroughGateway() {
+  const { identity, budget, schedule, rules } = runner!.urls;
+  const upstreams = { identity, budget, schedule, rules };
+  const gateway = await createGateway(config, {}, { upstreams });
+  const begin = await gateway.inject({ method: "GET", url: "/api/auth/google" });
+  const target = new URL(String(begin.headers.location), WEB);
+  const cookie = String([begin.headers["set-cookie"]].flat()[0]).split(";")[0]!;
+  const done = await gateway.inject({
+    method: "GET",
+    url: `${target.pathname}${target.search}`,
+    headers: { cookie },
+  });
+  const cookies = [done.headers["set-cookie"] ?? []].flat();
+  const session = cookies.find((c) => c.startsWith("mw_session="))?.split(";")[0];
+  const me = session
+    ? await gateway.inject({ method: "GET", url: "/api/me", headers: { cookie: session } })
+    : undefined;
+  await gateway.close();
+  return { done, cookies, me };
 }
 
 /** Start, then the callback the provider points at, against identity itself. */
@@ -50,6 +73,23 @@ describe("Google sign-in in the dev runner", () => {
     const { done } = await signIn(await start(DEMO));
     expect(done.headers.get("location")).toBe(`${WEB}/`);
     expect(done.headers.get("set-cookie")).toContain("mw_session=");
+  });
+
+  it("completes through the gateway: redirect, session cookie and a usable session", async () => {
+    await start(DEMO);
+    const { done, cookies, me } = await signInThroughGateway();
+    expect(done.statusCode).toBe(302);
+    expect(done.headers.location).toBe(`${WEB}/`);
+    expect(cookies.find((c) => c.startsWith("mw_session="))).toMatch(/HttpOnly/);
+    expect(cookies.find((c) => c.startsWith("mw_oauth="))).toMatch(/Max-Age=0/);
+    expect(me?.json().data.user.email).toBe(DEMO_USER_EMAIL);
+  });
+
+  it("refuses an unlisted address through the gateway", async () => {
+    await start({ ...DEMO, GOOGLE_FAKE_EMAIL: "stranger@example.test" });
+    const { done, me } = await signInThroughGateway();
+    expect(done.headers.location).toBe(`${WEB}/login?error=identity.not_allowed`);
+    expect(me).toBeUndefined();
   });
 
   it("refuses an address that is not on the allowlist", async () => {

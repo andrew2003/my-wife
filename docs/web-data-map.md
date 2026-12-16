@@ -490,7 +490,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | Id | Gap | Screens | Owner |
 | --- | --- | --- | --- |
 | B-01 | Closed by #782: `POST /api/auth/sign-out` ends the session and clears `mw_session` | top bar, settings | identity, gateway |
-| B-02 | Closed by #792 and #793 (contract codes, redirect routes, public gateway routes), except the wiring in the dev runner and demo and the items in B-52 | sign-in | identity, gateway, contracts, dev-runner |
+| B-02 | Closed by #792 and #793 (contract codes, redirect routes, public gateway routes), the rest (dev runner and demo wiring, gateway cookie) by #842, see B-52 | sign-in | identity, gateway, contracts, dev-runner |
 | B-03 | No Discord bot link (token, application id, public key, six-digit code) or status route; no "send a test message" route for any channel | setup, settings | notify |
 | B-04 | No route to record the commitment that receipts arrive at the sign-in Gmail | setup step 4 | identity or ingest |
 | B-05 | No route to add, edit or delete a bank account; the sheet accounts tab is read-only and lacks the managed categories and the computed amount per cycle | setup step 4, budget sheet | budget |
@@ -536,7 +536,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-45 | `GET /sync/calendar/status` has no schema and no connection state per provider (the schedule slice of B-12); issue #807 | schedule | sync, contracts |
 | B-50 | Timetable row and day-off routes have no contract schemas (the timetable slice of G-C1): row list, open, save, create, cancel-pending, the 422 problem details (codes `required`, `end_before_start`, `overlap`), the days-off request and response. `DayBlockSchema.pendingChange` is `z.null()` while the service returns the pending change, so `GET /timetable-rows/day/:date` and `/days` fail their schema for a row with a pending lowering. `DELETE /days-off/:date` accepts a past date | timetable sheet, schedule | schedule, contracts |
 | B-51 | Demo seed: wake-up ends 06:40 and bedtime 23:30; the Timetable and Routines artboards draw 06:45 and 23:15 | timetable sheet | schedule |
-| B-52 | Sign-in in the dev runner and demo (#842): the runner passed identity no provider, web URL or first admin, the demo user was not on the allowlist, and the start route answered 503 without a provider (all fixed by #842). Still open: the gateway does not forward the `mw_oauth` cookie to identity on its public routes, so every callback through the gateway ends at `/login?error=identity.sign_in_failed` | sign-in | dev-runner, identity, gateway |
+| B-52 | Closed by #842: the dev runner passed identity no provider, web URL or first admin, the demo user was not on the allowlist, the start route answered 503 without a provider, and the gateway did not forward the `mw_oauth` cookie, so every callback through it failed | sign-in | dev-runner, identity, gateway |
 | G-C1 | Response and request schemas missing in `packages/contracts` for the routes listed above (needs an ADR) | all | architect |
 
 ## Questions for the owner

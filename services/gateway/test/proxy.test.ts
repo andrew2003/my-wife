@@ -315,6 +315,43 @@ describe("gateway session proxy", () => {
     ]);
   });
 
+  it.each(["/api/auth/google", "/api/auth/google/callback?state=s&code=c"])(
+    "forwards only the mw_oauth cookie to identity on %s",
+    async (url) => {
+      const { app, calls } = setup();
+      const cookie = `${SESSION_COOKIE}=good; other=1; mw_oauth=sealed.mac; mw_oauth_x=2`;
+      await (
+        await app
+      ).inject({ method: "GET", url, headers: { cookie, "x-user-id": "forged" } });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.headers).toEqual({ cookie: "mw_oauth=sealed.mac" });
+    },
+  );
+
+  it("sends no cookie header on a public route without mw_oauth", async () => {
+    const { app, calls } = setup();
+    await (
+      await app
+    ).inject({
+      method: "GET",
+      url: "/api/auth/google",
+      headers: { cookie: `${SESSION_COOKIE}=good` },
+    });
+    expect(calls[0]!.headers).toEqual({});
+  });
+
+  it("never forwards mw_oauth on a signed-in route", async () => {
+    const { app, calls } = setup();
+    await (
+      await app
+    ).inject({
+      method: "GET",
+      url: "/api/settings",
+      headers: { cookie: `${SESSION_COOKIE}=good; mw_oauth=sealed.mac` },
+    });
+    expect(calls.every((c) => c.headers.cookie === undefined)).toBe(true);
+  });
+
   it("forwards schedule-owned routines, days-off, sleep, special-modes and subtasks", async () => {
     const { app, calls } = setup();
     const headers = { cookie: `${SESSION_COOKIE}=good`, "content-type": "application/json" };

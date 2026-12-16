@@ -99,6 +99,17 @@ function readCookie(header: string | undefined, name: string): string | undefine
   return undefined;
 }
 
+/** Binds the Google sign-in state to the browser (ADR 0044); identity needs it on the callback. */
+const OAUTH_COOKIE = "mw_oauth";
+
+/** The one `name=value` pair of a Cookie header, as sent; nothing else from the header. */
+function cookiePair(header: string | undefined, name: string): string | undefined {
+  return (header ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${name}=`));
+}
+
 const CLEARED_SESSION_COOKIE = `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
 const unauthorized = { ok: false, error: { code: "gateway.unauthorized" } } as const;
 const forbidden = { ok: false, error: { code: "gateway.forbidden" } } as const;
@@ -137,8 +148,10 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
     body: unknown,
     userId?: string,
     role?: string,
+    cookie?: string,
   ) {
     const headers: Record<string, string> = {};
+    if (cookie) headers.cookie = cookie;
     if (userId) headers[USER_ID_HEADER] = userId;
     // Set from the verified session only; a client-supplied value is never forwarded.
     if (role) headers[USER_ROLE_HEADER] = role;
@@ -171,6 +184,10 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
           normalized.clean + suffix,
           req.method,
           req.body,
+          undefined,
+          undefined,
+          // Only the sign-in binding: never the session or any other cookie.
+          cookiePair(req.headers.cookie, OAUTH_COOKIE),
         );
         for (const name of PASSTHROUGH_HEADERS) {
           const values = name === "set-cookie" ? res.headers.getSetCookie() : [];
