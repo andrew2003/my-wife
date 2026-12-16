@@ -149,12 +149,17 @@ describe("fallback theme without MASCOT_ART_DIR", () => {
     expect(html).not.toContain("/art/");
   });
 
-  it("Mascot with art uses a picture with a dark source", () => {
+  it("Mascot with art requests the dark file for the site mode", () => {
     const html = renderToStaticMarkup(
-      createElement(Mascot, { artKey: "dress-full", size: "small", alt: "x", available: true }),
+      createElement(Mascot, {
+        artKey: "dress-full",
+        size: "small",
+        alt: "x",
+        available: true,
+        mode: "dark",
+      }),
     );
-    expect(html).toContain("<picture");
-    expect(html).toContain("prefers-color-scheme: dark");
+    expect(html).not.toContain("<source");
     expect(html).toContain("/art/dress-full?size=small");
     expect(html).toContain("mode=dark");
   });

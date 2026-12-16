@@ -4,6 +4,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CompanionPanelView } from "../components/companion-panel-view";
+import { MascotView } from "../components/mascot";
 import { LockedRow, MoneyInput, ScrollArea } from "../components/ui";
 import { companionArtKey } from "../lib/companion";
 import { digitsOnly, formatVnd, parseVnd } from "../lib/money-input";
@@ -203,5 +204,36 @@ describe("behaviour", () => {
       }),
     );
     expect(out).not.toContain("Delete");
+  });
+});
+
+describe("dark figure follows the site mode", () => {
+  const view = (mode: "light" | "dark") =>
+    html(
+      h(MascotView, {
+        artKey: "dress-full",
+        size: "large",
+        alt: "x",
+        available: true,
+        mode,
+        failed: false,
+      }),
+    );
+  it("requests the dark file directly, with no media-query source", () => {
+    expect(view("dark")).toContain("mode=dark");
+    expect(view("dark")).not.toContain("<source");
+    expect(view("light")).not.toContain("mode=dark");
+  });
+  it("companion panel passes the mode down", () => {
+    const out = html(
+      h(CompanionPanelView, {
+        locale: "en",
+        status: "ready",
+        text: "Hi",
+        artAvailable: true,
+        mode: "dark",
+      }),
+    );
+    expect(out).toContain("mode=dark");
   });
 });

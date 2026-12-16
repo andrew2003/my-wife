@@ -231,6 +231,9 @@ h3,
 /* Tabs */
 .mw-tablist {
   display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-self: flex-start;
   flex-wrap: wrap;
   gap: var(--mw-space-1);
   padding: var(--mw-space-1);
@@ -466,26 +469,39 @@ h3,
   white-space: pre-wrap;
 }
 
-/* Companion panel: beside the page on desktop, above it on phones. */
+/* Companion panel: wraps below the content on narrow widths, as on the canvas. */
 .shell-body {
   display: flex;
-  flex-direction: column-reverse;
-  align-items: stretch;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+}
+.shell-body > .shell-content {
+  flex: 999 1 560px;
+  min-width: 0;
+  margin: 0;
 }
 .companion-panel {
+  order: 2;
   display: flex;
-  flex-direction: row;
-  align-items: flex-end;
+  flex-direction: column;
+  align-items: stretch;
   gap: 0.75rem;
-  padding: 0.75rem 1rem 0;
+  flex: 0 0 300px;
+  width: 300px;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 1rem 0;
 }
 .speech-bubble {
   position: relative;
-  flex: 1;
+  align-self: stretch;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--mw-color-border);
-  border-radius: 1rem;
-  background: var(--mw-color-surface);
+  border-radius: 22px 22px 22px 8px;
+  background: var(--mw-hero, var(--mw-color-primary));
+  color: var(--mw-color-on-primary);
+  font-size: 14px;
+  font-weight: 500;
 }
 .speech-bubble p {
   margin: 0;
@@ -498,7 +514,7 @@ h3,
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
-  background: var(--mw-color-muted);
+  background: currentColor;
   animation: speech-dot 1s ease-in-out infinite;
 }
 .speech-typing i:nth-child(2) {
@@ -519,25 +535,6 @@ h3,
 @media (prefers-reduced-motion: reduce) {
   .speech-typing i {
     animation: none;
-  }
-}
-@media (min-width: 48rem) {
-  .shell-body {
-    flex-direction: row;
-    justify-content: center;
-    align-items: flex-start;
-  }
-  .shell-body > .shell-content {
-    flex: 1;
-    margin: 0;
-  }
-  .companion-panel {
-    position: sticky;
-    top: 4rem;
-    flex-direction: column-reverse;
-    align-items: center;
-    width: 300px;
-    padding: 1rem;
   }
 }
 
@@ -585,9 +582,21 @@ h3,
   display: grid;
   place-items: center;
 }
+.companion-figure img,
+.companion-figure .fallback-art {
+  width: 300px;
+  height: 500px;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+}
 .companion-halo {
   position: absolute;
-  inset: 8% 10%;
+  top: 120px;
+  left: 50%;
+  width: 380px;
+  height: 380px;
+  transform: translateX(-50%);
   border-radius: 50%;
   background: radial-gradient(closest-side, var(--mw-color-accent), transparent);
   opacity: 0.35;

@@ -1,3 +1,4 @@
+import type { ArtMode } from "../lib/art-url";
 import { companionArtKey } from "../lib/companion";
 import { DEFAULT_SKIN, type Skin } from "../lib/theme";
 import { translate, type Locale } from "../lib/i18n";
@@ -13,12 +14,14 @@ export function CompanionPanelView({
   text,
   artAvailable,
   skin = DEFAULT_SKIN,
+  mode,
 }: {
   locale: Locale;
   status: CompanionStatus;
   text?: string;
   artAvailable: boolean;
   skin?: Skin;
+  mode?: ArtMode;
 }) {
   const shown =
     status === "ready" && text
@@ -39,6 +42,7 @@ export function CompanionPanelView({
           size="large"
           alt={translate(locale, "companion.art_alt")}
           available={artAvailable}
+          {...(mode ? { mode } : {})}
         />
       </div>
     </aside>
