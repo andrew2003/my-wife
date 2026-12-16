@@ -16,6 +16,7 @@ import {
   loadActionItems,
   nextBlock,
   nextUp,
+  progressAfter,
   reactionText,
   todoRows,
   wheelRows,
@@ -67,7 +68,8 @@ describe("wheelRows", () => {
       ["Not done", "late"],
       ["Not done", "late"],
     ]);
-    expect(other[0]!.completeId).toBeNull();
+    // A leave turns the plan task into a skipped one, which the server refuses to complete.
+    expect(other.map((r) => r.completeId)).toEqual([null, null, null]);
   });
 
   it("centres the first running block, else the first upcoming one", () => {
@@ -89,6 +91,24 @@ describe("dayProgress", () => {
       total: 2,
       percent: 50,
     });
+  });
+});
+
+describe("progressAfter", () => {
+  const list = [
+    block({ state: "done" }),
+    block({ start: "10:00", state: "upcoming" }),
+    block({ start: "11:00", state: "upcoming" }),
+  ];
+  const id = (i: number) => list[i]!.occurrence.id!;
+
+  it("adds the saved ticks the loaded day does not show yet", () => {
+    expect(progressAfter(list, new Set([id(1)]))).toMatchObject({ done: 2, total: 3 });
+    expect(progressAfter(list, new Set([id(1), id(2)]))).toMatchObject({ done: 3, total: 3 });
+  });
+
+  it("never counts a tick twice once the day was reloaded", () => {
+    expect(progressAfter(list, new Set([id(0)]))).toMatchObject({ done: 1, total: 3 });
   });
 });
 

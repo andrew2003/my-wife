@@ -35,6 +35,7 @@
   "home.budget.error": "Không tải được ngân sách",
   "home.budget.empty": "Chưa có chu kỳ ngân sách",
   "home.todo.title": "Việc cần xử lý",
+  "home.todo.count_one": "{count} việc",
   "home.todo.count": "{count} việc",
   "home.todo.view": "Xem tất cả",
   "home.todo.list_label": "Việc cần xử lý, cuộn để xem thêm",

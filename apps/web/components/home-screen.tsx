@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { loadOverview } from "../lib/budget-overview";
 import { loadRemark } from "../lib/companion";
 import { localDayAndTime } from "../lib/dashboard";
-import { completeTask, dayProgress, homeFacts, loadActionItems, reactionText } from "../lib/home";
+import { completeTask, homeFacts, loadActionItems, progressAfter, reactionText } from "../lib/home";
 import type { Locale } from "../lib/i18n";
 import {
   loadDay,
@@ -44,8 +44,12 @@ export function HomeScreen({
   const [remark, setRemark] = useState<HomeViewProps["remark"]>(LOADING);
   const [reaction, setReaction] = useState<HomeReaction | null>(null);
   const [errorKey, setErrorKey] = useState<string | null>(null);
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set<string>());
   const asked = useRef(false);
+  // A second tap can come before the first answers, so both read the latest day and ticks.
+  const latestDay = useRef(day);
+  latestDay.current = day;
+  const saved = useRef(new Set<string>());
   const zone = settings?.timeZone ?? SETTINGS["calendar.time_zone"].default;
 
   const fetchDay = useCallback(async (timeZone: string) => {
@@ -89,24 +93,24 @@ export function HomeScreen({
   }, [day, locale]);
 
   const onComplete = async (occurrenceId: string) => {
-    if (day.status !== "ready") return;
-    setPendingId(occurrenceId);
+    setPendingIds((prev) => new Set(prev).add(occurrenceId));
     setErrorKey(null);
     const res = await completeTask(occurrenceId);
-    if (res.ok) {
-      const title = day.data.blocks.find((b) => b.occurrence.id === occurrenceId)?.name ?? "";
-      const before = dayProgress(day.data.blocks);
-      const after = { ...before, done: before.done + 1 };
+    const current = latestDay.current;
+    if (res.ok && current.status === "ready") {
+      saved.current.add(occurrenceId);
+      const title = current.data.blocks.find((b) => b.occurrence.id === occurrenceId)?.name ?? "";
+      const progress = progressAfter(current.data.blocks, saved.current);
       setReaction((prev) => ({
-        ...reactionText(locale, title, after),
+        ...reactionText(locale, title, progress),
         seq: (prev?.seq ?? 0) + 1,
       }));
-    } else {
+    } else if (!res.ok) {
       setErrorKey(res.errorKey);
     }
     // Either way the server is the truth: the rows and the open items are read again.
     await Promise.all([fetchDay(zone), fetchTodo()]);
-    setPendingId(null);
+    setPendingIds((prev) => new Set([...prev].filter((id) => id !== occurrenceId)));
   };
 
   return (
@@ -122,7 +126,7 @@ export function HomeScreen({
       remark={remark}
       reaction={reaction}
       errorKey={errorKey}
-      pendingId={pendingId}
+      pendingIds={pendingIds}
       artAvailable={artAvailable}
       expressions={expressions}
       {...(skin ? { skin } : {})}

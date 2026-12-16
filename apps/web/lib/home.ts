@@ -43,10 +43,12 @@ export interface WheelRow {
   completeId: string | null;
 }
 
+const onLeave = ({ occurrence }: DayBlock) =>
+  occurrence.state === "leave_requested" || occurrence.state === "leave_granted";
+
 function subLine(block: DayBlock, zone: string): Text {
   const { occurrence: occ } = block;
-  if (occ.state === "leave_requested" || occ.state === "leave_granted")
-    return text("schedule.note.leave_requested");
+  if (onLeave(block)) return text("schedule.note.leave_requested");
   const done = blockKind(occ.state) === "done";
   const late = occ.minutesLate ?? 0;
   if (!done && late > 0) return text("schedule.note.late", { minutes: late });
@@ -79,7 +81,8 @@ export function wheelRows(blocks: DayBlock[], zone: string): WheelRow[] {
       chip: text(chipKey(occ.state)),
       tone,
       centre: block === centre,
-      completeId: block.type === "task" && tone !== "done" ? occ.id : null,
+      // A leave turns the plan task into a skipped one, which the server refuses to complete.
+      completeId: block.type === "task" && tone !== "done" && !onLeave(block) ? occ.id : null,
     };
   });
 }
@@ -94,6 +97,17 @@ export function dayProgress(blocks: DayBlock[]): DayProgress {
   const done = blocks.filter((b) => blockKind(b.occurrence.state) === "done").length;
   const total = blocks.length;
   return { done, total, percent: total === 0 ? 0 : Math.round((done / total) * 100) };
+}
+
+/** The progress with the ticks the server saved, whether or not the loaded day shows them yet. */
+export function progressAfter(blocks: DayBlock[], saved: ReadonlySet<string>): DayProgress {
+  return dayProgress(
+    blocks.map((b) =>
+      b.occurrence.id !== null && saved.has(b.occurrence.id)
+        ? { ...b, occurrence: { ...b.occurrence, state: "done" as const } }
+        : b,
+    ),
+  );
 }
 
 /** The running monitored block, else the next upcoming monitored one. */

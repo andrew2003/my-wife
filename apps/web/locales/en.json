@@ -35,6 +35,7 @@
   "home.budget.error": "Could not load your budget",
   "home.budget.empty": "No budget cycle yet",
   "home.todo.title": "To handle",
+  "home.todo.count_one": "{count} task",
   "home.todo.count": "{count} tasks",
   "home.todo.view": "View all",
   "home.todo.list_label": "Things to handle, scroll to see more",

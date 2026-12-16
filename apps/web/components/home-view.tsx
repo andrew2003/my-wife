@@ -52,7 +52,8 @@ export interface HomeViewProps {
   remark: { status: "loading" } | { status: "ready"; text: string } | { status: "error" };
   reaction: HomeReaction | null;
   errorKey: string | null;
-  pendingId: string | null;
+  /** Ticks in flight; their rows are disabled. */
+  pendingIds: ReadonlySet<string>;
   artAvailable: boolean;
   skin?: Skin;
   mode?: Mode;
@@ -190,7 +191,7 @@ function Row(props: ViewProps & { row: WheelRow }) {
     <button
       type="button"
       className="home-row "
-      disabled={props.pendingId === id}
+      disabled={props.pendingIds.has(id)}
       onClick={() => props.onComplete(id)}
     >
       {content}
@@ -383,7 +384,11 @@ function TodoCard(props: ViewProps) {
         <h2>{t("home.todo.title")}</h2>
         <span className="home-head-side">
           {todo.status === "ready" ? (
-            <Chip className="home-late">{t("home.todo.count", { count: todo.data.length })}</Chip>
+            <Chip className="home-late">
+              {t(todo.data.length === 1 ? "home.todo.count_one" : "home.todo.count", {
+                count: todo.data.length,
+              })}
+            </Chip>
           ) : null}
           <a href="/todo">{t("home.todo.view")}</a>
         </span>

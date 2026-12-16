@@ -36,7 +36,7 @@ const props = (over: Partial<HomeViewProps> = {}): HomeViewProps => ({
   remark: { status: "ready", text: "You are up, honey?" },
   reaction: null,
   errorKey: null,
-  pendingId: null,
+  pendingIds: new Set<string>(),
   artAvailable: false,
   expressions: defaultExpressionSettings(),
   onComplete: () => {},
@@ -92,6 +92,11 @@ describe("HomeView", () => {
     expect(render().match(/<button[^>]*class="home-row /g)).toHaveLength(3);
   });
 
+  it("keeps every row with a tick in flight disabled", () => {
+    const pendingIds = new Set([blocks()[1]!.occurrence.id!, blocks()[4]!.occurrence.id!]);
+    expect(render({ pendingIds }).match(/disabled=""/g)).toHaveLength(2);
+  });
+
   it("shows the next block with its count and the focus link", () => {
     const html = render();
     at(html, "55:00");
@@ -120,7 +125,12 @@ describe("HomeView", () => {
 
   it("lists the open items as links in a scroll area of 420px", () => {
     const html = render();
-    at(html, "1 tasks");
+    at(html, "1 task<");
+    const two = [
+      item("penalty_due", "2026-11-28T00:00:00.000Z", "/penalties", true),
+      item("setup_incomplete", "2026-11-26T02:00:00.000Z", "/settings", false),
+    ];
+    at(render({ todo: { status: "ready", data: two } }), "2 tasks<");
     at(html, 'href="/todo"');
     expect(html).toContain('aria-label="Things to handle, scroll to see more"');
     expect(html).toContain("max-height:420px");
