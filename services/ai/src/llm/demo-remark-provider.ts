@@ -26,8 +26,8 @@ function budgetSentence(facts: Facts, locale: Locale): string | undefined {
     renderMessage({ key, params }, locale);
   const week = say("ai.remark.budget.week", { percent: weekPercent });
   if (unknownCount === 0) return week;
-  // Grouped as the screens of the locale show it: 40.000 in vi, 40,000 in en.
-  const amount = new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(unknownVnd);
+  // Amounts on screen are grouped with dots in both locales (40.000 ₫).
+  const amount = new Intl.NumberFormat("vi-VN").format(unknownVnd);
   const key = unknownCount === 1 ? "unknown_one" : "unknown_many";
   return `${week} ${say(`ai.remark.budget.${key}`, { count: unknownCount, amount })}`;
 }
