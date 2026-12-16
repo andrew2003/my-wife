@@ -39,6 +39,7 @@ function setup(
     degraded?: boolean;
     settings?: Record<string, unknown>;
     timeoutMs?: number;
+    maxEntries?: number;
   } = {},
 ) {
   let clock = NOW;
@@ -58,6 +59,7 @@ function setup(
     now: () => clock,
     isDegraded: () => options.degraded ?? false,
     timeoutMs: options.timeoutMs,
+    maxCacheEntries: options.maxEntries,
   });
   return { service, provider, advance: (ms: number) => (clock = new Date(clock.getTime() + ms)) };
 }
@@ -158,6 +160,66 @@ describe("remarks", () => {
     const out = await service.remark({ userId: "u", screen: "budget", facts: {}, locale: "vi" });
     expect(out.text).toBe(FALLBACK_VI);
     expect(FALLBACK_VI).not.toBe(FALLBACK_EN);
+  });
+});
+
+describe("remark cache and facts", () => {
+  const askFacts = (s: RemarkService, facts: Record<string, string | number>) =>
+    s.remark({ userId: "u1", screen: "budget", facts, locale: "en" });
+
+  it("returns a new remark when the facts change", async () => {
+    let calls = 0;
+    const { service, provider } = setup({ reply: () => (++calls === 1 ? "Before." : "After.") });
+    expect((await askFacts(service, { unknownCount: 1 })).text).toBe("Before.");
+    expect((await askFacts(service, { unknownCount: 0 })).text).toBe("After.");
+    expect(provider.requests).toHaveLength(2);
+  });
+
+  it.each<[string, Record<string, string | number>, Record<string, string | number>]>([
+    ["another value", { a: 1 }, { a: 2 }],
+    ["an added fact", { a: 1 }, { a: 1, b: 2 }],
+    ["a removed fact", { a: 1, b: 2 }, { a: 1 }],
+    ["another name", { a: 1 }, { b: 1 }],
+    ["another type", { a: 1 }, { a: "1" }],
+    ["separators inside text", { a: "1,b:2" }, { a: "1", b: "2" }],
+  ])("treats %s as different facts", async (_name, first, second) => {
+    const { service, provider } = setup();
+    await askFacts(service, first);
+    await askFacts(service, second);
+    expect(provider.requests).toHaveLength(2);
+  });
+
+  it("serves the cache for the same facts in another key order", async () => {
+    const { service, provider } = setup();
+    await askFacts(service, { a: 1, b: "x" });
+    await askFacts(service, { b: "x", a: 1 });
+    expect(provider.requests).toHaveLength(1);
+  });
+
+  it("still serves earlier facts after other facts were asked", async () => {
+    const { service, provider } = setup();
+    await askFacts(service, { a: 1 });
+    await askFacts(service, { a: 2 });
+    await askFacts(service, { a: 1 });
+    expect(provider.requests).toHaveLength(2);
+  });
+
+  it("does not share a pending generation between different facts", async () => {
+    const { service, provider } = setup({ delayMs: 10 });
+    await Promise.all([askFacts(service, { a: 1 }), askFacts(service, { a: 2 })]);
+    expect(provider.requests).toHaveLength(2);
+  });
+
+  it("drops the least recently used entry when the cache is full", async () => {
+    const { service, provider } = setup({ maxEntries: 2 });
+    await askFacts(service, { a: 1 });
+    await askFacts(service, { a: 2 });
+    await askFacts(service, { a: 1 }); // hit: now the most recently used
+    await askFacts(service, { a: 3 }); // evicts a: 2
+    await askFacts(service, { a: 1 });
+    expect(provider.requests).toHaveLength(3);
+    await askFacts(service, { a: 2 });
+    expect(provider.requests).toHaveLength(4);
   });
 });
 
