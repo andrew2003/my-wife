@@ -30,12 +30,13 @@ async function opened() {
   const record = store.get("u1")!;
   record.cycle.state = "running";
   const published: EventEnvelope[] = [];
-  const bus = { down: false };
+  const bus = { down: false, failTypes: [] as string[], slow: false };
   const app = await createApp(config, {
     store,
     now: () => NOW,
-    publish: (e) => {
-      if (bus.down) throw new Error("bus down");
+    publish: async (e) => {
+      if (bus.down || bus.failTypes.includes(e.type)) throw new Error("bus down");
+      if (bus.slow) await new Promise((resolve) => setTimeout(resolve, 5));
       published.push(e);
     },
     readReceipt: async () => ({
@@ -220,5 +221,61 @@ describe("POST /budget/anomalies/:id/category", () => {
     expect(res.statusCode).toBe(409);
     expect(s.published.map((e) => e.type)).toEqual(["txn.recorded", "anomaly.resolved"]);
     expect(s.store.get("u1")!.transactions).toHaveLength(1);
+  });
+});
+
+describe("resolution events owed after a failed publish (#870)", () => {
+  const later = new Date("2026-03-05T10:01:00Z");
+  const types = (events: EventEnvelope[]) => events.map((e) => e.type);
+
+  const cases = [
+    { name: "nothing got out", failTypes: ["txn.recorded", "anomaly.resolved"], sent: [] },
+    {
+      name: "only the transaction got out",
+      failTypes: ["anomaly.resolved"],
+      sent: ["txn.recorded"],
+    },
+  ];
+
+  it.each(cases)("sends the rest once as time passes when $name", async ({ failTypes, sent }) => {
+    const s = await opened();
+    s.bus.failTypes = failTypes;
+    expect((await s.post(s.variable[0]!.id)).statusCode).toBe(500);
+    expect(types(s.published)).toEqual(sent);
+    const money = s.ledger();
+
+    // Still down: the run does not throw and the events stay owed.
+    await s.app.runOwedEventRetry(later);
+    s.bus.failTypes = [];
+    await s.app.runOwedEventRetry(later);
+    await s.app.runOwedEventRetry(later);
+
+    expect(types(s.published)).toEqual(["txn.recorded", "anomaly.resolved"]);
+    expect(s.published[1]!.payload).toEqual({
+      anomalyId: s.anomaly().id,
+      resolution: `category:${s.variable[0]!.id}`,
+    });
+    expect(s.ledger().t).toHaveLength(1);
+    expect(s.ledger().audit).toEqual(money.audit);
+  });
+
+  it("sends each event once when two runs overlap", async () => {
+    const s = await opened();
+    s.bus.down = true;
+    await s.post(s.variable[0]!.id);
+    s.bus.down = false;
+    s.bus.slow = true;
+    await Promise.all([s.app.runOwedEventRetry(later), s.app.runOwedEventRetry(later)]);
+    expect(types(s.published)).toEqual(["txn.recorded", "anomaly.resolved"]);
+  });
+
+  it("sends nothing for an open expense or one already announced", async () => {
+    const s = await opened();
+    await s.app.runOwedEventRetry(later);
+    expect(s.published).toEqual([]);
+    await s.post(s.variable[0]!.id);
+    s.published.length = 0;
+    await s.app.runOwedEventRetry(later);
+    expect(s.published).toEqual([]);
   });
 });

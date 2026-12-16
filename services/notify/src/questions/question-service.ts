@@ -15,6 +15,8 @@ import type { PublishedEvent } from "../channels/channel-service";
 export interface StoredQuestion {
   userId: string;
   question: Question;
+  /** What the owning service asked about, for example `anomaly:<id>`. */
+  subjectRef?: string;
 }
 
 export interface QuestionStore {
@@ -58,6 +60,23 @@ export interface QuestionServiceDeps {
 
 const OPEN_STATES: QuestionState[] = ["delivered", "delivered_inbox_only"];
 
+/**
+ * Cancels the pending question about an anomaly that `budget` reports as resolved, for example
+ * answered on the web, so a later tap is refused. Answered and expired questions are kept.
+ */
+export function closeResolvedQuestion(store: QuestionStore, raw: unknown): void {
+  const parsed = parseEvent(raw);
+  if (!parsed.success || parsed.data.type !== "anomaly.resolved") return;
+  const { anomalyId } = parsed.data.payload as { anomalyId: string };
+  const pending: QuestionState[] = ["created", ...OPEN_STATES];
+  for (const { userId, question, subjectRef } of store.listByState(pending)) {
+    if (userId !== parsed.data.userId || question.sourceService !== "budget") continue;
+    if (subjectRef === `anomaly:${anomalyId}`) {
+      store.transition(question.id, pending, "cancelled");
+    }
+  }
+}
+
 /** Questions with quick-reply buttons; the first valid reply wins (spec 31, section 3). */
 export class QuestionService {
   constructor(private readonly deps: QuestionServiceDeps) {}
@@ -84,7 +103,8 @@ export class QuestionService {
       expiresAt: ask.expiresAt,
       state: "created",
     };
-    if (!this.deps.store.create({ userId: event.userId, question })) return;
+    const record = { userId: event.userId, question, subjectRef: ask.subjectRef };
+    if (!this.deps.store.create(record)) return;
 
     const message: OutboundMessage = {
       id: `question-${question.id}`,

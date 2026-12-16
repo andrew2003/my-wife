@@ -317,6 +317,8 @@ export interface SampleBudgetStore {
     by?: "answer" | "deadline",
   ): Promise<"resolved" | "already_resolved" | "not_found" | "not_running">;
   markAnomalyResolvedAnnounced(userId: string, anomalyId: string): Promise<void>;
+  /** The resolved anomalies of all users whose events are not fully published yet. */
+  listOwedResolutions(): Promise<{ userId: string; anomalyId: string }[]>;
   /**
    * Atomically resolves, without booking, an open anomaly that no reply can book, with an audit
    * record. An anomaly that is resolved or still bookable is left unchanged.
@@ -866,6 +868,14 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         amountVnd: a.receipt.amountVnd,
       },
     });
+  }
+
+  async listOwedResolutions() {
+    return [...this.records.values()].flatMap((r) =>
+      r.anomalies
+        .filter((a) => a.state === "resolved" && !a.resolvedAnnounced)
+        .map((a) => ({ userId: r.userId, anomalyId: a.id })),
+    );
   }
 
   async markAnomalyResolvedAnnounced(userId: string, anomalyId: string) {
