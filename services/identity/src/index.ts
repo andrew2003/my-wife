@@ -10,3 +10,8 @@ export {
   type ConsentStore,
 } from "./consents";
 export { encryptSecret, decryptSecret, parseKeyring } from "./secrets-crypto";
+export {
+  createFakeGoogleSignIn,
+  createGoogleSignInFromEnv,
+  type GoogleSignIn,
+} from "./google-sign-in";

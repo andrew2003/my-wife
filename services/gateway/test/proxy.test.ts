@@ -49,6 +49,12 @@ function setup() {
         ? json(200, session)
         : json(401, { ok: false, error: { code: "identity.invalid_session" } });
     }
+    if (url.startsWith("http://identity/auth/google")) {
+      const headers = new Headers({ location: "/onboarding" });
+      headers.append("set-cookie", "mw_session=t; Path=/; HttpOnly");
+      headers.append("set-cookie", "mw_oauth=; Path=/; Max-Age=0");
+      return new Response(null, { status: 302, headers });
+    }
     if (url === "http://identity/auth/sign-out") return new Response(null, { status: 204 });
     if (url.startsWith("http://identity/admin/"))
       return json(200, { ok: true, data: { admin: 1 } });
@@ -292,6 +298,20 @@ describe("gateway session proxy", () => {
     ).inject({ method: "POST", url: "/api/invitations/accept", payload: { token: "t" } });
     expect(res.statusCode).toBe(401);
     expect(calls).toHaveLength(0);
+  });
+
+  it("serves the two Google sign-in routes without a session and keeps redirect and cookies", async () => {
+    const { app, calls } = setup();
+    for (const url of ["/api/auth/google", "/api/auth/google/callback?state=s&code=c"]) {
+      const res = await (await app).inject({ method: "GET", url });
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe("/onboarding");
+      expect(res.headers["set-cookie"]).toHaveLength(2);
+    }
+    expect(calls.map((c) => c.url)).toEqual([
+      "http://identity/auth/google",
+      "http://identity/auth/google/callback?state=s&code=c",
+    ]);
   });
 
   it("forwards schedule-owned routines, days-off, sleep, special-modes and subtasks", async () => {

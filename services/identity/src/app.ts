@@ -16,6 +16,8 @@ import {
   OnboardingStepSchema,
   SupervisionLevelSchema,
   type ConsentKind,
+  GoogleCallbackQuerySchema,
+  type SignInErrorCode,
   SETTINGS,
   type EventEnvelope,
   type EventPayload,
@@ -57,6 +59,15 @@ import {
   featureDisabledNoticeKey,
   type FeatureFlagStore,
 } from "./feature-flags";
+import {
+  newOAuthBinding,
+  OAUTH_COOKIE,
+  OAUTH_TTL_SECONDS,
+  openBinding,
+  pkceChallenge,
+  sealBinding,
+  type GoogleSignIn,
+} from "./google-sign-in";
 import { STARTER_PACKS } from "./starter-packs";
 import {
   CHECKLIST_STEPS,
@@ -99,6 +110,10 @@ export type IdentityDeps = ServiceDeps & {
   settings?: Partial<Record<SettingKey, number>>;
   /** Verifies a Google ID token and returns the verified email, or null. */
   googleVerifier?: (idToken: string) => Promise<{ email: string } | null>;
+  /** Google sign-in provider for the redirect flow (ADR 0044); without one the routes answer 503. */
+  googleSignIn?: GoogleSignIn;
+  /** Public address of the web app, used for redirects and the Google redirect URI (default: relative). */
+  webUrl?: string;
   /** Announces events (NATS in production); a failure must not undo the sign-up. */
   publish?: (event: EventEnvelope) => void | Promise<void>;
   /** The first admin: added to the allowlist automatically and signs in as an admin. */
@@ -292,6 +307,90 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const user = await resolveUser(verified.email.trim().toLowerCase());
     if (typeof user === "string") return fail(reply, 403, user);
     return { ok: true, data: await session(user) };
+  });
+
+  // ---- Google sign-in redirect flow (ADR 0044) ----
+  const webBase = (deps.webUrl ?? "").replace(/\/$/, "");
+  const redirectUri = `${webBase}/api/auth/google/callback`;
+  const secure = config.nodeEnv === "production" ? "; Secure" : "";
+  const oauthCookie = (value: string, maxAge: number) =>
+    `${OAUTH_COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`;
+  const cookieOf = (header: string | undefined, name: string) =>
+    (header ?? "")
+      .split(";")
+      .map((p) => p.trim())
+      .find((p) => p.startsWith(`${name}=`))
+      ?.slice(name.length + 1);
+  const toLogin = (reply: FastifyReply, code: SignInErrorCode) =>
+    reply.header("set-cookie", oauthCookie("", 0)).redirect(`${webBase}/login?error=${code}`, 302);
+
+  // The query holds the one-time code, so these routes do not log requests.
+  app.get("/auth/google", { logLevel: "silent" }, async (_req, reply) => {
+    const provider = deps.googleSignIn;
+    if (!provider) return fail(reply, 503, "identity.sign_in_failed");
+    const binding = newOAuthBinding(now());
+    const url = provider.authorizationUrl({
+      state: binding.state,
+      nonce: binding.nonce,
+      codeChallenge: pkceChallenge(binding.verifier),
+      redirectUri,
+    });
+    return reply
+      .header(
+        "set-cookie",
+        oauthCookie(sealBinding(binding, config.sessionSecret), OAUTH_TTL_SECONDS),
+      )
+      .header("cache-control", "no-store")
+      .redirect(url, 302);
+  });
+
+  app.get("/auth/google/callback", { logLevel: "silent" }, async (req, reply) => {
+    reply.header("cache-control", "no-store");
+    const provider = deps.googleSignIn;
+    const sealed = cookieOf(req.headers.cookie, OAUTH_COOKIE);
+    const binding = sealed ? openBinding(sealed, config.sessionSecret, now()) : null;
+    const query = GoogleCallbackQuerySchema.safeParse(req.query);
+    if (!provider || !binding || !query.success || query.data.state !== binding.state) {
+      return toLogin(reply, "identity.sign_in_failed");
+    }
+    if (query.data.error !== undefined) {
+      return toLogin(
+        reply,
+        query.data.error === "access_denied"
+          ? "identity.sign_in_cancelled"
+          : "identity.sign_in_failed",
+      );
+    }
+    let verified: { email: string } | null;
+    try {
+      verified = await provider.exchange({
+        code: query.data.code ?? "",
+        codeVerifier: binding.verifier,
+        nonce: binding.nonce,
+        redirectUri,
+      });
+    } catch {
+      verified = null;
+    }
+    if (!verified) return toLogin(reply, "identity.sign_in_failed");
+    const user = await resolveUser(verified.email.trim().toLowerCase());
+    if (typeof user === "string") {
+      return toLogin(
+        reply,
+        user === "identity.not_allowed" ? user : "identity.account_unavailable",
+      );
+    }
+    const made = await session(user);
+    const maxAge = Math.max(
+      0,
+      Math.floor((new Date(made.expiresAt).getTime() - now().getTime()) / 1000),
+    );
+    return reply
+      .header("set-cookie", [
+        `mw_session=${made.sessionToken}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`,
+        oauthCookie("", 0),
+      ])
+      .redirect(`${webBase}${user.state === "onboarding" ? "/onboarding" : "/"}`, 302);
   });
 
   /** Ends the session named by the token; idempotent, so a missing or stale token is a no-op. */

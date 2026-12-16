@@ -23,7 +23,10 @@ export type GatewayOptions = {
 };
 
 /** Routes reachable without a session. Everything else under /api needs one. */
-const PUBLIC_ROUTES = new Set<string>();
+const PUBLIC_ROUTES = new Set<string>(["GET /api/auth/google", "GET /api/auth/google/callback"]);
+
+/** Public routes answer with a redirect and cookies; these headers pass through untouched. */
+const PASSTHROUGH_HEADERS = ["location", "set-cookie", "cache-control"] as const;
 
 /** Paths owned by the schedule service (daily checklist and task actions). */
 const SCHEDULE_PREFIXES = [
@@ -139,7 +142,7 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
       headers["content-type"] = "application/json";
       payload = JSON.stringify(body);
     }
-    return doFetch(`${base}${path}`, { method, headers, body: payload });
+    return doFetch(`${base}${path}`, { method, headers, body: payload, redirect: "manual" });
   }
 
   app.route({
@@ -160,10 +163,20 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
       };
 
       try {
-        if (PUBLIC_ROUTES.has(`${req.method} ${rawPath}`)) {
-          return await send(
-            await forward(upstreams.identity, normalized.clean + suffix, req.method, req.body),
+        if (PUBLIC_ROUTES.has(`${req.method} /api${normalized.clean}`)) {
+          const res = await forward(
+            upstreams.identity,
+            normalized.clean + suffix,
+            req.method,
+            req.body,
           );
+          for (const name of PASSTHROUGH_HEADERS) {
+            const values = name === "set-cookie" ? res.headers.getSetCookie() : [];
+            const one = res.headers.get(name);
+            if (values.length > 0) reply.header(name, values);
+            else if (one) reply.header(name, one);
+          }
+          return await send(res);
         }
 
         const token = readCookie(req.headers.cookie, SESSION_COOKIE);
