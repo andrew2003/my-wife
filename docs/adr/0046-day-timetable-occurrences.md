@@ -22,5 +22,8 @@ Rules, decided by code in `services/schedule/src/day-blocks.ts` with the time pa
 ## Consequences
 
 - Additive: existing row fields stay.
-- `leave_requested` is in the enum but no rule yields it, because a leave is granted at once. It is kept for the screen states in the canvas.
-- Meal matching uses the weekday windows; weekend window overrides are not applied.
+- `finished_early` is judged by the latest-ended session of the task: an earlier early stop does not count once a later session ran to its planned end.
+- A routine that asks for no check-in (`none`, `reminder_only`) shows `done` after its end. This is a display rule, not confirmed by evidence.
+- `missed` for a row with no plan task, or a planned task left unstarted, is a display label only. It is never a fault point; faults rest on the hard facts handled by `rules`.
+- `leave_requested` is reserved and unused: a leave is granted at once, so no rule yields it.
+- Known gap: meal matching uses the weekday meal windows; weekend meal-window overrides are not applied.
