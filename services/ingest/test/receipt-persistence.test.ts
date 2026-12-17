@@ -224,6 +224,31 @@ describe.skipIf(!url)("receipts and raw mail (PostgreSQL)", () => {
     await second.close();
   });
 
+  it("remembers a test transaction across a restart, whatever its state", async () => {
+    const first = await openIngestStores(url!, ring);
+    const test = record({
+      id: "rp-test",
+      messageId: "<rp-test@bank.test>",
+      testRead: true,
+      bankTransactionRef: "RPTEST1",
+      fields: { ...fields, bankTransactionRef: "RPTEST1" },
+    });
+    await first.receipts.save(test);
+    await first.close();
+
+    const second = await openIngestStores(url!, ring);
+    const store = second.receipts;
+    expect(await store.findById("rp-test")).toEqual(test);
+    expect((await store.findTestReadByRef(USER, "RPTEST1"))?.id).toBe("rp-test");
+    expect((await store.findByMessageId(USER, "<rp-test@bank.test>"))?.id).toBe("rp-test");
+    expect(await store.listTestReadRefs(USER)).toEqual(["RPTEST1"]);
+    expect(await store.findTestReadByRef(OTHER, "RPTEST1")).toBeNull();
+    expect(await store.listTestReadRefs(OTHER)).toEqual([]);
+    // One test receipt per user and bank reference, whatever races.
+    await expect(store.save({ ...test, id: "rp-test-twin" })).rejects.toThrow();
+    await second.close();
+  });
+
   it("isolates users in every lookup and with row-level security", async () => {
     const stores = await openIngestStores(url!, ring);
     const store = stores.receipts;

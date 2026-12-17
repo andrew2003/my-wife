@@ -3,7 +3,7 @@
  * runs as `ingest_app` scoped to one user. Two lookups have no user: by receipt id, which may
  * read only that row, and the unpublished events, which may read only rows that owe one. Mail text is stored sealed and is never logged.
  */
-import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { EventEnvelope } from "@my-wife/contracts";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { createDb } from "@my-wife/service-kit";
@@ -39,16 +39,18 @@ const toRow = (r: ReceiptRecord) => ({
   fields: r.fields ?? null,
   pairKey: r.pairKey ?? null,
   pairedReceiptId: r.pairedReceiptId ?? null,
+  testRead: r.testRead ?? false,
   mailKept: r.mail !== undefined,
   pendingEvent: r.pendingEvent ?? null,
 });
 
 function toRecord(row: typeof receipt.$inferSelect): ReceiptRecord {
   const { id, userId, state, messageId, sender, sizeBytes, receivedAt, dkimResult } = row;
-  const { mailKept: _kept, seq: _seq, ...all } = row;
+  const { mailKept: _kept, seq: _seq, testRead, ...all } = row;
   const present = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== null));
   return {
     ...present,
+    ...(testRead ? { testRead } : {}),
     id,
     userId,
     state: state as ReceiptRecord["state"],
@@ -114,7 +116,7 @@ export function createDrizzleReceiptStore(db: NodePgDatabase, ring?: Keyring): I
   /** The first or the latest inserted receipt of the user that matches. */
   const findOne = (
     userId: string,
-    column: "messageId" | "bankTransactionRef" | "pairKey",
+    column: "bankTransactionRef" | "pairKey",
     value: string,
     states: ReceiptRecord["state"][],
     order: typeof asc,
@@ -135,9 +137,41 @@ export function createDrizzleReceiptStore(db: NodePgDatabase, ring?: Keyring): I
       return withMail(tx, row);
     });
 
+  const testReads = (userId: string) => and(eq(receipt.userId, userId), eq(receipt.testRead, true));
+
   return {
     findByMessageId: (userId, messageId) =>
-      findOne(userId, "messageId", messageId, ["parsed", "duplicate"], asc),
+      asUser(userId, async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(receipt)
+          .where(
+            and(
+              eq(receipt.userId, userId),
+              eq(receipt.messageId, messageId),
+              or(inArray(receipt.state, ["parsed", "duplicate"]), eq(receipt.testRead, true)),
+            ),
+          )
+          .orderBy(desc(receipt.testRead), asc(receipt.seq))
+          .limit(1);
+        return withMail(tx, row);
+      }),
+    findTestReadByRef: (userId, ref) =>
+      asUser(userId, async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(receipt)
+          .where(and(testReads(userId), eq(receipt.bankTransactionRef, ref)));
+        return withMail(tx, row);
+      }),
+    listTestReadRefs: (userId) =>
+      asUser(userId, async (tx) => {
+        const rows = await tx
+          .select({ ref: receipt.bankTransactionRef })
+          .from(receipt)
+          .where(testReads(userId));
+        return rows.flatMap(({ ref }) => (ref ? [ref] : []));
+      }),
     findParsedByRef: (userId, ref) => findOne(userId, "bankTransactionRef", ref, ["parsed"], asc),
     findHeldByPairKey: (userId, pairKey) => findOne(userId, "pairKey", pairKey, ["parsing"], desc),
     findParsedByPairKey: (userId, pairKey) => findOne(userId, "pairKey", pairKey, ["parsed"], desc),

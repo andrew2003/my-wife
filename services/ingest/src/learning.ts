@@ -2,9 +2,16 @@ import { aiEvents, SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import { publishOwed, saveAndPublish } from "./outbox";
 import { answerTestCheck, mayBeTestReceipt } from "./test-check";
 import { assertTransition } from "./receipt-state";
+import { withRefLock } from "./ref-lock";
 import type { PipelineDeps } from "./pipeline";
 import type { ReceiptRecord } from "./store";
-import { llmReadAttempts, READ_REQUESTED_UNANNOUNCED, stepAt, withSteps } from "./unknown-pipeline";
+import {
+  llmReadAttempts,
+  READ_REQUESTED_UNANNOUNCED,
+  stepAt,
+  withSteps,
+  type StepRecord,
+} from "./unknown-pipeline";
 import {
   parseAmountVnd,
   toUtcIso,
@@ -146,7 +153,8 @@ function amountAppears(amount: number, body: string): boolean {
   );
 }
 
-const refAppears = (ref: string, body: string) =>
+/** Whether the reference is written in the mail as a whole token. */
+export const refAppears = (ref: string, body: string) =>
   new RegExp(`(?<![A-Za-z0-9])${escapeRe(ref)}(?![A-Za-z0-9])`).test(body);
 
 export type LlmReadVerdict = { ok: true; read: VerifiedRead } | { ok: false; reason: string };
@@ -371,9 +379,17 @@ export async function handleTemplateReadResult(
     record.llmRead
   )
     return;
+  // The mail itself was read as a test transaction since this copy arrived.
+  if (record.messageId) {
+    const seen = await deps.store.findByMessageId(record.userId, record.messageId);
+    if (seen?.testRead) {
+      await publishOwed(deps, seen);
+      await saveDuplicate(deps, record, stepAt("deduplicate_message", "duplicate", now));
+      return;
+    }
+  }
   // Read before anything is decided or written.
   const settings = await learningSettings(deps, record.userId);
-  const emit = emitter(deps, record.userId, now);
   const verdict = verifyLlmRead({
     fields,
     confidence,
@@ -419,51 +435,70 @@ export async function handleTemplateReadResult(
     else await saveAndPublish(deps, unread, unknown());
     return;
   }
-  // Step 6: the bank reference may already be booked from another mail.
+  // Step 6: the bank reference may already be booked, or read as the test, from another mail.
   const ref = verdict.read.fields.bankTransactionRef;
-  if (await deps.store.findParsedByRef(record.userId, ref)) {
-    assertTransition(record.state, "duplicate");
-    const { mail: _mail, pendingEvent: _stale, ...rest } = record;
-    await deps.store.save(
-      withSteps(
-        { ...rest, state: "duplicate" as const, bankTransactionRef: ref },
+  const isTest = await withRefLock(record.userId, ref, async (): Promise<boolean | null> => {
+    const seen =
+      (await deps.store.findTestReadByRef(record.userId, ref)) ??
+      (await deps.store.findParsedByRef(record.userId, ref));
+    if (seen) {
+      await publishOwed(deps, seen);
+      await saveDuplicate(
+        deps,
+        { ...record, bankTransactionRef: ref },
         received,
         stepAt("verify", "pass", now),
         stepAt("deduplicate_reference", "duplicate", now),
-      ),
+      );
+      return null;
+    }
+    // A verified read replaces the earlier failure: nothing older is announced any more.
+    const { pendingEvent: _stale, ...current } = record;
+    const verified = withSteps(
+      { ...current, llmRead: verdict.read },
+      received,
+      stepAt("verify", "pass", now),
+      stepAt("deduplicate_reference", "pass", now),
+      stepAt("learn", "parser_generated", now),
     );
-    return;
-  }
-  // A test receipt is only read: it keeps the verified fields and waits for the user.
-  const isTest =
-    record.senderKey !== undefined &&
-    (await answerTestCheck(deps, emit, {
-      receiptId,
-      userId: record.userId,
-      senderKey: record.senderKey,
-      accountTail: verdict.read.fields.bankAccountHint,
-      receivedAt: new Date(record.receivedAt),
-      readAt: now,
-    }));
-  // A verified read replaces the earlier failure: nothing older is announced any more.
-  const { pendingEvent: _stale, ...current } = record;
-  const verified = withSteps(
-    { ...current, llmRead: verdict.read },
-    received,
-    stepAt("verify", "pass", now),
-    stepAt("deduplicate_reference", "pass", now),
-    stepAt("learn", "parser_generated", now),
-  );
-  // Unknown spend held back for a test check that this receipt turned out not to answer. It is
-  // owed only while the user has yet to confirm: otherwise the receipt is booked right away.
-  const owed =
-    !isTest &&
-    settings.firstConfirmation &&
-    record.steps?.some((s) => s.outcome === READ_REQUESTED_UNANNOUNCED);
-  if (owed) await saveAndPublish(deps, verified, unknown());
-  else await deps.store.save(verified);
-  if (!isTest && !settings.firstConfirmation)
+    // A test receipt is only read: it keeps the verified fields and waits for the user.
+    const answered =
+      record.senderKey !== undefined &&
+      (await answerTestCheck(
+        deps,
+        (type, payload) => envelope(deps, record.userId, now, type, payload),
+        {
+          userId: record.userId,
+          senderKey: record.senderKey,
+          accountTail: verdict.read.fields.bankAccountHint,
+          receivedAt: new Date(record.receivedAt),
+          readAt: now,
+        },
+        { record: { ...verified, bankTransactionRef: ref }, undo: record },
+      ));
+    if (answered) return true;
+    // Unknown spend held back for a test check that this receipt turned out not to answer. It
+    // is owed only while the user has yet to confirm: otherwise the receipt is booked at once.
+    const owed =
+      settings.firstConfirmation &&
+      record.steps?.some((s) => s.outcome === READ_REQUESTED_UNANNOUNCED);
+    if (owed) await saveAndPublish(deps, verified, unknown());
+    else await deps.store.save(verified);
+    return false;
+  });
+  if (isTest === false && !settings.firstConfirmation)
     await confirmTemplateRead(deps, record.userId, receiptId, now);
+}
+
+/** Closes a waiting receipt as a repeat: nothing of it is booked, asked or kept owed. */
+async function saveDuplicate(
+  deps: PipelineDeps,
+  record: ReceiptRecord,
+  ...steps: StepRecord[]
+): Promise<void> {
+  assertTransition(record.state, "duplicate");
+  const { mail: _mail, pendingEvent: _stale, ...rest } = record;
+  await deps.store.save(withSteps({ ...rest, state: "duplicate" as const }, ...steps));
 }
 
 /**
@@ -498,8 +533,14 @@ export async function confirmTemplateRead(
   receiptId: string,
   now: Date,
 ): Promise<ConfirmResult> {
-  const record = await deps.store.findById(receiptId);
+  let record = await deps.store.findById(receiptId);
   if (!record || record.userId !== userId) return { ok: false, code: "not_found" };
+  // The announcement of a test read still owed must not be replaced by the booking.
+  if (record.testRead && record.state === "needs_confirmation" && record.pendingEvent) {
+    await publishOwed(deps, record);
+    const { pendingEvent: _sent, ...published } = record;
+    record = published;
+  }
   // Confirmed before, but the announcement failed: confirming again sends it.
   if (record.state === "parsed" && record.pendingEvent) {
     await publishOwed(deps, record);
@@ -509,7 +550,9 @@ export async function confirmTemplateRead(
   if (!read || record.state !== "needs_confirmation" || !deps.learning)
     return { ok: false, code: "no_verified_read" };
   const ref = read.fields.bankTransactionRef;
-  if (await deps.store.findParsedByRef(userId, ref)) return { ok: false, code: "duplicate_ref" };
+  const test = await deps.store.findTestReadByRef(userId, ref);
+  if ((test && test.id !== receiptId) || (await deps.store.findParsedByRef(userId, ref)))
+    return { ok: false, code: "duplicate_ref" };
   assertTransition(record.state, "parsed");
 
   if (record.senderKey && record.fingerprint) {
