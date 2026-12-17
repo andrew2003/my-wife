@@ -5,6 +5,7 @@ import {
   type SettingKey,
 } from "@my-wife/contracts";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { placeDraftCategories } from "./account-changes";
 import { currentWeekIndex } from "./cycle-week";
 import { localDate, timeZoneFrom } from "./onboarding";
 
@@ -81,7 +82,11 @@ export function createNextCycleDrafter(deps: NextCycleDeps) {
         input.userId,
         {
           cycle,
-          categories: record.categories.map((c) => ({ ...c, id: deps.newId() })),
+          // Accounts entered since the approval are used from this draft on.
+          categories: placeDraftCategories(
+            record.categories.map((c) => ({ ...c, id: deps.newId() })),
+            record.accounts,
+          ),
           ...(record.plan ? { plan: structuredClone(record.plan) } : {}),
           announced: false,
         },

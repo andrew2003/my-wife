@@ -188,6 +188,7 @@ describe("wishlist routes with savings", () => {
     const NOW = new Date("2026-03-05T10:00:00Z");
     let n = 0;
     await createOnboardingHandler({
+      sampleAccounts: true,
       store,
       locale: "en",
       now: () => NOW,

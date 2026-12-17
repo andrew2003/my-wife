@@ -114,6 +114,7 @@ async function seeded(settings: Record<string, unknown> = {}) {
   let n = 0;
   const newId = () => `id-${++n}`;
   await createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => NOW,

@@ -27,6 +27,7 @@ async function seeded(opts: { hours?: number; amount?: number } = {}) {
   let n = 0;
   const newId = () => `id-${++n}`;
   await createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => NOW,

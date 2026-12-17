@@ -48,6 +48,7 @@ async function seeded(settings: Partial<Record<SettingKey, unknown>> = {}) {
   let n = 0;
   const newId = () => `id-${++n}`;
   await createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => NOW,

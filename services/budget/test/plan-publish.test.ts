@@ -36,6 +36,7 @@ async function setup() {
   let n = 0;
   const newId = () => `id-${++n}`;
   await createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => NOW,
@@ -174,6 +175,7 @@ describe("POST /budget/weekly-plan", () => {
     const store = new MemorySampleBudgetStore();
     let n = 0;
     await createOnboardingHandler({
+      sampleAccounts: true,
       store,
       locale: "en",
       now: () => NOW,

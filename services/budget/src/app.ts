@@ -10,7 +10,8 @@ import {
   type SettingKey,
 } from "@my-wife/contracts";
 import { createBalanceCheck, MemoryBalanceSnapshotStore } from "./balance-check";
-import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
+import { createServiceApp, type ServiceAppOptions, type ServiceDeps } from "@my-wife/service-kit";
+import { registerAccountRoutes } from "./account-routes";
 import { createReceiptHandler } from "./accounts";
 import { createBankEventHandler } from "./bank-event-wiring";
 import { createForeignCardHandler } from "./foreign-card";
@@ -74,6 +75,10 @@ export const SERVICE_NAME = "budget";
 
 export type BudgetDeps = ServiceDeps & {
   store?: SampleBudgetStore;
+  /** Made-up accounts in every new draft; only for the demo and tests (MW-379). */
+  sampleAccounts?: boolean;
+  /** Where the JSON logs go instead of stdout (tests). */
+  logStream?: ServiceAppOptions["logStream"];
   /** Time is a parameter so tests can simulate it. */
   now?: () => Date;
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
@@ -97,6 +102,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     name: SERVICE_NAME,
     logLevel: config.logLevel,
     nats: deps.nats,
+    logStream: deps.logStream,
   });
   const store = deps.store ?? new MemorySampleBudgetStore();
   const now = deps.now ?? (() => new Date());
@@ -107,7 +113,9 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings,
+    sampleAccounts: deps.sampleAccounts,
   });
+  registerAccountRoutes(app, { store, now, newId: randomUUID });
   // Event consumers are wired by main.ts (NATS) and the dev runner.
   app.decorate("onOnboardingStepCompleted", onOnboardingStepCompleted);
   const confirmAccount = createReceiptHandler({ store, now });
@@ -736,6 +744,14 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     if (!isPlanSigned(record)) {
       return reply.code(409).send({ ok: false, error: { code: "budget.plan_not_signed" } });
+    }
+    // A draft that still waits for an account gets no transfer list and no QR code.
+    const entered = new Set(record.accounts.map((a) => a.id));
+    if (
+      record.cycle.state === "draft" &&
+      record.categories.some((c) => !entered.has(c.bankAccountId))
+    ) {
+      return reply.code(409).send({ ok: false, error: { code: "budget.plan_invalid" } });
     }
     const destinations = new Map<string, BankDestination>();
     for (const account of record.accounts) {

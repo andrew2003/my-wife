@@ -208,6 +208,7 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
     publish,
     readSettings: deps.readSettings,
     template: DEMO_BUDGET_TEMPLATE,
+    sampleAccounts: true,
     sequence: DEMO_CYCLE_SEQUENCE,
   })({
     id: `demo-seed-${userId}`,

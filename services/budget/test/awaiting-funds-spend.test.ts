@@ -44,6 +44,7 @@ async function seeded(o: SeedOptions = {}) {
   const store = new MemorySampleBudgetStore();
   let n = 0;
   await createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => NOW,

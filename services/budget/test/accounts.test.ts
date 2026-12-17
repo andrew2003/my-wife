@@ -7,6 +7,7 @@ async function seeded() {
   const store = new MemorySampleBudgetStore();
   let n = 0;
   const onboarding = createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => new Date("2026-03-02T10:00:00Z"),
