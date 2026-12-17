@@ -46,6 +46,8 @@ export const ConsentRequestSchema = z.object({
   kind: ConsentKindSchema,
   textVersion: z.number().int().positive(),
 });
+/** `POST /consents` (ADR 0071): the stored consent, or `identity.consent_text_outdated` and other refusals. */
+export const ConsentGrantResponseSchema = okOrError(z.object({ consent: ConsentRecordSchema }));
 export const ConsentListResponseSchema = okOrError(z.object({ consents: z.array(ConsentRecordSchema) }));
 
 export const SaveKeyRequestSchema = SaveLlmKeyRequestSchema;
