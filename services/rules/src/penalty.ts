@@ -251,6 +251,8 @@ export type PenaltyServiceDeps = {
   contractStore?: Pick<ContractStore, "findSigned">;
   /** Contract id of the user's open cycle; used by entries that carry no cycle id. */
   currentContractId?: (userId: string, now: Date) => string | null;
+  /** Contract id in force at a past instant; used to date withdrawal entries. */
+  contractIdAt?: (userId: string, at: Date) => string | null;
   publish?: (event: EventEnvelope) => void | Promise<void>;
   /** Penalty settings in force for the user; registry defaults when absent. */
   readSettings?: (userId: string) => Promise<PenaltySettings>;
@@ -660,8 +662,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     /**
      * Consumes `penalty_savings.withdrawal_detected`: money left the penalty savings account.
      * The user repays it and pays `penalty.withdrawal_extra_percent` extra, so one flagged
-     * `withdrawal` entry of repayment plus extra is issued (suspended during the trial, like
-     * every penalty). Once per bank transaction, or per event when a balance reconciliation
+     * `withdrawal` entry of repayment plus extra is issued. Contract, trial status and due date
+     * follow the time of the withdrawal (`occurredAt`), however late it arrives: one made
+     * before the trial ended is suspended. Once per bank transaction, or per event when a balance reconciliation
      * found it without one. It is not taken from the want list and creates no debt.
      */
     async onWithdrawalDetected(event: EventEnvelope, now: Date): Promise<OverspendResult> {
@@ -685,21 +688,25 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       if (result.totalVnd <= 0) {
         return { status: "none", warnOnly: false, amountVnd: 0, duplicate: false };
       }
+      // Never later than now: a clock that is ahead must not move the entry into the future.
+      const occurred = Date.parse(event.occurredAt);
+      const at = new Date(occurred < now.getTime() ? occurred : now.getTime());
+      // No state check: the trial may have ended or settled by the time the report arrives;
+      // the trial job settles an entry added late.
       const trial = deps.trialStore.find(userId);
-      const inTrial =
-        trial !== undefined && trial.state === "active" && now.getTime() < Date.parse(trial.endsAt);
+      const inTrial = trial !== undefined && at.getTime() < Date.parse(trial.endsAt);
       const id = newId();
       const entry: PenaltyLedgerEntry = {
         id,
         source: "withdrawal",
         amountVnd: result.totalVnd,
         status: inTrial ? "suspended" : "due",
-        dueDate: new Date(now.getTime() + dueDays * DAY_MS).toISOString(),
+        dueDate: new Date(at.getTime() + dueDays * DAY_MS).toISOString(),
         transferCode: `MW-PH-WD-${(p.transactionId ?? event.id).replace(/-/g, "").slice(0, 8)}`,
         sourceKey,
         auditRefs: [],
         issuedAt: now.toISOString(),
-        contractId: deps.currentContractId?.(userId, now) ?? null,
+        contractId: deps.contractIdAt?.(userId, at) ?? null,
         flagged: true,
       };
       const audit: PenaltyAuditRecord = {
@@ -711,6 +718,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
           sourceEventId: event.id,
           sourceKey,
           flagged: true,
+          occurredAt: at.toISOString(),
           bankAccountId: p.bankAccountId,
           transactionId: p.transactionId,
           detectedBy: p.detectedBy,
