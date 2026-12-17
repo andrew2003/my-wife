@@ -12,6 +12,7 @@ export {
   type PushService,
   type PushStore,
 } from "./push/push-service";
+export { createPushFromEnv } from "./push/wiring";
 export {
   menuEntries,
   registerCommandMenus,

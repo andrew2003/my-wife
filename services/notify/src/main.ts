@@ -6,6 +6,8 @@ import { createDrizzleChannelStores } from "./channels/drizzle-channel-store";
 import { channelSecretKey, createChannelServices, webhookBaseUrl } from "./channels/wiring";
 import { startNotifyConsumer } from "./consumer";
 import { migrate } from "./migrate";
+import { createDrizzlePushStore } from "./push/drizzle-push-store";
+import { createPushFromEnv } from "./push/wiring";
 
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
@@ -33,8 +35,18 @@ const channels =
         log: (msg) => console.log(JSON.stringify({ service: SERVICE_NAME, msg })),
       })
     : undefined;
-const app = await createApp(config, { nats, actionItems, ...channels });
+// Web push needs the VAPID keys and the key that seals subscriptions (ADR 0069).
+const push =
+  database &&
+  createPushFromEnv(process.env, {
+    secretKey,
+    store: createDrizzlePushStore(database.db),
+    now: () => new Date(),
+    log: (msg) => console.log(JSON.stringify({ service: SERVICE_NAME, msg })),
+  });
+const app = await createApp(config, { nats, actionItems, push, ...channels });
 if (!channels) app.log.warn("SECRETS_MASTER_KEY is not set; chat channels are disabled");
+if (!push) app.log.warn("web push is not configured; push routes answer notify.push_unavailable");
 const consumer = await startNotifyConsumer({
   nats,
   prefix: config.natsSubjectPrefix,

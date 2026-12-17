@@ -29,7 +29,7 @@ import { InvalidPushEndpointError, type PushService } from "./push/push-service"
 export const SERVICE_NAME = "notify";
 
 export type NotifyDeps = ServiceDeps & {
-  /** Web push; routes are mounted only when given. */
+  /** Web push; without it the push routes answer `notify.push_unavailable`. */
   push?: PushService;
   /** Per-user Telegram bots (ADR 0022); routes are mounted only when given. */
   telegramBots?: TelegramBotService;
@@ -328,42 +328,55 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   }
 
   const push = deps.push;
-  if (push) {
-    const userOf = (header: unknown) => (typeof header === "string" && header ? header : null);
+  const userOfPush = (header: unknown) => (typeof header === "string" && header ? header : null);
+  /** The signed-in user and the push service, or the refusal already sent. */
+  const pushContext = (req: FastifyRequest, reply: FastifyReply) => {
+    const userId = userOfPush(req.headers["x-user-id"]);
+    if (!userId) {
+      void reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+    } else if (!push) {
+      void reply.code(503).send({ ok: false, error: { code: "notify.push_unavailable" } });
+    } else {
+      return { userId, push };
+    }
+    return null;
+  };
 
-    app.post("/push/subscriptions", async (req, reply) => {
-      const userId = userOf(req.headers["x-user-id"]);
-      if (!userId)
-        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
-      const parsed = PushSubscriptionRequestSchema.safeParse(req.body);
-      if (!parsed.success) {
+  // Only the public key: the private key stays inside the push service.
+  app.get("/push/public-key", async (req, reply) => {
+    const ctx = pushContext(req, reply);
+    if (!ctx) return reply;
+    return { ok: true, data: { publicKey: ctx.push.publicKey } };
+  });
+
+  app.post("/push/subscriptions", async (req, reply) => {
+    const ctx = pushContext(req, reply);
+    if (!ctx) return reply;
+    const parsed = PushSubscriptionRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ ok: false, error: { code: "notify.invalid_subscription" } });
+    }
+    try {
+      const { id } = await ctx.push.subscribe(ctx.userId, parsed.data);
+      return reply.code(201).send({ ok: true, data: { id } });
+    } catch (err) {
+      if (err instanceof InvalidPushEndpointError) {
         return reply.code(400).send({ ok: false, error: { code: "notify.invalid_subscription" } });
       }
-      try {
-        const { id } = await push.subscribe(userId, parsed.data);
-        return reply.code(201).send({ ok: true, data: { id } });
-      } catch (err) {
-        if (err instanceof InvalidPushEndpointError) {
-          return reply
-            .code(400)
-            .send({ ok: false, error: { code: "notify.invalid_subscription" } });
-        }
-        throw err;
-      }
-    });
+      throw err;
+    }
+  });
 
-    app.delete("/push/subscriptions", async (req, reply) => {
-      const userId = userOf(req.headers["x-user-id"]);
-      if (!userId)
-        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
-      const parsed = UnsubscribeSchema.safeParse(req.body);
-      if (!parsed.success) {
-        return reply.code(400).send({ ok: false, error: { code: "notify.invalid_subscription" } });
-      }
-      await push.unsubscribe(userId, parsed.data.endpoint);
-      return reply.code(204).send();
-    });
-  }
+  app.delete("/push/subscriptions", async (req, reply) => {
+    const ctx = pushContext(req, reply);
+    if (!ctx) return reply;
+    const parsed = UnsubscribeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ ok: false, error: { code: "notify.invalid_subscription" } });
+    }
+    await ctx.push.unsubscribe(ctx.userId, parsed.data.endpoint);
+    return reply.code(204).send();
+  });
   return app;
 }
 

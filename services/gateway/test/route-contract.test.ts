@@ -72,6 +72,9 @@ import {
   WeeklyReviewResponseSchema,
   SyncStatusResponseSchema,
   UpdateSettingResponseSchema,
+  PushPublicKeyResponseSchema,
+  PushSubscriptionRequestSchema,
+  PushSubscriptionResponseSchema,
 } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 
@@ -396,7 +399,20 @@ const WEB_ROUTES: WebRoute[] = [
       { status: 429, error: { code: "notify.too_many_attempts" } },
     ],
   })),
-  r("POST", "/api/push/subscriptions", "notify"),
+  {
+    ...r("GET", "/api/push/public-key", "notify", PushPublicKeyResponseSchema, {
+      publicKey: "BAb",
+    }),
+    errors: [{ status: 503, error: { code: "notify.push_unavailable" } }],
+  },
+  {
+    ...r("POST", "/api/push/subscriptions", "notify", PushSubscriptionResponseSchema, { id: "p1" }),
+    request: {
+      schema: PushSubscriptionRequestSchema,
+      body: { endpoint: "https://push.example.test/1", keys: { p256dh: "BAb", auth: "a" } },
+    },
+    errors: [{ status: 400, error: { code: "notify.invalid_subscription" } }],
+  },
   // ingest
   r("GET", "/api/ingest/bank-mail-settings", "ingest"),
   r("PUT", "/api/ingest/bank-mail-settings/:accountId", "ingest"),
