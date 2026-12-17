@@ -1,4 +1,4 @@
-import type { ReceiptState } from "@my-wife/contracts";
+import type { EventEnvelope, ReceiptState } from "@my-wife/contracts";
 import type { VerifiedRead } from "./learning";
 import type { ParsedFields } from "./templates";
 import type { StepRecord } from "./unknown-pipeline";
@@ -52,7 +52,11 @@ export type ReceiptRecord = {
    * store keeps it encrypted, in the raw mail archive.
    */
   mail?: { subject: string; body: string };
+  /** The event announcing this receipt, kept until it has been published. */
+  pendingEvent?: EventEnvelope;
 };
+
+export type PendingEvent = { userId: string; receiptId: string; event: EventEnvelope };
 
 /**
  * Persistence port. The PostgreSQL implementation backs `findParsedByRef` with a unique index
@@ -71,6 +75,10 @@ export interface IngestStore {
   findById(receiptId: string): Promise<ReceiptRecord | null>;
   /** Inserts the record, or replaces the one with the same id. */
   save(record: ReceiptRecord): Promise<void>;
+  /** Events not yet published, of every user, in the order the receipts were stored. */
+  listPendingEvents(): Promise<PendingEvent[]>;
+  /** Marks this event published; another user or a newer event of the receipt is untouched. */
+  clearPendingEvent(userId: string, receiptId: string, eventId: string): Promise<void>;
   /** Archives the mail of a receipt, or replaces the one of the same receipt. */
   saveRawMail(mail: RawMail): Promise<void>;
   /** The archived mail of a receipt of this user; it outlives `ReceiptRecord.mail`. */
@@ -134,6 +142,20 @@ export class MemoryIngestStore implements IngestStore {
     const at = this.records.findIndex((r) => r.id === record.id);
     if (at >= 0) this.records[at] = { ...record };
     else this.records.push({ ...record });
+  }
+
+  async listPendingEvents() {
+    return this.records.flatMap(({ userId, id: receiptId, pendingEvent: event }) =>
+      event ? [{ userId, receiptId, event }] : [],
+    );
+  }
+
+  async clearPendingEvent(userId: string, receiptId: string, eventId: string) {
+    const at = this.records.findIndex((r) => r.id === receiptId && r.userId === userId);
+    const record = this.records[at];
+    if (record?.pendingEvent?.id !== eventId) return;
+    const { pendingEvent: _published, ...rest } = record;
+    this.records[at] = rest;
   }
 
   size(): number {
