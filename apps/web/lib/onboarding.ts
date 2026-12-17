@@ -115,7 +115,7 @@ const STEP_ITEMS: Record<number, readonly OnboardingStep[]> = {
   1: ["tour"],
   2: ["qa_templates"],
   3: ["connect_channel", "llm_key", "time_zone", "notifications_camera_install", "do_not_disturb"],
-  4: ["mail_forwarding"],
+  4: ["receipt_email_commitment", "forwarding_confirmation", "mail_forwarding"],
   5: ["sign_contract"],
 };
 const STEP_NUMBERS = [1, 2, 3, 4, 5] as const;

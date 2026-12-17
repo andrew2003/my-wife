@@ -158,6 +158,8 @@ describe("resume step and done numbers", () => {
     "time_zone",
     "notifications_camera_install",
     "do_not_disturb",
+    "receipt_email_commitment",
+    "forwarding_confirmation",
     "mail_forwarding",
     "sign_contract",
   ] as const;
@@ -172,6 +174,8 @@ describe("resume step and done numbers", () => {
     // Identity would answer `mail_forwarding` here.
     ["step 3 not continued", progress("do_not_disturb", "mail_forwarding", "sign_contract"), 3],
     ["bank mail open", progress("mail_forwarding", "sign_contract"), 4],
+    ["the receipt commitment open", progress("receipt_email_commitment", "sign_contract"), 4],
+    ["forwarding not confirmed", progress("forwarding_confirmation", "sign_contract"), 4],
     ["only the contract open", progress("sign_contract"), 5],
     ["nothing open", progress(), 5],
     [
@@ -207,6 +211,8 @@ describe("resume step and done numbers", () => {
         item("llm_key", "done", true),
         item("notifications_camera_install", "done", true),
         item("time_zone", "done", true),
+        item("receipt_email_commitment", "done", false),
+        item("forwarding_confirmation", "done", false),
         item("mail_forwarding", "done", true),
         item("do_not_disturb", "done", false),
         item("sign_contract", "done", true),
