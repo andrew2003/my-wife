@@ -138,6 +138,14 @@ const runner: Runner = await startAll(config, {
   notify: demoFakes?.notify,
 });
 notifyAt.url = runner.urls.notify;
+// As in schedule's main.ts: an ended work session is announced, which also ends its monitoring.
+const sessionEndTimer = setInterval(() => {
+  runner
+    .runSessionJob(now())
+    .catch((err: unknown) =>
+      console.error(JSON.stringify({ msg: "session end failed", error: String(err) })),
+    );
+}, 5_000);
 // As in budget's main.ts. Without Redis it only logs and waits; DEV_RUNNER_NO_REDIS turns it off.
 const unknownDeadlines = process.env.DEV_RUNNER_NO_REDIS
   ? undefined
@@ -178,6 +186,7 @@ console.log(
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(cycleCloseTimer);
+    clearInterval(sessionEndTimer);
     void Promise.resolve(unknownDeadlines?.stop())
       .then(() => Promise.all([runner.stop(), demoLogin?.stop(), demoFakes?.stop()]))
       .then(() => nats?.drain());
