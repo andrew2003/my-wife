@@ -214,7 +214,7 @@ export async function processInbound(
     return finish(authedMail);
   }
 
-  // 1. Authenticate: a valid DKIM signature of the mapped bank domain is required.
+  // 1. Authenticate: a valid DKIM signature and a sender of the admin map are required.
   const senderMap = from ? await loadSenderMap(deps.senderMap, user.userId) : [];
   const entry = senderMap.find((e) => e.senderAddress.toLowerCase() === from);
   const verdict = await deps.verifyDkim(mail.raw);
@@ -232,6 +232,11 @@ export async function processInbound(
       rejectReason: "dkim_invalid",
     });
   }
+  if (!entry) {
+    // Outside the admin map: announced only, neither the mail nor a receipt is stored.
+    await emit("receipt.rejected", { receiptId, reason: "sender_unknown", sender: from });
+    return { state: "rejected", receiptId, reason: "sender_unknown" };
+  }
   const authed = { ...base, dkimResult: "pass" as const };
 
   // 2. Deduplicate by Message-ID. A redelivery also publishes what the first one still owes.
@@ -241,13 +246,13 @@ export async function processInbound(
     return finish({ ...authed, state: "duplicate" });
   }
 
-  // 3. Fingerprint the template; an unmapped sender or unknown layout is not parsed.
+  // 3. Fingerprint the template; an unknown layout is not parsed.
   const fingerprint = fingerprintTemplate({ sender: from, subject, body });
-  const staticTemplate = entry
-    ? deps.templates.find((t) => t.senderKey === entry.senderKey && t.fingerprint === fingerprint)
-    : undefined;
+  const staticTemplate = deps.templates.find(
+    (t) => t.senderKey === entry.senderKey && t.fingerprint === fingerprint,
+  );
   const learned =
-    !staticTemplate && entry && deps.learning
+    !staticTemplate && deps.learning
       ? await deps.learning.templates.find(user.userId, entry.senderKey, fingerprint)
       : null;
   const template =
@@ -259,7 +264,7 @@ export async function processInbound(
   // A model read will follow and may show the transaction of a waiting test check, or one
   // that was already read as the test.
   const mayBeTest =
-    entry && deps.learning && (!template || learned)
+    deps.learning && (!template || learned)
       ? (await mayBeTestReceipt(deps, {
           userId: user.userId,
           senderKey: entry.senderKey,
@@ -287,10 +292,10 @@ export async function processInbound(
       await emit("receipt.unknown", {
         receiptId,
         templateFingerprint: fingerprint,
-        sender: entry?.senderKey ?? from,
+        sender: entry.senderKey,
       });
     }
-    if (entry && deps.learning) {
+    if (deps.learning) {
       await emit("template.read_requested", { receiptId, templateFingerprint: fingerprint });
     }
     return finish(
@@ -299,19 +304,19 @@ export async function processInbound(
           ...authed,
           state: "needs_confirmation" as const,
           fingerprint,
-          ...(entry ? { senderKey: entry.senderKey } : {}),
+          senderKey: entry.senderKey,
           mail: { subject, body },
         },
         stepAt("authenticate", "pass", now),
         stepAt("deduplicate_message", "pass", now),
         stepAt("fingerprint", "unknown", now),
-        ...(entry && deps.learning
+        ...(deps.learning
           ? [stepAt("read", mayBeTest ? READ_REQUESTED_UNANNOUNCED : "requested", now)]
           : []),
       ),
     );
   };
-  if (!entry || !template) return routeToReading();
+  if (!template) return routeToReading();
 
   // 4. Parse and verify: evidence must appear verbatim in the email.
   const result = template.parse(body);
