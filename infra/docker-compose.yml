@@ -98,7 +98,13 @@ services:
   ai:
     <<: *service
     build: { context: .., dockerfile: services/ai/Dockerfile }
-    environment: { <<: *service-env, PORT: "4007" }
+    environment:
+      <<: *service-env
+      PORT: "4007"
+      # The keys that seal and open stored LLM keys. Saving a key is off without the master key.
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
+      SECRETS_KEY_ID: ${SECRETS_KEY_ID:-k1}
+      SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
   notify:
     <<: *service
     build: { context: .., dockerfile: services/notify/Dockerfile }

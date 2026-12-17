@@ -1,6 +1,7 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats, subject } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
+import { openKeyStore } from "./keys";
 import { createProvider } from "./llm";
 import { createEmailFetcher, runTemplateReadConsumer, TemplateReadService } from "./template";
 
@@ -8,7 +9,9 @@ const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const publish = async (event: { name: string; payload: unknown }) =>
   nats.publish(subject(config.natsSubjectPrefix, event.name), JSON.stringify(event));
+const keys = await openKeyStore(config.databaseUrl);
 const app = await createApp(config, {
+  keyStore: keys.store,
   nats,
   publish,
   seedSampleCommands: process.env.DEMO_LOGIN === "1",
@@ -38,6 +41,9 @@ await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
-    void app.close().then(() => nats.drain());
+    void app
+      .close()
+      .then(() => nats.drain())
+      .then(() => keys.close());
   });
 }
