@@ -8,6 +8,7 @@ const THRESHOLDS = [
   ["monitor.yawn_jaw_open_above", 0.6, [0.1, 1], [0, 1.1]],
   ["monitor.drowsy_eye_closed_above", 0.5, [0.1, 1], [0, 1.1]],
   ["monitor.drowsy_seconds", 2, [1, 10], [0, 1.5]],
+  ["monitor.camera_covered_confirm_seconds", 3, [1, 10], [0, 1.5]],
 ] as const;
 
 describe("camera analysis thresholds (ADR 0084)", () => {

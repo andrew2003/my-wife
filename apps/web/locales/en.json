@@ -432,6 +432,7 @@
   "monitor.start": "Start camera monitoring",
   "monitor.running": "Monitoring is on. Video stays on this device.",
   "monitor.denied": "Camera access was not granted.",
+  "monitor.analysis_unavailable": "Camera analysis could not start. Reload the page to try again.",
   "monitor.delegate": "Analysis mode: {delegate}",
   "wake.title": "Wake-up recorded",
   "wake.recorded": "Your wake time was recorded at {time}.",

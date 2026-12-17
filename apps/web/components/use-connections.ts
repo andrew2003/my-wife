@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChannelKind } from "@my-wife/contracts";
-import { deviceFrameAnalyzer, selectDelegate } from "../lib/camera-monitor";
+import { previewAnalyzer } from "../lib/face-analyzer";
 import type { SetupProgress } from "../lib/onboarding";
 import {
   botLinked,
@@ -176,7 +176,7 @@ export function useConnections({ active, items, refresh, googleReturn }: UseConn
         await element.play();
         return element;
       },
-      analyzer: deviceFrameAnalyzer(selectDelegate({ webglAvailable: false, forced: "cpu" })),
+      analyzer: previewAnalyzer("CPU"),
       now: () => Date.now(),
     });
     const recorded = camera.ok ? await grantCameraConsent() : camera;

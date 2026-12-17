@@ -20,7 +20,6 @@ import {
   type ConsentKind,
 } from "@my-wife/contracts";
 import type { z } from "zod";
-import type { FrameAnalyzer } from "./camera-monitor";
 import { digitsOnly } from "./money-input";
 import type { OnboardingStep, SetupProgress } from "./onboarding";
 import { CONSENT_TEXT_VERSION } from "./privacy";
@@ -490,7 +489,8 @@ export interface CameraDeps {
   getUserMedia: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   /** Shows the stream and resolves with a frame once there is one. */
   showPreview: (stream: MediaStream) => Promise<unknown>;
-  analyzer: FrameAnalyzer;
+  /** May load its model first; a rejection means the frame was not analysed. */
+  analyzer: { analyze: (frame: unknown, atMs: number) => unknown };
   now: () => number;
 }
 
@@ -505,7 +505,7 @@ const CAMERA_ERRORS: Record<string, string> = {
 export async function checkCamera(deps: CameraDeps): Promise<Outcome> {
   try {
     const stream = await deps.getUserMedia({ video: true });
-    deps.analyzer.analyze(await deps.showPreview(stream), deps.now());
+    await deps.analyzer.analyze(await deps.showPreview(stream), deps.now());
     return { ok: true };
   } catch (error) {
     return refusal(CAMERA_ERRORS[(error as Error).name] ?? "");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createCameraMonitor,
   detectWebgl,
@@ -9,10 +9,35 @@ import {
   selectDelegate,
   type Delegate,
   type DetectedEvent,
-  deviceFrameAnalyzer,
+  newEpisodes,
+  startOnce,
 } from "../lib/camera-monitor";
+import { loadCameraSettings } from "../lib/camera-settings";
+import { canvasVariance, createDeviceAnalyzer, loadFaceLandmarker } from "../lib/face-analyzer";
 import { createFrameGuardedFetch } from "../lib/frame-guard";
 import { translate, type Locale } from "../lib/i18n";
+
+/** Presence is shown only while the face model is attached; without it nothing measures it. */
+export function MonitorStatus(props: {
+  locale: Locale;
+  /** Set once the model has been attached. */
+  delegate: Delegate | null;
+  unavailable: boolean;
+  presence: "present" | "away";
+}) {
+  const { locale, delegate, unavailable, presence } = props;
+  return (
+    <p data-testid="monitor-status">
+      {translate(locale, "monitor.running")}{" "}
+      {delegate && translate(locale, "monitor.delegate", { delegate })}{" "}
+      {delegate && !unavailable && (
+        <span data-testid="presence-status" role="status">
+          {translate(locale, `monitor.presence.${presence}`)}
+        </span>
+      )}
+    </p>
+  );
+}
 
 export function CameraMonitor(props: {
   locale: Locale;
@@ -20,6 +45,8 @@ export function CameraMonitor(props: {
   forcedDelegate?: string;
   /** `monitor.heartbeat_interval_seconds`, supplied by the page. */
   heartbeatEverySeconds: number;
+  /** True during a break or pause; nothing is analysed then. */
+  paused?: boolean;
   /** Filtered events found on this device (never pixels), for counts on the screen. */
   onEvents?: (events: DetectedEvent[]) => void;
 }) {
@@ -28,42 +55,84 @@ export function CameraMonitor(props: {
   const [state, setState] = useState<"idle" | "running" | "denied">("idle");
   const [delegate, setDelegate] = useState<Delegate | null>(null);
   const [presence, setPresence] = useState<"present" | "away">("present");
+  const [unavailable, setUnavailable] = useState(false);
+  const paused = useRef(false);
+  paused.current = props.paused ?? false;
+  const release = useRef<(() => void) | null>(null);
+  const mounted = useRef(true);
+  const starting = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      release.current?.();
+      release.current = null;
+    };
+  }, []);
 
   async function start() {
     try {
+      const settings = await loadCameraSettings();
       const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      const stopTracks = () => stream.getTracks().forEach((track) => track.stop());
+      if (!mounted.current) return stopTracks();
+      release.current = stopTracks;
       if (video.current) {
         video.current.srcObject = stream;
         await video.current.play();
       }
-      const analyzer = deviceFrameAnalyzer(
-        selectDelegate({ webglAvailable: detectWebgl(), forced: forcedDelegate }),
-      );
-      setDelegate(analyzer.delegate);
-      createCameraMonitor({
+      // Covered and ended cameras are detected from the start; the face model joins when loaded.
+      const analyzer = createDeviceAnalyzer({
+        readVariance: canvasVariance(),
+        thresholds: settings.thresholds,
+      });
+      let stopped = false;
+      const seen = new Set<string>();
+      const monitor = createCameraMonitor({
         sessionId,
         heartbeatEverySeconds,
+        framesPerSecond: settings.framesPerSecond,
         // The frame stays in the page; only the analyser sees it.
         grabFrame: () => video.current,
         analyzer: {
           analyze: (frame, atMs) => {
             const found = analyzer.analyze(frame, atMs);
-            if (found.length > 0) {
-              setPresence(
-                found.some((e) => e.type === "no_face" || e.type === "camera_off")
-                  ? "away"
-                  : "present",
-              );
-              onEvents?.(found);
-            }
+            setPresence(
+              found.some((e) => !e.endedAt && (e.type === "no_face" || e.type === "camera_off"))
+                ? "away"
+                : "present",
+            );
+            const fresh = newEpisodes(seen, found);
+            if (fresh.length > 0) onEvents?.(fresh);
             return found;
           },
+          interrupt: (atMs) => analyzer.interrupt?.(atMs) ?? [],
         },
+        isPaused: () => paused.current,
         send: httpHeartbeatSender(createFrameGuardedFetch()),
         onVisibility: documentVisibility,
-      }).start();
+      });
+      release.current = () => {
+        stopped = true;
+        monitor.stop();
+        analyzer.close();
+        stopTracks();
+      };
+      monitor.start();
       setState("running");
+      loadFaceLandmarker(
+        selectDelegate({ webglAvailable: detectWebgl(), forced: forcedDelegate }),
+      ).then(
+        (loaded) => {
+          if (stopped) return loaded.landmarker.close();
+          analyzer.attach(loaded.landmarker);
+          setDelegate(loaded.delegate);
+        },
+        () => setUnavailable(true),
+      );
     } catch {
+      starting.current = false;
       setState("denied");
     }
   }
@@ -72,19 +141,19 @@ export function CameraMonitor(props: {
     <section>
       <video ref={video} muted playsInline hidden />
       {state === "idle" && (
-        <button type="button" onClick={() => void start()}>
+        <button type="button" onClick={() => void startOnce(starting, start)}>
           {translate(locale, "monitor.start")}
         </button>
       )}
       {state === "running" && (
-        <p data-testid="monitor-status">
-          {translate(locale, "monitor.running")}{" "}
-          {delegate && translate(locale, "monitor.delegate", { delegate })}{" "}
-          <span data-testid="presence-status" role="status">
-            {translate(locale, `monitor.presence.${presence}`)}
-          </span>
-        </p>
+        <MonitorStatus
+          locale={locale}
+          delegate={delegate}
+          unavailable={unavailable}
+          presence={presence}
+        />
       )}
+      {unavailable && <p role="alert">{translate(locale, "monitor.analysis_unavailable")}</p>}
       {state === "denied" && <p role="alert">{translate(locale, "monitor.denied")}</p>}
     </section>
   );
