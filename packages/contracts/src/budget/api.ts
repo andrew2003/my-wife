@@ -9,6 +9,7 @@ import {
   okOrError,
 } from "../common";
 import {
+  BankAccountSchema,
   PublicBankAccountSchema,
   BudgetCategorySchema,
   BudgetCycleSchema,
@@ -17,7 +18,7 @@ import {
   TransactionSchema,
   WeeklyLimitSchema,
 } from "./entities";
-import { AnomalyKindSchema, LearnScopeSchema, SurplusTargetSchema } from "./enums";
+import { AnomalyKindSchema, BankAccountKindSchema, LearnScopeSchema, SurplusTargetSchema } from "./enums";
 
 export const CreateCycleDraftRequestSchema = z.object({
   weeks: z.number().int().positive().optional(),
@@ -134,7 +135,37 @@ export const SurplusAllocationSchema = z.object({
 });
 export type SurplusAllocation = z.infer<typeof SurplusAllocationSchema>;
 
-export const BankAccountListResponseSchema = okOrError(z.object({ accounts: z.array(PublicBankAccountSchema) }));
+export const BankAccountListResponseSchema = okOrError(
+  z.object({ accounts: z.array(PublicBankAccountSchema) }),
+);
+
+const requiredText = (max: number) => z.string().trim().min(1).max(max);
+
+/** `POST /budget/accounts` (ADR 0076). */
+export const CreateBankAccountRequestSchema = z.object({
+  kind: BankAccountKindSchema,
+  /** The nickname the user gives the account. */
+  name: requiredText(100),
+  /** Checked against `ACCOUNT_CODE_PATTERN` and the taken codes by the service. */
+  code: requiredText(20),
+  bankBin: BankAccountSchema.shape.bankBin,
+  /** The full number. Six digits or more, so the masked view never shows all of it. */
+  accountNumber: z.string().trim().regex(/^\d{6,19}$/),
+  holderName: requiredText(100),
+  mailSender: requiredText(254),
+  mailSubjectKeyword: requiredText(200),
+});
+export type CreateBankAccountRequest = z.infer<typeof CreateBankAccountRequestSchema>;
+
+/** `PUT /budget/accounts/:id`: every field again; without a number the stored one is kept. */
+export const UpdateBankAccountRequestSchema = CreateBankAccountRequestSchema.partial({
+  accountNumber: true,
+});
+export type UpdateBankAccountRequest = z.infer<typeof UpdateBankAccountRequestSchema>;
+
+export const BankAccountResponseSchema = okOrError(z.object({ account: PublicBankAccountSchema }));
+export type BankAccountResponse = z.infer<typeof BankAccountResponseSchema>;
+export const DeleteBankAccountResponseSchema = okOrError(z.object({ accountId: IdSchema }));
 export const DebtListResponseSchema = okOrError(z.object({ debts: z.array(DebtSchema) }));
 
 /** One category with the limit of the current week (ADR 0012); follows `BudgetStatusResponse`. */

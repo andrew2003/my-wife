@@ -41,7 +41,14 @@ async function seeded(timeZone: string = HCM) {
   const publish = (e: EventEnvelope) => void published.push(e);
   let zone = timeZone;
   const setZone = (next: string) => void (zone = next);
-  await createOnboardingHandler({ store, locale: "en", now, newId, publish: () => undefined })({
+  await createOnboardingHandler({
+    sampleAccounts: true,
+    store,
+    locale: "en",
+    now,
+    newId,
+    publish: () => undefined,
+  })({
     id: "e0",
     type: "onboarding.step_completed",
     occurredAt: now().toISOString(),

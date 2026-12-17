@@ -15,6 +15,7 @@ function setup(
   let n = 0;
   let failPublish = opts.failPublish ?? false;
   const handler = createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => opts.now ?? new Date("2026-03-02T10:00:00Z"),

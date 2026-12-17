@@ -16,6 +16,7 @@ async function seeded(locale: "vi" | "en" = "en") {
   const store = new MemorySampleBudgetStore();
   let n = 0;
   await createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale,
     now: () => new Date("2026-03-02T10:00:00Z"),
@@ -100,6 +101,7 @@ describe("GET /budget/overview", () => {
     const store = new MemorySampleBudgetStore();
     let n = 0;
     await createOnboardingHandler({
+      sampleAccounts: true,
       store,
       locale: "en",
       now: () => new Date("2026-03-05T10:00:00Z"),

@@ -33,6 +33,7 @@ async function seeded(settings: Partial<Record<SettingKey, unknown>> = {}, plann
   const store = new MemorySampleBudgetStore();
   let n = 0;
   await createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => NOW,

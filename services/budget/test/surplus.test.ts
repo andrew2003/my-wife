@@ -41,6 +41,7 @@ async function setup(settings: Record<string, unknown> = {}) {
   let n = 0;
   const newId = () => `id-${++n}`;
   const onboard = createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => NOW,

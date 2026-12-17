@@ -69,6 +69,15 @@ export const PublicBankAccountSchema = BankAccountSchema.omit({ accountNumber: t
 });
 export type PublicBankAccount = z.infer<typeof PublicBankAccountSchema>;
 
+/**
+ * `bankAccountId` of a draft category whose account the user has not entered yet (ADR 0076). No
+ * account has this id, so the plan is incomplete while a category carries it.
+ */
+export const UNASSIGNED_ACCOUNT_ID = "unassigned";
+
+/** A bank account code the user picks: 2 to 4 letters, stored in upper case (ADR 0076). */
+export const ACCOUNT_CODE_PATTERN = /^[A-Za-z]{2,4}$/;
+
 export const PlannedItemSchema = z.object({
   id: IdSchema,
   categoryId: IdSchema,

@@ -1,5 +1,6 @@
 import {
   SETTINGS,
+  UNASSIGNED_ACCOUNT_ID,
   type BankAccount,
   type BudgetCategory,
   type BudgetCycle,
@@ -20,6 +21,14 @@ import {
   type SampleCategoryTemplate,
 } from "./sample-budget";
 import { sampleBankDetails } from "./bank-accounts";
+import {
+  addAccount,
+  deleteAccount,
+  placeDraftCategories,
+  updateAccount,
+  type AccountChangeResult,
+  type AccountInput,
+} from "./account-changes";
 import type { TransactionRecord } from "./transactions";
 import { unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
@@ -41,6 +50,10 @@ export interface AuditRecord {
     | "sample_budget_generated"
     | "account_code_changed"
     | "account_email_confirmed"
+    | "account_added"
+    | "account_updated"
+    | "account_deleted"
+    | "category_account_changed"
     | "cycle_approved"
     | "account_funded"
     | "funding_source_matched"
@@ -71,8 +84,11 @@ export interface SampleBudgetRecord {
   userId: string;
   cycle: BudgetCycle;
   accounts: BankAccount[];
-  /** `key` is the stable sample key (for example `future_purchases`); user-created categories have none. */
-  categories: (BudgetCategory & { key?: string })[];
+  /**
+   * `key` is the stable sample key (for example `future_purchases`); user-created categories have
+   * none. `draftAccountKind` is the kind of account a draft category waits for (MW-379).
+   */
+  categories: (BudgetCategory & { key?: string; draftAccountKind?: BankAccount["kind"] })[];
   audit: AuditRecord[];
   /** False until `cycle.draft_created` was published, so a failed publish is retried. */
   announced: boolean;
@@ -134,7 +150,7 @@ export interface SampleBudgetRecord {
 
 export interface NextCycleDraft {
   cycle: BudgetCycle;
-  categories: (BudgetCategory & { key?: string })[];
+  categories: SampleBudgetRecord["categories"];
   plan?: CyclePlan;
   /** False until `cycle.draft_created` was published, so a failed publish is retried. */
   announced: boolean;
@@ -219,6 +235,19 @@ export interface SampleBudgetStore {
     code: string,
     at: Date,
   ): Promise<"ok" | "invalid" | "duplicate" | "not_found">;
+  /** Adds, edits or deletes a bank account with its audit records (`account-changes.ts`). */
+  addAccount(
+    userId: string,
+    input: AccountInput & { id: string },
+    at: Date,
+  ): Promise<AccountChangeResult>;
+  updateAccount(
+    userId: string,
+    accountId: string,
+    input: AccountInput,
+    at: Date,
+  ): Promise<AccountChangeResult>;
+  deleteAccount(userId: string, accountId: string, at: Date): Promise<AccountChangeResult>;
   /**
    * Sets `emailNotificationsConfirmed` once, with an audit record. Returns true only when it
    * changed, so a repeat is a no-op.
@@ -529,6 +558,23 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     });
     account.code = next;
     return "ok" as const;
+  }
+
+  async addAccount(userId: string, input: AccountInput & { id: string }, at: Date) {
+    const r = this.records.get(userId);
+    return r ? addAccount(r, input, at) : ({ ok: false, error: "cycle_not_found" } as const);
+  }
+
+  async updateAccount(userId: string, accountId: string, input: AccountInput, at: Date) {
+    const r = this.records.get(userId);
+    if (!r) return { ok: false, error: "account_not_found" } as const;
+    return updateAccount(r, accountId, input, at);
+  }
+
+  async deleteAccount(userId: string, accountId: string, at: Date) {
+    const r = this.records.get(userId);
+    if (!r) return { ok: false, error: "account_not_found" } as const;
+    return deleteAccount(r, accountId, at);
   }
 
   async applyPlanEdit(userId: string, edit: PlanEdit, at: Date) {
@@ -1381,6 +1427,11 @@ export interface OnboardingDeps {
   template?: readonly SampleCategoryTemplate[];
   /** Number of the generated cycle; 1 by default, the demo seed shows a later one. */
   sequence?: number;
+  /**
+   * Creates one made-up account per kind, for the demo seed and tests. A real user gets none:
+   * their draft categories wait for the accounts they enter (MW-379).
+   */
+  sampleAccounts?: boolean;
 }
 
 const ACCOUNT_CODES = { spending: "MAIN", savings: "SAV", penalty_savings: "PEN" } as const;
@@ -1457,17 +1508,17 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
     };
     const sequence = deps.sequence ?? 1;
     const now = deps.now();
-    const accounts: BankAccount[] = (["spending", "savings", "penalty_savings"] as const).map(
-      (kind) => ({
-        id: deps.newId(),
-        name: t(`budget.sample.account.${kind}`, deps.locale),
-        code: ACCOUNT_CODES[kind],
-        kind,
-        ...sampleBankDetails(kind),
-        emailNotificationsConfirmed: false,
-      }),
-    );
-    const accountOf = (kind: BankAccount["kind"]) => accounts.find((a) => a.kind === kind)!.id;
+    const sampleKinds = deps.sampleAccounts
+      ? (["spending", "savings", "penalty_savings"] as const)
+      : [];
+    const accounts: BankAccount[] = sampleKinds.map((kind) => ({
+      id: deps.newId(),
+      name: t(`budget.sample.account.${kind}`, deps.locale),
+      code: ACCOUNT_CODES[kind],
+      kind,
+      ...sampleBankDetails(kind),
+      emailNotificationsConfirmed: false,
+    }));
     const cycle: BudgetCycle = {
       id: deps.newId(),
       sequence,
@@ -1484,18 +1535,22 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
       cycle,
       plan,
       accounts,
-      categories: draft.categories.map((c) => ({
-        id: deps.newId(),
-        key: c.key,
-        name: t(`budget.sample.category.${c.key}`, deps.locale),
-        shortCode: c.shortCode,
-        priority: c.priority,
-        kind: c.kind,
-        countsTowardSurplus: c.countsTowardSurplus,
-        bankAccountId: accountOf(c.accountKind),
-        cycleLimitVnd: c.cycleLimitVnd,
-        wantOrder: c.wantOrder,
-      })),
+      categories: placeDraftCategories(
+        draft.categories.map((c) => ({
+          id: deps.newId(),
+          key: c.key,
+          name: t(`budget.sample.category.${c.key}`, deps.locale),
+          shortCode: c.shortCode,
+          priority: c.priority,
+          kind: c.kind,
+          countsTowardSurplus: c.countsTowardSurplus,
+          bankAccountId: UNASSIGNED_ACCOUNT_ID,
+          draftAccountKind: c.accountKind,
+          cycleLimitVnd: c.cycleLimitVnd,
+          wantOrder: c.wantOrder,
+        })),
+        accounts,
+      ),
       audit: [
         {
           at: now.toISOString(),

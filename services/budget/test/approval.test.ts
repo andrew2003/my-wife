@@ -15,6 +15,7 @@ async function seeded() {
   const store = new MemorySampleBudgetStore();
   let n = 0;
   const onboarding = createOnboardingHandler({
+    sampleAccounts: true,
     store,
     locale: "en",
     now: () => NOW,
