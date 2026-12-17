@@ -351,6 +351,9 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     if (!anomaly) {
       const receipt = await deps.readReceipt(event.userId, payload.receiptId);
       if (!receipt || receipt.direction !== "out" || receipt.amountVnd <= 0) return;
+      // Booked before this delivery (another mail, or a confirmed read): nothing to ask.
+      const ref = receipt.bankTransactionRef;
+      if (record.transactions.some((t) => t.bankTransactionRef === ref)) return;
       const settings = (await deps.readSettings?.(event.userId)) ?? {};
       const raw = settings["budget.unknown_deadline_hours"];
       const hours =
