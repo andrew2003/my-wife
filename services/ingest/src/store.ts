@@ -46,6 +46,8 @@ export type ReceiptRecord = {
   pairKey?: string;
   /** Set on a consumed authorization: the debit receipt it was paired with. */
   pairedReceiptId?: string;
+  /** Read as the test transaction of an account: its mail and reference are never used again. */
+  testRead?: boolean;
   /**
    * Subject and text body, set only for a mail with an unknown layout so the ai service can
    * read it (template.read_requested). Never set for parsed or rejected receipts. A persistent
@@ -64,9 +66,16 @@ export type PendingEvent = { userId: string; receiptId: string; event: EventEnve
  * `parsed`.
  */
 export interface IngestStore {
-  /** Must match only `parsed` or `duplicate` receipts, never `rejected` ones. */
+  /**
+   * Must match only `parsed`, `duplicate` or test-read receipts, never `rejected` ones. A
+   * test-read receipt wins over the others.
+   */
   findByMessageId(userId: string, messageId: string): Promise<ReceiptRecord | null>;
   findParsedByRef(userId: string, bankTransactionRef: string): Promise<ReceiptRecord | null>;
+  /** The receipt of this reference that was read as a test transaction, whatever its state. */
+  findTestReadByRef(userId: string, bankTransactionRef: string): Promise<ReceiptRecord | null>;
+  /** The bank references of the user's test transactions. */
+  listTestReadRefs(userId: string): Promise<string[]>;
   /** Latest held foreign-card authorization (state `parsing`) of the purchase, if any. */
   findHeldByPairKey(userId: string, pairKey: string): Promise<ReceiptRecord | null>;
   /** Latest `parsed` receipt carrying the purchase key, if any. */
@@ -99,14 +108,27 @@ export class MemoryIngestStore implements IngestStore {
   }
 
   async findByMessageId(userId: string, messageId: string) {
-    // Only parsed or duplicate receipts count; a rejected forgery must not block the genuine mail.
-    return (
-      this.records.find(
-        (r) =>
-          r.userId === userId &&
-          r.messageId === messageId &&
-          (r.state === "parsed" || r.state === "duplicate"),
-      ) ?? null
+    // A rejected forgery must not block the genuine mail.
+    const matches = this.records.filter(
+      (r) =>
+        r.userId === userId &&
+        r.messageId === messageId &&
+        (r.testRead || r.state === "parsed" || r.state === "duplicate"),
+    );
+    return matches.find((r) => r.testRead) ?? matches[0] ?? null;
+  }
+
+  private testReads(userId: string) {
+    return this.records.filter((r) => r.userId === userId && r.testRead);
+  }
+
+  async findTestReadByRef(userId: string, ref: string) {
+    return this.testReads(userId).find((r) => r.bankTransactionRef === ref) ?? null;
+  }
+
+  async listTestReadRefs(userId: string) {
+    return this.testReads(userId).flatMap((r) =>
+      r.bankTransactionRef ? [r.bankTransactionRef] : [],
     );
   }
 

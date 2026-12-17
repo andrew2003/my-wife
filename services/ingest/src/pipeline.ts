@@ -15,11 +15,13 @@ import {
   parserFromData,
   recordFailure,
   recordMatch,
+  refAppears,
   type LearningDeps,
   type LearningSettings,
 } from "./learning";
 import { publishOwed, saveAndPublish } from "./outbox";
 import { assertTransition } from "./receipt-state";
+import { withRefLock } from "./ref-lock";
 import { answerTestCheck, mayBeTestReceipt } from "./test-check";
 import type { IngestStore, ReceiptRecord } from "./store";
 import { fingerprintTemplate, verifyEvidence, type RegisteredTemplate } from "./templates";
@@ -254,14 +256,15 @@ export async function processInbound(
   // Read before the first write: when identity cannot answer, the delivery is tried again.
   const rules = learned ? await learningSettings(deps, user.userId) : null;
 
-  // A model read will follow and may show the transaction of a waiting test check.
+  // A model read will follow and may show the transaction of a waiting test check, or one
+  // that was already read as the test.
   const mayBeTest =
     entry && deps.learning && (!template || learned)
-      ? await mayBeTestReceipt(deps, {
+      ? (await mayBeTestReceipt(deps, {
           userId: user.userId,
           senderKey: entry.senderKey,
           receivedAt: now,
-        })
+        })) || (await deps.store.listTestReadRefs(user.userId)).some((r) => refAppears(r, body))
       : false;
 
   // Archived before anything is decided or announced, so no booked receipt lacks its mail.
@@ -326,100 +329,107 @@ export async function processInbound(
     return finish({ ...authed, state: "failed", fingerprint, templateId: template.id });
   }
 
-  // 5. Deduplicate by (userId, bankTransactionRef).
+  // 5. Deduplicate by (userId, bankTransactionRef): booked, or already read as the test.
   const ref = result.fields.bankTransactionRef;
-  const booked = await deps.store.findParsedByRef(user.userId, ref);
-  if (booked) {
-    await publishOwed(deps, booked);
-    return finish({ ...authed, state: "duplicate", fingerprint, bankTransactionRef: ref });
-  }
+  return withRefLock(user.userId, ref, async (): Promise<InboundOutcome> => {
+    const booked =
+      (await deps.store.findTestReadByRef(user.userId, ref)) ??
+      (await deps.store.findParsedByRef(user.userId, ref));
+    if (booked) {
+      await publishOwed(deps, booked);
+      return finish({ ...authed, state: "duplicate", fingerprint, bankTransactionRef: ref });
+    }
 
-  if (learned && rules) await recordMatch(deps, learned, rules, now);
+    if (learned && rules) await recordMatch(deps, learned, rules, now);
 
-  // Test-transaction check: a receipt of the account under test is read, not booked.
-  if (
-    !result.foreign &&
-    (await answerTestCheck(deps, emit, {
-      receiptId,
-      userId: user.userId,
-      senderKey: entry.senderKey,
-      accountTail: result.fields.bankAccountHint,
-      receivedAt: now,
-      readAt: now,
-    }))
-  ) {
-    return finish({
+    // Test-transaction check: a receipt of the account under test is read, not booked.
+    const unbooked: ReceiptRecord = {
       ...authed,
       state: "needs_confirmation",
       fingerprint,
       templateId: template.id,
       templateVersion: template.version,
-      bankTransactionRef: ref,
-      fields: result.fields,
-    });
-  }
+    };
+    if (
+      !result.foreign &&
+      (await answerTestCheck(
+        deps,
+        envelope,
+        {
+          userId: user.userId,
+          senderKey: entry.senderKey,
+          accountTail: result.fields.bankAccountHint,
+          receivedAt: now,
+          readAt: now,
+        },
+        { record: { ...unbooked, bankTransactionRef: ref, fields: result.fields }, undo: unbooked },
+      ))
+    ) {
+      return { state: "needs_confirmation", receiptId };
+    }
 
-  // 6. Foreign card: an authorization is held, never booked; the debit carries the final VND.
-  const foreign = result.foreign;
-  const windowHours = user.holdMatchWindowHours ?? deps.settings.holdMatchWindowHours;
-  const common = { ...authed, fingerprint, templateId: template.id, bankTransactionRef: ref };
-  let held: ReceiptRecord | null = null;
-  if (foreign) {
-    const at = result.fields.occurredAt;
-    const heldAuth = await deps.store.findHeldByPairKey(user.userId, foreign.pairKey);
-    const parsedPeer = await deps.store.findParsedByPairKey(user.userId, foreign.pairKey);
-    const inWindow = (r: ReceiptRecord | null) =>
-      r?.fields !== undefined && withinWindow(r.fields.occurredAt, at, windowHours);
-    if (foreign.stage === "authorization") {
-      // Already held, or its debit was booked first: counting it again would double the expense.
-      if (inWindow(heldAuth) || inWindow(parsedPeer)) {
+    // 6. Foreign card: an authorization is held, never booked; the debit carries the final VND.
+    const foreign = result.foreign;
+    const windowHours = user.holdMatchWindowHours ?? deps.settings.holdMatchWindowHours;
+    const common = { ...authed, fingerprint, templateId: template.id, bankTransactionRef: ref };
+    let held: ReceiptRecord | null = null;
+    if (foreign) {
+      const at = result.fields.occurredAt;
+      const heldAuth = await deps.store.findHeldByPairKey(user.userId, foreign.pairKey);
+      const parsedPeer = await deps.store.findParsedByPairKey(user.userId, foreign.pairKey);
+      const inWindow = (r: ReceiptRecord | null) =>
+        r?.fields !== undefined && withinWindow(r.fields.occurredAt, at, windowHours);
+      if (foreign.stage === "authorization") {
+        // Already held, or its debit was booked first: counting it again would double the expense.
+        if (inWindow(heldAuth) || inWindow(parsedPeer)) {
+          return finish({ ...common, state: "duplicate", pairKey: foreign.pairKey });
+        }
+        return finish({
+          ...common,
+          state: "parsing",
+          templateVersion: template.version,
+          fields: result.fields,
+          pairKey: foreign.pairKey,
+        });
+      }
+      // The purchase is already booked from an earlier debit: never count it twice.
+      if (inWindow(parsedPeer)) {
         return finish({ ...common, state: "duplicate", pairKey: foreign.pairKey });
       }
-      return finish({
-        ...common,
-        state: "parsing",
-        templateVersion: template.version,
-        fields: result.fields,
-        pairKey: foreign.pairKey,
-      });
+      held = inWindow(heldAuth) ? heldAuth : null;
     }
-    // The purchase is already booked from an earlier debit: never count it twice.
-    if (inWindow(parsedPeer)) {
-      return finish({ ...common, state: "duplicate", pairKey: foreign.pairKey });
-    }
-    held = inWindow(heldAuth) ? heldAuth : null;
-  }
 
-  // Consume the authorization first: if we crash before the debit is saved, a redelivered
-  // debit stands alone and is still booked once, and the authorization can never re-pair.
-  if (held) assertTransition(held.state, "duplicate");
-  if (held) await deps.store.save({ ...held, state: "duplicate", pairedReceiptId: receiptId });
+    // Consume the authorization first: if we crash before the debit is saved, a redelivered
+    // debit stands alone and is still booked once, and the authorization can never re-pair.
+    if (held) assertTransition(held.state, "duplicate");
+    if (held) await deps.store.save({ ...held, state: "duplicate", pairedReceiptId: receiptId });
 
-  const parsedRecord: ReceiptRecord = {
-    ...common,
-    state: "parsed",
-    templateVersion: template.version,
-    fields: result.fields,
-    ...(foreign ? { pairKey: foreign.pairKey } : {}),
-  };
-  await saveAndPublish(
-    deps,
-    parsedRecord,
-    envelope("receipt.parsed", {
-      receiptId,
-      ...result.fields,
-      ...(foreign
-        ? {
-            currency: foreign.currency,
-            foreignAmountMinor: foreign.foreignAmountMinor,
-            merchant: foreign.merchant,
-          }
-        : {}),
-      source: "parser",
-      templateId: template.id,
+    const parsedRecord: ReceiptRecord = {
+      ...common,
+      state: "parsed",
       templateVersion: template.version,
-      fxProvisional: false,
-    }),
-  );
-  return { state: "parsed", receiptId };
+      fields: result.fields,
+      ...(foreign ? { pairKey: foreign.pairKey } : {}),
+    };
+    await saveAndPublish(
+      deps,
+      parsedRecord,
+      envelope("receipt.parsed", {
+        receiptId,
+        ...result.fields,
+        ...(foreign
+          ? {
+              currency: foreign.currency,
+              foreignAmountMinor: foreign.foreignAmountMinor,
+              merchant: foreign.merchant,
+            }
+          : {}),
+        source: "parser",
+        templateId: template.id,
+        templateVersion: template.version,
+        fxProvisional: false,
+      }),
+    );
+    return { state: "parsed", receiptId };
+  });
 }

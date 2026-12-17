@@ -43,6 +43,8 @@ export const receipt = schema.table(
     mailKept: boolean("mail_kept").notNull(),
     /** The event announcing this receipt while it is still unpublished. */
     pendingEvent: jsonb("pending_event"),
+    /** Read as the test transaction of an account. */
+    testRead: boolean("test_read").notNull(),
     /** Insertion order: "the latest receipt of a purchase". */
     seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
   },
@@ -52,6 +54,9 @@ export const receipt = schema.table(
     uniqueIndex("receipt_parsed_ref_uq")
       .on(t.userId, t.bankTransactionRef)
       .where(sql`${t.state} = 'parsed'`),
+    uniqueIndex("receipt_test_ref_uq")
+      .on(t.userId, t.bankTransactionRef)
+      .where(sql`${t.testRead}`),
     index("receipt_user_pair_key_idx").on(t.userId, t.pairKey),
   ],
 );
