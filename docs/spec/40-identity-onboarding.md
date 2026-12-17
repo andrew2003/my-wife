@@ -55,7 +55,7 @@ Shown only on the first sign-in, and resumed if it was left unfinished; never sh
 1. **Language and tour:** choose `vi` or `en` (`vi` is preselected, so no action is needed); a tour of the seven tabs. The step is skippable (Q-0025).
 2. **Schedule and budget:** one merged form (optional; unanswered questions use the standard templates below).
 3. **Connections**, each with a real check:
-   - The user's own chat bot (required): Telegram bot token and bot username, or Discord bot token, application id and public key; the user sends the six-digit code shown on the screen to the bot and the step passes when `notify` receives it.
+   - The user's own chat bot (required): Telegram bot token and bot username, or Discord bot token, application id and public key; the bot sends the user a six-digit code (Telegram: after the user presses Start; Discord: in reply to `/link` without a code, after the user has set the Interactions Endpoint URL shown on the screen), the user types it in the web and the step passes when `notify` accepts it.
    - The LLM API key (required): the provider is recognized from the key and a test call must succeed. Nothing else is asked.
    - Time zone (required, prefilled from the browser).
    - Camera permission (required): passes when a preview frame is analysed on the device.

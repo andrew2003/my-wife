@@ -340,6 +340,9 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/notify/commands/suggest", "notify"),
   r("GET", "/api/notify/channels/telegram", "notify"),
   r("POST", "/api/notify/channels/telegram", "notify"),
+  r("GET", "/api/notify/channels/discord", "notify"),
+  r("POST", "/api/notify/channels/discord", "notify"),
+  r("POST", "/api/push/subscriptions", "notify"),
   // ingest
   r("GET", "/api/ingest/bank-mail-settings", "ingest"),
   r("PUT", "/api/ingest/bank-mail-settings/:accountId", "ingest"),

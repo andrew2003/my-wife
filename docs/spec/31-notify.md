@@ -15,7 +15,7 @@ Quiet hours (`notify.quiet_hours`): only wake-up and urgent messages are sent. A
 
 ## 2. Channel adapter interface
 
-`ChatChannel` (contract in `packages/contracts`): `send(message)`, `sendQuestion(message, buttons)`, `parseReply(update)`, `sendPhotoRequest`, `receivePhoto`, `link(userToken)`, `health()`. Implementations: Telegram, Discord. The user picks the channel and enters the credentials of their own bot (Telegram: bot token and bot username; Discord: bot token, application id and public key). The link flow shows a six-digit code; the user sends it to the bot and `notify` records a `channel_link` when the code arrives. Updates arrive by webhook per user; sending is an HTTPS call with the user's token, with no long-lived client per user. Zalo is out of scope.
+`ChatChannel` (contract in `packages/contracts`): `send(message)`, `sendQuestion(message, buttons)`, `parseReply(update)`, `sendPhotoRequest`, `receivePhoto`, `link(userToken)`, `health()`. Implementations: Telegram, Discord. The user picks the channel and enters the credentials of their own bot (Telegram: bot token and bot username; Discord: bot token, application id and public key). In the link flow the bot sends the user a six-digit code (Telegram: after Start; Discord: in reply to `/link` without a code) and `notify` records a `channel_link` when the user types that code in the web. Updates arrive by webhook per user; sending is an HTTPS call with the user's token, with no long-lived client per user. Zalo is out of scope.
 
 ## 3. Questions and replies
 
@@ -84,5 +84,5 @@ Consumed: `ask.*` (questions), `penalty.issued`, `penalty.due`, `urgent.sent`, `
 7. Given no open action item at the digest time, Then no action-item digest is sent.
 8. Given an item the bot already messaged about, Then the next digest does not list it again.
 9. Given a fault leaves `pending_reason`, Then its action item is gone on the next read.
-10. Given a wrong six-digit code or a message from another chat identity, Then the channel is not linked.
+10. Given a wrong or expired six-digit code typed in the web, or a message from another chat identity, Then the channel is not linked.
 11. Given a stored bot token, Then no API response or log line contains it.
