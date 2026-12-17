@@ -1,0 +1,121 @@
+/**
+ * Stand-in Telegram and Discord for the demo: it answers the Bot API calls `notify` makes for the
+ * made-up bots, and plays the user's part of linking a chat. Demo only, on 127.0.0.1.
+ */
+import { sign } from "node:crypto";
+import Fastify from "fastify";
+import {
+  DEMO_DISCORD_APPLICATION_ID,
+  DEMO_DISCORD_BOT_TOKEN,
+  DEMO_DISCORD_PRIVATE_KEY,
+  DEMO_DISCORD_PUBLIC_KEY,
+  DEMO_TELEGRAM_BOT_TOKEN,
+  DEMO_TELEGRAM_BOT_USERNAME,
+} from "./demo-values";
+
+const TELEGRAM_CHAT_ID = 1001;
+const DISCORD_CHANNEL_ID = "2001";
+
+export type DemoBots = { url: string; stop(): Promise<void> };
+
+export async function startDemoBots(opts: {
+  /** Where the runner's notify service listens; read per request. */
+  notifyUrl: () => string;
+  port: number;
+}): Promise<DemoBots> {
+  const app = Fastify({ logger: false });
+  const telegramSent: string[] = [];
+  let webhook: { path: string; secretToken: string } | undefined;
+
+  app.post("/*", async (req, reply) => {
+    const call = /^\/bot([^/]+)\/(\w+)$/.exec(req.url);
+    if (!call) return reply.callNotFound();
+    const [, token, method] = call;
+    if (token !== DEMO_TELEGRAM_BOT_TOKEN) return reply.code(401).send({ ok: false });
+    const body = (req.body ?? {}) as { url?: string; secret_token?: string; text?: string };
+    if (method === "getMe") {
+      return { ok: true, result: { id: 1, is_bot: true, username: DEMO_TELEGRAM_BOT_USERNAME } };
+    }
+    if (method === "setWebhook") {
+      const path = /\/webhooks\/telegram\/[\w-]+$/.exec(body.url ?? "")?.[0];
+      if (path) webhook = { path, secretToken: body.secret_token ?? "" };
+    }
+    if (method === "sendMessage") {
+      telegramSent.push(body.text ?? "");
+      return { ok: true, result: { message_id: telegramSent.length } };
+    }
+    return { ok: true, result: true };
+  });
+
+  const asBot = (authorization: string | undefined) =>
+    authorization === `Bot ${DEMO_DISCORD_BOT_TOKEN}`;
+  app.get("/api/v10/applications/@me", async (req, reply) =>
+    asBot(req.headers.authorization)
+      ? { id: DEMO_DISCORD_APPLICATION_ID, verify_key: DEMO_DISCORD_PUBLIC_KEY }
+      : reply.code(401).send({}),
+  );
+  app.put("/api/v10/applications/:id/commands", async (req, reply) =>
+    asBot(req.headers.authorization) ? req.body : reply.code(401).send({}),
+  );
+  app.post("/api/v10/channels/:id/messages", async (req, reply) =>
+    asBot(req.headers.authorization) ? { id: "1" } : reply.code(401).send({}),
+  );
+
+  /** The user presses Start in the Telegram bot; answers with what the bot wrote. */
+  app.get("/telegram/start", async (_req, reply) => {
+    if (!webhook) return reply.code(409).send({ error: "connect the made-up Telegram bot first" });
+    const res = await fetch(`${opts.notifyUrl()}${webhook.path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-telegram-bot-api-secret-token": webhook.secretToken,
+      },
+      body: JSON.stringify({
+        message: { text: "/start", chat: { id: TELEGRAM_CHAT_ID, type: "private" } },
+      }),
+    });
+    if (!res.ok) return reply.code(502).send({ error: `notify answered ${res.status}` });
+    return { replies: telegramSent };
+  });
+
+  /**
+   * The user runs `/link` in Discord. `endpoint` is the Interactions Endpoint URL setup shows;
+   * only its path is used, so nothing is ever sent anywhere but to the runner's notify.
+   */
+  app.get("/discord/link", async (req, reply) => {
+    const { endpoint = "" } = req.query as { endpoint?: string };
+    const path = /\/webhooks\/discord\/[\w-]+$/.exec(endpoint)?.[0];
+    if (!path) return reply.code(400).send({ error: "endpoint must be the URL setup shows" });
+    const payload = JSON.stringify({
+      id: "1",
+      application_id: DEMO_DISCORD_APPLICATION_ID,
+      type: 2,
+      token: "demo-interaction",
+      channel_id: DISCORD_CHANNEL_ID,
+      member: { user: { id: "3001" } },
+      data: { id: "1", name: "link", type: 1, options: [] },
+    });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const res = await fetch(`${opts.notifyUrl()}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-signature-ed25519": sign(
+          null,
+          Buffer.from(timestamp + payload),
+          DEMO_DISCORD_PRIVATE_KEY,
+        ).toString("hex"),
+        "x-signature-timestamp": timestamp,
+      },
+      body: payload,
+    });
+    if (!res.ok) return reply.code(502).send({ error: `notify answered ${res.status}` });
+    const answer = (await res.json()) as { data?: { content?: string } };
+    return { replies: [answer.data?.content ?? ""] };
+  });
+
+  await app.listen({ host: "127.0.0.1", port: opts.port });
+  const address = app.server.address();
+  const port = typeof address === "object" && address ? address.port : opts.port;
+  return { url: `http://127.0.0.1:${port}`, stop: () => app.close() };
+}

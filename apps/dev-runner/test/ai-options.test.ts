@@ -30,6 +30,11 @@ describe("aiDemoOptions", () => {
     expect(aiDemoOptions({}).provider).toBeUndefined();
   });
 
+  it("replaces the model catalog only when DEMO_LOGIN=1", () => {
+    expect(aiDemoOptions({ DEMO_LOGIN: "1" }).modelCatalog).toBeDefined();
+    expect(aiDemoOptions({}).modelCatalog).toBeUndefined();
+  });
+
   it("answers the schedule remark with the canvas sentence in the demo", async () => {
     expect(await remark({ DEMO_LOGIN: "1" }, "en")).toEqual({ text: SCHEDULE_EN, source: "model" });
   });
