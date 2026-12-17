@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import { parseEvent, type EventEnvelope } from "@my-wife/contracts";
+import { FinishSetupResponseSchema, parseEvent, type EventEnvelope } from "@my-wife/contracts";
 import { createApp, createMemoryStore, type IdentityDeps } from "../src/index";
 
 const NOW = new Date("2026-01-01T00:00:00Z");
@@ -220,5 +220,34 @@ describe("signing in again", () => {
     expect(res.json().data.setup).toBeNull();
     const view = await progress(app, headers);
     expect(view.json().data.resumeStep).toBeNull();
+  });
+});
+
+describe("finish setup contract (ADR 0077)", () => {
+  it("answers state active in the contract shape once every required item is done", async () => {
+    const { app } = setup();
+    const { headers } = await account(app);
+    await completeRequired(app, headers);
+    const res = await finish(app, headers);
+    expect(res.statusCode).toBe(200);
+    expect(FinishSetupResponseSchema.parse(res.json())).toEqual({
+      ok: true,
+      data: { state: "active" },
+    });
+  });
+
+  it("names the missing items in the same contract shape", async () => {
+    const { app } = setup();
+    const { headers } = await account(app);
+    await confirmZone(app, headers);
+    await recordBankMailItems(app, headers);
+    const res = await finish(app, headers);
+    expect(res.statusCode).toBe(409);
+    const body = FinishSetupResponseSchema.parse(res.json());
+    expect(body).toEqual(res.json());
+    expect(body).toMatchObject({ ok: false, error: { code: "identity.setup_incomplete" } });
+    expect(!body.ok && body.error.missing).toEqual(
+      expect.arrayContaining(["notifications_camera_install", "sign_contract"]),
+    );
   });
 });
