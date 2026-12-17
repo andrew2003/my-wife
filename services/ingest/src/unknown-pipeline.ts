@@ -16,6 +16,12 @@ export const UNKNOWN_RECEIPT_STEPS = [
 
 export type UnknownReceiptStep = (typeof UNKNOWN_RECEIPT_STEPS)[number];
 
+/**
+ * Outcome of the `read` step when `receipt.unknown` was held back because the mail may be the
+ * transaction of a waiting test check: it is still owed if the read shows it is not.
+ */
+export const READ_REQUESTED_UNANNOUNCED = "requested_unannounced";
+
 /** One audit entry of the trace kept on the receipt. */
 export type StepRecord = { step: UnknownReceiptStep; outcome: string; at: string };
 

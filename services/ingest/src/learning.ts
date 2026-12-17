@@ -1,10 +1,10 @@
 import { aiEvents, SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import { publishOwed, saveAndPublish } from "./outbox";
-import { answerTestCheck } from "./test-check";
+import { answerTestCheck, mayBeTestReceipt } from "./test-check";
 import { assertTransition } from "./receipt-state";
 import type { PipelineDeps } from "./pipeline";
 import type { ReceiptRecord } from "./store";
-import { llmReadAttempts, stepAt, withSteps } from "./unknown-pipeline";
+import { llmReadAttempts, READ_REQUESTED_UNANNOUNCED, stepAt, withSteps } from "./unknown-pipeline";
 import {
   parseAmountVnd,
   toUtcIso,
@@ -381,6 +381,12 @@ export async function handleTemplateReadResult(
     confidenceFloor: settings.confidenceFloor,
   });
   const received = stepAt("read", "received", now);
+  const unknown = () =>
+    envelope(deps, record.userId, now, "receipt.unknown", {
+      receiptId,
+      templateFingerprint: record.fingerprint ?? "unknown",
+      sender: record.senderKey ?? record.sender ?? "unknown",
+    });
   if (!verdict.ok) {
     const attempts = (record.readAttempts ?? 0) + 1;
     const verify = stepAt("verify", verdict.reason, now);
@@ -401,15 +407,16 @@ export async function handleTemplateReadResult(
       );
       return;
     }
-    await saveAndPublish(
-      deps,
-      withSteps({ ...record, readAttempts: attempts }, received, verify),
-      envelope(deps, record.userId, now, "receipt.unknown", {
-        receiptId,
-        templateFingerprint: record.fingerprint ?? "unknown",
-        sender: record.senderKey ?? record.sender ?? "unknown",
-      }),
-    );
+    const unread = withSteps({ ...record, readAttempts: attempts }, received, verify);
+    const mayBeTest =
+      record.senderKey !== undefined &&
+      (await mayBeTestReceipt(deps, {
+        userId: record.userId,
+        senderKey: record.senderKey,
+        receivedAt: new Date(record.receivedAt),
+      }));
+    if (mayBeTest) await deps.store.save(unread);
+    else await saveAndPublish(deps, unread, unknown());
     return;
   }
   // Step 6: the bank reference may already be booked from another mail.
@@ -440,15 +447,21 @@ export async function handleTemplateReadResult(
     }));
   // A verified read replaces the earlier failure: nothing older is announced any more.
   const { pendingEvent: _stale, ...current } = record;
-  await deps.store.save(
-    withSteps(
-      { ...current, llmRead: verdict.read },
-      received,
-      stepAt("verify", "pass", now),
-      stepAt("deduplicate_reference", "pass", now),
-      stepAt("learn", "parser_generated", now),
-    ),
+  const verified = withSteps(
+    { ...current, llmRead: verdict.read },
+    received,
+    stepAt("verify", "pass", now),
+    stepAt("deduplicate_reference", "pass", now),
+    stepAt("learn", "parser_generated", now),
   );
+  // Unknown spend held back for a test check that this receipt turned out not to answer. It is
+  // owed only while the user has yet to confirm: otherwise the receipt is booked right away.
+  const owed =
+    !isTest &&
+    settings.firstConfirmation &&
+    record.steps?.some((s) => s.outcome === READ_REQUESTED_UNANNOUNCED);
+  if (owed) await saveAndPublish(deps, verified, unknown());
+  else await deps.store.save(verified);
   if (!isTest && !settings.firstConfirmation)
     await confirmTemplateRead(deps, record.userId, receiptId, now);
 }

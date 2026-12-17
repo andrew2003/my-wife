@@ -20,10 +20,10 @@ import {
 } from "./learning";
 import { publishOwed, saveAndPublish } from "./outbox";
 import { assertTransition } from "./receipt-state";
-import { answerTestCheck } from "./test-check";
+import { answerTestCheck, mayBeTestReceipt } from "./test-check";
 import type { IngestStore, ReceiptRecord } from "./store";
 import { fingerprintTemplate, verifyEvidence, type RegisteredTemplate } from "./templates";
-import { stepAt, withSteps } from "./unknown-pipeline";
+import { READ_REQUESTED_UNANNOUNCED, stepAt, withSteps } from "./unknown-pipeline";
 
 export type SenderMapEntry = { senderKey: string; senderAddress: string; dkimDomain: string };
 
@@ -254,6 +254,16 @@ export async function processInbound(
   // Read before the first write: when identity cannot answer, the delivery is tried again.
   const rules = learned ? await learningSettings(deps, user.userId) : null;
 
+  // A model read will follow and may show the transaction of a waiting test check.
+  const mayBeTest =
+    entry && deps.learning && (!template || learned)
+      ? await mayBeTestReceipt(deps, {
+          userId: user.userId,
+          senderKey: entry.senderKey,
+          receivedAt: now,
+        })
+      : false;
+
   // Archived before anything is decided or announced, so no booked receipt lacks its mail.
   await deps.store.saveRawMail({
     receiptId,
@@ -269,11 +279,14 @@ export async function processInbound(
 
   /** Unknown layout, or a learned parser that failed: the mail waits and the LLM may read it. */
   const routeToReading = async (): Promise<InboundOutcome> => {
-    await emit("receipt.unknown", {
-      receiptId,
-      templateFingerprint: fingerprint,
-      sender: entry?.senderKey ?? from,
-    });
+    // Held back for a possible test receipt: `budget` must not ask about it.
+    if (!mayBeTest) {
+      await emit("receipt.unknown", {
+        receiptId,
+        templateFingerprint: fingerprint,
+        sender: entry?.senderKey ?? from,
+      });
+    }
     if (entry && deps.learning) {
       await emit("template.read_requested", { receiptId, templateFingerprint: fingerprint });
     }
@@ -289,7 +302,9 @@ export async function processInbound(
         stepAt("authenticate", "pass", now),
         stepAt("deduplicate_message", "pass", now),
         stepAt("fingerprint", "unknown", now),
-        ...(entry && deps.learning ? [stepAt("read", "requested", now)] : []),
+        ...(entry && deps.learning
+          ? [stepAt("read", mayBeTest ? READ_REQUESTED_UNANNOUNCED : "requested", now)]
+          : []),
       ),
     );
   };
