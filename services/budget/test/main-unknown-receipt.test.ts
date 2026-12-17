@@ -8,6 +8,11 @@ const handles = vi.hoisted(() => new Map<string, unknown>());
 const published = vi.hoisted(() => [] as { type: string }[]);
 const ledger = vi.hoisted(() => ({ store: undefined as unknown }));
 
+// The scheduler needs Redis; its wiring has its own test.
+vi.mock("../src/unknown-deadline-scheduler", () => ({
+  startUnknownDeadlineScheduler: () => ({ stop: async () => undefined }),
+}));
+
 vi.mock("@my-wife/service-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@my-wife/service-kit")>()),
   connectNats: async () => ({

@@ -15,6 +15,7 @@ import {
 } from "./consumer";
 import { createReceiptReader } from "./receipt-reader";
 import { startReceiptConsumers } from "./receipt-stream";
+import { startUnknownDeadlineScheduler } from "./unknown-deadline-scheduler";
 
 /** How often events owed after a failed publish are sent again; a technical tick, not a user rule. */
 const OWED_EVENT_TICK_MS = 60_000;
@@ -94,11 +95,21 @@ const owedEventTimer = setInterval(() => {
     .catch((err: unknown) => app.log.error({ err }, "event retry failed"));
 }, OWED_EVENT_TICK_MS);
 
+// Books unknown spend past its answer deadline (spec 10 section 7).
+const unknownDeadlines = startUnknownDeadlineScheduler({
+  redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
+  keyPrefix: prefix,
+  run: app.runUnknownDeadlines,
+  now: () => new Date(),
+  log: app.log,
+});
+
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(owedEventTimer);
-    void receiptConsumers
+    void unknownDeadlines
       .stop()
+      .then(() => receiptConsumers.stop())
       .then(() => app.close())
       .then(() => nats.drain())
       .then(() => ledger.close());

@@ -78,7 +78,7 @@ services:
   budget:
     <<: *service
     build: { context: .., dockerfile: services/budget/Dockerfile }
-    environment: { <<: *service-env, PORT: "4002" }
+    environment: { <<: *service-env, PORT: "4002", REDIS_URL: "redis://redis:6379" }
   # Creates the JetStream streams of the receipt events and exits (MW-400). ingest waits for it,
   # so no receipt event is published before the stream can store it, also while budget is down.
   budget-streams:

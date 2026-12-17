@@ -60,6 +60,7 @@ import {
   createOwedResolutionRetry,
   createResolutionAnnouncer,
   createUnknownDeadlineJob,
+  createUnknownDeadlineSweep,
   createUnknownSpendHandlers,
   type UnknownSpendDeps,
 } from "./unknown-spend";
@@ -223,6 +224,14 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),
   });
+  app.decorate(
+    "runUnknownDeadlines",
+    createUnknownDeadlineSweep({
+      store,
+      run: unknownDeadline.run,
+      onError: (err) => app.log.error({ err }, "unknown-deadline job failed"),
+    }),
+  );
   // Internal job (the gateway forwards only /budget paths): books overdue unknown spend of a user.
   app.post("/jobs/unknown-deadline", async (req, reply) => {
     const userId = (req.body as { userId?: unknown } | null)?.userId;
@@ -852,6 +861,8 @@ declare module "fastify" {
     onTestRead: (event: EventEnvelope) => Promise<void>;
     /** Publishes the events still owed after a failed publish; run on a timer by main.ts. */
     runOwedEventRetry: (now: Date) => Promise<void>;
+    /** Books or closes the due unknown spend of every user; the scheduler calls it (#1000). */
+    runUnknownDeadlines: (now: Date) => Promise<void>;
     /** Consumer of `receipt.unknown`; opens an anomaly and asks for a category. */
     onReceiptUnknown: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `notify.reply_received`; books the answered anomaly. */
