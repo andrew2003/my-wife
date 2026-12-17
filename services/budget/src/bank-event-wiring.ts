@@ -8,7 +8,7 @@ import {
 import { BANK_FEES_SHORT_CODE, cashAllocationDeadline, classifyBankEvent } from "./bank-events";
 import { t } from "./i18n";
 import type { SampleBudgetStore } from "./onboarding";
-import type { TransactionRecord } from "./transactions";
+import { isGapSpend, type TransactionRecord } from "./transactions";
 
 export interface BankEventDeps {
   store: SampleBudgetStore;
@@ -80,7 +80,7 @@ export function createBankEventHandler(deps: BankEventDeps) {
       return;
     }
 
-    if (payload.amountVnd <= 0) return;
+    if (payload.amountVnd <= 0 || isGapSpend(record.cycle, payload)) return;
     const kind = classifyBankEvent(payload);
     const hint = payload.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
