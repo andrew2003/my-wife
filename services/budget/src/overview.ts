@@ -8,6 +8,7 @@ import {
 import { weekIndexIn, weekNumberIn } from "./cycle-week";
 import { localDate, type SampleBudgetRecord } from "./onboarding";
 import { effectiveWeeklyLimit, netSpentWhere } from "./overspend";
+import { unbookedHeldReceipts } from "./held-receipts";
 import { answerableCategories, unbookedUnknownExpenses } from "./unknown-spend";
 import { buildWeekLimits, weeklyLimitsForRecord } from "./cycle-plan";
 
@@ -176,19 +177,27 @@ export function buildOverview(
         adjustmentOf: null,
         ...("fundingCode" in t ? { fundingCode: t.fundingCode } : {}),
       })),
-    anomalies: record.anomalies
-      .filter((a) => a.state === "open")
-      .map((a) => ({
-        id: a.id,
-        kind: a.kind,
-        subjectRef: `receipt:${a.receiptId}`,
-        expense: {
-          amountVnd: a.receipt.amountVnd,
-          occurredAt: a.receipt.occurredAt,
-          memo: a.receipt.memo,
-          offeredCategoryIds: answerableCategories(record, a).map((c) => c.id),
-        },
+    anomalies: [
+      ...record.anomalies
+        .filter((a) => a.state === "open")
+        .map((a) => ({
+          id: a.id,
+          kind: a.kind,
+          subjectRef: `receipt:${a.receiptId}`,
+          expense: {
+            amountVnd: a.receipt.amountVnd,
+            occurredAt: a.receipt.occurredAt,
+            memo: a.receipt.memo,
+            offeredCategoryIds: answerableCategories(record, a).map((c) => c.id),
+          },
+        })),
+      // No `expense`: it may be money in, and there is no category to choose.
+      ...unbookedHeldReceipts(record).map((h) => ({
+        id: `held-${h.receiptId}`,
+        kind: "unknown_receipt" as const,
+        subjectRef: `receipt:${h.receiptId}`,
       })),
+    ],
   };
 }
 

@@ -53,6 +53,7 @@ type Write =
   | "markTransactionAnnounced"
   | "markIncomeAnnounced"
   | "holdLeg"
+  | "holdReceipt"
   | "recordInternalTransfer"
   | "applyPlanEdit"
   | "publishWeeklyPlan"
@@ -160,6 +161,7 @@ export function createPersistentBudgetStore(repository: LedgerRepository): Sampl
     markTransactionAnnounced: write("markTransactionAnnounced"),
     markIncomeAnnounced: write("markIncomeAnnounced"),
     holdLeg: write("holdLeg"),
+    holdReceipt: write("holdReceipt"),
     recordInternalTransfer: write("recordInternalTransfer"),
     applyPlanEdit: write("applyPlanEdit"),
     publishWeeklyPlan: write("publishWeeklyPlan"),

@@ -1,0 +1,102 @@
+/**
+ * Receipts delivered while the cycle cannot book them (MW-405). Nothing here moves money: a held
+ * receipt is only kept and listed for the user, and it leaves the list once the ledger holds it.
+ */
+import type { EventEnvelope } from "@my-wife/contracts";
+import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import type { UnknownReceipt } from "./unknown-spend";
+
+export interface HeldReceipt {
+  receiptId: string;
+  /** The cycle and its state when the receipt was delivered. */
+  cycleId: string;
+  cycleState: SampleBudgetRecord["cycle"]["state"];
+  heldAt: string;
+  /** Absent for an unknown receipt, whose facts stay in ingest. Email-derived, untrusted. */
+  facts?: UnknownReceipt;
+}
+
+/**
+ * For the durable consumers only (main.ts). Without a budget record there is nowhere to keep a
+ * receipt, so the delivery fails: it is redelivered and finally dead-lettered (MW-400) instead of
+ * being acknowledged and lost.
+ */
+export function requireBudget(
+  store: Pick<SampleBudgetStore, "find">,
+  handler: (event: EventEnvelope) => Promise<void>,
+): (event: EventEnvelope) => Promise<void> {
+  return async (event) => {
+    if (!(await store.find(event.userId))) throw new Error("no budget to keep the receipt in");
+    await handler(event);
+  };
+}
+
+export function heldReceiptOf(
+  record: SampleBudgetRecord,
+  receiptId: string,
+  at: Date,
+  facts?: UnknownReceipt,
+): HeldReceipt {
+  return {
+    receiptId,
+    cycleId: record.cycle.id,
+    cycleState: record.cycle.state,
+    heldAt: at.toISOString(),
+    ...(facts ? { facts } : {}),
+  };
+}
+
+/** Pure: whether two held entries, or an entry and a ledger row, are the same receipt. */
+export function sameReceipt(
+  held: Pick<HeldReceipt, "receiptId" | "facts">,
+  other: { receiptId?: string; bankTransactionRef?: string },
+): boolean {
+  const ref = held.facts?.bankTransactionRef;
+  return (
+    held.receiptId === other.receiptId || (ref !== undefined && ref === other.bankTransactionRef)
+  );
+}
+
+/**
+ * Pure: the held receipts that the ledger does not show anywhere else (not booked, not a funding
+ * or its sending leg, not an unknown expense). A leg only waiting for its pair still shows.
+ */
+export function unbookedHeldReceipts(
+  record: Pick<SampleBudgetRecord, "heldReceipts" | "transactions" | "fundings" | "anomalies">,
+): HeldReceipt[] {
+  const rows = [
+    ...record.transactions,
+    ...record.fundings,
+    ...record.fundings.map((f) => ({ bankTransactionRef: f.sourceLegRef })),
+    ...record.anomalies.map((a) => ({
+      receiptId: a.receiptId,
+      bankTransactionRef: a.receipt.bankTransactionRef,
+    })),
+  ];
+  return (record.heldReceipts ?? []).filter((h) => !rows.some((row) => sameReceipt(h, row)));
+}
+
+/**
+ * Runs after the `receipt.parsed` handlers: when the cycle is not running, what they did not
+ * book is kept. The record is read again, so a cycle that closed during the delivery counts.
+ */
+export function createParsedReceiptKeeper(deps: { store: SampleBudgetStore; now: () => Date }) {
+  return async function keepParsedReceipt(event: EventEnvelope): Promise<void> {
+    if (event.type !== "receipt.parsed") return;
+    const { payload } = event as EventEnvelope<"receipt.parsed">;
+    const record = await deps.store.find(event.userId);
+    if (!record || record.cycle.state === "running") return;
+    const at = deps.now();
+    const held = heldReceiptOf(record, payload.receiptId, at, {
+      bankTransactionRef: payload.bankTransactionRef,
+      bankAccountHint: payload.bankAccountHint,
+      direction: payload.direction,
+      amountVnd: payload.amountVnd,
+      occurredAt: payload.occurredAt,
+      memo: payload.memo,
+      counterparty: payload.counterparty,
+    });
+    const listed = unbookedHeldReceipts({ ...record, heldReceipts: [held] });
+    if (listed.length > 0) await deps.store.holdReceipt(event.userId, held, at);
+  };
+}

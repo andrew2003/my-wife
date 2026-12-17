@@ -3,6 +3,7 @@ import { type EventEnvelope } from "@my-wife/contracts";
 import { connectNats, subject } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
 import { openBudgetStore } from "./drizzle-ledger";
+import { requireBudget } from "./held-receipts";
 import {
   CONTRACT_SIGNED_SUBJECT,
   createSettingsReader,
@@ -47,9 +48,9 @@ const receiptConsumers = await startReceiptConsumers({
   prefix,
   log: app.log,
   handlers: {
-    "receipt.parsed": app.onReceiptParsed,
+    "receipt.parsed": requireBudget(ledger.store, app.onReceiptParsed),
     "receipt.test_read": app.onTestRead,
-    "receipt.unknown": app.onReceiptUnknown,
+    "receipt.unknown": requireBudget(ledger.store, app.onReceiptUnknown),
   },
 });
 

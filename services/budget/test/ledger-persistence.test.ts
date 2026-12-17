@@ -148,6 +148,19 @@ describe("persistent budget store", () => {
     expect(booked((await store.find("u-race"))!, "FT-RACE").transactions).toHaveLength(1);
   });
 
+  it("keeps a held late receipt and its audit entry across a restart", async () => {
+    const repo = memoryRepository();
+    const store = createPersistentBudgetStore(repo);
+    await openCycle(store, "u-held");
+    await repo.update("u-held", async (r) => void (r!.cycle.state = "closed"));
+    const app = await budgetApp(store, []);
+    await app.onReceiptParsed(receipt("u-held", "FT-HELD"));
+    await app.close();
+    const kept = (await createPersistentBudgetStore(repo).find("u-held"))!;
+    expect(kept.heldReceipts).toMatchObject([{ receiptId: "r-FT-HELD" }]);
+    expect(kept.audit.filter((a) => a.action === "receipt_held")).toHaveLength(1);
+  });
+
   it("keeps a deferred week close across a restart", async () => {
     const repo = memoryRepository();
     const deferred = {
