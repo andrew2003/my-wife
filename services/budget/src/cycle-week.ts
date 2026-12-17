@@ -25,6 +25,22 @@ export function currentWeekIndex(
   return Math.min(Math.max(weekNumberOf(firstDay, at, timeZone), 1), weeks);
 }
 
+/**
+ * Pure: the first day of a cycle that opens at `openedAt`: `draftedFirstDay` moved forward by whole
+ * weeks to the latest such day on or before the local opening date, so a late funding never opens
+ * a cycle already in a later week and the week start day stays. It never moves backwards.
+ */
+export function openedFirstDay(
+  draftedFirstDay: string,
+  openedAt: Date,
+  timeZone: string = DEFAULT_ZONE,
+): string {
+  const weeksLate = Math.max(weekNumberOf(draftedFirstDay, openedAt, timeZone) - 1, 0);
+  return new Date(dayStart(draftedFirstDay) + weeksLate * WEEK_DAYS * DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+}
+
 /** What week membership needs of a budget record. */
 export interface CycleWeeks {
   cycle: { id: string; firstDay: string; weeks: number };
