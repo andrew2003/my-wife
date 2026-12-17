@@ -131,6 +131,8 @@ export async function startMoneyWorld(opts: { start: string; trial: TrialSetting
     onEvent: (e) => void events.push(e),
     budget: {
       store: budgetStore,
+      // The money scenarios start from the three made-up accounts of the sample draft.
+      sampleAccounts: true,
       now,
       // Until #233 the unknown-spend flow cannot read the receipt itself.
       readReceipt: async () =>
