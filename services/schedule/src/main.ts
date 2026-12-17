@@ -3,6 +3,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { connectNats, subject } from "@my-wife/service-kit";
 import { createActionItemPublisher } from "./action-items";
 import { createApp, SERVICE_NAME } from "./app";
+import { runOnboardingConsumer } from "./onboarding-consumer";
 import { createSettingsReader } from "./settings";
 
 const config = loadConfig(process.env);
@@ -18,6 +19,12 @@ const app = await createApp(config, {
   publish: (event: EventEnvelope) => {
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event));
   },
+});
+void runOnboardingConsumer({
+  nats,
+  prefix: config.natsSubjectPrefix,
+  handler: app.onOnboardingStepCompleted,
+  log: app.log,
 });
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 

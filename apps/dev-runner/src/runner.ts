@@ -125,6 +125,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
   let gapCheck: ((now: Date) => Promise<unknown>) | undefined;
   let budgetApp: BudgetApp | undefined;
   let notifyApp: NotifyApp | undefined;
+  let scheduleApp: ScheduleApp | undefined;
   const post = async (url: string, event: EventEnvelope, service: string) => {
     const res = await fetch(url, {
       method: "POST",
@@ -149,7 +150,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     }
     switch (event.type) {
       case "onboarding.step_completed":
-        jobs.push(to("budget", () => budgetApp?.onOnboardingStepCompleted(event)));
+        jobs.push(
+          to("budget", () => budgetApp?.onOnboardingStepCompleted(event)),
+          to("schedule", () => scheduleApp?.onOnboardingStepCompleted(event)),
+        );
         break;
       case "receipt.parsed":
         jobs.push(
@@ -342,6 +346,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           await rulesApp.runFaultJob?.(now);
         };
       }
+      if (name === "schedule") scheduleApp = app as unknown as ScheduleApp;
       if (name === "schedule") actionItemJob = (app as unknown as ScheduleApp).runActionItemJob;
       if (name === "schedule") sessionJob = (app as unknown as ScheduleApp).runSessionJob;
       if (name === "schedule") sleepJob = (app as unknown as ScheduleApp).runSleepJob;

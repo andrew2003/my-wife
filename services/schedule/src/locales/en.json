@@ -34,5 +34,15 @@
   "routine.taper.option.accept": "Lower it",
   "routine.taper.option.keep": "Keep it as it is",
   "schedule.leave_already_started": "Leave can only be requested before the block starts.",
-  "schedule.leave_limit_reached": "You have used all {limit} leave requests for this week."
+  "schedule.leave_limit_reached": "You have used all {limit} leave requests for this week.",
+  "timetable.template.wake": "Wake up, check-in photo",
+  "timetable.template.morning": "Hygiene, exercise, breakfast",
+  "timetable.template.top_three": "Pick the top three tasks",
+  "timetable.template.deep_work": "Deep work in pomodoro sessions",
+  "timetable.template.lunch": "Lunch and rest",
+  "timetable.template.work": "Work",
+  "timetable.template.exercise_dinner": "Exercise, dinner",
+  "timetable.template.study": "Study or personal project",
+  "timetable.template.reflection": "Reflection, close the checklist",
+  "timetable.template.sleep": "Sleep"
 }

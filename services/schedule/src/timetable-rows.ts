@@ -156,6 +156,11 @@ export type RemoveResult =
 
 export interface TimetableRows {
   list(userId: string, ctx: RowContext): TimetableRow[];
+  /**
+   * Fills the sheet with generated rows, once per user. Does nothing when the user already has
+   * or had a row, so that edits and deletions are never overwritten. The rows must be valid.
+   */
+  seed(userId: string, inputs: RowInput[]): boolean;
   /** Saves a new row; changes already due are applied first, so a removed slot is free. */
   create(userId: string, body: unknown, ctx: Pick<RowContext, "today">): SaveResult;
   open(userId: string, id: string, ctx: RowContext): TimetableRow | undefined;
@@ -207,7 +212,20 @@ export function createTimetableRows(): TimetableRows {
     const others = rowsOf(userId).filter((r) => r.id !== selfId);
     return { input, problems: findOverlaps(input, others) };
   };
+  const newRow = (input: RowInput): TimetableRow => ({
+    id: randomUUID(),
+    ...input,
+    displayType: input.displayType ?? displayTypeFor(input.type),
+    locked: true,
+    pendingChange: null,
+  });
   return {
+    seed(userId, inputs) {
+      // A user who had rows keeps a list, empty or not, or a removed row.
+      if (byUser.has(userId) || removedByUser.has(userId)) return false;
+      byUser.set(userId, inputs.map(newRow));
+      return true;
+    },
     list(u, ctx) {
       settle(u, ctx);
       return [...rowsOf(u)];
@@ -216,13 +234,7 @@ export function createTimetableRows(): TimetableRows {
       settle(userId, ctx);
       const { input, problems } = validate(userId, body);
       if (problems.length > 0) return { status: "invalid", problems };
-      const row: TimetableRow = {
-        id: randomUUID(),
-        ...input,
-        displayType: input.displayType ?? displayTypeFor(input.type),
-        locked: true,
-        pendingChange: null,
-      };
+      const row = newRow(input);
       byUser.set(userId, [...rowsOf(userId), row]);
       return { status: "saved", row };
     },
