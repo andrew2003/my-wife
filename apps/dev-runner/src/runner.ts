@@ -45,6 +45,7 @@ import {
   type LinkStore,
   type SheetsClient,
 } from "@my-wife/sync";
+import { createOfflineGoogle, offlineCalDav } from "./offline-calendar";
 import { signInDeps } from "./sign-in";
 
 type ScheduleApp = Awaited<ReturnType<typeof schedule>>;
@@ -118,7 +119,7 @@ export type RunnerOptions = {
     now?: () => Date;
     /** Apple credentials; pass the same store the coordinator reads to report the connection. */
     apple?: AppleCredentialStore;
-    /** Used for Apple's CalDAV calls instead of the network. */
+    /** Answers Apple's CalDAV calls; the default is the offline stand-in. */
     fetch?: AppleSetupDeps["fetch"];
   };
   /** Called with every event routed in process, before delivery (tests, tracing). */
@@ -295,11 +296,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         deps = withPublish;
       }
       if (name === "sync") {
-        // Without a Google OAuth client, an offline stand-in: status answers, linking is
-        // refused (no consent) and nothing leaves the machine.
-        const offline = async () => {
-          throw new Error("Google is not reachable in the development runner");
-        };
+        // Without a Google OAuth client, offline stand-ins connect both calendars, so nothing
+        // leaves the machine. Apple always uses its stand-in here.
         const links = opts.sync?.links ?? new InMemoryLinkStore();
         const apple = opts.sync?.apple ?? new InMemoryAppleCredentialStore(config.sessionSecret);
         const coordinator =
@@ -332,21 +330,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           syncAuth: {
             store: links,
             webUrl: env.WEB_URL,
-            ...(google
-              ? { google, hasConsent: consent("google_sync") }
-              : {
-                  google: {
-                    buildAuthorizationUrl: () => "",
-                    exchangeCode: offline,
-                    testWrite: offline,
-                    refreshAccessToken: offline,
-                    revoke: async () => {},
-                  },
-                  hasConsent: async () => false,
-                }),
+            google: google ?? createOfflineGoogle(env.WEB_URL),
+            hasConsent: consent("google_sync"),
           },
           appleSetup: {
-            fetch: opts.sync?.fetch,
+            fetch: opts.sync?.fetch ?? offlineCalDav,
             credentials: apple,
             hasConsent: consent("apple_calendar_sync"),
             now,

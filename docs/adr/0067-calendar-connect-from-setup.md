@@ -34,3 +34,5 @@ result of a redirect without an agreed query. The Calendar events scope chosen e
 - The OAuth client needs `<WEB_URL>/api/sync/link/google/callback` as a redirect URI.
 - A later screen that links Google outside setup needs its own return destination, chosen from a
   fixed list, not from a URL.
+- The development runner connects both calendars through offline stand-ins: Apple always, Google
+  when no OAuth client is configured. Real Apple calls happen only in the deployed `sync` service.

@@ -106,7 +106,13 @@ services:
   sync:
     <<: *service
     build: { context: .., dockerfile: services/sync/Dockerfile }
-    environment: { <<: *service-env, PORT: "4009" }
+    environment:
+      <<: *service-env
+      PORT: "4009"
+      # Google Calendar link (ADR 0067). The redirect URI is <WEB_URL>/api/sync/link/google/callback.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      WEB_URL: ${WEB_URL:-http://localhost:3100}
 
   web:
     build:

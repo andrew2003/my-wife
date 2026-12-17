@@ -7,6 +7,9 @@ services:
     environment:
       # The public hostname, unless WEB_URL is set.
       WEB_URL: ${WEB_URL:-https://${APP_SUBDOMAIN:-mywife}.${DOMAIN:?set DOMAIN}}
+  sync:
+    environment:
+      WEB_URL: ${WEB_URL:-https://${APP_SUBDOMAIN:-mywife}.${DOMAIN:?set DOMAIN}}
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
