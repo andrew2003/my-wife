@@ -91,10 +91,11 @@ export function createScheduleChatPorts(opts: {
   locale: Locale;
   now: () => Date;
 }) {
-  const pick = (userId: string): ChannelKind => {
-    const kind = opts.channels.find((k) => opts.service.isLinked(userId, k));
-    if (!kind) throw new Error("user is not linked to any channel");
-    return kind;
+  const pick = async (userId: string): Promise<ChannelKind> => {
+    for (const kind of opts.channels) {
+      if (await opts.service.isLinked(userId, kind)) return kind;
+    }
+    throw new Error("user is not linked to any channel");
   };
   const build = (message: MessageRef, isWakeUp: boolean): OutboundMessage => ({
     id: randomUUID(),
@@ -106,9 +107,9 @@ export function createScheduleChatPorts(opts: {
     createdAt: opts.now().toISOString(),
   });
   return {
-    sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) =>
-      opts.service.requestPhoto(userId, pick(userId), build(message, true), challengeId),
-    sendReply: (userId: string, message: MessageRef) =>
-      opts.service.deliver(userId, pick(userId), build(message, false)),
+    sendPhotoRequest: async (userId: string, message: MessageRef, challengeId: string) =>
+      opts.service.requestPhoto(userId, await pick(userId), build(message, true), challengeId),
+    sendReply: async (userId: string, message: MessageRef) =>
+      opts.service.deliver(userId, await pick(userId), build(message, false)),
   };
 }

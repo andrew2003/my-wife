@@ -79,7 +79,7 @@ describe("schedule chat ports", () => {
     const { createScheduleChatPorts } = await import("../src/wake/wake-photo");
     const sent: string[] = [];
     const service = {
-      isLinked: (_u: string, k: string) => k === "discord",
+      isLinked: async (_u: string, k: string) => k === "discord",
       requestPhoto: async (_u: string, k: string, m: { isWakeUp: boolean }, id: string) =>
         void sent.push(`photo:${k}:${m.isWakeUp}:${id}`),
       deliver: async (_u: string, k: string, m: { message: { key: string } }) =>
@@ -94,5 +94,34 @@ describe("schedule chat ports", () => {
     await ports.sendPhotoRequest("u1", { key: "routine.wake_challenge.sink", params: {} }, CID);
     await ports.sendReply("u1", { key: "routine.wake_photo_late", params: {} });
     expect(sent).toEqual([`photo:discord:true:${CID}`, "reply:discord:routine.wake_photo_late"]);
+  });
+
+  it("picks the channel each user is linked to, and fails when there is none", async () => {
+    const { createScheduleChatPorts } = await import("../src/wake/wake-photo");
+    const linked: Record<string, string> = { u1: "telegram", u2: "discord" };
+    const sent: string[] = [];
+    const service = {
+      isLinked: async (u: string, k: string) => linked[u] === k,
+      requestPhoto: async (u: string, k: string) => void sent.push(`photo:${u}:${k}`),
+      deliver: async (u: string, k: string) => void sent.push(`reply:${u}:${k}`),
+    };
+    const ports = createScheduleChatPorts({
+      service: service as never,
+      channels: ["telegram", "discord"],
+      locale: "vi",
+      now: () => new Date(SENT),
+    });
+    const message = { key: "routine.wake_challenge.sink", params: {} };
+    await ports.sendPhotoRequest("u2", message, CID);
+    await ports.sendReply("u2", message);
+    await ports.sendPhotoRequest("u1", message, CID);
+    await ports.sendReply("u1", message);
+    expect(sent).toEqual([
+      "photo:u2:discord",
+      "reply:u2:discord",
+      "photo:u1:telegram",
+      "reply:u1:telegram",
+    ]);
+    await expect(ports.sendReply("u3", message)).rejects.toThrow("not linked to any channel");
   });
 });
