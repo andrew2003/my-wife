@@ -65,6 +65,9 @@ xdg-open http://localhost:4100/demo-login             # 5. sign in as the demo a
 - A third made-up account, `connections@example.test`, has setup steps 1 and 2 done. Open
   `http://localhost:4100/demo-login/connections` to start at step 3. The made-up API key and bot
   values to type there are listed under "Manual demo" in `README.md`.
+- `bank-mail@example.test` (`/demo-login/bank-mail`) starts at step 4 and
+  `commitment@example.test` (`/demo-login/commitment`) at step 5. The made-up bank values and the
+  test receipt delivery are listed in the same place in `README.md`.
 - Rebuild the demo state at any time by stopping step 3 and starting it again; `pnpm demo:reset`
   previews it.
 - For English, build the web app with `UI_LANGUAGE=en pnpm --filter @my-wife/web build` (pages are

@@ -50,6 +50,7 @@ export async function startDemoFakes(opts: {
   /** Listen port of the stand-in bots; 0 lets the OS pick (tests). */
   port?: number;
   now?: () => Date;
+  deliverTestReceipt?: () => Promise<number>;
 }): Promise<DemoFakes | undefined> {
   if (opts.env.DEMO_LOGIN !== "1") return undefined;
   if (opts.env.NODE_ENV === "production") {
@@ -58,6 +59,7 @@ export async function startDemoFakes(opts: {
   const bots = await startDemoBots({
     notifyUrl: opts.notifyUrl,
     port: opts.port ?? DEMO_BOTS_PORT,
+    deliverTestReceipt: opts.deliverTestReceipt,
   });
   return {
     url: bots.url,

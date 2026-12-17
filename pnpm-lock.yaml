@@ -89,13 +89,13 @@ importers:
       '@my-wife/sync':
         specifier: workspace:*
         version: link:../../services/sync
+      '@my-wife/test-kit':
+        specifier: workspace:*
+        version: link:../../packages/test-kit
       fastify:
         specifier: ^5.2.0
         version: 5.12.8
     devDependencies:
-      '@my-wife/test-kit':
-        specifier: workspace:*
-        version: link:../../packages/test-kit
       tsx:
         specifier: ^4.19.0
         version: 4.23.15
