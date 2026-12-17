@@ -1,6 +1,17 @@
 import type { AppConfig } from "@my-wife/config";
-import { SheetExportKindSchema, SheetExportRequestSchema } from "@my-wife/contracts";
+import {
+  AppleConnectRequestSchema,
+  SheetExportKindSchema,
+  SheetExportRequestSchema,
+  type CalendarSetupReturnReason,
+} from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
+import type { Writable } from "node:stream";
+import {
+  AppleConnectError,
+  connectAppleCalendar,
+  type AppleSetupDeps,
+} from "./apple/apple-connect";
 import {
   GoogleAuthService,
   InMemoryLinkStore,
@@ -31,10 +42,15 @@ export type SyncAuthDeps = {
   /** Reads the user's `google_sync` consent (from identity). */
   hasConsent(userId: string): Promise<boolean>;
   now?: () => Date;
+  /** Public address of the web app, where the Google return path redirects (default: relative). */
+  webUrl?: string;
 };
 
 export type SyncServiceDeps = ServiceDeps & {
   syncAuth?: SyncAuthDeps;
+  appleSetup?: AppleSetupDeps;
+  /** Log destination; tests capture it to prove secrets never reach logs. */
+  logStream?: Writable;
   exporter?: SheetExportService;
   calendar?: {
     coordinator: CalendarCoordinator;
@@ -52,6 +68,7 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
     name: SERVICE_NAME,
     logLevel: config.logLevel,
     nats: deps.nats,
+    logStream: deps.logStream,
   });
 
   const msg = (code: string) =>
@@ -113,11 +130,74 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       data: await auth.status(userOf(req.headers["x-user-id"])),
     }));
 
+    // Where Google sends the browser after sign-in from setup. The destination is fixed by
+    // configuration, so nothing in the request can turn this into an open redirect. The query
+    // holds the code and state, so the request is not logged.
+    const webBase = (a.webUrl ?? "").replace(/\/+$/, "");
+    app.get("/sync/link/google/callback", { logLevel: "silent" }, async (req, reply) => {
+      const q = req.query as { code?: unknown; state?: unknown; error?: unknown };
+      const user = req.headers["x-user-id"];
+      const back = (reason?: CalendarSetupReturnReason) =>
+        reply.redirect(
+          `${webBase}/onboarding?${new URLSearchParams({
+            step: "3",
+            calendar: "google",
+            result: reason ? "failed" : "connected",
+            ...(reason ? { reason } : {}),
+          }).toString()}`,
+          302,
+        );
+      if (typeof user !== "string" || !user || typeof q.state !== "string") {
+        return back("invalid_state");
+      }
+      try {
+        if (typeof q.code !== "string" || q.error !== undefined) {
+          const pending = await auth.abort(user, "calendar", q.state);
+          return back(pending ? "access_denied" : "invalid_state");
+        }
+        await auth.complete(user, "calendar", q.code, q.state, now());
+        return back();
+      } catch (e) {
+        return back(e instanceof SyncAuthError ? e.code : "link_failed");
+      }
+    });
+
     // Internal entry for the `consent.revoked` event.
     app.post("/events/consent-revoked", async (req) => {
       const b = (req.body ?? {}) as { userId?: unknown };
       if (typeof b.userId === "string") await auth.revokeConsent(b.userId);
       return { ok: true, data: {} };
+    });
+  }
+
+  if (deps.appleSetup) {
+    const setup = deps.appleSetup;
+    const statusOf = {
+      consent_required: 403,
+      invalid_credentials: 422,
+      apple_unavailable: 502,
+      test_event_failed: 502,
+    } as const;
+    const text = sheetLabels(config.uiLanguage);
+    const fail = (code: string) => ({ ok: false as const, error: { code, message: msg(code) } });
+
+    app.post("/sync/link/apple", async (req, reply) => {
+      const user = req.headers["x-user-id"];
+      if (typeof user !== "string" || !user) return reply.code(401).send(fail("unauthorized"));
+      const body = AppleConnectRequestSchema.safeParse(req.body);
+      if (!body.success) return reply.code(400).send(fail("bad_request"));
+      try {
+        await connectAppleCalendar(setup, user, body.data, {
+          calendarName: text("sync.calendar.name"),
+          testEventTitle: text("sync.calendar.test_event_title"),
+        });
+        return { ok: true, data: { connected: true } };
+      } catch (e) {
+        if (e instanceof AppleConnectError) {
+          return reply.code(statusOf[e.code]).send(fail(e.code));
+        }
+        throw e;
+      }
     });
   }
 

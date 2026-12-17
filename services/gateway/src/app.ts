@@ -51,6 +51,8 @@ const SCHEDULE_PREFIXES = [
 ];
 /** Paths owned by the sync service (Google link and status). */
 const SYNC_PREFIXES = ["/sync"];
+/** Google's return path of the calendar link: it needs the session and answers a redirect. */
+const SYNC_RETURN_PATH = "/sync/link/google/callback";
 /** Admin API (spec 50): owned by identity, needs role admin. */
 const ADMIN_PREFIXES = ["/admin"];
 const BUDGET_PREFIXES = ["/budget"];
@@ -174,6 +176,8 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
       reply.code(res.status);
       const type = res.headers.get("content-type");
       if (type) reply.header("content-type", type);
+      const location = normalized.key === SYNC_RETURN_PATH && res.headers.get("location");
+      if (location) reply.header("location", location);
       return reply.send(text);
     };
 
@@ -278,6 +282,8 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
   for (const url of ["/api/auth/google", "/api/auth/google/callback"]) {
     app.route({ method: "GET", url, logLevel: "silent", handler });
   }
+  // The calendar link's return path carries a code and state too.
+  app.route({ method: "GET", url: `/api${SYNC_RETURN_PATH}`, logLevel: "silent", handler });
   app.route({ method: ["GET", "POST", "PUT", "PATCH", "DELETE"], url: "/api/*", handler });
   return app;
 }

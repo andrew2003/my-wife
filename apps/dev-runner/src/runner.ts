@@ -28,6 +28,11 @@ import {
 } from "@my-wife/schedule";
 import {
   createApp as sync,
+  createConsentReader,
+  googleCalendarClientFromEnv,
+  InMemoryAppleCredentialStore,
+  type AppleCredentialStore,
+  type AppleSetupDeps,
   createDemoCalendar,
   createFakeSheetsClient,
   createHistorySource,
@@ -40,6 +45,7 @@ import {
   type LinkStore,
   type SheetsClient,
 } from "@my-wife/sync";
+import { createOfflineGoogle, offlineCalDav } from "./offline-calendar";
 import { signInDeps } from "./sign-in";
 
 type ScheduleApp = Awaited<ReturnType<typeof schedule>>;
@@ -111,6 +117,10 @@ export type RunnerOptions = {
     coordinator?: CalendarCoordinator;
     sheets?: SheetsClient;
     now?: () => Date;
+    /** Apple credentials; pass the same store the coordinator reads to report the connection. */
+    apple?: AppleCredentialStore;
+    /** Answers Apple's CalDAV calls; the default is the offline stand-in. */
+    fetch?: AppleSetupDeps["fetch"];
   };
   /** Called with every event routed in process, before delivery (tests, tracing). */
   onEvent?: (event: EventEnvelope) => void;
@@ -286,15 +296,17 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         deps = withPublish;
       }
       if (name === "sync") {
-        // Offline stand-in for Google: status answers, linking is refused (no consent) and
-        // nothing leaves the machine.
-        const offline = async () => {
-          throw new Error("Google is not reachable in the development runner");
-        };
+        // Without a Google OAuth client, offline stand-ins connect both calendars, so nothing
+        // leaves the machine. Apple always uses its stand-in here.
         const links = opts.sync?.links ?? new InMemoryLinkStore();
+        const apple = opts.sync?.apple ?? new InMemoryAppleCredentialStore(config.sessionSecret);
         const coordinator =
-          opts.sync?.coordinator ?? createDemoCalendar({ links, providers: {}, chosen: [] });
+          opts.sync?.coordinator ?? createDemoCalendar({ links, apple, providers: {}, chosen: [] });
         const now = opts.sync?.now ?? (() => new Date());
+        const env = opts.env ?? process.env;
+        const google = googleCalendarClientFromEnv(env, config.uiLanguage, now);
+        const consent = (kind: "google_sync" | "apple_calendar_sync") =>
+          createConsentReader({ identityUrl: () => urls.identity, kind });
         const exporter = new SheetExportService({
           client: opts.sync?.sheets ?? createFakeSheetsClient(),
           store: new InMemorySheetExportStore(),
@@ -317,14 +329,15 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           calendar: { coordinator },
           syncAuth: {
             store: links,
-            google: {
-              buildAuthorizationUrl: () => "",
-              exchangeCode: offline,
-              testWrite: offline,
-              refreshAccessToken: offline,
-              revoke: async () => {},
-            },
-            hasConsent: async () => false,
+            webUrl: env.WEB_URL,
+            google: google ?? createOfflineGoogle(env.WEB_URL),
+            hasConsent: consent("google_sync"),
+          },
+          appleSetup: {
+            fetch: opts.sync?.fetch ?? offlineCalDav,
+            credentials: apple,
+            hasConsent: consent("apple_calendar_sync"),
+            now,
           },
         } as ServiceDeps;
       }

@@ -16,6 +16,7 @@ import { connectNats } from "@my-wife/service-kit";
 import {
   createActionItemPublisher,
   createDemoCalendar,
+  InMemoryAppleCredentialStore,
   InMemoryLinkStore,
   seedDemoCalendar,
   seedDemoSheetsLink,
@@ -74,11 +75,13 @@ if (demoLogin) {
 }
 // Google connected with a recent sync, Apple not: what the Schedule chips show on the canvas.
 const syncLinks = new InMemoryLinkStore();
+const appleCredentials = new InMemoryAppleCredentialStore(config.sessionSecret);
 // Set once the services listen; syncs before that have nowhere to publish to.
 const notifyAt: { url?: string } = {};
 const publishToNotify = createActionItemPublisher(() => notifyAt.url!);
 const calendar = createDemoCalendar({
   links: syncLinks,
+  apple: appleCredentials,
   publishActionItems: async (userId, items) => {
     if (notifyAt.url) await publishToNotify(userId, items);
   },
@@ -110,7 +113,7 @@ const runner = await startAll(config, {
   },
   rules: { penaltyStore },
   ingest: { store: receiptStore },
-  sync: { links: syncLinks, coordinator: calendar, now },
+  sync: { links: syncLinks, coordinator: calendar, apple: appleCredentials, now },
   ai: aiDemoOptions(process.env),
 });
 notifyAt.url = runner.urls.notify;

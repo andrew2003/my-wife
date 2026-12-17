@@ -176,6 +176,19 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 /** Google event ids allow only a-v and 0-9, so the entity id is hex encoded. */
 export const externalEventId = (entityId: string) => Buffer.from(entityId, "utf8").toString("hex");
 
+/** One fixed id per calendar, so connecting again rewrites the event instead of adding one. */
+export const SETUP_TEST_EVENT_ID = externalEventId("setup-test");
+
+/** The event written while connecting, to show the user that the calendar works. */
+export function setupTestEvent(title: string, now: Date): CalendarEventBody {
+  return {
+    id: SETUP_TEST_EVENT_ID,
+    title,
+    startsAt: now.toISOString(),
+    endsAt: new Date(now.getTime() + 15 * 60_000).toISOString(),
+  };
+}
+
 export class CalendarSyncService {
   constructor(private readonly deps: CalendarSyncDeps) {}
 
@@ -223,7 +236,10 @@ export class CalendarSyncService {
         endsAt: i.endsAt,
         ...(i.reminderMinutes ? { reminderMinutes: i.reminderMinutes } : {}),
       }));
-    const actual = await this.deps.client.listEvents(token);
+    // The event written while connecting is not part of the schedule, so it is no difference.
+    const actual = (await this.deps.client.listEvents(token)).filter(
+      (e) => e.id !== SETUP_TEST_EVENT_ID,
+    );
     const d = diffEvents(expected, actual);
     const back = (id: string) => (HEX.test(id) ? Buffer.from(id, "hex").toString("utf8") : id);
     return {

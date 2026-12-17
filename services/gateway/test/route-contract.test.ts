@@ -15,6 +15,8 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
   ActionItemsResponseSchema,
+  AppleConnectRequestSchema,
+  AppleConnectResponseSchema,
   AnswerUnknownExpenseRequestSchema,
   AnswerUnknownExpenseResponseSchema,
   BankSenderMapResponseSchema,
@@ -371,6 +373,14 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/sync/link/start", "sync", StartLinkResponseSchema, {
     authorizationUrl: "https://accounts.example.com/auth",
   }),
+  {
+    ...r("POST", "/api/sync/link/apple", "sync", AppleConnectResponseSchema, { connected: true }),
+    request: {
+      schema: AppleConnectRequestSchema,
+      body: { appleId: "user@example.test", appPassword: "abcd-efgh-ijkl-mnop" },
+    },
+    errors: [{ status: 422, error: { code: "invalid_credentials", message: "refused" } }],
+  },
   // budget
   r("GET", "/api/budget/overview", "budget", BudgetOverviewResponseSchema, {
     cycle: {

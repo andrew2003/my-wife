@@ -15,3 +15,7 @@ export * from "./sheets/demo-sheets";
 export * from "./calendar/calendar-connection";
 export * from "./auth/google-auth";
 export { createActionItemPublisher } from "./calendar/publish-action-items";
+export * from "./apple/apple-connect";
+export * from "./auth/google-client";
+export * from "./auth/identity-consent";
+export * from "./setup-from-env";

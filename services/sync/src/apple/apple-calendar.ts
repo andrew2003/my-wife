@@ -95,6 +95,11 @@ const CALENDAR_QUERY = `<?xml version="1.0" encoding="utf-8"?>
 <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter></c:filter>
 </c:calendar-query>`;
 
+const mkcalendarBody = (name: string) =>
+  `<?xml version="1.0" encoding="utf-8"?><c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:set><d:prop><d:displayname>${name
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")}</d:displayname></d:prop></d:set></c:mkcalendar>`;
+
 const xmlText = (s: string) =>
   s
     .replace(/^\s*<!\[CDATA\[([\s\S]*)\]\]>\s*$/, "$1")
@@ -144,7 +149,7 @@ export function parseCalendarData(xml: string): CalendarEventBody[] {
 }
 
 /** Hand-written CalDAV client (no library): MKCALENDAR, PUT, DELETE and REPORT. */
-class CalDavClient implements CalendarClient {
+export class CalDavClient implements CalendarClient {
   constructor(
     private readonly fetchFn: FetchLike,
     private readonly creds: AppleCredentials,
@@ -165,8 +170,13 @@ class CalDavClient implements CalendarClient {
   }
 
   /** Creates the dedicated calendar; one that already exists (405) is fine. */
-  async ensureCalendar() {
-    const res = await this.send("MKCALENDAR", this.creds.calendarUrl, {});
+  async ensureCalendar(displayName?: string) {
+    const res = await this.send(
+      "MKCALENDAR",
+      this.creds.calendarUrl,
+      displayName ? { "Content-Type": "application/xml; charset=utf-8" } : {},
+      displayName ? mkcalendarBody(displayName) : undefined,
+    );
     if (!res.ok && res.status !== 405) throw new CalDavError(res.status, "mkcalendar");
   }
 
