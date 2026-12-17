@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MonitoringProfileSchema } from "../monitor/enums";
 import { AskPayloadSchema } from "../budget/events";
 import {
   IdSchema,
@@ -36,7 +37,11 @@ export const scheduleEvents = {
   "task.ended": taskRef.extend({ endedAt: IsoDateTimeSchema }),
   "task.carried": taskRef.extend({ carriedCount: z.number().int().positive(), toDay: IsoDateSchema }),
   "task.overdue": taskRef.extend({ dueDay: IsoDateSchema }),
-  "session.started": sessionRef.extend({ startedAt: IsoDateTimeSchema }),
+  /** `monitoringProfile` is the task's; without it `monitor` raises no hard signal (ADR 0087). */
+  "session.started": sessionRef.extend({
+    startedAt: IsoDateTimeSchema,
+    monitoringProfile: MonitoringProfileSchema.optional(),
+  }),
   "session.ended": sessionRef.extend({ endedAt: IsoDateTimeSchema }),
   /** A user pause (ADR 0086); it is over at `resumeBy` even without `session.resumed`. */
   "session.paused": sessionRef.extend({
