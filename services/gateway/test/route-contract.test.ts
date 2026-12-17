@@ -41,6 +41,8 @@ import {
   OpenReasonTicketResponseSchema,
   RemarkRequestSchema,
   RemarkResponseSchema,
+  SaveKeyRequestSchema,
+  SaveKeyResponseSchema,
   SaveTimetableRowRequestSchema,
   SaveTimetableRowResponseSchema,
   TimetableRowResponseSchema,
@@ -307,7 +309,25 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/auth/sign-out", "identity"),
   // ai
   r("GET", "/api/keys", "ai"),
-  r("POST", "/api/keys", "ai"),
+  {
+    ...r("POST", "/api/keys", "ai", SaveKeyResponseSchema, {
+      key: {
+        provider: "anthropic",
+        model: "claude-sonnet-1",
+        keyId: "key_1",
+        valid: true,
+        role: "primary",
+      },
+      models: ["claude-sonnet-1"],
+    }),
+    request: { schema: SaveKeyRequestSchema, body: { apiKey: "sk-ant-example" } },
+    errors: [
+      { status: 400, error: { code: "ai.invalid_request" } },
+      { status: 422, error: { code: "ai.provider_unknown" } },
+      { status: 503, error: { code: "ai.secrets_unavailable" } },
+      { status: 500, error: { code: "ai.key_save_failed" } },
+    ],
+  },
   r("POST", "/api/chat/message", "ai"),
   {
     ...r("POST", "/api/ai/remarks", "ai", RemarkResponseSchema, {

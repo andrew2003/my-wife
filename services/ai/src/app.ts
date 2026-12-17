@@ -596,20 +596,31 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   }));
   app.decorate("llmKeys", keys);
   // Key routes answer with the key view only; the secret is never echoed, stored in the clear or logged.
-  app.post("/keys", async (req, reply) => {
-    const parsed = SaveLlmKeyRequestSchema.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_request" });
-    try {
+  // Every refusal is `{ code }`, including what Fastify rejects before the handler runs. Only the
+  // error name is logged: a parser or store message may quote the key.
+  app.post(
+    "/keys",
+    {
+      errorHandler: (error, req, reply) => {
+        const refuse = (status: number, code: string) =>
+          reply.code(status).send({ ok: false, error: { code } });
+        if (error instanceof ProviderUnknownError) return refuse(422, "ai.provider_unknown");
+        if (error instanceof SecretsUnavailableError) return refuse(503, "ai.secrets_unavailable");
+        const status = (error as { statusCode?: number }).statusCode;
+        if (status !== undefined && status >= 400 && status < 500)
+          return refuse(status, "ai.invalid_request");
+        req.log.error({ errorName: (error as Error).name }, "key save failed");
+        return refuse(500, "ai.key_save_failed");
+      },
+    },
+    async (req, reply) => {
+      const parsed = SaveLlmKeyRequestSchema.safeParse(req.body);
+      if (!parsed.success)
+        return reply.code(400).send({ ok: false, error: { code: "ai.invalid_request" } });
       const saved = await keys.save(userOf(req.headers["x-user-id"]), parsed.data);
       return { ok: true, data: saved };
-    } catch (error) {
-      if (error instanceof ProviderUnknownError)
-        return reply.code(422).send({ ok: false, error: "provider_unknown" });
-      if (error instanceof SecretsUnavailableError)
-        return reply.code(503).send({ ok: false, error: "secrets_unavailable" });
-      throw error;
-    }
-  });
+    },
+  );
   // Switching a model: the candidate must pass the handover test before its key replaces the
   // active one. A failed test leaves the old model active. The key is never echoed or logged.
   app.post("/models/switch", async (req, reply) => {
