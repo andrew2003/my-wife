@@ -38,7 +38,10 @@ export interface TransactionRecord {
   refundOfTransactionId?: string;
   /** Refund only: the part returned to the category limit (see `bookRefund`). */
   restoredVnd?: number;
-  /** Cash withdrawal only: when it must be allocated to categories (spec 10 section 5). */
+  /**
+   * Cash withdrawal and foreign card: when it is booked without the user if it still has no
+   * category (spec 10 sections 5 and 7).
+   */
   allocationDeadlineAt?: string;
   /** Foreign card only: the ISO currency of the purchase. */
   currency?: string;
@@ -46,6 +49,8 @@ export interface TransactionRecord {
   foreignAmountMinor?: number;
   /** False until `txn.recorded` was published, so a failed publish is retried. */
   announced: boolean;
+  /** False from a deadline booking until its events were published; absent otherwise. */
+  allocationAnnounced?: boolean;
 }
 
 export interface CodedTransferReceipt {

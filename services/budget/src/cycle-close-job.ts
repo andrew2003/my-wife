@@ -5,6 +5,7 @@
  */
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
 import { localDayEnd } from "./cycle-week";
+import { canBeAllocated } from "./deadline-allocation";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
 import { createWeekClosedHandler } from "./overspend";
 import { createCycleCloser } from "./surplus";
@@ -124,7 +125,11 @@ export function createDueCycleCloses(deps: DueCycleClosesDeps) {
     // An open unknown expense stays answerable until its deadline books it (spec 10 section 7).
     // A late bank mail can open another one while closing (MW-444, MW-446). Each has its own
     // deadline and only purchases made before the cycle ended open one, so this ends.
-    const open = record.anomalies.some((a) => a.cycleId === cycleId && a.state === "open");
+    // So does cash or a foreign card payment with no category: the split would miss it (MW-448).
+    const current = record;
+    const open =
+      record.anomalies.some((a) => a.cycleId === cycleId && a.state === "open") ||
+      record.transactions.some((t) => t.cycleId === cycleId && canBeAllocated(current, t));
     if (record.cycle.state === "closing" && open) return;
     // Closes a `closing` cycle and sends what an earlier close still owes.
     await createCycleCloser({ ...deps, now: clock })(userId);
