@@ -23,6 +23,8 @@ import {
   createActionItemService,
   createApp as notify,
   createChannelServices,
+  createPushFromEnv,
+  InMemoryPushStore,
   webhookBaseUrl,
 } from "@my-wife/notify";
 import { createApp as rules, type RulesDeps } from "@my-wife/rules";
@@ -274,9 +276,16 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           settings: { get: async () => ({}) },
           sendDigest: async () => {},
         });
+        // In memory, so a random key is enough when none is configured.
+        const secretKey = channelSecretKey(config.secretsMasterKey) ?? randomBytes(32);
+        // Without VAPID keys in the environment the push routes answer an error code.
+        const push = createPushFromEnv(opts.env ?? process.env, {
+          secretKey,
+          store: new InMemoryPushStore(),
+          now: opts.notify?.now ?? (() => new Date()),
+        });
         const channels = createChannelServices({
-          // In memory, so a random key is enough when none is configured.
-          secretKey: channelSecretKey(config.secretsMasterKey) ?? randomBytes(32),
+          secretKey,
           publicBaseUrl: webhookBaseUrl((opts.env ?? process.env).WEB_URL),
           clock: { now: opts.notify?.now ?? (() => new Date()) },
           publish: deliver,
@@ -284,7 +293,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           discordBaseUrl: opts.notify?.discordBaseUrl,
           locale: config.uiLanguage,
         });
-        deps = { ...deps, ...channels, actionItems, now: opts.schedule?.now } as ServiceDeps;
+        deps = { ...deps, ...channels, push, actionItems, now: opts.schedule?.now } as ServiceDeps;
       }
       if (name === "identity") {
         const own = opts.identity?.publish;
