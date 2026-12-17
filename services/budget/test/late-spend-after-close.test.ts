@@ -65,9 +65,11 @@ async function setup(
   const newId = () => `id-${++n}`;
   const published: EventEnvelope[] = [];
   const fail = { type: "" };
-  const publish = (e: EventEnvelope) => {
+  const hook = { onPublish: undefined as ((e: EventEnvelope) => Promise<void>) | undefined };
+  const publish = async (e: EventEnvelope) => {
     if (e.type === fail.type) throw new Error("bus down");
     published.push(e);
+    await hook.onPublish?.(e);
   };
   const clock = { at: START };
   await createOnboardingHandler({
@@ -84,7 +86,7 @@ async function setup(
     publish,
     readSettings: async () => settings,
   });
-  return { store, newId, published, fail, clock, app };
+  return { store, newId, published, fail, hook, clock, app };
 }
 
 type Setup = Awaited<ReturnType<typeof setup>>;
@@ -426,5 +428,202 @@ describe("over the persistent store", () => {
     expect(read("u1")!.transactions).toHaveLength(1);
     expect(read("u1")!.cycleCloses[0]!.corrections).toHaveLength(1);
     expect(read("u1")!.overspends).toMatchObject([{ announced: true }]);
+  });
+});
+
+/** A closed-over-the-boundary case: only food and travel count toward the surplus. */
+describe("spending booked after the end while the cycle was still running", () => {
+  /** Monday 03:00 in Vietnam: after the last local day, before the UTC boundary of the close. */
+  const AFTER_END = "2026-03-29T20:00:00Z";
+  const travel = (r: SampleBudgetRecord) => r.categories.find((c) => c.shortCode === "DL")!;
+
+  const cases = [
+    { name: "one category already overspent", monday: 3_900_000, late: 500_000, reduced: 100_000 },
+    { name: "both have room", monday: 1_000_000, late: 500_000, reduced: 500_000 },
+    { name: "nothing left to reduce", monday: 4_100_000, late: 500_000, reduced: 0 },
+  ];
+
+  it.each(cases)("$name", async (c) => {
+    const s = await setup();
+    const r = await running(s);
+    for (const x of r.categories) x.countsTowardSurplus = false;
+    food(r).countsTowardSurplus = true;
+    travel(r).countsTowardSurplus = true;
+    travel(r).cycleLimitVnd = 1_000_000;
+    s.clock.at = new Date("2026-03-29T21:00:00Z");
+    await deliver(s, mail("monday", c.monday, AFTER_END));
+    await close(s);
+    const atClose = r.cycleCloses[0]!.allocation.totalVnd;
+    expect(atClose).toBe(Math.max(0, 4_000_000 - c.monday) + 1_000_000);
+    await deliver(s, mail("late", c.late, LAST_WEEK));
+    expect(effectiveAllocation(r.cycleCloses[0]!).totalVnd).toBe(atClose - c.reduced);
+  });
+});
+
+describe("an exception claimed before the close of a week that showed no excess yet", () => {
+  const fund = (r: SampleBudgetRecord) => r.categories.find((c) => c.shortCode === "DP")!;
+
+  interface Case {
+    name: string;
+    fundVnd: number;
+    at: string;
+    early?: number;
+    late: number[];
+    fundedVnd: number;
+    excess: [number, number][];
+  }
+  const cases: Case[] = [
+    {
+      name: "covered",
+      fundVnd: 500_000,
+      at: LAST_WEEK,
+      late: [1_200_000],
+      fundedVnd: 200_000,
+      excess: [],
+    },
+    {
+      name: "fund covers part",
+      fundVnd: 150_000,
+      at: LAST_WEEK,
+      late: [1_200_000],
+      fundedVnd: 150_000,
+      excess: [[4, 50_000]],
+    },
+    {
+      name: "fund empty",
+      fundVnd: 0,
+      at: LAST_WEEK,
+      late: [1_200_000],
+      fundedVnd: 0,
+      excess: [[4, 200_000]],
+    },
+    {
+      name: "two late mails",
+      fundVnd: 500_000,
+      at: LAST_WEEK,
+      late: [1_200_000, 100_000],
+      fundedVnd: 300_000,
+      excess: [],
+    },
+    {
+      name: "applied at the close, then more",
+      fundVnd: 500_000,
+      at: LAST_WEEK,
+      early: 1_100_000,
+      late: [100_000],
+      fundedVnd: 200_000,
+      excess: [],
+    },
+  ];
+
+  /** The same spending, the late part arriving before or after the close. */
+  async function play(c: Case, late: boolean) {
+    const s = await setup();
+    const r = await running(s);
+    fund(r).cycleLimitVnd = c.fundVnd;
+    fund(r).countsTowardSurplus = true;
+    r.exceptionClaims.push({
+      id: "claim-1",
+      cycleId: r.cycle.id,
+      weekIndex: 4,
+      categoryId: food(r).id,
+      claimedAt: LAST_WEEK,
+      state: "claimed",
+      fundedVnd: 0,
+      announced: false,
+    });
+    if (c.early) await deliver(s, mail("early", c.early, c.at));
+    const rest = async () => {
+      for (const [i, amount] of c.late.entries()) await deliver(s, mail(`l${i}`, amount, c.at));
+    };
+    if (!late) await rest();
+    await close(s);
+    if (late) await rest();
+    return { s, r };
+  }
+
+  it.each(cases)("$name", async (c) => {
+    const onTime = await play(c, false);
+    const { s, r } = await play(c, true);
+    expect(r.exceptionClaims[0]!.fundedVnd).toBe(c.fundedVnd);
+    expect(r.overspends.map((o) => [o.weekIndex, o.excessVnd])).toEqual(c.excess);
+    const debt = (x: SampleBudgetRecord) => x.penaltyDebts.reduce((a, d) => a + d.amountVnd, 0);
+    expect(debt(r)).toBe(debt(onTime.r));
+    expect(effectiveAllocation(r.cycleCloses[0]!).totalVnd).toBe(
+      effectiveAllocation(onTime.r.cycleCloses[0]!).totalVnd,
+    );
+    const used = ofType(s, "exception.used");
+    if (c.fundedVnd > 0) {
+      expect(used.at(-1)!.payload).toMatchObject({ excessVnd: c.fundedVnd });
+      expect(r.exceptionClaims[0]).toMatchObject({ state: "applied", announced: true });
+      expect(r.audit.some((a) => a.action === "exception_used")).toBe(true);
+    } else {
+      expect(used).toEqual([]);
+    }
+  });
+
+  it("is not revived once the quota was used for another claim", async () => {
+    const s = await setup({ "budget.exceptions_per_cycle": 1 });
+    const r = await running(s);
+    fund(r).cycleLimitVnd = 500_000;
+    const claim = { cycleId: r.cycle.id, claimedAt: LAST_WEEK, announced: false };
+    r.exceptionClaims.push(
+      { ...claim, id: "a", weekIndex: 4, categoryId: food(r).id, state: "claimed", fundedVnd: 0 },
+      { ...claim, id: "b", weekIndex: 1, categoryId: "other", state: "applied", fundedVnd: 0 },
+    );
+    await close(s);
+    await deliver(s, mail("late", 1_200_000, LAST_WEEK));
+    expect(r.exceptionClaims[0]).toMatchObject({ state: "released", fundedVnd: 0 });
+    expect(r.overspends).toMatchObject([{ excessVnd: 200_000 }]);
+  });
+
+  it("also covers a later week that the added deduction pushed over", async () => {
+    const s = await setup();
+    const r = await running(s);
+    fund(r).cycleLimitVnd = 500_000;
+    await deliver(s, mail("w3", 1_000_000, "2026-03-18T05:00:00Z"));
+    r.exceptionClaims.push({
+      id: "claim-3",
+      cycleId: r.cycle.id,
+      weekIndex: 3,
+      categoryId: food(r).id,
+      claimedAt: LAST_WEEK,
+      state: "claimed",
+      fundedVnd: 0,
+      announced: false,
+    });
+    await close(s);
+    await deliver(s, mail("late", 1_100_000, "2026-03-11T05:00:00Z"));
+    expect(r.exceptionClaims[0]).toMatchObject({ state: "applied", fundedVnd: 100_000 });
+    expect(r.overspends.map((o) => [o.weekIndex, o.excessVnd])).toEqual([[2, 100_000]]);
+  });
+});
+
+describe("a second late mail arriving while the first overspend is being published", () => {
+  it.each(["overspend.detected", "exception.used"])("during %s", async (type) => {
+    const s = await setup();
+    const r = await running(s);
+    if (type === "exception.used") {
+      r.categories.find((c) => c.shortCode === "DP")!.cycleLimitVnd = 500_000;
+      r.exceptionClaims.push({
+        id: "claim-1",
+        cycleId: r.cycle.id,
+        weekIndex: 4,
+        categoryId: food(r).id,
+        claimedAt: LAST_WEEK,
+        state: "claimed",
+        fundedVnd: 0,
+        announced: false,
+      });
+    }
+    await close(s);
+    s.hook.onPublish = async (e) => {
+      if (e.type !== type) return;
+      s.hook.onPublish = undefined;
+      await deliver(s, mail("second", 50_000, LAST_WEEK));
+    };
+    await deliver(s, mail("first", 1_200_000, LAST_WEEK));
+    const amounts = ofType(s, type).map((e) => (e.payload as { excessVnd: number }).excessVnd);
+    expect(amounts).toEqual([200_000, 250_000]);
   });
 });

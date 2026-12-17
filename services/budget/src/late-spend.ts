@@ -6,6 +6,7 @@
  */
 import { SETTINGS, type SettingKey } from "@my-wife/contracts";
 import { weekIndexIn, weekNumberIn } from "./cycle-week";
+import { contingencyBalanceOf, exceptionQuotaFrom, type ExceptionClaim } from "./exceptions";
 import { timeZoneFrom, type SampleBudgetRecord } from "./onboarding";
 import { recomputeClosedWeeks, type RecomputeOptions } from "./over-limit";
 import { percentFrom } from "./overspend";
@@ -24,6 +25,7 @@ export type LateSpendOptions = RecomputeOptions & {
   timeZone: string;
   /** Used only for a cycle closed before its percentages were kept with it. */
   shares: SurplusShares;
+  exceptionQuota: number;
 };
 
 export function lateSpendOptions(settings: Partial<Record<SettingKey, unknown>>): LateSpendOptions {
@@ -37,6 +39,7 @@ export function lateSpendOptions(settings: Partial<Record<SettingKey, unknown>>)
     deductionPercent: percentFrom(settings),
     timeZone: timeZoneFrom(settings),
     shares: surplusSettings(settings),
+    exceptionQuota: exceptionQuotaFrom(settings),
   };
 }
 
@@ -81,16 +84,17 @@ export function endedCycleFor(
   );
 }
 
-/** Surplus of the view's cycle from the spending made within it; gap spending does not reduce it. */
-function surplusWithin(view: SampleBudgetRecord, timeZone: string): number {
-  return surplusTotalVnd({
-    ...view,
-    transactions: view.transactions.filter(
-      (t) =>
-        t.cycleId === view.cycle.id &&
-        weekNumberIn(view, new Date(t.occurredAt), timeZone) <= view.cycle.weeks,
-    ),
-  });
+/**
+ * The view as the close of its cycle saw it: everything booked to the cycle, also after its last
+ * day while it was still running, except gap spending, which is booked to it only after the close.
+ */
+function asClosed(view: SampleBudgetRecord): SampleBudgetRecord {
+  const gap = new Set(
+    view.audit
+      .filter((a) => a.detail.awaitingFunds || a.detail.beforeOpening)
+      .map((a) => a.detail.transactionId),
+  );
+  return { ...view, transactions: view.transactions.filter((t) => !gap.has(t.id)) };
 }
 
 /** The cycle that followed `cycleId`: a replaced one, the current one or the next draft. */
@@ -99,6 +103,66 @@ function followingCycle(record: SampleBudgetRecord, cycleId: string) {
   const past = record.pastCycles ?? [];
   const index = past.findIndex((p) => p.cycle.id === cycleId);
   return index < 0 ? undefined : (past[index + 1] ?? record);
+}
+
+/**
+ * Funds what late spending adds to the excess of a week whose exception the user claimed before
+ * it closed (spec 10 section 8), within the contingency balance. A claim released at the close
+ * counts again only while the cycle's quota has room. Nothing changes until `apply`.
+ */
+function lateExceptions(
+  record: SampleBudgetRecord,
+  view: SampleBudgetRecord,
+  categoryId: string,
+  options: LateSpendOptions,
+) {
+  const cycleId = view.cycle.id;
+  const claims = record.exceptionClaims.filter((c) => c.cycleId === cycleId);
+  let balance = contingencyBalanceOf(asClosed(view));
+  let used = claims.filter((c) => c.state !== "released").length;
+  const added = new Map<ExceptionClaim, number>();
+
+  const fund = (weekIndex: number, category: string, excessVnd: number) => {
+    if (category !== categoryId) return 0;
+    const claim = claims.find((c) => c.weekIndex === weekIndex && c.categoryId === category);
+    if (!claim) return 0;
+    const penalized = record.overspends.find(
+      (o) => o.cycleId === cycleId && o.weekIndex === weekIndex && o.categoryId === category,
+    )?.excessVnd;
+    const vnd = Math.min(Math.max(0, excessVnd - (penalized ?? 0)), balance);
+    if (vnd <= 0) return 0;
+    if (claim.state === "released") {
+      if (used >= options.exceptionQuota) return 0;
+      used += 1;
+    }
+    balance -= vnd;
+    added.set(claim, vnd);
+    return vnd;
+  };
+
+  const apply = (transactionId: string, at: Date) => {
+    for (const [claim, addedVnd] of added) {
+      claim.state = "applied";
+      claim.fundedVnd += addedVnd;
+      claim.announced = false;
+      record.audit.push({
+        at: at.toISOString(),
+        userId: record.userId,
+        action: "exception_used",
+        detail: {
+          claimId: claim.id,
+          cycleId,
+          weekIndex: claim.weekIndex,
+          categoryId,
+          fundedVnd: claim.fundedVnd,
+          addedVnd,
+          transactionId,
+        },
+      });
+    }
+  };
+
+  return { fund, apply };
 }
 
 /**
@@ -119,7 +183,11 @@ function recomputeOverspend(
   const mine = (x: { cycleId: string; categoryId: string }) =>
     x.cycleId === cycleId && x.categoryId === categoryId;
 
-  for (const week of recomputeClosedWeeks(view, fromWeek, options)) {
+  const exceptions = lateExceptions(record, view, categoryId!, options);
+  const weeks = recomputeClosedWeeks(view, fromWeek, { ...options, fund: exceptions.fund });
+  exceptions.apply(txn.id, at);
+
+  for (const week of weeks) {
     const { weekIndex, outcome } = week;
     const previous = record.overspends.find((o) => mine(o) && o.weekIndex === weekIndex);
     const found = outcome.overspends.find((o) => o.categoryId === categoryId);
@@ -258,7 +326,7 @@ export function applyLateSpend(
 ): boolean {
   const view = endedCycleFor(record, txn.occurredAt, options.timeZone);
   if (!view || view.cycle.id !== txn.cycleId) return false;
-  const before = surplusWithin(view, options.timeZone);
+  const before = surplusTotalVnd(asClosed(view));
   record.transactions.push({ ...txn });
   const item = view.plannedItems.find((i) => i.id === txn.plannedItemId);
   if (item) item.status = txn.reconciliationResult === "matched" ? "matched" : "mismatch";
@@ -277,9 +345,10 @@ export function applyLateSpend(
       lateBooking: 1,
     },
   });
-  // `view` may be a copy of the record, so both now read the same transaction list.
-  const after = surplusWithin(view, options.timeZone);
   recomputeOverspend(record, view, txn, options, at);
+  // After the recompute, which may have funded an exception from the contingency fund. `view`
+  // may be a copy of the record, but it reads the same transaction and claim lists.
+  const after = surplusTotalVnd(asClosed(view));
   correctSurplus(record, view.cycle.id, txn.id, before - after, options, at);
   return true;
 }

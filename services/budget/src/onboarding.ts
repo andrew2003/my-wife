@@ -495,7 +495,11 @@ export interface SampleBudgetStore {
   claimOverspends(userId: string, cycleId: string, weekIndex: number): Promise<OverspendRecord[]>;
   /** Releases claims after a failed publish so the next delivery retries. */
   releaseOverspendClaims(userId: string, cycleId: string, weekIndex: number): Promise<void>;
-  markOverspendAnnounced(userId: string, overspendId: string): Promise<void>;
+  /**
+   * Marks the overspend as announced with `excessVnd` and releases its claim. A record replaced
+   * meanwhile by one with another excess stays owed.
+   */
+  markOverspendAnnounced(userId: string, overspendId: string, excessVnd?: number): Promise<void>;
   /**
    * Atomically records an exception claim with an audit record, unless the week closed, the
    * category already has a claim that week, or `quota` non-released claims exist in the cycle.
@@ -516,7 +520,8 @@ export interface SampleBudgetStore {
     weekIndex: number,
   ): Promise<ExceptionClaim[]>;
   releaseExceptionClaims(userId: string, cycleId: string, weekIndex: number): Promise<void>;
-  markExceptionAnnounced(userId: string, claimId: string): Promise<void>;
+  /** Like `markOverspendAnnounced`, for the funded amount of an exception. */
+  markExceptionAnnounced(userId: string, claimId: string, fundedVnd?: number): Promise<void>;
   /** Stores a new debt with an audit record. */
   openDebt(userId: string, debt: DebtRecord, at: Date): Promise<"opened" | "not_found">;
   markDebtOpenedAnnounced(userId: string, debtId: string): Promise<void>;
@@ -1376,9 +1381,9 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     }
   }
 
-  async markOverspendAnnounced(userId: string, overspendId: string) {
+  async markOverspendAnnounced(userId: string, overspendId: string, excessVnd?: number) {
     const o = this.records.get(userId)?.overspends.find((x) => x.id === overspendId);
-    if (o) o.announced = true;
+    if (o && (excessVnd === undefined || o.excessVnd === excessVnd)) o.announced = true;
     // A later recompute may owe the same overspend again, with a higher excess.
     this.held.overspends.delete(overspendId);
   }
@@ -1436,9 +1441,10 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     }
   }
 
-  async markExceptionAnnounced(userId: string, claimId: string) {
+  async markExceptionAnnounced(userId: string, claimId: string, fundedVnd?: number) {
     const c = this.records.get(userId)?.exceptionClaims.find((x) => x.id === claimId);
-    if (c) c.announced = true;
+    if (c && (fundedVnd === undefined || c.fundedVnd === fundedVnd)) c.announced = true;
+    this.held.exceptions.delete(claimId);
   }
 
   async openDebt(userId: string, debt: DebtRecord, at: Date) {

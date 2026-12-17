@@ -7,7 +7,7 @@ import {
 } from "@my-wife/contracts";
 import { endedCycleFor, hasEndedCycle, isEndedCycle, lateSpendOptions } from "./late-spend";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
-import { createOverspendAnnouncer } from "./overspend";
+import { createExceptionAnnouncer, createOverspendAnnouncer } from "./overspend";
 import { reconcilePlannedTransfer, type ToleranceSettings } from "./reconciliation";
 import { matchTransferCode, normalizeMemo } from "./transfer-codes";
 
@@ -294,13 +294,21 @@ export function createTransactionHandler(deps: TransactionDeps) {
   }
 
   const announceOverspends = createOverspendAnnouncer(deps);
+  const announceExceptions = createExceptionAnnouncer(deps);
 
-  /** The events a late booking owes: the changed overspends first, so a redelivery finds them. */
+  /** The events a late booking owes: `txn.recorded` last, so a redelivery finds the others. */
   async function announceLate(userId: string, txn: TransactionRecord) {
     const record = await deps.store.find(userId);
     const owed = record?.overspends.filter((o) => o.cycleId === txn.cycleId && !o.announced) ?? [];
     for (const week of new Set(owed.map((o) => o.weekIndex))) {
       await announceOverspends(userId, txn.cycleId, week, deps.now());
+    }
+    const used =
+      record?.exceptionClaims.filter(
+        (c) => c.cycleId === txn.cycleId && c.fundedVnd > 0 && !c.announced,
+      ) ?? [];
+    for (const week of new Set(used.map((c) => c.weekIndex))) {
+      await announceExceptions(userId, txn.cycleId, week, deps.now());
     }
     if (!txn.announced) await announce(userId, txn);
   }
