@@ -45,3 +45,12 @@ export const ForwardingAddressResponseSchema = okOrError(
     confirmationExpiresAt: IsoDateTimeSchema.nullable(),
   }),
 );
+
+/** `GET /forwarding/pending`: the Gmail confirmation waiting for the user; all null when none. */
+export const ForwardingPendingResponseSchema = okOrError(
+  z.object({
+    pendingConfirmationCode: z.string().nullable(),
+    confirmationLink: z.string().url().nullable(),
+    confirmationExpiresAt: IsoDateTimeSchema.nullable(),
+  }),
+);

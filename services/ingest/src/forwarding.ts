@@ -7,7 +7,9 @@ export const GMAIL_FORWARDING_SENDERS: ForwardingSender[] = [
   { senderAddress: "forwarding-noreply@google.com", dkimDomain: "google.com" },
 ];
 
-const SUBJECT_FINGERPRINT = /^\s*(?:(?:re|fwd?):\s*)*gmail forwarding confirmation\b/i;
+/** Gmail puts the code in front of its subject, as `(#123456789)`. */
+const SUBJECT_FINGERPRINT =
+  /^\s*(?:(?:re|fwd?):\s*)*(?:\(#\d+\)\s*)?gmail forwarding confirmation\b/i;
 const CODE = /confirmation code:\s*(\d{4,12})\b/i;
 const URL_CANDIDATE = /https:\/\/[^\s<>"')\]]+/gi;
 

@@ -32,6 +32,14 @@ Export the two Google values before running the script; it does not read them fr
 file. The demo derives `WEB_URL` from the public hostname. Register
 `<WEB_URL>/api/auth/google/callback` as a redirect URI of the OAuth client.
 
+## Inbound bank mail
+
+`ingest` reads `DOMAIN` (forwarding addresses are `u-<token>@in.<DOMAIN>`) and
+`INGEST_WEBHOOK_SECRET`. Export the secret before running the script; it does not read it from
+the setup file, and without it all mail is refused. The mail worker posts to
+`<WEB_URL>/api/ingest/webhook/inbound-email` with the secret in the `x-ingest-secret` header
+and retries on a 5xx answer.
+
 ## Owner actions (done only by the owner)
 
 1. Create the tunnel and a public hostname `<APP_SUBDOMAIN>.<DOMAIN>` routing to `http://web:3100`.

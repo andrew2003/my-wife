@@ -18,6 +18,11 @@ import { stepAt, withSteps } from "./unknown-pipeline";
 
 export type SenderMapEntry = { senderKey: string; senderAddress: string; dkimDomain: string };
 
+export type SenderMapSource = SenderMapEntry[] | ((userId: string) => Promise<SenderMapEntry[]>);
+
+export const loadSenderMap = async (source: SenderMapSource, userId: string) =>
+  typeof source === "function" ? source(userId) : source;
+
 export type PipelineDeps = {
   store: IngestStore;
   verifyDkim: DkimVerifier;
@@ -30,7 +35,8 @@ export type PipelineDeps = {
       holdMatchWindowHours?: number;
     } | null>;
   };
-  senderMap: SenderMapEntry[];
+  /** The admin's sender map; a function reads it as it is when the mail of a user arrives. */
+  senderMap: SenderMapSource;
   templates: RegisteredTemplate[];
   publish: (event: EventEnvelope) => Promise<void>;
   newId: () => string;
@@ -192,9 +198,8 @@ export async function processInbound(
   }
 
   // 1. Authenticate: a valid DKIM signature of the mapped bank domain is required.
-  const entry = from
-    ? deps.senderMap.find((e) => e.senderAddress.toLowerCase() === from)
-    : undefined;
+  const senderMap = from ? await loadSenderMap(deps.senderMap, user.userId) : [];
+  const entry = senderMap.find((e) => e.senderAddress.toLowerCase() === from);
   const verdict = await deps.verifyDkim(mail.raw);
   const authentic =
     from !== null &&

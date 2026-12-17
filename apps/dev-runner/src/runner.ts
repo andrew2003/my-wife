@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { servicePort, type AppConfig } from "@my-wife/config";
-import { SERVICE_NAMES, SETTINGS, type EventEnvelope, type ServiceName } from "@my-wife/contracts";
+import { SERVICE_NAMES, type EventEnvelope, type ServiceName } from "@my-wife/contracts";
 import type { CreateApp, ServiceDeps } from "@my-wife/service-kit";
 import { createApp as ai } from "@my-wife/ai";
 import {
@@ -13,7 +13,10 @@ import { createApp as gateway } from "@my-wife/gateway";
 import { createApp as identity, createSetupChecks, type IdentityDeps } from "@my-wife/identity";
 import {
   createApp as ingest,
-  createMailauthVerifier,
+  createRuntimeDeps,
+  mailDomainOf,
+  MemoryForwardingAddressStore,
+  MemoryForwardingStore,
   MemoryIngestStore,
   type IngestDeps,
 } from "@my-wife/ingest";
@@ -121,9 +124,10 @@ export type RunnerOptions = {
     push?: PushService;
   };
   /**
-   * The ingest webhook is always mounted. Everything is in memory unless given here: an empty
-   * sender map and template list, a user resolver that knows nobody, the real DKIM verifier and
-   * a random webhook secret (or `INGEST_WEBHOOK_SECRET`).
+   * The ingest webhook and the forwarding routes are always mounted, wired as in ingest's
+   * main.ts: addresses of this process, consent and sender map read from identity, the real
+   * DKIM verifier and a random webhook secret (or `INGEST_WEBHOOK_SECRET`). Stores are in
+   * memory, the domain is `DOMAIN` or `mywife.example`. Anything given here replaces that.
    */
   ingest?: Partial<IngestDeps>;
   /**
@@ -386,21 +390,20 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       }
       if (name === "ingest") {
         const given = opts.ingest ?? {};
-        const ingestDeps: IngestDeps = {
+        const env = opts.env ?? process.env;
+        const real = createRuntimeDeps({
+          // Identity starts before ingest; its URL is read per request.
+          identityUrl: () => urls.identity,
+          addresses: given.addresses ?? new MemoryForwardingAddressStore(),
+          forwarding: given.forwarding ?? new MemoryForwardingStore(),
           store: given.store ?? new MemoryIngestStore(),
-          verifyDkim: given.verifyDkim ?? createMailauthVerifier(),
-          users: given.users ?? { resolve: async () => null },
-          senderMap: given.senderMap ?? [],
-          templates: given.templates ?? [],
-          settings: given.settings ?? {
-            maxEmailBytes: SETTINGS["ingest.max_email_bytes"].default,
-            holdMatchWindowHours: SETTINGS["ingest.hold_match_window_hours"].default,
-          },
-          secret: given.secret ?? process.env.INGEST_WEBHOOK_SECRET ?? randomUUID(),
-          now: given.now ?? (() => new Date()),
-          newId: given.newId,
           publish: publishVia(given.publish),
-        };
+          secret: given.secret ?? env.INGEST_WEBHOOK_SECRET ?? randomUUID(),
+          mailDomain: mailDomainOf(env.DOMAIN || "mywife.example"),
+          verifyDkim: given.verifyDkim,
+          now: given.now,
+        });
+        const ingestDeps: IngestDeps = { ...real, ...given, publish: real.publish };
         deps = { ...deps, ingest: ingestDeps } as ServiceDeps;
       }
       const app = await FACTORIES[name](config, deps);
