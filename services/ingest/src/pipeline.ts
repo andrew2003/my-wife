@@ -299,6 +299,7 @@ export async function processInbound(
       senderKey: entry.senderKey,
       accountTail: result.fields.bankAccountHint,
       receivedAt: now,
+      readAt: now,
     }))
   ) {
     return finish({

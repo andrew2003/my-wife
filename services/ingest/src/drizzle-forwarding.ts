@@ -41,17 +41,19 @@ const bankMailSetting = schema.table(
     testState: text("test_state").notNull(),
     testStartedAt: timestamp("test_started_at", { withTimezone: true }),
     testHint: text("test_hint"),
+    testReadAt: timestamp("test_read_at", { withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.userId, t.bankAccountId] })],
 );
 
 const toSetting = (row: typeof bankMailSetting.$inferSelect): BankMailSetting => {
-  const { testState, testStartedAt, testHint, ...rest } = row;
+  const { testState, testStartedAt, testHint, testReadAt, ...rest } = row;
   return {
     ...rest,
     testState: testState as BankMailSetting["testState"],
     ...(testStartedAt ? { testStartedAt: testStartedAt.toISOString() } : {}),
     ...(testHint ? { testHint: testHint as BankMailSetting["testHint"] } : {}),
+    ...(testReadAt ? { testReadAt: testReadAt.toISOString() } : {}),
   };
 };
 
@@ -99,6 +101,7 @@ export function createDrizzleForwardingStores(db: NodePgDatabase): {
           ...setting,
           testStartedAt: setting.testStartedAt ? new Date(setting.testStartedAt) : null,
           testHint: setting.testHint ?? null,
+          testReadAt: setting.testReadAt ? new Date(setting.testReadAt) : null,
         };
         await asUser(setting.userId, (tx) =>
           tx
@@ -110,11 +113,11 @@ export function createDrizzleForwardingStores(db: NodePgDatabase): {
             }),
         );
       },
-      claimRead: (setting) =>
+      claimRead: (setting, readAt) =>
         asUser(setting.userId, async (tx) => {
           const claimed = await tx
             .update(bankMailSetting)
-            .set({ testState: "read", testHint: null })
+            .set({ testState: "read", testHint: null, testReadAt: readAt })
             .where(
               and(
                 own(setting.userId, setting.bankAccountId),

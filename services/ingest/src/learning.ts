@@ -399,6 +399,7 @@ export async function handleTemplateReadResult(
       senderKey: record.senderKey,
       accountTail: verdict.read.fields.bankAccountHint,
       receivedAt: new Date(record.receivedAt),
+      readAt: now,
     }));
   await deps.store.save(
     withSteps(

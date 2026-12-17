@@ -47,15 +47,21 @@ describe.skipIf(!url)("bank-mail settings store (PostgreSQL)", () => {
   it("lets only one caller claim a read", async () => {
     const stores = await openForwardingStores(url!);
     await stores.bankMail.save(setting);
+    const readAt = new Date("2026-11-26T04:01:00.000Z");
     const claims = await Promise.all([
-      stores.bankMail.claimRead(setting),
-      stores.bankMail.claimRead(setting),
+      stores.bankMail.claimRead(setting, readAt),
+      stores.bankMail.claimRead(setting, readAt),
     ]);
     expect(claims.filter(Boolean)).toHaveLength(1);
-    expect((await stores.bankMail.find("u1", "acc-1"))?.testState).toBe("read");
+    expect(await stores.bankMail.find("u1", "acc-1")).toMatchObject({
+      testState: "read",
+      testReadAt: readAt.toISOString(),
+    });
     // A claim for an earlier start of the check claims nothing.
     await stores.bankMail.save({ ...setting, testStartedAt: "2026-11-26T05:00:00.000Z" });
-    expect(await stores.bankMail.claimRead(setting)).toBe(false);
+    expect(await stores.bankMail.claimRead(setting, readAt)).toBe(false);
+    // Saving the restarted check forgets the earlier read time.
+    expect(await stores.bankMail.find("u1", "acc-1")).not.toHaveProperty("testReadAt");
     await stores.close();
   });
 
