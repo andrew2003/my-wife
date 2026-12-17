@@ -1,4 +1,5 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
+import { heldReceiptOf } from "./held-receipts";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { getCategoryBalances, type CategoryBalance, type TransactionRecord } from "./transactions";
 
@@ -341,11 +342,28 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     await deps.store.markAnomalyOpenedAnnounced(userId, a.id);
   };
 
+  const keep = async (
+    userId: string,
+    record: SampleBudgetRecord,
+    receiptId: string,
+    facts?: UnknownReceipt,
+  ) => {
+    const at = deps.now();
+    await deps.store.holdReceipt(userId, heldReceiptOf(record, receiptId, at, facts), at);
+  };
+
   async function onReceiptUnknown(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.unknown") return;
     const { payload } = event as EventEnvelope<"receipt.unknown">;
     const record = await deps.store.find(event.userId);
-    if (!record || record.cycle.state !== "running") return;
+    if (!record) return;
+    if (record.cycle.state !== "running") {
+      // Kept without reading its facts: nothing can be asked or booked now.
+      if (!record.anomalies.some((a) => a.receiptId === payload.receiptId)) {
+        await keep(event.userId, record, payload.receiptId);
+      }
+      return;
+    }
 
     let anomaly = record.anomalies.find((a) => a.receiptId === payload.receiptId);
     if (!anomaly) {
@@ -380,7 +398,11 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
         },
         at,
       );
-      if (opened === "not_running") return;
+      if (opened === "not_running") {
+        const current = (await deps.store.find(event.userId)) ?? record;
+        await keep(event.userId, current, payload.receiptId, receipt);
+        return;
+      }
       anomaly = opened.anomaly;
     }
     // Also for a duplicate: a first delivery whose publish failed leaves events owed.

@@ -230,13 +230,6 @@ export function createTransactionHandler(deps: TransactionDeps) {
   ) {
     const previous = record.previousCycle;
     if (!previous) return;
-    const existing = record.transactions.find(
-      (t) => t.bankTransactionRef === payload.bankTransactionRef,
-    );
-    if (existing) {
-      if (!existing.announced) await announce(userId, existing);
-      return;
-    }
     const found = classifyCodedTransfer(payload, previous.categories, record.accounts);
     if (!found) return;
     const txn: TransactionRecord = {
@@ -264,12 +257,7 @@ export function createTransactionHandler(deps: TransactionDeps) {
     const { payload } = event as EventEnvelope<"receipt.parsed">;
     const record = await deps.store.find(event.userId);
     if (!record) return;
-    if (record.cycle.state === "awaiting_funds") {
-      await bookAwaitingFunds(event.userId, record, payload);
-      return;
-    }
-    if (record.cycle.state !== "running") return;
-
+    // Booked by an earlier delivery: only its event can be owed, even after the cycle closed.
     const existing = record.transactions.find(
       (t) => t.bankTransactionRef === payload.bankTransactionRef,
     );
@@ -277,6 +265,11 @@ export function createTransactionHandler(deps: TransactionDeps) {
       if (!existing.announced) await announce(event.userId, existing);
       return;
     }
+    if (record.cycle.state === "awaiting_funds") {
+      await bookAwaitingFunds(event.userId, record, payload);
+      return;
+    }
+    if (record.cycle.state !== "running") return;
 
     const found =
       (await matchPlannedItem(event.userId, record, payload)) ??

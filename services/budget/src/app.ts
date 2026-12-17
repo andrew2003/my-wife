@@ -16,6 +16,7 @@ import { createReceiptHandler, createTestReadHandler } from "./accounts";
 import { createBankEventHandler } from "./bank-event-wiring";
 import { createForeignCardHandler } from "./foreign-card";
 import { createPenaltySavingsWithdrawalHandler } from "./penalty-savings-withdrawal";
+import { createParsedReceiptKeeper } from "./held-receipts";
 import { createRefundTransferHandler } from "./refund-wiring";
 import { buildFundRequests, createContractSignedHandler, createCycleApprover } from "./approval";
 import { createFundingHandler } from "./funding";
@@ -157,6 +158,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     store,
     publish: deps.publish ?? (() => undefined),
   });
+  const keepUnbooked = createParsedReceiptKeeper({ store, now });
   const isFunding = async (event: EventEnvelope) => {
     if (event.type !== "receipt.parsed") return false;
     const { payload } = event as EventEnvelope<"receipt.parsed">;
@@ -175,6 +177,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     await recordForeignCard(event);
     await recordRefundOrTransfer(event);
     await detectPenaltyWithdrawal(event);
+    await keepUnbooked(event);
   });
   const announceResolution = createResolutionAnnouncer({
     store,

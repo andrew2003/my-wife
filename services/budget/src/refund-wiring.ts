@@ -79,12 +79,24 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     await deps.store.markIncomeAnnounced(userId, entry.id);
   };
 
-  /** Publishes what an earlier delivery booked but could not announce. */
-  async function announcePending(userId: string, record: SampleBudgetRecord, txnId: string) {
-    const txn = record.transactions.find((t) => t.id === txnId);
-    if (txn && !txn.announced) await announceTxn(userId, txn);
+  /**
+   * Publishes what an earlier delivery booked but could not announce. The other leg of an
+   * internal transfer was held and acknowledged before, so no delivery of its own comes back:
+   * every unannounced transfer leg is sent. The record is read again, after the coded handler.
+   */
+  async function announcePending(userId: string, booked: TransactionRecord) {
+    const record = await deps.store.find(userId);
+    if (!record) return;
+    const owed = record.transactions.filter(
+      (t) =>
+        !t.announced &&
+        (t.id === booked.id ||
+          (booked.transactionType === "internal_transfer" &&
+            t.transactionType === "internal_transfer")),
+    );
+    for (const txn of owed) await announceTxn(userId, txn);
     for (const entry of record.incomePool) {
-      if (entry.sourceTransactionId === txnId && !entry.announced) {
+      if (entry.sourceTransactionId === booked.id && !entry.announced) {
         await announceIncome(userId, entry);
       }
     }
@@ -188,12 +200,7 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     const userId = event.userId;
     const record = await deps.store.find(userId);
     if (!record || (await isFundingSource(userId, record, payload))) return;
-    if (record.cycle.state === "awaiting_funds") {
-      await holdSendingLeg(userId, record, payload);
-      return;
-    }
-    if (record.cycle.state !== "running") return;
-
+    // Booked by an earlier delivery: only events can be owed, even after the cycle closed.
     const existing = record.transactions.find(
       (t) => t.bankTransactionRef === payload.bankTransactionRef,
     );
@@ -202,10 +209,15 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
         existing.transactionType === "refund" ||
         existing.transactionType === "internal_transfer"
       ) {
-        await announcePending(userId, record, existing.id);
+        await announcePending(userId, existing);
       }
       return;
     }
+    if (record.cycle.state === "awaiting_funds") {
+      await holdSendingLeg(userId, record, payload);
+      return;
+    }
+    if (record.cycle.state !== "running") return;
 
     const hint = payload.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
