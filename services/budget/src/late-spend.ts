@@ -4,12 +4,12 @@
  * and in the surplus. A closed surplus split is never edited: a correction is appended to it. No
  * money moves. Time is a parameter; integer VND only.
  */
-import { SETTINGS, type SettingKey } from "@my-wife/contracts";
+import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
 import { weekIndexIn, weekNumberIn } from "./cycle-week";
 import { contingencyBalanceOf, exceptionQuotaFrom, type ExceptionClaim } from "./exceptions";
-import { timeZoneFrom, type SampleBudgetRecord } from "./onboarding";
+import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
 import { recomputeClosedWeeks, type RecomputeOptions } from "./over-limit";
-import { percentFrom } from "./overspend";
+import { createExceptionAnnouncer, createOverspendAnnouncer, percentFrom } from "./overspend";
 import { roundingFrom } from "./overview";
 import {
   effectiveAllocation,
@@ -63,7 +63,15 @@ export function hasEndedCycle(record: SampleBudgetRecord): boolean {
 }
 
 export function isEndedCycle(record: SampleBudgetRecord, cycleId: string): boolean {
-  return endedViews(record).some((v) => v.cycle.id === cycleId);
+  return endedViewOf(record, cycleId) !== undefined;
+}
+
+/** The record as seen by the ended cycle `cycleId`; undefined when that cycle has not ended. */
+export function endedViewOf(
+  record: SampleBudgetRecord,
+  cycleId: string,
+): SampleBudgetRecord | undefined {
+  return endedViews(record).find((v) => v.cycle.id === cycleId);
 }
 
 /**
@@ -326,6 +334,21 @@ export function applyLateSpend(
 ): boolean {
   const view = endedCycleFor(record, txn.occurredAt, options.timeZone);
   if (!view || view.cycle.id !== txn.cycleId) return false;
+  bookToEndedCycle(record, view, txn, options, at);
+  return true;
+}
+
+/**
+ * Like `applyLateSpend`, for a purchase whose cycle was already decided: `view` must be
+ * `endedViewOf(record, txn.cycleId)`. A later time zone change does not move it elsewhere.
+ */
+export function bookToEndedCycle(
+  record: SampleBudgetRecord,
+  view: SampleBudgetRecord,
+  txn: TransactionRecord,
+  options: LateSpendOptions,
+  at: Date,
+) {
   const before = surplusTotalVnd(asClosed(view));
   record.transactions.push({ ...txn });
   const item = view.plannedItems.find((i) => i.id === txn.plannedItemId);
@@ -350,5 +373,30 @@ export function applyLateSpend(
   // may be a copy of the record, but it reads the same transaction and claim lists.
   const after = surplusTotalVnd(asClosed(view));
   correctSurplus(record, view.cycle.id, txn.id, before - after, options, at);
-  return true;
+}
+
+/** Publishes the `overspend.detected` and `exception.used` a late booking of `cycleId` owes. */
+export async function announceLateOverspends(
+  deps: {
+    store: SampleBudgetStore;
+    publish: (event: EventEnvelope) => void | Promise<void>;
+  },
+  userId: string,
+  cycleId: string,
+  at: Date,
+): Promise<void> {
+  const record = await deps.store.find(userId);
+  const owed = record?.overspends.filter((o) => o.cycleId === cycleId && !o.announced) ?? [];
+  const announce = createOverspendAnnouncer(deps);
+  for (const week of new Set(owed.map((o) => o.weekIndex))) {
+    await announce(userId, cycleId, week, at);
+  }
+  const used =
+    record?.exceptionClaims.filter(
+      (c) => c.cycleId === cycleId && c.fundedVnd > 0 && !c.announced,
+    ) ?? [];
+  const announceExceptions = createExceptionAnnouncer(deps);
+  for (const week of new Set(used.map((c) => c.weekIndex))) {
+    await announceExceptions(userId, cycleId, week, at);
+  }
 }
