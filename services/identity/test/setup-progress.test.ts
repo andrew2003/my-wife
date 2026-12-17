@@ -19,7 +19,11 @@ function setup(deps: IdentityDeps = {}) {
     now: () => NOW,
     publish: (e) => void events.push(e),
     googleVerifier: async (t) => (t.startsWith("good:") ? { email: t.slice(5) } : null),
-    checks: { channelLinked: async () => true, forwardingVerified: async () => true },
+    checks: {
+      channelLinked: async () => true,
+      llmKeyValid: async () => true,
+      forwardingVerified: async () => true,
+    },
     ...deps,
   });
   return { app, store, events };
@@ -52,16 +56,10 @@ const step = (app: App, headers: Record<string, string>, name: string, skipped =
     headers,
     payload: { step: name, skipped },
   });
-const saveKey = (app: App, headers: Record<string, string>) =>
-  app.inject({
-    method: "PUT",
-    url: "/secrets/llm_key",
-    headers,
-    payload: { value: "sk-test-123456" },
-  });
+const confirmZone = (app: App, headers: Record<string, string>) => step(app, headers, "time_zone");
 
 async function completeRequired(app: App, headers: Record<string, string>) {
-  await saveKey(app, headers);
+  await confirmZone(app, headers);
   await app.inject({
     method: "POST",
     url: "/consents",
@@ -86,6 +84,7 @@ describe("setup progress", () => {
       qa_templates: false,
       connect_channel: true,
       llm_key: true,
+      time_zone: true,
       notifications_camera_install: true,
       mail_forwarding: true,
       sign_contract: true,
@@ -109,7 +108,7 @@ describe("finishing setup", () => {
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe("identity.setup_incomplete");
     expect(res.json().error.missing).toEqual(
-      expect.arrayContaining(["llm_key", "notifications_camera_install", "sign_contract"]),
+      expect.arrayContaining(["time_zone", "notifications_camera_install", "sign_contract"]),
     );
     expect((await store.findUserById(id))?.state).toBe("onboarding");
     expect(events.some((e) => e.type === "onboarding.completed")).toBe(false);
@@ -118,7 +117,7 @@ describe("finishing setup", () => {
   it("refuses to skip a required item, so a skip cannot lock the account", async () => {
     const { app, store } = setup();
     const { id, headers } = await account(app);
-    await saveKey(app, headers);
+    await confirmZone(app, headers);
     const skip = await step(app, headers, "sign_contract", true);
     expect(skip.statusCode).toBe(400);
     expect(skip.json().error.code).toBe("identity.step_required");
@@ -137,6 +136,7 @@ describe("finishing setup", () => {
     for (const checks of [
       {},
       {
+        llmKeyValid: async () => true,
         channelLinked: async () => {
           throw new Error("notify down");
         },
@@ -199,7 +199,7 @@ describe("signing in again", () => {
     expect((await signIn(app)).json().data.setup.resumeStep).toBe("tour");
     await step(app, headers, "tour", true);
     await step(app, headers, "qa_templates", true);
-    expect((await signIn(app)).json().data.setup.resumeStep).toBe("llm_key");
+    expect((await signIn(app)).json().data.setup.resumeStep).toBe("time_zone");
   });
 
   it("does not show setup for an active account", async () => {

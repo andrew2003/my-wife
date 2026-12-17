@@ -4,13 +4,15 @@ import type { OnboardingStepRecord } from "./store";
 /**
  * The first-time setup items of spec 40 section 7, in display order. A required item must be
  * complete before the account can become active; an optional one may be skipped.
- * Language and time zone are settings with defaults, so they have no item of their own.
+ * Language is preselected, so it has no item of its own. The time zone has a default too, but
+ * the user must confirm it (ADR 0069).
  */
 export const SETUP_ITEMS = [
   { step: "tour", required: false },
   { step: "qa_templates", required: false },
   { step: "connect_channel", required: true },
   { step: "llm_key", required: true },
+  { step: "time_zone", required: true },
   { step: "notifications_camera_install", required: true },
   { step: "mail_forwarding", required: true },
   { step: "do_not_disturb", required: false },
@@ -18,7 +20,7 @@ export const SETUP_ITEMS = [
 ] as const;
 
 /** Required items with no real check: only their recorded step decides, so it cannot be skipped. */
-export const SKIP_FORBIDDEN_STEPS: ReadonlySet<string> = new Set(["sign_contract"]);
+export const SKIP_FORBIDDEN_STEPS: ReadonlySet<string> = new Set(["time_zone", "sign_contract"]);
 
 export type SetupStep = (typeof SETUP_ITEMS)[number]["step"];
 

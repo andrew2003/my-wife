@@ -256,20 +256,22 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const recorded = new Map(
       (await store.listOnboardingSteps(userId)).filter((r) => r.eventAt).map((r) => [r.step, r]),
     );
-    const secrets = await store.listSecrets(userId);
-    const [channel, forwarding, camera] = await Promise.all([
+    return { recorded, checks: await realChecks(userId) };
+  }
+
+  /** The items with a real fact behind them; undefined means it could not be read. */
+  async function realChecks(userId: string) {
+    const [channel, llmKey, forwarding, camera] = await Promise.all([
       runCheck(deps.checks?.channelLinked, userId),
+      runCheck(deps.checks?.llmKeyValid, userId),
       runCheck(deps.checks?.forwardingVerified, userId),
       consentStatus(userId, "camera"),
     ]);
     return {
-      recorded,
-      checks: {
-        connect_channel: channel,
-        llm_key: secrets.some((s) => s.kind === "llm_key"),
-        mail_forwarding: forwarding,
-        notifications_camera_install: camera.granted,
-      },
+      connect_channel: channel,
+      llm_key: llmKey,
+      mail_forwarding: forwarding,
+      notifications_camera_install: camera.granted,
     };
   }
 
@@ -507,6 +509,14 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       }
       await emit("user.updated", userId, { changedKeys: [key] });
     }
+    // Saving the zone during first-time setup is the user's confirmation of it, also when the
+    // value is the one already in force (ADR 0069).
+    if (
+      key === "calendar.time_zone" &&
+      (await store.findUserById(userId))?.state === "onboarding" &&
+      !(await recordStep(userId, "time_zone", false))
+    )
+      return fail(reply, 503, "identity.event_unavailable");
     // Tightening or loosening is classified by `rules`; until it is wired every change is
     // effective now (see docs/decisions.md).
     return { ok: true, data: { key, direction: "tightening" as const, effectiveFrom } };
@@ -604,6 +614,33 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return { ok: true, data: { packId: pack.id, changedKeys } };
   });
 
+  /**
+   * Records a finished step and announces it. The first submission wins; later ones only retry an
+   * event that is still owed. Returns null when the event could not be sent.
+   */
+  async function recordStep(
+    userId: string,
+    step: EventPayload<"onboarding.step_completed">["step"],
+    skipped: boolean,
+  ): Promise<OnboardingStepRecord | null> {
+    const record: OnboardingStepRecord = (await store.findOnboardingStep(userId, step)) ?? {
+      userId,
+      step,
+      skipped,
+      completedAt: now().toISOString(),
+      eventAt: null,
+    };
+    if (record.eventAt) return record;
+    await store.saveOnboardingStep(record);
+    const sent = await emit("onboarding.step_completed", userId, {
+      step,
+      skipped: record.skipped,
+    });
+    if (!sent) return null;
+    await store.saveOnboardingStep({ ...record, eventAt: now().toISOString() });
+    return record;
+  }
+
   app.post("/onboarding/steps", async (req, reply) => {
     const userId = callerId(req.headers);
     if (!userId) return fail(reply, 401, "identity.unauthenticated");
@@ -614,23 +651,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     // wins, so a skip would lock the account out of activation. Checked items need no guard.
     if (body.data.skipped && SKIP_FORBIDDEN_STEPS.has(step))
       return fail(reply, 400, "identity.step_required");
-    // The first submission wins; later ones only retry an event that is still owed.
-    const record: OnboardingStepRecord = (await store.findOnboardingStep(userId, step)) ?? {
-      userId,
-      step,
-      skipped: body.data.skipped,
-      completedAt: now().toISOString(),
-      eventAt: null,
-    };
-    if (!record.eventAt) {
-      await store.saveOnboardingStep(record);
-      const sent = await emit("onboarding.step_completed", userId, {
-        step,
-        skipped: record.skipped,
-      });
-      if (!sent) return fail(reply, 503, "identity.event_unavailable");
-      await store.saveOnboardingStep({ ...record, eventAt: now().toISOString() });
-    }
+    const record = await recordStep(userId, step, body.data.skipped);
+    if (!record) return fail(reply, 503, "identity.event_unavailable");
     return { ok: true, data: { step, skipped: record.skipped } };
   });
 
@@ -681,17 +703,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const recorded = new Map(
       (await store.listOnboardingSteps(userId)).filter((r) => r.eventAt).map((r) => [r.step, r]),
     );
-    const secrets = await store.listSecrets(userId);
-    const [channel, forwarding, camera] = await Promise.all([
-      runCheck(deps.checks?.channelLinked, userId),
-      runCheck(deps.checks?.forwardingVerified, userId),
-      consentStatus(userId, "camera"),
-    ]);
     const results: Record<ChecklistStep, boolean | undefined> = {
-      connect_channel: channel,
-      llm_key: secrets.some((s) => s.kind === "llm_key"),
-      mail_forwarding: forwarding,
-      notifications_camera_install: camera.granted,
+      ...(await realChecks(userId)),
       do_not_disturb: undefined,
     };
     return {

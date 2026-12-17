@@ -4,11 +4,14 @@ import { createApp, SERVICE_NAME } from "./app";
 import { createDrizzleStore } from "./drizzle-store";
 import { createGoogleSignInFromEnv } from "./google-sign-in";
 import { migrate } from "./migrate";
+import { createSetupChecks } from "./setup-checks";
 
 const config = loadConfig(process.env);
 // Throws when the fake provider is requested in production, so the service never starts.
 const googleSignIn = createGoogleSignInFromEnv(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
+const serviceUrl = (envName: string, service: "notify" | "ai") =>
+  process.env[envName] ?? `http://localhost:${servicePort(service)}`;
 const { db, close } = createDb(config.databaseUrl);
 // Apply pending SQL migrations (drizzle/*.sql) before serving; each runs once.
 await migrate(db);
@@ -18,6 +21,10 @@ const app = await createApp(config, {
   publish: (event) =>
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event)),
   googleSignIn,
+  checks: createSetupChecks({
+    notifyUrl: () => serviceUrl("NOTIFY_URL", "notify"),
+    aiUrl: () => serviceUrl("AI_URL", "ai"),
+  }),
   webUrl: process.env.WEB_URL,
   bootstrapAdminEmail: process.env.ADMIN_EMAIL,
 });

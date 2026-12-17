@@ -5,6 +5,8 @@
 export type ChecklistChecks = {
   /** A chat channel is linked and its test message was delivered (owned by `notify`). */
   channelLinked?: (userId: string) => Promise<boolean>;
+  /** A key that passed its test call is stored (owned by `ai`). */
+  llmKeyValid?: (userId: string) => Promise<boolean>;
   /** Forwarded bank mail was received and passed DKIM (owned by `ingest`). */
   forwardingVerified?: (userId: string) => Promise<boolean>;
 };
