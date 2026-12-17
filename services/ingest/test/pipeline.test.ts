@@ -8,6 +8,7 @@ import {
   fingerprintTemplate,
   type RegisteredTemplate,
 } from "../src/templates";
+import { MemoryTemplateStore } from "../src/learning";
 import {
   BANK_ADDRESS,
   BANK_DOMAIN,
@@ -92,13 +93,35 @@ describe("processInbound", () => {
     });
   });
 
-  it("emits receipt.unknown for a DKIM-valid sender with no map entry", async () => {
-    deps.senderMap = [];
-    expect(await run(await buildMail())).toMatchObject({ state: "needs_confirmation" });
-    expect(types()).toEqual(["receipt.unknown"]);
-    expect(events[0]?.payload).toMatchObject({
+  it.each([
+    ["an empty map", []],
+    [
+      "a map with other senders only",
+      [{ senderKey: "other", senderAddress: "alerts@other.test", dkimDomain: "other.test" }],
+    ],
+  ])("rejects a DKIM-valid sender with %s and stores nothing", async (_name, senderMap) => {
+    deps.senderMap = senderMap;
+    const store = new MemoryIngestStore();
+    deps.store = store;
+    deps.learning = { templates: new MemoryTemplateStore() };
+    const out = await run(await buildMail());
+    expect(out).toEqual({ state: "rejected", receiptId: "id-1", reason: "sender_unknown" });
+    // No unknown-spend question and no model read: only the refusal is announced.
+    expect(types()).toEqual(["receipt.rejected"]);
+    expect(events[0]?.payload).toEqual({
+      receiptId: "id-1",
+      reason: "sender_unknown",
       sender: BANK_ADDRESS,
-      templateFingerprint: expect.stringMatching(/^[0-9a-f]{16}$/) as unknown,
+    });
+    expect(store.size()).toBe(0);
+    expect(await store.findRawMail("user-1", "id-1")).toBeNull();
+  });
+
+  it("keeps dkim_invalid for an unsigned mail of an unmapped sender", async () => {
+    deps.senderMap = [];
+    expect(await run(await buildMail({ sign: "none" }))).toMatchObject({
+      state: "rejected",
+      reason: "dkim_invalid",
     });
   });
 
