@@ -4,6 +4,7 @@ import { cashDeadlineHoursFromSettings } from "./bank-event-wiring";
 import { isForeignCardReceipt } from "./foreign-card";
 import { createDeadlineAllocation } from "./deadline-allocation";
 import { heldReceiptOf } from "./held-receipts";
+import { reversedVnd } from "./reversals";
 import {
   announceLateOverspends,
   endedCycleFor,
@@ -382,7 +383,12 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
       const category =
         chosen ??
         (Date.parse(anomaly.expiresAt) <= now.getTime()
-          ? pickWantCategory(view.categories, getCategoryBalances(view), anomaly.receipt.amountVnd)
+          ? pickWantCategory(
+              view.categories,
+              getCategoryBalances(view),
+              anomaly.receipt.amountVnd -
+                reversedVnd(record, anomaly.cycleId, anomaly.receipt.bankTransactionRef),
+            )
           : undefined);
       if (!category) continue;
       const txn = bookAnomalyTransaction(record, anomaly, category, deps.newId());
