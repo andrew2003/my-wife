@@ -34,6 +34,8 @@ export const testResolver: DnsResolver = createDkimResolver({
 
 export type MailOptions = {
   from?: string;
+  /** Raw header lines written instead of the default From line, and signed as written. */
+  fromLines?: string[];
   subject?: string;
   messageId?: string;
   body?: string;
@@ -52,8 +54,10 @@ export const DEBIT_BODY = [
 
 export async function buildMail(opts: MailOptions = {}): Promise<Buffer> {
   const from = opts.from ?? BANK_ADDRESS;
+  const fromLines = opts.fromLines ?? [`From: Bank <${from}>`];
   const message =
-    `From: Bank <${from}>\r\nTo: u-tok123@in.example.test\r\n` +
+    fromLines.map((line) => `${line}\r\n`).join("") +
+    `To: u-tok123@in.example.test\r\n` +
     `Subject: ${opts.subject ?? SUBJECT}\r\n` +
     `Message-ID: <${opts.messageId ?? "m1@bank.test"}>\r\nDate: Thu, 26 Nov 2026 03:15:35 +0000\r\n` +
     `Content-Type: text/plain; charset=utf-8\r\n\r\n${opts.body ?? DEBIT_BODY}\r\n`;
