@@ -6,15 +6,13 @@ import { openBudgetStore } from "./drizzle-ledger";
 import {
   CONTRACT_SIGNED_SUBJECT,
   createSettingsReader,
-  RECEIPT_SUBJECT,
-  RECEIPT_UNKNOWN_SUBJECT,
   REPLY_RECEIVED_SUBJECT,
   runEventConsumer,
   runOnboardingConsumer,
-  TEST_READ_SUBJECT,
   WEEK_CLOSED_SUBJECT,
   WEEK_PLANNED_SUBJECT,
 } from "./consumer";
+import { startReceiptConsumers } from "./receipt-stream";
 
 /** How often events owed after a failed publish are sent again; a technical tick, not a user rule. */
 const OWED_EVENT_TICK_MS = 60_000;
@@ -40,28 +38,16 @@ void runOnboardingConsumer({
   log: app.log,
 });
 
-void runEventConsumer({
+// Durable: an event published while budget is down or failing is delivered later.
+const receiptConsumers = await startReceiptConsumers({
   nats,
   prefix,
-  type: RECEIPT_SUBJECT,
-  handler: app.onReceiptParsed,
   log: app.log,
-});
-
-void runEventConsumer({
-  nats,
-  prefix,
-  type: TEST_READ_SUBJECT,
-  handler: app.onTestRead,
-  log: app.log,
-});
-
-void runEventConsumer({
-  nats,
-  prefix,
-  type: RECEIPT_UNKNOWN_SUBJECT,
-  handler: app.onReceiptUnknown,
-  log: app.log,
+  handlers: {
+    "receipt.parsed": app.onReceiptParsed,
+    "receipt.test_read": app.onTestRead,
+    "receipt.unknown": app.onReceiptUnknown,
+  },
 });
 
 void runEventConsumer({
@@ -107,8 +93,9 @@ const owedEventTimer = setInterval(() => {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(owedEventTimer);
-    void app
-      .close()
+    void receiptConsumers
+      .stop()
+      .then(() => app.close())
       .then(() => nats.drain())
       .then(() => ledger.close());
   });

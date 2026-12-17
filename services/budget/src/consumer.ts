@@ -16,7 +16,10 @@ export interface MessageLike {
   string(): string;
 }
 
-/** The slice of a NATS connection the consumer needs; core NATS, not JetStream. */
+/**
+ * The slice of a NATS connection the consumer needs; core NATS, not JetStream. Receipt events are
+ * consumed durably instead, see receipt-stream.ts.
+ */
 export interface SubscribeLike {
   subscribe(subject: string, opts: { queue: string }): AsyncIterable<MessageLike>;
 }

@@ -79,8 +79,22 @@ services:
     <<: *service
     build: { context: .., dockerfile: services/budget/Dockerfile }
     environment: { <<: *service-env, PORT: "4002" }
+  # Creates the JetStream streams of the receipt events and exits (MW-400). ingest waits for it,
+  # so no receipt event is published before the stream can store it, also while budget is down.
+  budget-streams:
+    <<: *service
+    build: { context: .., dockerfile: services/budget/Dockerfile }
+    command: ["node", "--import", "tsx", "services/budget/src/create-streams.ts"]
+    restart: "no"
+    depends_on:
+      nats: { condition: service_started }
   ingest:
     <<: *service
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      nats: { condition: service_started }
+      budget-streams: { condition: service_completed_successfully }
     build: { context: .., dockerfile: services/ingest/Dockerfile }
     environment:
       <<: *service-env

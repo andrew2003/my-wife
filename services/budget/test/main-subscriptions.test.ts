@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 const subscriptions = vi.hoisted(() => [] as { subject: string; queue: string }[]);
+const durable = vi.hoisted(() => [] as { filterSubject: string; durable: string }[]);
 
 vi.mock("@my-wife/service-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@my-wife/service-kit")>()),
@@ -13,6 +14,11 @@ vi.mock("@my-wife/service-kit", async (importOriginal) => ({
     drain: async () => undefined,
     isClosed: () => false,
   }),
+  ensureStream: async () => undefined,
+  startDurableConsumer: async (opts: { filterSubject: string; durable: string }) => {
+    durable.push({ filterSubject: opts.filterSubject, durable: opts.durable });
+    return { stop: async () => undefined };
+  },
 }));
 
 // The container keeps the ledger in PostgreSQL; this test has no database.
@@ -27,17 +33,21 @@ vi.mock("../src/drizzle-ledger", async () => {
 });
 
 describe("budget container (#950)", () => {
-  it("subscribes to receipt.test_read in the budget queue group", async () => {
+  it("consumes the receipt events from durable consumers", async () => {
     vi.stubEnv("SESSION_SECRET", "x".repeat(32));
     vi.stubEnv("LOG_LEVEL", "silent");
     vi.stubEnv("PORT", "0");
 
     await import("../src/main");
 
-    expect(subscriptions).toContainEqual({
-      subject: expect.stringMatching(/receipt\.test_read$/),
-      queue: "budget",
-    });
+    for (const name of ["parsed", "test_read", "unknown"]) {
+      expect(durable).toContainEqual({
+        filterSubject: expect.stringMatching(new RegExp(`receipt\\.${name}$`)),
+        durable: `budget-receipt-${name}`,
+      });
+    }
+    // A second, core subscription would handle each receipt twice.
+    expect(subscriptions.filter((s) => s.subject.includes("receipt."))).toEqual([]);
     vi.unstubAllEnvs();
   });
 });
