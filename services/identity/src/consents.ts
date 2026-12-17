@@ -17,7 +17,7 @@ export type ConsentAuditRecord = {
   at: string;
 };
 
-/** Port: the Drizzle implementation is a follow-up (see docs/decisions.md). */
+/** Port: `createDrizzleConsentStore` is the persistent implementation. */
 export interface ConsentStore {
   find(userId: string, kind: ConsentKind): Promise<ConsentRecord | undefined>;
   save(record: ConsentRecord, audit: ConsentAuditRecord): Promise<void>;

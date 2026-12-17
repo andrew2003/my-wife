@@ -21,3 +21,23 @@ describe("migration 0003 row-level security", () => {
     expect(sql).toContain("GRANT identity_app TO CURRENT_USER");
   });
 });
+
+describe("migration 0005 consents", () => {
+  const consentSql = () =>
+    readFileSync(new URL("../drizzle/0005_consents.sql", import.meta.url), "utf8");
+
+  for (const table of ["consents", "consent_audit"]) {
+    it(`enables, forces and isolates ${table}`, () => {
+      const t = `"identity"."${table}"`;
+      expect(consentSql()).toContain(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`);
+      expect(consentSql()).toContain(`ALTER TABLE ${t} FORCE ROW LEVEL SECURITY`);
+      expect(consentSql()).toContain(`CREATE POLICY user_isolation ON ${t}`);
+    });
+  }
+
+  it("keeps the audit trail append-only for the app role", () => {
+    expect(consentSql()).toContain(
+      `GRANT SELECT, INSERT, DELETE ON "identity"."consent_audit" TO identity_app`,
+    );
+  });
+});

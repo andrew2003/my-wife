@@ -8,8 +8,11 @@ import type {
   SecretRecord,
   UserRecord,
 } from "./store";
+import type { ConsentAuditRecord, ConsentRecord, ConsentStore } from "./consents";
 import {
   allowlist,
+  consentAudit,
+  consents,
   onboardingSteps,
   secrets,
   sessions,
@@ -57,18 +60,22 @@ const toSession = (r: typeof sessions.$inferSelect): SessionRecord => ({
 type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
 
 /**
- * PostgreSQL implementation over the `identity` schema (SQL in `drizzle/`).
- * Tables with a `user_id` are reached through `scoped`: the transaction drops to the
+ * Tables with a `user_id` are reached through this: the transaction drops to the
  * non-bypassing `identity_app` role and sets `app.user_id`, so row-level security
  * confines every statement to that user (spec 40 section 5).
  */
-export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
-  const scoped = <T>(userId: string, fn: (db: Tx) => Promise<T>): Promise<T> =>
+const scopedTo =
+  (rootDb: NodePgDatabase) =>
+  <T>(userId: string, fn: (db: Tx) => Promise<T>): Promise<T> =>
     rootDb.transaction(async (tx) => {
       await tx.execute(sql.raw("SET LOCAL ROLE identity_app"));
       await tx.execute(sql`SELECT set_config('app.user_id', ${userId}, true)`);
       return fn(tx);
     });
+
+/** PostgreSQL implementation over the `identity` schema (SQL in `drizzle/`). */
+export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
+  const scoped = scopedTo(rootDb);
   const db = rootDb;
   return {
     async listUsersByState(state) {
@@ -269,4 +276,86 @@ export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
         .where(eq(sessions.id, id));
     },
   };
+}
+
+const toConsent = (r: typeof consents.$inferSelect): ConsentRecord => ({
+  ...r,
+  kind: r.kind as ConsentRecord["kind"],
+  grantedAt: r.grantedAt.toISOString(),
+  revokedAt: iso(r.revokedAt),
+});
+
+/** Consents and their audit trail; a change and its audit entry commit together. */
+export function createDrizzleConsentStore(rootDb: NodePgDatabase): ConsentStore {
+  const scoped = scopedTo(rootDb);
+  return {
+    async find(userId, kind) {
+      const [r] = await scoped(userId, (tx) =>
+        tx
+          .select()
+          .from(consents)
+          .where(and(eq(consents.userId, userId), eq(consents.kind, kind))),
+      );
+      return r && toConsent(r);
+    },
+    async save(record, entry) {
+      const row = {
+        ...record,
+        grantedAt: new Date(record.grantedAt),
+        revokedAt: date(record.revokedAt),
+      };
+      await scoped(record.userId, async (tx) => {
+        await tx
+          .insert(consents)
+          .values(row)
+          .onConflictDoUpdate({
+            target: [consents.userId, consents.kind],
+            set: {
+              textVersion: row.textVersion,
+              grantedAt: row.grantedAt,
+              revokedAt: row.revokedAt,
+            },
+          });
+        await tx.insert(consentAudit).values({ ...entry, at: new Date(entry.at) });
+      });
+    },
+    async list(userId) {
+      const rows = await scoped(userId, (tx) =>
+        tx
+          .select()
+          .from(consents)
+          .where(eq(consents.userId, userId))
+          .orderBy(asc(consents.grantedAt), asc(consents.kind)),
+      );
+      return rows.map(toConsent);
+    },
+    async listAudit(userId) {
+      const rows = await scoped(userId, (tx) =>
+        tx
+          .select()
+          .from(consentAudit)
+          .where(eq(consentAudit.userId, userId))
+          .orderBy(asc(consentAudit.seq)),
+      );
+      return rows.map((r): ConsentAuditRecord => ({
+        id: r.id,
+        userId: r.userId,
+        kind: r.kind as ConsentAuditRecord["kind"],
+        action: r.action as ConsentAuditRecord["action"],
+        textVersion: r.textVersion,
+        at: r.at.toISOString(),
+      }));
+    },
+    async deleteAll(userId) {
+      await scoped(userId, async (tx) => {
+        await tx.delete(consents).where(eq(consents.userId, userId));
+        await tx.delete(consentAudit).where(eq(consentAudit.userId, userId));
+      });
+    },
+  };
+}
+
+/** Everything a deployed `identity` service keeps in PostgreSQL, as `createApp` dependencies. */
+export function createPersistentStores(db: NodePgDatabase) {
+  return { store: createDrizzleStore(db), consentStore: createDrizzleConsentStore(db) };
 }
