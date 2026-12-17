@@ -350,7 +350,7 @@ export interface SampleBudgetStore {
   holdLeg(userId: string, leg: PendingLeg): Promise<void>;
   /**
    * Keeps a receipt the cycle could not book, once, with an audit record. Facts missing from the
-   * kept entry are added by a later call, with another audit record.
+   * kept entry, or confirmed facts, are taken from a later call, with another audit record.
    */
   holdReceipt(userId: string, held: HeldReceipt, at: Date): Promise<void>;
   /**
@@ -898,10 +898,13 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     const existing = kept.find((h) =>
       sameReceipt(h, { receiptId: held.receiptId, bankTransactionRef: ref }),
     );
-    // Facts that arrive later (`receipt.parsed` after `receipt.unknown`) are added once.
-    if (existing && (existing.facts || !held.facts)) return;
-    if (existing) existing.facts = held.facts;
-    else kept.push({ ...held });
+    if (existing) {
+      // `receipt.parsed` after `receipt.unknown`: its facts are added or replace the read, once.
+      const confirms = held.confirmed === true && !existing.confirmed;
+      if (!confirms && (existing.facts || !held.facts)) return;
+      if (held.facts) existing.facts = held.facts;
+      if (confirms) existing.confirmed = true;
+    } else kept.push({ ...held });
     r.audit.push({
       at: at.toISOString(),
       userId,
@@ -910,6 +913,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         cycleId: held.cycleId,
         cycleState: held.cycleState,
         receiptId: held.receiptId,
+        ...(held.confirmed ? { confirmed: 1 } : {}),
         ...(held.facts
           ? {
               bankTransactionRef: held.facts.bankTransactionRef,

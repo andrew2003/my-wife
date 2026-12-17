@@ -15,6 +15,11 @@ export interface HeldReceipt {
   heldAt: string;
   /** Absent for an unknown receipt, whose facts stay in ingest. Email-derived, untrusted. */
   facts?: UnknownReceipt;
+  /**
+   * Set when the facts came in `receipt.parsed`, so they were parsed or confirmed by the user.
+   * Facts of an unknown receipt may be an undecided or rejected model read.
+   */
+  confirmed?: true;
 }
 
 /**
@@ -87,9 +92,13 @@ export function createParsedReceiptKeeper(deps: { store: SampleBudgetStore; now:
     const { payload } = event as EventEnvelope<"receipt.parsed">;
     const record = await deps.store.find(event.userId);
     if (!record) return;
-    if (record.cycle.state === "running" && !isGapSpend(record.cycle, payload)) return;
+    // An entry kept from an unconfirmed read takes the confirmed facts whatever the cycle does.
+    const awaited = record.heldReceipts?.some(
+      (h) => !h.confirmed && sameReceipt(h, { receiptId: payload.receiptId }),
+    );
+    if (record.cycle.state === "running" && !isGapSpend(record.cycle, payload) && !awaited) return;
     const at = deps.now();
-    const held = heldReceiptOf(record, payload.receiptId, at, {
+    const facts: UnknownReceipt = {
       bankTransactionRef: payload.bankTransactionRef,
       bankAccountHint: payload.bankAccountHint,
       direction: payload.direction,
@@ -97,7 +106,11 @@ export function createParsedReceiptKeeper(deps: { store: SampleBudgetStore; now:
       occurredAt: payload.occurredAt,
       memo: payload.memo,
       counterparty: payload.counterparty,
-    });
+    };
+    const held: HeldReceipt = {
+      ...heldReceiptOf(record, payload.receiptId, at, facts),
+      confirmed: true,
+    };
     const listed = unbookedHeldReceipts({ ...record, heldReceipts: [held] });
     if (listed.length > 0) await deps.store.holdReceipt(event.userId, held, at);
   };
