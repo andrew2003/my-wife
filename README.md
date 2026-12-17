@@ -53,6 +53,10 @@ pnpm --filter @my-wife/web start -H 127.0.0.1         # 4. run the web app on ht
 xdg-open http://localhost:4100/demo-login             # 5. sign in as the demo account and land on the web app
 ```
 
+To see first-time setup, open `http://localhost:4100/demo-login/onboarding` instead of step 5: it
+signs in the made-up account `newcomer@example.test` (locale `vi`, state `onboarding`, no steps
+recorded) and lands on `/onboarding`. Restart step 3 to put it back to the start of setup.
+
 Keep `-H 127.0.0.1` in step 4: the demo signs in any email address without a password, and
 `next start` listens on all network interfaces by default.
 
