@@ -11,7 +11,8 @@ import {
   type DetectedEvent,
   newEpisodes,
 } from "../lib/camera-monitor";
-import { loadDeviceAnalyzer, type DeviceAnalyzer } from "../lib/face-analyzer";
+import { loadCameraSettings } from "../lib/camera-settings";
+import { canvasVariance, createDeviceAnalyzer, loadFaceLandmarker } from "../lib/face-analyzer";
 import { createFrameGuardedFetch } from "../lib/frame-guard";
 import { translate, type Locale } from "../lib/i18n";
 
@@ -48,6 +49,7 @@ export function CameraMonitor(props: {
 
   async function start() {
     try {
+      const settings = await loadCameraSettings();
       const stream = await navigator.mediaDevices.getUserMedia({ video: true });
       const stopTracks = () => stream.getTracks().forEach((track) => track.stop());
       if (!mounted.current) return stopTracks();
@@ -56,18 +58,21 @@ export function CameraMonitor(props: {
         video.current.srcObject = stream;
         await video.current.play();
       }
-      // The heartbeat starts at once; analysis joins it when the model has loaded.
-      let analyzer: DeviceAnalyzer | null = null;
+      // Covered and ended cameras are detected from the start; the face model joins when loaded.
+      const analyzer = createDeviceAnalyzer({
+        readVariance: canvasVariance(),
+        thresholds: settings.thresholds,
+      });
       let stopped = false;
       const seen = new Set<string>();
       const monitor = createCameraMonitor({
         sessionId,
         heartbeatEverySeconds,
+        framesPerSecond: settings.framesPerSecond,
         // The frame stays in the page; only the analyser sees it.
         grabFrame: () => video.current,
         analyzer: {
           analyze: (frame, atMs) => {
-            if (!analyzer) return [];
             const found = analyzer.analyze(frame, atMs);
             setPresence(
               found.some((e) => !e.endedAt && (e.type === "no_face" || e.type === "camera_off"))
@@ -78,7 +83,7 @@ export function CameraMonitor(props: {
             if (fresh.length > 0) onEvents?.(fresh);
             return found;
           },
-          interrupt: (atMs) => analyzer?.interrupt?.(atMs) ?? [],
+          interrupt: (atMs) => analyzer.interrupt?.(atMs) ?? [],
         },
         isPaused: () => paused.current,
         send: httpHeartbeatSender(createFrameGuardedFetch()),
@@ -87,17 +92,17 @@ export function CameraMonitor(props: {
       release.current = () => {
         stopped = true;
         monitor.stop();
-        analyzer?.close();
+        analyzer.close();
         stopTracks();
       };
       monitor.start();
       setState("running");
-      loadDeviceAnalyzer(
+      loadFaceLandmarker(
         selectDelegate({ webglAvailable: detectWebgl(), forced: forcedDelegate }),
       ).then(
         (loaded) => {
-          if (stopped) return loaded.close();
-          analyzer = loaded;
+          if (stopped) return loaded.landmarker.close();
+          analyzer.attach(loaded.landmarker);
           setDelegate(loaded.delegate);
         },
         () => setUnavailable(true),

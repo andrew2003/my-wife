@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import type { LandmarkerResult } from "../lib/camera-signals";
+import { cameraThresholds, type LandmarkerResult } from "../lib/camera-signals";
 import {
   MEDIAPIPE_MODEL_PATH,
   MEDIAPIPE_WASM_PATH,
@@ -13,7 +13,12 @@ import {
 const T0 = Date.parse("2026-11-26T08:00:00.000Z");
 const NO_FACE: LandmarkerResult = { faceLandmarks: [] };
 
-function video(opts: { ended?: boolean; width?: number } = {}) {
+function video(opts: { ended?: boolean; width?: number } = {}): {
+  videoWidth: number;
+  videoHeight: number;
+  readyState?: number;
+  srcObject: unknown;
+} {
   const track = { readyState: opts.ended ? "ended" : "live" };
   return {
     videoWidth: opts.width ?? 640,
@@ -22,21 +27,26 @@ function video(opts: { ended?: boolean; width?: number } = {}) {
   };
 }
 
-function harness(variance = 500) {
+const LIMITS = cameraThresholds();
+
+function harness(variance = 500, options: { model?: boolean; fails?: boolean } = {}) {
   const stamps: number[] = [];
   const close = vi.fn();
-  const analyzer = createDeviceAnalyzer({
-    landmarker: {
-      detectForVideo: (_frame, atMs) => {
-        stamps.push(atMs);
-        return NO_FACE;
-      },
-      close,
+  const landmarker = {
+    detectForVideo: (_frame: never, atMs: number) => {
+      stamps.push(atMs);
+      if (options.fails) throw new Error("inference failed");
+      return NO_FACE;
     },
-    readVariance: () => variance,
-    delegate: "CPU",
-  });
-  return { analyzer, stamps, close };
+    close,
+  };
+  const analyzer = createDeviceAnalyzer({ readVariance: () => variance, thresholds: LIMITS });
+  if (options.model !== false) analyzer.attach(landmarker);
+  const covered = (frame = video()) => {
+    analyzer.analyze(frame, T0);
+    return analyzer.analyze(frame, T0 + LIMITS.settleMs).map((e) => e.type);
+  };
+  return { analyzer, stamps, close, covered };
 }
 
 describe("CPU fallback", () => {
@@ -79,9 +89,28 @@ describe("device analyzer", () => {
     expect(h.stamps).toHaveLength(0);
   });
 
-  it("reports camera_off for a covered frame", () => {
+  it("reports camera_off for a frame that stays covered", () => {
+    expect(harness(1).covered()).toEqual(["camera_off"]);
+  });
+
+  it.each([
+    ["without a model", { model: false }],
+    ["when inference fails", { fails: true }],
+  ])("still reports an ended or covered camera %s", (_name, options) => {
+    expect(harness(1, options).covered()).toEqual(["camera_off"]);
+    const ended = harness(500, options).analyzer.analyze(video({ ended: true }), T0);
+    expect(ended.map((e) => e.type)).toEqual(["camera_off"]);
+  });
+
+  it("reports no face signal without a model, and no preview check passes", () => {
+    const h = harness(500, { model: false });
+    expect(h.covered()).toEqual([]);
+    expect(() => h.analyzer.analysePreview(video())).toThrow();
+  });
+
+  it("skips a video that has no current frame yet", () => {
     const h = harness(1);
-    expect(h.analyzer.analyze(video(), T0).map((e) => e.type)).toEqual(["camera_off"]);
+    expect(h.covered({ ...video(), readyState: 1 })).toEqual([]);
   });
 
   it("waits for a frame, and the preview check fails without one", () => {
@@ -143,7 +172,7 @@ describe("assets and storage", () => {
     expect(pkg.dependencies["@mediapipe/tasks-vision"]).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  it.each(["camera-signals.ts", "face-analyzer.ts", "camera-monitor.ts"])(
+  it.each(["camera-signals.ts", "camera-settings.ts", "face-analyzer.ts", "camera-monitor.ts"])(
     "%s never serialises or stores a frame",
     (file) => {
       expect(read(`lib/${file}`)).not.toMatch(

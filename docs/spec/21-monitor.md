@@ -28,6 +28,7 @@ Client sends a heartbeat every `monitor.heartbeat_interval_seconds` with filtere
 The cut-offs are settings (`02-defaults.md`, ADR 0084):
 
 - Covered camera: the frame variance is under `monitor.camera_covered_variance_below`. `camera_off` has no duration.
+- Robustness (ADR 0085): a cover is reported once it has lasted `monitor.camera_covered_confirm_seconds` (an ended track at once). A `camera_off` or soft episode ends only after its condition has been absent for that long, so a flickering cut-off stays one episode.
 - `looking_away`: the head turns left or right by more than `monitor.looking_away_yaw_degrees`.
 - `head_down`: the head pitches down by more than `monitor.head_down_pitch_degrees`.
 - `yawn`: the `jawOpen` blendshape is above `monitor.yawn_jaw_open_above`.

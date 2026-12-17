@@ -42,10 +42,13 @@ function result(
 const NO_FACE: LandmarkerResult = { faceLandmarks: [] };
 const LIT = 500;
 
-const signals = (res: LandmarkerResult, variance = LIT) =>
-  createEpisodeTracker(limits)
-    .observe(observeFrame(res, variance, limits), T0)
-    .map((e) => [e.type, e.confidence]);
+/** The signals reported once the same frame has been seen for the settle time. */
+const signals = (res: LandmarkerResult, variance = LIT) => {
+  const tracker = createEpisodeTracker(limits);
+  const seen = observeFrame(res, variance, limits);
+  tracker.observe(seen, T0);
+  return tracker.observe(seen, T0 + limits.settleMs).map((e) => [e.type, e.confidence]);
+};
 
 describe("thresholds", () => {
   it("come from the settings registry", () => {
@@ -56,7 +59,19 @@ describe("thresholds", () => {
       jawOpenAbove: SETTINGS["monitor.yawn_jaw_open_above"].default,
       eyeClosedAbove: SETTINGS["monitor.drowsy_eye_closed_above"].default,
       drowsyMs: SETTINGS["monitor.drowsy_seconds"].default * 1000,
+      settleMs: SETTINGS["monitor.camera_covered_confirm_seconds"].default * 1000,
     });
+  });
+
+  it("take the user's value, and the default for a missing or invalid one", () => {
+    const own = cameraThresholds({
+      "monitor.looking_away_yaw_degrees": 50,
+      "monitor.camera_covered_confirm_seconds": 8,
+      "monitor.yawn_jaw_open_above": 7,
+    });
+    expect(own.yawDegrees).toBe(50);
+    expect(own.settleMs).toBe(8000);
+    expect(own.jawOpenAbove).toBe(limits.jawOpenAbove);
   });
 });
 
@@ -137,5 +152,103 @@ describe("episodes", () => {
       { type: "no_face", startedAt: iso(T0), endedAt: iso(T0 + 5000), confidence: 1 },
     ]);
     expect(tracker.interrupt(T0 + 6000)).toEqual([]);
+  });
+});
+
+describe("covered camera", () => {
+  const { settleMs } = limits;
+  const dark = observeFrame(null, 0, limits);
+  const lit = observeFrame(result(), LIT, limits);
+  const absent = observeFrame(NO_FACE, LIT, limits);
+  const off = { type: "camera_off", startedAt: iso(T0), confidence: 1 };
+
+  it("ignores dark frames that do not persist, such as a black first frame", () => {
+    const tracker = createEpisodeTracker(limits);
+    expect(tracker.observe(dark, T0)).toEqual([]);
+    expect(tracker.observe(dark, T0 + settleMs - 1)).toEqual([]);
+    expect(tracker.observe(lit, T0 + settleMs)).toEqual([]);
+    expect(tracker.observe(dark, T0 + 2 * settleMs)).toEqual([]);
+  });
+
+  it("reports a persisting cover from its first dark frame", () => {
+    const tracker = createEpisodeTracker(limits);
+    tracker.observe(dark, T0);
+    expect(tracker.observe(dark, T0 + settleMs)).toEqual([off]);
+  });
+
+  it("reports an ended track at once", () => {
+    const tracker = createEpisodeTracker(limits);
+    expect(tracker.observe({ covered: true, ended: true }, T0)).toEqual([off]);
+  });
+
+  it("stays one episode while the frame crosses the threshold, and ends once lit", () => {
+    const tracker = createEpisodeTracker(limits);
+    tracker.observe(dark, T0);
+    tracker.observe(dark, T0 + settleMs);
+    let at = T0 + settleMs;
+    for (const seen of [lit, dark, lit, dark]) {
+      at += settleMs - 1;
+      expect(tracker.observe(seen, at)).toEqual([off]);
+    }
+    expect(tracker.observe(lit, at + 1000)).toEqual([off]);
+    expect(tracker.observe(lit, at + 1000 + settleMs)).toEqual([
+      { ...off, endedAt: iso(at + 1000) },
+    ]);
+  });
+
+  it("keeps the same start across a hidden tab or a pause", () => {
+    const tracker = createEpisodeTracker(limits);
+    tracker.observe(dark, T0);
+    tracker.observe(dark, T0 + settleMs);
+    expect(tracker.interrupt(T0 + 5000)).toEqual([]);
+    expect(tracker.interrupt(T0 + 6000)).toEqual([]);
+    expect(tracker.observe(dark, T0 + 600_000)).toEqual([off]);
+  });
+
+  it("forgets an unconfirmed dark frame when interrupted", () => {
+    const tracker = createEpisodeTracker(limits);
+    tracker.observe(dark, T0);
+    tracker.interrupt(T0 + 100);
+    expect(tracker.observe(dark, T0 + 600_000)).toEqual([]);
+  });
+
+  it("does not split a no_face episode on a passing dark frame, and ends it on a cover", () => {
+    const tracker = createEpisodeTracker(limits);
+    const open = { type: "no_face", startedAt: iso(T0), confidence: 1 };
+    tracker.observe(absent, T0);
+    expect(tracker.observe(dark, T0 + 1000)).toEqual([open]);
+    expect(tracker.observe(absent, T0 + 1300)).toEqual([open]);
+    tracker.observe(dark, T0 + 2000);
+    expect(tracker.observe(dark, T0 + 2000 + settleMs)).toEqual([
+      { ...open, endedAt: iso(T0 + 2000) },
+      { type: "camera_off", startedAt: iso(T0 + 2000), confidence: 1 },
+    ]);
+  });
+});
+
+describe("soft signals around a cut-off", () => {
+  const turned = observeFrame(result({ yaw: limits.yawDegrees + 1 }), LIT, limits);
+  const facing = observeFrame(result({ yaw: limits.yawDegrees - 1 }), LIT, limits);
+  const open = { type: "looking_away", startedAt: iso(T0), confidence: 1 };
+
+  it("merges gaps shorter than the settle time into one episode", () => {
+    const tracker = createEpisodeTracker(limits);
+    for (let i = 0; i < 10; i++) {
+      expect(tracker.observe(i % 2 ? facing : turned, T0 + i * 333)).toEqual([open]);
+    }
+    tracker.observe(facing, T0 + 4000);
+    expect(tracker.observe(facing, T0 + 4000 + limits.settleMs)).toEqual([
+      { ...open, endedAt: iso(T0 + 2997) },
+    ]);
+  });
+
+  it("does not add up separate blinks into drowsiness", () => {
+    const tracker = createEpisodeTracker(limits);
+    const closed = observeFrame(result({ blink: [0.9, 0.9] }), LIT, limits);
+    const eyesOpen = observeFrame(result(), LIT, limits);
+    for (let at = T0; at < T0 + 3 * limits.drowsyMs; at += 1000) {
+      expect(tracker.observe(closed, at)).toEqual([]);
+      expect(tracker.observe(eyesOpen, at + 300)).toEqual([]);
+    }
   });
 });

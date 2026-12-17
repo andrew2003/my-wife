@@ -4,6 +4,7 @@ import {
   createEpisodeTracker,
   greyVariance,
   observeFrame,
+  type CameraThresholds,
   type LandmarkerResult,
 } from "./camera-signals";
 
@@ -25,7 +26,8 @@ export interface Landmarker {
 }
 
 export interface DeviceAnalyzer extends FrameAnalyzer {
-  delegate: Delegate;
+  /** Adds the face model; until then only an ended or covered camera is detected. */
+  attach(landmarker: Landmarker): void;
   /** Analyses one frame and throws when there is none to analyse. */
   analysePreview(frame: unknown): void;
   close(): void;
@@ -34,6 +36,7 @@ export interface DeviceAnalyzer extends FrameAnalyzer {
 interface VideoFrameSource {
   videoWidth: number;
   videoHeight: number;
+  readyState?: number;
   srcObject?: unknown;
 }
 
@@ -52,6 +55,9 @@ export async function createWithFallback<T>(
   return { value: await create("CPU"), delegate: "CPU" };
 }
 
+/** `HTMLMediaElement.HAVE_CURRENT_DATA`: below it the video has no picture to read yet. */
+const HAVE_CURRENT_DATA = 2;
+
 function trackEnded(video: VideoFrameSource): boolean {
   const stream = video.srcObject as { getVideoTracks?: () => { readyState: string }[] } | null;
   const tracks = stream?.getVideoTracks?.();
@@ -59,47 +65,67 @@ function trackEnded(video: VideoFrameSource): boolean {
 }
 
 export function createDeviceAnalyzer(deps: {
-  landmarker: Landmarker;
   readVariance: (frame: unknown) => number;
-  delegate: Delegate;
+  thresholds?: CameraThresholds;
 }): DeviceAnalyzer {
-  const limits = cameraThresholds();
+  const limits = deps.thresholds ?? cameraThresholds();
   const tracker = createEpisodeTracker(limits);
+  let model: Landmarker | null = null;
   let stamp = -1;
   let firstMs: number | null = null;
 
   const ready = (video: VideoFrameSource | null): video is VideoFrameSource =>
-    Boolean(video && video.videoWidth > 0 && video.videoHeight > 0);
+    Boolean(
+      video &&
+      video.videoWidth > 0 &&
+      video.videoHeight > 0 &&
+      (video.readyState ?? HAVE_CURRENT_DATA) >= HAVE_CURRENT_DATA,
+    );
 
-  const detect = (video: VideoFrameSource, atMs: number) => {
+  const detect = (landmarker: Landmarker, video: VideoFrameSource, atMs: number) => {
     firstMs ??= atMs;
     // MediaPipe requires timestamps that only grow.
     stamp = Math.max(stamp + 1, atMs - firstMs);
-    return deps.landmarker.detectForVideo(video as never, stamp);
+    return landmarker.detectForVideo(video as never, stamp);
+  };
+
+  /** Null without a model or when inference fails: the face is then simply not judged. */
+  const tryDetect = (video: VideoFrameSource, atMs: number) => {
+    try {
+      return model ? detect(model, video, atMs) : null;
+    } catch {
+      return null;
+    }
   };
 
   return {
-    delegate: deps.delegate,
     analyze(frame, atMs) {
       const video = frame as VideoFrameSource | null;
       // An ended track keeps showing its last picture, so it is checked before the frame.
-      if (video && trackEnded(video)) return tracker.observe({ covered: true }, atMs);
+      if (video && trackEnded(video)) {
+        return tracker.observe({ covered: true, ended: true }, atMs);
+      }
       if (!ready(video)) return [];
       const variance = deps.readVariance(video);
-      return tracker.observe(observeFrame(detect(video, atMs), variance, limits), atMs);
+      const covered = variance < limits.coveredVarianceBelow;
+      const result = covered ? null : tryDetect(video, atMs);
+      return tracker.observe(observeFrame(result, variance, limits), atMs);
     },
     interrupt: (atMs) => tracker.interrupt(atMs),
+    attach(landmarker) {
+      model = landmarker;
+    },
     analysePreview(frame) {
       const video = frame as VideoFrameSource | null;
-      if (!ready(video)) throw new Error("no camera frame to analyse");
-      detect(video, 0);
+      if (!model || !ready(video)) throw new Error("no camera frame or model to analyse with");
+      detect(model, video, 0);
     },
-    close: () => deps.landmarker.close(),
+    close: () => model?.close(),
   };
 }
 
 /** Grey-level variance of a video frame, read from a small canvas that is never exported. */
-function canvasVariance(): (frame: unknown) => number {
+export function canvasVariance(): (frame: unknown) => number {
   const canvas = document.createElement("canvas");
   canvas.width = SAMPLE_WIDTH;
   canvas.height = SAMPLE_HEIGHT;
@@ -111,8 +137,10 @@ function canvasVariance(): (frame: unknown) => number {
   };
 }
 
-/** The MediaPipe analyser of this device. Rejects when the code or the model cannot be loaded. */
-export async function loadDeviceAnalyzer(delegate: Delegate): Promise<DeviceAnalyzer> {
+/** The MediaPipe face landmarker. Rejects when the code or the model cannot be loaded. */
+export async function loadFaceLandmarker(
+  delegate: Delegate,
+): Promise<{ landmarker: Landmarker; delegate: Delegate }> {
   const { FaceLandmarker, FilesetResolver } = await import("@mediapipe/tasks-vision");
   const files = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_PATH);
   const made = await createWithFallback(delegate, (chosen) =>
@@ -124,11 +152,15 @@ export async function loadDeviceAnalyzer(delegate: Delegate): Promise<DeviceAnal
       outputFacialTransformationMatrixes: true,
     }),
   );
-  return createDeviceAnalyzer({
-    landmarker: made.value as unknown as Landmarker,
-    readVariance: canvasVariance(),
-    delegate: made.delegate,
-  });
+  return { landmarker: made.value as unknown as Landmarker, delegate: made.delegate };
+}
+
+/** An analyzer with its model already loaded. */
+export async function loadDeviceAnalyzer(delegate: Delegate): Promise<DeviceAnalyzer> {
+  const readVariance = canvasVariance();
+  const analyzer = createDeviceAnalyzer({ readVariance });
+  analyzer.attach((await loadFaceLandmarker(delegate)).landmarker);
+  return analyzer;
 }
 
 /** For setup: loads, analyses one preview frame, and frees the model again. */
