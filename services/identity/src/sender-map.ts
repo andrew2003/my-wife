@@ -5,7 +5,10 @@ export type SenderMapEntry = {
   dkimDomain: string;
 };
 
-/** The global sender map curated by admins; in memory until the Drizzle store lands. */
+/**
+ * The global sender map curated by admins. A deployed service keeps it in PostgreSQL
+ * (`drizzle-store.ts`); the in-memory version below serves tests and the dev runner.
+ */
 export interface SenderMapStore {
   find(senderKey: string): Promise<SenderMapEntry | undefined>;
   save(entry: SenderMapEntry): Promise<void>;

@@ -44,6 +44,13 @@ export const allowlist = identity.table("allowlist", {
   addedAt: timestamp("added_at", { withTimezone: true }).notNull(),
 });
 
+/** Global bank sender to DKIM domain map, curated by admins. */
+export const senderMap = identity.table("sender_map", {
+  senderKey: text("sender_key").primaryKey(),
+  senderAddress: text("sender_address").notNull(),
+  dkimDomain: text("dkim_domain").notNull(),
+});
+
 export const sessions = identity.table(
   "sessions",
   {
