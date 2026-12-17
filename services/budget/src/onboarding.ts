@@ -16,6 +16,7 @@ import { defaultPenaltySavingsUnlock, type PenaltySavingsUnlock } from "./penalt
 import {
   buildSampleBudget,
   firstCycleTotalVnd,
+  fixedCostsNoteFrom,
   type SampleCategoryTemplate,
 } from "./sample-budget";
 import { sampleBankDetails } from "./bank-accounts";
@@ -123,6 +124,11 @@ export interface SampleBudgetRecord {
   nextDraft?: NextCycleDraft;
   /** Unlock condition of the penalty savings account; defaults to the end of the first cycle after the trial. */
   penaltySavingsUnlock?: PenaltySavingsUnlock;
+  /**
+   * Fixed-costs note from setup, shown on the budget sheet. Copied when the sheet is generated,
+   * so a later settings edit does not change it (spec 60 section 4). Untrusted user text.
+   */
+  fixedCostsNote?: string;
 }
 
 export interface NextCycleDraft {
@@ -1435,6 +1441,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
     };
     return {
       userId,
+      fixedCostsNote: fixedCostsNoteFrom(values),
       cycle,
       plan,
       accounts,

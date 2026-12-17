@@ -157,6 +157,21 @@ export function firstCycleTotalVnd(settings: Partial<Record<SettingKey, unknown>
 }
 
 /**
+ * The fixed-costs note answered in setup (ADR 0065), or undefined when blank or unusable.
+ * Untrusted user text: kept as typed to be shown, never parsed, followed or logged. Pure.
+ */
+export function fixedCostsNoteFrom(
+  settings: Partial<Record<SettingKey, unknown>>,
+): string | undefined {
+  const parsed = SETTINGS["budget.fixed_costs_note"].schema.safeParse(
+    settings["budget.fixed_costs_note"],
+  );
+  return parsed.success && typeof parsed.data === "string" && parsed.data.trim() !== ""
+    ? parsed.data
+    : undefined;
+}
+
+/**
  * Splits `totalVnd` by `ratiosBp` in multiples of `unitVnd` (largest-remainder method).
  * Any part of the total below one unit goes to the largest ratio, so the parts sum to the
  * total exactly. Ties go to the earlier entry. Pure, integer VND.

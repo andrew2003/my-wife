@@ -166,6 +166,7 @@ export function buildBudgetSheet(
   return {
     cycle: { id: cycle.id, state: cycle.state, firstDay: cycle.firstDay },
     readOnly: !open,
+    fixedCostsNote: record.fixedCostsNote ?? null,
     tabs: out,
   };
 }
