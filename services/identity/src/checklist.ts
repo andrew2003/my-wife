@@ -7,7 +7,9 @@ export type ChecklistChecks = {
   channelLinked?: (userId: string) => Promise<boolean>;
   /** A key that passed its test call is stored (owned by `ai`). */
   llmKeyValid?: (userId: string) => Promise<boolean>;
-  /** Forwarded bank mail was received and passed DKIM (owned by `ingest`). */
+  /** A spending and a penalty savings account with every field entered (owned by `budget`). */
+  bankAccountsComplete?: (userId: string) => Promise<boolean>;
+  /** Such a pair of accounts, each with its test transaction read (`budget` and `ingest`). */
   forwardingVerified?: (userId: string) => Promise<boolean>;
 };
 

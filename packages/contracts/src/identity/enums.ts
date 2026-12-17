@@ -19,6 +19,7 @@ export const OnboardingStepSchema = z.enum([
   "llm_key",
   "time_zone",
   "receipt_email_commitment",
+  "bank_accounts",
   "forwarding_confirmation",
   "mail_forwarding",
   "notifications_camera_install",

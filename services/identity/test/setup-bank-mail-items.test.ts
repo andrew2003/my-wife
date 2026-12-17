@@ -23,6 +23,7 @@ function setup(deps: IdentityDeps = {}) {
     checks: {
       channelLinked: async () => true,
       llmKeyValid: async () => true,
+      bankAccountsComplete: async () => true,
       forwardingVerified: async () => true,
     },
     ...deps,

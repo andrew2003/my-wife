@@ -261,15 +261,17 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
 
   /** The items with a real fact behind them; undefined means it could not be read. */
   async function realChecks(userId: string) {
-    const [channel, llmKey, forwarding, camera] = await Promise.all([
+    const [channel, llmKey, accounts, forwarding, camera] = await Promise.all([
       runCheck(deps.checks?.channelLinked, userId),
       runCheck(deps.checks?.llmKeyValid, userId),
+      runCheck(deps.checks?.bankAccountsComplete, userId),
       runCheck(deps.checks?.forwardingVerified, userId),
       consentStatus(userId, "camera"),
     ]);
     return {
       connect_channel: channel,
       llm_key: llmKey,
+      bank_accounts: accounts,
       mail_forwarding: forwarding,
       notifications_camera_install: camera.granted,
     };
@@ -707,6 +709,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       ...(await realChecks(userId)),
       do_not_disturb: undefined,
     };
+    // Bank mail passes on facts only (ADR 0082): a recorded "done" never stands in for them.
+    if (recorded.get("mail_forwarding")?.skipped === false) recorded.delete("mail_forwarding");
     return {
       ok: true,
       data: {
