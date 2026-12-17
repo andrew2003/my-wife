@@ -1,4 +1,10 @@
-import type { BankAccount, BudgetCategory, Priority } from "@my-wife/contracts";
+import {
+  SETTINGS,
+  type BankAccount,
+  type BudgetCategory,
+  type Priority,
+  type SettingKey,
+} from "@my-wife/contracts";
 
 type BankAccountKind = BankAccount["kind"];
 type CategoryKind = BudgetCategory["kind"];
@@ -137,6 +143,18 @@ export const DEFAULT_SAMPLE_TEMPLATE: readonly SampleCategoryTemplate[] = [
     ratioBp: 0,
   },
 ];
+
+/**
+ * Total of the first cycle draft: the budget per cycle answered in setup, else the user's
+ * default total (ADR 0066). 0 and unusable values mean "not given". Pure, integer VND.
+ */
+export function firstCycleTotalVnd(settings: Partial<Record<SettingKey, unknown>>): number {
+  const given = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+  const answer = settings["budget.cycle_total_vnd"];
+  if (given(answer)) return answer;
+  const configured = settings["budget.default_cycle_total_vnd"];
+  return given(configured) ? configured : SETTINGS["budget.default_cycle_total_vnd"].default;
+}
 
 /**
  * Splits `totalVnd` by `ratiosBp` in multiples of `unitVnd` (largest-remainder method).

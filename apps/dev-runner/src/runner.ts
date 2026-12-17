@@ -4,7 +4,11 @@ import { servicePort, type AppConfig } from "@my-wife/config";
 import { SERVICE_NAMES, SETTINGS, type EventEnvelope, type ServiceName } from "@my-wife/contracts";
 import type { CreateApp, ServiceDeps } from "@my-wife/service-kit";
 import { createApp as ai } from "@my-wife/ai";
-import { createApp as budget, type BudgetDeps } from "@my-wife/budget";
+import {
+  createApp as budget,
+  createSettingsReader as createBudgetSettingsReader,
+  type BudgetDeps,
+} from "@my-wife/budget";
 import { createApp as gateway } from "@my-wife/gateway";
 import { createApp as identity, type IdentityDeps } from "@my-wife/identity";
 import {
@@ -257,7 +261,13 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         deps = withPublish;
       }
       if (name === "budget") {
-        const withPublish: BudgetDeps = { ...deps, publish: publishVia(opts.budget?.publish) };
+        // Identity starts before budget, so its URL is known here (as in budget's main.ts).
+        const stored = createBudgetSettingsReader({ identityUrl: urls.identity });
+        const withPublish: BudgetDeps = {
+          ...deps,
+          readSettings: opts.budget?.readSettings ?? stored,
+          publish: publishVia(opts.budget?.publish),
+        };
         deps = withPublish;
       }
       if (name === "rules") {

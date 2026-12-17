@@ -12,6 +12,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `calendar.time_zone` | `Asia/Ho_Chi_Minh` | user | all (display and job scheduling) |
 | `budget.cycle_weeks` | 4 | user | budget |
 | `budget.cycle_total_vnd` | 0 (not given) | user | budget (first budget draft, setup step 2) |
+| `budget.default_cycle_total_vnd` | 10000000 | user | budget (first budget draft when the total is not given), web |
 | `budget.fixed_costs_note` | empty | user | budget (note on the budget sheet) |
 | `budget.first_account_bank` | empty | user | web (prefills the first account in setup step 4) |
 | `budget.weekly_limit_rounding_vnd` | 1000 | user | budget |

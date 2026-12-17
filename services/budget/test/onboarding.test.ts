@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { EventEnvelope } from "@my-wife/contracts";
-import {
-  createOnboardingHandler,
-  DEFAULT_SAMPLE_TOTAL_VND,
-  MemorySampleBudgetStore,
-} from "../src/onboarding";
+import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
+import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
 
 function setup(
   opts: {
@@ -23,9 +19,10 @@ function setup(
     locale: "en",
     now: () => opts.now ?? new Date("2026-03-02T10:00:00Z"),
     newId: () => `id-${++n}`,
-    readSettings: async () => opts.settings ?? {},
-
-    totalVnd: opts.totalVnd === undefined ? undefined : () => opts.totalVnd!,
+    readSettings: async () => ({
+      ...(opts.totalVnd === undefined ? {} : { "budget.cycle_total_vnd": opts.totalVnd }),
+      ...opts.settings,
+    }),
     publish: async (e) => {
       if (failPublish) throw new Error("nats down");
       published.push(e);
@@ -54,7 +51,7 @@ describe("sample budget on onboarding.step_completed", () => {
     const draft = store.get("u1")!;
     expect(draft.cycle).toMatchObject({ state: "draft", sequence: 1, weeks: 4 });
     expect(draft.categories).toHaveLength(11);
-    expect(total(draft)).toBe(DEFAULT_SAMPLE_TOTAL_VND);
+    expect(total(draft)).toBe(SETTINGS["budget.default_cycle_total_vnd"].default);
     expect(draft.categories.find((c) => c.shortCode === "AN")?.name).toBe("Food");
     expect(draft.accounts.map((a) => a.kind).sort()).toEqual([
       "penalty_savings",
@@ -64,6 +61,31 @@ describe("sample budget on onboarding.step_completed", () => {
     expect(draft.audit).toHaveLength(1);
     expect(published.map((e) => e.type)).toEqual(["cycle.draft_created"]);
     expect(published[0]!.payload).toMatchObject({ cycleId: draft.cycle.id, sequence: 1 });
+  });
+
+  it.each([
+    { name: "the answer", settings: { "budget.cycle_total_vnd": 12_000_000 }, want: 12_000_000 },
+    {
+      name: "the answer over the user's default",
+      settings: {
+        "budget.cycle_total_vnd": 7_000_000,
+        "budget.default_cycle_total_vnd": 9_000_000,
+      },
+      want: 7_000_000,
+    },
+    {
+      name: "the user's default when not answered",
+      settings: { "budget.cycle_total_vnd": 0, "budget.default_cycle_total_vnd": 9_000_000 },
+      want: 9_000_000,
+    },
+  ])("drafts the plan with $name", async ({ settings, want }) => {
+    const { handler, store } = setup({ settings });
+    await handler(event("qa_templates", false));
+    const draft = store.get("u1")!;
+    expect(draft.plan?.totalVnd).toBe(want);
+    expect(total(draft)).toBe(want);
+    expect(draft.plan?.weekLimitsVnd.reduce((a, b) => a + b, 0)).toBe(want);
+    expect(draft.audit[0]?.detail).toMatchObject({ totalVnd: want });
   });
 
   it("with a total of 10,000,000 VND, limits sum exactly", async () => {

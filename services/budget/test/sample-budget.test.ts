@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { allocateByRatio, buildSampleBudget, DEFAULT_SAMPLE_TEMPLATE } from "../src/sample-budget";
+import { SETTINGS } from "@my-wife/contracts";
+import {
+  allocateByRatio,
+  buildSampleBudget,
+  DEFAULT_SAMPLE_TEMPLATE,
+  firstCycleTotalVnd,
+} from "../src/sample-budget";
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
@@ -92,5 +98,30 @@ describe("buildSampleBudget", () => {
     expect(new Set(codes).size).toBe(codes.length);
     for (const reserved of ["DC", "PH", "MW", "F"]) expect(codes).not.toContain(reserved);
     expect(sum(DEFAULT_SAMPLE_TEMPLATE.map((c) => c.ratioBp))).toBe(10_000);
+  });
+});
+
+describe("firstCycleTotalVnd", () => {
+  const fallback = SETTINGS["budget.default_cycle_total_vnd"].default;
+  it.each<[string, unknown, unknown, number]>([
+    ["answer", 12_000_000, undefined, 12_000_000],
+    ["odd answer, kept to the dong", 12_345_678, 9_000_000, 12_345_678],
+    ["smallest answer", 1, 9_000_000, 1],
+    ["0 means not given", 0, 9_000_000, 9_000_000],
+    ["no answer", undefined, 9_000_000, 9_000_000],
+    ["no answer, no default read", undefined, undefined, fallback],
+    ["negative answer", -5, undefined, fallback],
+    ["fractional answer", 1000.5, undefined, fallback],
+    ["text answer", "5000000", undefined, fallback],
+    ["unsafe integer", 2 ** 53, undefined, fallback],
+    ["zero default", 0, 0, fallback],
+    ["fractional default", undefined, 1.5, fallback],
+  ])("%s", (_name, answer, configured, want) => {
+    expect(
+      firstCycleTotalVnd({
+        "budget.cycle_total_vnd": answer,
+        "budget.default_cycle_total_vnd": configured,
+      }),
+    ).toBe(want);
   });
 });
