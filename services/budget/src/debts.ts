@@ -5,6 +5,7 @@ import {
   type EventEnvelope,
   type SettingKey,
 } from "@my-wife/contracts";
+import { CONTINGENCY_SHORT_CODE } from "./exceptions";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import type { TransactionRecord } from "./transactions";
 import { getCategoryBalances } from "./transactions";
@@ -41,8 +42,9 @@ export const writeOffPromptDays = (settings: Settings) =>
   );
 
 /**
- * Pure: the due date of a new debt. A requested date is kept; otherwise it is `openedAt` plus
- * `defaultDays` (see docs/decisions.md, MW-061: the existing prompt-days setting is the default).
+ * Pure: the date a debt counts as due. A requested date is kept; otherwise it is `openedAt` plus
+ * `defaultDays`. A debt added without a date keeps `dueAt: null` (MW-375); the default only
+ * times its write-off prompt (and is the stored deadline of a shared expense, MW-062).
  */
 export function resolveDueAt(
   openedAt: Date,
@@ -104,14 +106,13 @@ export function createDebtOpener(deps: DebtDeps) {
       return { ok: false, error: { code: "budget.invalid_debt" } };
     }
     const at = deps.now();
-    const settings = (await deps.readSettings?.(userId)) ?? {};
     const debt: DebtRecord = {
       id: deps.newId(),
       kind: req.kind,
       person: req.person,
       amountVnd: req.amountVnd,
       settledVnd: 0,
-      dueAt: resolveDueAt(at, req.dueAt, writeOffPromptDays(settings)),
+      dueAt: req.dueAt,
       state: "open",
       fundingCategoryId: req.fundingCategoryId,
       openedAt: at.toISOString(),
@@ -149,9 +150,38 @@ export function receivablesToWriteOff(
       d.kind === "receivable" &&
       (d.state === "open" || d.state === "partially_settled") &&
       openAmountVnd(d) > 0 &&
-      d.dueAt !== null &&
-      isPastWriteOffPrompt(d.dueAt, now, promptDays),
+      isPastWriteOffPrompt(
+        resolveDueAt(new Date(d.openedAt), d.dueAt, promptDays),
+        now,
+        promptDays,
+      ),
   );
+}
+
+/** The expense a write-off records: the open amount, booked to `category`. No money moves. */
+function writeOffTransaction(
+  debt: DebtRecord,
+  cycleId: string,
+  category: { id: string; bankAccountId: string },
+  id: string,
+  bookedAt: Date,
+): TransactionRecord {
+  return {
+    id,
+    cycleId,
+    receiptId: `debt:${debt.id}`,
+    bankTransactionRef: `debt-write-off-${debt.id}`,
+    bankAccountId: category.bankAccountId,
+    direction: "out",
+    amountVnd: openAmountVnd(debt),
+    occurredAt: bookedAt.toISOString(),
+    memo: `write-off ${debt.id}`,
+    counterparty: debt.person,
+    transactionType: "loan_out",
+    reconciliationResult: "adjusted",
+    categoryId: category.id,
+    announced: false,
+  };
 }
 
 /**
@@ -177,29 +207,14 @@ export async function writeOffOverdueReceivables(
       ? fresh.categories.find((c) => c.id === debt.fundingCategoryId)
       : pickWantCategory(fresh.categories, getCategoryBalances(fresh), openAmountVnd(debt));
     if (!category) continue;
-    const txn: TransactionRecord = {
-      id: deps.newId(),
-      cycleId: fresh.cycle.id,
-      receiptId: `debt:${debt.id}`,
-      bankTransactionRef: `debt-write-off-${debt.id}`,
-      bankAccountId: category.bankAccountId,
-      direction: "out",
-      amountVnd: openAmountVnd(debt),
-      occurredAt: bookedAt.toISOString(),
-      memo: `write-off ${debt.id}`,
-      counterparty: debt.person,
-      transactionType: "loan_out",
-      reconciliationResult: "adjusted",
-      categoryId: category.id,
-      announced: false,
-    };
+    const txn = writeOffTransaction(debt, fresh.cycle.id, category, deps.newId(), bookedAt);
     await deps.store.writeOffDebt(userId, debt.id, txn, now);
   }
   await announceWriteOffs(deps, userId, now);
 }
 
 async function announceWriteOffs(
-  deps: Omit<DebtDeps, "readSettings">,
+  deps: Pick<DebtDeps, "store" | "publish">,
   userId: string,
   now: Date,
 ): Promise<void> {
@@ -239,4 +254,96 @@ async function announceWriteOffs(
     } as EventEnvelope);
     await deps.store.markDebtWrittenOffAnnounced(userId, d.id);
   }
+}
+
+export type CloseDebtError =
+  | "budget.debt_not_found"
+  | "budget.debt_closed"
+  | "budget.debt_wrong_kind"
+  | "budget.debt_no_category"
+  | "budget.cycle_not_running";
+
+export type CloseDebtResult =
+  { ok: true; data: Debt } | { ok: false; error: { code: CloseDebtError } };
+
+export type DebtCloserDeps = Omit<DebtDeps, "readSettings"> & {
+  /** A failed publish after the debt was closed; `createOwedDebtRetry` sends it later. */
+  onError: (err: unknown, debtId: string) => void;
+};
+
+/**
+ * The two ways the user closes a debt by hand (MW-375). Both only record a fact. A receivable is
+ * written off: its open amount becomes an expense of the funding category, else the contingency
+ * fund, else the first `want` category with room. A payable is marked as paid: it is settled and
+ * nothing is booked, because repaying a loan is not an expense (spec 10 section 6).
+ */
+export function createDebtCloser(deps: DebtCloserDeps) {
+  const fail = (code: CloseDebtError): CloseDebtResult => ({ ok: false, error: { code } });
+
+  async function findOpen(userId: string, debtId: string, kind: Debt["kind"]) {
+    const record = await deps.store.find(userId);
+    const debt = record?.debts.find((d) => d.id === debtId);
+    if (!record || !debt) return "budget.debt_not_found" as const;
+    if (debt.kind !== kind) return "budget.debt_wrong_kind" as const;
+    const open = debt.state === "open" || debt.state === "partially_settled";
+    if (!open || openAmountVnd(debt) === 0) return "budget.debt_closed" as const;
+    return { record, debt };
+  }
+
+  async function current(userId: string, debtId: string): Promise<CloseDebtResult> {
+    const record = await deps.store.find(userId);
+    const debt = record?.debts.find((d) => d.id === debtId);
+    return debt ? { ok: true, data: toDebt(debt) } : fail("budget.debt_not_found");
+  }
+
+  async function writeOff(userId: string, debtId: string): Promise<CloseDebtResult> {
+    const found = await findOpen(userId, debtId, "receivable");
+    if (typeof found === "string") return fail(found);
+    const { record, debt } = found;
+    if (record.cycle.state !== "running") return fail("budget.cycle_not_running");
+    const category =
+      record.categories.find((c) => c.id === debt.fundingCategoryId) ??
+      record.categories.find((c) => c.shortCode === CONTINGENCY_SHORT_CODE) ??
+      pickWantCategory(record.categories, getCategoryBalances(record), openAmountVnd(debt));
+    if (!category) return fail("budget.debt_no_category");
+    const at = deps.now();
+    const txn = writeOffTransaction(debt, record.cycle.id, category, deps.newId(), at);
+    const result = await deps.store.writeOffDebt(userId, debtId, txn, at);
+    if (result === "not_running") return fail("budget.cycle_not_running");
+    if (result === "not_found") return fail("budget.debt_not_found");
+    if (result === "not_open") return fail("budget.debt_closed");
+    try {
+      await announceWriteOffs(deps, userId, at);
+    } catch (err) {
+      deps.onError(err, debtId);
+    }
+    return current(userId, debtId);
+  }
+
+  async function markPaid(userId: string, debtId: string): Promise<CloseDebtResult> {
+    const found = await findOpen(userId, debtId, "payable");
+    if (typeof found === "string") return fail(found);
+    const result = await deps.store.settleDebt(userId, debtId, deps.now());
+    if (result === "not_found") return fail("budget.debt_not_found");
+    if (result === "not_open") return fail("budget.debt_closed");
+    return current(userId, debtId);
+  }
+
+  return { writeOff, markPaid };
+}
+
+/**
+ * Sends the events still owed by written-off debts. A failure leaves them owed for the next run
+ * and does not stop the other users.
+ */
+export function createOwedDebtRetry(deps: Omit<DebtCloserDeps, "now" | "newId">) {
+  return async (now: Date): Promise<void> => {
+    for (const { userId, debtId } of await deps.store.listOwedDebtWriteOffs()) {
+      try {
+        await announceWriteOffs(deps, userId, now);
+      } catch (err) {
+        deps.onError(err, debtId);
+      }
+    }
+  };
 }

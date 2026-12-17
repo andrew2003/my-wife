@@ -260,3 +260,36 @@ describe("overview demo data of the Budget artboard", () => {
     expect(data.categories[0]!.cycleSpentVnd).toBe(270_000);
   });
 });
+
+describe("demo debts (MW-375)", () => {
+  it.each(["vi", "en"] as const)("%s: the two debts of the Budget artboard", async (locale) => {
+    const store = new MemorySampleBudgetStore();
+    const at = new Date("2026-11-28T02:35:00.000Z");
+    await seedDemoBudget({ store, userId: USER, now: () => at, locale });
+    const record = store.get(USER)!;
+    expect(
+      record.debts.map((d) => [
+        d.kind,
+        d.person,
+        d.amountVnd,
+        d.settledVnd,
+        d.state,
+        d.dueAt,
+        d.fundingCategoryId,
+      ]),
+    ).toEqual([
+      [
+        "receivable",
+        "Minh",
+        500_000,
+        200_000,
+        "partially_settled",
+        "2026-12-05T05:00:00.000Z",
+        null,
+      ],
+      ["payable", "Lan", 200_000, 0, "open", "2026-11-30T05:00:00.000Z", null],
+    ]);
+    expect(record.audit.filter((a) => a.action === "debt_opened")).toHaveLength(2);
+    expect(record.debts.every((d) => d.openedAnnounced)).toBe(true);
+  });
+});

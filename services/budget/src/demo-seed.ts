@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { buildFundRequests } from "./approval";
+import { createDebtOpener, type DebtRecord } from "./debts";
 import { createOnboardingHandler, type SampleBudgetStore } from "./onboarding";
 import type { SampleCategoryTemplate } from "./sample-budget";
 import { createUnknownSpendHandlers } from "./unknown-spend";
@@ -133,6 +134,32 @@ const DEMO_UNKNOWN: DemoMoment & { amountVnd: number } = {
   amountVnd: 40_000,
 };
 
+/** The two debts of the artboard (due 5 December and 30 November), with no funding category. */
+const DEMO_DEBTS: (Pick<DebtRecord, "kind" | "person" | "amountVnd" | "settledVnd"> & {
+  due: DemoMoment;
+})[] = [
+  {
+    kind: "receivable",
+    person: "Minh",
+    amountVnd: 500_000,
+    settledVnd: 200_000,
+    due: { day: 19, hour: 12, minute: 0 },
+  },
+  {
+    kind: "payable",
+    person: "Lan",
+    amountVnd: 200_000,
+    settledVnd: 0,
+    due: { day: 14, hour: 12, minute: 0 },
+  },
+];
+
+/** The instant of a moment as drawn, whatever the clock says. */
+function wallClock(moment: DemoMoment, firstMonday: number): Date {
+  const day = firstMonday + moment.day * DAY_MS;
+  return new Date(day + (moment.hour * 60 + moment.minute) * MINUTE_MS - ZONE_OFFSET_MS);
+}
+
 /**
  * The instant of a moment. A day after today is dated now, so no earlier clock shows spending
  * of a later day; on the day itself the drawn time is kept even when the clock is before it,
@@ -142,7 +169,7 @@ function instantOf(moment: DemoMoment, firstMonday: number, now: Date): Date {
   const day = firstMonday + moment.day * DAY_MS;
   const today = localMidnight(now);
   if (day > today) return now;
-  return new Date(day + (moment.hour * 60 + moment.minute) * MINUTE_MS - ZONE_OFFSET_MS);
+  return wallClock(moment, firstMonday);
 }
 
 /** The local date of `at` in the demo's zone, as the UTC instant of that date's 00:00. */
@@ -287,6 +314,24 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
       sender: "demo",
     },
   } as EventEnvelope);
+
+  for (const [index, { due, ...debt }] of DEMO_DEBTS.entries()) {
+    await store.openDebt(
+      userId,
+      {
+        ...debt,
+        id: `demo-debt-${cycle.id}-${index}`,
+        dueAt: wallClock(due, firstMonday).toISOString(),
+        // No repayment route exists yet, so the paid part is stored with the debt.
+        state: debt.settledVnd > 0 ? "partially_settled" : "open",
+        fundingCategoryId: null,
+        openedAt: at.toISOString(),
+        openedAnnounced: false,
+      },
+      at,
+    );
+  }
+  await createDebtOpener({ store, now: deps.now, newId: randomUUID, publish }).announceOwed(userId);
 
   if (deps.menus) {
     const menus = createWeeklyMenuService({

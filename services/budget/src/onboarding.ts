@@ -57,6 +57,7 @@ export interface AuditRecord {
     | "anomaly_closed"
     | "debt_opened"
     | "debt_written_off"
+    | "debt_settled"
     | "cycle_closed"
     | "last_week_excess_settled"
     | "plan_cell_edited"
@@ -447,6 +448,17 @@ export interface SampleBudgetStore {
     at: Date,
   ): Promise<"written_off" | "not_open" | "not_found" | "not_running">;
   markDebtWrittenOffAnnounced(userId: string, debtId: string): Promise<void>;
+  /** Written-off debts whose events were not all published yet. */
+  listOwedDebtWriteOffs(): Promise<{ userId: string; debtId: string }[]>;
+  /**
+   * Atomically marks an open payable as paid in full, with an audit record. No transaction is
+   * booked. A debt that is not an open payable changes nothing.
+   */
+  settleDebt(
+    userId: string,
+    debtId: string,
+    at: Date,
+  ): Promise<"settled" | "not_open" | "not_found">;
   /**
    * Atomically closes a `closing` cycle with its surplus allocation and an audit record. A cycle
    * that is already closed returns `duplicate` and writes nothing.
@@ -1255,6 +1267,33 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   async markDebtWrittenOffAnnounced(userId: string, debtId: string) {
     const d = this.records.get(userId)?.debts.find((x) => x.id === debtId);
     if (d) d.writtenOffAnnounced = true;
+  }
+
+  async listOwedDebtWriteOffs() {
+    return [...this.records].flatMap(([userId, r]) =>
+      r.debts
+        .filter((d) => d.state === "written_off" && d.writtenOffAnnounced === false)
+        .map((d) => ({ userId, debtId: d.id })),
+    );
+  }
+
+  async settleDebt(userId: string, debtId: string, at: Date) {
+    const r = this.records.get(userId);
+    const debt = r?.debts.find((d) => d.id === debtId);
+    if (!r || !debt) return "not_found" as const;
+    if (debt.kind !== "payable" || (debt.state !== "open" && debt.state !== "partially_settled")) {
+      return "not_open" as const;
+    }
+    const amountVnd = debt.amountVnd - debt.settledVnd;
+    debt.settledVnd = debt.amountVnd;
+    debt.state = "settled";
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "debt_settled",
+      detail: { debtId, amountVnd },
+    });
+    return "settled" as const;
   }
 
   async closeCycle(

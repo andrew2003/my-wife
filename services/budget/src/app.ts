@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AppConfig } from "@my-wife/config";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import {
   AnswerUnknownExpenseRequestSchema,
   ApprovePlanRequestSchema,
@@ -28,7 +29,7 @@ import {
 import { createDueWeekCloses, createWeekClosedHandler } from "./overspend";
 import { buildOverLimitList, createTransactionReclassifier } from "./over-limit";
 import { createExceptionClaimer } from "./exceptions";
-import { createDebtOpener, toDebt } from "./debts";
+import { createDebtCloser, createDebtOpener, createOwedDebtRetry, toDebt } from "./debts";
 import {
   createWishlist,
   MemoryWishlistStore,
@@ -183,8 +184,15 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     readSettings: deps.readSettings,
     onError: (err, eventId) => app.log.error({ err, eventId }, "week close failed"),
   });
+  const debtCloseDeps = {
+    store,
+    publish: deps.publish ?? (() => undefined),
+    onError: (err: unknown, debtId: string) => app.log.error({ err, debtId }, "event retry failed"),
+  };
+  const retryDebtWriteOffs = createOwedDebtRetry(debtCloseDeps);
   app.decorate("runOwedEventRetry", async (at: Date) => {
     await runDueWeekCloses(at);
+    await retryDebtWriteOffs(at);
     await retryResolutions(at);
   });
   const unknownSpend = createUnknownSpendHandlers({
@@ -256,7 +264,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings,
   });
-  // Debt ledger (spec 10 section 6): list, and open a loan to a friend or a borrow.
+  const debtCloser = createDebtCloser({ ...debtCloseDeps, now, newId: randomUUID });
+  // Debt ledger (spec 10 section 6): list, open a loan to a friend or a borrow, and close one.
   app.get("/budget/debts", async (req, reply) => {
     const userId = req.headers["x-user-id"];
     if (typeof userId !== "string" || userId === "") {
@@ -276,6 +285,18 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     return reply.code(201).send(result);
   });
+  const closeDebt =
+    (close: typeof debtCloser.writeOff) => async (req: FastifyRequest, reply: FastifyReply) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string" || userId === "") {
+        return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+      }
+      const result = await close(userId, (req.params as { id: string }).id);
+      if (result.ok) return result;
+      return reply.code(result.error.code === "budget.debt_not_found" ? 404 : 409).send(result);
+    };
+  app.post("/budget/debts/:id/write-off", closeDebt(debtCloser.writeOff));
+  app.post("/budget/debts/:id/paid", closeDebt(debtCloser.markPaid));
 
   // Wishlist (spec 10 section 10): items with progress from the future-purchases savings.
   const wishlist = createWishlist({
