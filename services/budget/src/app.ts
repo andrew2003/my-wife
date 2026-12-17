@@ -238,6 +238,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     isReceiptRejected: deps.isReceiptRejected,
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),
+    readSettings: deps.readSettings,
   });
   app.decorate(
     "runUnknownDeadlines",

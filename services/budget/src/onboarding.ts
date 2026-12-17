@@ -44,7 +44,13 @@ import type { WeekRecompute } from "./over-limit";
 import type { ExceptionClaim } from "./exceptions";
 import { sameReceipt, type HeldReceipt } from "./held-receipts";
 import type { AllocateSurplus, CycleCloseRecord, SurplusShares } from "./surplus";
-import { applyLateSpend, type LateSpendOptions } from "./late-spend";
+import {
+  applyLateSpend,
+  type LateSpendOptions,
+  bookToEndedCycle,
+  endedViewOf,
+  isEndedCycle,
+} from "./late-spend";
 import { promoteNextDraft, type PastCycle } from "./promote-cycle";
 
 export interface AuditRecord {
@@ -420,6 +426,7 @@ export interface SampleBudgetStore {
     txn: TransactionRecord,
     at: Date,
     by?: "answer" | "deadline",
+    late?: LateSpendOptions,
   ): Promise<"resolved" | "already_resolved" | "not_found" | "not_running">;
   /**
    * Keeps the category chosen for an open anomaly that could not be booked yet, with an audit
@@ -1060,9 +1067,12 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     const r = this.records.get(userId);
     const existing = r?.anomalies.find((a) => a.receiptId === anomaly.receiptId);
     if (existing) return { result: "duplicate" as const, anomaly: { ...existing } };
-    if (!r || r.cycle.id !== anomaly.cycleId || r.cycle.state !== "running") {
-      return "not_running" as const;
-    }
+    const takesIt =
+      r &&
+      (anomaly.lateBooking
+        ? isEndedCycle(r, anomaly.cycleId)
+        : r.cycle.id === anomaly.cycleId && r.cycle.state === "running");
+    if (!r || !takesIt) return "not_running" as const;
     r.anomalies.push({ ...anomaly });
     r.audit.push({
       at: at.toISOString(),
@@ -1091,12 +1101,16 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     txn: TransactionRecord,
     at: Date,
     by: "answer" | "deadline" = "answer",
+    late?: LateSpendOptions,
   ) {
     const r = this.records.get(userId);
     const a = r?.anomalies.find((x) => x.id === anomalyId);
     if (!r || !a) return "not_found" as const;
     if (a.state === "resolved") return "already_resolved" as const;
-    if (r.cycle.id !== a.cycleId || !acceptsSettlement(r.cycle.state)) {
+    const ended = a.lateBooking ? endedViewOf(r, a.cycleId) : undefined;
+    if (a.lateBooking) {
+      if (!ended || !late) return "not_running" as const;
+    } else if (r.cycle.id !== a.cycleId || !acceptsSettlement(r.cycle.state)) {
       return "not_running" as const;
     }
     if (r.testReceiptIds?.includes(a.receiptId)) return "not_running" as const;
@@ -1107,9 +1121,11 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (by === "deadline") a.resolvedByDeadline = true;
     a.resolvedCategoryId = categoryId;
     a.transactionId = txn.id;
-    r.transactions.push({ ...txn });
-    r.audit.push(
-      {
+    // Booking, recompute and surplus correction stay one change with the resolution.
+    if (ended && late) bookToEndedCycle(r, ended, txn, late, at);
+    else {
+      r.transactions.push({ ...txn });
+      r.audit.push({
         at: at.toISOString(),
         userId,
         action: "transaction_recorded",
@@ -1121,14 +1137,14 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
           categoryId,
           amountVnd: txn.amountVnd,
         },
-      },
-      {
-        at: at.toISOString(),
-        userId,
-        action: "anomaly_resolved",
-        detail: { anomalyId, categoryId, transactionId: txn.id, by },
-      },
-    );
+      });
+    }
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "anomaly_resolved",
+      detail: { anomalyId, categoryId, transactionId: txn.id, by },
+    });
     return "resolved" as const;
   }
 
