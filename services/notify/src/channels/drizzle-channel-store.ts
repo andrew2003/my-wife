@@ -9,7 +9,12 @@ import type { ChannelKind } from "@my-wife/contracts";
 import { serviceSchema } from "@my-wife/service-kit";
 import type { ChannelLinkStore } from "./channel-service";
 import type { DiscordBotStore } from "./discord-bots";
-import { NO_PENDING_CODE, type PendingCode, type PendingCodeStore } from "./link-code";
+import {
+  ATTEMPT_WINDOW_MS,
+  NO_PENDING_CODE,
+  type PendingCode,
+  type PendingCodeStore,
+} from "./link-code";
 import type { BotStore } from "./telegram-bots";
 
 const notify = serviceSchema("notify");
@@ -22,6 +27,8 @@ const botColumns = () => ({
   codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }),
   codeChatId: text("code_chat_id"),
   codeAttempts: integer("code_attempts").notNull(),
+  windowStartedAt: timestamp("window_started_at", { withTimezone: true }),
+  windowAttempts: integer("window_attempts").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 });
 
@@ -85,15 +92,25 @@ export function createDrizzleChannelStores(db: NodePgDatabase): {
           tx.update(table).set(set(pending)).where(eq(table.userId, userId)),
         );
       },
-      async countAttempt(userId) {
+      async countAttempt(userId, now) {
+        const since = new Date(now.getTime() - ATTEMPT_WINDOW_MS).toISOString();
+        // Every expression reads the row as it was before this update.
+        const open = sql`${table.windowStartedAt} > ${since}`;
         const [row] = await asUser(userId, (tx) =>
           tx
             .update(table)
-            .set({ codeAttempts: sql`${table.codeAttempts} + 1` })
+            .set({
+              codeAttempts: sql`${table.codeAttempts} + 1`,
+              windowAttempts: sql`CASE WHEN ${open} THEN ${table.windowAttempts} + 1 ELSE 1 END`,
+              windowStartedAt: sql`CASE WHEN ${open} THEN ${table.windowStartedAt} ELSE ${now.toISOString()}::timestamptz END`,
+            })
             .where(eq(table.userId, userId))
-            .returning({ attempts: table.codeAttempts }),
+            .returning({
+              codeAttempts: table.codeAttempts,
+              windowAttempts: table.windowAttempts,
+            }),
         );
-        return row?.attempts ?? 0;
+        return row ?? { codeAttempts: 0, windowAttempts: 0 };
       },
       async claimCode(userId, codeHash) {
         const rows = await asUser(userId, (tx) =>

@@ -84,6 +84,7 @@ async function sendToWebhook(text: string, chat = CHAT) {
   return app.inject({
     method: "POST",
     url: webhookPath(),
+    headers: { "x-telegram-bot-api-secret-token": fake.webhookSecretToken! },
     payload: updates.at(-1) as object,
   });
 }
@@ -191,6 +192,38 @@ describe("per-user Telegram bot link", () => {
     expect(links.findByUser("u1", "telegram")).toBeUndefined();
     await sendToWebhook("/start");
     expect((await confirm(sentCode())).statusCode).toBe(200);
+  });
+
+  it("limits attempts per user over a day, whatever new codes or reconnects", async () => {
+    let code = await started();
+    for (let round = 0; round < 2; round += 1) {
+      for (let i = 0; i < 5; i += 1) expect((await confirm(wrongFor(code))).statusCode).toBe(400);
+      await sendToWebhook("/start");
+      code = sentCode();
+    }
+    expect((await confirm(code)).json().error.code).toBe("notify.too_many_attempts");
+    code = await started();
+    expect((await confirm(code)).statusCode).toBe(429);
+    expect(links.findByUser("u1", "telegram")).toBeUndefined();
+
+    await clock.advanceTo("2026-12-16T00:00:00.000Z");
+    await sendToWebhook("/start");
+    expect((await confirm(sentCode())).statusCode).toBe(200);
+  });
+
+  it("refuses a webhook call without the registered secret token", async () => {
+    await connect();
+    const update = { message: { text: "/start", chat: { id: 5151, type: "private" } } };
+    for (const headers of [{}, { "x-telegram-bot-api-secret-token": "wrong" }]) {
+      const res = await app.inject({
+        method: "POST",
+        url: webhookPath(),
+        headers,
+        payload: update,
+      });
+      expect(res.statusCode).toBe(404);
+    }
+    expect(fake.lastBotMessage(CHAT)).toBeUndefined();
   });
 
   it("does not let another user confirm the code", async () => {

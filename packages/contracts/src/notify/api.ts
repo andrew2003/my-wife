@@ -44,7 +44,7 @@ export const LinkChannelResponseSchema = okOrError(
   z.object({ userToken: z.string().min(1), link: ChannelLinkSchema.nullable() }),
 );
 
-// Per-user chat bots (ADR 0022, ADR 0067). No response carries a token or a link code.
+// Per-user chat bots (ADR 0022, ADR 0068). No response carries a token or a link code.
 const BotFieldSchema = z.string().min(1).max(256);
 export const LinkCodeSchema = z.string().regex(/^\d{6}$/);
 

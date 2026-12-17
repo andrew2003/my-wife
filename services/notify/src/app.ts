@@ -61,7 +61,7 @@ const CONFIRM_STATUS: Record<ConfirmFailure, number> = {
   event_unavailable: 503,
 };
 
-/** Handler of `POST /channels/<kind>/confirm` `{ code }`: the user types the bot's code (ADR 0067). */
+/** Handler of `POST /channels/<kind>/confirm` `{ code }`: the user types the bot's code (ADR 0068). */
 function confirmHandler(confirm: (userId: string, code: string) => Promise<void>) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     const userId = req.headers["x-user-id"];
@@ -253,7 +253,12 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     // One route per user: the secret path segment identifies the user's bot, so it is not logged.
     app.post("/webhooks/telegram/:secret", { logLevel: "silent" }, async (req, reply) => {
       const { secret } = req.params as { secret: string };
-      const known = await telegramBots.handleWebhook(secret, req.body);
+      const token = req.headers["x-telegram-bot-api-secret-token"];
+      const known = await telegramBots.handleWebhook(
+        secret,
+        req.body,
+        typeof token === "string" ? token : undefined,
+      );
       if (!known) return reply.code(404).send({ ok: false, error: { code: "notify.not_found" } });
       return { ok: true };
     });

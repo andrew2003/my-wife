@@ -17,7 +17,9 @@ import {
 import {
   confirmLinkCode,
   newLinkCode,
+  nextAttemptWindow,
   NO_PENDING_CODE,
+  type AttemptWindow,
   type PendingCode,
   type PendingCodeStore,
 } from "./link-code";
@@ -48,6 +50,7 @@ export interface DiscordBotStore extends PendingCodeStore {
 
 export class InMemoryDiscordBotStore implements DiscordBotStore {
   private records = new Map<string, DiscordBotRecord>();
+  private windows = new Map<string, AttemptWindow>();
   save(record: DiscordBotRecord) {
     this.records.set(record.userId, record);
   }
@@ -61,11 +64,14 @@ export class InMemoryDiscordBotStore implements DiscordBotStore {
     const record = this.records.get(userId);
     if (record) this.records.set(userId, { ...record, ...pending });
   }
-  countAttempt(userId: string) {
+  countAttempt(userId: string, now: Date) {
     const record = this.records.get(userId);
-    if (!record) return 0;
-    this.records.set(userId, { ...record, codeAttempts: record.codeAttempts + 1 });
-    return record.codeAttempts + 1;
+    if (!record) return { codeAttempts: 0, windowAttempts: 0 };
+    const window = nextAttemptWindow(this.windows.get(userId), now);
+    this.windows.set(userId, window);
+    const codeAttempts = record.codeAttempts + 1;
+    this.records.set(userId, { ...record, codeAttempts });
+    return { codeAttempts, windowAttempts: window.attempts };
   }
   claimCode(userId: string, codeHash: string) {
     if (this.records.get(userId)?.codeHash !== codeHash) return false;
@@ -248,14 +254,21 @@ export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBot
         throw new InvalidBotCredentialError("invalid bot credentials");
       }
       try {
-        // The bot user of an application has the application's id: that ties token and id together.
+        // The key must be the application's own: with a key of their own, a user could forge
+        // `/link` for any channel and read the code in the reply.
         const me = await fetchWithPolicy(
-          `${deps.discordBaseUrl}/api/v10/users/@me`,
+          `${deps.discordBaseUrl}/api/v10/applications/@me`,
           { headers: { authorization: `Bot ${botToken}` } },
           { idempotent: true },
         );
-        if (!me.ok || String(((await me.json()) as { id?: unknown })?.id) !== applicationId) {
-          throw new InvalidBotCredentialError("bot token does not match the application");
+        const application = me.ok
+          ? ((await me.json()) as { id?: unknown; verify_key?: unknown })
+          : undefined;
+        if (
+          String(application?.id) !== applicationId ||
+          String(application?.verify_key).toLowerCase() !== publicKey.toLowerCase()
+        ) {
+          throw new InvalidBotCredentialError("bot token or public key does not match");
         }
         const channel = createDiscordChannel({
           baseUrl: deps.discordBaseUrl,

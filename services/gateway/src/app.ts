@@ -29,8 +29,12 @@ export type GatewayOptions = {
 /** Routes reachable without a session. Everything else under /api needs one. */
 const PUBLIC_ROUTES = new Set<string>(["GET /api/auth/google", "GET /api/auth/google/callback"]);
 
-/** The signature headers of a Discord interaction, the only ones a bot webhook forwards. */
-const WEBHOOK_HEADERS = ["x-signature-ed25519", "x-signature-timestamp"] as const;
+/** The headers that authenticate a bot webhook (Discord, Telegram); no others are forwarded. */
+const WEBHOOK_HEADERS = [
+  "x-signature-ed25519",
+  "x-signature-timestamp",
+  "x-telegram-bot-api-secret-token",
+] as const;
 const WEBHOOK_SECRET = /^[A-Za-z0-9_-]+$/;
 
 /** Public routes answer with a redirect and cookies; these headers pass through untouched. */

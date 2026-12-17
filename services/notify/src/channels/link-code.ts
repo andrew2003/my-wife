@@ -1,5 +1,5 @@
 /**
- * The six-digit link code (ADR 0022 amendment, ADR 0067), shared by Telegram and Discord: the bot
+ * The six-digit link code (ADR 0022 amendment, ADR 0068), shared by Telegram and Discord: the bot
  * sends it to one chat, the user types it in the web, and confirming it links that chat.
  */
 import { randomInt, timingSafeEqual } from "node:crypto";
@@ -25,17 +25,42 @@ export const NO_PENDING_CODE: PendingCode = {
   codeAttempts: 0,
 };
 
+export interface AttemptCount {
+  codeAttempts: number;
+  windowAttempts: number;
+}
+
+/** A user's confirmations of one channel since `startedAt`. */
+export interface AttemptWindow {
+  startedAt: Date;
+  attempts: number;
+}
+
 /** The pending-code part of a bot store. */
 export interface PendingCodeStore {
   setCode(userId: string, pending: PendingCode): void | Promise<void>;
-  /** Atomically counts one confirmation and returns the new total. */
-  countAttempt(userId: string): number | Promise<number>;
+  /**
+   * Atomically counts one confirmation, against the pending code and against the user's daily
+   * budget. The budget is kept apart from the record, so no new code or `save` resets it.
+   */
+  countAttempt(userId: string, now: Date): AttemptCount | Promise<AttemptCount>;
   /** Atomically drops the pending code if it is still `codeHash`; false when someone else did. */
   claimCode(userId: string, codeHash: string): boolean | Promise<boolean>;
 }
 
 export const DEFAULT_CODE_TTL_MINUTES = 15;
 export const DEFAULT_CODE_MAX_ATTEMPTS = 5;
+/**
+ * Confirmations per user and channel in one window. Whoever owns the bot can have new codes sent
+ * to any chat of it, so the per-code limit alone would not stop guessing.
+ */
+export const DEFAULT_WINDOW_MAX_ATTEMPTS = 10;
+export const ATTEMPT_WINDOW_MS = 24 * 60 * 60_000;
+
+export const nextAttemptWindow = (window: AttemptWindow | undefined, now: Date): AttemptWindow =>
+  window && now.getTime() - window.startedAt.getTime() < ATTEMPT_WINDOW_MS
+    ? { startedAt: window.startedAt, attempts: window.attempts + 1 }
+    : { startedAt: now, attempts: 1 };
 
 export type ConfirmFailure =
   "invalid_code" | "code_expired" | "too_many_attempts" | "event_unavailable";
@@ -77,6 +102,7 @@ export interface ConfirmInput {
   secretKey: Buffer;
   now: Date;
   maxAttempts?: number;
+  maxWindowAttempts?: number;
   publish: (event: PublishedEvent) => Promise<void>;
 }
 
@@ -89,7 +115,11 @@ export async function confirmLinkCode(input: ConfirmInput): Promise<string> {
   if (input.now.getTime() >= Date.parse(pending.codeExpiresAt)) {
     throw new LinkCodeError("code_expired");
   }
-  if ((await store.countAttempt(userId)) > (input.maxAttempts ?? DEFAULT_CODE_MAX_ATTEMPTS)) {
+  const count = await store.countAttempt(userId, input.now);
+  if (
+    count.codeAttempts > (input.maxAttempts ?? DEFAULT_CODE_MAX_ATTEMPTS) ||
+    count.windowAttempts > (input.maxWindowAttempts ?? DEFAULT_WINDOW_MAX_ATTEMPTS)
+  ) {
     throw new LinkCodeError("too_many_attempts");
   }
   const given = Buffer.from(hashOf(input.secretKey, userId, input.code));

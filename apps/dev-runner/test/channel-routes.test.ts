@@ -74,6 +74,7 @@ describe("channel routes of the running app, through the gateway", () => {
     const hook = await front.inject({
       method: "POST",
       url: webhookPath(telegram.webhookUrl!),
+      headers: { "x-telegram-bot-api-secret-token": telegram.webhookSecretToken! },
       payload: { message: { text: "/start", chat: { id: 5151, type: "private" } } },
     });
     expect(hook.statusCode).toBe(200);

@@ -1,11 +1,13 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { ChatChannel, Locale } from "@my-wife/contracts";
 import { blindIndex, open, seal } from "../push/secret-box";
 import type { ChannelLinkStore, PublishedEvent } from "./channel-service";
 import {
   confirmLinkCode,
   newLinkCode,
+  nextAttemptWindow,
   NO_PENDING_CODE,
+  type AttemptWindow,
   type PendingCode,
   type PendingCodeStore,
 } from "./link-code";
@@ -30,6 +32,7 @@ export interface BotStore extends PendingCodeStore {
 
 export class InMemoryBotStore implements BotStore {
   private records = new Map<string, BotRecord>();
+  private windows = new Map<string, AttemptWindow>();
   save(record: BotRecord) {
     this.records.set(record.userId, record);
   }
@@ -43,11 +46,14 @@ export class InMemoryBotStore implements BotStore {
     const record = this.records.get(userId);
     if (record) this.records.set(userId, { ...record, ...pending });
   }
-  countAttempt(userId: string) {
+  countAttempt(userId: string, now: Date) {
     const record = this.records.get(userId);
-    if (!record) return 0;
-    this.records.set(userId, { ...record, codeAttempts: record.codeAttempts + 1 });
-    return record.codeAttempts + 1;
+    if (!record) return { codeAttempts: 0, windowAttempts: 0 };
+    const window = nextAttemptWindow(this.windows.get(userId), now);
+    this.windows.set(userId, window);
+    const codeAttempts = record.codeAttempts + 1;
+    this.records.set(userId, { ...record, codeAttempts });
+    return { codeAttempts, windowAttempts: window.attempts };
   }
   claimCode(userId: string, codeHash: string) {
     if (this.records.get(userId)?.codeHash !== codeHash) return false;
@@ -98,8 +104,11 @@ export class InvalidBotCredentialError extends Error {}
 export interface TelegramBotService {
   /** Validates the credentials and registers the webhook; any earlier link is dropped. */
   connect(userId: string, input: { botToken: string; botUsername: string }): Promise<ConnectResult>;
-  /** Handles one update posted to the user's webhook; returns false for an unknown secret. */
-  handleWebhook(secret: string, update: unknown): Promise<boolean>;
+  /**
+   * Handles one update posted to the user's webhook; returns false for an unknown secret or a
+   * wrong `X-Telegram-Bot-Api-Secret-Token`.
+   */
+  handleWebhook(secret: string, update: unknown, secretToken?: string): Promise<boolean>;
   /** Confirms the code the bot sent; throws `LinkCodeError` when it is refused. */
   confirm(userId: string, code: string): Promise<void>;
   status(userId: string): Promise<BotStatus>;
@@ -109,6 +118,9 @@ export interface TelegramBotService {
 
 const TOKEN_PATTERN = /^\d+:[A-Za-z0-9_-]+$/;
 const START_PATTERN = /^\/start(\s|$)/;
+
+const sameText = (a: string, b: string) =>
+  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export function createTelegramBotService(deps: TelegramBotServiceDeps): TelegramBotService {
   const log = deps.log ?? (() => {});
@@ -163,7 +175,9 @@ export function createTelegramBotService(deps: TelegramBotServiceDeps): Telegram
       }
     },
 
-    async handleWebhook(secret, update) {
+    async handleWebhook(secret, update, secretToken) {
+      // `setWebhook` registers the path secret as the header token too.
+      if (secretToken === undefined || !sameText(secretToken, secret)) return false;
       const record = await deps.store.findBySecretIndex(blindIndex(deps.secretKey, secret));
       if (!record) return false;
       const incoming = (

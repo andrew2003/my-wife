@@ -1,4 +1,4 @@
--- Per-user chat bots and their links (ADR 0022, ADR 0067). Tokens are sealed, webhook secrets and
+-- Per-user chat bots and their links (ADR 0022, ADR 0068). Tokens are sealed, webhook secrets and
 -- link codes are stored only as keyed hashes.
 CREATE TABLE "notify"."telegram_bot" (
   "user_id" text PRIMARY KEY,
@@ -9,6 +9,9 @@ CREATE TABLE "notify"."telegram_bot" (
   "code_expires_at" timestamp with time zone,
   "code_chat_id" text,
   "code_attempts" integer NOT NULL DEFAULT 0,
+  -- The daily attempt budget; saving new credentials leaves it alone.
+  "window_started_at" timestamp with time zone,
+  "window_attempts" integer NOT NULL DEFAULT 0,
   "created_at" timestamp with time zone NOT NULL
 );
 CREATE UNIQUE INDEX "telegram_bot_secret_idx" ON "notify"."telegram_bot" ("secret_index");
@@ -23,6 +26,9 @@ CREATE TABLE "notify"."discord_bot" (
   "code_expires_at" timestamp with time zone,
   "code_chat_id" text,
   "code_attempts" integer NOT NULL DEFAULT 0,
+  -- The daily attempt budget; saving new credentials leaves it alone.
+  "window_started_at" timestamp with time zone,
+  "window_attempts" integer NOT NULL DEFAULT 0,
   "created_at" timestamp with time zone NOT NULL
 );
 CREATE UNIQUE INDEX "discord_bot_secret_idx" ON "notify"."discord_bot" ("secret_index");

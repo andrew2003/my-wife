@@ -247,6 +247,19 @@ describe("per-user Discord bot link", () => {
     expect(store.dump()).toHaveLength(0);
   });
 
+  it("refuses a public key that is not the application's, so /link cannot be forged", async () => {
+    const own = new InteractionDiscordFake({ clock }).publicKey;
+    const res = await connect("u1", { ...creds(), publicKey: own });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("notify.invalid_bot");
+    expect(store.dump()).toHaveLength(0);
+  });
+
+  it("accepts the application's public key in upper case", async () => {
+    const res = await connect("u1", { ...creds(), publicKey: fake.publicKey.toUpperCase() });
+    expect(res.statusCode).toBe(201);
+  });
+
   it("rejects an application id that does not belong to the token and malformed fields", async () => {
     expect((await connect("u1", { ...creds(), applicationId: "123" })).statusCode).toBe(400);
     expect((await connect("u1", { ...creds(), applicationId: "abc" })).statusCode).toBe(400);

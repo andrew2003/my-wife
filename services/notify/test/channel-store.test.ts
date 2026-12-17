@@ -69,6 +69,7 @@ describe.skipIf(!url)("channel stores (PostgreSQL)", () => {
     await first.app.inject({
       method: "POST",
       url: new URL(telegram.webhookUrl!).pathname.replace("/api/notify", ""),
+      headers: { "x-telegram-bot-api-secret-token": telegram.webhookSecretToken! },
       payload: { message: { text: "/start", chat: { id: 5151, type: "private" } } },
     });
     const code = /\b\d{6}\b/.exec(telegram.lastBotMessage("5151")!.text!)![0];
@@ -110,6 +111,29 @@ describe.skipIf(!url)("channel stores (PostgreSQL)", () => {
     });
     expect(confirmDiscord.statusCode).toBe(200);
     await second.stop();
+
+    // The daily attempt budget survives new codes, new credentials and restarts.
+    const budget = createDb(url!);
+    const stores = createDrizzleChannelStores(budget.db);
+    const at = clock.now();
+    const before = await stores.telegram.countAttempt("u1", at);
+    const record = (await stores.telegram.findByUser("u1"))!;
+    await stores.telegram.save({
+      userId: record.userId,
+      username: record.username,
+      sealedToken: record.sealedToken,
+      secretIndex: record.secretIndex,
+      codeHash: null,
+      codeExpiresAt: null,
+      codeChatId: null,
+      codeAttempts: 0,
+      createdAt: record.createdAt,
+    });
+    const after = await stores.telegram.countAttempt("u1", at);
+    expect(after.windowAttempts).toBe(before.windowAttempts + 1);
+    const nextDay = new Date(at.getTime() + 24 * 60 * 60_000);
+    expect((await stores.telegram.countAttempt("u1", nextDay)).windowAttempts).toBe(1);
+    await budget.close();
 
     const third = start();
     for (const channel of ["telegram", "discord"]) {

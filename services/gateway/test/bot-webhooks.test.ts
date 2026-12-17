@@ -46,6 +46,7 @@ describe("chat bot webhooks through the gateway", () => {
           "content-type": "application/json",
           "x-signature-ed25519": "ab",
           "x-signature-timestamp": "12",
+          "x-telegram-bot-api-secret-token": "Secret_path-1",
           "x-user-id": "spoofed",
           cookie: "mw_session=abc",
         },
@@ -61,6 +62,7 @@ describe("chat bot webhooks through the gateway", () => {
             "content-type": "application/json",
             "x-signature-ed25519": "ab",
             "x-signature-timestamp": "12",
+            "x-telegram-bot-api-secret-token": "Secret_path-1",
           },
         },
       ]);
