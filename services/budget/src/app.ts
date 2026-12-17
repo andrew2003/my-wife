@@ -828,7 +828,10 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         funded:
           t.requiredVnd === 0 ||
           record.fundings.some(
-            (f) => f.bankAccountId === t.bankAccountId && f.amountVnd >= t.requiredVnd,
+            (f) =>
+              f.cycleId === record.cycle.id &&
+              f.bankAccountId === t.bankAccountId &&
+              f.amountVnd >= t.requiredVnd,
           ),
         ...(destination && t.requiredVnd > 0
           ? {

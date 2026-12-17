@@ -146,6 +146,12 @@ export function createCycleCloser(deps: CycleCloserDeps) {
     const record = await deps.store.find(userId);
     if (!record) return { ok: false, error: { code: "budget.cycle_not_found" } };
     const cycleId = record.cycle.id;
+    // Events an earlier cycle still owes are sent although a later one is current.
+    for (const owed of record.cycleCloses) {
+      if (owed.cycleId !== cycleId && !(owed.surplusAnnounced && owed.cycleAnnounced)) {
+        await announce(userId, owed.cycleId);
+      }
+    }
     if (record.cycle.state === "closed") {
       const allocation = await announce(userId, cycleId);
       if (allocation) return { ok: true, data: allocation };
