@@ -510,7 +510,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       await emit("user.updated", userId, { changedKeys: [key] });
     }
     // Saving the zone during first-time setup is the user's confirmation of it, also when the
-    // value is the one already in force (ADR 0069).
+    // value is the one already in force (ADR 0070).
     if (
       key === "calendar.time_zone" &&
       (await store.findUserById(userId))?.state === "onboarding" &&

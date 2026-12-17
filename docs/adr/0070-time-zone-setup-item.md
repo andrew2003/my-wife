@@ -1,4 +1,4 @@
-# ADR 0069: Time zone is a first-time setup item
+# ADR 0070: Time zone is a first-time setup item
 
 Status: accepted (2026-12-17). MW-362, #919.
 

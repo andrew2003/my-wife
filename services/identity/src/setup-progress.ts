@@ -5,7 +5,7 @@ import type { OnboardingStepRecord } from "./store";
  * The first-time setup items of spec 40 section 7, in display order. A required item must be
  * complete before the account can become active; an optional one may be skipped.
  * Language is preselected, so it has no item of its own. The time zone has a default too, but
- * the user must confirm it (ADR 0069).
+ * the user must confirm it (ADR 0070).
  */
 export const SETUP_ITEMS = [
   { step: "tour", required: false },
