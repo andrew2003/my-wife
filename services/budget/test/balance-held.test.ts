@@ -135,12 +135,17 @@ describe("balance check with a held pre-cycle outflow between two snapshots", ()
     await s.app.close();
   });
 
-  it.each(["closing", "closed"] as const)(
-    "reports nothing for a fee held while the cycle is %s",
-    async (state) => {
+  // A `closing` cycle takes its late fee (MW-446); a closed one without a stored split cannot.
+  it.each([
+    { state: "closing" as const, booked: 1, held: 0 },
+    { state: "closed" as const, booked: 0, held: 1 },
+  ])(
+    "reports nothing for a late fee while the cycle is $state",
+    async ({ state, booked, held }) => {
       const s = await seeded(state);
       await s.parsed({ memo: "phi thuong nien", at: "2026-03-06T00:00:00.000Z" });
-      expect(s.ledger().heldReceipts).toHaveLength(1);
+      expect(s.ledger().transactions).toHaveLength(booked);
+      expect(s.ledger().heldReceipts ?? []).toHaveLength(held);
       expect(await s.check(-AMOUNT_VND)).toEqual([]);
       await s.app.close();
     },

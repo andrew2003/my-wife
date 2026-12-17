@@ -1,4 +1,7 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
+import { classifyBankEvent } from "./bank-events";
+import { cashDeadlineHoursFromSettings } from "./bank-event-wiring";
+import { isForeignCardReceipt } from "./foreign-card";
 import { heldReceiptOf } from "./held-receipts";
 import {
   announceLateOverspends,
@@ -55,6 +58,11 @@ export interface AnomalyRecord {
    * and booking it also recomputes its weeks and surplus (spec 10 section 8).
    */
   lateBooking?: true;
+  /**
+   * Set for a late foreign card payment or cash withdrawal read by a known template: what the
+   * booked transaction keeps of it. Absent for an unknown purchase.
+   */
+  bookAs?: Pick<TransactionRecord, "transactionType" | "currency" | "foreignAmountMinor">;
   /** Set when it was closed without booking: it must not, or can no longer, be booked. */
   closedReason?: CloseReason;
 }
@@ -148,6 +156,7 @@ function bookAnomalyTransaction(
     transactionType: "unknown",
     reconciliationResult: "unknown",
     categoryId: category.id,
+    ...anomaly.bookAs,
     announced: false,
   };
 }
@@ -528,6 +537,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     record: SampleBudgetRecord,
     receiptId: string,
     receipt: UnknownReceipt,
+    bookAs?: AnomalyRecord["bookAs"],
   ): Promise<AnomalyRecord | undefined> {
     const settings = (await deps.readSettings?.(userId)) ?? {};
     const ended = endedCycleFor(record, receipt.occurredAt, timeZoneFrom(settings));
@@ -539,9 +549,11 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     }
     const raw = settings["budget.unknown_deadline_hours"];
     const hours =
-      Number.isSafeInteger(raw) && (raw as number) > 0
-        ? (raw as number)
-        : SETTINGS["budget.unknown_deadline_hours"].default;
+      bookAs?.transactionType === "cash_withdrawal"
+        ? cashDeadlineHoursFromSettings(settings)
+        : Number.isSafeInteger(raw) && (raw as number) > 0
+          ? (raw as number)
+          : SETTINGS["budget.unknown_deadline_hours"].default;
     const at = deps.now();
     const id = deps.newId();
     const opened = await deps.store.openAnomaly(
@@ -560,6 +572,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
         openedAnnounced: false,
         resolvedAnnounced: false,
         ...(ended ? { lateBooking: true as const } : {}),
+        ...(bookAs ? { bookAs } : {}),
       },
       at,
     );
@@ -567,10 +580,61 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     const current = (await deps.store.find(userId)) ?? record;
     // The cycle left `running` during this delivery: the purchase is now a late one.
     if (!ended && endedCycleFor(current, receipt.occurredAt, timeZoneFrom(settings))) {
-      return open(userId, current, receiptId, receipt);
+      return open(userId, current, receiptId, receipt, bookAs);
     }
     await keep(userId, current, receiptId, receipt);
     return undefined;
+  }
+
+  /**
+   * A foreign card payment or cash withdrawal of an ended cycle whose mail came late has no
+   * category, so it would count in no week and no surplus. It is asked about like an unknown
+   * purchase of that cycle and keeps its type (spec 10 sections 5, 7 and 8). Runs after the
+   * coded and planned rules, which win.
+   */
+  async function onLateCardOrCash(event: EventEnvelope): Promise<void> {
+    if (event.type !== "receipt.parsed") return;
+    const { payload } = event as EventEnvelope<"receipt.parsed">;
+    if (payload.direction !== "out" || payload.amountVnd <= 0) return;
+    const record = await deps.store.find(event.userId);
+    if (!record || !hasEndedCycle(record)) return;
+    if (record.testReceiptIds?.includes(payload.receiptId)) return;
+    const ref = payload.bankTransactionRef;
+    if (record.transactions.some((t) => t.bankTransactionRef === ref)) return;
+
+    let anomaly = record.anomalies.find(
+      (a) => a.receiptId === payload.receiptId || a.receipt.bankTransactionRef === ref,
+    );
+    if (!anomaly) {
+      const found = classifyBankEvent(payload);
+      // A bank fee has its own category and is booked at once (see `createBankEventHandler`).
+      if (found === "bank_fee" || (!found && !isForeignCardReceipt(payload))) return;
+      const hint = payload.bankAccountHint.trim().toUpperCase();
+      if (!record.accounts.some((a) => a.code.toUpperCase() === hint)) return;
+      const settings = (await deps.readSettings?.(event.userId)) ?? {};
+      if (!endedCycleFor(record, payload.occurredAt, timeZoneFrom(settings))) return;
+      const receipt: UnknownReceipt = {
+        bankTransactionRef: ref,
+        bankAccountHint: payload.bankAccountHint,
+        direction: payload.direction,
+        amountVnd: payload.amountVnd,
+        occurredAt: payload.occurredAt,
+        memo: payload.memo,
+        counterparty: payload.counterparty,
+      };
+      anomaly = await open(event.userId, record, payload.receiptId, receipt, {
+        transactionType: found ?? "foreign_card",
+        ...(found ? {} : { currency: payload.currency.toUpperCase() }),
+        ...(found || payload.foreignAmountMinor === undefined
+          ? {}
+          : { foreignAmountMinor: payload.foreignAmountMinor }),
+      });
+    }
+    // Also for a redelivery: a first one whose publish failed leaves the question owed.
+    if (anomaly?.bookAs && anomaly.state === "open" && !anomaly.openedAnnounced) {
+      const current = (await deps.store.find(event.userId)) ?? record;
+      await announceOpened(event.userId, current, anomaly);
+    }
   }
 
   /** When the check fails, the choice is kept for the deadline job: a chat reply comes once. */
@@ -637,5 +701,5 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     if (anomaly) await answer(event.userId, anomaly.id, payload.value);
   }
 
-  return { onReceiptUnknown, onReplyReceived, answer };
+  return { onReceiptUnknown, onLateCardOrCash, onReplyReceived, answer };
 }

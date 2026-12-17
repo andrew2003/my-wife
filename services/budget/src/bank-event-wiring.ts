@@ -7,7 +7,13 @@ import {
 } from "@my-wife/contracts";
 import { BANK_FEES_SHORT_CODE, cashAllocationDeadline, classifyBankEvent } from "./bank-events";
 import { t } from "./i18n";
-import type { SampleBudgetStore } from "./onboarding";
+import {
+  announceLateOverspends,
+  endedCycleFor,
+  hasEndedCycle,
+  lateSpendOptions,
+} from "./late-spend";
+import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { isGapSpend, type TransactionRecord } from "./transactions";
 
 export interface BankEventDeps {
@@ -39,6 +45,9 @@ export function cashDeadlineHoursFromSettings(
  *   deadline comes from `budget.cash_allocation_deadline_hours`.
  * - A fee or interest charge is booked automatically to the bank fees category (created on the
  *   first fee when the user has none), type `bank_fee`.
+ *
+ * A fee of a cycle that left `running`, whose mail came late, is booked to that cycle with the
+ * MW-438 rules. A late withdrawal is asked about instead (`onLateCardOrCash`).
  */
 export function createBankEventHandler(deps: BankEventDeps) {
   const announce = async (userId: string, txn: TransactionRecord) => {
@@ -63,12 +72,39 @@ export function createBankEventHandler(deps: BankEventDeps) {
     await deps.store.markTransactionAnnounced(userId, txn.id);
   };
 
-  return async function onBankEvent(event: EventEnvelope): Promise<void> {
+  /** The bank fees category of the cycle, or the one to create for it. */
+  const feesCategory = (
+    record: SampleBudgetRecord,
+    categories: SampleBudgetRecord["categories"],
+    paying: { id: string },
+    newId: string,
+  ): { id: string; create?: BudgetCategory } => {
+    const found = categories.find((c) => c.shortCode === BANK_FEES_SHORT_CODE);
+    if (found) return { id: found.id };
+    const spending = record.accounts.find((a) => a.kind === "spending") ?? paying;
+    const create: BudgetCategory = {
+      id: newId,
+      name: t("budget.category.bank_fees", deps.locale),
+      shortCode: BANK_FEES_SHORT_CODE,
+      // A fund category with no limit never causes an overspend penalty: a bank fee is
+      // not the user's fault.
+      priority: "fund",
+      kind: "variable",
+      countsTowardSurplus: false,
+      bankAccountId: spending.id,
+      cycleLimitVnd: 0,
+      wantOrder: null,
+    };
+    return { id: create.id, create };
+  };
+
+  async function onBankEvent(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.parsed") return;
     const { payload } = event as EventEnvelope<"receipt.parsed">;
     const userId = event.userId;
     const record = await deps.store.find(userId);
-    if (!record || record.cycle.state !== "running") return;
+    if (!record) return;
+    const running = record.cycle.state === "running";
 
     const existing = record.transactions.find(
       (x) => x.bankTransactionRef === payload.bankTransactionRef,
@@ -76,49 +112,39 @@ export function createBankEventHandler(deps: BankEventDeps) {
     if (existing) {
       const mine =
         existing.transactionType === "cash_withdrawal" || existing.transactionType === "bank_fee";
-      if (mine && !existing.announced) await announce(userId, existing);
+      // What a late booking still owes is sent by the coded-transfer handler, which runs first.
+      if (running && mine && !existing.announced) await announce(userId, existing);
       return;
     }
 
-    if (payload.amountVnd <= 0 || isGapSpend(record.cycle, payload)) return;
+    if (payload.direction !== "out" || payload.amountVnd <= 0) return;
     const kind = classifyBankEvent(payload);
     const hint = payload.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
     if (!kind || !account) return;
 
-    let newCategory: BudgetCategory | undefined;
-    let categoryId: string | null = null;
-    let allocationDeadlineAt: string | undefined;
-    if (kind === "bank_fee") {
-      const found = record.categories.find((c) => c.shortCode === BANK_FEES_SHORT_CODE);
-      const spending = record.accounts.find((a) => a.kind === "spending") ?? account;
-      newCategory = found
-        ? undefined
-        : {
-            id: `bank-fees-${userId}`,
-            name: t("budget.category.bank_fees", deps.locale),
-            shortCode: BANK_FEES_SHORT_CODE,
-            // A fund category with no limit never causes an overspend penalty: a bank fee is
-            // not the user's fault.
-            priority: "fund",
-            kind: "variable",
-            countsTowardSurplus: false,
-            bankAccountId: spending.id,
-            cycleLimitVnd: 0,
-            wantOrder: null,
-          };
-      categoryId = found?.id ?? newCategory!.id;
-    } else {
-      const settings = (await deps.readSettings?.(userId)) ?? {};
-      allocationDeadlineAt = cashAllocationDeadline(
-        payload.occurredAt,
-        cashDeadlineHoursFromSettings(settings),
-      );
-    }
+    const settings =
+      kind === "cash_withdrawal" || hasEndedCycle(record)
+        ? ((await deps.readSettings?.(userId)) ?? {})
+        : {};
+    const late = hasEndedCycle(record) ? lateSpendOptions(settings) : undefined;
+    const ended = late && endedCycleFor(record, payload.occurredAt, late.timeZone);
+    if (ended ? kind !== "bank_fee" : !running || isGapSpend(record.cycle, payload)) return;
 
+    const cycleId = (ended || record).cycle.id;
+    const fees =
+      kind === "bank_fee"
+        ? feesCategory(
+            record,
+            (ended || record).categories,
+            account,
+            // Category ids are unique per cycle.
+            ended ? `bank-fees-${userId}-${cycleId}` : `bank-fees-${userId}`,
+          )
+        : undefined;
     const txn: TransactionRecord = {
       id: deps.newId(),
-      cycleId: record.cycle.id,
+      cycleId,
       receiptId: payload.receiptId,
       bankTransactionRef: payload.bankTransactionRef,
       bankAccountId: account.id,
@@ -130,18 +156,40 @@ export function createBankEventHandler(deps: BankEventDeps) {
       transactionType: kind,
       // A fee is fixed by the bank and a withdrawal awaits allocation: neither was planned.
       reconciliationResult: kind === "bank_fee" ? "unplanned" : "unknown",
-      categoryId,
-      ...(allocationDeadlineAt ? { allocationDeadlineAt } : {}),
+      categoryId: fees?.id ?? null,
+      ...(kind === "cash_withdrawal"
+        ? {
+            allocationDeadlineAt: cashAllocationDeadline(
+              payload.occurredAt,
+              cashDeadlineHoursFromSettings(settings),
+            ),
+          }
+        : {}),
       announced: false,
     };
+
+    if (ended && late) {
+      const result = await deps.store.recordLateSpend(userId, txn, late, deps.now(), fees?.create);
+      if (result !== "recorded") return;
+      await announceLateOverspends(deps, userId, cycleId, deps.now());
+      await announce(userId, txn);
+      return;
+    }
     const result = await deps.store.recordTransaction(
       userId,
-      record.cycle.id,
+      cycleId,
       txn,
       deps.now(),
       undefined,
-      newCategory,
+      fees?.create,
     );
     if (result === "recorded") await announce(userId, txn);
-  };
+    // The cycle left `running` during this delivery: a fee of it is now a late one.
+    if (result === "not_running" && kind === "bank_fee") {
+      const current = await deps.store.find(userId);
+      if (current && current.cycle.state !== "running") await onBankEvent(event);
+    }
+  }
+
+  return onBankEvent;
 }

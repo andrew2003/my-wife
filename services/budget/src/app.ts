@@ -179,6 +179,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     await recordTransaction(event);
     await recordBankEvent(event);
     await recordForeignCard(event);
+    await unknownSpend.onLateCardOrCash(event);
     await recordRefundOrTransfer(event);
     await detectPenaltyWithdrawal(event);
     await keepUnbooked(event);
