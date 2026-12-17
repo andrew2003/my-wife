@@ -22,8 +22,23 @@ missing values are ever printed.
 | other         | exit 2                                                     |
 
 Required for `this_server`: `DOMAIN`, `CLOUDFLARE_TUNNEL_TOKEN`, `SESSION_SECRET`,
-`APP_ENCRYPTION_KEY`, `ADMIN_EMAIL`. Optional: `APP_SUBDOMAIN` (default `mywife`).
+`APP_ENCRYPTION_KEY`, `SECRETS_MASTER_KEY`, `ADMIN_EMAIL`. Optional: `APP_SUBDOMAIN` (default `mywife`).
 The address is `https://<APP_SUBDOMAIN>.<DOMAIN>`.
+
+## Master key
+
+`SECRETS_MASTER_KEY` is the base64 of 32 random bytes. It seals stored bank mail, LLM keys, bot
+tokens and push subscriptions. Generate it once and put it into the setup file:
+
+```
+openssl rand -base64 32
+```
+
+Keep it the same across deploys and keep a copy outside this machine: data sealed with a lost or
+replaced key cannot be read again. To rotate it, export the new key with a new `SECRETS_KEY_ID`
+and the old one in `SECRETS_PREVIOUS_KEYS` (`id:base64`, the default id is `k1`); keep both set
+for every later deploy. `ingest` answers mail with 503 while the key is missing, so the mail
+worker delivers it again later.
 
 ## Google sign-in
 
