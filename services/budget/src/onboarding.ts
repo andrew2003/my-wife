@@ -30,7 +30,7 @@ import {
   type AccountInput,
 } from "./account-changes";
 import { isGapSpend, type TransactionRecord } from "./transactions";
-import { unbookableReason, type AnomalyRecord } from "./unknown-spend";
+import { acceptsSettlement, unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
 import type {
   LimitAdjustment,
@@ -1003,7 +1003,9 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     const a = r?.anomalies.find((x) => x.id === anomalyId);
     if (!r || !a) return "not_found" as const;
     if (a.state === "resolved") return "already_resolved" as const;
-    if (r.cycle.id !== a.cycleId || r.cycle.state !== "running") return "not_running" as const;
+    if (r.cycle.id !== a.cycleId || !acceptsSettlement(r.cycle.state)) {
+      return "not_running" as const;
+    }
     if (r.testReceiptIds?.includes(a.receiptId)) return "not_running" as const;
     if (r.transactions.some((t) => t.bankTransactionRef === txn.bankTransactionRef)) {
       return "already_resolved" as const;
@@ -1176,17 +1178,27 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (!r.categories.some((c) => c.id === categoryId)) {
       return { status: "category_not_found" as const };
     }
+    // A foreign card payment is booked with no category; assigning the first one is not a
+    // correction, so it is also allowed while the cycle is closing.
+    const first = txn.categoryId === null && txn.transactionType === "foreign_card";
+    const stateAllows = first ? acceptsSettlement(r.cycle.state) : r.cycle.state === "running";
     if (
-      r.cycle.state !== "running" ||
+      !stateAllows ||
       txn.cycleId !== r.cycle.id ||
       txn.direction !== "out" ||
-      txn.categoryId === null
+      (txn.categoryId === null && !first)
     ) {
       return { status: "not_allowed" as const };
     }
     if (txn.categoryId === categoryId) return { status: "unchanged" as const };
-    const fromCategoryId = txn.categoryId;
+    const fromCategoryId = txn.categoryId ?? "";
     txn.categoryId = categoryId;
+    // Its refunds move with it, or they would no longer restore the spending they reverse.
+    for (const refund of r.transactions) {
+      if (refund.refundOfTransactionId === transactionId && refund.cycleId === r.cycle.id) {
+        refund.categoryId = categoryId;
+      }
+    }
     r.audit.push({
       at: at.toISOString(),
       userId,

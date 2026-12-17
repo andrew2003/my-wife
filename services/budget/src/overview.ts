@@ -28,6 +28,26 @@ function unassignedForeignCardSpend(record: SampleBudgetRecord) {
   );
 }
 
+/**
+ * Pure: the net of the unassigned foreign card payments in a window, never below zero. A
+ * reversal is netted in the window it was booked in, like a refund of a categorised payment.
+ */
+function netForeignCardVnd(
+  record: SampleBudgetRecord,
+  isInWindow: (occurredAt: string) => boolean,
+): number {
+  const originals = unassignedForeignCardSpend(record);
+  const ids = new Set(originals.map((t) => t.id));
+  const outVnd = originals
+    .filter((t) => isInWindow(t.occurredAt))
+    .reduce((sum, t) => sum + t.amountVnd, 0);
+  const restoredVnd = record.transactions
+    .filter((t) => t.refundOfTransactionId && ids.has(t.refundOfTransactionId))
+    .filter((t) => t.cycleId === record.cycle.id && isInWindow(t.occurredAt))
+    .reduce((sum, t) => sum + (t.restoredVnd ?? 0), 0);
+  return Math.max(0, outVnd - restoredVnd);
+}
+
 /** Confirmed funding receipts as ledger rows (ADR 0063); they never touch a category. */
 function fundingTransactions(record: SampleBudgetRecord) {
   return record.fundings.map((f) => ({
@@ -124,21 +144,14 @@ export function buildOverview(
     }))[weekIndex - 1]!;
   let weekSpentVnd = categories.reduce((sum, c) => sum + c.spentVnd, 0);
   let cycleSpentVnd = categories.reduce((sum, c) => sum + c.cycleSpentVnd, 0);
-  const uncategorized = [
-    ...unbookedUnknownExpenses(record).map((a) => ({
-      ...a.receipt,
-      inWeek: weekNumber(a.receipt.occurredAt) === weekIndex,
-    })),
-    ...unassignedForeignCardSpend(record).map((t) => ({
-      ...t,
-      inWeek: isThisWeek(t.occurredAt),
-    })),
-  ];
-  for (const { amountVnd, occurredAt, inWeek } of uncategorized) {
-    cycleSpentVnd += amountVnd;
-    if (inWeek) weekSpentVnd += amountVnd;
-    if (isToday(occurredAt)) todaySpentVnd += amountVnd;
+  for (const { receipt } of unbookedUnknownExpenses(record)) {
+    cycleSpentVnd += receipt.amountVnd;
+    if (weekNumber(receipt.occurredAt) === weekIndex) weekSpentVnd += receipt.amountVnd;
+    if (isToday(receipt.occurredAt)) todaySpentVnd += receipt.amountVnd;
   }
+  cycleSpentVnd += netForeignCardVnd(record, () => true);
+  weekSpentVnd += netForeignCardVnd(record, isThisWeek);
+  todaySpentVnd += netForeignCardVnd(record, isToday);
   const ledger = [...record.transactions, ...fundingTransactions(record)];
   const moneyIn = ledger.filter((t) => t.cycleId === cycle.id);
   const sumVnd = (rows: typeof moneyIn) => rows.reduce((sum, t) => sum + moneyInVnd(t), 0);
