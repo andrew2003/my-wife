@@ -191,6 +191,8 @@ export const SETTINGS = {
   // On-device camera analysis (ADR 0084).
   /** Variance of the frame's 8-bit grey levels; under it the camera counts as covered. */
   "monitor.camera_covered_variance_below": def(z.number().positive().max(16256), 20, "web"),
+  /** How long a covered frame must last before it counts, and a gap before an episode ends. */
+  "monitor.camera_covered_confirm_seconds": def(posInt, 3, "web"),
   "monitor.looking_away_yaw_degrees": def(z.number().positive().max(90), 30, "web"),
   "monitor.head_down_pitch_degrees": def(z.number().positive().max(90), 20, "web"),
   /** `jawOpen` blendshape score. */
