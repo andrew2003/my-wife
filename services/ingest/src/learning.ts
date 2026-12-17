@@ -4,7 +4,7 @@ import { answerTestCheck } from "./test-check";
 import { assertTransition } from "./receipt-state";
 import { withRefLock } from "./ref-lock";
 import type { PipelineDeps } from "./pipeline";
-import type { ReceiptRecord } from "./store";
+import { USER_REJECTED, type ReceiptRecord } from "./store";
 import {
   llmReadAttempts,
   READ_REQUESTED_UNANNOUNCED,
@@ -520,8 +520,53 @@ export async function handleTemplateReadMessage(
 export type ConfirmResult =
   { ok: true } | { ok: false; code: "not_found" | "no_verified_read" | "duplicate_ref" };
 
+/** One decision at a time per receipt: a confirm and a reject must not interleave. */
+const deciding = <T>(userId: string, receiptId: string, work: () => Promise<T>) =>
+  withRefLock(userId, `receipt:${receiptId}`, work);
+
+export type RejectResult = { ok: true } | { ok: false; code: "not_found" | "no_verified_read" };
+
+/**
+ * The user rejects the first read: nothing is announced or booked and no template is learned.
+ * The verified facts are dropped, so nothing can read or confirm them later.
+ */
+export async function rejectTemplateRead(
+  deps: PipelineDeps,
+  userId: string,
+  receiptId: string,
+  now: Date,
+): Promise<RejectResult> {
+  return deciding<RejectResult>(userId, receiptId, async () => {
+    const record = await deps.store.findById(receiptId);
+    if (!record || record.userId !== userId) return { ok: false, code: "not_found" };
+    if (record.state === "rejected" && record.rejectReason === USER_REJECTED) return { ok: true };
+    if (!record.llmRead || record.state !== "needs_confirmation")
+      return { ok: false, code: "no_verified_read" };
+    assertTransition(record.state, "rejected");
+    // That a test check was answered stays true; any other event still owed is dropped.
+    if (record.testRead) await publishOwed(deps, record);
+    const { llmRead: _read, mail: _mail, pendingEvent: _stale, ...rest } = record;
+    await deps.store.save(
+      withSteps(
+        { ...rest, state: "rejected" as const, rejectReason: USER_REJECTED },
+        stepAt("emit", "rejected_by_user", now),
+      ),
+    );
+    return { ok: true };
+  });
+}
+
 /** The user confirms the first read: the receipt is booked and the template starts learning. */
 export async function confirmTemplateRead(
+  deps: PipelineDeps,
+  userId: string,
+  receiptId: string,
+  now: Date,
+): Promise<ConfirmResult> {
+  return deciding(userId, receiptId, () => confirmRead(deps, userId, receiptId, now));
+}
+
+async function confirmRead(
   deps: PipelineDeps,
   userId: string,
   receiptId: string,
