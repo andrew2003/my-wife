@@ -5,7 +5,9 @@ import {
   type SettingKey,
   type TransactionType,
 } from "@my-wife/contracts";
+import { endedCycleFor, hasEndedCycle, isEndedCycle, lateSpendOptions } from "./late-spend";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { createExceptionAnnouncer, createOverspendAnnouncer } from "./overspend";
 import { reconcilePlannedTransfer, type ToleranceSettings } from "./reconciliation";
 import { matchTransferCode, normalizeMemo } from "./transfer-codes";
 
@@ -227,6 +229,31 @@ export function createTransactionHandler(deps: TransactionDeps) {
     };
   }
 
+  /** The ledger row of a classified receipt. */
+  function toTransaction(
+    cycleId: string,
+    payload: EventEnvelope<"receipt.parsed">["payload"],
+    found: Classification | NonNullable<Awaited<ReturnType<typeof matchPlannedItem>>>,
+  ): TransactionRecord {
+    return {
+      id: deps.newId(),
+      cycleId,
+      receiptId: payload.receiptId,
+      bankTransactionRef: payload.bankTransactionRef,
+      bankAccountId: found.bankAccountId,
+      direction: payload.direction,
+      amountVnd: payload.amountVnd,
+      occurredAt: payload.occurredAt,
+      memo: payload.memo,
+      counterparty: payload.counterparty,
+      transactionType: found.transactionType,
+      reconciliationResult: found.reconciliationResult,
+      categoryId: found.categoryId,
+      ...("plannedItemId" in found ? { plannedItemId: found.plannedItemId } : {}),
+      announced: false,
+    };
+  }
+
   /**
    * Gap spending (while the next cycle awaits funds, or from before it opened) goes to the
    * previous cycle as `coded_unplanned` / `unplanned`, with no overspend check and no penalty
@@ -266,6 +293,50 @@ export function createTransactionHandler(deps: TransactionDeps) {
     if (result === "recorded") await announce(userId, txn);
   }
 
+  const announceOverspends = createOverspendAnnouncer(deps);
+  const announceExceptions = createExceptionAnnouncer(deps);
+
+  /** The events a late booking owes: `txn.recorded` last, so a redelivery finds the others. */
+  async function announceLate(userId: string, txn: TransactionRecord) {
+    const record = await deps.store.find(userId);
+    const owed = record?.overspends.filter((o) => o.cycleId === txn.cycleId && !o.announced) ?? [];
+    for (const week of new Set(owed.map((o) => o.weekIndex))) {
+      await announceOverspends(userId, txn.cycleId, week, deps.now());
+    }
+    const used =
+      record?.exceptionClaims.filter(
+        (c) => c.cycleId === txn.cycleId && c.fundedVnd > 0 && !c.announced,
+      ) ?? [];
+    for (const week of new Set(used.map((c) => c.weekIndex))) {
+      await announceExceptions(userId, txn.cycleId, week, deps.now());
+    }
+    if (!txn.announced) await announce(userId, txn);
+  }
+
+  /**
+   * A purchase of a cycle that left `running`, whose mail came late, is booked to that cycle and
+   * counts in its week, overspend and surplus (spec 10 section 8). False when the receipt is no
+   * such purchase.
+   */
+  async function bookLateSpend(
+    userId: string,
+    record: SampleBudgetRecord,
+    payload: EventEnvelope<"receipt.parsed">["payload"],
+  ): Promise<boolean> {
+    if (payload.direction !== "out" || !hasEndedCycle(record)) return false;
+    const options = lateSpendOptions((await deps.readSettings?.(userId)) ?? {});
+    const view = endedCycleFor(record, payload.occurredAt, options.timeZone);
+    if (!view) return false;
+    const found =
+      (await matchPlannedItem(userId, view, payload)) ??
+      classifyCodedTransfer(payload, view.categories, view.accounts);
+    if (!found) return true;
+    const txn = toTransaction(view.cycle.id, payload, found);
+    const result = await deps.store.recordLateSpend(userId, txn, options, deps.now());
+    if (result === "recorded") await announceLate(userId, txn);
+    return true;
+  }
+
   return async function onTransactionReceipt(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.parsed") return;
     const { payload } = event as EventEnvelope<"receipt.parsed">;
@@ -276,9 +347,11 @@ export function createTransactionHandler(deps: TransactionDeps) {
       (t) => t.bankTransactionRef === payload.bankTransactionRef,
     );
     if (existing) {
-      if (!existing.announced) await announce(event.userId, existing);
+      if (isEndedCycle(record, existing.cycleId)) await announceLate(event.userId, existing);
+      else if (!existing.announced) await announce(event.userId, existing);
       return;
     }
+    if (await bookLateSpend(event.userId, record, payload)) return;
     if (record.cycle.state === "awaiting_funds" || isGapSpend(record.cycle, payload)) {
       await bookGapSpend(event.userId, record, payload);
       return;
@@ -290,23 +363,7 @@ export function createTransactionHandler(deps: TransactionDeps) {
       classifyCodedTransfer(payload, record.categories, record.accounts);
     if (!found) return;
 
-    const txn: TransactionRecord = {
-      id: deps.newId(),
-      cycleId: record.cycle.id,
-      receiptId: payload.receiptId,
-      bankTransactionRef: payload.bankTransactionRef,
-      bankAccountId: found.bankAccountId,
-      direction: payload.direction,
-      amountVnd: payload.amountVnd,
-      occurredAt: payload.occurredAt,
-      memo: payload.memo,
-      counterparty: payload.counterparty,
-      transactionType: found.transactionType,
-      reconciliationResult: found.reconciliationResult,
-      categoryId: found.categoryId,
-      ...("plannedItemId" in found ? { plannedItemId: found.plannedItemId } : {}),
-      announced: false,
-    };
+    const txn = toTransaction(record.cycle.id, payload, found);
     const result = await deps.store.recordTransaction(
       event.userId,
       record.cycle.id,
@@ -314,5 +371,10 @@ export function createTransactionHandler(deps: TransactionDeps) {
       deps.now(),
     );
     if (result === "recorded") await announce(event.userId, txn);
+    // The cycle left `running` during this delivery: the purchase is now a late one.
+    if (result === "not_running") {
+      const current = await deps.store.find(event.userId);
+      if (current) await bookLateSpend(event.userId, current, payload);
+    }
   };
 }

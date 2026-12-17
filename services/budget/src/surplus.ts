@@ -24,9 +24,32 @@ export interface CycleCloseRecord {
    * week still reports it. Absent when nothing was carried.
    */
   carriedExcess?: PenaltyDebt[];
+  /** The percentages of the close; absent on older records. */
+  shares?: SurplusShares;
+  /**
+   * Lower splits caused by spending booked after the close, oldest first. `allocation` is never
+   * edited; the last correction replaces it.
+   */
+  corrections?: { at: string; transactionId: string; allocation: SurplusAllocation }[];
+}
+
+export interface SurplusShares {
+  savingsPercent: number;
+  futurePurchasesPercent: number;
+}
+
+/** Pure: the split of a closed cycle as it stands now. */
+export function effectiveAllocation<A = SurplusAllocation>(close: {
+  allocation: A;
+  corrections?: { allocation: A }[];
+}): A {
+  return close.corrections?.at(-1)?.allocation ?? close.allocation;
 }
 
 type Settings = Partial<Record<SettingKey, unknown>>;
+
+/** Computes the split from the record as it is at the moment of the close. */
+export type AllocateSurplus = (record: SampleBudgetRecord) => SurplusAllocation;
 
 /**
  * Pure: surplus at cycle end (spec 10 section 8) = sum of positive remainders (limit minus net
@@ -129,7 +152,7 @@ export function createCycleCloser(deps: CycleCloserDeps) {
         occurredAt: close.closedAt,
         userId,
         schemaVersion: 1,
-        payload: close.allocation,
+        payload: effectiveAllocation(close),
       } as EventEnvelope);
       await deps.store.markCycleCloseAnnounced(userId, cycleId, "surplus");
     }
@@ -140,11 +163,11 @@ export function createCycleCloser(deps: CycleCloserDeps) {
         occurredAt: close.closedAt,
         userId,
         schemaVersion: 1,
-        payload: { cycleId, surplus: close.allocation },
+        payload: { cycleId, surplus: effectiveAllocation(close) },
       } as EventEnvelope);
       await deps.store.markCycleCloseAnnounced(userId, cycleId, "cycle");
     }
-    return close.allocation;
+    return effectiveAllocation(close);
   };
 
   return async function closeCycle(userId: string): Promise<CloseCycleResult> {
@@ -165,12 +188,15 @@ export function createCycleCloser(deps: CycleCloserDeps) {
       return { ok: false, error: { code: "budget.cycle_not_closing" } };
     }
     const cfg = surplusSettings((await deps.readSettings?.(userId)) ?? {});
-    const totalVnd = surplusTotalVnd(record);
-    const allocation: SurplusAllocation = {
-      cycleId,
-      totalVnd,
-      ...splitSurplus(totalVnd, cfg.savingsPercent, cfg.futurePurchasesPercent),
-      remainderTarget: cfg.remainderTarget,
+    // Computed inside the atomic close, so spending booked meanwhile is not allocated.
+    const allocate: AllocateSurplus = (current) => {
+      const totalVnd = surplusTotalVnd(current);
+      return {
+        cycleId,
+        totalVnd,
+        ...splitSurplus(totalVnd, cfg.savingsPercent, cfg.futurePurchasesPercent),
+        remainderTarget: cfg.remainderTarget,
+      };
     };
     const found = await deps.findNextCycleCategories?.(userId);
     const refs = (categories: typeof record.categories) =>
@@ -182,9 +208,12 @@ export function createCycleCloser(deps: CycleCloserDeps) {
         refs(current.categories),
         found ?? (current.nextDraft && refs(current.nextDraft.categories)),
       );
-    const stored = await deps.store.closeCycle(userId, cycleId, allocation, deps.now(), settle);
+    const stored = await deps.store.closeCycle(userId, cycleId, allocate, deps.now(), settle, {
+      savingsPercent: cfg.savingsPercent,
+      futurePurchasesPercent: cfg.futurePurchasesPercent,
+    });
     if (stored === "not_closing") return { ok: false, error: { code: "budget.cycle_not_closing" } };
     const announced = await announce(userId, cycleId);
-    return { ok: true, data: announced ?? allocation };
+    return { ok: true, data: announced! };
   };
 }

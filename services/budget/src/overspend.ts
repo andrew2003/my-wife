@@ -244,52 +244,66 @@ export interface WeekClosedDeps {
   writeOffAsOfWeekEnd?: boolean;
 }
 
-function createWeekCloser(deps: WeekClosedDeps) {
-  const announce = async (userId: string, cycleId: string, weekIndex: number, at: Date) => {
-    const owed = await deps.store.claimOverspends(userId, cycleId, weekIndex);
+/**
+ * Publishes `overspend.detected` for every overspend of the week still owed. A failed publish
+ * releases the claim, so a later call sends it.
+ */
+export function createOverspendAnnouncer(deps: Pick<WeekClosedDeps, "store" | "publish">) {
+  return async (userId: string, cycleId: string, weekIndex: number, at: Date) => {
     try {
-      for (const o of owed) {
-        await deps.publish({
-          id: `overspend-${cycleId}-${weekIndex}-${o.categoryId}`,
-          type: "overspend.detected",
-          occurredAt: at.toISOString(),
-          userId,
-          schemaVersion: 1,
-          payload: {
-            cycleId,
-            weekIndex,
-            categoryId: o.categoryId,
-            priority: o.priority,
-            weeklyLimitVnd: o.weeklyLimitVnd,
-            spentVnd: o.spentVnd,
-            excessVnd: o.excessVnd,
-          },
-        } as EventEnvelope);
-        await deps.store.markOverspendAnnounced(userId, o.id);
+      // Again until nothing is owed: a late booking may replace a record while it is sent.
+      for (;;) {
+        const owed = await deps.store.claimOverspends(userId, cycleId, weekIndex);
+        if (owed.length === 0) return;
+        for (const o of owed) {
+          await deps.publish({
+            id: `overspend-${cycleId}-${weekIndex}-${o.categoryId}`,
+            type: "overspend.detected",
+            occurredAt: at.toISOString(),
+            userId,
+            schemaVersion: 1,
+            payload: {
+              cycleId,
+              weekIndex,
+              categoryId: o.categoryId,
+              priority: o.priority,
+              weeklyLimitVnd: o.weeklyLimitVnd,
+              spentVnd: o.spentVnd,
+              excessVnd: o.excessVnd,
+            },
+          } as EventEnvelope);
+          await deps.store.markOverspendAnnounced(userId, o.id, o.excessVnd);
+        }
       }
     } catch (err) {
       await deps.store.releaseOverspendClaims(userId, cycleId, weekIndex);
       throw err;
     }
   };
+}
 
-  const announceExceptions = async (
-    userId: string,
-    cycleId: string,
-    weekIndex: number,
-    at: Date,
-  ) => {
-    const owed = await deps.store.claimExceptionAnnouncements(userId, cycleId, weekIndex);
+/** Publishes `exception.used` for every applied exception of the week still owed, like above. */
+export function createExceptionAnnouncer(deps: Pick<WeekClosedDeps, "store" | "publish">) {
+  return async (userId: string, cycleId: string, weekIndex: number, at: Date) => {
     try {
-      for (const c of owed) {
-        await deps.publish(exceptionUsedEvent(userId, c, at));
-        await deps.store.markExceptionAnnounced(userId, c.id);
+      for (;;) {
+        const owed = await deps.store.claimExceptionAnnouncements(userId, cycleId, weekIndex);
+        if (owed.length === 0) return;
+        for (const c of owed) {
+          await deps.publish(exceptionUsedEvent(userId, c, at));
+          await deps.store.markExceptionAnnounced(userId, c.id, c.fundedVnd);
+        }
       }
     } catch (err) {
       await deps.store.releaseExceptionClaims(userId, cycleId, weekIndex);
       throw err;
     }
   };
+}
+
+function createWeekCloser(deps: WeekClosedDeps) {
+  const announce = createOverspendAnnouncer(deps);
+  const announceExceptions = createExceptionAnnouncer(deps);
 
   const compute = (
     record: SampleBudgetRecord,

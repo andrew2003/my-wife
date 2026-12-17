@@ -114,6 +114,14 @@ export interface ExceptionClaimerDeps {
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
 }
 
+/** The user's `budget.exceptions_per_cycle`; an invalid value falls back to the default. */
+export function exceptionQuotaFrom(settings: Partial<Record<SettingKey, unknown>>): number {
+  const value = settings["budget.exceptions_per_cycle"];
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : SETTINGS["budget.exceptions_per_cycle"].default;
+}
+
 /**
  * Claims an exception for a category in a week that has not closed. The quota is
  * `budget.exceptions_per_cycle` (user setting). The claim is recorded atomically with an audit
@@ -139,11 +147,7 @@ export function createExceptionClaimer(deps: ExceptionClaimerDeps) {
     if (!Number.isInteger(weekIndex) || weekIndex < 1 || weekIndex > record.cycle.weeks) {
       return fail("budget.week_not_open");
     }
-    const configured = settings["budget.exceptions_per_cycle"];
-    const quota =
-      typeof configured === "number" && Number.isSafeInteger(configured) && configured >= 0
-        ? configured
-        : SETTINGS["budget.exceptions_per_cycle"].default;
+    const quota = exceptionQuotaFrom(settings);
     const claimId = deps.newId();
     const result = await deps.store.claimException(
       userId,

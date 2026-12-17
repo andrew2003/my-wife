@@ -108,6 +108,11 @@ export interface RecomputeOptions {
   deductionPercent: number;
   /** The user's time zone; the registry default when omitted. */
   timeZone?: string;
+  /**
+   * Further contingency funding of an excess that remains, asked week by week in order, so it
+   * also shapes the limits of the weeks after.
+   */
+  fund?: (weekIndex: number, categoryId: string, excessVnd: number) => number;
 }
 
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
@@ -152,7 +157,8 @@ export function recomputeClosedWeeks(
     const isLastWeek = week >= record.cycle.weeks;
     const found = detectOverspends(rows, options.needMode, options.deductionPercent)
       .map((f) => {
-        const excessVnd = Math.max(0, f.excessVnd - (funded.get(f.categoryId) ?? 0));
+        const left = Math.max(0, f.excessVnd - (funded.get(f.categoryId) ?? 0));
+        const excessVnd = left - (options.fund?.(week, f.categoryId, left) ?? 0);
         return {
           ...f,
           excessVnd,
