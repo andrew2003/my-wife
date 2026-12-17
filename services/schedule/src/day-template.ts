@@ -85,6 +85,17 @@ export function buildDayTemplate(
       ? v
       : (SETTINGS[key].default as number);
   };
+  /**
+   * A start and end pair. It passes midnight only when the user gave both sides; otherwise a pair
+   * that ends before it starts is one answer against one default, and both defaults are used.
+   * Settings arrive with defaults filled in, so "given" means different from the default.
+   */
+  const pair = (startKey: SettingKey, endKey: SettingKey): [number, number] => {
+    const [start, end] = [time(startKey), time(endKey)];
+    const fallback = (key: SettingKey) => toMinutes(SETTINGS[key].default as string);
+    const bothGiven = start !== fallback(startKey) && end !== fallback(endKey);
+    return end > start || bothGiven ? [start, end] : [fallback(startKey), fallback(endKey)];
+  };
   const meals = buildStarterRoutines(raw);
   const windowOf = (id: string) => meals.find((r) => r.id === id)!.window!;
 
@@ -125,10 +136,8 @@ export function buildDayTemplate(
   const sleep = time("routine.sleep.start");
   const pick = time("schedule.morning_pick_time");
   const reflection = time("schedule.evening_reflection_time");
-  const workStart = time("schedule.work_start");
-  const workEnd = time("schedule.work_end");
-  const focusStart = time("schedule.best_focus_start");
-  const focusEnd = time("schedule.best_focus_end");
+  const [workStart, workEnd] = pair("schedule.work_start", "schedule.work_end");
+  const [focusStart, focusEnd] = pair("schedule.best_focus_start", "schedule.best_focus_end");
   const lunch = windowOf("lunch");
   const lunchFrom = toMinutes(lunch.from);
   const lunchTo = toMinutes(lunch.to);

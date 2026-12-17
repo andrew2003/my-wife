@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import type { EventEnvelope } from "@my-wife/contracts";
+import { SETTING_KEYS, SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { createTimetableRows } from "../src/timetable-rows";
 
@@ -85,6 +85,52 @@ describe("day template from setup answers", () => {
       ["22:00", "22:30", "Reflection, close the checklist", false],
       ["23:30", "23:45", "Sleep", false],
     ]);
+  });
+
+  const byDefault = ["08:00-12:00 Deep work in pomodoro sessions", "13:30-17:30 Work"];
+  it.each([
+    ["only focus start, past the default end", { "schedule.best_focus_start": "14:00" }, byDefault],
+    ["only focus end, before the default start", { "schedule.best_focus_end": "07:00" }, byDefault],
+    ["only work start, past the default end", { "schedule.work_start": "19:00" }, byDefault],
+    ["only work end, before the default start", { "schedule.work_end": "07:00" }, byDefault],
+    [
+      "only focus start",
+      { "schedule.best_focus_start": "10:00" },
+      ["08:00-10:00 Work", "10:00-12:00 Deep work in pomodoro sessions", "13:30-17:30 Work"],
+    ],
+    [
+      "only focus end",
+      { "schedule.best_focus_end": "10:00" },
+      ["08:00-10:00 Deep work in pomodoro sessions", "10:00-11:30 Work", "13:30-17:30 Work"],
+    ],
+    ["only work start", { "schedule.work_start": "10:00" }, byDefault],
+    [
+      "only work end",
+      { "schedule.work_end": "15:00" },
+      ["08:00-12:00 Deep work in pomodoro sessions", "13:30-15:00 Work"],
+    ],
+    [
+      "both work times, overnight",
+      { "schedule.work_start": "22:00", "schedule.work_end": "06:00" },
+      [
+        "00:00-06:00 Work",
+        "08:00-12:00 Deep work in pomodoro sessions",
+        "22:00-23:00 Work",
+        "23:15-23:59 Work",
+      ],
+    ],
+  ])("monitors exactly the expected spans (%s)", async (_name, answers, expected) => {
+    // Identity answers with effective settings: every unanswered key holds its default.
+    const effective = Object.fromEntries(SETTING_KEYS.map((k) => [k, SETTINGS[k].default]));
+    for (const settings of [answers, { ...effective, ...answers }]) {
+      const { app, rows } = await setup(settings);
+      await app.onOnboardingStepCompleted(event());
+      const monitored = (await rows())
+        .filter((r) => r.monitored)
+        .map((r) => `${r.start}-${r.end} ${r.name}`)
+        .sort();
+      expect(monitored).toEqual(expected);
+    }
   });
 
   it.each([
