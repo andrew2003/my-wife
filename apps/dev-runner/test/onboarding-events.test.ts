@@ -58,4 +58,27 @@ describe("onboarding.step_completed in the dev runner", () => {
       await gateway.close();
     }
   });
+
+  it("drafts the first cycle with the budget per cycle answered in setup", async () => {
+    const config = loadConfig({ SESSION_SECRET: SECRET, LOG_LEVEL: "silent" });
+    runner = await startAll(config, { ephemeralPorts: true });
+    const { identity, budget } = runner.urls;
+    const headers = { "content-type": "application/json", "x-user-id": "u-setup" };
+    const post = (url: string, body: unknown) =>
+      fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+    const answered = await post(`${identity}/onboarding/setup-answers`, {
+      answers: { "budget.cycle_total_vnd": 12_000_000 },
+    });
+    expect(answered.status).toBe(200);
+    const step = await post(`${identity}/onboarding/steps`, {
+      step: "qa_templates",
+      skipped: false,
+    });
+    expect(step.status).toBe(200);
+    const res = await fetch(`${budget}/budget/sample-cycle`, { headers });
+    const { data } = (await res.json()) as {
+      data: { categories: { cycleLimitVnd: number }[] };
+    };
+    expect(data.categories.reduce((sum, c) => sum + c.cycleLimitVnd, 0)).toBe(12_000_000);
+  });
 });
