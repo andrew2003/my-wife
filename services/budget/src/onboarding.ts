@@ -51,6 +51,7 @@ export interface AuditRecord {
     | "sample_budget_generated"
     | "account_code_changed"
     | "account_email_confirmed"
+    | "test_receipt_recorded"
     | "account_added"
     | "account_updated"
     | "account_deleted"
@@ -110,6 +111,8 @@ export interface SampleBudgetRecord {
   pendingLegs: PendingLeg[];
   /** Receipts delivered while the cycle was not running (MW-405); absent on older records. */
   heldReceipts?: HeldReceipt[];
+  /** Receipts that answered a test check (`receipt.test_read`); never booked as unknown spend. */
+  testReceiptIds?: string[];
   /** Weeks whose close was processed (MW-026): one entry per (cycle, week index). */
   closedWeeks: { cycleId: string; weekIndex: number; endsAt?: string }[];
   /** Overspends found at week close; `announced` flips after `overspend.detected` was published. */
@@ -395,6 +398,13 @@ export interface SampleBudgetStore {
     by?: "answer" | "deadline",
   ): Promise<"resolved" | "already_resolved" | "not_found" | "not_running">;
   markAnomalyResolvedAnnounced(userId: string, anomalyId: string): Promise<void>;
+  /**
+   * Remembers that this receipt answered the test check of the user's own account, so it is never
+   * booked as unknown spend. A repeat or an account of another user changes nothing.
+   */
+  recordTestReceipt(userId: string, accountId: string, receiptId: string, at: Date): Promise<void>;
+  /** The users with an open anomaly, or with a deadline or close result not yet announced. */
+  listUnknownDeadlineUsers(): Promise<string[]>;
   /** The resolved anomalies of all users whose events are not fully published yet. */
   listOwedResolutions(): Promise<{ userId: string; anomalyId: string }[]>;
   /**
@@ -994,6 +1004,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (!r || !a) return "not_found" as const;
     if (a.state === "resolved") return "already_resolved" as const;
     if (r.cycle.id !== a.cycleId || r.cycle.state !== "running") return "not_running" as const;
+    if (r.testReceiptIds?.includes(a.receiptId)) return "not_running" as const;
     if (r.transactions.some((t) => t.bankTransactionRef === txn.bankTransactionRef)) {
       return "already_resolved" as const;
     }
@@ -1047,6 +1058,31 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         amountVnd: a.receipt.amountVnd,
       },
     });
+  }
+
+  async recordTestReceipt(userId: string, accountId: string, receiptId: string, at: Date) {
+    const r = this.records.get(userId);
+    if (!r?.accounts.some((a) => a.id === accountId)) return;
+    if (r.testReceiptIds?.includes(receiptId)) return;
+    r.testReceiptIds = [...(r.testReceiptIds ?? []), receiptId];
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "test_receipt_recorded",
+      detail: { accountId, receiptId },
+    });
+  }
+
+  async listUnknownDeadlineUsers() {
+    return [...this.records.values()]
+      .filter((r) =>
+        r.anomalies.some(
+          (a) =>
+            a.state === "open" ||
+            (!a.resolvedAnnounced && (a.resolvedByDeadline || a.closedReason !== undefined)),
+        ),
+      )
+      .map((r) => r.userId);
   }
 
   async listOwedResolutions() {

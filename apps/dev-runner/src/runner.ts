@@ -92,6 +92,8 @@ export type Runner = {
   runSessionJob(now: Date): Promise<void>;
   /** Advances the bedtime state machines with an injected `now`. */
   runSleepJob(now: Date): Promise<void>;
+  /** Books or closes unknown spend past its deadline with an injected `now`. */
+  runUnknownDeadlineJob(now: Date): Promise<void>;
   /** Checks missing heartbeats with an injected `now`. */
   runGapCheck(now: Date): Promise<void>;
   stop(): Promise<void>;
@@ -473,6 +475,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     },
     runSleepJob: async (now) => {
       await sleepJob?.(now);
+    },
+    runUnknownDeadlineJob: async (now) => {
+      await budgetApp?.runUnknownDeadlines(now);
     },
     runGapCheck: async (now) => {
       await gapCheck?.(now);

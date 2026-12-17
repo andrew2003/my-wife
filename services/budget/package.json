@@ -18,6 +18,7 @@
     "@my-wife/config": "workspace:*",
     "@my-wife/contracts": "workspace:*",
     "@my-wife/service-kit": "workspace:*",
+    "bullmq": "^5",
     "drizzle-orm": "^0.38.0",
     "fastify": "^5.2.0"
   },

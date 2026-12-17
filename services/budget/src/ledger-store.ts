@@ -39,6 +39,7 @@ type Write =
   | "updateAccount"
   | "deleteAccount"
   | "confirmAccountEmail"
+  | "recordTestReceipt"
   | "recordSignedContract"
   | "approveDraft"
   | "markFundsAnnounced"
@@ -137,6 +138,8 @@ export function createPersistentBudgetStore(repository: LedgerRepository): Sampl
     claimExceptionAnnouncements: read("claimExceptionAnnouncements"),
     releaseExceptionClaims: read("releaseExceptionClaims"),
     listOwedResolutions: async () => over(await repository.readAll()).listOwedResolutions(),
+    listUnknownDeadlineUsers: async () =>
+      over(await repository.readAll()).listUnknownDeadlineUsers(),
     listOwedDebtWriteOffs: async () => over(await repository.readAll()).listOwedDebtWriteOffs(),
     deferWeekClose: (deferred) => repository.deferWeekClose(deferred),
     listDeferredWeekCloses: () => repository.listDeferredWeekCloses(),
@@ -147,6 +150,7 @@ export function createPersistentBudgetStore(repository: LedgerRepository): Sampl
     updateAccount: write("updateAccount"),
     deleteAccount: write("deleteAccount"),
     confirmAccountEmail: write("confirmAccountEmail"),
+    recordTestReceipt: write("recordTestReceipt"),
     recordSignedContract: write("recordSignedContract"),
     approveDraft: write("approveDraft"),
     markFundsAnnounced: write("markFundsAnnounced"),

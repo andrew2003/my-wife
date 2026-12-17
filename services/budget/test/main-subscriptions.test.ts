@@ -3,6 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 const subscriptions = vi.hoisted(() => [] as { subject: string; queue: string }[]);
 const durable = vi.hoisted(() => [] as { filterSubject: string; durable: string }[]);
 
+// The scheduler needs Redis; main-unknown-receipt.test.ts checks what main.ts hands to it.
+vi.mock("../src/unknown-deadline-scheduler", () => ({
+  startUnknownDeadlineScheduler: () => ({ stop: async () => undefined }),
+}));
+
 vi.mock("@my-wife/service-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@my-wife/service-kit")>()),
   connectNats: async () => ({

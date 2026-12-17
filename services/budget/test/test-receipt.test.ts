@@ -49,7 +49,7 @@ const testRead = (bankAccountId: string, userId = "u1"): EventEnvelope =>
   }) as EventEnvelope;
 
 describe("receipt.test_read consumer (#950)", () => {
-  it("confirms the account with one audit record and books nothing", async () => {
+  it("confirms the account, audits the test receipt and books nothing", async () => {
     const s = await wired();
     const before = structuredClone(s.store.get("u1")!);
 
@@ -59,6 +59,12 @@ describe("receipt.test_read consumer (#950)", () => {
     expect(s.account().emailNotificationsConfirmed).toBe(true);
     expect(after.accounts.filter((a) => a.emailNotificationsConfirmed)).toHaveLength(1);
     expect(after.audit.slice(before.audit.length)).toEqual([
+      {
+        at: NOW.toISOString(),
+        userId: "u1",
+        action: "test_receipt_recorded",
+        detail: { accountId: s.account().id, receiptId: "r1" },
+      },
       {
         at: NOW.toISOString(),
         userId: "u1",

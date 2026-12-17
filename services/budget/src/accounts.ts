@@ -42,13 +42,14 @@ export function createReceiptHandler(deps: { store: SampleBudgetStore; now: () =
 
 /**
  * Handles `receipt.test_read`: `ingest` read a receipt of the account under test, so its email
- * notifications are confirmed. The store looks the account up among the event user's own
+ * notifications are confirmed and the receipt is remembered as a test. The store looks the account up among the event user's own
  * accounts, so repeats and another user's account change nothing. Nothing is booked.
  */
 export function createTestReadHandler(deps: { store: SampleBudgetStore; now: () => Date }) {
   return async function onTestRead(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.test_read") return;
     const { bankAccountId, receiptId } = (event as EventEnvelope<"receipt.test_read">).payload;
+    await deps.store.recordTestReceipt(event.userId, bankAccountId, receiptId, deps.now());
     await deps.store.confirmAccountEmail(event.userId, bankAccountId, deps.now(), receiptId);
   };
 }

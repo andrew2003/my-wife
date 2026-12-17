@@ -45,7 +45,8 @@ export interface AnomalyRecord {
 }
 
 /** Why no reply can book an open anomaly. */
-export type UnbookableReason = "already_booked" | "earlier_cycle" | "cycle_not_running";
+export type UnbookableReason =
+  "test_receipt" | "already_booked" | "earlier_cycle" | "cycle_not_running";
 
 /** Outcome of answering an unknown expense; only `booked` changed the ledger. */
 export type AnswerResult =
@@ -128,13 +129,14 @@ export function offeredCategories<C extends { kind: string }>(categories: readon
 
 /**
  * Pure: why a reply to this open anomaly would be refused whatever the category (the conditions
- * of `resolveAnomaly`): its bank reference is already booked, it is from another cycle, or the
- * cycle is not running. Undefined when a reply can book it.
+ * of `resolveAnomaly`): it is a test check receipt, its bank reference is already booked, it is
+ * from another cycle, or the cycle is not running. Undefined when a reply can book it.
  */
 export function unbookableReason(
-  record: Pick<SampleBudgetRecord, "cycle" | "transactions">,
+  record: Pick<SampleBudgetRecord, "cycle" | "transactions" | "testReceiptIds">,
   anomaly: AnomalyRecord,
 ): UnbookableReason | undefined {
+  if (record.testReceiptIds?.includes(anomaly.receiptId)) return "test_receipt";
   const ref = anomaly.receipt.bankTransactionRef;
   if (record.transactions.some((t) => t.bankTransactionRef === ref)) return "already_booked";
   if (anomaly.cycleId !== record.cycle.id) return "earlier_cycle";
@@ -143,7 +145,9 @@ export function unbookableReason(
 
 /** Pure: the categories an answer to this open anomaly would book; none when it is unbookable. */
 export function answerableCategories<C extends { kind: string }>(
-  record: Pick<SampleBudgetRecord, "cycle" | "transactions"> & { categories: readonly C[] },
+  record: Pick<SampleBudgetRecord, "cycle" | "transactions" | "testReceiptIds"> & {
+    categories: readonly C[];
+  },
   anomaly: AnomalyRecord,
 ): C[] {
   return unbookableReason(record, anomaly) ? [] : offeredCategories(record.categories);
@@ -265,11 +269,15 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
   const announce = deps.announce ?? createResolutionAnnouncer(deps);
 
   async function run(userId: string, now: Date): Promise<{ booked: number }> {
-    const record = await deps.store.find(userId);
-    if (!record) return { booked: 0 };
+    const due = ((await deps.store.find(userId))?.anomalies ?? []).filter(
+      (a) => a.state === "open" && Date.parse(a.expiresAt) <= now.getTime(),
+    );
     let booked = 0;
-    for (const anomaly of record.anomalies) {
-      if (anomaly.state !== "open" || Date.parse(anomaly.expiresAt) > now.getTime()) continue;
+    for (const { id } of due) {
+      // Read again for each one: the booking before it changes the balances the rule looks at.
+      const record = await deps.store.find(userId);
+      const anomaly = record?.anomalies.find((a) => a.id === id);
+      if (!record || anomaly?.state !== "open" || unbookableReason(record, anomaly)) continue;
       const category = pickWantCategory(
         record.categories,
         getCategoryBalances(record),
@@ -301,6 +309,27 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
     return { booked };
   }
   return { run };
+}
+
+/**
+ * Runs the deadline job for every user who has work for it. The ledger is the only state, so a
+ * run after a restart catches up and a repeated run books nothing again. One user's failure is
+ * reported and does not stop the others; what is still owed goes out on the next run.
+ */
+export function createUnknownDeadlineSweep(deps: {
+  store: Pick<SampleBudgetStore, "listUnknownDeadlineUsers">;
+  run: (userId: string, now: Date) => Promise<unknown>;
+  onError: (err: unknown, userId: string) => void;
+}) {
+  return async (now: Date): Promise<void> => {
+    for (const userId of await deps.store.listUnknownDeadlineUsers()) {
+      try {
+        await deps.run(userId, now);
+      } catch (err) {
+        deps.onError(err, userId);
+      }
+    }
+  };
 }
 
 /**
@@ -361,7 +390,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     if (event.type !== "receipt.unknown") return;
     const { payload } = event as EventEnvelope<"receipt.unknown">;
     const record = await deps.store.find(event.userId);
-    if (!record) return;
+    if (!record || record.testReceiptIds?.includes(payload.receiptId)) return;
     if (record.cycle.state !== "running") {
       // Kept without reading its facts: nothing can be asked or booked now.
       if (!record.anomalies.some((a) => a.receiptId === payload.receiptId)) {

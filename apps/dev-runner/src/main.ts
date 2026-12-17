@@ -1,4 +1,8 @@
-import { MemorySampleBudgetStore, MemoryWeeklyMenuStore } from "@my-wife/budget";
+import {
+  MemorySampleBudgetStore,
+  MemoryWeeklyMenuStore,
+  startUnknownDeadlineScheduler,
+} from "@my-wife/budget";
 import { loadConfig } from "@my-wife/config";
 import { createMemoryStore } from "@my-wife/identity";
 import { MemoryIngestStore } from "@my-wife/ingest";
@@ -134,6 +138,19 @@ const runner: Runner = await startAll(config, {
   notify: demoFakes?.notify,
 });
 notifyAt.url = runner.urls.notify;
+// As in budget's main.ts. Without Redis it only logs and waits; DEV_RUNNER_NO_REDIS turns it off.
+const unknownDeadlines = process.env.DEV_RUNNER_NO_REDIS
+  ? undefined
+  : startUnknownDeadlineScheduler({
+      redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
+      keyPrefix: config.natsSubjectPrefix,
+      run: runner.runUnknownDeadlineJob,
+      now,
+      log: {
+        error: (details, msg) =>
+          console.error(JSON.stringify({ msg, error: String((details as { err?: unknown }).err) })),
+      },
+    });
 if (demoLogin) {
   await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
   await publishConnectionsSetup(runner, now());
@@ -152,8 +169,8 @@ console.log(
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
-    void Promise.all([runner.stop(), demoLogin?.stop(), demoFakes?.stop()]).then(() =>
-      nats?.drain(),
-    );
+    void Promise.resolve(unknownDeadlines?.stop())
+      .then(() => Promise.all([runner.stop(), demoLogin?.stop(), demoFakes?.stop()]))
+      .then(() => nats?.drain());
   });
 }
