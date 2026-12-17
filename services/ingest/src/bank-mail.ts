@@ -14,7 +14,8 @@ export type TestState = BankMailTestState;
 export const TEST_FAILED_HINTS = ["check_forwarding_filter", "check_sender"] as const;
 export type TestHint = BankMailTestHint;
 
-export type BankMailSetting = BankMailSettingView & { userId: string };
+/** The stored setting; the signature result is not stored, it follows from the state `read`. */
+export type BankMailSetting = Omit<BankMailSettingView, "dkimVerified"> & { userId: string };
 
 export type BankMailInput = {
   userId: string;
@@ -32,7 +33,7 @@ export interface BankMailStore {
    * Atomically marks the check that started at `setting.testStartedAt` as read; false when it
    * was already read or restarted, so one check is answered once.
    */
-  claimRead(setting: BankMailSetting): Promise<boolean>;
+  claimRead(setting: BankMailSetting, readAt: Date): Promise<boolean>;
 }
 
 export class MemoryBankMailStore implements BankMailStore {
@@ -52,13 +53,13 @@ export class MemoryBankMailStore implements BankMailStore {
     this.rows.set(this.key(setting.userId, setting.bankAccountId), { ...setting });
   }
 
-  async claimRead(setting: BankMailSetting) {
+  async claimRead(setting: BankMailSetting, readAt: Date) {
     const key = this.key(setting.userId, setting.bankAccountId);
     const row = this.rows.get(key);
     if (!row || row.testState === "read" || row.testStartedAt !== setting.testStartedAt)
       return false;
     const { testHint: _hint, ...rest } = row;
-    this.rows.set(key, { ...rest, testState: "read" });
+    this.rows.set(key, { ...rest, testState: "read", testReadAt: readAt.toISOString() });
     return true;
   }
 }
@@ -116,7 +117,7 @@ export async function startTest(
 ): Promise<BankMailSetting | null> {
   const s = await store.find(userId, account.id);
   if (!s) return null;
-  const { testHint: _hint, ...rest } = s;
+  const { testHint: _hint, testReadAt: _readAt, ...rest } = s;
   const next: BankMailSetting = {
     ...rest,
     // The number may have been edited since the settings were saved.
@@ -162,6 +163,8 @@ export type TestReceipt = {
   accountTail: string;
   /** When the mail arrived: a slow read of it does not count against the timeout. */
   receivedAt: Date;
+  /** When `ingest` read it, which for a model read is later than the arrival. */
+  readAt: Date;
 };
 
 /**
@@ -190,7 +193,7 @@ export async function answerWaitingTest(
   const match = candidates
     .filter((s) => at < expiresAt(s, minutes))
     .sort((a, b) => Date.parse(b.testStartedAt!) - Date.parse(a.testStartedAt!))[0];
-  if (!match || !(await store.claimRead(match))) return false;
+  if (!match || !(await store.claimRead(match, receipt.readAt))) return false;
   try {
     await announce(match);
   } catch (err) {

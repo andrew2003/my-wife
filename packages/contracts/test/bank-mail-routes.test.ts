@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { BankMailSettingResponseSchema, SaveBankMailSettingRequestSchema } from "../src";
+import {
+  BankMailSettingResponseSchema,
+  BankMailSettingSchema,
+  SaveBankMailSettingRequestSchema,
+} from "../src";
 
 describe("bank-mail settings contract (ADR 0079)", () => {
   it("takes the sender address and expects mail unless told otherwise", () => {
@@ -26,5 +30,23 @@ describe("bank-mail settings contract (ADR 0079)", () => {
     expect(ok(setting)).toBe(true);
     expect(ok({ ...setting, bankAccountHint: "9990000101" })).toBe(false);
     expect(ok({ ...setting, testState: "done" })).toBe(false);
+  });
+
+  it("carries the signature result and the read time of a read check (ADR 0081)", () => {
+    const setting = {
+      bankAccountId: "acc-1",
+      bankBin: "970400",
+      senderKey: "bank",
+      senderAddress: "a@bank.test",
+      bankAccountHint: "1234",
+      expectMail: true,
+      testState: "read",
+      testStartedAt: "2026-11-26T04:00:00.000Z",
+    };
+    const read = { ...setting, dkimVerified: true, testReadAt: "2026-11-26T04:01:00.000Z" };
+    expect(BankMailSettingSchema.parse(read)).toEqual(read);
+    expect(BankMailSettingSchema.parse(setting)).toEqual(setting);
+    expect(BankMailSettingSchema.safeParse({ ...read, dkimVerified: false }).success).toBe(false);
+    expect(BankMailSettingSchema.safeParse({ ...read, testReadAt: "today" }).success).toBe(false);
   });
 });

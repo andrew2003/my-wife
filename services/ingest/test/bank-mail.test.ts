@@ -302,6 +302,14 @@ describe("test-transaction check through a model read of an unknown layout", () 
     expect(await state()).toBe("read");
   });
 
+  it("reports the time the model's answer was read", async () => {
+    await handleTemplateReadMessage(deps, result(receiptId), minutes(NOW, 3));
+    expect(await bankMail.find("user-1", "acc-1")).toMatchObject({
+      testState: "read",
+      testReadAt: minutes(NOW, 3).toISOString(),
+    });
+  });
+
   it("stays waiting when the read is not verbatim in the mail", async () => {
     await handleTemplateReadMessage(
       deps,
@@ -362,6 +370,98 @@ describe("bank-mail routes", () => {
     const list = await server.inject({ method: "GET", url: "/bank-mail-settings", headers: h });
     expect(BankMailSettingListResponseSchema.parse(list.json())).toMatchObject({
       data: { settings: [{ testState: "failed", testHint: "check_forwarding_filter" }] },
+    });
+  });
+
+  describe("bank signature result of the check", () => {
+    const listed = async (server: Awaited<ReturnType<typeof app>>) => {
+      const list = await server.inject({ method: "GET", url: "/bank-mail-settings", headers: h });
+      return BankMailSettingListResponseSchema.parse(list.json());
+    };
+    const only = async (server: Awaited<ReturnType<typeof app>>) => {
+      const body = await listed(server);
+      if (!body.ok) throw new Error("list failed");
+      return body.data.settings[0]!;
+    };
+    const expectNeither = async (server: Awaited<ReturnType<typeof app>>, testState: string) => {
+      const setting = await only(server);
+      expect(setting.testState).toBe(testState);
+      expect(setting).not.toHaveProperty("dkimVerified");
+      expect(setting).not.toHaveProperty("testReadAt");
+    };
+
+    it("is listed with the read time once the check is read", async () => {
+      const server = await app();
+      await start();
+      await run(NOW);
+      at = minutes(NOW, 5);
+      expect(await only(server)).toMatchObject({
+        testState: "read",
+        dkimVerified: true,
+        testReadAt: NOW.toISOString(),
+      });
+      const saved = await server.inject({
+        method: "PUT",
+        url: "/bank-mail-settings/acc-1",
+        headers: h,
+        payload: { senderAddress: BANK_ADDRESS, expectMail: false },
+      });
+      expect(saved.json().data).toMatchObject({
+        dkimVerified: true,
+        testReadAt: NOW.toISOString(),
+      });
+    });
+
+    it("is absent while never tested, waiting and failed", async () => {
+      const server = await app();
+      await expectNeither(server, "never_tested");
+      await start();
+      await expectNeither(server, "waiting");
+      at = minutes(START, 30);
+      await expectNeither(server, "failed");
+    });
+
+    it("stays absent after mail that fails the signature check", async () => {
+      const server = await app();
+      await start();
+      deps.verifyDkim = async () => ({ result: "fail", domain: null });
+      await run(NOW);
+      at = NOW;
+      await expectNeither(server, "waiting");
+    });
+
+    it("is cleared when a read check is restarted", async () => {
+      const server = await app();
+      await start();
+      await run(NOW);
+      const restarted = await server.inject({
+        method: "POST",
+        url: "/bank-mail-settings/acc-1/test",
+        headers: h,
+      });
+      expect(restarted.json().data).not.toHaveProperty("dkimVerified");
+      expect(restarted.json().data).not.toHaveProperty("testReadAt");
+      await expectNeither(server, "waiting");
+    });
+
+    it("is cleared when a changed account number resets the check", async () => {
+      await start();
+      await run(NOW);
+      const changed = account("acc-1", "******5678");
+      const server = await app({ accounts: { list: async () => [changed] } });
+      await saveBankMailSetting(bankMail, senderMap, input({ account: changed }));
+      await expectNeither(server, "never_tested");
+    });
+
+    it("is absent when the announcement of the read fails", async () => {
+      const server = await app();
+      await start();
+      deps.publish = async () => {
+        throw new Error("nats down");
+      };
+      await expect(run(NOW)).rejects.toThrow(/nats down/);
+      at = NOW;
+      await expectNeither(server, "waiting");
     });
   });
 

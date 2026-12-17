@@ -55,7 +55,11 @@ function secretMatches(given: unknown, expected: string): boolean {
   return timingSafeEqual(digest(given), digest(expected));
 }
 
-const view = ({ userId: _userId, ...setting }: BankMailSetting) => setting;
+// Only mail that passed the DKIM check can answer a test, so a read check is a verified one.
+const view = ({ userId: _userId, ...setting }: BankMailSetting) => ({
+  ...setting,
+  ...(setting.testState === "read" ? { dkimVerified: true as const } : {}),
+});
 
 /** The gateway sets `x-user-id` after verifying the session. */
 function registerBankMailRoutes(

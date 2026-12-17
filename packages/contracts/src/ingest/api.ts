@@ -77,6 +77,10 @@ export const BankMailSettingSchema = z.object({
   testState: BankMailTestStateSchema,
   testStartedAt: IsoDateTimeSchema.optional(),
   testHint: BankMailTestHintSchema.optional(),
+  /** Set only while `testState` is `read`: the test mail carried a valid bank signature (ADR 0081). */
+  dkimVerified: z.literal(true).optional(),
+  /** When the test receipt was read (ADR 0081). */
+  testReadAt: IsoDateTimeSchema.optional(),
 });
 
 /** Answer of the save route and of `POST /bank-mail-settings/:accountId/test` (no body). */
