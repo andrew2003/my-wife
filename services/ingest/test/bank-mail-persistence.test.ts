@@ -65,6 +65,46 @@ describe.skipIf(!url)("bank-mail settings store (PostgreSQL)", () => {
     await stores.close();
   });
 
+  it("expires only the waiting check it was given", async () => {
+    const stores = await openForwardingStores(url!);
+    const restarted = { ...setting, testStartedAt: "2026-11-26T06:00:00.000Z" };
+    await stores.bankMail.save(restarted);
+    await stores.bankMail.expireCheck(setting, "check_forwarding_filter");
+    expect(await stores.bankMail.find("u1", "acc-1")).toEqual(restarted);
+    await stores.bankMail.claimRead(restarted, new Date("2026-11-26T06:01:00.000Z"));
+    await stores.bankMail.expireCheck(restarted, "check_forwarding_filter");
+    expect(await stores.bankMail.find("u1", "acc-1")).toMatchObject({ testState: "read" });
+    await stores.bankMail.save(restarted);
+    await stores.bankMail.expireCheck(restarted, "check_forwarding_filter");
+    expect(await stores.bankMail.find("u1", "acc-1")).toEqual({
+      ...restarted,
+      testState: "failed",
+      testHint: "check_forwarding_filter",
+    });
+    await stores.close();
+  });
+
+  it("releases only its own claim, and only the test state", async () => {
+    const stores = await openForwardingStores(url!);
+    const failed: BankMailSetting = {
+      ...setting,
+      testState: "failed",
+      testHint: "check_forwarding_filter",
+    };
+    await stores.bankMail.save(failed);
+    await stores.bankMail.claimRead(failed, new Date("2026-11-26T04:01:00.000Z"));
+    const claimed = await stores.bankMail.find("u1", "acc-1");
+    await stores.bankMail.save({ ...claimed!, expectMail: false });
+    await stores.bankMail.releaseRead(failed);
+    expect(await stores.bankMail.find("u1", "acc-1")).toEqual({ ...failed, expectMail: false });
+
+    const restarted = { ...setting, testStartedAt: "2026-11-26T07:00:00.000Z" };
+    await stores.bankMail.save(restarted);
+    await stores.bankMail.releaseRead(failed);
+    expect(await stores.bankMail.find("u1", "acc-1")).toEqual(restarted);
+    await stores.close();
+  });
+
   it("isolates users with row-level security", async () => {
     const stores = await openForwardingStores(url!);
     await stores.bankMail.save(setting);

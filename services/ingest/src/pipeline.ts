@@ -10,7 +10,14 @@ import {
   type ForwardingSender,
   type ForwardingStore,
 } from "./forwarding";
-import { recordFailure, recordMatch, parserFromData, type LearningDeps } from "./learning";
+import {
+  learningSettings,
+  parserFromData,
+  recordFailure,
+  recordMatch,
+  type LearningDeps,
+  type LearningSettings,
+} from "./learning";
 import { publishOwed, saveAndPublish } from "./outbox";
 import { assertTransition } from "./receipt-state";
 import { answerTestCheck } from "./test-check";
@@ -60,6 +67,8 @@ export type PipelineDeps = {
   };
   /** Template learning; without it an unknown layout only waits for the user (no LLM read). */
   learning?: LearningDeps;
+  /** The user's own template and confidence settings; what it leaves out uses `settings`. */
+  userLearningSettings?: (userId: string) => Promise<Partial<LearningSettings>>;
   /** Where a pending Gmail forwarding confirmation is kept for the user to see. */
   forwarding?: ForwardingStore;
   /** Senders of the Gmail forwarding confirmation; defaults to Gmail's own sender. */
@@ -230,19 +239,6 @@ export async function processInbound(
     return finish({ ...authed, state: "duplicate" });
   }
 
-  // Archived before anything is decided or announced, so no booked receipt lacks its mail.
-  await deps.store.saveRawMail({
-    receiptId,
-    userId: user.userId,
-    messageId,
-    sender: from,
-    receivedAt: base.receivedAt,
-    sizeBytes: base.sizeBytes,
-    dkimResult: authed.dkimResult,
-    subject,
-    body,
-  });
-
   // 3. Fingerprint the template; an unmapped sender or unknown layout is not parsed.
   const fingerprint = fingerprintTemplate({ sender: from, subject, body });
   const staticTemplate = entry
@@ -255,6 +251,21 @@ export async function processInbound(
   const template =
     staticTemplate ??
     (learned ? parserFromData(learned.id, learned.version, learned.parserData) : undefined);
+  // Read before the first write: when identity cannot answer, the delivery is tried again.
+  const rules = learned ? await learningSettings(deps, user.userId) : null;
+
+  // Archived before anything is decided or announced, so no booked receipt lacks its mail.
+  await deps.store.saveRawMail({
+    receiptId,
+    userId: user.userId,
+    messageId,
+    sender: from,
+    receivedAt: base.receivedAt,
+    sizeBytes: base.sizeBytes,
+    dkimResult: authed.dkimResult,
+    subject,
+    body,
+  });
 
   /** Unknown layout, or a learned parser that failed: the mail waits and the LLM may read it. */
   const routeToReading = async (): Promise<InboundOutcome> => {
@@ -292,8 +303,8 @@ export async function processInbound(
       ? "not_verbatim"
       : null;
   if (!result.ok || failure) {
-    if (learned) {
-      await recordFailure(deps, learned, now);
+    if (learned && rules) {
+      await recordFailure(deps, learned, rules, now);
       return routeToReading();
     }
     await emit("receipt.failed", { receiptId, reason: failure ?? "parse_error" });
@@ -308,7 +319,7 @@ export async function processInbound(
     return finish({ ...authed, state: "duplicate", fingerprint, bankTransactionRef: ref });
   }
 
-  if (learned) await recordMatch(deps, learned, now);
+  if (learned && rules) await recordMatch(deps, learned, rules, now);
 
   // Test-transaction check: a receipt of the account under test is read, not booked.
   if (

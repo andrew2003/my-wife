@@ -80,6 +80,14 @@ export function createDrizzleForwardingStores(db: NodePgDatabase): {
   const own = (userId: string, bankAccountId: string) =>
     and(eq(bankMailSetting.userId, userId), eq(bankMailSetting.bankAccountId, bankAccountId));
 
+  /** The row of this check: same start, and still in the expected state. */
+  const sameCheck = (setting: BankMailSetting, state: BankMailSetting["testState"]) =>
+    and(
+      own(setting.userId, setting.bankAccountId),
+      eq(bankMailSetting.testState, state),
+      eq(bankMailSetting.testStartedAt, new Date(setting.testStartedAt ?? 0)),
+    );
+
   return {
     bankMail: {
       find: (userId, bankAccountId) =>
@@ -127,6 +135,24 @@ export function createDrizzleForwardingStores(db: NodePgDatabase): {
             )
             .returning({ id: bankMailSetting.bankAccountId });
           return claimed.length > 0;
+        }),
+      expireCheck: (setting, hint) =>
+        asUser(setting.userId, async (tx) => {
+          await tx
+            .update(bankMailSetting)
+            .set({ testState: "failed", testHint: hint })
+            .where(sameCheck(setting, "waiting"));
+        }),
+      releaseRead: (before) =>
+        asUser(before.userId, async (tx) => {
+          await tx
+            .update(bankMailSetting)
+            .set({
+              testState: before.testState,
+              testHint: before.testHint ?? null,
+              testReadAt: null,
+            })
+            .where(sameCheck(before, "read"));
         }),
     },
     addresses: {
