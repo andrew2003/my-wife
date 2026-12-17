@@ -76,17 +76,12 @@ describe("setup checklist", () => {
     expect(await item(app, "connect_channel")).toMatchObject({ status: "pending", checked: false });
   });
 
-  it("marks llm_key done once a key is stored, and pending after it is deleted", async () => {
-    const app = setup();
-    await app.inject({
-      method: "PUT",
-      url: "/secrets/llm_key",
-      headers: USER,
-      payload: { value: "sk-test" },
-    });
-    expect((await item(app, "llm_key")).status).toBe("done");
-    await app.inject({ method: "DELETE", url: "/secrets/llm_key", headers: USER });
-    expect((await item(app, "llm_key")).status).toBe("pending");
+  it("marks llm_key done only while the key check passes", async () => {
+    let valid = true;
+    const app = setup({ checks: { llmKeyValid: async () => valid } });
+    expect(await item(app, "llm_key")).toMatchObject({ status: "done", checked: true });
+    valid = false;
+    expect(await item(app, "llm_key")).toMatchObject({ status: "pending", checked: true });
   });
 
   it("marks notifications_camera_install done while the camera consent is granted", async () => {
@@ -117,13 +112,7 @@ describe("setup checklist", () => {
   });
 
   it("does not show another user's state", async () => {
-    const app = setup();
-    await app.inject({
-      method: "PUT",
-      url: "/secrets/llm_key",
-      headers: USER,
-      payload: { value: "sk-test" },
-    });
+    const app = setup({ checks: { llmKeyValid: async (id) => id === "u1" } });
     const other = await checklist(app, { "x-user-id": "u2" });
     expect(other.json().data.items.find((i: { step: string }) => i.step === "llm_key").status).toBe(
       "pending",

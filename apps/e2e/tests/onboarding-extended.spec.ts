@@ -118,6 +118,9 @@ it("onboarding extended: checklist, contract per cycle, admin incident, export a
     const saved = await as("PUT", "/secrets/llm_key", { value: LLM_KEY });
     expect(saved.status).toBe(200);
     expect(saved.text).not.toContain(LLM_KEY);
+    // Storing is not enough: the item follows the key test of `ai`.
+    expect((await checklist()).llm_key).toBe("pending");
+    world.checks.llmKeyValid = true;
     expect((await checklist()).llm_key).toBe("done");
 
     // A check that fails stays pending; a skipped step is reported as skipped.

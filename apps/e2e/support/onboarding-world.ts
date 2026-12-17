@@ -21,8 +21,9 @@ export type Json = { ok: boolean; data?: any; error?: { code: string } };
  * role) the gateway would set after verifying a session.
  *
  * Wiring that exists only as a port is supplied here: the penalty port of identity reads the
- * real `GET /penalties` of rules, and the two checklist checks (a linked channel, verified mail
- * forwarding) are switches the scenario flips, because they belong to notify and ingest.
+ * real `GET /penalties` of rules, and the three checklist checks (a linked channel, a tested
+ * LLM key, verified mail forwarding) are switches the scenario flips, because they belong to
+ * notify, ai and ingest.
  */
 export async function startOnboardingWorld(opts: { start: string }) {
   const config = loadConfig({
@@ -35,7 +36,7 @@ export async function startOnboardingWorld(opts: { start: string }) {
   const now = () => clock.now();
   const events: EventEnvelope[] = [];
   const store = createMemoryStore();
-  const checks = { channelLinked: false, forwardingVerified: false };
+  const checks = { channelLinked: false, llmKeyValid: false, forwardingVerified: false };
   let rulesUrl = "";
 
   const runner = await startAll(config, {
@@ -48,6 +49,7 @@ export async function startOnboardingWorld(opts: { start: string }) {
       googleVerifier: async (idToken) => ({ email: idToken }),
       checks: {
         channelLinked: async () => checks.channelLinked,
+        llmKeyValid: async () => checks.llmKeyValid,
         forwardingVerified: async () => checks.forwardingVerified,
       },
       penalties: {

@@ -10,7 +10,7 @@ import {
   type BudgetDeps,
 } from "@my-wife/budget";
 import { createApp as gateway } from "@my-wife/gateway";
-import { createApp as identity, type IdentityDeps } from "@my-wife/identity";
+import { createApp as identity, createSetupChecks, type IdentityDeps } from "@my-wife/identity";
 import {
   createApp as ingest,
   createMailauthVerifier,
@@ -300,6 +300,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         const withPublish: IdentityDeps = {
           ...signInDeps(opts.env ?? process.env),
           ...deps,
+          // Notify and ai start after identity; their URLs are read per request.
+          checks: {
+            ...createSetupChecks({ notifyUrl: () => urls.notify, aiUrl: () => urls.ai }),
+            ...opts.identity?.checks,
+          },
           publish: publishVia(own),
         };
         deps = withPublish;
