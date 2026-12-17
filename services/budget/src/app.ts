@@ -12,7 +12,7 @@ import {
 import { createBalanceCheck, MemoryBalanceSnapshotStore } from "./balance-check";
 import { createServiceApp, type ServiceAppOptions, type ServiceDeps } from "@my-wife/service-kit";
 import { registerAccountRoutes } from "./account-routes";
-import { createReceiptHandler } from "./accounts";
+import { createReceiptHandler, createTestReadHandler } from "./accounts";
 import { createBankEventHandler } from "./bank-event-wiring";
 import { createForeignCardHandler } from "./foreign-card";
 import { createPenaltySavingsWithdrawalHandler } from "./penalty-savings-withdrawal";
@@ -163,6 +163,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     const record = await store.find(event.userId);
     return !!record?.fundings.some((f) => f.bankTransactionRef === payload.bankTransactionRef);
   };
+  app.decorate("onTestRead", createTestReadHandler({ store, now }));
   app.decorate("onReceiptParsed", async (event: EventEnvelope) => {
     await confirmAccount(event);
     await fundAccount(event);
@@ -844,6 +845,8 @@ declare module "fastify" {
     onOnboardingStepCompleted: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `receipt.parsed`; confirms the account the receipt resolves to. */
     onReceiptParsed: (event: EventEnvelope) => Promise<void>;
+    /** Consumer of `receipt.test_read`; confirms the tested bank account. */
+    onTestRead: (event: EventEnvelope) => Promise<void>;
     /** Publishes the events still owed after a failed publish; run on a timer by main.ts. */
     runOwedEventRetry: (now: Date) => Promise<void>;
     /** Consumer of `receipt.unknown`; opens an anomaly and asks for a category. */

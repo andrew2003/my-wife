@@ -198,6 +198,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           to("rules", () => post(`${urls.rules}/events/receipt-parsed`, event, "rules")),
         );
         break;
+      case "receipt.test_read":
+        jobs.push(to("budget", () => budgetApp?.onTestRead(event)));
+        break;
       case "receipt.unknown":
         jobs.push(to("budget", () => budgetApp?.onReceiptUnknown(event)));
         break;
