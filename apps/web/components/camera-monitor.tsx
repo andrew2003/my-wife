@@ -17,6 +17,28 @@ import { canvasVariance, createDeviceAnalyzer, loadFaceLandmarker } from "../lib
 import { createFrameGuardedFetch } from "../lib/frame-guard";
 import { translate, type Locale } from "../lib/i18n";
 
+/** Presence is shown only while the face model is attached; without it nothing measures it. */
+export function MonitorStatus(props: {
+  locale: Locale;
+  /** Set once the model has been attached. */
+  delegate: Delegate | null;
+  unavailable: boolean;
+  presence: "present" | "away";
+}) {
+  const { locale, delegate, unavailable, presence } = props;
+  return (
+    <p data-testid="monitor-status">
+      {translate(locale, "monitor.running")}{" "}
+      {delegate && translate(locale, "monitor.delegate", { delegate })}{" "}
+      {delegate && !unavailable && (
+        <span data-testid="presence-status" role="status">
+          {translate(locale, `monitor.presence.${presence}`)}
+        </span>
+      )}
+    </p>
+  );
+}
+
 export function CameraMonitor(props: {
   locale: Locale;
   sessionId: string;
@@ -124,13 +146,12 @@ export function CameraMonitor(props: {
         </button>
       )}
       {state === "running" && (
-        <p data-testid="monitor-status">
-          {translate(locale, "monitor.running")}{" "}
-          {delegate && translate(locale, "monitor.delegate", { delegate })}{" "}
-          <span data-testid="presence-status" role="status">
-            {translate(locale, `monitor.presence.${presence}`)}
-          </span>
-        </p>
+        <MonitorStatus
+          locale={locale}
+          delegate={delegate}
+          unavailable={unavailable}
+          presence={presence}
+        />
       )}
       {unavailable && <p role="alert">{translate(locale, "monitor.analysis_unavailable")}</p>}
       {state === "denied" && <p role="alert">{translate(locale, "monitor.denied")}</p>}
