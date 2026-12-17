@@ -82,9 +82,12 @@ export function createDrizzleChannelStores(db: NodePgDatabase): {
 
   /** The pending-code operations, the same on both bot tables. */
   const codes = (table: typeof telegramBot | typeof discordBot): PendingCodeStore => {
+    // Only the four code columns: callers may pass a whole record.
     const set = (pending: PendingCode) => ({
-      ...pending,
+      codeHash: pending.codeHash,
       codeExpiresAt: date(pending.codeExpiresAt),
+      codeChatId: pending.codeChatId,
+      codeAttempts: pending.codeAttempts,
     });
     return {
       async setCode(userId, pending) {

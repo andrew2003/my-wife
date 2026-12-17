@@ -24,6 +24,8 @@ describe.skipIf(!url)("channel stores (PostgreSQL)", () => {
   const telegram = new WebhookTelegramFake({ clock, token: TOKEN });
   const discord = new InteractionDiscordFake({ clock, token: "SECRET-stored-discord-token" });
 
+  let busDown = false;
+
   /** One service process: a fresh pool, fresh stores and a fresh app over the same database. */
   function start() {
     const handle = createDb(url!);
@@ -37,7 +39,9 @@ describe.skipIf(!url)("channel stores (PostgreSQL)", () => {
         discordBaseUrl: discord.url,
         publicBaseUrl: "https://app.example.test/api/notify",
         clock,
-        publish: async () => {},
+        publish: async () => {
+          if (busDown) throw new Error("bus down");
+        },
       }),
     );
     return { handle, app, stop: async () => void (await app.close(), await handle.close()) };
@@ -157,5 +161,44 @@ describe.skipIf(!url)("channel stores (PostgreSQL)", () => {
     expect(dump).not.toContain(code);
     expect(dump).not.toContain(new URL(telegram.webhookUrl!).pathname.split("/").at(-1)!);
     await third.stop();
+  });
+
+  it("answers 503 and keeps the code usable when channel.linked cannot be published", async () => {
+    const headers = { "x-user-id": "u3" };
+    const service = start();
+    await service.app.inject({
+      method: "POST",
+      url: "/channels/telegram",
+      headers,
+      payload: { botToken: TOKEN, botUsername: "fake_bot" },
+    });
+    await service.app.inject({
+      method: "POST",
+      url: new URL(telegram.webhookUrl!).pathname.replace("/api/notify", ""),
+      headers: { "x-telegram-bot-api-secret-token": telegram.webhookSecretToken! },
+      payload: { message: { text: "/start", chat: { id: 7373, type: "private" } } },
+    });
+    const code = /\b\d{6}\b/.exec(telegram.lastBotMessage("7373")!.text!)![0];
+    const confirm = () =>
+      service.app.inject({
+        method: "POST",
+        url: "/channels/telegram/confirm",
+        headers,
+        payload: { code },
+      });
+    const linked = async () =>
+      (await service.app.inject({ method: "GET", url: "/channels/telegram", headers })).json().data
+        .linked;
+
+    busDown = true;
+    const refused = await confirm();
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json().error.code).toBe("notify.event_unavailable");
+    expect(await linked()).toBe(false);
+
+    busDown = false;
+    expect((await confirm()).statusCode).toBe(200);
+    expect(await linked()).toBe(true);
+    await service.stop();
   });
 });
