@@ -24,14 +24,17 @@ import {
 import { aiDemoOptions } from "./ai-options";
 import { seedDemoActionItems } from "./demo-action-items";
 import { seedDemoData } from "./demo-data";
+import { demoConfigEnv, startDemoFakes } from "./demo-fakes";
 import { prepareDemoLogin } from "./demo-login";
+import { publishConnectionsSetup } from "./demo-onboarding";
 import { DEMO_USER_ID } from "./demo-state";
 import { seedE2eSession } from "./e2e-session";
-import { startAll } from "./runner";
+import { startAll, type Runner } from "./runner";
 
 const config = loadConfig({
   SESSION_SECRET: "dev-only-secret-dev-only-secret-0000",
   ...process.env,
+  ...demoConfigEnv(process.env),
 });
 const store = createMemoryStore();
 // Throws at startup when misconfigured; does nothing unless E2E_SEED_SESSION=1.
@@ -98,7 +101,12 @@ if (demoLogin) {
 const nats = process.env.DEV_RUNNER_NO_NATS
   ? undefined
   : await connectNats(config.natsUrl, "dev-runner");
-const runner = await startAll(config, {
+// The stand-in bots and push of the demo; does nothing unless DEMO_LOGIN=1.
+const demoFakes = await startDemoFakes({
+  env: process.env,
+  notifyUrl: () => runner.urls.notify,
+});
+const runner: Runner = await startAll(config, {
   deps: { nats },
   identity: { store },
   budget: { store: budgetStore, weeklyMenuStore: menuStore, ...(demoNow ? { now } : {}) },
@@ -115,17 +123,26 @@ const runner = await startAll(config, {
   ingest: { store: receiptStore },
   sync: { links: syncLinks, coordinator: calendar, apple: appleCredentials, now },
   ai: aiDemoOptions(process.env),
+  notify: demoFakes?.notify,
 });
 notifyAt.url = runner.urls.notify;
 if (demoLogin) {
   await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
+  await publishConnectionsSetup(runner, now());
 }
 console.log(
-  JSON.stringify({ msg: "dev-runner started", urls: runner.urls, demoLogin: demoLogin?.url }),
+  JSON.stringify({
+    msg: "dev-runner started",
+    urls: runner.urls,
+    demoLogin: demoLogin?.url,
+    demoBots: demoFakes?.url,
+  }),
 );
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
-    void Promise.all([runner.stop(), demoLogin?.stop()]).then(() => nats?.drain());
+    void Promise.all([runner.stop(), demoLogin?.stop(), demoFakes?.stop()]).then(() =>
+      nats?.drain(),
+    );
   });
 }

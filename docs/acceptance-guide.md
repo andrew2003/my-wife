@@ -62,6 +62,9 @@ xdg-open http://localhost:4100/demo-login             # 5. sign in as the demo a
 - A second made-up account, `newcomer@example.test` (locale `vi`), is in state `onboarding` with no
   setup step recorded. Open `http://localhost:4100/demo-login/onboarding` to sign in as it and land
   on `/onboarding`. Restarting step 3 puts it back to the start of setup.
+- A third made-up account, `connections@example.test`, has setup steps 1 and 2 done. Open
+  `http://localhost:4100/demo-login/connections` to start at step 3. The made-up API key and bot
+  values to type there are listed under "Manual demo" in `README.md`.
 - Rebuild the demo state at any time by stopping step 3 and starting it again; `pnpm demo:reset`
   previews it.
 - For English, build the web app with `UI_LANGUAGE=en pnpm --filter @my-wife/web build` (pages are

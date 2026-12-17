@@ -57,6 +57,22 @@ To see first-time setup, open `http://localhost:4100/demo-login/onboarding` inst
 signs in the made-up account `newcomer@example.test` (locale `vi`, state `onboarding`, no steps
 recorded) and lands on `/onboarding`. Restart step 3 to put it back to the start of setup.
 
+`http://localhost:4100/demo-login/connections` signs in `connections@example.test`, which has setup
+steps 1 and 2 done and opens at step 3. Everything there is made up and answered inside the runner,
+so none of it is a real secret and nothing reaches a provider:
+
+| Field                            | Value                                                                       |
+| -------------------------------- | --------------------------------------------------------------------------- |
+| API key                          | `sk-ant-demo-made-up-key` (Anthropic, 4 models; every other key is refused) |
+| Telegram bot token and username  | `1000000001:demo-made-up-bot-token`, `my_wife_demo_bot`                     |
+| Discord token and application id | `demo-made-up-discord-token`, `900000000000000001`                          |
+| Discord public key               | `765e36f138e80a624f0052736a158372f6ef518a035b1018e52cee53666c24a0`          |
+
+After the bot is accepted, play your part of the chat in another tab and type the code from the
+reply: for Telegram open `http://127.0.0.1:4101/telegram/start` (the Start button); for Discord open
+`http://127.0.0.1:4101/discord/link?endpoint=<the URL setup shows>` (the `/link` command). Camera
+and calendar work as in the rest of the demo.
+
 Keep `-H 127.0.0.1` in step 4: the demo signs in any email address without a password, and
 `next start` listens on all network interfaces by default.
 

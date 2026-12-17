@@ -25,6 +25,7 @@ import {
   createChannelServices,
   createPushFromEnv,
   InMemoryPushStore,
+  type PushService,
   webhookBaseUrl,
 } from "@my-wife/notify";
 import { createApp as rules, type RulesDeps } from "@my-wife/rules";
@@ -111,9 +112,14 @@ export type RunnerOptions = {
   ai?: Parameters<typeof ai>[1];
   /**
    * The chat bot routes are always mounted, in memory. These replace the Telegram and Discord
-   * servers (tests) and the clock.
+   * servers (tests, demo), the clock and web push (demo; by default read from the environment).
    */
-  notify?: { telegramBaseUrl?: string; discordBaseUrl?: string; now?: () => Date };
+  notify?: {
+    telegramBaseUrl?: string;
+    discordBaseUrl?: string;
+    now?: () => Date;
+    push?: PushService;
+  };
   /**
    * The ingest webhook is always mounted. Everything is in memory unless given here: an empty
    * sender map and template list, a user resolver that knows nobody, the real DKIM verifier and
@@ -279,11 +285,13 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         // In memory, so a random key is enough when none is configured.
         const secretKey = channelSecretKey(config.secretsMasterKey) ?? randomBytes(32);
         // Without VAPID keys in the environment the push routes answer an error code.
-        const push = createPushFromEnv(opts.env ?? process.env, {
-          secretKey,
-          store: new InMemoryPushStore(),
-          now: opts.notify?.now ?? (() => new Date()),
-        });
+        const push =
+          opts.notify?.push ??
+          createPushFromEnv(opts.env ?? process.env, {
+            secretKey,
+            store: new InMemoryPushStore(),
+            now: opts.notify?.now ?? (() => new Date()),
+          });
         const channels = createChannelServices({
           secretKey,
           publicBaseUrl: webhookBaseUrl((opts.env ?? process.env).WEB_URL),

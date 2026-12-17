@@ -6,7 +6,11 @@ import {
   describeDemoState,
   resetDemoState,
 } from "./demo-state";
-import { DEMO_ONBOARDING_EMAIL, seedOnboardingAccount } from "./demo-onboarding";
+import {
+  DEMO_CONNECTIONS_EMAIL,
+  DEMO_ONBOARDING_EMAIL,
+  seedOnboardingAccount,
+} from "./demo-onboarding";
 
 /**
  * `pnpm demo:reset`: rebuilds the demo state and prints it, including both linked channels.
@@ -31,7 +35,7 @@ export async function runDemoReset(env: Record<string, string | undefined>): Pro
       now,
     });
     await seedOnboardingAccount(store, now);
-    return `${describeDemoState(state)}\nonboarding user: ${DEMO_ONBOARDING_EMAIL}`;
+    return `${describeDemoState(state)}\nonboarding user: ${DEMO_ONBOARDING_EMAIL}\nsetup step 3 user: ${DEMO_CONNECTIONS_EMAIL}`;
   } finally {
     await close?.();
   }

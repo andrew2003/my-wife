@@ -6,12 +6,17 @@ import {
   demoStateStoreFromEnv,
   ensureDemoState,
 } from "./demo-state";
-import { DEMO_ONBOARDING_USER_ID, seedOnboardingAccount } from "./demo-onboarding";
+import {
+  DEMO_CONNECTIONS_USER_ID,
+  DEMO_ONBOARDING_USER_ID,
+  seedOnboardingAccount,
+} from "./demo-onboarding";
 import { sign } from "./e2e-session";
 
 export const DEMO_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000d3";
 export const DEMO_LOGIN_PORT = 4100;
 const DEMO_ONBOARDING_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000e2";
+const DEMO_CONNECTIONS_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000e4";
 const SESSION_DAYS = 30;
 const COOKIE = "mw_session";
 
@@ -32,8 +37,9 @@ export type DemoLoginOptions = {
 
 /**
  * Manual demo sign-in (#292): with DEMO_LOGIN=1 it resets the demo accounts in the given store,
- * saves one session each and serves GET /demo-login (the demo user) and GET
- * /demo-login/onboarding (the account before first-time setup) on 127.0.0.1. Each sets that
+ * saves one session each and serves GET /demo-login (the demo user), GET
+ * /demo-login/onboarding (the account before first-time setup) and GET /demo-login/connections
+ * (the account at setup step 3) on 127.0.0.1. Each sets that
  * session as the normal `mw_session` cookie and redirects to WEB_URL. Returns undefined when
  * the flag is unset. Throws at startup when NODE_ENV is production. A cookie value is only
  * ever sent in the Set-Cookie header of that response and is never logged.
@@ -60,13 +66,19 @@ export async function prepareDemoLogin(opts: DemoLoginOptions): Promise<DemoLogi
     });
     return sign({ sub: userId, sid: id, exp }, secret);
   };
+  // Where the Google sign-in sends an account that is still in setup.
+  const setupUrl = `${webUrl.replace(/\/$/, "")}/onboarding`;
   const logins = [
     { path: "/demo-login", value: await session(DEMO_USER_ID, DEMO_SESSION_ID), to: webUrl },
     {
       path: "/demo-login/onboarding",
       value: await session(DEMO_ONBOARDING_USER_ID, DEMO_ONBOARDING_SESSION_ID),
-      // Where the Google sign-in sends an account that is still in setup.
-      to: `${webUrl.replace(/\/$/, "")}/onboarding`,
+      to: setupUrl,
+    },
+    {
+      path: "/demo-login/connections",
+      value: await session(DEMO_CONNECTIONS_USER_ID, DEMO_CONNECTIONS_SESSION_ID),
+      to: setupUrl,
     },
   ];
 
