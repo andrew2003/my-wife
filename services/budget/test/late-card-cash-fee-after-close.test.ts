@@ -350,3 +350,34 @@ describe("edges", () => {
     },
   );
 });
+
+describe("the balance check around a late card payment or cash withdrawal", () => {
+  const cases = ASKED.flatMap((kind) =>
+    (["closed", "closing", "replaced"] as const).flatMap((state) =>
+      (["open", "answer", "deadline"] as const).map((by) => ({ kind, state, by })),
+    ),
+  );
+
+  it.each(cases)("$kind, $state cycle, question $by: counts it once", async (c) => {
+    const s = await setup();
+    const account = s.r.accounts.find((a) => a.code === "MAIN")!;
+    const snapshot = async (balanceVnd: number, takenAt: string) => {
+      const res = await s.app.inject({
+        method: "POST",
+        url: "/budget/balance-snapshots",
+        headers: { "x-user-id": "u1" },
+        payload: { bankAccountId: account.id, balanceVnd, takenAt },
+      });
+      expect(res.statusCode).toBeLessThan(300);
+    };
+    await snapshot(5_000_000, "2026-03-24T03:00:00.000Z");
+    const cycleId = await end(s, c.state);
+    await s.app.onReceiptParsed(mail(c.kind, 300_000));
+    if (c.by === "answer") await answer(s, cycleId);
+    if (c.by === "deadline") await deadline(s);
+
+    await snapshot(4_700_000, "2026-04-05T03:00:00.000Z");
+
+    expect(ofType(s, "balance.discrepancy_found")).toEqual([]);
+  });
+});

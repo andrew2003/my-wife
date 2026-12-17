@@ -93,6 +93,22 @@ function heldOutflows(record: SampleBudgetRecord): Movement[] {
 }
 
 /**
+ * A late foreign card payment or cash withdrawal still waiting for its category (MW-446) is in
+ * neither the ledger nor the held list, but its bank mail explains the money. Once booked it is a
+ * transaction, so it is left out here.
+ */
+function askedOutflows(record: SampleBudgetRecord): Movement[] {
+  return record.anomalies.flatMap(({ bookAs, state, receipt }): Movement[] => {
+    if (!bookAs || state !== "open") return [];
+    const ref = receipt.bankTransactionRef;
+    if (record.transactions.some((t) => t.bankTransactionRef === ref)) return [];
+    const hint = receipt.bankAccountHint.trim().toUpperCase();
+    const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
+    return account ? [{ ...receipt, bankAccountId: account.id }] : [];
+  });
+}
+
+/**
  * Pure: `expected = previous snapshot + inflows - outflows` of the account for transactions
  * and funding receipts after the previous snapshot up to and including the new one (spec 10
  * section 9). The gap exceeds the tolerance only when strictly larger.
@@ -178,7 +194,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
         bankAccountId: b.bankAccountId,
         previous,
         actual: b,
-        transactions: [...record.transactions, ...heldOutflows(record)],
+        transactions: [...record.transactions, ...heldOutflows(record), ...askedOutflows(record)],
         fundings: record.fundings,
         toleranceVnd,
       });
