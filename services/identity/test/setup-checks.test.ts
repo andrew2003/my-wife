@@ -202,6 +202,8 @@ describe("time zone confirmation", () => {
     });
   async function allButZone(app: App, headers: Headers) {
     await grantCamera(app, headers);
+    await postStep(app, headers, "receipt_email_commitment");
+    await postStep(app, headers, "forwarding_confirmation");
     await postStep(app, headers, "sign_contract");
   }
 

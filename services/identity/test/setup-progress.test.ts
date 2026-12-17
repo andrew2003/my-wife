@@ -57,9 +57,14 @@ const step = (app: App, headers: Record<string, string>, name: string, skipped =
     payload: { step: name, skipped },
   });
 const confirmZone = (app: App, headers: Record<string, string>) => step(app, headers, "time_zone");
+async function recordBankMailItems(app: App, headers: Record<string, string>) {
+  await step(app, headers, "receipt_email_commitment");
+  await step(app, headers, "forwarding_confirmation");
+}
 
 async function completeRequired(app: App, headers: Record<string, string>) {
   await confirmZone(app, headers);
+  await recordBankMailItems(app, headers);
   await app.inject({
     method: "POST",
     url: "/consents",
@@ -86,6 +91,8 @@ describe("setup progress", () => {
       llm_key: true,
       time_zone: true,
       notifications_camera_install: true,
+      receipt_email_commitment: true,
+      forwarding_confirmation: true,
       mail_forwarding: true,
       sign_contract: true,
     });
@@ -118,6 +125,7 @@ describe("finishing setup", () => {
     const { app, store } = setup();
     const { id, headers } = await account(app);
     await confirmZone(app, headers);
+    await recordBankMailItems(app, headers);
     const skip = await step(app, headers, "sign_contract", true);
     expect(skip.statusCode).toBe(400);
     expect(skip.json().error.code).toBe("identity.step_required");
