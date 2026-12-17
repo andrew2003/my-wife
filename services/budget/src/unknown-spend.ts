@@ -1,6 +1,14 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
 import { heldReceiptOf } from "./held-receipts";
-import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import {
+  announceLateOverspends,
+  endedCycleFor,
+  endedViewOf,
+  hasEndedCycle,
+  isEndedCycle,
+  lateSpendOptions,
+} from "./late-spend";
+import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
 import {
   getCategoryBalances,
   isGapSpend,
@@ -42,6 +50,11 @@ export interface AnomalyRecord {
   resolvedByDeadline?: boolean;
   /** The category the user chose while it could not be booked yet; the job books it first. */
   answeredCategoryId?: string;
+  /**
+   * Set when its mail arrived after its cycle had left `running`: `cycleId` is that ended cycle,
+   * and booking it also recomputes its weeks and surplus (spec 10 section 8).
+   */
+  lateBooking?: true;
   /** Set when it was closed without booking: it must not, or can no longer, be booked. */
   closedReason?: CloseReason;
 }
@@ -152,30 +165,46 @@ export function acceptsSettlement(state: SampleBudgetRecord["cycle"]["state"]): 
   return state === "running" || state === "closing";
 }
 
+type AnomalyRecordScope = Pick<
+  SampleBudgetRecord,
+  "cycle" | "transactions" | "testReceiptIds" | "categories" | "pastCycles" | "cycleCloses"
+>;
+
+/**
+ * Pure: the record as seen by the cycle an anomaly is booked into: the ended one for a late
+ * anomaly, else the record itself.
+ */
+function cycleViewOf<R extends AnomalyRecordScope>(record: R, anomaly: AnomalyRecord): R {
+  if (!anomaly.lateBooking) return record;
+  return (endedViewOf(record as unknown as SampleBudgetRecord, anomaly.cycleId) ??
+    record) as unknown as R;
+}
+
 /**
  * Pure: why a reply to this open anomaly would be refused whatever the category (the conditions
  * of `resolveAnomaly`): it is a test check receipt, its bank reference is already booked, it is
- * from another cycle, or the cycle is neither running nor closing. Undefined when a reply can book it.
+ * from another cycle, or the cycle is neither running nor closing. A late anomaly is booked to its
+ * ended cycle whatever the current one does. Undefined when a reply can book it.
  */
 export function unbookableReason(
-  record: Pick<SampleBudgetRecord, "cycle" | "transactions" | "testReceiptIds">,
+  record: AnomalyRecordScope,
   anomaly: AnomalyRecord,
 ): UnbookableReason | undefined {
   if (record.testReceiptIds?.includes(anomaly.receiptId)) return "test_receipt";
   const ref = anomaly.receipt.bankTransactionRef;
   if (record.transactions.some((t) => t.bankTransactionRef === ref)) return "already_booked";
+  if (anomaly.lateBooking) {
+    const ended = isEndedCycle(record as SampleBudgetRecord, anomaly.cycleId);
+    return ended ? undefined : "earlier_cycle";
+  }
   if (anomaly.cycleId !== record.cycle.id) return "earlier_cycle";
   return acceptsSettlement(record.cycle.state) ? undefined : "cycle_not_running";
 }
 
 /** Pure: the categories an answer to this open anomaly would book; none when it is unbookable. */
-export function answerableCategories<C extends { kind: string }>(
-  record: Pick<SampleBudgetRecord, "cycle" | "transactions" | "testReceiptIds"> & {
-    categories: readonly C[];
-  },
-  anomaly: AnomalyRecord,
-): C[] {
-  return unbookableReason(record, anomaly) ? [] : offeredCategories(record.categories);
+export function answerableCategories(record: AnomalyRecordScope, anomaly: AnomalyRecord) {
+  if (unbookableReason(record, anomaly)) return [];
+  return offeredCategories(cycleViewOf(record, anomaly).categories);
 }
 
 /**
@@ -227,6 +256,14 @@ export function createResolutionAnnouncer(
     const a = record?.anomalies.find((x) => x.id === anomalyId);
     if (!record || !a || a.state !== "resolved" || a.resolvedAnnounced) return;
     const txn = record.transactions.find((t) => t.id === a.transactionId);
+    if (txn && a.lateBooking) {
+      await announceLateOverspends(deps, userId, txn.cycleId, at);
+      // Another sender may hold one of them: stay owed until all are out.
+      const owed = (await deps.store.find(userId))?.overspends.some(
+        (o) => o.cycleId === txn.cycleId && !o.announced,
+      );
+      if (owed) return;
+    }
     if (txn && !txn.announced) {
       await deps.publish(txnRecordedEvent(userId, txn));
       await deps.store.markTransactionAnnounced(userId, txn.id);
@@ -280,6 +317,8 @@ export interface UnknownDeadlineDeps {
   isReceiptRejected?: UnknownSpendDeps["isReceiptRejected"];
   /** Shared with the answer handlers so one anomaly is never announced twice at once. */
   announce?: ReturnType<typeof createResolutionAnnouncer>;
+  /** Used to book a late anomaly into its ended cycle. */
+  readSettings?: UnknownSpendDeps["readSettings"];
 }
 
 /**
@@ -322,18 +361,15 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
         await deps.store.closeAnomaly(userId, anomaly.id, now, "receipt_rejected");
         continue;
       }
-      const chosen = offeredCategories(record.categories).find(
+      const view = cycleViewOf(record, anomaly);
+      const chosen = offeredCategories(view.categories).find(
         (c) => c.id === anomaly.answeredCategoryId,
       );
       // A choice that is no longer offered counts as no answer.
       const category =
         chosen ??
         (Date.parse(anomaly.expiresAt) <= now.getTime()
-          ? pickWantCategory(
-              record.categories,
-              getCategoryBalances(record),
-              anomaly.receipt.amountVnd,
-            )
+          ? pickWantCategory(view.categories, getCategoryBalances(view), anomaly.receipt.amountVnd)
           : undefined);
       if (!category) continue;
       const txn = bookAnomalyTransaction(record, anomaly, category, deps.newId());
@@ -344,6 +380,7 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
         txn,
         now,
         chosen ? "answer" : "deadline",
+        anomaly.lateBooking && lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
       );
       if (result === "resolved") booked += 1;
     }
@@ -397,7 +434,8 @@ export function createUnknownDeadlineSweep(deps: {
  * publish is retried by the next delivery of the same event.
  */
 export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
-  const offered = (record: SampleBudgetRecord) => offeredCategories(record.categories);
+  const offered = (record: SampleBudgetRecord, a: AnomalyRecord) =>
+    offeredCategories(cycleViewOf(record, a).categories);
   const announce = deps.announce ?? createResolutionAnnouncer(deps);
 
   const announceOpened = async (userId: string, record: SampleBudgetRecord, a: AnomalyRecord) => {
@@ -406,7 +444,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
       kind: ASK_KIND,
       subjectRef: `anomaly:${a.id}`,
       // Category names are user data (already localized at creation), used as labels.
-      options: offered(record).map((c) => ({ value: c.id, labelKey: c.name })),
+      options: offered(record, a).map((c) => ({ value: c.id, labelKey: c.name })),
       expiresAt: a.expiresAt,
       params: { amountVnd: a.receipt.amountVnd, anomalyId: a.id },
     };
@@ -444,65 +482,95 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     const { payload } = event as EventEnvelope<"receipt.unknown">;
     const record = await deps.store.find(event.userId);
     if (!record || record.testReceiptIds?.includes(payload.receiptId)) return;
-    if (record.cycle.state !== "running") {
-      const known = record.anomalies.find((a) => a.receiptId === payload.receiptId);
-      // Kept without reading its facts: nothing new is opened outside a running cycle.
-      if (!known) await keep(event.userId, record, payload.receiptId);
-      // Opened while running, but its publish failed: the question can still be answered.
-      else if (known.state === "open" && !known.openedAnnounced) {
-        if (!unbookableReason(record, known)) await announceOpened(event.userId, record, known);
-      }
-      return;
-    }
-
+    const running = record.cycle.state === "running";
     let anomaly = record.anomalies.find((a) => a.receiptId === payload.receiptId);
     if (!anomaly) {
-      const receipt = await deps.readReceipt(event.userId, payload.receiptId);
-      if (!receipt || receipt.direction !== "out" || receipt.amountVnd <= 0) return;
+      // Kept without reading its facts: no cycle can take it.
+      if (!running && !hasEndedCycle(record)) {
+        await keep(event.userId, record, payload.receiptId);
+        return;
+      }
+      let receipt: UnknownReceipt | undefined;
+      try {
+        receipt = await deps.readReceipt(event.userId, payload.receiptId);
+      } catch (err) {
+        // Listed at once; the redelivery asks again, as it may belong to an ended cycle.
+        if (!running) await keep(event.userId, record, payload.receiptId);
+        throw err;
+      }
+      if (!receipt || receipt.direction !== "out" || receipt.amountVnd <= 0) {
+        if (!running) await keep(event.userId, record, payload.receiptId);
+        return;
+      }
       // Booked before this delivery (another mail, or a confirmed read): nothing to ask.
       const ref = receipt.bankTransactionRef;
       if (record.transactions.some((t) => t.bankTransactionRef === ref)) return;
-      // From before the cycle opened: asking would put it into this cycle, so it is only kept.
-      if (isGapSpend(record.cycle, receipt)) {
-        await keep(event.userId, record, payload.receiptId, receipt);
-        return;
-      }
-      const settings = (await deps.readSettings?.(event.userId)) ?? {};
-      const raw = settings["budget.unknown_deadline_hours"];
-      const hours =
-        Number.isSafeInteger(raw) && (raw as number) > 0
-          ? (raw as number)
-          : SETTINGS["budget.unknown_deadline_hours"].default;
-      const at = deps.now();
-      const id = deps.newId();
-      const opened = await deps.store.openAnomaly(
-        event.userId,
-        {
-          id,
-          kind: "unknown_receipt",
-          receiptId: payload.receiptId,
-          cycleId: record.cycle.id,
-          questionId: `q-${id}`,
-          expiresAt: new Date(at.getTime() + hours * HOUR_MS).toISOString(),
-          receipt,
-          state: "open",
-          resolvedCategoryId: null,
-          transactionId: null,
-          openedAnnounced: false,
-          resolvedAnnounced: false,
-        },
-        at,
-      );
-      if (opened === "not_running") {
-        const current = (await deps.store.find(event.userId)) ?? record;
-        await keep(event.userId, current, payload.receiptId, receipt);
-        return;
-      }
-      anomaly = opened.anomaly;
+      const opened = await open(event.userId, record, payload.receiptId, receipt);
+      if (!opened) return;
+      anomaly = opened;
+    } else if (!running && unbookableReason(record, anomaly)) {
+      return;
     }
     // Also for a duplicate: a first delivery whose publish failed leaves events owed.
-    if (anomaly.state === "open" && !anomaly.openedAnnounced)
-      await announceOpened(event.userId, record, anomaly);
+    if (anomaly.state === "open" && !anomaly.openedAnnounced) {
+      const current = (await deps.store.find(event.userId)) ?? record;
+      await announceOpened(event.userId, current, anomaly);
+    }
+  }
+
+  /**
+   * Opens the question for an unknown purchase: in the ended cycle it was made in, else in the
+   * running cycle. Otherwise, or from before the running cycle opened, the receipt is only kept
+   * and undefined is returned.
+   */
+  async function open(
+    userId: string,
+    record: SampleBudgetRecord,
+    receiptId: string,
+    receipt: UnknownReceipt,
+  ): Promise<AnomalyRecord | undefined> {
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const ended = endedCycleFor(record, receipt.occurredAt, timeZoneFrom(settings));
+    const running = record.cycle.state === "running";
+    // Asking about gap spending would put it into this cycle.
+    if (!ended && (!running || isGapSpend(record.cycle, receipt))) {
+      await keep(userId, record, receiptId, running ? receipt : undefined);
+      return undefined;
+    }
+    const raw = settings["budget.unknown_deadline_hours"];
+    const hours =
+      Number.isSafeInteger(raw) && (raw as number) > 0
+        ? (raw as number)
+        : SETTINGS["budget.unknown_deadline_hours"].default;
+    const at = deps.now();
+    const id = deps.newId();
+    const opened = await deps.store.openAnomaly(
+      userId,
+      {
+        id,
+        kind: "unknown_receipt",
+        receiptId,
+        cycleId: ended?.cycle.id ?? record.cycle.id,
+        questionId: `q-${id}`,
+        expiresAt: new Date(at.getTime() + hours * HOUR_MS).toISOString(),
+        receipt,
+        state: "open",
+        resolvedCategoryId: null,
+        transactionId: null,
+        openedAnnounced: false,
+        resolvedAnnounced: false,
+        ...(ended ? { lateBooking: true as const } : {}),
+      },
+      at,
+    );
+    if (opened !== "not_running") return opened.anomaly;
+    const current = (await deps.store.find(userId)) ?? record;
+    // The cycle left `running` during this delivery: the purchase is now a late one.
+    if (!ended && endedCycleFor(current, receipt.occurredAt, timeZoneFrom(settings))) {
+      return open(userId, current, receiptId, receipt);
+    }
+    await keep(userId, current, receiptId, receipt);
+    return undefined;
   }
 
   /** When the check fails, the choice is kept for the deadline job: a chat reply comes once. */
@@ -511,7 +579,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
       return await deps.isReceiptRejected?.(userId, anomaly.receiptId);
     } catch (err) {
       const record = await deps.store.find(userId);
-      if (record && offered(record).some((c) => c.id === categoryId)) {
+      if (record && offered(record, anomaly).some((c) => c.id === categoryId)) {
         await deps.store.recordAnomalyAnswer(userId, anomaly.id, categoryId, deps.now());
       }
       throw err;
@@ -539,7 +607,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
         await announce(userId, anomaly.id, deps.now());
         return { status: "receipt_rejected" };
       }
-      const category = offered(record).find((c) => c.id === categoryId);
+      const category = offered(record, anomaly).find((c) => c.id === categoryId);
       if (!category) return { status: "category_not_offered" };
       const txn = bookAnomalyTransaction(record, anomaly, category, deps.newId());
       const result = await deps.store.resolveAnomaly(
@@ -548,6 +616,8 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
         category.id,
         txn,
         deps.now(),
+        "answer",
+        anomaly.lateBooking && lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
       );
       if (result === "not_found" || result === "not_running") return { status: result };
       if (result === "resolved") {
