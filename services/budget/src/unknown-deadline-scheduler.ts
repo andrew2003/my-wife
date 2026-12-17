@@ -1,6 +1,7 @@
 /**
  * Decides only when the unknown-deadline sweep runs (ADR 0003): one repeating BullMQ job without
- * data. The ledger is the truth, so losing Redis or restarting loses nothing.
+ * data. The ledger is the truth, so losing Redis or restarting loses no work; the job itself is
+ * registered again on a timer, because Redis can lose it while this process keeps running.
  */
 import { Queue, Worker, type ConnectionOptions } from "bullmq";
 
@@ -8,6 +9,8 @@ const QUEUE = "budget-unknown-deadline";
 const SCHEDULER_ID = "unknown-deadline";
 /** How often due anomalies are looked for; a technical tick, not a user rule. */
 const TICK_MS = 60_000;
+/** How often the job is registered again; a technical tick. */
+const REGISTER_MS = 5 * 60_000;
 
 export interface UnknownDeadlineSchedulerOptions {
   redisUrl: string;
@@ -53,16 +56,26 @@ export function startUnknownDeadlineScheduler(opts: UnknownDeadlineSchedulerOpti
   );
   worker.on("error", report);
   worker.on("failed", (_job, err) => report(err));
-  queue
-    .upsertJobScheduler(
-      SCHEDULER_ID,
-      { every: TICK_MS },
-      { name: "run", opts: { removeOnComplete: true, removeOnFail: true } },
-    )
-    .catch(report);
+  // Registering is idempotent. One call at a time, so none pile up while Redis is away.
+  let registering = false;
+  const register = () => {
+    if (registering) return;
+    registering = true;
+    queue
+      .upsertJobScheduler(
+        SCHEDULER_ID,
+        { every: TICK_MS },
+        { name: "run", opts: { removeOnComplete: true, removeOnFail: true } },
+      )
+      .catch(report)
+      .finally(() => (registering = false));
+  };
+  register();
+  const registerTimer = setInterval(register, REGISTER_MS);
 
   return {
     async stop(): Promise<void> {
+      clearInterval(registerTimer);
       // Forced after a failure, so a shutdown never waits for a lost Redis; a repeat is safe.
       await worker.close(reported);
       await queue.close();

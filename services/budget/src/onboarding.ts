@@ -51,6 +51,7 @@ export interface AuditRecord {
     | "sample_budget_generated"
     | "account_code_changed"
     | "account_email_confirmed"
+    | "test_receipt_recorded"
     | "account_added"
     | "account_updated"
     | "account_deleted"
@@ -401,7 +402,7 @@ export interface SampleBudgetStore {
    * Remembers that this receipt answered the test check of the user's own account, so it is never
    * booked as unknown spend. A repeat or an account of another user changes nothing.
    */
-  recordTestReceipt(userId: string, accountId: string, receiptId: string): Promise<void>;
+  recordTestReceipt(userId: string, accountId: string, receiptId: string, at: Date): Promise<void>;
   /** The users with an open anomaly, or with a deadline or close result not yet announced. */
   listUnknownDeadlineUsers(): Promise<string[]>;
   /** The resolved anomalies of all users whose events are not fully published yet. */
@@ -1059,11 +1060,17 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     });
   }
 
-  async recordTestReceipt(userId: string, accountId: string, receiptId: string) {
+  async recordTestReceipt(userId: string, accountId: string, receiptId: string, at: Date) {
     const r = this.records.get(userId);
     if (!r?.accounts.some((a) => a.id === accountId)) return;
     if (r.testReceiptIds?.includes(receiptId)) return;
     r.testReceiptIds = [...(r.testReceiptIds ?? []), receiptId];
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "test_receipt_recorded",
+      detail: { accountId, receiptId },
+    });
   }
 
   async listUnknownDeadlineUsers() {

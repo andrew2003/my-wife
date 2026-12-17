@@ -49,7 +49,7 @@ export function createTestReadHandler(deps: { store: SampleBudgetStore; now: () 
   return async function onTestRead(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.test_read") return;
     const { bankAccountId, receiptId } = (event as EventEnvelope<"receipt.test_read">).payload;
-    await deps.store.recordTestReceipt(event.userId, bankAccountId, receiptId);
+    await deps.store.recordTestReceipt(event.userId, bankAccountId, receiptId, deps.now());
     await deps.store.confirmAccountEmail(event.userId, bankAccountId, deps.now(), receiptId);
   };
 }

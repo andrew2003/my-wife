@@ -78,6 +78,28 @@ describe("unknown-deadline scheduler (#1000)", () => {
     expect(bull.closed).toEqual(["worker", "queue"]);
   });
 
+  it("registers the job again on a timer, so it returns after Redis loses its data", async () => {
+    vi.useFakeTimers();
+    try {
+      const scheduler = startUnknownDeadlineScheduler({
+        redisUrl: "redis://localhost:6379",
+        keyPrefix: "",
+        run: async () => undefined,
+        now: () => NOW,
+        log,
+      });
+      expect(bull.schedulers).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(bull.schedulers).toHaveLength(2);
+      expect(bull.schedulers[1]).toEqual(bull.schedulers[0]);
+      await scheduler.stop();
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(bull.schedulers).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("logs a lost Redis connection once, not on every reconnect attempt", async () => {
     log.error.mockClear();
     const scheduler = startUnknownDeadlineScheduler({

@@ -8,9 +8,13 @@ const handles = vi.hoisted(() => new Map<string, unknown>());
 const published = vi.hoisted(() => [] as { type: string }[]);
 const ledger = vi.hoisted(() => ({ store: undefined as unknown }));
 
-// The scheduler needs Redis; its wiring has its own test.
+// The scheduler needs Redis: it is replaced, and what main.ts hands to it is kept.
+const scheduled = vi.hoisted(() => ({ run: undefined as undefined | ((now: Date) => unknown) }));
 vi.mock("../src/unknown-deadline-scheduler", () => ({
-  startUnknownDeadlineScheduler: () => ({ stop: async () => undefined }),
+  startUnknownDeadlineScheduler: (opts: { run: (now: Date) => unknown }) => {
+    scheduled.run = opts.run;
+    return { stop: async () => undefined };
+  },
 }));
 
 vi.mock("@my-wife/service-kit", async (importOriginal) => ({
@@ -153,5 +157,12 @@ describe("budget container reads unknown receipts (#993)", () => {
       { receiptId: "r-known", state: "open", receipt: { amountVnd: 90_000 } },
     ]);
     expect(published.map((e) => e.type)).toEqual(["anomaly.opened", "ask.budget_category"]);
+  });
+
+  it("gives the scheduler the job that books unknown spend past its deadline", async () => {
+    await scheduled.run!(new Date(Date.now() + 48 * 3_600_000));
+
+    expect(await anomalies()).toMatchObject([{ state: "resolved", resolvedByDeadline: true }]);
+    expect(published.map((e) => e.type)).toContain("anomaly.resolved");
   });
 });
