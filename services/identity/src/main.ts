@@ -1,7 +1,7 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats, createDb, subject } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
-import { createDrizzleStore } from "./drizzle-store";
+import { createPersistentStores } from "./drizzle-store";
 import { createGoogleSignInFromEnv } from "./google-sign-in";
 import { migrate } from "./migrate";
 import { createSetupChecks } from "./setup-checks";
@@ -17,7 +17,7 @@ const { db, close } = createDb(config.databaseUrl);
 await migrate(db);
 const app = await createApp(config, {
   nats,
-  store: createDrizzleStore(db),
+  ...createPersistentStores(db),
   publish: (event) =>
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event)),
   googleSignIn,

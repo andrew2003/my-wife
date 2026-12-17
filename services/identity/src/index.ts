@@ -3,7 +3,11 @@ export type { ChecklistChecks } from "./checklist";
 export { createSetupChecks, type SetupCheckOptions } from "./setup-checks";
 export type { PenaltyPort, PenaltySummary } from "./deletion";
 export { createMemoryStore, type IdentityStore, type SessionRecord } from "./store";
-export { createDrizzleStore } from "./drizzle-store";
+export {
+  createDrizzleStore,
+  createDrizzleConsentStore,
+  createPersistentStores,
+} from "./drizzle-store";
 export {
   createConsentStore,
   effectiveSupervisionLevel,

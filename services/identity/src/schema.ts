@@ -1,6 +1,8 @@
 import {
+  bigint,
   boolean,
   index,
+  integer,
   jsonb,
   primaryKey,
   text,
@@ -104,4 +106,30 @@ export const secrets = identity.table(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.kind] })],
+);
+
+export const consents = identity.table(
+  "consents",
+  {
+    userId: text("user_id").notNull(),
+    kind: text("kind").notNull(),
+    textVersion: integer("text_version").notNull(),
+    grantedAt: timestamp("granted_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.kind] })],
+);
+
+export const consentAudit = identity.table(
+  "consent_audit",
+  {
+    id: text("id").primaryKey(),
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+    userId: text("user_id").notNull(),
+    kind: text("kind").notNull(),
+    action: text("action").notNull(),
+    textVersion: integer("text_version").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("consent_audit_user_idx").on(t.userId, t.seq)],
 );

@@ -86,7 +86,7 @@ export const SERVICE_NAME = "identity";
 
 export type IdentityDeps = ServiceDeps & {
   store?: IdentityStore;
-  /** Consents and their audit trail; in memory until the Drizzle store lands. */
+  /** Consents and their audit trail; in memory unless a persistent store is passed. */
   consentStore?: ConsentStore;
   /** Open (suspended or due) penalties of a user, from `rules`. Without it none are assumed. */
   penalties?: PenaltyPort;

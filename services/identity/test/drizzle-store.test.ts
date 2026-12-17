@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { createDb } from "@my-wife/service-kit";
-import { createDrizzleStore } from "../src/drizzle-store";
+import { loadConfig } from "@my-wife/config";
+import { createApp } from "../src/app";
+import { createDrizzleStore, createPersistentStores } from "../src/drizzle-store";
 import { migrate } from "../src/migrate";
 
 const url = process.env.DATABASE_URL;
@@ -169,5 +171,85 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
       ]),
     ).rejects.toThrow();
     expect(await store.getSettingOverrides("u8")).toEqual({});
+  });
+
+  /** One service process: a fresh pool and app over the same database, wired as main.ts does. */
+  async function start() {
+    const database = createDb(url!);
+    const stores = createPersistentStores(database.db);
+    const app = createApp(loadConfig({ SESSION_SECRET: "x".repeat(32) }), stores);
+    const call = async (
+      method: "GET" | "POST" | "DELETE",
+      path: string,
+      userId: string,
+      payload?: object,
+    ) => {
+      const res = await app.inject({
+        method,
+        url: path,
+        headers: { "x-user-id": userId },
+        ...(payload ? { payload } : {}),
+      });
+      return res.json().data;
+    };
+    const cameraDone = async (userId: string) =>
+      (await call("GET", "/onboarding/checklist", userId)).items.find(
+        (i: { step: string }) => i.step === "notifications_camera_install",
+      ).status === "done";
+    const stop = async () => void (await app.close(), await database.close());
+    return { call, cameraDone, stop, consents: stores.consentStore };
+  }
+
+  const grant = (service: Awaited<ReturnType<typeof start>>, userId: string) =>
+    service.call("POST", "/consents", userId, { kind: "camera", textVersion: 1 });
+
+  it("still reports a granted consent after a restart", async () => {
+    const first = await start();
+    const granted = await grant(first, "c1");
+    await first.stop();
+
+    const second = await start();
+    expect((await second.call("GET", "/consents", "c1")).consents).toEqual([granted.consent]);
+    expect(await second.call("GET", "/consents/camera/check", "c1")).toMatchObject({
+      granted: true,
+      textVersion: 1,
+    });
+    expect(await second.cameraDone("c1")).toBe(true);
+    // Another user sees nothing.
+    expect((await second.call("GET", "/consents", "c2")).consents).toEqual([]);
+    expect((await second.call("GET", "/consents/audit", "c2")).audit).toEqual([]);
+    expect(await second.cameraDone("c2")).toBe(false);
+    await second.stop();
+  });
+
+  it("keeps a revoked consent revoked after a restart, with its audit trail", async () => {
+    const first = await start();
+    await grant(first, "c3");
+    await first.call("DELETE", "/consents/camera", "c3");
+    await first.stop();
+
+    const second = await start();
+    expect(await second.call("GET", "/consents/camera/check", "c3")).toMatchObject({
+      granted: false,
+      reason: "revoked",
+    });
+    expect(await second.cameraDone("c3")).toBe(false);
+    const [consent] = (await second.call("GET", "/consents", "c3")).consents;
+    expect(consent.revokedAt).toEqual(expect.any(String));
+    const { audit } = await second.call("GET", "/consents/audit", "c3");
+    expect(audit.map((a: { action: string }) => a.action)).toEqual(["granted", "revoked"]);
+    await second.stop();
+  });
+
+  it("removes only that user's consents and audit trail on account deletion", async () => {
+    const service = await start();
+    await grant(service, "c4");
+    await grant(service, "c5");
+    await service.consents.deleteAll("c4");
+    expect(await service.consents.list("c4")).toEqual([]);
+    expect(await service.consents.listAudit("c4")).toEqual([]);
+    expect(await service.consents.list("c5")).toHaveLength(1);
+    expect(await service.consents.listAudit("c5")).toHaveLength(1);
+    await service.stop();
   });
 });
