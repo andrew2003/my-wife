@@ -31,6 +31,7 @@ async function onStarted(deps: MonitorDeps, userId: string, p: EventPayload<"ses
     endedAt: null,
     lastHeartbeatAt: p.startedAt,
     awaitingHeartbeat: true,
+    followsSchedule: true,
   });
   if (previous) await endMonitoring(deps, userId, previous.id);
   await deps.publish(
@@ -85,7 +86,10 @@ async function onResumed(deps: MonitorDeps, userId: string, p: EventPayload<"ses
   s.resumedAt = p.resumedAt;
   // The resume is a sign of life: absence counts from here.
   if (Date.parse(p.resumedAt) > Date.parse(s.lastHeartbeatAt)) s.lastHeartbeatAt = p.resumedAt;
-  const b = openBreaks(deps, s.id).find((open) => open.kind === "schedule");
+  // Only a pause the resume can belong to: a late resume of an earlier one ends no newer pause.
+  const b = openBreaks(deps, s.id).find(
+    (open) => open.kind === "schedule" && Date.parse(open.startedAt) <= Date.parse(p.resumedAt),
+  );
   if (!b) return;
   b.endedAt = p.resumedAt;
   await announceBreakEnd(deps, b);

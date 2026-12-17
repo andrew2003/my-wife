@@ -15,6 +15,7 @@ import {
   type ReasonTicketStateSchema,
 } from "@my-wife/contracts";
 import type { SupervisionStore } from "./tapering";
+import type { FocusSessionStatus } from "./readers";
 import { decideReasonOutcome, localWeekStart } from "./reason-quota";
 
 type Profile = (typeof MonitoringProfileSchema)["_output"];
@@ -41,6 +42,8 @@ export interface MonitoringSession {
    * heartbeat to miss. The first heartbeat of a monitored profile clears it.
    */
   awaitingHeartbeat?: boolean;
+  /** Set on a session opened from `session.started`; `schedule` knows whether it still runs. */
+  followsSchedule?: boolean;
   /** Time of the latest resume of the focus session; a pause from before it is over. */
   resumedAt?: string;
 }
@@ -272,6 +275,8 @@ export interface MonitorDeps {
   sendUrgent: (message: OutboundMessage) => Promise<void>;
   /** Declared incidents and platform outages that apply to the user; none until wired. */
   listOutages: (userId: string) => Promise<readonly Outage[]>;
+  /** Asks `schedule` about a focus session; absent where `monitor` runs alone. */
+  readFocusSession?: (userId: string, sessionId: string) => Promise<FocusSessionStatus>;
   /** Monitored blocks whose start has passed and that are still worth checking; none until schedule is wired. */
   listMonitoredBlocks: (now: Date) => Promise<readonly MonitoredBlock[]>;
 }
@@ -666,12 +671,23 @@ function openTicket(deps: MonitorDeps, ticket: ReasonTicket, message: MessageRef
   });
 }
 
+/** During a break the gap starts at the end of the allowed break (never retroactive). */
+const lastSignOfLife = (deps: MonitorDeps, s: MonitoringSession) =>
+  openBreaks(deps, s.id).reduce(
+    (last, b) => (Date.parse(b.allowedUntil) > Date.parse(last) ? b.allowedUntil : last),
+    s.lastHeartbeatAt,
+  );
+
 /**
  * Idempotent job. For every active session with no heartbeat for the configured gap it opens one
  * reason ticket and stores one urgent message. `fault.detected` is emitted when the ticket opens
  * (type `camera_off`, reason `none`), so the fault is `pending_reason` from the first second. The
  * event goes out before any state changes, so a failed publish is retried by the next run with the
  * same event id. `now` is a parameter; this code never reads the system clock.
+ *
+ * The gap of a focus session is confirmed with `schedule` first: a session it no longer runs (the
+ * end was lost in a restart) is closed without a fault, and time it reports as paused does not
+ * count. While `schedule` cannot be asked, nothing opens.
  */
 export async function runGapCheck(
   deps: MonitorDeps,
@@ -682,14 +698,18 @@ export async function runGapCheck(
     if (s.awaitingHeartbeat) continue;
     try {
       const seconds = await gapSeconds(deps, s.userId);
-      // During a break the gap starts at the end of the allowed break (never retroactive).
-      const lastSign = openBreaks(deps, s.id).reduce(
-        (last, b) => (Date.parse(b.allowedUntil) > Date.parse(last) ? b.allowedUntil : last),
-        s.lastHeartbeatAt,
-      );
+      const lastSign = lastSignOfLife(deps, s);
       if (now.getTime() - Date.parse(lastSign) < seconds * SECOND_MS) continue;
       const signalRef = `heartbeat_lost-${s.id}-${lastSign}`;
       if (deps.state.tickets.hasRef(signalRef)) continue;
+      if (s.followsSchedule && deps.readFocusSession) {
+        const status = await deps.readFocusSession(s.userId, s.id);
+        if (status === "over") await endMonitoring(deps, s.userId, s.id);
+        if (status === "paused") s.lastHeartbeatAt = now.toISOString();
+        // Also when a heartbeat or the end arrived while asking.
+        if (status !== "running" || s.endedAt !== null) continue;
+        if (lastSignOfLife(deps, s) !== lastSign) continue;
+      }
       const ticket: ReasonTicket = {
         id: randomUUID(),
         userId: s.userId,
@@ -1011,6 +1031,7 @@ async function sendUrgentOnce(
  * ticket whose urgent message was delivered is `expired` with an informational `reason.expired`
  * (the fault exists since the ticket opened; rules times out a silent fault itself).
  * The chat delay counts from the ticket creation, the silence delay from the delivered first send.
+ * Nothing is sent or escalated while the ticket's session is in a pause.
  * State changes after the events are published. `now` is a parameter.
  */
 export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ failed: string[] }> {
@@ -1047,6 +1068,8 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         continue;
       }
       if (!msg) continue;
+      // The ticket of a late start names a block, which is never paused.
+      if (openBreaks(deps, t.sessionId).some((b) => Date.parse(b.allowedUntil) > +now)) continue;
       if (!msg.delivered) {
         const minGap = await positiveSetting(deps, t.userId, "monitor.urgent_min_gap_minutes");
         const prev = lastSent.get(t.userId);

@@ -200,6 +200,15 @@ describe("a pause of the focus session", () => {
     expect(await s.gap(100 + GAP)).toHaveLength(1);
   });
 
+  it("is not ended by a late resume of an earlier pause", async () => {
+    const s = await pausedSession();
+    const second = 10 + BREAK_MIN * 60 + 30;
+    s.setNow(second);
+    await s.paused(second);
+    await s.resumed(20);
+    expect(await s.gap(second + BREAK_MIN * 60 - 1)).toEqual([]);
+  });
+
   it("is over when the focus session is stopped", async () => {
     const s = await pausedSession();
     s.setNow(100);

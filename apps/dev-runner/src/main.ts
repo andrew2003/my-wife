@@ -6,6 +6,7 @@ import {
 import { loadConfig } from "@my-wife/config";
 import { createMemoryStore } from "@my-wife/identity";
 import { MemoryIngestStore } from "@my-wife/ingest";
+import { startMonitorJobs } from "@my-wife/monitor";
 import { InMemoryPenaltyStore } from "@my-wife/rules";
 import {
   createMemoryLedgerStore,
@@ -146,6 +147,15 @@ const sessionEndTimer = setInterval(() => {
       console.error(JSON.stringify({ msg: "session end failed", error: String(err) })),
     );
 }, 5_000);
+// As in monitor's main.ts; monitor runs on the real clock here.
+const monitorJobs = startMonitorJobs(runner.monitorJobs, {
+  now: () => new Date(),
+  log: {
+    warn: (details, msg) => console.warn(JSON.stringify({ msg, ...details })),
+    error: (details, msg) =>
+      console.error(JSON.stringify({ msg, error: String((details as { err?: unknown }).err) })),
+  },
+});
 // As in budget's main.ts. Without Redis it only logs and waits; DEV_RUNNER_NO_REDIS turns it off.
 const unknownDeadlines = process.env.DEV_RUNNER_NO_REDIS
   ? undefined
@@ -187,6 +197,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(cycleCloseTimer);
     clearInterval(sessionEndTimer);
+    monitorJobs.stop();
     void Promise.resolve(unknownDeadlines?.stop())
       .then(() => Promise.all([runner.stop(), demoLogin?.stop(), demoFakes?.stop()]))
       .then(() => nats?.drain());

@@ -59,6 +59,8 @@ export type MonitorServiceDeps = ServiceDeps & {
   sendUrgent?: (message: OutboundMessage) => Promise<void>;
   /** Declared incidents and platform outages for a user (admin incidents plus the internal health log). */
   listOutages?: (userId: string) => Promise<readonly Outage[]>;
+  /** Asks schedule whether a focus session still runs (`GET /sessions/:id` in production). */
+  readFocusSession?: MonitorDeps["readFocusSession"];
   /** Storage ports; in memory until the Drizzle stores land. */
   state?: Partial<MonitorState>;
   /** Monitored blocks that have started, with their day-off and leave facts; none until schedule is wired. */
@@ -117,6 +119,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     readSettings: deps.readSettings ?? (async () => ({})),
     locale: config.uiLanguage,
     listOutages: deps.listOutages ?? (async () => []),
+    readFocusSession: deps.readFocusSession,
     listMonitoredBlocks: deps.listMonitoredBlocks ?? (async () => []),
     sendUrgent:
       deps.sendUrgent ??
@@ -170,7 +173,12 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
       const hard = await processHardSignals(monitor, session, events, sentAt, monitor.now());
       if (hard.failed.length > 0)
         req.log.warn({ failed: hard.failed }, "hard signals not recorded");
-      nudges = await processSoftSignals(monitor, session, events, monitor.now());
+      try {
+        nudges = await processSoftSignals(monitor, session, events, monitor.now());
+      } catch (err) {
+        // The sign of life is recorded; a nudge that cannot be judged is only skipped.
+        req.log.warn({ err }, "soft signals not processed");
+      }
     }
     return {
       ok: true,
