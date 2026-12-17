@@ -62,8 +62,15 @@ const unknown = (receiptId: string) =>
     sender: "bank",
   });
 
+/** Reads the user rejected since. */
+const rejected = new Set<string>();
+
 /** Ingest has the facts of `r-known` only. */
 const ingest: typeof fetch = async (url) => {
+  if (rejected.has(String(url).split("/").at(-1)!)) {
+    const error = { code: "ingest.receipt_rejected" };
+    return new Response(JSON.stringify({ ok: false, error }), { status: 404 });
+  }
   if (String(url) !== "http://ingest.test/receipts/r-known") {
     return new Response(JSON.stringify({ ok: false }), { status: 404 });
   }
@@ -164,5 +171,25 @@ describe("budget container reads unknown receipts (#993)", () => {
 
     expect(await anomalies()).toMatchObject([{ state: "resolved", resolvedByDeadline: true }]);
     expect(published.map((e) => e.type)).toContain("anomaly.resolved");
+  });
+
+  it("books nothing when ingest says the user rejected the read (#1020)", async () => {
+    const store = ledger.store as import("../src/onboarding").MemorySampleBudgetStore;
+    const [first] = await anomalies();
+    Object.assign((await store.find(USER))!.anomalies[0]!, {
+      ...first,
+      state: "open",
+      resolvedByDeadline: false,
+      transactionId: null,
+    });
+    (await store.find(USER))!.transactions.length = 0;
+    rejected.add("r-known");
+    await scheduled.run!(new Date(Date.now() + 48 * 3_600_000));
+    rejected.clear();
+
+    expect(await anomalies()).toMatchObject([
+      { state: "resolved", closedReason: "receipt_rejected", transactionId: null },
+    ]);
+    expect((await store.find(USER))!.transactions).toEqual([]);
   });
 });

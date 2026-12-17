@@ -89,6 +89,8 @@ export type BudgetDeps = ServiceDeps & {
   weeklyMenuStore?: WeeklyMenuStore;
   /** Reads the facts of an unknown receipt from ingest (`receipt.unknown` has no amount). */
   readReceipt?: UnknownSpendDeps["readReceipt"];
+  /** Asks ingest whether the user rejected a read, before an unknown expense is booked. */
+  isReceiptRejected?: UnknownSpendDeps["isReceiptRejected"];
   /** Overrides of the QR memo limit and service code (defaults live in transfer-qr.ts). */
   qrOptions?: TransferQrOptions;
   /** Optional override of the bank and account number to pay into; default is the account's own. */
@@ -216,11 +218,13 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     publish: deps.publish ?? (() => undefined),
     // Without an ingest reader the receipt facts are unknown and nothing is opened.
     readReceipt: deps.readReceipt ?? (async () => undefined),
+    isReceiptRejected: deps.isReceiptRejected,
     readSettings: deps.readSettings,
   });
   const unknownDeadline = createUnknownDeadlineJob({
     announce: announceResolution,
     store,
+    isReceiptRejected: deps.isReceiptRejected,
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),
   });
@@ -245,6 +249,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
   // Web answer to an open unknown expense (ADR 0062): the same booking as the chat reply.
   const ANSWER_ERRORS = {
     not_found: [404, "budget.anomaly_not_found"],
+    // The same answer for the web: the expense no longer waits for a category.
+    receipt_rejected: [404, "budget.anomaly_not_found"],
     category_not_offered: [400, "budget.category_not_offered"],
     already_answered: [409, "budget.anomaly_already_answered"],
     not_running: [409, "budget.cycle_not_running"],
