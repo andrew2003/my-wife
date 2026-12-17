@@ -316,9 +316,14 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         const withPublish: IdentityDeps = {
           ...signInDeps(opts.env ?? process.env),
           ...deps,
-          // Notify and ai start after identity; their URLs are read per request.
+          // The checked services start after identity; their URLs are read per request.
           checks: {
-            ...createSetupChecks({ notifyUrl: () => urls.notify, aiUrl: () => urls.ai }),
+            ...createSetupChecks({
+              notifyUrl: () => urls.notify,
+              aiUrl: () => urls.ai,
+              budgetUrl: () => urls.budget,
+              ingestUrl: () => urls.ingest,
+            }),
             ...opts.identity?.checks,
           },
           publish: publishVia(own),

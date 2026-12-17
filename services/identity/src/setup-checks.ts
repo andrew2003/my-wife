@@ -1,7 +1,11 @@
 import {
+  BankAccountListResponseSchema,
+  BankMailSettingListResponseSchema,
   DiscordChannelStatusResponseSchema,
   ListKeysResponseSchema,
   TelegramChannelStatusResponseSchema,
+  type BankMailSetting,
+  type PublicBankAccount,
 } from "@my-wife/contracts";
 import type { ChecklistChecks } from "./checklist";
 
@@ -12,16 +16,46 @@ export type SetupCheckOptions = {
   /** Read per request, so the dev runner can pass URLs of services that start later. */
   notifyUrl: () => string;
   aiUrl: () => string;
+  budgetUrl: () => string;
+  ingestUrl: () => string;
   fetch?: typeof fetch;
 };
+
+/** The kinds of account first-time setup asks for. */
+const SETUP_ACCOUNT_KINDS = ["penalty_savings", "spending"] as const;
+
+/** Every field of `10-budget.md`; the number is only seen masked, with its last four digits. */
+function isComplete(account: PublicBankAccount): boolean {
+  const { name, code, bankBin, holderName, mailSender, mailSubjectKeyword } = account;
+  return (
+    [name, code, bankBin, holderName, mailSender, mailSubjectKeyword].every((v) => v.trim()) &&
+    /\d{4}$/.test(account.accountNumberMasked)
+  );
+}
+
+/**
+ * A read test counts only while the account still has the bank, the digits and the sender it was
+ * run with: `budget` may have changed them since `ingest` saved its setting.
+ */
+function isTested(account: PublicBankAccount, settings: BankMailSetting[]): boolean {
+  return settings.some(
+    (s) =>
+      s.bankAccountId === account.id &&
+      s.testState === "read" &&
+      s.bankBin === account.bankBin &&
+      account.accountNumberMasked.endsWith(s.bankAccountHint) &&
+      s.senderAddress.toLowerCase() === account.mailSender.trim().toLowerCase(),
+  );
+}
+
+const coversSetupKinds = (accounts: PublicBankAccount[]) =>
+  SETUP_ACCOUNT_KINDS.every((kind) => accounts.some((a) => a.kind === kind));
 
 /**
  * The real setup checks identity reads over internal REST (spec 40 section 7). Every check
  * throws when the answer cannot be read, which leaves the item pending.
  */
-export function createSetupChecks(
-  opts: SetupCheckOptions,
-): Required<Pick<ChecklistChecks, "channelLinked" | "llmKeyValid">> {
+export function createSetupChecks(opts: SetupCheckOptions): Required<ChecklistChecks> {
   async function read(url: string, userId: string): Promise<unknown> {
     const res = await (opts.fetch ?? fetch)(url, {
       headers: { "x-user-id": userId },
@@ -41,7 +75,27 @@ export function createSetupChecks(
     return body.data.linked;
   }
 
+  async function completeAccounts(userId: string): Promise<PublicBankAccount[]> {
+    const body = BankAccountListResponseSchema.parse(
+      await read(`${opts.budgetUrl()}/budget/accounts`, userId),
+    );
+    if (!body.ok) throw new Error("setup check refused");
+    return body.data.accounts.filter(isComplete);
+  }
+
   return {
+    async bankAccountsComplete(userId) {
+      return coversSetupKinds(await completeAccounts(userId));
+    },
+    async forwardingVerified(userId) {
+      const accounts = await completeAccounts(userId);
+      if (!coversSetupKinds(accounts)) return false;
+      const body = BankMailSettingListResponseSchema.parse(
+        await read(`${opts.ingestUrl()}/bank-mail-settings`, userId),
+      );
+      if (!body.ok) throw new Error("setup check refused");
+      return coversSetupKinds(accounts.filter((a) => isTested(a, body.data.settings)));
+    },
     async channelLinked(userId) {
       const results = await Promise.allSettled([
         linked("telegram", userId),

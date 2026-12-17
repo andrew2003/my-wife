@@ -60,7 +60,7 @@ Shown only on the first sign-in, and resumed if it was left unfinished; never sh
    - Time zone (required, prefilled from the browser).
    - Camera permission (required): passes when a preview frame is analysed on the device.
    - Google or Apple Calendar (optional).
-4. **Bank mail** (required): the user commits that bank receipts arrive at the sign-in Gmail address; creates at least one `penalty_savings` account (the default kind of the first account) and one `spending` account with every field of `10-budget.md`; follows the Gmail forwarding guide to the per-user address (`11-ingest.md`); sends one test transaction, and the step passes when `ingest` reads it.
+4. **Bank mail** (required): the user commits that bank receipts arrive at the sign-in Gmail address; creates at least one `penalty_savings` account (the default kind of the first account) and one `spending` account with every field of `10-budget.md`; follows the Gmail forwarding guide to the per-user address (`11-ingest.md`); sends one test transaction per account. The step passes on facts only, with the commitment and the forwarding confirmation recorded: at least one `penalty_savings` and one `spending` account with every field, each with its test transaction read by `ingest`. Its four tasks are reported as separate setup items (commitment, accounts, forwarding confirmed, test read).
 5. **Commitment:** review and sign the commitment contract; trial mode starts at the next week start (`12-rules.md` section 5).
 
 Everything entered is stored once in the owning service and shown later on its editing screen; nothing is asked again.
@@ -97,7 +97,7 @@ The standard budget category set follows the sample set in `10-budget.md` (food,
 
 Published: `user.allowed`, `user.activated`, `user.updated`, `user.suspended`, `consent.granted`, `consent.revoked`, `llm_key.saved`, `llm_key.invalid`, `onboarding.step_completed`, `onboarding.completed`.
 
-Consumed: `incident.*` (display), `channel.linked`, `receipt.test_read` (setup checks), `trial.ended`.
+Consumed: `incident.*` (display), `channel.linked`, `trial.ended`. The setup checks consume no event: they read `budget` and `ingest` over internal REST (ADR 0082).
 
 ## 9. Acceptance
 
