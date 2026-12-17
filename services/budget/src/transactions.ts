@@ -39,6 +39,11 @@ export interface TransactionRecord {
   /** Refund only: the part returned to the category limit (see `bookRefund`). */
   restoredVnd?: number;
   /**
+   * Refund only: the bank reference of a purchase that was not booked when the money came back;
+   * the booking links the two (see `linkReversals`).
+   */
+  reversalOfRef?: string;
+  /**
    * Cash withdrawal and foreign card: when it is booked without the user if it still has no
    * category (spec 10 sections 5 and 7).
    */

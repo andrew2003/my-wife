@@ -48,6 +48,27 @@ function netForeignCardVnd(
   return Math.max(0, outVnd - restoredVnd);
 }
 
+/**
+ * Pure: the open unknown expenses not booked yet, over a window, less what already came back,
+ * netted in the window the money returned in.
+ */
+function netUnbookedVnd(
+  record: SampleBudgetRecord,
+  isSpentInWindow: (occurredAt: string) => boolean,
+  isBackInWindow: (occurredAt: string) => boolean,
+): number {
+  const expenses = unbookedUnknownExpenses(record);
+  const refs = new Set(expenses.map((a) => a.receipt.bankTransactionRef));
+  const outVnd = expenses
+    .filter((a) => isSpentInWindow(a.receipt.occurredAt))
+    .reduce((sum, a) => sum + a.receipt.amountVnd, 0);
+  const restoredVnd = record.transactions
+    .filter((t) => t.reversalOfRef && refs.has(t.reversalOfRef))
+    .filter((t) => t.cycleId === record.cycle.id && isBackInWindow(t.occurredAt))
+    .reduce((sum, t) => sum + (t.restoredVnd ?? 0), 0);
+  return Math.max(0, outVnd - restoredVnd);
+}
+
 /** Confirmed funding receipts as ledger rows (ADR 0063); they never touch a category. */
 function fundingTransactions(record: SampleBudgetRecord) {
   return record.fundings.map((f) => ({
@@ -144,11 +165,14 @@ export function buildOverview(
     }))[weekIndex - 1]!;
   let weekSpentVnd = categories.reduce((sum, c) => sum + c.spentVnd, 0);
   let cycleSpentVnd = categories.reduce((sum, c) => sum + c.cycleSpentVnd, 0);
-  for (const { receipt } of unbookedUnknownExpenses(record)) {
-    cycleSpentVnd += receipt.amountVnd;
-    if (weekNumber(receipt.occurredAt) === weekIndex) weekSpentVnd += receipt.amountVnd;
-    if (isToday(receipt.occurredAt)) todaySpentVnd += receipt.amountVnd;
-  }
+  const inThisWeek = (occurredAt: string) => weekNumber(occurredAt) === weekIndex;
+  cycleSpentVnd += netUnbookedVnd(
+    record,
+    () => true,
+    () => true,
+  );
+  weekSpentVnd += netUnbookedVnd(record, inThisWeek, isThisWeek);
+  todaySpentVnd += netUnbookedVnd(record, isToday, isToday);
   cycleSpentVnd += netForeignCardVnd(record, () => true);
   weekSpentVnd += netForeignCardVnd(record, isThisWeek);
   todaySpentVnd += netForeignCardVnd(record, isToday);

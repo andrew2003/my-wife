@@ -154,6 +154,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
   });
   const recordRefundOrTransfer = createRefundTransferHandler({
     store,
+    isReceiptRejected: deps.isReceiptRejected,
     now,
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),

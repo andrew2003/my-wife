@@ -13,6 +13,7 @@ import {
 import { weekIndexIn, weekNumberIn } from "./cycle-week";
 import { contingencyBalanceOf, exceptionQuotaFrom, type ExceptionClaim } from "./exceptions";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
+import { linkReversals } from "./reversals";
 import { recomputeClosedWeeks, type RecomputeOptions } from "./over-limit";
 import { createExceptionAnnouncer, createOverspendAnnouncer, percentFrom } from "./overspend";
 import { roundingFrom } from "./overview";
@@ -372,6 +373,7 @@ export function bookToEndedCycle(
 ) {
   addSpendToCycle(record, view, txn, options, at, () => {
     record.transactions.push({ ...txn });
+    linkReversals(record, record.transactions.at(-1)!, at);
     const item = view.plannedItems.find((i) => i.id === txn.plannedItemId);
     if (item) item.status = txn.reconciliationResult === "matched" ? "matched" : "mismatch";
     record.audit.push({

@@ -31,6 +31,7 @@ import {
 } from "./account-changes";
 import { isGapSpend, type TransactionRecord } from "./transactions";
 import { applyDeadlineAllocation, canBeAllocated } from "./deadline-allocation";
+import { linkReversals } from "./reversals";
 import { acceptsSettlement, unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
 import type {
@@ -91,6 +92,7 @@ export interface AuditRecord {
     | "plan_cell_edited"
     | "transaction_reclassified"
     | "transaction_allocated_by_deadline"
+    | "reversal_linked"
     | "overspend_recomputed"
     | "surplus_corrected"
     | "next_cycle_draft_created"
@@ -365,6 +367,17 @@ export interface SampleBudgetStore {
     /** A system category created together with the transaction (the bank fees category). */
     newCategory?: BudgetCategory,
   ): Promise<"recorded" | "duplicate" | "not_running">;
+  /**
+   * Books money returned in a current cycle that need not be `running`: for a purchase still
+   * unbooked (`txn.reversalOfRef`), or for a booked one while `running` or `closing`.
+   * `purchase_booked` means that purchase was booked meanwhile and nothing changed.
+   */
+  recordReversal(
+    userId: string,
+    txn: TransactionRecord,
+    at: Date,
+    income?: IncomePoolEntry,
+  ): Promise<"recorded" | "duplicate" | "not_running" | "purchase_booked">;
   /**
    * Books gap spending to the previous cycle: the current cycle is `awaiting_funds`, or the
    * money left before it opened (spec 10 section 3). Append-only: no existing record of the
@@ -897,6 +910,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       });
     }
     r.transactions.push({ ...txn });
+    linkReversals(r, r.transactions.at(-1)!, at);
     const item = txn.plannedItemId
       ? r.plannedItems.find((i) => i.id === txn.plannedItemId)
       : undefined;
@@ -924,6 +938,51 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         action: "income_recorded",
         detail: {
           cycleId,
+          entryId: income.id,
+          transactionId: txn.id,
+          amountVnd: income.amountVnd,
+        },
+      });
+    }
+    return "recorded" as const;
+  }
+
+  // Synchronous check-and-set, so a purchase booked meanwhile is never missed.
+  async recordReversal(userId: string, txn: TransactionRecord, at: Date, income?: IncomePoolEntry) {
+    const r = this.records.get(userId);
+    // Without a pending purchase it restores a booked one, which a closed cycle never takes.
+    const stateAllows = !!txn.reversalOfRef || (r && acceptsSettlement(r.cycle.state));
+    if (!r || r.cycle.id !== txn.cycleId || !stateAllows) return "not_running" as const;
+    if (r.transactions.some((t) => t.bankTransactionRef === txn.bankTransactionRef)) {
+      return "duplicate" as const;
+    }
+    if (r.transactions.some((t) => t.bankTransactionRef === txn.reversalOfRef)) {
+      return "purchase_booked" as const;
+    }
+    r.transactions.push({ ...txn });
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "transaction_recorded",
+      detail: {
+        cycleId: txn.cycleId,
+        transactionId: txn.id,
+        receiptId: txn.receiptId,
+        bankTransactionRef: txn.bankTransactionRef,
+        categoryId: txn.categoryId ?? "",
+        amountVnd: txn.amountVnd,
+        reconciliationResult: txn.reconciliationResult,
+        ...(txn.reversalOfRef ? { reversalOfRef: txn.reversalOfRef } : {}),
+      },
+    });
+    if (income) {
+      r.incomePool.push({ ...income });
+      r.audit.push({
+        at: at.toISOString(),
+        userId,
+        action: "income_recorded",
+        detail: {
+          cycleId: txn.cycleId,
           entryId: income.id,
           transactionId: txn.id,
           amountVnd: income.amountVnd,
@@ -1158,6 +1217,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
           amountVnd: txn.amountVnd,
         },
       });
+      linkReversals(r, r.transactions.at(-1)!, at);
     }
     r.audit.push({
       at: at.toISOString(),

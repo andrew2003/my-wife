@@ -7,6 +7,7 @@ import {
   splitRefund,
   type PairLeg,
 } from "./refunds";
+import { refundCandidates } from "./reversals";
 import type {
   IncomePoolEntry,
   PendingLeg,
@@ -21,6 +22,8 @@ export interface RefundTransferDeps {
   newId: () => string;
   publish: (event: EventEnvelope) => void | Promise<void>;
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
+  /** Whether the user rejected an unknown read; throws when it cannot be told. */
+  isReceiptRejected?: (userId: string, receiptId: string) => Promise<boolean>;
 }
 
 /** Match window from the user's settings; an invalid or missing value falls back to the default. */
@@ -43,6 +46,9 @@ export function matchWindowFromSettings(settings: Partial<Record<SettingKey, unk
  * - Incoming money from a counterparty previously paid is a `refund` linked to the original.
  *   Up to the original amount returns to the category; the excess goes to the income pool. An
  *   original of an earlier cycle restores nothing and the whole refund is income.
+ * - The original may be a purchase still waiting for its booking: the refund names its bank
+ *   reference and is linked when it is booked. This, and the return of a booked unknown purchase,
+ *   is also taken while the cycle is no longer `running`.
  */
 export function createRefundTransferHandler(deps: RefundTransferDeps) {
   const announceTxn = async (userId: string, txn: TransactionRecord) => {
@@ -194,7 +200,82 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     if (account) await deps.store.holdLeg(userId, toLeg(payload, account.id));
   }
 
-  return async function onRefundOrTransfer(event: EventEnvelope): Promise<void> {
+  /** The original of an incoming receipt; a purchase whose read was rejected is none. */
+  async function findOriginal(
+    userId: string,
+    record: SampleBudgetRecord,
+    payload: EventEnvelope<"receipt.parsed">["payload"],
+  ) {
+    let candidates = refundCandidates(record).filter(
+      (c) => c.unbooked?.receipt.bankTransactionRef !== payload.bankTransactionRef,
+    );
+    for (;;) {
+      const found = findRefundOriginal(payload, candidates);
+      const pending = found?.original.unbooked;
+      const rejected =
+        pending && !pending.bookAs && (await deps.isReceiptRejected?.(userId, pending.receiptId));
+      if (!rejected) return found;
+      candidates = candidates.filter((c) => c !== found!.original);
+    }
+  }
+
+  /** Books the incoming receipt as a refund when it has an original; false when it has none. */
+  async function bookAsRefund(
+    event: EventEnvelope,
+    record: SampleBudgetRecord,
+    leg: PendingLeg,
+  ): Promise<boolean> {
+    const { payload } = event as EventEnvelope<"receipt.parsed">;
+    const userId = event.userId;
+    const found = await findOriginal(userId, record, payload);
+    if (!found) return false;
+    const { original, alreadyRestoredVnd } = found;
+    const cycleId = record.cycle.id;
+    const sameCycle = original.cycleId === cycleId;
+    const running = record.cycle.state === "running";
+    // Outside `running` only an unknown purchase of this cycle can still be restored.
+    if (!running && (!sameCycle || original.transactionType !== "unknown")) return false;
+
+    const split = splitRefund({
+      originalVnd: original.amountVnd,
+      alreadyRestoredVnd,
+      refundVnd: payload.amountVnd,
+      sameCycle,
+    });
+    const pendingRef = original.unbooked?.receipt.bankTransactionRef;
+    const txn: TransactionRecord = {
+      ...legTxn(leg, cycleId, payload.counterparty, deps.newId()),
+      transactionType: "refund",
+      reconciliationResult: "adjusted",
+      categoryId: original.categoryId,
+      ...(pendingRef ? { reversalOfRef: pendingRef } : { refundOfTransactionId: original.id }),
+      restoredVnd: split.restoredVnd,
+    };
+    const income: IncomePoolEntry | undefined =
+      split.incomeVnd > 0
+        ? {
+            id: `income-${txn.id}`,
+            amountVnd: split.incomeVnd,
+            payer: payload.counterparty ?? "",
+            receivedAt: payload.occurredAt,
+            sourceTransactionId: txn.id,
+            allocatedCycleId: null,
+            announced: false,
+          }
+        : undefined;
+    const result =
+      pendingRef || !running
+        ? await deps.store.recordReversal(userId, txn, deps.now(), income)
+        : await deps.store.recordTransaction(userId, cycleId, txn, deps.now(), income);
+    // Booked while this delivery waited: match again, against the transaction it is now.
+    if (result === "purchase_booked") await onRefundOrTransfer(event);
+    if (result !== "recorded") return true;
+    await announceTxn(userId, txn);
+    if (income) await announceIncome(userId, income);
+    return true;
+  }
+
+  async function onRefundOrTransfer(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.parsed") return;
     const { payload } = event as EventEnvelope<"receipt.parsed">;
     const userId = event.userId;
@@ -220,7 +301,8 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
       await holdSendingLeg(userId, record, payload);
       return;
     }
-    if (record.cycle.state !== "running") return;
+    const running = record.cycle.state === "running";
+    if (!running && payload.direction !== "in") return;
 
     const hint = payload.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
@@ -237,6 +319,10 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
 
     // A leg whose memo names two declared own accounts is an internal transfer on its own.
     const named = parseInternalTransferMemo(payload.memo);
+    if (!running) {
+      if (!named) await bookAsRefund(event, record, leg);
+      return;
+    }
     if (named) {
       const from = record.accounts.find((a) => a.code.toUpperCase() === named.from);
       const to = record.accounts.find((a) => a.code.toUpperCase() === named.to);
@@ -272,45 +358,11 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
       return;
     }
 
-    if (payload.direction === "in") {
-      const found = findRefundOriginal(payload, record.transactions);
-      if (found) {
-        const { original, alreadyRestoredVnd } = found;
-        const split = splitRefund({
-          originalVnd: original.amountVnd,
-          alreadyRestoredVnd,
-          refundVnd: payload.amountVnd,
-          sameCycle: original.cycleId === cycleId,
-        });
-        const txn: TransactionRecord = {
-          ...legTxn(leg, cycleId, payload.counterparty, deps.newId()),
-          transactionType: "refund",
-          reconciliationResult: "adjusted",
-          categoryId: original.categoryId,
-          refundOfTransactionId: original.id,
-          restoredVnd: split.restoredVnd,
-        };
-        const income: IncomePoolEntry | undefined =
-          split.incomeVnd > 0
-            ? {
-                id: `income-${txn.id}`,
-                amountVnd: split.incomeVnd,
-                payer: payload.counterparty ?? "",
-                receivedAt: payload.occurredAt,
-                sourceTransactionId: txn.id,
-                allocatedCycleId: null,
-                announced: false,
-              }
-            : undefined;
-        const result = await deps.store.recordTransaction(userId, cycleId, txn, deps.now(), income);
-        if (result !== "recorded") return;
-        await announceTxn(userId, txn);
-        if (income) await announceIncome(userId, income);
-        return;
-      }
-    }
+    if (payload.direction === "in" && (await bookAsRefund(event, record, leg))) return;
 
     // Not classified here: keep the leg in case its pair arrives later.
     await deps.store.holdLeg(userId, leg);
-  };
+  }
+
+  return onRefundOrTransfer;
 }

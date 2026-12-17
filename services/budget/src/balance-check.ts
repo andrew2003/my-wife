@@ -1,5 +1,6 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
 import { unbookedHeldReceipts } from "./held-receipts";
+import { isUnbookedPurchase } from "./reversals";
 import type { FundingRecord, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import type { TransactionRecord } from "./transactions";
 
@@ -98,12 +99,6 @@ type UnknownOutflow = Movement & {
   confirmed: boolean;
 };
 
-/** Closed without booking although the money left: its cycle can no longer take it. */
-const UNBOOKED_CLOSE_REASONS: readonly (string | undefined)[] = [
-  "cycle_not_running",
-  "earlier_cycle",
-];
-
 /**
  * The money of purchases that have a question and no booking: unknown purchases (MW-449) and late
  * card payments or cash withdrawals (MW-446). Their bank mail explains the gap. Once booked one is
@@ -112,9 +107,8 @@ const UNBOOKED_CLOSE_REASONS: readonly (string | undefined)[] = [
  */
 function unknownOutflows(record: SampleBudgetRecord): UnknownOutflow[] {
   return record.anomalies.flatMap((a): UnknownOutflow[] => {
-    const { receipt, receiptId, bookAs, state, closedReason } = a;
-    if (state !== "open" && !UNBOOKED_CLOSE_REASONS.includes(closedReason)) return [];
-    if (receipt.direction !== "out" || receipt.amountVnd <= 0) return [];
+    const { receipt, receiptId, bookAs } = a;
+    if (!isUnbookedPurchase(a)) return [];
     const hint = receipt.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((x) => x.code.toUpperCase() === hint);
     if (!account) return [];
