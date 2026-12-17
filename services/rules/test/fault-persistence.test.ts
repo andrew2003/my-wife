@@ -132,6 +132,27 @@ describe.skipIf(!url)("fault ledger (PostgreSQL)", () => {
     await second.stop();
   });
 
+  it("applies a stored reason that never reached its fault before finalising it", async () => {
+    const user = `held-${run}`;
+    const first = await boot();
+    await first.post("/events/fault-detected", detected(user, "s1"));
+    await first.store.holdReason(user, {
+      signalRef: "s1",
+      ticketId: "ticket-s1",
+      givenAt: given(user, "s1").occurredAt,
+      sourceEventId: "given-s1",
+    });
+    await first.stop();
+    const second = await boot();
+    await second.app.runFaultJob!(new Date(T0.getTime() + 30 * 24 * HOUR));
+    expect((await second.faults(user)).faults[0]).toMatchObject({
+      status: "final",
+      reasonRef: "ticket-s1",
+      points: 2,
+    });
+    await second.stop();
+  });
+
   it("pages newest first from the database", async () => {
     const user = `page-${run}`;
     const app = await boot();
