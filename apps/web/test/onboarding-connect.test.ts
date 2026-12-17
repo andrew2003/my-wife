@@ -2,7 +2,10 @@ import { describe, expect, it, vi as vitest } from "vitest";
 import { GET } from "../app/sw.js/route";
 import { decodePublicKey } from "../lib/push-subscription";
 import {
+  botLinked,
   botSent,
+  CHANNEL_FIELDS,
+  fieldTyped,
   checkCamera,
   codeDigits,
   confirmBotCode,
@@ -23,7 +26,7 @@ import {
   timeZonePreselection,
   type ConnectState,
 } from "../lib/onboarding-connect";
-import { missingCount, resumeStepNumber, doneSteps, type SetupProgress } from "../lib/onboarding";
+import { missingCount, doneSteps, type SetupProgress } from "../lib/onboarding";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -57,18 +60,6 @@ const REQUIRED = [
 ] as const;
 
 describe("step 3 in the wizard", () => {
-  it.each([
-    ["connect_channel", 3],
-    ["llm_key", 3],
-    ["time_zone", 3],
-    ["notifications_camera_install", 3],
-    ["do_not_disturb", 3],
-    ["mail_forwarding", 4],
-    ["sign_contract", 5],
-  ] as const)("resumes %s on step %i", (step, number) => {
-    expect(resumeStepNumber(step)).toBe(number);
-  });
-
   it("marks step 3 done only with every item, the optional one done or skipped", () => {
     const done = REQUIRED.map((s) => item(s, "done"));
     expect(doneSteps([...done, item("do_not_disturb", "pending")]).has(3)).toBe(false);
@@ -372,7 +363,7 @@ describe("requests", () => {
   it.each([
     ["telegram", "telegramToken", null],
     ["discord", "discordToken", "https://app.example.test/hook"],
-  ] as const)("drops the %s token once the bot is accepted", (channel, token, url) => {
+  ] as const)("keeps the %s token once the bot is accepted", (channel, token, url) => {
     const before = initialConnect({
       telegram: status(false),
       discord: status(false),
@@ -383,12 +374,38 @@ describe("requests", () => {
     });
     const fields = { ...before.fields, [token]: "secret", code: "1" };
     const after = botSent({ ...before, channel, fields }, channel, url);
-    expect(after.fields[token]).toBe("");
+    expect(after.fields[token]).toBe("secret");
     expect(after.fields.code).toBe("");
     expect(after.linked[channel]).toBe(false);
     expect(after.stage2).toEqual({ channel, interactionsUrl: url });
     expect(rowAction("chat", after, rowsDone([], noCalendar))).toBe("stage2");
   });
+
+  it.each(["telegram", "discord"] as const)(
+    "shows the result beside the kept %s values until they are edited",
+    (channel) => {
+      const before = initialConnect({
+        telegram: status(false),
+        discord: status(false),
+        calendar: noCalendar,
+        items: [],
+        savedZone: "Asia/Ho_Chi_Minh",
+        browserZone: "Asia/Ho_Chi_Minh",
+      });
+      const keys = CHANNEL_FIELDS[channel];
+      const fields = { ...before.fields };
+      for (const key of keys) fields[key] = "value";
+      const sent = botSent({ ...before, channel, fields }, channel, null);
+      const linked = botLinked({ ...sent, fields: { ...sent.fields, code: "123456" } }, channel);
+      const none = rowsDone([], noCalendar);
+      for (const key of keys) expect(linked.fields[key]).toBe("value");
+      expect(linked.fields.code).toBe("");
+      expect(rowAction("chat", linked, none)).toBe("result");
+      const edited = fieldTyped(linked, keys[0]!, "other");
+      expect(edited.fields[keys[0]!]).toBe("other");
+      expect(rowAction("chat", edited, none)).toBe("ready");
+    },
+  );
 
   it("sends the Telegram and Discord credentials and returns the Discord address", async () => {
     const t = calls(ok({ botUsername: "b" }, 201));

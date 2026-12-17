@@ -5,15 +5,16 @@ import type { ChannelKind } from "@my-wife/contracts";
 import { deviceFrameAnalyzer, selectDelegate } from "../lib/camera-monitor";
 import type { SetupProgress } from "../lib/onboarding";
 import {
+  botLinked,
   botSent,
   CHANNEL_FIELDS,
   checkCamera,
   chosenZone,
-  codeDigits,
   confirmBotCode,
   connectApple,
   connectBot,
   enablePush,
+  fieldTyped,
   grantCameraConsent,
   initialConnect,
   loadConnections,
@@ -136,10 +137,7 @@ export function useConnections({ active, items, refresh, googleReturn }: UseConn
     update((s) => ({ ...s, pending: { ...s.pending, [id]: on } }));
 
   const field = (id: FieldId, value: string) => {
-    updater()((s) => ({
-      ...noAlert(s, FIELD_ROWS[id]),
-      fields: { ...s.fields, [id]: id === "code" ? codeDigits(value) : value },
-    }));
+    updater()((s) => fieldTyped(noAlert(s, FIELD_ROWS[id]), id, value));
   };
 
   const channel = (next: ChannelKind) => {
@@ -150,6 +148,7 @@ export function useConnections({ active, items, refresh, googleReturn }: UseConn
             ...noAlert(s, "chat"),
             channel: next,
             stage2: null,
+            botEdited: false,
             fields: cleared(s.fields, BOT_FIELDS),
           },
     );
@@ -246,12 +245,7 @@ export function useConnections({ active, items, refresh, googleReturn }: UseConn
     busy(update, "chat", true);
     const result = await confirmBotCode(target, state.fields.code);
     if (result.ok) {
-      update((s) => ({
-        ...s,
-        linked: { ...s.linked, [target]: true },
-        stage2: null,
-        fields: cleared(s.fields, BOT_FIELDS),
-      }));
+      update((s) => botLinked(s, target));
       await refresh();
     } else update((s) => withAlert(s, "chat", result.errorKey));
     busy(update, "chat", false);

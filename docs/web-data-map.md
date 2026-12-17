@@ -120,7 +120,7 @@ Artboard: `Onboarding` (five steps). Own header (logo, "My Wife", signed-in chip
 | --- | --- | --- | --- | --- |
 | Signed-in chip "Signed in · {email}" in the header (and the address in step 4) | `GET /api/me` | `SessionResponseSchema` `user.email` | identity | OK |
 | Who sees the screen: `onboarding` stays, `active` goes to Home | `GET /api/me` | `UserSchema.state` | identity | OK |
-| Step to open on arrival (resume) | `GET /api/onboarding/progress` | `SetupProgressResponseSchema` `resumeStep` (`tour` 1, `qa_templates` 2, `connect_channel`/`llm_key`/`time_zone`/`notifications_camera_install`/`do_not_disturb` 3, `mail_forwarding` 4, `sign_contract` 5, null 5) | identity | DERIVED |
+| Step to open on arrival (resume) | `GET /api/onboarding/progress` | `items[].step` and `status`: the first step with a `pending` item (`tour` 1, `qa_templates` 2, `connect_channel`/`llm_key`/`time_zone`/`notifications_camera_install`/`do_not_disturb` 3, `mail_forwarding` 4, `sign_contract` 5), else 5. `resumeStep` is not used: it orders `do_not_disturb` after `mail_forwarding` | identity | DERIVED |
 | Step buttons 1 to 5: label, Required or Optional tag | none: fixed by `60-web.md` section 4 (1 and 2 optional, 3 to 5 required); labels from locale | none | web | LOCAL |
 | Step buttons: current step | browser state | none | web | LOCAL |
 | Step buttons: done number (green) | `GET /api/onboarding/progress` | `items[].status` of the step's items (above): optional item `done` or `skipped`, required item `done` | identity | DERIVED |

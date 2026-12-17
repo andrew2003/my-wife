@@ -83,7 +83,7 @@ export function OnboardingWizard(props: {
     setValues(found.values);
     setSaved(savedValues(found.values));
     setForm(savedValues(found.values));
-    setChosen((current) => current ?? resumeStepNumber(found.progress.resumeStep));
+    setChosen((current) => current ?? resumeStepNumber(found.progress.items));
     setStatus("ready");
   }, []);
   useEffect(() => void load(), [load]);

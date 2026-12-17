@@ -79,6 +79,8 @@ export interface ConnectState {
   /** Waiting for the six-digit code of this channel. */
   stage2: { channel: ChannelKind; interactionsUrl: string | null } | null;
   keyResult: KeyResult | null;
+  /** A bot field was typed in since the credentials were sent or the channel chosen. */
+  botEdited: boolean;
   zoneChoice: ZoneChoice;
   /** The zone the user has confirmed, or null. */
   confirmedZone: string | null;
@@ -166,6 +168,7 @@ export function initialConnect(found: ConnectSnapshot): ConnectState {
         ? { channel, interactionsUrl: null }
         : null,
     keyResult: null,
+    botEdited: false,
     zoneChoice: zone.choice,
     confirmedZone: confirmed ? sameZone(found.savedZone) : null,
     calendarKind: calendar.apple && !calendar.google ? "apple" : "google",
@@ -193,19 +196,39 @@ export const CHANNEL_FIELDS: Record<ChannelKind, readonly FieldId[]> = {
   discord: ["discordToken", "discordAppId", "discordPublicKey"],
 };
 
-/** The bot was accepted: the step waits for its code and the token is not kept in the page. */
+export function fieldTyped(state: ConnectState, id: FieldId, value: string): ConnectState {
+  const bot = CHANNEL_FIELDS[state.channel].includes(id);
+  return {
+    ...state,
+    botEdited: state.botEdited || bot,
+    fields: { ...state.fields, [id]: id === "code" ? codeDigits(value) : value },
+  };
+}
+
+/** The bot was accepted: the step waits for its code. */
 export function botSent(
   state: ConnectState,
   channel: ChannelKind,
   interactionsUrl: string | null,
 ): ConnectState {
-  const token = channel === "telegram" ? "telegramToken" : "discordToken";
   return {
     ...state,
     // New credentials drop the earlier link until the new code is confirmed.
     linked: { ...state.linked, [channel]: false },
     stage2: { channel, interactionsUrl },
-    fields: { ...state.fields, [token]: "", code: "" },
+    botEdited: false,
+    fields: { ...state.fields, code: "" },
+  };
+}
+
+/** The code was right: the bot is linked. */
+export function botLinked(state: ConnectState, channel: ChannelKind): ConnectState {
+  return {
+    ...state,
+    linked: { ...state.linked, [channel]: true },
+    stage2: null,
+    botEdited: false,
+    fields: { ...state.fields, code: "" },
   };
 }
 
@@ -229,7 +252,8 @@ export function rowAction(
       const keys = CHANNEL_FIELDS[state.channel];
       const linked = state.linked[state.channel];
       if (state.stage2?.channel === state.channel && !linked) return "stage2";
-      if (linked && !typed(keys)) return "result";
+      // The values stay on screen after linking, as drawn.
+      if (linked && !state.botEdited) return "result";
       return filled(keys) ? "ready" : "wait";
     }
     case "key":

@@ -120,9 +120,14 @@ const STEP_ITEMS: Record<number, readonly OnboardingStep[]> = {
 };
 const STEP_NUMBERS = [1, 2, 3, 4, 5] as const;
 
-/** The step to open on arrival; "nothing left" opens the last one. */
-export function resumeStepNumber(step: OnboardingStep | null): number {
-  return STEP_NUMBERS.find((n) => step !== null && STEP_ITEMS[n]!.includes(step)) ?? 5;
+/**
+ * The step to open on arrival: the first one with a pending item, or the last one. Identity's
+ * `resumeStep` orders the Do Not Disturb item after bank mail, so it would skip step 3.
+ */
+export function resumeStepNumber(items: SetupProgress["items"]): number {
+  const pending = (step: OnboardingStep) =>
+    items.some((item) => item.step === step && item.status === "pending");
+  return STEP_NUMBERS.find((n) => STEP_ITEMS[n]!.some(pending)) ?? 5;
 }
 
 /** Steps whose items are all complete; an optional item may also be skipped. */
