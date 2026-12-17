@@ -77,6 +77,10 @@ export const PushSubscriptionRequestSchema = z.object({
   endpoint: z.string().url(),
   keys: z.object({ p256dh: z.string(), auth: z.string() }),
 });
+/** The answer names the stored subscription only; endpoint and keys are never returned. */
+export const PushSubscriptionResponseSchema = okOrError(z.object({ id: IdSchema }));
+/** The VAPID public key the browser subscribes with; the private key is never served (ADR 0069). */
+export const PushPublicKeyResponseSchema = okOrError(z.object({ publicKey: z.string().min(1) }));
 
 /** An owning service reports its complete current set; items missing from it are resolved. */
 export const SyncActionItemsRequestSchema = z.object({
