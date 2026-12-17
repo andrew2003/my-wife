@@ -6,7 +6,8 @@ import type { OnboardingStepRecord } from "./store";
  * complete before the account can become active; an optional one may be skipped.
  * Language is preselected, so it has no item of its own. The time zone has a default too, but
  * the user must confirm it (ADR 0070). The receipt-email commitment and the forwarding
- * confirmation are the user's own statements (ADR 0074); neither is a consent.
+ * confirmation are the user's own statements (ADR 0074); neither is a consent. The bank accounts
+ * and the test read (`mail_forwarding`) come from `budget` and `ingest` (ADR 0082).
  */
 export const SETUP_ITEMS = [
   { step: "tour", required: false },
@@ -16,6 +17,7 @@ export const SETUP_ITEMS = [
   { step: "time_zone", required: true },
   { step: "notifications_camera_install", required: true },
   { step: "receipt_email_commitment", required: true },
+  { step: "bank_accounts", required: true },
   { step: "forwarding_confirmation", required: true },
   { step: "mail_forwarding", required: true },
   { step: "do_not_disturb", required: false },

@@ -22,6 +22,7 @@ function setup(deps: IdentityDeps = {}) {
     checks: {
       channelLinked: async () => true,
       llmKeyValid: async () => true,
+      bankAccountsComplete: async () => true,
       forwardingVerified: async () => true,
     },
     ...deps,
@@ -94,6 +95,7 @@ describe("setup progress", () => {
       receipt_email_commitment: true,
       forwarding_confirmation: true,
       mail_forwarding: true,
+      bank_accounts: true,
       sign_contract: true,
     });
     expect(data.resumeStep).toBe("tour");
@@ -148,6 +150,7 @@ describe("finishing setup", () => {
         channelLinked: async () => {
           throw new Error("notify down");
         },
+        bankAccountsComplete: async () => true,
         forwardingVerified: async () => true,
       },
     ]) {

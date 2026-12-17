@@ -46,6 +46,8 @@ function fakeServices(services: Services) {
   const checks = createSetupChecks({
     notifyUrl: () => "http://notify",
     aiUrl: () => "http://ai",
+    budgetUrl: () => "http://budget",
+    ingestUrl: () => "http://ingest",
     fetch: fetchFn,
   });
   return { checks, calls };
@@ -67,7 +69,11 @@ function setup(services: Services, deps: IdentityDeps = {}) {
       now: () => NOW,
       publish: (e) => void events.push(e),
       googleVerifier: async (t) => ({ email: t }),
-      checks: { ...checks, forwardingVerified: async () => true },
+      checks: {
+        ...checks,
+        bankAccountsComplete: async () => true,
+        forwardingVerified: async () => true,
+      },
       ...deps,
     });
   return { app: make(), make, store, events, calls };
