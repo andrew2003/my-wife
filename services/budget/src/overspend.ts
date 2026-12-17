@@ -353,10 +353,12 @@ function createWeekCloser(deps: WeekClosedDeps) {
     const weekIndex =
       payload.weekIndexInCycle ?? weekIndexOf(record.cycle.firstDay, payload.firstDay);
     if (weekIndex === undefined || weekIndex < 1 || weekIndex > record.cycle.weeks) return;
-    const settings = (await deps.readSettings?.(event.userId)) ?? {};
+    // A late close of an earlier cycle's week must not close the same week number of this one.
     const lastDay = new Date(dayStart(payload.firstDay) + (WEEK_DAYS - 1) * DAY_MS)
       .toISOString()
       .slice(0, 10);
+    if (lastDay < record.cycle.firstDay) return;
+    const settings = (await deps.readSettings?.(event.userId)) ?? {};
     const fixed =
       record.closedWeeks.find((w) => w.cycleId === record.cycle.id && w.weekIndex === weekIndex)
         ?.endsAt ??

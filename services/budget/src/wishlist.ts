@@ -207,19 +207,28 @@ export const FUTURE_PURCHASES_KEY = "future_purchases";
 
 /**
  * Pure: the future-purchases funding of a budget record. Each closed cycle contributes the
- * category's cycle limit plus the surplus share allocated to future purchases.
+ * category's cycle limit in that cycle plus the surplus share allocated to future purchases.
  */
 export function readWishlistPool(
   record:
     | {
         categories: { key?: string; cycleLimitVnd: number }[];
-        cycleCloses: { allocation: { futurePurchasesVnd: number } }[];
+        cycleCloses: { cycleId?: string; allocation: { futurePurchasesVnd: number } }[];
+        pastCycles?: {
+          cycle: { id: string };
+          categories: { key?: string; cycleLimitVnd: number }[];
+        }[];
       }
     | undefined,
 ): WishlistPool {
   // Without the category only the surplus shares count (limit 0).
-  const limit = record?.categories.find((c) => c.key === FUTURE_PURCHASES_KEY)?.cycleLimitVnd ?? 0;
-  const completed = (record?.cycleCloses ?? []).map((c) => limit + c.allocation.futurePurchasesVnd);
+  const limitOf = (categories: { key?: string; cycleLimitVnd: number }[] | undefined) =>
+    categories?.find((c) => c.key === FUTURE_PURCHASES_KEY)?.cycleLimitVnd ?? 0;
+  const limit = limitOf(record?.categories);
+  const completed = (record?.cycleCloses ?? []).map((c) => {
+    const past = record?.pastCycles?.find((p) => p.cycle.id === c.cycleId);
+    return (past ? limitOf(past.categories) : limit) + c.allocation.futurePurchasesVnd;
+  });
   return {
     savedPoolVnd: completed.reduce((a, b) => a + b, 0),
     completedContributionsVnd: completed,

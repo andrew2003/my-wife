@@ -43,6 +43,7 @@ import type { WeekRecompute } from "./over-limit";
 import type { ExceptionClaim } from "./exceptions";
 import { sameReceipt, type HeldReceipt } from "./held-receipts";
 import type { CycleCloseRecord } from "./surplus";
+import { promoteNextDraft, type PastCycle } from "./promote-cycle";
 
 export interface AuditRecord {
   at: string;
@@ -80,7 +81,9 @@ export interface AuditRecord {
     | "plan_cell_edited"
     | "transaction_reclassified"
     | "overspend_recomputed"
-    | "next_cycle_draft_created";
+    | "next_cycle_draft_created"
+    | "cycle_became_current"
+    | "debt_category_moved";
   detail: Record<string, string | number>;
 }
 
@@ -140,6 +143,8 @@ export interface SampleBudgetRecord {
    * their ids and short codes. Absent when there is no earlier cycle.
    */
   previousCycle?: PreviousCycleRef;
+  /** Closed cycles that a later one replaced, oldest first; absent before the second cycle. */
+  pastCycles?: PastCycle[];
   /** Cycle total, week split and week limits; absent on older records (even split). */
   plan?: CyclePlan;
   /**
@@ -270,7 +275,8 @@ export interface SampleBudgetStore {
   recordSignedContract(userId: string, contractId: string, cycleId: string): Promise<void>;
   /**
    * Atomically moves the user's cycle from `draft` to `awaiting_funds`, stores the commitment
-   * and writes an audit record. Anything but `draft` changes nothing.
+   * and writes an audit record. For the next draft of a `closed` cycle it also makes that draft
+   * the current cycle (`promote-cycle.ts`). Anything else changes nothing.
    */
   approveDraft(
     userId: string,
@@ -670,7 +676,9 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
 
   async recordSignedContract(userId: string, contractId: string, cycleId: string) {
     const r = this.records.get(userId);
-    if (!r || r.signedContracts.some((c) => c.contractId === contractId)) return;
+    const same = (c: { contractId: string; cycleId: string }) =>
+      c.contractId === contractId && c.cycleId === cycleId;
+    if (!r || r.signedContracts.some(same)) return;
     r.signedContracts.push({ contractId, cycleId });
   }
 
@@ -694,6 +702,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
 
   async approveDraft(userId: string, cycleId: string, commitmentId: string, at: Date) {
     const r = this.records.get(userId);
+    if (r && promoteNextDraft(r, cycleId, commitmentId, at)) return "ok" as const;
     if (!r || r.cycle.id !== cycleId) return "not_found" as const;
     if (r.cycle.state !== "draft") return "not_draft" as const;
     r.cycle.state = "awaiting_funds";
@@ -756,7 +765,12 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     const funded = required.every(
       (q) =>
         q.requiredVnd === 0 ||
-        r.fundings.some((f) => f.bankAccountId === q.bankAccountId && f.amountVnd >= q.requiredVnd),
+        r.fundings.some(
+          (f) =>
+            f.cycleId === cycleId &&
+            f.bankAccountId === q.bankAccountId &&
+            f.amountVnd >= q.requiredVnd,
+        ),
     );
     if (!funded) return "not_ready" as const;
     r.cycle.state = "running";
@@ -1263,7 +1277,11 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         r.penaltyDebts = r.penaltyDebts.filter((d) => d.cycleId !== cycleId);
         r.penaltyDebts.push(...w.outcome.debts.map((d) => ({ ...d })));
       } else {
-        r.limitAdjustments = r.limitAdjustments.filter((a) => a.weekIndex !== w.weekIndex + 1);
+        // Adjustments carry no cycle id; the category ids tell this cycle's from earlier ones.
+        const current = new Set(r.categories.map((c) => c.id));
+        r.limitAdjustments = r.limitAdjustments.filter(
+          (a) => a.weekIndex !== w.weekIndex + 1 || !current.has(a.categoryId),
+        );
         r.limitAdjustments.push(...w.outcome.adjustments.map((a) => ({ ...a })));
       }
       r.audit.push({

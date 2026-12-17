@@ -46,24 +46,18 @@ const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 const addDays = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00.000Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
-/**
- * Pure: the summaries of every closed week and of the cycle held in the record. Only closed
- * weeks count, so a week in progress never shows a partial summary. The record keeps one cycle,
- * so the cycle list has at most one entry until earlier cycles are kept (see decisions.md).
- * Penalties are the limit deductions and penalty debt the excess caused; the penalty ledger
- * itself belongs to `rules`.
- */
-export function buildHistory(
+/** Pure: the closed weeks of the record's current cycle, oldest first. */
+function weekSummaries(
   record: SampleBudgetRecord,
   roundingVnd: number,
   timeZone?: string,
-): History {
+): WeekSummary[] {
   const { cycle } = record;
   const closed = [
     ...new Set(record.closedWeeks.filter((w) => w.cycleId === cycle.id).map((w) => w.weekIndex)),
   ].sort((a, b) => a - b);
   const overLimit = buildOverLimitList(record);
-  const weeks = closed.map((weekIndex): WeekSummary => {
+  return closed.map((weekIndex): WeekSummary => {
     const firstDay = addDays(cycle.firstDay, (weekIndex - 1) * WEEK_DAYS);
     const rows = weekRows(record, weekIndex, firstDay, roundingVnd, timeZone).filter(
       (r) => r.kind === "variable" && r.priority !== "fund",
@@ -79,24 +73,47 @@ export function buildHistory(
       penaltyVnd: sum(items.map((i) => i.deductionVnd)),
     };
   });
-  const cycles: CycleSummary[] =
-    weeks.length === 0
-      ? []
-      : [
-          {
-            cycleId: cycle.id,
-            sequence: cycle.sequence,
-            firstDay: cycle.firstDay,
-            state: cycle.state,
-            weeksClosed: weeks.length,
-            weeks: cycle.weeks,
-            plannedVnd: sum(weeks.map((w) => w.plannedVnd)),
-            spentVnd: sum(weeks.map((w) => w.spentVnd)),
-            overLimitVnd: sum(weeks.map((w) => w.overLimitVnd)),
-            penaltyVnd: sum(weeks.map((w) => w.penaltyVnd)),
-          },
-        ];
-  return { weeks: [...weeks].reverse(), cycles };
+}
+
+/**
+ * Pure: the summaries of every closed week and of every cycle held in the record, newest first.
+ * Only closed weeks count, so a week in progress never shows a partial summary. An earlier cycle
+ * is read with its own categories and plan, so its figures never mix with a later one.
+ * Penalties are the limit deductions and penalty debt the excess caused; the penalty ledger
+ * itself belongs to `rules`.
+ */
+export function buildHistory(
+  record: SampleBudgetRecord,
+  roundingVnd: number,
+  timeZone?: string,
+): History {
+  const views: SampleBudgetRecord[] = [
+    record,
+    ...[...(record.pastCycles ?? [])]
+      .reverse()
+      .map((past) => ({ ...record, plan: undefined, ...past })),
+  ];
+  const weeks: WeekSummary[] = [];
+  const cycles: CycleSummary[] = [];
+  for (const view of views) {
+    const { cycle } = view;
+    const own = weekSummaries(view, roundingVnd, timeZone);
+    if (own.length === 0) continue;
+    weeks.push(...[...own].reverse());
+    cycles.push({
+      cycleId: cycle.id,
+      sequence: cycle.sequence,
+      firstDay: cycle.firstDay,
+      state: cycle.state,
+      weeksClosed: own.length,
+      weeks: cycle.weeks,
+      plannedVnd: sum(own.map((w) => w.plannedVnd)),
+      spentVnd: sum(own.map((w) => w.spentVnd)),
+      overLimitVnd: sum(own.map((w) => w.overLimitVnd)),
+      penaltyVnd: sum(own.map((w) => w.penaltyVnd)),
+    });
+  }
+  return { weeks, cycles };
 }
 
 export interface Page<T> {
