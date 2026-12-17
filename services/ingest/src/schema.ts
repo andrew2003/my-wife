@@ -4,6 +4,7 @@ import {
   index,
   integer,
   jsonb,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -67,3 +68,21 @@ export const rawEmail = schema.table("raw_email", {
   keyId: text("key_id").notNull(),
   payload: text("payload").notNull(),
 });
+
+/** A layout one user confirmed (spec 11, section 3), with its counters and old parsers. */
+export const receiptTemplate = schema.table(
+  "receipt_template",
+  {
+    userId: text("user_id").notNull(),
+    senderKey: text("sender_key").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    id: text("id").notNull(),
+    state: text("state").notNull(),
+    version: integer("version").notNull(),
+    parserData: jsonb("parser_data").notNull(),
+    matchCount: integer("match_count").notNull(),
+    failureCount: integer("failure_count").notNull(),
+    history: jsonb("history").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.senderKey, t.fingerprint] })],
+);

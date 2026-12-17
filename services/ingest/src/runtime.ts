@@ -7,7 +7,7 @@ import { createMailauthVerifier, type DkimVerifier } from "./dkim";
 import type { ForwardingStore } from "./forwarding";
 import type { ForwardingAddressStore } from "./forwarding-address";
 import { createIdentityClient, type IdentityFetch } from "./identity-client";
-import { MemoryTemplateStore } from "./learning";
+import { MemoryTemplateStore, type TemplateStore } from "./learning";
 import type { IngestStore } from "./store";
 
 export type RuntimeOptions = {
@@ -19,6 +19,8 @@ export type RuntimeOptions = {
   addresses: ForwardingAddressStore;
   forwarding: ForwardingStore;
   store: IngestStore;
+  /** Learned layouts; kept only in this process when absent (dev runner). */
+  templates?: TemplateStore;
   publish: IngestDeps["publish"];
   /** Webhook secret; empty turns the webhook off. */
   secret: string;
@@ -44,8 +46,7 @@ export function createRuntimeDeps(options: RuntimeOptions): IngestDeps {
     accounts: createBudgetClient({ budgetUrl: options.budgetUrl, fetch: options.budgetFetch }),
     testReadTimeout: (userId) => identity.testReadTimeoutMinutes(userId),
     userLearningSettings: (userId) => identity.learningSettings(userId),
-    // TODO: learned layouts do not outlive the process yet, unlike the receipts.
-    learning: { templates: new MemoryTemplateStore() },
+    learning: { templates: options.templates ?? new MemoryTemplateStore() },
     mailDomain: options.mailDomain,
     verifyDkim: options.verifyDkim ?? createMailauthVerifier(),
     now: options.now ?? (() => new Date()),
