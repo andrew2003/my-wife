@@ -367,24 +367,50 @@ Artboard: `CalendarConnect`.
 
 ### Focus session (`/schedule/focus`)
 
-Artboard: `Focus`.
+Artboard: `Focus` (reference `Focus-{1440,820,390}-{vi,en}.png`). Own header instead of the top bar: back link "Schedule" (to `/schedule`), title "Focus session", state chip on the right. No companion panel. Three cards at 1440 px (left "Current block", centre timer, right "On-device camera"); one column at 820 and 390 px in the order left, centre, right. Rows re-checked against `main` at `aaede1d` for MW-274 (#672), after #737, #945, #1037 to #1041, #1054 and #1055. Demo (`DEMO_NOW=2026-11-28T02:35:00Z`): the deep work block is current with no session (Not started, 25:00); the optional `runningSession` seed adds one running pomodoro (1 / 3).
+
+States drawn by the artboard (state chip, clock note, actions):
+
+| State | Chip | Clock note | Actions | Camera chip and note |
+| --- | --- | --- | --- | --- |
+| Not started | "Not started" | "Each pomodoro is {n} minutes" | Start | "Not on", "The camera turns on when you press Start" |
+| Focusing | "Focusing" | "Counted on the server clock" | Pause, Finished early (primary), Ask for leave | "Sees you", "Analysing on your device" |
+| Paused | "Paused" (clock pulses) | same | Resume (primary), Ask for leave | "Paused", "Camera paused" |
+| Break between pomodoros | "On a break between pomodoros" | same | Resume (primary), Ask for leave | same as paused |
+| Ended | "Ended" | "Session ended" | Start a new session | "Paused" |
+| Away (hard signal open) | "I can't see you at your desk" | unchanged | unchanged, plus the urgent prompt | "No person", "No face in the frame" |
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| State label, block title and time range, monitoring kind | `GET /api/sessions/active` | `ActiveSessionResponseSchema` (`SessionViewSchema`, no title; block title from the day view) | schedule | OK (ADR 0091) |
-| Pomodoro phase and remaining time on the server clock; frozen while paused | `GET /api/sessions/:id` | `GetSessionResponseSchema` `phase`, `remainingSeconds`, `pause`, `serverNow`, `durationMinutes` | schedule | OK (ADR 0091) |
-| Start | `POST /api/monitor/sessions/start` | `MonitorStartSessionRequestSchema`, `MonitorStartSessionResponseSchema` | monitor | OK |
-| Pause, resume the clock (also pauses monitoring, ADR 0087) | `POST /api/sessions/:id/pause`, `POST /api/sessions/:id/resume` | `PauseSessionResponseSchema`, `ResumeSessionResponseSchema` `data.session`; 409 `PAUSE_SESSION_ERROR_CODES`, `RESUME_SESSION_ERROR_CODES` | schedule | OK (MW-443) |
-| Running pause shown after a reload | `GET /api/sessions/:id` | `SessionViewSchema` `pause` | schedule | OK (UI state: MW-441 #1050) |
-| Start the work clock | `POST /api/sessions/start` | `StartSessionRequestSchema`, `StartSessionResponseSchema` | schedule | OK (ADR 0094) |
-| Finish, with the stop reason | `POST /api/sessions/:id/stop`, `POST /api/monitor/sessions/:id/end` | `StopSessionRequestSchema` `reason`, `StopSessionResponseSchema` `stopReason`, `MonitorEndSessionResponseSchema` | schedule, monitor | OK (ADR 0091, 0094) |
-| Leave with a reason | `POST /api/tasks/:id/leave` | schema missing | schedule | C |
-| Heartbeat and presence signal | `POST /api/monitor/heartbeat` | `HeartbeatRequestSchema`, `HeartbeatResponseSchema` | monitor | OK |
-| Distraction count, fault points of this session, session log | none | none | monitor | R (gap B-19) |
-| Urgent prompt: open ticket and seconds left | `GET /api/monitor/tickets/open` (called by the current web) | `OpenReasonTicketResponseSchema` | monitor | OK (ADR 0053) |
-| Urgent prompt: reason choices and send | `POST /api/monitor/reasons` | `GiveReasonRequestSchema`, `GiveReasonResponseSchema` | monitor | OK |
-| Camera status and note | browser | none | web | LOCAL |
-| "View faults and penalties" | navigation | none | web | OK |
+| Block title "Deep work block", time "09:00 – 10:30" | `GET /api/timetable-rows/day/:date` (date in the user's zone) | `DayTimetableResponseSchema` `blocks[].name`, `start`, `end`, `occurrence.id` (the `taskId`) | schedule | OK |
+| "monitored by the on-device camera"; a reduced level adds a note line and the camera reads "Not on" (Q-0029) | same, and `GET /api/settings` | `blocks[].monitored`; key `monitor.supervision_level` (`full` = camera) | schedule, identity | DERIVED |
+| No monitored block now: the next block of today is shown, Start hidden (Q-0029) | `GET /api/timetable-rows/day/:date` | `blocks[]` with `monitored` and `occurrence.state` `upcoming` | schedule | DERIVED |
+| Running session of the block (reload path, pause kept) | `GET /api/sessions/active?taskId=` | `ActiveSessionResponseSchema` `data.session` (`SessionViewSchema`); 404 `schedule.session_not_found` means no session | schedule | OK (ADR 0091) |
+| Clock and ring: remaining time on the server clock; frozen and pulsing while paused | `GET /api/sessions/:id` | `GetSessionResponseSchema` `remainingSeconds`, `plannedEndAt`, `serverNow`, `phase`, `pause`, `durationMinutes` | schedule | OK (ADR 0086, ADR 0091) |
+| Clock before start ("25:00") and "Each pomodoro is 25 minutes" | `GET /api/settings` | key `schedule.pomodoro_work_minutes` | identity | OK |
+| "Pomodoro 1 / 3" and its bar while a session exists | `GET /api/sessions/:id` | `SessionViewSchema` `pomodoroIndex`, `pomodoroCount`, `remainingSeconds`, `durationMinutes` | schedule | OK (ADR 0092) |
+| "Pomodoro 1 / 3" in the Not started state (no session yet) | none: the day view has no pomodoro place, and the count is a schedule rule (ADR 0092) | `DayBlockSchema.occurrence` has no `pomodoroIndex` or `pomodoroCount` | schedule | F (B-73) |
+| Start; Resume after a pomodoro break; "Start a new session" | `POST /api/sessions/start` body `{ taskId }`; `monitor` opens its session from `session.started` (ADR 0087), so the web does not call `POST /api/monitor/sessions/start` | no request or response schema in `packages/contracts`; not in the route-contract test | schedule | C (B-74) |
+| Pause, Resume of a user pause (pause time does not count) | `POST /api/sessions/:id/pause`, `POST /api/sessions/:id/resume` | `PauseSessionResponseSchema`, `ResumeSessionResponseSchema` `data.session`; 409 `PAUSE_SESSION_ERROR_CODES`, `RESUME_SESSION_ERROR_CODES` | schedule | OK (ADR 0086); a refusal shows one alert line under the actions (Q-0029) |
+| Break between pomodoros ("On a break between pomodoros") | `GET /api/sessions/:id` | `phase: "break"`, `break.endsAt`, `break.remainingSeconds` | schedule | OK |
+| Finished early | `POST /api/tasks/:id/finish-early` (`occurrence.id`) | `FinishEarlyResponseSchema` `task`, `session`; 409 `FINISH_EARLY_ERROR_CODES`; monitoring ends from `session.ended` (ADR 0087) | schedule | OK (ADR 0049) |
+| "Ask for leave" while running, paused or on a break: reason field, "Send reason and stop the session" (disabled while empty), Cancel. Q-0029 A: stops the session and keeps the reason; not a leave | `POST /api/sessions/:id/stop` takes no body and stores no reason; `POST /api/tasks/:id/leave` refuses a started block | `StopSessionResponseSchema`; no request schema, no reason field | schedule | F (B-76) |
+| Distractions count | `GET /api/monitor/sessions/:id/summary` | `SessionSummaryResponseSchema` `distractionCount` | monitor | OK (ADR 0093); the web PR adds the route to the route-contract test |
+| Fault points this session | same | `faultPoints` (read from rules by `sessionId`); 503 `monitor.summary_unavailable` shows the error line, never a number | monitor, rules | OK (ADR 0093) |
+| Session log: time and line, newest first; empty line "No events yet. Press Start to begin the session." (`--:--:--`) | same | `log[]` `at`, `kind`, `messageKey` (`monitor.log.*`), `params`; the empty line is locale text | monitor | OK for started, distraction, reason given, pause and resume (`break_started`, `break_ended` with `breakKind: "schedule"`) and ended |
+| Log lines the summary lacks: "Pomodoro n/3 done, 5 minutes break", "All 3 pomodoros done, block complete", "You finished early", "You stopped: <reason>", "No answer in 60 seconds: 2 fault points (silence)", and the points of a reason line ("1 fault point") | none | `SessionLogKindSchema` has no pomodoro, finish-early, stop or silence kind; reason entries carry no points | monitor, schedule, rules | F (B-19) |
+| Heartbeat with filtered events, never a frame; nudges of soft signals | `POST /api/monitor/heartbeat` | `HeartbeatRequestSchema` (strict, `FocusEventSchema`); `HeartbeatResponseSchema` `nudges[]` `signal`, `messageKey` | monitor | OK (ADR 0091) |
+| Hard signal (`no_face`, `camera_off`, `tab_away`) opens the urgent prompt | heartbeat events open a ticket (#737); `GET /api/monitor/tickets/open` | `OpenReasonTicketResponseSchema` `ticket.id`, `answerBy`, `signal` | monitor | OK (ADR 0083) |
+| Urgent prompt heading by signal ("I can't see you at your desk" for `no_face`; one locale key per `TicketSignalSchema` value) | same | `ticket.signal` | monitor | OK |
+| Urgent prompt: seconds left | same | `answerBy` minus server time (offset from `SessionViewSchema.serverNow`) | monitor | DERIVED |
+| Urgent prompt: four chips (restroom, urgent phone call, water, other) and send | `POST /api/monitor/reasons` | `GiveReasonRequestSchema` `kind`: `restroom`, `interruption`, `water`, `other` with no `text` (Q-0029); `GiveReasonResponseSchema` `state`, `scoredAs`, `messageKey` | monitor | OK |
+| Camera frame, camera chip and note | browser (MediaPipe on the device, CPU delegate without WebGL, #945) | none | web | LOCAL |
+| Signals: "Present", "Work tab open", "Connection to the server" ("Stable" from the last heartbeat), "Looking away, yawning" "Noted only, never a fault" | browser analysis, `visibilitychange`, heartbeat result; locale text | none | web | LOCAL |
+| Toggles: "Always-on-top small window" (on), "Sound when time is up" (on), "Full screen" (off) | browser (Document Picture-in-Picture, audio, Fullscreen API); local storage (Q-0029) | none | web | LOCAL |
+| "Prototype: simulate leaving the desk", "Prototype: jump to the last 5 seconds" | none | none | none | not built (Q-0029) |
+| "View Faults and penalties" | navigation to `/budget?tab=penalties` | none | web | OK |
+| "Schedule" back link | navigation to `/schedule` | none | web | OK |
+| Loading (grey skeleton rows in the three cards), error (one `role="alert"` line with "Try again" in the centre card) | the routes above | none | web | LOCAL (Q-0029) |
 
 ## Budget (`/budget`)
 
@@ -664,7 +690,13 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-16 | No route to delete a timetable row. Deleting a monitored row is a lowering (spec 20 section 1a): it waits as a pending removal until the next week start and can be cancelled | timetable sheet | schedule |
 | B-17 | Closed by design (MW-272 prep): the server checks every row save and answers 422 `schedule.row_invalid` with the field of each problem; the problems box lists those. The problem shape still needs its schema (B-50) | timetable sheet | schedule |
 | B-18 | Export to Google Sheets is not reachable: `SheetExportService` (#653) is not wired in sync `main.ts` or the dev runner, so `POST /sync/export` is not registered; the timetable export writes one tab, not the three the canvas names (blocks in a day, this week, weekly review); the response has a reference, not a link to open; there is no last export time to read back; each export creates a new spreadsheet while the canvas says it overwrites; no contract schema; the demo needs a fake Sheets client | timetable sheet, budget history | sync, contracts |
-| B-19 | Focus session lacks distraction count, session fault points and session log (the open urgent ticket is served, ADR 0053) | focus session | monitor |
+| B-19 | Distraction count, session fault points and the log closed by #1037 (ADR 0093, `GET /api/monitor/sessions/:id/summary`). Left: the log has no entry for a finished pomodoro or the completed block, for finished early or stopped with a reason (only `session_ended`), or for a silence (expired ticket), and its reason and silence entries carry no fault points (the artboard writes "1 fault point", "2 fault points (silence)") | focus session | monitor, schedule, rules, contracts |
+| B-71 | Closed by #737 (ADR 0083): hard heartbeat events open a reason ticket, and `GET /tickets/open` names its `signal` | focus session | monitor, contracts |
+| B-72 | Closed by #1038 and #1055 (ADR 0086, ADR 0087): `POST /sessions/:id/pause` and `/resume` stop the work clock and pause monitoring | focus session | schedule, monitor, contracts |
+| B-73 | Session view part closed by #1039 (ADR 0092: `pomodoroIndex`, `pomodoroCount`). Left: the Not started state shows "Pomodoro 1 / 3" before any session exists, and no route gives the place of the next pomodoro of a block (for example on `DayBlockSchema.occurrence`); the count is a schedule rule the web may not compute | focus session | schedule, contracts |
+| B-74 | Closed by #1040 (ADR 0091) except schedule `POST /sessions/start`: no request or response schema in `packages/contracts`, and not in the route-contract test. `GET /api/monitor/sessions/:id/summary` has a schema but is not in the route-contract test either (the web PR adds it) | focus session | schedule, contracts, gateway |
+| B-75 | Closed by #1041 and #1148: the deep work block is seeded current with no session, sized to three pomodoros; `runningSession` seeds one running pomodoro | focus session, home | schedule, dev-runner |
+| B-76 | Q-0029 A: "Send reason and stop the session" must stop the session and keep the reason; `POST /sessions/:id/stop` takes no body and stores no reason, and no contract has a request with a reason | focus session | schedule, contracts |
 | B-20 | Unknown expense closed by #865: `AnomalyViewSchema.expense` (`amountVnd`, `occurredAt`, `memo`, `offeredCategoryIds`). Still open for the unusual transactions tab: the other anomaly kinds have no amount, time or title | budget unusual transactions | budget, contracts |
 | B-21 | A fault has no fact line (block, interval) and a penalty has no week reference | budget faults | rules |
 | B-22 | No evidence catalogue (accepted evidence kinds per fault type) | budget faults | rules |
@@ -709,6 +741,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 
 ## Questions for the owner
 
+- **Q-AQ, Q-AR, L-8 (focus session; answered A, Q-0029, see `docs/decisions.md` 2026-12-18):** "Ask for leave" while a session runs stops it and keeps the reason (not a leave; existing rules decide fault points; gap B-76). The urgent prompt shows the four drawn chips: restroom `restroom`, urgent phone call `interruption`, water `water`, other `other` with no text. The two "Prototype" buttons are not built; the three toggles are kept on the device (small window on, sound on, full screen off); loading shows grey skeletons; an error shows one line with "Try again"; with no monitored block the next block is shown and Start is hidden; a reduced monitoring level adds a note line and the camera reads "Not on"; a refused action shows one line under the actions.
 - **Q-A:** The timetable artboard offers four block types (work, study, routine, break) and three monitoring choices (none, without camera, camera on the device). `00-final-decisions.md` and `20-schedule.md` (decisions S12 and S21) define a block as `task` or `routine_block` with one `monitored` flag. Which is right?
 - **Q-B:** The messages artboard offers stickers from the active expression set. Is a sticker a chat message the bot stores and answers, or a local decoration only?
 - **Q-C (answered A, Q-0017: email only):** The account menu on the `TopBar` artboard shows a name ("Anh"), its initial ("A") and the chip "Signed in · sample account". The user profile holds only the email. Should the name be the Google account name (needs a profile field), the active form of address from `persona.address_user`, or should the menu show the email only? Is the chip text "Signed in" for a real account?
