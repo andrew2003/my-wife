@@ -94,12 +94,18 @@ export type PenaltyLedgerEntry = {
   paymentTransactionId?: string;
   /** Set on a withdrawal from penalty savings: a serious violation shown flagged. */
   flagged?: true;
+  /**
+   * Raises made while the entry was `due`: the amount owed before each one. A transfer sent
+   * before a raise settles the amount that was asked for at that time.
+   */
+  raises?: readonly { at: string; fromVnd: number }[];
 };
 
 export type PenaltyAuditRecord = {
   id: string;
   penaltyId: string;
-  action: "penalty.created" | "penalty.due" | "penalty.paid";
+  action:
+    "penalty.created" | "penalty.due" | "penalty.paid" | "penalty.raised" | "penalty.raise_skipped";
   at: string;
   detail: Record<string, unknown>;
 };
@@ -117,6 +123,8 @@ export type PenaltyPayment = {
   bankTransactionRef: string;
   /** Id carried by `penalty.paid` as `transactionId` (the receipt id). */
   transactionId: string;
+  /** Amount the transfer settles when it was sent before a raise; the entry keeps this. */
+  amountVnd?: number;
 };
 
 export interface PenaltyStore {
@@ -146,6 +154,18 @@ export interface PenaltyStore {
     dueDate: string,
     audit: PenaltyAuditRecord,
   ): PenaltyLedgerEntry | undefined;
+  /**
+   * Synchronously raises the amount of an unpaid entry with its audit record. Returns undefined
+   * when the entry is `paid` or the amount is not larger: an amount is never lowered here.
+   */
+  raiseAmount(
+    userId: string,
+    penaltyId: string,
+    raise: { amountVnd: number; dueDate: string },
+    audit: PenaltyAuditRecord,
+  ): PenaltyLedgerEntry | undefined;
+  /** Adds an audit record to an entry without changing its money or status. */
+  addAudit(userId: string, audit: PenaltyAuditRecord): void;
   claimPaidEvent(userId: string, penaltyId: string): PenaltyLedgerEntry | undefined;
   releasePaidEventClaim(penaltyId: string): void;
   markPaidEventPublished(penaltyId: string, at: string): void;
@@ -199,6 +219,7 @@ export class InMemoryPenaltyStore implements PenaltyStore {
     this.paidRefs.set(userId, refs);
     row.entry = Object.freeze({
       ...row.entry,
+      amountVnd: payment.amountVnd ?? row.entry.amountVnd,
       status: "paid" as const,
       paymentTransactionId: payment.transactionId,
       auditRefs: [...row.entry.auditRefs, audit.id],
@@ -220,6 +241,35 @@ export class InMemoryPenaltyStore implements PenaltyStore {
     row.eventClaimed = false;
     this.audits.set(userId, [...(this.audits.get(userId) ?? []), Object.freeze(audit)]);
     return row.entry;
+  }
+  raiseAmount(
+    userId: string,
+    penaltyId: string,
+    raise: { amountVnd: number; dueDate: string },
+    audit: PenaltyAuditRecord,
+  ) {
+    const row = this.rows.get(userId)?.find((r) => r.entry.id === penaltyId);
+    if (!row || row.entry.status === "paid" || raise.amountVnd <= row.entry.amountVnd)
+      return undefined;
+    const raises =
+      row.entry.status === "due"
+        ? [...(row.entry.raises ?? []), { at: audit.at, fromVnd: row.entry.amountVnd }]
+        : row.entry.raises;
+    row.entry = Object.freeze({
+      ...row.entry,
+      amountVnd: raise.amountVnd,
+      dueDate: raise.dueDate,
+      ...(raises ? { raises } : {}),
+      auditRefs: [...row.entry.auditRefs, audit.id],
+    });
+    this.audits.set(userId, [...(this.audits.get(userId) ?? []), Object.freeze(audit)]);
+    return row.entry;
+  }
+  addAudit(userId: string, audit: PenaltyAuditRecord) {
+    const row = this.rows.get(userId)?.find((r) => r.entry.id === audit.penaltyId);
+    if (!row) return;
+    row.entry = Object.freeze({ ...row.entry, auditRefs: [...row.entry.auditRefs, audit.id] });
+    this.audits.set(userId, [...(this.audits.get(userId) ?? []), Object.freeze(audit)]);
   }
   claimPaidEvent(userId: string, penaltyId: string) {
     const row = this.rows.get(userId)?.find((r) => r.entry.id === penaltyId);
@@ -246,7 +296,7 @@ export class InMemoryPenaltyStore implements PenaltyStore {
 
 export type PenaltyServiceDeps = {
   store: PenaltyStore;
-  trialStore: Pick<TrialStore, "find" | "addSuspended">;
+  trialStore: Pick<TrialStore, "find" | "addSuspended" | "setSuspendedAmount">;
   /** Source of the signed contract carried by new entries; entries get null when absent. */
   contractStore?: Pick<ContractStore, "findSigned">;
   /** Contract id of the user's open cycle; used by entries that carry no cycle id. */
@@ -295,6 +345,20 @@ export function normalizeMemo(memo: string): string {
     .replace(/[đĐ]/g, "D")
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
+}
+
+/**
+ * Pure: the amount a transfer of `paidVnd` sent at `sentAt` settles, or undefined when it does
+ * not cover the entry. A transfer sent before a raise only had to cover the amount owed then.
+ */
+export function settledAmountVnd(
+  entry: Pick<PenaltyLedgerEntry, "amountVnd" | "raises">,
+  paidVnd: number,
+  sentAt: string,
+): number | undefined {
+  if (paidVnd >= entry.amountVnd) return entry.amountVnd;
+  const next = entry.raises?.find((r) => Date.parse(sentAt) < Date.parse(r.at));
+  return next && paidVnd >= next.fromVnd ? next.fromVnd : undefined;
 }
 
 export type PaymentResult = { status: "paid"; duplicate: false } | { status: "ignored" };
@@ -351,8 +415,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       normalizeMemo(hint) === normalizeMemo(DEFAULT_PENALTY_SAVINGS_CODE));
 
   /**
-   * Allocates the penalty plus the debt carried so far over the want list; the shortfall is
-   * the new debt. Once per penalty, so a redelivery does not change the balance.
+   * Allocates the part of the penalty not yet allocated (all of it at issuance, the increase
+   * after a raise) plus the debt carried so far over the want list; the shortfall is the new
+   * debt. A redelivery does not change the balance.
    */
   async function recordSources(
     userId: string,
@@ -362,12 +427,17 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     now: Date,
   ): Promise<void> {
     if (!deps.debtStore || !deps.readWantList) return;
-    const done = deps.debtStore.find(userId, entry.id);
-    if (done) return;
+    const earlier = () => deps.debtStore!.list(userId).filter((r) => r.penaltyId === entry.id);
+    const open = () => entry.amountVnd - earlier().reduce((sum, r) => sum + r.penaltyVnd, 0);
+    if (earlier().length > 0 && open() <= 0) return;
     const wants = await deps.readWantList(userId, ref);
+    // Read again: another delivery may have allocated while the want list was read.
+    const isRaise = earlier().length > 0;
+    const newVnd = open();
+    if (isRaise && newVnd <= 0) return;
     const carriedInVnd = deps.debtStore.balance(userId);
     const result = allocatePenaltySource({
-      penaltyVnd: entry.amountVnd + carriedInVnd,
+      penaltyVnd: newVnd + carriedInVnd,
       wants,
       order,
     });
@@ -376,7 +446,8 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       penaltyId: entry.id,
       at: now.toISOString(),
       carriedInVnd,
-      penaltyVnd: entry.amountVnd,
+      penaltyVnd: newVnd,
+      ...(isRaise ? { raisedToVnd: entry.amountVnd } : {}),
       deductions: result.deductions,
       shortfallVnd: result.shortfallVnd,
     });
@@ -406,6 +477,102 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     }
   }
 
+  /**
+   * Budget reported the week of an existing overspend penalty again. A larger excess raises the
+   * same entry, with the percent and need mode in force when it was created. A paid entry is
+   * closed: the larger amount is only audited, once, and no more money is asked for.
+   */
+  function raiseOverspend(
+    userId: string,
+    entry: PenaltyLedgerEntry,
+    event: EventEnvelope,
+    current: PenaltySettings,
+    now: Date,
+  ): PenaltyLedgerEntry {
+    const p = event.payload as EventPayload<"overspend.detected">;
+    const created = deps.store
+      .audit(userId)
+      .find((a) => a.penaltyId === entry.id && a.action === "penalty.created")?.detail;
+    const result = computeOverspendPenalty(p, {
+      ...current,
+      overspendPercent: (created?.percent as number | undefined) ?? current.overspendPercent,
+      needMode: (created?.needMode as NeedOverspendMode | undefined) ?? current.needMode,
+    });
+    if (result.penaltyVnd <= entry.amountVnd) return entry;
+    const audit: PenaltyAuditRecord = {
+      id: newId(),
+      penaltyId: entry.id,
+      action: entry.status === "paid" ? "penalty.raise_skipped" : "penalty.raised",
+      at: now.toISOString(),
+      detail: {
+        sourceEventId: event.id,
+        fromVnd: entry.amountVnd,
+        toVnd: result.penaltyVnd,
+        excessVnd: result.excessVnd,
+        status: entry.status,
+        ...(entry.status === "paid" ? { reason: "already_paid" } : {}),
+      },
+    };
+    if (entry.status === "paid") {
+      const noted = deps.store
+        .audit(userId)
+        .some(
+          (a) =>
+            a.penaltyId === entry.id &&
+            a.action === "penalty.raise_skipped" &&
+            a.detail.toVnd === result.penaltyVnd,
+        );
+      if (!noted) deps.store.addAudit(userId, audit);
+      return deps.store.findBySource(userId, entry.sourceKey)!;
+    }
+    // The user gets the full payment window again for the larger amount.
+    const dueDate = new Date(
+      Math.max(Date.parse(entry.dueDate), now.getTime() + dueDays * DAY_MS),
+    ).toISOString();
+    const raised = deps.store.raiseAmount(
+      userId,
+      entry.id,
+      { amountVnd: result.penaltyVnd, dueDate },
+      audit,
+    );
+    if (!raised) return entry;
+    if (raised.status === "suspended") {
+      deps.trialStore.setSuspendedAmount(userId, raised.id, raised.amountVnd);
+    }
+    return raised;
+  }
+
+  /** Redelivery or a later report for a week that already has its penalty. */
+  async function onExistingOverspend(
+    userId: string,
+    sourceKey: string,
+    event: EventEnvelope,
+    now: Date,
+  ): Promise<OverspendResult> {
+    const settings = await readSettings(userId);
+    const entry = raiseOverspend(
+      userId,
+      deps.store.findBySource(userId, sourceKey)!,
+      event,
+      settings,
+      now,
+    );
+    await recordSources(
+      userId,
+      entry,
+      event.payload as EventPayload<"overspend.detected">,
+      settings.wantDeductionOrder ?? [],
+      now,
+    );
+    await emitOwed(userId, sourceKey, now);
+    return {
+      status: entry.status === "suspended" ? "suspended" : "due",
+      warnOnly: false,
+      amountVnd: entry.amountVnd,
+      duplicate: true,
+    };
+  }
+
   return {
     /**
      * Consumes `receipt.parsed`: an incoming transfer into the penalty savings account whose
@@ -418,6 +585,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       const p = event.payload as EventPayload<"receipt.parsed">;
       const memo = normalizeMemo(p.memo);
       let match: PenaltyLedgerEntry | undefined;
+      let owedVnd = 0;
       if (
         p.direction === "in" &&
         memo !== "" &&
@@ -426,14 +594,16 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         let best = 0;
         for (const e of deps.store.list(userId)) {
           const code = normalizeMemo(e.transferCode);
+          const settles = settledAmountVnd(e, p.amountVnd, p.occurredAt);
           if (
             e.status === "due" &&
             code !== "" &&
-            p.amountVnd >= e.amountVnd &&
+            settles !== undefined &&
             memo.includes(code) &&
             code.length > best
           ) {
             match = e;
+            owedVnd = settles;
             best = code.length;
           }
         }
@@ -456,14 +626,19 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
           receiptId: p.receiptId,
           bankTransactionRef: p.bankTransactionRef,
           paidVnd: p.amountVnd,
-          penaltyVnd: match.amountVnd,
+          penaltyVnd: owedVnd,
+          ...(owedVnd < match.amountVnd ? { raisedToVnd: match.amountVnd } : {}),
           transferCode: match.transferCode,
         },
       };
       const paid = deps.store.markPaid(
         userId,
         match.id,
-        { bankTransactionRef: p.bankTransactionRef, transactionId: p.receiptId },
+        {
+          bankTransactionRef: p.bankTransactionRef,
+          transactionId: p.receiptId,
+          amountVnd: owedVnd,
+        },
         audit,
       );
       if (!paid) return { status: "ignored" };
@@ -513,22 +688,8 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       const { userId } = event;
       const p = event.payload as EventPayload<"overspend.detected">;
       const sourceKey = `overspend:${p.cycleId}:${p.weekIndex}:${p.categoryId}`;
-      const existing = deps.store.findBySource(userId, sourceKey);
-      if (existing) {
-        await recordSources(
-          userId,
-          existing,
-          p,
-          (await readSettings(userId)).wantDeductionOrder ?? [],
-          now,
-        );
-        await emitOwed(userId, sourceKey, now);
-        return {
-          status: existing.status === "suspended" ? "suspended" : "due",
-          warnOnly: false,
-          amountVnd: existing.amountVnd,
-          duplicate: true,
-        };
+      if (deps.store.findBySource(userId, sourceKey)) {
+        return onExistingOverspend(userId, sourceKey, event, now);
       }
 
       const settings = await readSettings(userId);
@@ -580,8 +741,11 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         },
       };
       entry.auditRefs.push(audit.id);
-      const inserted = deps.store.insertOnce(userId, entry, audit);
-      if (inserted && inTrial) {
+      // Another delivery may have created the entry meanwhile, possibly with a smaller excess.
+      if (!deps.store.insertOnce(userId, entry, audit)) {
+        return onExistingOverspend(userId, sourceKey, event, now);
+      }
+      if (inTrial) {
         deps.trialStore.addSuspended(userId, [
           { id, source: "overspend", amountVnd: entry.amountVnd },
         ]);
@@ -592,7 +756,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         status: entry.status,
         warnOnly: false,
         amountVnd: entry.amountVnd,
-        duplicate: !inserted,
+        duplicate: false,
       } as OverspendResult;
     },
 
