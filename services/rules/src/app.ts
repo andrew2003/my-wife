@@ -23,6 +23,7 @@ import {
 import {
   createFaultService,
   InMemoryFaultStore,
+  toPublicFault,
   type FaultSettings,
   type FaultStore,
 } from "./fault";
@@ -242,8 +243,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       const status = result.error === "rules.fault_not_found" ? 404 : 422;
       return reply.code(status).send({ ok: false, error: { code: result.error } });
     }
-    const { honestReason: _honest, ...fault } = result.fault;
-    return { ok: true, data: { fault } };
+    return { ok: true, data: { fault: toPublicFault(result.fault) } };
   });
 
   const penaltyStore = deps.penaltyStore ?? new InMemoryPenaltyStore();
@@ -459,9 +459,8 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
         return reply.code(400).send({ ok: false, error: { code: "invalid_cursor" } });
       }
     }
-    const page = faultStore.listPage(userId, limit, after);
-    // Internal bookkeeping (honestReason) is not part of the contract.
-    const faults = page.items.map(({ honestReason: _honest, ...f }) => f);
+    const page = await faultStore.listPage(userId, limit, after);
+    const faults = page.items.map(toPublicFault);
     const nextCursor = page.next === null ? null : Buffer.from(page.next).toString("base64url");
     return { ok: true, data: { faults, nextCursor } };
   });

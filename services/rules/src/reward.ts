@@ -175,7 +175,7 @@ export function createRewardService(deps: RewardServiceDeps) {
       }
       const settings = await readSettings(userId, now);
       const { from, to } = weekWindow(p.firstDay);
-      const inWeek = deps.faultStore.list(userId).filter((f) => {
+      const inWeek = (await deps.faultStore.list(userId)).filter((f) => {
         const t = Date.parse(f.occurredAt);
         return t >= from.getTime() && t < to.getTime();
       });

@@ -280,17 +280,14 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
   const newId = deps.newId ?? randomUUID;
   const readSettings = deps.readSettings ?? (async () => DEFAULT_EVIDENCE_SETTINGS);
   const aad = (userId: string, id: string) => `${userId}:${id}`;
-  const findFault = (userId: string, faultId: string) =>
-    deps.faultStore.list(userId).find((f) => f.id === faultId);
+  const findFault = async (userId: string, faultId: string) =>
+    (await deps.faultStore.list(userId)).find((f) => f.id === faultId);
 
-  function finalAt(userId: string, faultId: string): number | null {
-    const a = deps.faultStore
-      .audit(userId)
-      .find(
-        (r) =>
-          r.faultId === faultId &&
-          (r.action === "fault.final" || r.action === "fault.waived_system"),
-      );
+  async function finalAt(userId: string, faultId: string): Promise<number | null> {
+    const a = (await deps.faultStore.audit(userId)).find(
+      (r) =>
+        r.faultId === faultId && (r.action === "fault.final" || r.action === "fault.waived_system"),
+    );
     return a ? Date.parse(a.at) : null;
   }
 
@@ -306,7 +303,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
       input: SubmitInput,
       now: Date,
     ): Promise<SubmitResult> {
-      const fault = findFault(userId, faultId);
+      const fault = await findFault(userId, faultId);
       if (!fault) return { ok: false, error: "rules.fault_not_found" } as SubmitResult;
       if (fault.status === "final") return { ok: false, error: "rules.fault_final" };
       const settings = await readSettings(userId);
@@ -362,7 +359,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
 
     /** Runs `reviewEvidence` on the stored files of a fault under review and finishes it. */
     async review(userId: string, faultId: string, now: Date): Promise<FaultActionResult> {
-      const fault = findFault(userId, faultId);
+      const fault = await findFault(userId, faultId);
       if (!fault) return { ok: false, error: "rules.fault_not_found" };
       if (fault.status !== "under_review")
         return { ok: false, error: "rules.fault_not_under_review" };
@@ -373,9 +370,11 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
       const recordedFacts = deps.readRecordedFacts
         ? await deps.readRecordedFacts(userId, faultId)
         : {};
-      const faultSettings = deps.readFaultSettings
-        ? await deps.readFaultSettings(userId, occurredAt)
-        : DEFAULT_FAULT_SETTINGS;
+      const faultSettings =
+        fault.settings ??
+        (deps.readFaultSettings
+          ? await deps.readFaultSettings(userId, occurredAt)
+          : DEFAULT_FAULT_SETTINGS);
       const result = reviewEvidence(
         {
           type: fault.type,
@@ -398,7 +397,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
     async purge(now: Date): Promise<number> {
       let deleted = 0;
       for (const r of deps.store.all()) {
-        const at = finalAt(r.userId, r.faultId);
+        const at = await finalAt(r.userId, r.faultId);
         if (at === null) continue;
         const { retentionDays } = await readSettings(r.userId);
         if (now.getTime() >= at + retentionDays * DAY_MS) {
