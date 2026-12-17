@@ -62,7 +62,7 @@ describe("GET /tickets/open", () => {
     const s = await setup();
     const id = await s.loseHeartbeat();
     expect(await s.open()).toEqual({
-      ticket: { id, answerBy: at(GAP + CHAT).toISOString() },
+      ticket: { id, signal: "heartbeat_lost", answerBy: at(GAP + CHAT).toISOString() },
     });
   });
 
@@ -79,7 +79,7 @@ describe("GET /tickets/open", () => {
     await s.app.runUrgentJob(at(GAP + CHAT));
     s.setNow(GAP + CHAT);
     expect(await s.open()).toEqual({
-      ticket: { id, answerBy: at(GAP + 1 + SILENT).toISOString() },
+      ticket: { id, signal: "heartbeat_lost", answerBy: at(GAP + 1 + SILENT).toISOString() },
     });
   });
 
@@ -89,9 +89,17 @@ describe("GET /tickets/open", () => {
       "monitor.urgent_silent_fault_after_seconds": 90,
     });
     const id = await s.loseHeartbeat();
-    expect((await s.open()).ticket).toEqual({ id, answerBy: at(GAP + 20).toISOString() });
+    expect((await s.open()).ticket).toEqual({
+      id,
+      signal: "heartbeat_lost",
+      answerBy: at(GAP + 20).toISOString(),
+    });
     s.setNow(GAP + 20);
-    expect((await s.open()).ticket).toEqual({ id, answerBy: at(GAP + 90).toISOString() });
+    expect((await s.open()).ticket).toEqual({
+      id,
+      signal: "heartbeat_lost",
+      answerBy: at(GAP + 90).toISOString(),
+    });
   });
 
   it("does not return an answered ticket", async () => {
@@ -146,6 +154,10 @@ describe("GET /tickets/open", () => {
       createdAt: at(GAP + 10).toISOString(),
     });
     s.setNow(GAP + 10);
-    expect((await s.open()).ticket).toEqual({ id, answerBy: at(GAP + CHAT).toISOString() });
+    expect((await s.open()).ticket).toEqual({
+      id,
+      signal: "heartbeat_lost",
+      answerBy: at(GAP + CHAT).toISOString(),
+    });
   });
 });

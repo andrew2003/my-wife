@@ -13,4 +13,13 @@ describe("OpenReasonTicketResponseSchema", () => {
     expect(parse({}).success).toBe(false);
     expect(parse({ ticket: { id: "t1" } }).success).toBe(false);
   });
+
+  it("accepts the signal of the ticket and rejects one that opens no ticket", () => {
+    const ticket = { id: "t1", answerBy: "2026-12-16T03:00:00.000Z" };
+    for (const signal of ["heartbeat_lost", "camera_off", "no_face", "tab_away", "late_start"]) {
+      const res = parse({ ticket: { ...ticket, signal } });
+      expect(res.success && res.data.ok && res.data.data.ticket).toEqual({ ...ticket, signal });
+    }
+    expect(parse({ ticket: { ...ticket, signal: "yawn" } }).success).toBe(false);
+  });
 });
