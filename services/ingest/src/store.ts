@@ -16,6 +16,9 @@ export type RawMail = {
   body: string;
 };
 
+/** `rejectReason` of a model read the user rejected; unlike a refused mail it stays known. */
+export const USER_REJECTED = "user_rejected";
+
 /** Receipt metadata and normalized facts. */
 export type ReceiptRecord = {
   id: string;
@@ -67,8 +70,8 @@ export type PendingEvent = { userId: string; receiptId: string; event: EventEnve
  */
 export interface IngestStore {
   /**
-   * Must match only `parsed`, `duplicate` or test-read receipts, never `rejected` ones. A
-   * test-read receipt wins over the others.
+   * Must match only `parsed`, `duplicate`, test-read or user-rejected receipts, never a mail
+   * that was refused. A test-read receipt wins over the others.
    */
   findByMessageId(userId: string, messageId: string): Promise<ReceiptRecord | null>;
   findParsedByRef(userId: string, bankTransactionRef: string): Promise<ReceiptRecord | null>;
@@ -113,7 +116,10 @@ export class MemoryIngestStore implements IngestStore {
       (r) =>
         r.userId === userId &&
         r.messageId === messageId &&
-        (r.testRead || r.state === "parsed" || r.state === "duplicate"),
+        (r.testRead ||
+          r.state === "parsed" ||
+          r.state === "duplicate" ||
+          r.rejectReason === USER_REJECTED),
     );
     return matches.find((r) => r.testRead) ?? matches[0] ?? null;
   }

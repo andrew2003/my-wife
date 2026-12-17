@@ -25,6 +25,7 @@ const ALLOWED: Array<[ReceiptState, ReceiptState]> = [
   ["needs_confirmation", "parsed"],
   ["needs_confirmation", "failed"],
   ["needs_confirmation", "duplicate"],
+  ["needs_confirmation", "rejected"],
 ];
 
 describe("receipt state machine", () => {

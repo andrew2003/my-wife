@@ -12,7 +12,7 @@ import { createDrizzleTemplateStore } from "./drizzle-templates";
 import { migrate } from "./migrate";
 import { rawEmail, receipt } from "./schema";
 import { open, seal, type Keyring } from "./sealed";
-import type { IngestStore, RawMail, ReceiptRecord } from "./store";
+import { USER_REJECTED, type IngestStore, type RawMail, type ReceiptRecord } from "./store";
 
 const bindingOf = (userId: string, receiptId: string) => `${userId}:${receiptId}`;
 
@@ -149,7 +149,11 @@ export function createDrizzleReceiptStore(db: NodePgDatabase, ring?: Keyring): I
             and(
               eq(receipt.userId, userId),
               eq(receipt.messageId, messageId),
-              or(inArray(receipt.state, ["parsed", "duplicate"]), eq(receipt.testRead, true)),
+              or(
+                inArray(receipt.state, ["parsed", "duplicate"]),
+                eq(receipt.testRead, true),
+                eq(receipt.rejectReason, USER_REJECTED),
+              ),
             ),
           )
           .orderBy(desc(receipt.testRead), asc(receipt.seq))

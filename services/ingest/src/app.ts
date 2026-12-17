@@ -2,6 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "@my-wife/config";
 import {
+  ConfirmTemplateRequestSchema,
   InboundEmailWebhookRequestSchema,
   SaveBankMailSettingRequestSchema,
 } from "@my-wife/contracts";
@@ -21,8 +22,9 @@ import {
   type ForwardingAddressStore,
 } from "./forwarding-address";
 import { IdentityUnavailableError } from "./identity-client";
-import { confirmTemplateRead } from "./learning";
+import { confirmTemplateRead, rejectTemplateRead } from "./learning";
 import { loadSenderMap, processInbound, type PipelineDeps } from "./pipeline";
+import { USER_REJECTED } from "./store";
 
 export const SERVICE_NAME = "ingest";
 export const SECRET_HEADER = "x-ingest-secret";
@@ -254,6 +256,10 @@ export function createApp(config: AppConfig, deps: ServiceDeps & { ingest?: Inge
         return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
       }
       const record = await ingest.store.findById(req.params.receiptId);
+      // Told apart from a receipt without facts, so a reader knows there will never be any.
+      if (record?.userId === userId && record.rejectReason === USER_REJECTED) {
+        return reply.code(404).send({ ok: false, error: { code: "ingest.receipt_rejected" } });
+      }
       const fields = record?.fields ?? record?.llmRead?.fields;
       if (!record || record.userId !== userId || !fields) {
         return reply.code(404).send({ ok: false, error: { code: "not_found" } });
@@ -295,19 +301,26 @@ export function createApp(config: AppConfig, deps: ServiceDeps & { ingest?: Inge
   }
 
   if (ingest?.learning) {
-    // The user confirms the first model read of a new layout; the receipt is then booked.
+    // The user decides on the first model read of a new layout: only an accepted one is booked.
     app.post<{ Params: { receiptId: string } }>(CONFIRM_TEMPLATE_PATH, async (req, reply) => {
       const userId = req.headers[USER_HEADER];
       if (typeof userId !== "string" || userId.length === 0) {
         return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
       }
-      const result = await confirmTemplateRead(
+      // Only an explicit decision about this receipt counts.
+      const body = ConfirmTemplateRequestSchema.safeParse(req.body);
+      if (!body.success || body.data.receiptId !== req.params.receiptId) {
+        return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+      }
+      const { accept } = body.data;
+      const decide = accept ? confirmTemplateRead : rejectTemplateRead;
+      const result = await decide(
         { ...ingest, newId: ingest.newId ?? randomUUID },
         userId,
         req.params.receiptId,
         ingest.now(),
       );
-      if (result.ok) return { ok: true, data: { state: "parsed" } };
+      if (result.ok) return { ok: true, data: { state: accept ? "parsed" : "rejected" } };
       const status = result.code === "not_found" ? 404 : 409;
       return reply.code(status).send({ ok: false, error: { code: result.code } });
     });

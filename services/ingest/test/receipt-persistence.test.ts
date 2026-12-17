@@ -249,6 +249,33 @@ describe.skipIf(!url)("receipts and raw mail (PostgreSQL)", () => {
     await second.close();
   });
 
+  it("still knows a mail the user rejected after a restart", async () => {
+    const first = await openIngestStores(url!, ring);
+    const rejected = record({
+      id: "rp-user-rejected",
+      state: "rejected",
+      messageId: "<rp-rejected@bank.test>",
+      rejectReason: "user_rejected",
+    });
+    await first.receipts.save(rejected);
+    await first.receipts.save(
+      record({
+        id: "rp-forged",
+        state: "rejected",
+        messageId: "<rp-forged@bank.test>",
+        rejectReason: "dkim_invalid",
+      }),
+    );
+    await first.close();
+
+    const second = await openIngestStores(url!, ring);
+    const store = second.receipts;
+    expect((await store.findByMessageId(USER, "<rp-rejected@bank.test>"))?.id).toBe(rejected.id);
+    // A rejected forgery must not block the genuine mail.
+    expect(await store.findByMessageId(USER, "<rp-forged@bank.test>")).toBeNull();
+    await second.close();
+  });
+
   it("isolates users in every lookup and with row-level security", async () => {
     const stores = await openIngestStores(url!, ring);
     const store = stores.receipts;
