@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 
 describe("onboarding.step_completed in the dev runner", () => {
-  it("generates the sample budget cycle and no sample schedule", async () => {
+  it("generates the sample budget cycle and the standard day template", async () => {
     const file = join(dir, "cookie.txt");
     const store = createMemoryStore();
     const config = loadConfig({ SESSION_SECRET: SECRET, LOG_LEVEL: "silent" });
@@ -52,6 +52,8 @@ describe("onboarding.step_completed in the dev runner", () => {
       expect(step.statusCode).toBe(200);
       expect((await get("/api/budget/sample-cycle")).statusCode).toBe(200);
       expect((await get("/api/sample-schedule")).statusCode).toBe(404);
+      const rows = (await get("/api/timetable-rows")).json().data.rows;
+      expect(rows.map((r: { start: string }) => r.start)).toContain("06:00");
     } finally {
       await gateway.close();
     }

@@ -34,5 +34,15 @@
   "routine.taper.option.accept": "Hạ mức",
   "routine.taper.option.keep": "Giữ nguyên",
   "schedule.leave_already_started": "Chỉ có thể xin nghỉ trước khi khối thời gian bắt đầu.",
-  "schedule.leave_limit_reached": "Bạn đã dùng hết {limit} lần xin nghỉ trong tuần này."
+  "schedule.leave_limit_reached": "Bạn đã dùng hết {limit} lần xin nghỉ trong tuần này.",
+  "timetable.template.wake": "Thức dậy, chụp ảnh điểm danh",
+  "timetable.template.morning": "Vệ sinh, tập thể dục, ăn sáng",
+  "timetable.template.top_three": "Chọn ba việc quan trọng nhất",
+  "timetable.template.deep_work": "Làm việc sâu theo phiên pomodoro",
+  "timetable.template.lunch": "Ăn trưa và nghỉ ngơi",
+  "timetable.template.work": "Làm việc",
+  "timetable.template.exercise_dinner": "Tập thể dục, ăn tối",
+  "timetable.template.study": "Học tập hoặc dự án cá nhân",
+  "timetable.template.reflection": "Nhìn lại ngày, đóng danh sách việc",
+  "timetable.template.sleep": "Đi ngủ"
 }

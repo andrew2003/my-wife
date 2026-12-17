@@ -100,6 +100,8 @@ import {
   type WakeDeps,
   type WakeStore,
 } from "./wake";
+import type { DayTemplateMinutes } from "./day-template";
+import { createOnboardingHandler } from "./onboarding";
 import { buildDayBlocks, type DayBlocksDeps } from "./day-blocks";
 import {
   createTimetableRows,
@@ -139,6 +141,8 @@ export type ScheduleDeps = ServiceDeps & {
   leaveStore?: LeaveStore;
   /** Timetable rows and days off storage port; in memory for now. */
   timetableRows?: TimetableRows;
+  /** Block lengths of the generated day template; defaults in `day-template.ts`. */
+  templateMinutes?: DayTemplateMinutes;
   /** Fault and overspend ledger copies for the weekly review; in memory for now. */
   ledgerStore?: LedgerStore;
   /** `sleep_night` storage port; in memory until the Drizzle store lands. */
@@ -165,6 +169,8 @@ export type ScheduleDeps = ServiceDeps & {
 
 declare module "fastify" {
   interface FastifyInstance {
+    /** Consumer of `onboarding.step_completed`; wired to NATS by main.ts and the dev runner. */
+    onOnboardingStepCompleted: (event: EventEnvelope) => Promise<void>;
     /** Publishes each user's late-task action items; the caller passes `now`. */
     runActionItemJob: (now: Date) => Promise<{ checked: number; failed: string[] }>;
     /** Ends due sessions and announces `session.ended`; the caller passes `now`. */
@@ -212,6 +218,16 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     cycleFirstDays: (userId) => ledgers.cycleFirstDays(userId),
   };
   const timetableRows = deps.timetableRows ?? createTimetableRows();
+  app.decorate(
+    "onOnboardingStepCompleted",
+    createOnboardingHandler({
+      timetableRows,
+      readSettings,
+      locale: config.uiLanguage,
+      now,
+      templateMinutes: deps.templateMinutes,
+    }),
+  );
   const periods: SpecialModePeriod[] = [];
   /** Faults waived because they fall in a special-mode period: `userId:faultId` -> period id. */
   const specialWaivers = new Map<string, string>();
