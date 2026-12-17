@@ -18,12 +18,12 @@
   "dependencies": {
     "@my-wife/config": "workspace:^",
     "@my-wife/contracts": "workspace:*",
-    "mailauth": "^8.1.0",
-    "ws": "^8.18.0"
+    "mailauth": "^8.2.1",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/ws": "^8.5.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "vitest": "^3.0.0"
   }
 }
