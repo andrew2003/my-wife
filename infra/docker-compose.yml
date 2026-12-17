@@ -108,6 +108,11 @@ services:
       # Chat bots (ADR 0022): the key that seals their tokens and the address of their webhooks.
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
       WEB_URL: ${WEB_URL:-http://localhost:3100}
+      # Web push (ADR 0069). Off while the keys are empty.
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
   sync:
     <<: *service
     build: { context: .., dockerfile: services/sync/Dockerfile }
