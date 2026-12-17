@@ -179,15 +179,16 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
     const stores = createPersistentStores(database.db);
     const app = createApp(loadConfig({ SESSION_SECRET: "x".repeat(32) }), stores);
     const call = async (
-      method: "GET" | "POST" | "DELETE",
+      method: "GET" | "POST" | "PUT" | "DELETE",
       path: string,
       userId: string,
       payload?: object,
+      role?: "admin",
     ) => {
       const res = await app.inject({
         method,
         url: path,
-        headers: { "x-user-id": userId },
+        headers: { "x-user-id": userId, ...(role ? { "x-user-role": role } : {}) },
         ...(payload ? { payload } : {}),
       });
       return res.json().data;
@@ -251,5 +252,42 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
     expect(await service.consents.list("c5")).toHaveLength(1);
     expect(await service.consents.listAudit("c5")).toHaveLength(1);
     await service.stop();
+  });
+
+  type Service = Awaited<ReturnType<typeof start>>;
+  const bank = (senderKey: string, domain = `${senderKey}.example`) => ({
+    senderKey,
+    senderAddress: `alert@${domain}`,
+    dkimDomain: domain,
+  });
+  const putSender = (service: Service, entry: ReturnType<typeof bank>) =>
+    service.call("PUT", "/admin/sender-map", "admin-1", entry, "admin");
+  const senders = async (service: Service) =>
+    (await service.call("GET", "/sender-map", "c1")).entries;
+
+  it("still has a sender map entry after a restart, with its latest values", async () => {
+    const first = await start();
+    await putSender(first, bank("bank-a"));
+    await putSender(first, bank("bank-b"));
+    await putSender(first, bank("bank-a", "mail.bank-a.example"));
+    await first.stop();
+
+    const second = await start();
+    expect(await senders(second)).toEqual([bank("bank-a", "mail.bank-a.example"), bank("bank-b")]);
+    await second.stop();
+  });
+
+  it("does not bring a removed sender back after a restart", async () => {
+    const first = await start();
+    await putSender(first, bank("bank-c"));
+    await putSender(first, bank("bank-d"));
+    await first.call("DELETE", "/admin/sender-map/bank-c", "admin-1", undefined, "admin");
+    await first.stop();
+
+    const second = await start();
+    const keys = (await senders(second)).map((e: { senderKey: string }) => e.senderKey);
+    expect(keys).toContain("bank-d");
+    expect(keys).not.toContain("bank-c");
+    await second.stop();
   });
 });

@@ -6,6 +6,7 @@ export { createMemoryStore, type IdentityStore, type SessionRecord } from "./sto
 export {
   createDrizzleStore,
   createDrizzleConsentStore,
+  createDrizzleSenderMapStore,
   createPersistentStores,
 } from "./drizzle-store";
 export {

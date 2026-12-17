@@ -9,12 +9,14 @@ import type {
   UserRecord,
 } from "./store";
 import type { ConsentAuditRecord, ConsentRecord, ConsentStore } from "./consents";
+import type { SenderMapStore } from "./sender-map";
 import {
   allowlist,
   consentAudit,
   consents,
   onboardingSteps,
   secrets,
+  senderMap,
   sessions,
   settingAudit,
   userSettings,
@@ -355,7 +357,36 @@ export function createDrizzleConsentStore(rootDb: NodePgDatabase): ConsentStore 
   };
 }
 
+/** The global sender map; a removed entry is deleted, so it cannot come back. */
+export function createDrizzleSenderMapStore(db: NodePgDatabase): SenderMapStore {
+  return {
+    async find(senderKey) {
+      const [r] = await db.select().from(senderMap).where(eq(senderMap.senderKey, senderKey));
+      return r;
+    },
+    async save(entry) {
+      await db
+        .insert(senderMap)
+        .values(entry)
+        .onConflictDoUpdate({
+          target: senderMap.senderKey,
+          set: { senderAddress: entry.senderAddress, dkimDomain: entry.dkimDomain },
+        });
+    },
+    async remove(senderKey) {
+      await db.delete(senderMap).where(eq(senderMap.senderKey, senderKey));
+    },
+    async list() {
+      return db.select().from(senderMap).orderBy(asc(senderMap.senderKey));
+    },
+  };
+}
+
 /** Everything a deployed `identity` service keeps in PostgreSQL, as `createApp` dependencies. */
 export function createPersistentStores(db: NodePgDatabase) {
-  return { store: createDrizzleStore(db), consentStore: createDrizzleConsentStore(db) };
+  return {
+    store: createDrizzleStore(db),
+    consentStore: createDrizzleConsentStore(db),
+    senderMapStore: createDrizzleSenderMapStore(db),
+  };
 }
