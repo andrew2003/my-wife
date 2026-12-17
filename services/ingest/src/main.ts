@@ -2,15 +2,22 @@ import { randomUUID } from "node:crypto";
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats, subject } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
-import { openForwardingStores } from "./drizzle-forwarding";
+import { openIngestStores } from "./drizzle-receipts";
 import { mailDomainOf } from "./forwarding-address";
 import { handleTemplateReadMessage } from "./learning";
 import { createRuntimeDeps } from "./runtime";
-import { MemoryIngestStore } from "./store";
+import { parseKeyring } from "./sealed";
 
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
-const stores = await openForwardingStores(config.databaseUrl);
+const ring = config.secretsMasterKey
+  ? parseKeyring({
+      currentKeyId: config.secretsKeyId,
+      masterKey: config.secretsMasterKey,
+      previousKeys: config.secretsPreviousKeys,
+    })
+  : undefined;
+const stores = await openIngestStores(config.databaseUrl, ring);
 const secret = process.env.INGEST_WEBHOOK_SECRET ?? "";
 const mailDomain = mailDomainOf(process.env.DOMAIN);
 const ingest = createRuntimeDeps({
@@ -19,11 +26,12 @@ const ingest = createRuntimeDeps({
   bankMail: stores.bankMail,
   addresses: stores.addresses,
   forwarding: stores.forwarding,
-  // Receipts have no PostgreSQL store yet; they do not outlive the process.
-  store: new MemoryIngestStore(),
+  store: stores.receipts,
   publish: async (event) =>
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event)),
   secret,
+  // Mail is stored encrypted: without the key it is refused for a later delivery.
+  canStoreMail: ring !== undefined,
   mailDomain,
 });
 const app = await createApp(config, { nats, ingest });
@@ -46,6 +54,7 @@ void (async () => {
   }
 })();
 if (!secret) app.log.warn("INGEST_WEBHOOK_SECRET is not set: the inbound webhook refuses all mail");
+if (!ring) app.log.warn("SECRETS_MASTER_KEY is not set: inbound mail is answered with 503");
 if (!mailDomain) app.log.warn("DOMAIN is not set: users have no forwarding address");
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 

@@ -14,6 +14,7 @@ const complete = {
   CLOUDFLARE_TUNNEL_TOKEN: "tok-SECRET-123",
   SESSION_SECRET: "sess-SECRET-123",
   APP_ENCRYPTION_KEY: "enc-SECRET-123",
+  SECRETS_MASTER_KEY: "key-SECRET-123",
   ADMIN_EMAIL: "admin@example.test",
 };
 
@@ -42,6 +43,13 @@ test("lists missing names only, never values", () => {
   assert.equal(r.status, 1);
   assert.match(r.stderr, /DOMAIN/);
   assert.match(r.stderr, /CLOUDFLARE_TUNNEL_TOKEN/);
+  assert.doesNotMatch(r.stderr, /-SECRET-/);
+});
+
+test("requires the key that seals bank mail", () => {
+  const r = run({ ...complete, SECRETS_MASTER_KEY: "" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /SECRETS_MASTER_KEY/);
   assert.doesNotMatch(r.stderr, /-SECRET-/);
 });
 

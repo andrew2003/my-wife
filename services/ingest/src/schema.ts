@@ -1,10 +1,19 @@
-import { index, integer, jsonb, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { serviceSchema } from "@my-wife/service-kit";
 
 const schema = serviceSchema("ingest");
 
-/** One row per inbound message. The raw body is not stored here (retention follow-up). */
+/** One row per inbound message. Mail text is only in `raw_email`, encrypted. */
 export const receipt = schema.table(
   "receipt",
   {
@@ -24,6 +33,15 @@ export const receipt = schema.table(
     fields: jsonb("fields"),
     pairKey: text("pair_key"),
     pairedReceiptId: text("paired_receipt_id"),
+    senderKey: text("sender_key"),
+    source: text("source"),
+    llmRead: jsonb("llm_read"),
+    steps: jsonb("steps"),
+    readAttempts: integer("read_attempts"),
+    /** Whether the receipt still exposes its archived mail (`ReceiptRecord.mail`). */
+    mailKept: boolean("mail_kept").notNull(),
+    /** Insertion order: "the latest receipt of a purchase". */
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
   },
   (t) => [
     index("receipt_user_message_idx").on(t.userId, t.messageId),
@@ -34,3 +52,16 @@ export const receipt = schema.table(
     index("receipt_user_pair_key_idx").on(t.userId, t.pairKey),
   ],
 );
+
+/** `payload` is the sealed subject and body; `key_id` names the key that sealed it. */
+export const rawEmail = schema.table("raw_email", {
+  receiptId: text("receipt_id").primaryKey(),
+  userId: text("user_id").notNull(),
+  messageId: text("message_id"),
+  sender: text("sender"),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  dkimResult: text("dkim_result").notNull(),
+  keyId: text("key_id").notNull(),
+  payload: text("payload").notNull(),
+});

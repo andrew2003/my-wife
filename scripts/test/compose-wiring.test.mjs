@@ -62,6 +62,11 @@ test("only identity receives the Google client secret", () => {
   }
 });
 
+test("ingest receives the key that seals bank mail", () => {
+  const env = config(BASE, { SECRETS_MASTER_KEY: "dummy-master-key" }).ingest.environment;
+  assert.equal(env.SECRETS_MASTER_KEY, "dummy-master-key");
+});
+
 test("WEB_URL defaults to the published web address", () => {
   assert.equal(config(BASE).identity.environment.WEB_URL, "http://localhost:3100");
 });

@@ -3,7 +3,20 @@ import type { VerifiedRead } from "./learning";
 import type { ParsedFields } from "./templates";
 import type { StepRecord } from "./unknown-pipeline";
 
-/** Receipt metadata and normalized facts. The raw message body is not kept here. */
+/** The mail of an accepted bank message as it arrived, archived beside its receipt. */
+export type RawMail = {
+  receiptId: string;
+  userId: string;
+  messageId: string | null;
+  sender: string | null;
+  receivedAt: string;
+  sizeBytes: number;
+  dkimResult: "pass" | "fail" | "none";
+  subject: string;
+  body: string;
+};
+
+/** Receipt metadata and normalized facts. */
 export type ReceiptRecord = {
   id: string;
   userId: string;
@@ -34,19 +47,17 @@ export type ReceiptRecord = {
   /** Set on a consumed authorization: the debit receipt it was paired with. */
   pairedReceiptId?: string;
   /**
-   * Subject and text body, kept only for a mail with an unknown layout so the ai service can
-   * read it (template.read_requested). Never set for parsed or rejected receipts.
-   * TODO(encryption): spec 11 requires the body encrypted at rest with retention; this
-   * plaintext field is for the in-memory store only. A persistent store must encrypt it and
-   * purge it on a retention schedule first.
+   * Subject and text body, set only for a mail with an unknown layout so the ai service can
+   * read it (template.read_requested). Never set for parsed or rejected receipts. A persistent
+   * store keeps it encrypted, in the raw mail archive.
    */
   mail?: { subject: string; body: string };
 };
 
 /**
- * Persistence port. A Postgres implementation must back `findParsedByRef` with a unique
- * index on (user_id, bank_transaction_ref) for parsed receipts so concurrent mails cannot
- * both reach `parsed`.
+ * Persistence port. The PostgreSQL implementation backs `findParsedByRef` with a unique index
+ * on (user_id, bank_transaction_ref) for parsed receipts so concurrent mails cannot both reach
+ * `parsed`.
  */
 export interface IngestStore {
   /** Must match only `parsed` or `duplicate` receipts, never `rejected` ones. */
@@ -60,10 +71,24 @@ export interface IngestStore {
   findById(receiptId: string): Promise<ReceiptRecord | null>;
   /** Inserts the record, or replaces the one with the same id. */
   save(record: ReceiptRecord): Promise<void>;
+  /** Archives the mail of a receipt, or replaces the one of the same receipt. */
+  saveRawMail(mail: RawMail): Promise<void>;
+  /** The archived mail of a receipt of this user; it outlives `ReceiptRecord.mail`. */
+  findRawMail(userId: string, receiptId: string): Promise<RawMail | null>;
 }
 
 export class MemoryIngestStore implements IngestStore {
   private readonly records: ReceiptRecord[] = [];
+  private readonly rawMails = new Map<string, RawMail>();
+
+  async saveRawMail(mail: RawMail) {
+    this.rawMails.set(mail.receiptId, { ...mail });
+  }
+
+  async findRawMail(userId: string, receiptId: string) {
+    const mail = this.rawMails.get(receiptId);
+    return mail && mail.userId === userId ? { ...mail } : null;
+  }
 
   async findByMessageId(userId: string, messageId: string) {
     // Only parsed or duplicate receipts count; a rejected forgery must not block the genuine mail.

@@ -89,6 +89,10 @@ services:
       # (ADR 0073). Either one empty leaves inbound mail off.
       DOMAIN: ${DOMAIN:-}
       INGEST_WEBHOOK_SECRET: ${INGEST_WEBHOOK_SECRET:-}
+      # Seals the archived mail. Without the master key inbound mail stays off.
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
+      SECRETS_KEY_ID: ${SECRETS_KEY_ID:-k1}
+      SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
   schedule:
     <<: *service
     build: { context: .., dockerfile: services/schedule/Dockerfile }
