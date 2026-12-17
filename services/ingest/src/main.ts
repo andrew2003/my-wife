@@ -5,8 +5,12 @@ import { createApp, SERVICE_NAME } from "./app";
 import { openIngestStores } from "./drizzle-receipts";
 import { mailDomainOf } from "./forwarding-address";
 import { handleTemplateReadMessage } from "./learning";
+import { startOwedRetry } from "./outbox";
 import { createRuntimeDeps } from "./runtime";
 import { parseKeyring } from "./sealed";
+
+/** How often events owed after a failed publish are sent again; a technical tick, not a user rule. */
+const OWED_EVENT_TICK_MS = 60_000;
 
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
@@ -27,8 +31,11 @@ const ingest = createRuntimeDeps({
   addresses: stores.addresses,
   forwarding: stores.forwarding,
   store: stores.receipts,
-  publish: async (event) =>
-    nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event)),
+  publish: async (event) => {
+    nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event));
+    // Published only once the server has it; until then the event stays owed.
+    await nats.flush();
+  },
   secret,
   // Mail is stored encrypted: without the key it is refused for a later delivery.
   canStoreMail: ring !== undefined,
@@ -53,6 +60,10 @@ void (async () => {
     }
   }
 })();
+const stopOwedRetry = startOwedRetry(ingest, OWED_EVENT_TICK_MS, (err) =>
+  // The name only: the error may carry the event.
+  app.log.error({ errorName: (err as Error).name }, "event retry failed"),
+);
 if (!secret) app.log.warn("INGEST_WEBHOOK_SECRET is not set: the inbound webhook refuses all mail");
 if (!ring) app.log.warn("SECRETS_MASTER_KEY is not set: inbound mail is answered with 503");
 if (!mailDomain) app.log.warn("DOMAIN is not set: users have no forwarding address");
@@ -60,6 +71,7 @@ await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
+    stopOwedRetry();
     void app
       .close()
       .then(() => nats.drain())
