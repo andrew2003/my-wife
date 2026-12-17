@@ -14,3 +14,14 @@ Each user registers their own bot during first-time setup and enters its credent
 - Memory stays flat as users are added, which the 256 MB limit of the `notify` container requires. Discord features that need a gateway connection are not used.
 - A revoked or invalid token marks the channel `unhealthy`, creates an action item and keeps every message in the in-app conversation.
 - The contract changes this needs (credential input schemas, the link state) are made under this ADR.
+
+## Amendment (2026-12-17): the bot sends the code, the user types it in the web
+
+The locked design canvas (ADR 0023) fixes the direction of the link proof, so this replaces the sentence "The link is proven by a six-digit code the user sends to that bot" (#666, Q-AK).
+
+- Telegram: after the credentials are accepted, the user presses Start and the bot sends the six-digit code.
+- Discord: the web shows the Interactions Endpoint URL with a Copy button. The user sets it in the Developer Portal and runs `/link` without a code; the bot replies with the code.
+- The user types the code in the web. `notify` confirms it, refuses a wrong or expired code, records the link and publishes `channel.linked`.
+- The code goes only to the chat identity that started the conversation, and that identity is the one linked when the code is confirmed. The code is never returned to the web.
+
+The confirm routes and their schemas are added to `packages/contracts` under this ADR.
