@@ -1,6 +1,11 @@
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { buildFundRequests } from "./approval";
-import type { FundingRecord, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import {
+  timeZoneFrom,
+  type FundingRecord,
+  type SampleBudgetRecord,
+  type SampleBudgetStore,
+} from "./onboarding";
 import { matchWindowFromSettings } from "./refund-wiring";
 import { isInternalTransferPair, type PairLeg } from "./refunds";
 import { matchTransferCode } from "./transfer-codes";
@@ -66,7 +71,8 @@ export interface FundingDeps {
 /**
  * Handles `receipt.parsed` for an `awaiting_funds` cycle (spec 10 section 3). A receipt that
  * matches a fund request counts the account as funded; when every account is funded the cycle
- * becomes `running` atomically and `cycle.opened` is published with a deterministic id. A
+ * becomes `running` atomically (moving a late `first_day` first) and `cycle.opened` is published
+ * with a deterministic id. A
  * failed publish is retried on the next delivery, never by opening the cycle twice.
  */
 export function createFundingHandler(deps: FundingDeps) {
@@ -139,7 +145,14 @@ export function createFundingHandler(deps: FundingDeps) {
       at,
     );
     await dropHeldSource(event.userId, at);
-    const result = await deps.store.openIfFunded(event.userId, record.cycle.id, transfers, at);
+    const timeZone = timeZoneFrom((await deps.readSettings?.(event.userId)) ?? {});
+    const result = await deps.store.openIfFunded(
+      event.userId,
+      record.cycle.id,
+      transfers,
+      at,
+      timeZone,
+    );
     if (result !== "opened") return;
     record = await deps.store.find(event.userId);
     if (record) await announce(record);

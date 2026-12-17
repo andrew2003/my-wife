@@ -13,6 +13,7 @@ import {
 import { t } from "./i18n";
 import { buildWeekLimits, type CyclePlan, type WeekSplit } from "./cycle-plan";
 import { RESERVED_SHORT_CODES } from "./transfer-codes";
+import { openedFirstDay } from "./cycle-week";
 import { defaultPenaltySavingsUnlock, type PenaltySavingsUnlock } from "./penalty-savings-unlock";
 import {
   buildSampleBudget,
@@ -85,6 +86,7 @@ export interface AuditRecord {
     | "overspend_recomputed"
     | "next_cycle_draft_created"
     | "cycle_became_current"
+    | "first_day_moved"
     | "debt_category_moved";
   detail: Record<string, string | number>;
 }
@@ -311,13 +313,16 @@ export interface SampleBudgetStore {
   ): Promise<"recorded" | "duplicate" | "not_awaiting">;
   /**
    * Atomically moves `awaiting_funds` to `running` (sets `openedAt`, audit record) when every
-   * account in `required` has a funding of at least its `requiredVnd` (zero needs none).
+   * account in `required` has a funding of at least its `requiredVnd` (zero needs none). A
+   * funding a week or more late moves `first_day` forward (`openedFirstDay`, in `timeZone`), with
+   * its own audit record; the signed contract terms stay.
    */
   openIfFunded(
     userId: string,
     cycleId: string,
     required: readonly { bankAccountId: string; requiredVnd: number }[],
     at: Date,
+    timeZone?: string,
   ): Promise<"opened" | "not_ready" | "not_awaiting">;
   markOpenedAnnounced(userId: string): Promise<void>;
   /**
@@ -769,6 +774,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     cycleId: string,
     required: readonly { bankAccountId: string; requiredVnd: number }[],
     at: Date,
+    timeZone?: string,
   ) {
     const r = this.records.get(userId);
     if (!r || r.cycle.id !== cycleId || r.cycle.state !== "awaiting_funds") {
@@ -785,6 +791,17 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         ),
     );
     if (!funded) return "not_ready" as const;
+    const from = r.cycle.firstDay;
+    const to = openedFirstDay(from, at, timeZone);
+    if (to !== from) {
+      r.cycle.firstDay = to;
+      r.audit.push({
+        at: at.toISOString(),
+        userId,
+        action: "first_day_moved",
+        detail: { cycleId, from, to },
+      });
+    }
     r.cycle.state = "running";
     r.cycle.openedAt = at.toISOString();
     r.audit.push({ at: at.toISOString(), userId, action: "cycle_opened", detail: { cycleId } });
