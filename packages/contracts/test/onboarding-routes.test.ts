@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CompleteOnboardingStepResponseSchema,
+  FinishSetupResponseSchema,
   SetupAnswersRequestSchema,
   SetupAnswersResponseSchema,
   SetupProgressResponseSchema,
@@ -70,5 +71,33 @@ describe("setup step and progress schemas", () => {
       CompleteOnboardingStepResponseSchema.safeParse(ok(data)).success;
     expect(parseStep({ step: "tour", skipped: true })).toBe(true);
     expect(parseStep({ step: "tour" })).toBe(false);
+  });
+});
+
+describe("finish setup schema (ADR 0077)", () => {
+  const refuse = (error: object) =>
+    FinishSetupResponseSchema.safeParse({ ok: false, error }).success;
+
+  it("accepts only an active account as success", () => {
+    expect(FinishSetupResponseSchema.safeParse(ok({ state: "active" })).success).toBe(true);
+    expect(FinishSetupResponseSchema.safeParse(ok({ state: "onboarding" })).success).toBe(false);
+  });
+
+  it("keeps the missing items of identity.setup_incomplete", () => {
+    const error = { code: "identity.setup_incomplete", missing: ["llm_key", "sign_contract"] };
+    expect(FinishSetupResponseSchema.parse({ ok: false, error })).toEqual({ ok: false, error });
+  });
+
+  it.each([
+    ["no list", { code: "identity.setup_incomplete" }],
+    ["an empty list", { code: "identity.setup_incomplete", missing: [] }],
+    ["an unknown item", { code: "identity.setup_incomplete", missing: ["nope"] }],
+  ])("rejects identity.setup_incomplete with %s", (_name, error) => {
+    expect(refuse(error)).toBe(false);
+  });
+
+  it("accepts the other refusals, which name no items", () => {
+    expect(refuse({ code: "identity.account_unavailable" })).toBe(true);
+    expect(refuse({ code: "identity.event_unavailable" })).toBe(true);
   });
 });

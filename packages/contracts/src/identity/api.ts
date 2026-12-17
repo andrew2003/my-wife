@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  ApiErrorSchema,
   ConsentKindSchema,
   IdSchema,
   IsoDateTimeSchema,
@@ -97,6 +98,20 @@ export const SetupProgressResponseSchema = okOrError(
     missing: z.array(OnboardingStepSchema),
   }),
 );
+/**
+ * `POST /onboarding/finish` (ADR 0077). The refusal `identity.setup_incomplete` names the required
+ * items that are still open; the other refusals carry no list.
+ */
+export const FinishSetupResponseSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), data: z.object({ state: z.literal("active") }) }),
+  z.object({
+    ok: z.literal(false),
+    error: ApiErrorSchema.extend({ missing: z.array(OnboardingStepSchema).min(1).optional() }).refine(
+      (error) => error.code !== "identity.setup_incomplete" || error.missing !== undefined,
+      { message: "identity.setup_incomplete names the missing items", path: ["missing"] },
+    ),
+  }),
+]);
 export const RequestDeletionResponseSchema = okOrError(
   z.object({ state: z.enum(["closing", "closed"]), exportOffered: z.boolean() }),
 );
