@@ -2,7 +2,13 @@
  * What ingest reads from identity. A read that fails throws: guessing a refusal or an empty
  * sender map would lose genuine bank mail, while an error lets the delivery be tried again.
  */
-import { BankSenderMapEntrySchema, SETTINGS } from "@my-wife/contracts";
+import {
+  BankSenderMapEntrySchema,
+  SETTINGS,
+  type SettingKey,
+  type SettingValue,
+} from "@my-wife/contracts";
+import type { LearningSettings } from "./learning";
 import type { SenderMapEntry } from "./pipeline";
 
 export class IdentityUnavailableError extends Error {
@@ -16,8 +22,6 @@ export type IdentityFetch = (
 
 /** Transport limit of one read, not a user rule. */
 const READ_TIMEOUT_MS = 3_000;
-const HOLD_WINDOW_KEY = "ingest.hold_match_window_hours";
-const TEST_TIMEOUT_KEY = "ingest.test_read_timeout_minutes";
 
 export function createIdentityClient(deps: {
   identityUrl: string | (() => string);
@@ -41,16 +45,18 @@ export function createIdentityClient(deps: {
     throw new IdentityUnavailableError(`identity read failed: ${path}`);
   }
 
-  /** The user's setting; undefined (so the service default applies) when identity has none. */
-  async function setting(
-    key: typeof HOLD_WINDOW_KEY | typeof TEST_TIMEOUT_KEY,
-    userId: string,
-  ): Promise<number | undefined> {
+  async function userValues(userId: string): Promise<Record<string, unknown>> {
     const { values } = await read("/settings", userId);
-    const value = SETTINGS[key].schema.safeParse(
-      (values as Record<string, unknown> | undefined)?.[key],
-    );
-    return value.success ? (value.data as number) : undefined;
+    return (values ?? {}) as Record<string, unknown>;
+  }
+
+  /** One setting; undefined (so the service default applies) when absent or invalid. */
+  function pick<K extends SettingKey>(
+    values: Record<string, unknown>,
+    key: K,
+  ): SettingValue<K> | undefined {
+    const value = SETTINGS[key].schema.safeParse(values[key]);
+    return value.success ? (value.data as SettingValue<K>) : undefined;
   }
 
   return {
@@ -65,7 +71,18 @@ export function createIdentityClient(deps: {
       if (!parsed.success) throw new IdentityUnavailableError("malformed sender map");
       return parsed.data;
     },
-    holdMatchWindowHours: (userId: string) => setting(HOLD_WINDOW_KEY, userId),
-    testReadTimeoutMinutes: (userId: string) => setting(TEST_TIMEOUT_KEY, userId),
+    holdMatchWindowHours: async (userId: string) =>
+      pick(await userValues(userId), "ingest.hold_match_window_hours"),
+    testReadTimeoutMinutes: async (userId: string) =>
+      pick(await userValues(userId), "ingest.test_read_timeout_minutes"),
+    async learningSettings(userId: string): Promise<Partial<LearningSettings>> {
+      const values = await userValues(userId);
+      return {
+        confidenceFloor: pick(values, "ingest.llm_confidence_floor"),
+        promotionMatches: pick(values, "ingest.template_promotion_matches"),
+        demotionFailures: pick(values, "ingest.template_demotion_failures"),
+        firstConfirmation: pick(values, "ingest.template_first_confirmation"),
+      };
+    },
   };
 }
