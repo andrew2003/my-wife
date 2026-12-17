@@ -470,7 +470,10 @@ export function createFaultService(deps: FaultServiceDeps) {
   const settingsFor = async (userId: string, f: FaultLedgerEntry) =>
     f.settings ?? (await readSettings(userId, new Date(f.occurredAt)));
 
-  /** Per user: counting the honest reasons and writing the next one happen as one step. */
+  /**
+   * Per user: every write to an open fault reads the record, counts the honest reasons and
+   * writes as one step, so nothing is scored from a copy that another write has replaced.
+   */
   const queues = new Map<string, Promise<unknown>>();
   function oneAtATime<T>(userId: string, work: () => Promise<T>): Promise<T> {
     const run = (queues.get(userId) ?? Promise.resolve()).then(work, work);
@@ -487,44 +490,48 @@ export function createFaultService(deps: FaultServiceDeps) {
   /**
    * Records an open fault with the reason held for its signal, if the reason was given before
    * the fault's deadline. The time it was given counts, not the time it was delivered.
+   * The caller holds the user's queue.
    */
-  async function applyHeldReason(userId: string, signalRef: string, now: Date): Promise<boolean> {
+  async function writeHeldReason(
+    userId: string,
+    signalRef: string,
+    now: Date,
+  ): Promise<FaultLedgerEntry | undefined> {
     const held = await deps.store.heldReason(userId, signalRef);
-    if (!held) return false;
-    const moved = await oneAtATime(userId, async () => {
-      const f = await deps.store.findBySignal(userId, signalRef);
-      if (!f || f.reasonRef !== null || f.status === "final") return undefined;
-      if (Date.parse(held.givenAt) >= Date.parse(f.faultDeadline)) return undefined;
-      const settings = await settingsFor(userId, f);
-      const honest = f.honestReason || (await withinQuota(userId, f, settings));
-      const { points } = scoreFault(
-        { type: f.type, reason: honest ? "honest" : "quota_exceeded", weight: f.weightSnapshot },
-        settings,
-      );
-      return deps.store.transition(
-        userId,
-        f.id,
-        ["pending_reason", "recorded"],
-        "recorded",
-        audit(f.id, "fault.recorded", now, {
-          from: f.status,
-          reasonRef: held.ticketId,
-          givenAt: held.givenAt,
-          sourceEventId: held.sourceEventId,
-          honest,
-          points,
-        }),
-        { reasonRef: held.ticketId, honestReason: honest, points },
-      );
-    });
-    if (!moved) return false;
-    await emitNow(
-      userId,
-      `fault-recorded-${moved.id}-${now.getTime()}`,
-      "fault.recorded",
-      moved,
-      now,
+    if (!held) return undefined;
+    const f = await deps.store.findBySignal(userId, signalRef);
+    if (!f || f.reasonRef !== null || f.status === "final") return undefined;
+    if (Date.parse(held.givenAt) >= Date.parse(f.faultDeadline)) return undefined;
+    const settings = await settingsFor(userId, f);
+    const honest = f.honestReason || (await withinQuota(userId, f, settings));
+    const { points } = scoreFault(
+      { type: f.type, reason: honest ? "honest" : "quota_exceeded", weight: f.weightSnapshot },
+      settings,
     );
+    return deps.store.transition(
+      userId,
+      f.id,
+      ["pending_reason", "recorded"],
+      "recorded",
+      audit(f.id, "fault.recorded", now, {
+        from: f.status,
+        reasonRef: held.ticketId,
+        givenAt: held.givenAt,
+        sourceEventId: held.sourceEventId,
+        honest,
+        points,
+      }),
+      { reasonRef: held.ticketId, honestReason: honest, points },
+    );
+  }
+
+  const emitRecorded = (userId: string, f: FaultLedgerEntry, now: Date) =>
+    emitNow(userId, `fault-recorded-${f.id}-${now.getTime()}`, "fault.recorded", f, now);
+
+  async function applyHeldReason(userId: string, signalRef: string, now: Date): Promise<boolean> {
+    const moved = await oneAtATime(userId, () => writeHeldReason(userId, signalRef, now));
+    if (!moved) return false;
+    await emitRecorded(userId, moved, now);
     return true;
   }
 
@@ -532,22 +539,62 @@ export function createFaultService(deps: FaultServiceDeps) {
   const fullPoints = (f: FaultLedgerEntry, settings: FaultSettings) =>
     scoreFault({ type: f.type, reason: "none", weight: f.weightSnapshot }, settings).points;
 
-  /** Pending or recorded fault whose deadline passed becomes final with the points it has. */
-  async function settleOne(userId: string, f: FaultLedgerEntry, now: Date): Promise<boolean> {
-    if (f.status !== "pending_reason" && f.status !== "recorded") return false;
-    if (now.getTime() < Date.parse(f.faultDeadline)) return false;
-    const points =
-      f.status === "pending_reason" ? fullPoints(f, await settingsFor(userId, f)) : f.points;
-    const moved = await deps.store.transition(
-      userId,
-      f.id,
-      [f.status],
-      "final",
-      audit(f.id, "fault.final", now, { outcome: "kept", from: f.status, points }),
-      { outcome: "kept", points },
-    );
-    if (!moved) return false;
-    await emitNow(userId, `fault-final-${f.id}`, "fault.final", moved, now);
+  const isOpen = (f: FaultLedgerEntry) => f.status === "pending_reason" || f.status === "recorded";
+
+  /**
+   * Pending or recorded fault whose deadline passed becomes final with the points it has, after
+   * any reason still held for its signal. `seen` only selects the fault: it may be out of date.
+   */
+  async function settleOne(userId: string, seen: FaultLedgerEntry, now: Date): Promise<boolean> {
+    if (!isOpen(seen) || now.getTime() < Date.parse(seen.faultDeadline)) return false;
+    const { recorded, settled } = await oneAtATime(userId, async () => {
+      const recorded = await writeHeldReason(userId, seen.signalRef, now);
+      const f = await deps.store.findBySignal(userId, seen.signalRef);
+      if (!f || !isOpen(f)) return { recorded, settled: undefined };
+      const points =
+        f.status === "pending_reason" ? fullPoints(f, await settingsFor(userId, f)) : f.points;
+      const settled = await deps.store.transition(
+        userId,
+        f.id,
+        [f.status],
+        "final",
+        audit(f.id, "fault.final", now, { outcome: "kept", from: f.status, points }),
+        { outcome: "kept", points },
+      );
+      return { recorded, settled };
+    });
+    if (recorded) await emitRecorded(userId, recorded, now);
+    if (!settled) return false;
+    await emitNow(userId, `fault-final-${settled.id}`, "fault.final", settled, now);
+    return true;
+  }
+
+  /**
+   * A silent `pending_reason` fault past `monitor.urgent_silent_fault_after_seconds` is recorded
+   * with full points, unless a reason is held for it: then the reason is recorded instead.
+   */
+  async function timeOutOne(userId: string, seen: FaultLedgerEntry, now: Date): Promise<boolean> {
+    if (seen.status !== "pending_reason") return false;
+    const settings = await settingsFor(userId, seen);
+    const limit = Date.parse(seen.occurredAt) + settings.urgentSilentAfterSeconds * 1000;
+    if (now.getTime() < limit) return false;
+    const { recorded, timedOut } = await oneAtATime(userId, async () => {
+      const recorded = await writeHeldReason(userId, seen.signalRef, now);
+      if (recorded) return { recorded, timedOut: undefined };
+      const points = fullPoints(seen, settings);
+      const timedOut = await deps.store.transition(
+        userId,
+        seen.id,
+        ["pending_reason"],
+        "recorded",
+        audit(seen.id, "fault.recorded", now, { cause: "silent_timeout", points }),
+        { points },
+      );
+      return { recorded, timedOut };
+    });
+    if (recorded) await emitRecorded(userId, recorded, now);
+    if (!timedOut) return false;
+    await emitNow(userId, `fault-recorded-${timedOut.id}`, "fault.recorded", timedOut, now);
     return true;
   }
 
@@ -562,34 +609,38 @@ export function createFaultService(deps: FaultServiceDeps) {
     now: Date,
   ): Promise<number> {
     let waived = 0;
-    for (const f of await deps.store.list(userId)) {
-      if (f.status === "final") continue;
-      if (!findCoveringIncident(f.occurredAt, userId, [incident])) continue;
-      const settings = await settingsFor(userId, f);
+    for (const seen of await deps.store.list(userId)) {
+      if (seen.status === "final") continue;
+      if (!findCoveringIncident(seen.occurredAt, userId, [incident])) continue;
+      const settings = await settingsFor(userId, seen);
       if (!(settings.incidentWaiver ?? DEFAULT_FAULT_SETTINGS.incidentWaiver)) continue;
-      // The points the fault would have had stay on the entry for the weekly report.
-      const points = f.status === "recorded" ? f.points : fullPoints(f, settings);
-      const moved = await deps.store.transition(
-        userId,
-        f.id,
-        ["pending_reason", "recorded", "under_review"],
-        "final",
-        audit(f.id, "fault.waived_system", now, {
-          sourceEventId,
-          incidentId: incident.id,
-          from: f.status,
-          points,
-        }),
-        {
-          outcome: "waived_system",
-          waiver: "admin_incident",
-          systemCause: `incident:${incident.id}`,
-          points,
-        },
-      );
+      const moved = await oneAtATime(userId, async () => {
+        const f = await deps.store.findBySignal(userId, seen.signalRef);
+        if (!f || f.status === "final") return undefined;
+        // The points the fault would have had stay on the entry for the weekly report.
+        const points = f.status === "recorded" ? f.points : fullPoints(f, settings);
+        return deps.store.transition(
+          userId,
+          f.id,
+          ["pending_reason", "recorded", "under_review"],
+          "final",
+          audit(f.id, "fault.waived_system", now, {
+            sourceEventId,
+            incidentId: incident.id,
+            from: f.status,
+            points,
+          }),
+          {
+            outcome: "waived_system",
+            waiver: "admin_incident",
+            systemCause: `incident:${incident.id}`,
+            points,
+          },
+        );
+      });
       if (!moved) continue;
       waived++;
-      await emitNow(userId, `fault-final-${f.id}`, "fault.final", moved, now);
+      await emitNow(userId, `fault-final-${moved.id}`, "fault.final", moved, now);
     }
     return waived;
   }
@@ -754,36 +805,37 @@ export function createFaultService(deps: FaultServiceDeps) {
       input: AnswerInput,
       now: Date,
     ): Promise<FaultActionResult> {
-      let f = await find(userId, faultId);
-      if (!f) return { ok: false, error: "rules.fault_not_found" };
-      if (await settleOne(userId, f, now)) f = (await find(userId, faultId))!;
-      if (f.status === "final") return { ok: false, error: "rules.fault_final" };
-      const reasonRef = input.reasonRef ?? f.reasonRef;
-      if (!reasonRef) return { ok: false, error: "rules.reason_required" };
-      if (f.status === "under_review") return { ok: true, fault: f };
+      let changed: FaultLedgerEntry | undefined;
+      const seen = await find(userId, faultId);
+      if (!seen) return { ok: false, error: "rules.fault_not_found" };
+      await settleOne(userId, seen, now);
 
-      const open = f;
       const review = input.evidenceCount > 0;
-      const moved = await oneAtATime(userId, async () => {
-        const settings = await settingsFor(userId, open);
-        const honest = open.honestReason || (await withinQuota(userId, open, settings));
+      const result = await oneAtATime(userId, async (): Promise<FaultActionResult> => {
+        const f = (await find(userId, faultId))!;
+        if (f.status === "final") return { ok: false, error: "rules.fault_final" };
+        const reasonRef = input.reasonRef ?? f.reasonRef;
+        if (!reasonRef) return { ok: false, error: "rules.reason_required" };
+        if (f.status === "under_review") return { ok: true, fault: f };
+        const settings = await settingsFor(userId, f);
+        const honest = f.honestReason || (await withinQuota(userId, f, settings));
         const points = review
           ? 0
           : scoreFault(
               {
-                type: open.type,
+                type: f.type,
                 reason: honest ? "honest" : "quota_exceeded",
-                weight: open.weightSnapshot,
+                weight: f.weightSnapshot,
               },
               settings,
             ).points;
-        return deps.store.transition(
+        const moved = await deps.store.transition(
           userId,
-          open.id,
+          f.id,
           ["pending_reason", "recorded"],
           review ? "under_review" : "recorded",
-          audit(open.id, review ? "fault.under_review" : "fault.recorded", now, {
-            from: open.status,
+          audit(f.id, review ? "fault.under_review" : "fault.recorded", now, {
+            from: f.status,
             reasonRef,
             evidenceCount: input.evidenceCount,
             honest,
@@ -791,16 +843,20 @@ export function createFaultService(deps: FaultServiceDeps) {
           }),
           { reasonRef, honestReason: honest, points },
         );
+        if (!moved) return { ok: false, error: "rules.fault_final" };
+        changed = moved;
+        return { ok: true, fault: moved };
       });
-      if (!moved) return { ok: false, error: "rules.fault_final" };
-      await emitNow(
-        userId,
-        `fault-${review ? "under-review" : "recorded"}-${f.id}-${now.getTime()}`,
-        review ? "fault.under_review" : "fault.recorded",
-        moved,
-        now,
-      );
-      return { ok: true, fault: moved };
+      if (changed) {
+        await emitNow(
+          userId,
+          `fault-${review ? "under-review" : "recorded"}-${faultId}-${now.getTime()}`,
+          review ? "fault.under_review" : "fault.recorded",
+          changed,
+          now,
+        );
+      }
+      return result;
     },
 
     /**
@@ -852,28 +908,8 @@ export function createFaultService(deps: FaultServiceDeps) {
       let timedOut = 0;
       let settled = 0;
       for (const userId of await deps.store.listUserIds()) {
-        for (const f0 of await deps.store.list(userId)) {
-          let f = f0;
-          if (f.status === "pending_reason") {
-            const settings = await settingsFor(userId, f);
-            const limit = Date.parse(f.occurredAt) + settings.urgentSilentAfterSeconds * 1000;
-            if (now.getTime() >= limit) {
-              const points = fullPoints(f, settings);
-              const moved = await deps.store.transition(
-                userId,
-                f.id,
-                ["pending_reason"],
-                "recorded",
-                audit(f.id, "fault.recorded", now, { cause: "silent_timeout", points }),
-                { points },
-              );
-              if (moved) {
-                timedOut++;
-                f = moved;
-                await emitNow(userId, `fault-recorded-${f.id}`, "fault.recorded", moved, now);
-              }
-            }
-          }
+        for (const f of await deps.store.list(userId)) {
+          if (await timeOutOne(userId, f, now)) timedOut++;
           if (await settleOne(userId, f, now)) settled++;
         }
       }
