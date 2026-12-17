@@ -9,13 +9,10 @@ import {
   selectDelegate,
   type Delegate,
   type DetectedEvent,
-  type FrameAnalyzer,
+  deviceFrameAnalyzer,
 } from "../lib/camera-monitor";
 import { createFrameGuardedFetch } from "../lib/frame-guard";
 import { translate, type Locale } from "../lib/i18n";
-
-/** Placeholder analyser until the MediaPipe landmarker is wired in: it reports nothing. */
-const quietAnalyzer: FrameAnalyzer = { analyze: () => [] };
 
 export function CameraMonitor(props: {
   locale: Locale;
@@ -39,7 +36,10 @@ export function CameraMonitor(props: {
         video.current.srcObject = stream;
         await video.current.play();
       }
-      setDelegate(selectDelegate({ webglAvailable: detectWebgl(), forced: forcedDelegate }));
+      const analyzer = deviceFrameAnalyzer(
+        selectDelegate({ webglAvailable: detectWebgl(), forced: forcedDelegate }),
+      );
+      setDelegate(analyzer.delegate);
       createCameraMonitor({
         sessionId,
         heartbeatEverySeconds,
@@ -47,7 +47,7 @@ export function CameraMonitor(props: {
         grabFrame: () => video.current,
         analyzer: {
           analyze: (frame, atMs) => {
-            const found = quietAnalyzer.analyze(frame, atMs);
+            const found = analyzer.analyze(frame, atMs);
             if (found.length > 0) {
               setPresence(
                 found.some((e) => e.type === "no_face" || e.type === "camera_off")

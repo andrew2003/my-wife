@@ -7,8 +7,8 @@ export const SETUP_PATH = "/onboarding";
 
 /**
  * Where this visitor must go instead of `path`, or null to render it. An active account never sees
- * setup again, and an account still in setup stays on it. While steps 3 and 4 have no screen
- * (issues 666 and 667) no account can finish, so one with `contractSigned` counts as active.
+ * setup again, and an account still in setup stays on it. While step 4 has no screen
+ * (issue 667) no account can finish, so one with `contractSigned` counts as active.
  */
 export function guardRedirect(
   path: string | undefined,

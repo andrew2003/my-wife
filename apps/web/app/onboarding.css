@@ -311,6 +311,238 @@
   font-size: 14px;
   font-weight: 600;
 }
+/* Step 3: one card per check. */
+.setup-connect {
+  gap: 12px;
+}
+.setup-connect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 20px;
+  background: var(--setup-row);
+}
+.setup-connect-row[data-done] {
+  background: var(--mw-color-ok-bg);
+}
+.setup-connect-ring {
+  box-sizing: border-box;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--mw-color-muted);
+  border-radius: 50%;
+  color: transparent;
+}
+.setup-connect-row[data-done] > .setup-connect-ring {
+  border-color: var(--mw-color-ok);
+  background: var(--mw-color-ok);
+  color: var(--mw-color-knob);
+}
+.setup-connect-text {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.setup-connect-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.setup-connect-heading .setup-tag {
+  padding: 2px 9px;
+}
+.setup-connect-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.setup-connect-help {
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.setup-connect-text .setup-connect-help {
+  line-height: 1.5;
+}
+.setup-connect-form {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 16px;
+  background: var(--mw-color-surface);
+}
+.setup-connect-note,
+.setup-connect-info {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.setup-connect-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  line-height: normal;
+}
+.setup-connect-info-value {
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--mw-color-text);
+  font-size: 15px;
+  font-weight: 700;
+  word-break: break-all;
+}
+.setup-connect-options,
+.setup-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.setup-connect-actions {
+  align-items: center;
+  gap: 10px;
+}
+.setup-connect-link,
+.setup-connect-plain,
+.setup-connect-option,
+.setup-connect-primary,
+.setup-connect-waiting {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--setup-line);
+  border-radius: var(--mw-radius-control);
+  background: var(--mw-color-surface);
+  color: var(--mw-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.setup-connect-plain {
+  padding: 0 18px;
+}
+.setup-connect-option {
+  color: var(--mw-color-text);
+}
+.setup-connect-option[aria-pressed="true"],
+.setup-connect-link,
+.setup-connect-primary {
+  border-color: transparent;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.setup-connect-link {
+  text-decoration: none;
+}
+.setup-connect-primary,
+.setup-connect-waiting {
+  padding: 0 20px;
+  font-size: 14px;
+}
+.setup button.setup-connect-waiting {
+  border-style: dashed;
+  background: transparent;
+  color: var(--mw-color-muted);
+  cursor: not-allowed;
+  opacity: 1;
+}
+.setup-connect-wait {
+  color: var(--mw-color-muted);
+  font-size: 13px;
+}
+.setup-connect-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 10px;
+}
+.setup-connect-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.setup-connect-form input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--setup-line);
+  border-radius: 16px;
+  background: var(--setup-row);
+  color: var(--mw-color-text);
+  font-size: 15px;
+  font-weight: 500;
+}
+.setup-connect-stage2 {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.setup-connect-stage2-text {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.setup-connect-stage2 label {
+  max-width: 280px;
+}
+.setup-connect-stage2 input {
+  background: var(--mw-color-surface);
+}
+.setup-connect-stage2 > button {
+  align-self: flex-start;
+}
+.setup-connect-result {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--mw-radius-control);
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.setup-connect-alert {
+  flex: 1 1 100%;
+}
+.setup-connect-preview {
+  flex: 1 1 100%;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  object-fit: cover;
+}
+.setup-connect-preview[hidden] {
+  display: none;
+}
 /* Step 5 keeps the contract summary until issue 667 draws it. */
 .setup .contract h2 {
   margin-top: 0;

@@ -114,15 +114,20 @@ export function buildAnswers(form: FormValues, saved: FormValues): Built {
 const STEP_ITEMS: Record<number, readonly OnboardingStep[]> = {
   1: ["tour"],
   2: ["qa_templates"],
-  3: ["connect_channel", "llm_key", "notifications_camera_install"],
+  3: ["connect_channel", "llm_key", "time_zone", "notifications_camera_install", "do_not_disturb"],
   4: ["mail_forwarding"],
   5: ["sign_contract"],
 };
 const STEP_NUMBERS = [1, 2, 3, 4, 5] as const;
 
-/** The step to open on arrival; `do_not_disturb` and "nothing left" open the last one. */
-export function resumeStepNumber(step: OnboardingStep | null): number {
-  return STEP_NUMBERS.find((n) => step !== null && STEP_ITEMS[n]!.includes(step)) ?? 5;
+/**
+ * The step to open on arrival: the first one with a pending item, or the last one. Identity's
+ * `resumeStep` orders the Do Not Disturb item after bank mail, so it would skip step 3.
+ */
+export function resumeStepNumber(items: SetupProgress["items"]): number {
+  const pending = (step: OnboardingStep) =>
+    items.some((item) => item.step === step && item.status === "pending");
+  return STEP_NUMBERS.find((n) => STEP_ITEMS[n]!.some(pending)) ?? 5;
 }
 
 /** Steps whose items are all complete; an optional item may also be skipped. */
@@ -134,9 +139,10 @@ export function doneSteps(items: SetupProgress["items"]): Set<number> {
   return new Set(STEP_NUMBERS.filter((n) => STEP_ITEMS[n]!.every(complete)));
 }
 
-/** Required items of a step that are still open. */
+/** Required items of a step that are still open; the Do Not Disturb note is never one. */
 export function missingCount(step: number, missing: readonly OnboardingStep[]): number {
-  return missing.filter((item) => STEP_ITEMS[step]?.includes(item)).length;
+  return missing.filter((item) => item !== "do_not_disturb" && STEP_ITEMS[step]?.includes(item))
+    .length;
 }
 
 async function send(

@@ -9,8 +9,8 @@ const VI = JSON.parse(
 
 /**
  * Scenario 1: an account that has not finished setup signs in, picks its language, skips the
- * tour, answers step 2, and signs the contract of the generated draft. Steps 3 and 4 have no
- * screen yet (issues 666 and 667). The dev runner seeds the account in Vietnamese (#905).
+ * tour, answers step 2, and signs the contract of the generated draft. Step 4 has no screen yet
+ * (issue 667). The dev runner seeds the account in Vietnamese (#905).
  */
 test("onboarding: language, tour, schedule and budget form, contract", async ({ page }) => {
   const next = () => page.getByRole("button", { name: text("onboarding.continue"), exact: true });
@@ -56,7 +56,9 @@ test("onboarding: language, tour, schedule and budget form, contract", async ({ 
     await page.getByLabel(text("onboarding.qa.cycleTotal")).fill("9000000");
     await page.getByLabel(text("onboarding.qa.cycleWeeks")).fill("4");
     await next().click();
-    await expect(page.getByText(text("onboarding.comingSoon"))).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 2, name: text("onboarding.connect.title") }),
+    ).toBeVisible();
   });
 
   await test.step("the answers are kept when the user goes back", async () => {
@@ -98,5 +100,83 @@ test("onboarding: language, tour, schedule and budget form, contract", async ({ 
     await sign.click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(text("home.title"));
+  });
+});
+
+/** The made-up values of the demo seed (README, "To see first-time setup"). */
+const DEMO_KEY = "sk-ant-demo-made-up-key";
+const DEMO_BOT_TOKEN = "1000000001:demo-made-up-bot-token";
+const DEMO_BOT_USERNAME = "my_wife_demo_bot";
+/** The stand-in that plays the user's part in Telegram. */
+const DEMO_BOTS_URL = "http://127.0.0.1:4101";
+
+test.describe("onboarding step 3", () => {
+  // "Vietnam · UTC+7" is then preselected, as drawn.
+  test.use({ timezoneId: "Asia/Ho_Chi_Minh" });
+
+  test("onboarding: connections with real checks", async ({ page }) => {
+    const t = (key: string) => text(`onboarding.connect.${key}`);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const next = () => button(text("onboarding.continue"));
+
+    await test.step("the second demo account opens at step 3", async () => {
+      await page.goto(`${DEMO_LOGIN_URL}/demo-login/connections`);
+      await expect(page).toHaveURL(/\/onboarding$/);
+      const saved = await page.request.put("/api/profile/locale", { data: { locale: "en" } });
+      expect(saved.ok()).toBe(true);
+      await page.reload();
+      await expect(page.getByRole("heading", { level: 2, name: t("title") })).toBeVisible();
+      await expect(next()).toHaveCount(0);
+    });
+
+    await test.step("a refused key is named and keeps Continue hidden", async () => {
+      await page.getByLabel(t("key.label")).fill("sk-ant-made-up-wrong");
+      await button(t("key.action")).click();
+      await expect(
+        page.getByRole("alert").filter({ hasText: t("error.ai.key_refused") }),
+      ).toBeVisible();
+      await expect(next()).toHaveCount(0);
+    });
+
+    await test.step("the right key passes its test call", async () => {
+      await page.getByLabel(t("key.label")).fill(DEMO_KEY);
+      await button(t("key.action")).click();
+      const result = t("key.result")
+        .replace("{provider}", t("key.provider.anthropic"))
+        .replace("{count}", "4");
+      await expect(page.getByText(result)).toBeVisible();
+    });
+
+    await test.step("the Telegram bot is linked with the code it sends", async () => {
+      await page.getByLabel(t("chat.telegram.tokenLabel")).fill(DEMO_BOT_TOKEN);
+      await page.getByLabel(t("chat.telegram.usernameLabel")).fill(DEMO_BOT_USERNAME);
+      await button(t("chat.action")).click();
+      await expect(page.getByText(t("chat.telegram.stage2"))).toBeVisible();
+      const started = await page.request.get(`${DEMO_BOTS_URL}/telegram/start`);
+      const { replies } = (await started.json()) as { replies: string[] };
+      const code = /\d{6}/.exec(replies.at(-1) ?? "")?.[0];
+      expect(code).toBeDefined();
+      await page.getByLabel(t("chat.code")).fill(code!);
+      await button(t("chat.confirm")).click();
+      await expect(page.getByText(t("chat.result"))).toBeVisible();
+    });
+
+    await test.step("the time zone is confirmed", async () => {
+      await button(t("tz.action")).click();
+      await expect(page.getByText(t("tz.result"))).toBeVisible();
+    });
+
+    await test.step("a preview frame from the fake camera records the camera", async () => {
+      await button(t("perm.action")).click();
+      await expect(page.getByLabel(t("perm.preview"))).toBeVisible();
+      await expect(next()).toBeVisible({ timeout: 30_000 });
+    });
+
+    await test.step("Continue opens step 4", async () => {
+      await next().click();
+      await expect(
+        page.getByRole("heading", { level: 2, name: text("onboarding.step.4") }),
+      ).toBeVisible();
+    });
   });
 });

@@ -150,18 +150,38 @@ describe("buildAnswers", () => {
 });
 
 describe("resume step and done numbers", () => {
-  it.each([
-    ["tour", 1],
-    ["qa_templates", 2],
-    ["connect_channel", 3],
-    ["llm_key", 3],
-    ["notifications_camera_install", 3],
-    ["mail_forwarding", 4],
-    ["do_not_disturb", 5],
-    ["sign_contract", 5],
-    [null, 5],
-  ] as const)("resumes %s at step %i", (step, number) => {
-    expect(resumeStepNumber(step)).toBe(number);
+  const ALL = [
+    "tour",
+    "qa_templates",
+    "connect_channel",
+    "llm_key",
+    "time_zone",
+    "notifications_camera_install",
+    "do_not_disturb",
+    "mail_forwarding",
+    "sign_contract",
+  ] as const;
+  /** Every item done except the pending ones. */
+  const progress = (...pending: Items[number]["step"][]): Items =>
+    ALL.map((step) => item(step, pending.includes(step) ? "pending" : "done", true));
+
+  it.each<[string, Items, number]>([
+    ["a fresh account", progress(...ALL), 1],
+    ["step 2 open", progress("qa_templates", "llm_key"), 2],
+    ["a required connection open", progress("time_zone", "mail_forwarding"), 3],
+    // Identity would answer `mail_forwarding` here.
+    ["step 3 not continued", progress("do_not_disturb", "mail_forwarding", "sign_contract"), 3],
+    ["bank mail open", progress("mail_forwarding", "sign_contract"), 4],
+    ["only the contract open", progress("sign_contract"), 5],
+    ["nothing open", progress(), 5],
+    [
+      "skipped optional items",
+      [item("tour", "skipped", false), ...progress("llm_key").slice(1)],
+      3,
+    ],
+    ["an item no step shows", [item("demo_account", "pending", false), ...progress()], 5],
+  ])("resumes %s", (_name, items, number) => {
+    expect(resumeStepNumber(items)).toBe(number);
   });
 
   it.each<[string, Items, number[]]>([
@@ -172,7 +192,7 @@ describe("resume step and done numbers", () => {
       [1, 2],
     ],
     [
-      "step 3 needs all three required items",
+      "step 3 needs every required item",
       [
         item("connect_channel", "done", true),
         item("llm_key", "done", true),
@@ -186,8 +206,9 @@ describe("resume step and done numbers", () => {
         item("connect_channel", "done", true),
         item("llm_key", "done", true),
         item("notifications_camera_install", "done", true),
+        item("time_zone", "done", true),
         item("mail_forwarding", "done", true),
-        item("do_not_disturb", "pending", false),
+        item("do_not_disturb", "done", false),
         item("sign_contract", "done", true),
       ],
       [3, 4, 5],
