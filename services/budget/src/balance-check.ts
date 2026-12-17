@@ -92,20 +92,54 @@ function heldOutflows(record: SampleBudgetRecord): Movement[] {
   });
 }
 
+type UnknownOutflow = Movement & {
+  receiptId: string;
+  /** True when the facts came in `receipt.parsed`; an unknown read may still be rejected. */
+  confirmed: boolean;
+};
+
+/** Closed without booking although the money left: its cycle can no longer take it. */
+const UNBOOKED_CLOSE_REASONS: readonly (string | undefined)[] = [
+  "cycle_not_running",
+  "earlier_cycle",
+];
+
 /**
- * A late foreign card payment or cash withdrawal still waiting for its category (MW-446) is in
- * neither the ledger nor the held list, but its bank mail explains the money. Once booked it is a
- * transaction, so it is left out here.
+ * The money of purchases that have a question and no booking: unknown purchases (MW-449) and late
+ * card payments or cash withdrawals (MW-446). Their bank mail explains the gap. Once booked one is
+ * a transaction, and a reference shown as a funding's sending leg is counted there, so both are
+ * left out. One naming no declared account explains nothing.
  */
-function askedOutflows(record: SampleBudgetRecord): Movement[] {
-  return record.anomalies.flatMap(({ bookAs, state, receipt }): Movement[] => {
-    if (!bookAs || state !== "open") return [];
-    const ref = receipt.bankTransactionRef;
-    if (record.transactions.some((t) => t.bankTransactionRef === ref)) return [];
+function unknownOutflows(record: SampleBudgetRecord): UnknownOutflow[] {
+  return record.anomalies.flatMap((a): UnknownOutflow[] => {
+    const { receipt, receiptId, bookAs, state, closedReason } = a;
+    if (state !== "open" && !UNBOOKED_CLOSE_REASONS.includes(closedReason)) return [];
+    if (receipt.direction !== "out" || receipt.amountVnd <= 0) return [];
     const hint = receipt.bankAccountHint.trim().toUpperCase();
-    const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
-    return account ? [{ ...receipt, bankAccountId: account.id }] : [];
+    const account = record.accounts.find((x) => x.code.toUpperCase() === hint);
+    if (!account) return [];
+    const ref = receipt.bankTransactionRef;
+    const shown =
+      record.transactions.some((t) => t.bankTransactionRef === ref) ||
+      record.fundings.some(
+        (f) => f.sourceLegRef === ref && f.sourceLeg?.bankAccountId === account.id,
+      );
+    if (shown) return [];
+    return [{ ...receipt, bankAccountId: account.id, receiptId, confirmed: Boolean(bookAs) }];
   });
+}
+
+/** Whether a movement of this account falls after the previous snapshot, up to the new one. */
+function isBetween(
+  m: Pick<Movement, "bankAccountId" | "occurredAt">,
+  bankAccountId: string,
+  previousAt: string,
+  actualAt: string,
+): boolean {
+  const at = Date.parse(m.occurredAt);
+  return (
+    m.bankAccountId === bankAccountId && at > Date.parse(previousAt) && at <= Date.parse(actualAt)
+  );
 }
 
 /**
@@ -114,13 +148,9 @@ function askedOutflows(record: SampleBudgetRecord): Movement[] {
  * section 9). The gap exceeds the tolerance only when strictly larger.
  */
 export function evaluateBalance(input: EvaluateBalanceInput): BalanceEvaluation {
-  const from = Date.parse(input.previous.takenAt);
-  const to = Date.parse(input.actual.takenAt);
   let expectedVnd = input.previous.balanceVnd;
   for (const t of [...input.transactions, ...fundingMovements(input)]) {
-    if (t.bankAccountId !== input.bankAccountId) continue;
-    const at = Date.parse(t.occurredAt);
-    if (at <= from || at > to) continue;
+    if (!isBetween(t, input.bankAccountId, input.previous.takenAt, input.actual.takenAt)) continue;
     expectedVnd += t.direction === "in" ? t.amountVnd : -t.amountVnd;
   }
   const differenceVnd = input.actual.balanceVnd - expectedVnd;
@@ -156,6 +186,8 @@ export interface BalanceCheckDeps {
   snapshots: BalanceSnapshotStore;
   publish: (event: EventEnvelope) => void | Promise<void>;
   readSettings?: (userId: string) => Promise<Settings>;
+  /** Whether the user rejected an unknown read; throws when it cannot be told. */
+  isReceiptRejected?: (userId: string, receiptId: string) => Promise<boolean>;
 }
 
 export interface BalanceInput {
@@ -173,6 +205,17 @@ export interface BalanceInput {
  * `missing_receipt` anomaly and the penalty savings rule are follow-ups.
  */
 export function createBalanceCheck(deps: BalanceCheckDeps) {
+  /** The unknown purchases that count: a rejected read hides no gap; one reference counts once. */
+  async function countedUnknownOutflows(userId: string, candidates: UnknownOutflow[]) {
+    const counted = new Map<string | undefined, UnknownOutflow>();
+    for (const m of candidates) {
+      if (counted.has(m.bankTransactionRef)) continue;
+      if (!m.confirmed && (await deps.isReceiptRejected?.(userId, m.receiptId))) continue;
+      counted.set(m.bankTransactionRef, m);
+    }
+    return [...counted.values()];
+  }
+
   async function run(userId: string, balances: readonly BalanceInput[], now: Date) {
     const record = await deps.store.find(userId);
     const settings = (await deps.readSettings?.(userId)) ?? {};
@@ -183,6 +226,15 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       if (!Number.isSafeInteger(b.balanceVnd) || Number.isNaN(Date.parse(b.takenAt))) continue;
       const previous = await deps.snapshots.latest(userId, b.bankAccountId);
       if (previous && Date.parse(b.takenAt) <= Date.parse(previous.takenAt)) continue;
+      // Asked before the snapshot is stored: when it throws, the same balance can be sent again.
+      const unknown = previous
+        ? await countedUnknownOutflows(
+            userId,
+            unknownOutflows(record).filter((m) =>
+              isBetween(m, b.bankAccountId, previous.takenAt, b.takenAt),
+            ),
+          )
+        : [];
       await deps.snapshots.add(userId, {
         bankAccountId: b.bankAccountId,
         balanceVnd: b.balanceVnd,
@@ -190,11 +242,17 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
         takenAt: b.takenAt,
       });
       if (!previous) continue;
+      // An answer or the deadline may have booked one during the awaits: it is a transaction now.
+      const unbooked = new Set(unknownOutflows(record).map((m) => m.receiptId));
       const result = evaluateBalance({
         bankAccountId: b.bankAccountId,
         previous,
         actual: b,
-        transactions: [...record.transactions, ...heldOutflows(record), ...askedOutflows(record)],
+        transactions: [
+          ...record.transactions,
+          ...heldOutflows(record),
+          ...unknown.filter((m) => unbooked.has(m.receiptId)),
+        ],
         fundings: record.fundings,
         toleranceVnd,
       });
