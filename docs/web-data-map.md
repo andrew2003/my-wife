@@ -114,15 +114,39 @@ Artboard: `Login` (signed-out header: logo, "My Wife", "Not signed in" chip, VI/
 
 ## First-time setup (`/onboarding`)
 
-Artboard: `Onboarding` (five steps).
+Artboard: `Onboarding` (five steps). Own header (logo, "My Wife", signed-in chip, "Shown only on your first sign-in" chip), no top bar tabs, no VI/EN or dark switch, no shared companion panel: the setup screen has its own aside with a fixed bubble per step above the full-length navy character. Always the navy look (Q-0025). Shell, steps 1 and 2 re-checked against `main` at `dbc6d8f` for MW-267 (#665); step 3 to 5 rows are as mapped on 2026-12-15 and are re-checked by #666 and #667.
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| Signed-in email in the header and step 4 | `GET /api/me` | `UserSchema.email` | identity | OK |
-| Step list, required or optional tag, done state, "N required items left" | `GET /api/onboarding/checklist`, `GET /api/onboarding/progress` | `SetupProgressResponseSchema`; checklist response schema missing | identity | C |
-| Step 1: language choice | `PUT /api/profile/locale` | `UpdateLocaleRequestSchema` | identity | OK |
-| Step 1: tour done or skipped | `POST /api/onboarding/steps` | `CompleteOnboardingStepRequestSchema`, `CompleteOnboardingStepResponseSchema` | identity | OK |
-| Step 2: wake, sleep, work start and end, best focus window, cycle total, weeks per cycle, fixed expenses, bank in use | `POST /api/onboarding/setup-answers` | `SetupAnswersRequestSchema`, `SetupAnswersResponseSchema`; identity accepts only wake, sleep and weeks per cycle (#895) | identity | C |
+| Signed-in chip "Signed in · {email}" in the header (and the address in step 4) | `GET /api/me` | `SessionResponseSchema` `user.email` | identity | OK |
+| Who sees the screen: `onboarding` stays, `active` goes to Home | `GET /api/me` | `UserSchema.state` | identity | OK |
+| Step to open on arrival (resume) | `GET /api/onboarding/progress` | `SetupProgressResponseSchema` `resumeStep` (`tour` 1, `qa_templates` 2, `connect_channel`/`llm_key`/`notifications_camera_install` 3, `mail_forwarding` 4, `do_not_disturb`/`sign_contract` 5, null 5) | identity | DERIVED |
+| Step buttons 1 to 5: label, Required or Optional tag | none: fixed by `60-web.md` section 4 (1 and 2 optional, 3 to 5 required); labels from locale | none | web | LOCAL |
+| Step buttons: current step | browser state | none | web | LOCAL |
+| Step buttons: done number (green) | `GET /api/onboarding/progress` | `items[].status` of the step's items (above): optional item `done` or `skipped`, required item `done` | identity | DERIVED |
+| "Step n/5 · optional step, can be skipped" / "required step" | same fixed table | none | web | LOCAL |
+| "N required items left" (steps 3 and 4 only) | `GET /api/onboarding/progress` | `missing` within the step; checklist detail `GET /api/onboarding/checklist` has no response schema | identity | DERIVED for the count; C for the checklist (#666, #667) |
+| Bubble text per step | none: locale text from the artboard, not a remark (as on Sign-in) | none | web | LOCAL |
+| Full-length navy character, light or dark | private art `/art/dress-full`, `/art/dress-full-dark` | none | web | LOCAL |
+| Light or dark | `GET /api/settings` (server request context) | key `appearance.mode` (`ThemeModeSchema`) | identity | OK |
+| Skin | none: always navy, whatever `appearance.skin` says | `SkinSchema` values | web | LOCAL |
+| Step 1: which language button is pressed (Vietnamese preselected) | `GET /api/me` | `UserSchema.locale` | identity | OK |
+| Step 1: pick a language (whole screen switches at once) | `PUT /api/profile/locale` | `UpdateLocaleRequestSchema`, `UpdateLocaleResponseSchema` | identity | OK |
+| Step 1: seven tour cards (name and one line each) | none: locale text from the artboard | none | web | LOCAL |
+| Step 1: "Continue" (tour done) or "Skip this step" (tour skipped) | `POST /api/onboarding/steps` `{ step: "tour", skipped }` | `CompleteOnboardingStepRequestSchema`, `CompleteOnboardingStepResponseSchema`; refusal 503 `identity.event_unavailable` | identity | OK |
+| Step 2: wake-up time, bedtime | `POST /api/onboarding/setup-answers` | `SetupAnswersRequestSchema` keys `routine.wake.time`, `routine.sleep.start` (`TimeOfDaySchema`) | identity | OK (#906) |
+| Step 2: work or study start and end | same | keys `schedule.work_start`, `schedule.work_end` | identity | OK (#906) |
+| Step 2: best focus from and to | same | keys `schedule.best_focus_start`, `schedule.best_focus_end` | identity | OK (#906) |
+| Step 2: budget per cycle | same | key `budget.cycle_total_vnd` (integer VND, 0 means not given) | identity | OK (#906) |
+| Step 2: weeks per cycle | same | key `budget.cycle_weeks` (positive integer) | identity | OK (#906) |
+| Step 2: fixed costs (free text, shown later as a note on the budget sheet) | same | key `budget.fixed_costs_note` (at most 500 characters) | identity | OK (#906) |
+| Step 2: bank in use (prefills the first account of step 4) | same | key `budget.first_account_bank` (at most 100 characters) | identity | OK (#906) |
+| Step 2: refusal of an answer | same | 400 `identity.invalid_setting` | identity | OK |
+| Step 2: values shown when the user comes back | `GET /api/settings` | `GetSettingsResponseSchema` `values[key]` for the ten keys; shown only when it differs from `SETTINGS[key].default` of `packages/contracts`, else the field is empty | identity | DERIVED |
+| Step 2: placeholder of budget per cycle ("10.000.000 ₫") | `GET /api/settings` | key `budget.default_cycle_total_vnd`, formatted as VND | identity | OK (ADR 0066) |
+| Step 2: placeholder of weeks per cycle ("4") | `GET /api/settings` | key `budget.cycle_weeks` | identity | OK |
+| Step 2: placeholders of fixed costs and bank | none: locale text | none | web | LOCAL |
+| Step 2: "Continue" (answers saved, standard templates for the blanks) or "Skip this step" (nothing saved) | `POST /api/onboarding/setup-answers` (only when at least one answer changed), then `POST /api/onboarding/steps` `{ step: "qa_templates", skipped }`; schedule (#908) and budget (#907) build the timetable and the first cycle draft from the event | as above | identity, schedule, budget | OK |
 | Step 3: Telegram bot token and username, six-digit code, linked state | `POST`/`GET /api/notify/channels/telegram` | request and response schemas not used by the route (local types) | notify | C |
 | Step 3: Discord bot token, application id, public key, six-digit code | none | none | notify | R (gap B-03) |
 | Step 3: LLM key test call, detected provider | `POST /api/keys` | `SaveLlmKeyRequestSchema`; response schema missing | ai | C |
@@ -138,6 +162,14 @@ Artboard: `Onboarding` (five steps).
 | Step 5: commitment text to review | `GET /api/contracts/status` | `CommitmentContractSchema` only after signing; no preview of the unsigned contract | rules | F (gap B-07) |
 | Step 5: "Sign and start the trial" | `POST /api/contracts/sign` | `SignContractRequestSchema`, `SignContractResponseSchema` | rules | OK |
 | Finish setup | `POST /api/onboarding/finish` | response schema missing | identity | C |
+
+Not called by any setup step any more: identity's step state read `GET /onboarding/steps/:step` (the old tour modal, no response schema) and schedule's sample schedule read (the old review phase, not on the artboard: the canvas says there is no separate sample data step).
+
+Interim until #667: step 5 reads the first cycle draft from `GET /api/budget/sample-cycle` (no response schema) for the contract summary it signs. Until #666 and #667 the root layout also reads `GET /api/onboarding/progress` for an account still in setup, to let it through once `sign_contract` is done.
+
+Route-contract test (`services/gateway/test/route-contract.test.ts`): `GET /api/me`, `PUT /api/profile/locale`, `GET /api/settings`, `GET /api/onboarding/progress`, `POST /api/onboarding/steps` and `POST /api/onboarding/setup-answers` validate today. MW-267 extends the samples so the steps request carries `qa_templates` and the setup-answers request carries all ten keys.
+
+Not on any setup step: identity lists `do_not_disturb` as an optional setup item, but neither the `Onboarding` artboard nor `60-web.md` section 4 shows it, so it stays pending and can become the resume step; mapped to step 5 above until #666 decides.
 
 ## Home (`/`)
 
@@ -656,6 +688,9 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 - **Q-AH (budget transactions, decided by the lead, see `docs/decisions.md`):** States and kinds the artboard does not draw. (1) Which rows: every transaction of the range in `transactions[]` (both directions, internal transfers and penalty payments included, since the tab is "All transactions") plus the open unknown expenses; recommended. (2) Booked row title: `memo` followed by " · code {code}" when `categoryId` is set (new key `budget.transactions.tx.withCode`, vi "{memo} · mã {code}", en "{memo} · code {code}"); a `cycle_funding` row uses its own key with the funding code; with no category and no code, the memo alone (or a per-`transactionType` key when the memo is empty). (3) Chip for a `reconciliationResult` other than `matched`: the same chip in the late colours with a label per result (new keys `budget.transactions.chip.<result>`, words from the overview's `budget.overview.tx.reconciliation.*` capitalised). (4) An empty range: the summary line stays ("Today: spent 0 ₫ · 0 transactions") and the list holds one muted line (new key `budget.transactions.empty`, vi "Chưa có giao dịch nào trong khoảng này.", en "No transactions in this range."). (5) Sub-line of a row with no category: the time with the `transactionType` key (funding: "Cycle funding, transferred by you"; unknown: "No category yet").
 - **Q-AI (budget transactions, decided by the lead, see `docs/decisions.md`):** The artboard writes the funding code "MW-F-C4-CT"; the budget service issues `MW-F-C<seq>-<account>` with the cycle sequence padded to two digits (`transfer-codes.ts`), so cycle 4 reads "MW-F-C04-CT". Recommended: the code the service issues wins (it is what the bank memo must hold) and parity accepts "C04"; the seed uses cycle sequence 4 if the cycle number is to match.
 - **L-4 (budget overview, lead decision proposed):** A booked row's title is its `memo` followed by " · " and `budget.overview.tx.withCode` ("transfer with code {code}" / "chuyển khoản có mã {code}") when the transaction was matched by its transfer code (`coded_unplanned`, `planned_transfer`); otherwise the memo alone. The en chip reads "Code AU" with a space (the canvas "CodeAU" is a translation slip of "Mã ").
+- **Q-AJ (first-time setup, lead decision proposed):** States the `Onboarding` artboard does not draw. (1) Loading: the section card shows the `ScreenState` loading pattern while progress and settings load. (2) Whole-screen error (progress or settings unreachable): `ScreenState` error with retry inside the section card; header, step buttons and bubble stay. (3) A failed save (language, step, answers) or a refused answer: one `role="alert"` line just above the footer buttons in the muted danger colour (the Q-G pattern of Sign-in), naming the field for a refused or invalid answer; the user stays on the step and the language buttons return to the saved value. (4) While saving, the pressed button is disabled with `aria-busy`. No empty state: the empty step 2 form is the drawn state.
+- **L-5 (first-time setup, lead decision proposed):** An `active` account that opens `/onboarding` is sent to `/` (spec 40: never shown again; 60-web acceptance 3). An `onboarding` account that opens any other signed-in path is sent to `/onboarding` (the artboard: required steps "must be done before you can open Home"). The old tour modal over the shell (`ProductTour`, decision MW-010) and the review phase of the old wizard (MW-014) are not on any artboard and are removed; step 1 now records `tour`.
+- **L-6 (first-time setup, lead decision proposed):** Until #666 and #667 merge, steps 3 and 4 show the shell with the coming-soon card (L-1 pattern) in the section, and step 5 keeps today's contract signing inside the section so an account can still reach Home. These interim contents are not part of the MW-267 parity gate.
 - **Q-M (settings):** The `Settings` artboard gives the companion one fixed sentence on every section ("Anh thích em gọi anh là gì cũng được, cứ thêm vào đây. Em sẽ dùng xen kẽ cho tự nhiên." / "Call me whatever you like, just add it here. I will mix them so it sounds natural."). The shared companion asks `POST /api/ai/remarks` for a model remark, which will differ from the canvas. Option A: on Settings the bubble shows this sentence from the locale files, as on Sign-in (recommended: it is help text, and Settings has no facts to send). Option B: the bubble shows the remark of `screen: "settings"`.
 - **Q-N (settings):** In English the canvas shows "Your wife calls herself: em (on), wife (off)": "em" is an untranslated Vietnamese word, "wife" is the translation of "vợ". The web locale defaults are "I" (on) and "me" (off). Option A: "em" and "wife" as drawn. Option B: "I" (on) and "wife" (off) (recommended: keeps the canvas second term and fixes the missed translation). Option C: keep "I" and "me". The other English defaults follow the canvas: "my wife" (on), "wifey", "dear", "missus" (off).
 - **Q-O (settings):** Settings saves every change at once and the canvas draws no failed save. Proposal: the control goes back to the saved value and one line with `role="alert"` appears under the heading of that card in the muted danger colour of the canvas tokens, with a "Try again" text button; the rest of the card stays as drawn. Is that the place?

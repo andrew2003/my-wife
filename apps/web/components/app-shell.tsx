@@ -6,7 +6,6 @@ import type { CurrentUser } from "../lib/session";
 import { DEFAULT_MODE, DEFAULT_SKIN, type Mode, type Skin } from "../lib/theme";
 import { ArtProvider } from "./art-context";
 import { LocaleCookieSync } from "./locale-cookie-sync";
-import { ProductTour } from "./product-tour";
 import { TopBar } from "./top-bar";
 
 export function AppShell({
@@ -41,7 +40,6 @@ export function AppShell({
             artAvailable={artDirectory(process.env) !== null}
           />
         </div>
-        <ProductTour locale={locale} />
         <LocaleCookieSync profileLocale={user.locale} />
       </div>
     </ArtProvider>

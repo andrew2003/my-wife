@@ -1,177 +1,349 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { SETTINGS, type SetupProgressResponseSchema } from "@my-wife/contracts";
 import { describe, expect, it, vi as vitest } from "vitest";
-import en from "../locales/en.json";
-import vi from "../locales/vi.json";
-import { OnboardingWizardView } from "../components/onboarding-wizard-view";
-import { QUESTIONS, buildAnswers, finishQuestions, type Previews } from "../lib/onboarding";
+import type { z } from "zod";
+import {
+  buildAnswers,
+  doneSteps,
+  loadSampleCycle,
+  loadSetup,
+  missingCount,
+  pickLanguage,
+  QUESTIONS,
+  resumeStepNumber,
+  savedValues,
+  submitQuestions,
+  type FormValues,
+} from "../lib/onboarding";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-const budget = {
-  cycle: { weeks: 4, firstDay: "2026-11-26" },
-  categories: [{ id: "c1", name: "Food", shortCode: "AN", cycleLimitVnd: 2_700_000 }],
-};
+type Items = Extract<z.infer<typeof SetupProgressResponseSchema>, { ok: true }>["data"]["items"];
+const item = (step: Items[number]["step"], status: Items[number]["status"], required: boolean) => ({
+  step,
+  status,
+  checked: false,
+  required,
+});
 
-/** A fake gateway: records calls and answers the four onboarding routes. */
-function gateway(overrides: Record<string, () => Response> = {}) {
-  const calls: { url: string; method: string; body?: unknown }[] = [];
-  const f = async (url: string, init?: RequestInit) => {
-    calls.push({
-      url,
-      method: init?.method ?? "GET",
-      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+const KEYS = [
+  "routine.wake.time",
+  "routine.sleep.start",
+  "schedule.work_start",
+  "schedule.work_end",
+  "schedule.best_focus_start",
+  "schedule.best_focus_end",
+  "budget.cycle_total_vnd",
+  "budget.cycle_weeks",
+  "budget.fixed_costs_note",
+  "budget.first_account_bank",
+] as const;
+
+describe("step 2 fields", () => {
+  it("asks exactly the ten answers, in the order of the artboard", () => {
+    expect(QUESTIONS.map((q) => q.key)).toEqual([...KEYS]);
+    expect(QUESTIONS.map((q) => q.type)).toEqual([
+      ...Array<string>(6).fill("time"),
+      "money",
+      "count",
+      "text",
+      "text",
+    ]);
+    expect(QUESTIONS.map((q) => ("maxLength" in q ? q.maxLength : null)).slice(8)).toEqual([
+      500, 100,
+    ]);
+  });
+});
+
+describe("savedValues", () => {
+  it("shows only values that differ from the registry default", () => {
+    const defaults = Object.fromEntries(KEYS.map((k) => [k, SETTINGS[k].default]));
+    expect(savedValues(defaults)).toEqual({});
+    expect(
+      savedValues({
+        ...defaults,
+        "routine.wake.time": "06:30",
+        "budget.cycle_total_vnd": 9_000_000,
+        "budget.cycle_weeks": 5,
+        "budget.first_account_bank": "ACB",
+      }),
+    ).toEqual({
+      "routine.wake.time": "06:30",
+      "budget.cycle_total_vnd": "9000000",
+      "budget.cycle_weeks": "5",
+      "budget.first_account_bank": "ACB",
     });
+  });
+});
+
+describe("buildAnswers", () => {
+  const cases: [string, FormValues, FormValues, object][] = [
+    ["nothing filled", {}, {}, {}],
+    [
+      "blank fields are omitted",
+      { "routine.wake.time": "", "budget.fixed_costs_note": "  " },
+      {},
+      {},
+    ],
+    [
+      "typed answers",
+      {
+        "routine.wake.time": "06:30",
+        "budget.cycle_total_vnd": "9000000",
+        "budget.cycle_weeks": "5",
+      },
+      {},
+      {
+        "routine.wake.time": "06:30",
+        "budget.cycle_total_vnd": 9_000_000,
+        "budget.cycle_weeks": 5,
+      },
+    ],
+    ["budget 0 counts as not given", { "budget.cycle_total_vnd": "0" }, {}, {}],
+    [
+      "a saved budget set to 0 is reset",
+      { "budget.cycle_total_vnd": "0" },
+      { "budget.cycle_total_vnd": "9000000" },
+      { "budget.cycle_total_vnd": 0 },
+    ],
+    [
+      "money keeps digits only",
+      { "budget.cycle_total_vnd": "9a00 0 VND" },
+      {},
+      { "budget.cycle_total_vnd": 9000 },
+    ],
+    [
+      "unchanged saved answers are not sent again",
+      { "routine.wake.time": "06:30" },
+      { "routine.wake.time": "06:30" },
+      {},
+    ],
+    [
+      "cleared saved answers send the registry default",
+      { "routine.wake.time": "", "budget.cycle_weeks": "", "budget.first_account_bank": "" },
+      {
+        "routine.wake.time": "06:30",
+        "budget.cycle_weeks": "5",
+        "budget.first_account_bank": "ACB",
+      },
+      { "routine.wake.time": "06:00", "budget.cycle_weeks": 4, "budget.first_account_bank": "" },
+    ],
+    [
+      "text is trimmed",
+      { "budget.fixed_costs_note": " Rent " },
+      {},
+      { "budget.fixed_costs_note": "Rent" },
+    ],
+  ];
+  it.each(cases)("%s", (_name, form, saved, answers) => {
+    expect(buildAnswers(form, saved)).toEqual({ ok: true, answers });
+  });
+
+  it.each<[keyof FormValues, string]>([
+    ["routine.wake.time", "25:99"],
+    ["budget.cycle_weeks", "0"],
+    ["budget.fixed_costs_note", "x".repeat(501)],
+    ["budget.first_account_bank", "x".repeat(101)],
+  ])("refuses an invalid %s and names it", (key, value) => {
+    expect(buildAnswers({ [key]: value }, {})).toEqual({ ok: false, keys: [key] });
+  });
+});
+
+describe("resume step and done numbers", () => {
+  it.each([
+    ["tour", 1],
+    ["qa_templates", 2],
+    ["connect_channel", 3],
+    ["llm_key", 3],
+    ["notifications_camera_install", 3],
+    ["mail_forwarding", 4],
+    ["do_not_disturb", 5],
+    ["sign_contract", 5],
+    [null, 5],
+  ] as const)("resumes %s at step %i", (step, number) => {
+    expect(resumeStepNumber(step)).toBe(number);
+  });
+
+  it.each<[string, Items, number[]]>([
+    ["nothing", [item("tour", "pending", false)], []],
+    [
+      "optional steps done or skipped",
+      [item("tour", "skipped", false), item("qa_templates", "done", false)],
+      [1, 2],
+    ],
+    [
+      "step 3 needs all three required items",
+      [
+        item("connect_channel", "done", true),
+        item("llm_key", "done", true),
+        item("notifications_camera_install", "pending", true),
+      ],
+      [],
+    ],
+    [
+      "required steps done",
+      [
+        item("connect_channel", "done", true),
+        item("llm_key", "done", true),
+        item("notifications_camera_install", "done", true),
+        item("mail_forwarding", "done", true),
+        item("do_not_disturb", "pending", false),
+        item("sign_contract", "done", true),
+      ],
+      [3, 4, 5],
+    ],
+    ["a skipped required item is not done", [item("mail_forwarding", "skipped", true)], []],
+  ])("%s", (_name, items, done) => {
+    expect([...doneSteps(items)].sort()).toEqual(done);
+  });
+
+  it("counts the required items left in a step", () => {
+    const missing = ["llm_key", "connect_channel", "mail_forwarding", "sign_contract"] as const;
+    expect(missingCount(3, [...missing])).toBe(2);
+    expect(missingCount(4, [...missing])).toBe(1);
+    expect(missingCount(1, [...missing])).toBe(0);
+  });
+});
+
+describe("pickLanguage", () => {
+  it("switches at once and keeps the choice when saved", async () => {
+    const applied: string[] = [];
+    const fetch = vitest.fn(async (_u: string, _i: RequestInit) =>
+      json(200, { ok: true, data: { locale: "en" } }),
+    );
+    const ok = await pickLanguage("en", "vi", (l) => applied.push(l), fetch as never);
+    expect(ok).toBe(true);
+    expect(applied).toEqual(["en"]);
+    expect(fetch.mock.calls[0]![0]).toBe("/api/profile/locale");
+    expect(fetch.mock.calls[0]![1].method).toBe("PUT");
+    expect(JSON.parse(String(fetch.mock.calls[0]![1].body))).toEqual({ locale: "en" });
+  });
+
+  it.each([
+    ["a refusal", async () => json(503, { ok: false })],
+    [
+      "a network error",
+      async () => {
+        throw new Error("down");
+      },
+    ],
+  ])("goes back after %s", async (_name, fetch) => {
+    const applied: string[] = [];
+    expect(await pickLanguage("en", "vi", (l) => applied.push(l), fetch as never)).toBe(false);
+    expect(applied).toEqual(["en", "vi"]);
+  });
+});
+
+function gateway(overrides: Record<string, () => Response> = {}) {
+  const calls: { key: string; body?: unknown }[] = [];
+  const f = async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url}`;
-    if (overrides[key]) return overrides[key]!();
-    if (url === "/api/onboarding/setup-answers") return json(200, { ok: true, data: {} });
-    if (url === "/api/onboarding/steps") return json(200, { ok: true, data: {} });
-    if (url === "/api/budget/sample-cycle") return json(200, { ok: true, data: budget });
-    return json(404, {});
+    calls.push({ key, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    return overrides[key]?.() ?? json(200, { ok: true, data: {} });
   };
   return { f: f as never, calls };
 }
 
-const noWait = async () => {};
-
-describe("questions", () => {
-  it("has wake time, sleep start and cycle weeks, all with locale keys", () => {
-    expect(QUESTIONS.map((q) => q.setting)).toEqual([
-      "routine.wake.time",
-      "routine.sleep.start",
-      "budget.cycle_weeks",
+describe("submitQuestions", () => {
+  it("saves the answers, then completes the step", async () => {
+    const g = gateway();
+    const result = await submitQuestions({ "routine.wake.time": "06:30" }, {}, false, g.f);
+    expect(result).toEqual({ ok: true });
+    expect(g.calls).toEqual([
+      {
+        key: "POST /api/onboarding/setup-answers",
+        body: { answers: { "routine.wake.time": "06:30" } },
+      },
+      { key: "POST /api/onboarding/steps", body: { step: "qa_templates", skipped: false } },
     ]);
-    for (const q of QUESTIONS) {
-      expect(vi).toHaveProperty([q.labelKey]);
-      expect(en).toHaveProperty([q.labelKey]);
-    }
   });
 
-  it("keeps only filled, valid answers", () => {
-    expect(
-      buildAnswers({
-        "routine.wake.time": "06:30",
-        "routine.sleep.start": "",
-        "budget.cycle_weeks": "5",
-      }),
-    ).toEqual({ ok: true, answers: { "routine.wake.time": "06:30", "budget.cycle_weeks": 5 } });
-    expect(buildAnswers({})).toEqual({ ok: true, answers: {} });
-    expect(buildAnswers({ "routine.wake.time": "25:99" }).ok).toBe(false);
-    expect(buildAnswers({ "budget.cycle_weeks": "0" }).ok).toBe(false);
+  it("sends no empty answers object", async () => {
+    const g = gateway();
+    await submitQuestions({}, {}, false, g.f);
+    expect(g.calls.map((c) => c.key)).toEqual(["POST /api/onboarding/steps"]);
+  });
+
+  it("saves nothing on Skip, even with a filled form", async () => {
+    const g = gateway();
+    await submitQuestions({ "budget.cycle_weeks": "0" }, {}, true, g.f);
+    expect(g.calls).toEqual([
+      { key: "POST /api/onboarding/steps", body: { step: "qa_templates", skipped: true } },
+    ]);
+  });
+
+  it("calls nothing when a value is invalid", async () => {
+    const g = gateway();
+    expect(await submitQuestions({ "budget.cycle_weeks": "0" }, {}, false, g.f)).toEqual({
+      ok: false,
+      errorKey: "onboarding.error.invalid",
+      keys: ["budget.cycle_weeks"],
+    });
+    expect(g.calls).toEqual([]);
+  });
+
+  it("names the sent fields when the server refuses them, and keeps the step open", async () => {
+    const g = gateway({
+      "POST /api/onboarding/setup-answers": () =>
+        json(400, { ok: false, error: { code: "identity.invalid_setting" } }),
+    });
+    expect(await submitQuestions({ "budget.cycle_weeks": "4" }, {}, false, g.f)).toEqual({
+      ok: false,
+      errorKey: "onboarding.error.invalid",
+      keys: ["budget.cycle_weeks"],
+    });
+    expect(g.calls).toHaveLength(1);
+  });
+
+  it("reports a failed save", async () => {
+    const g = gateway({ "POST /api/onboarding/steps": () => json(503, { ok: false }) });
+    expect(await submitQuestions({}, {}, false, g.f)).toEqual({
+      ok: false,
+      errorKey: "onboarding.error.save",
+    });
   });
 });
 
-describe("finishQuestions", () => {
-  it("saves the answers, completes the step and returns the generated budget", async () => {
-    const { f, calls } = gateway();
-    const result = await finishQuestions({ "routine.wake.time": "06:30" }, false, {
-      fetch: f,
-      sleep: noWait,
-    });
-    expect(result).toEqual({ ok: true, previews: { budget } });
-    expect(calls[0]).toMatchObject({
-      url: "/api/onboarding/setup-answers",
-      method: "POST",
-      body: { answers: { "routine.wake.time": "06:30" } },
-    });
-    expect(calls[1]).toMatchObject({
-      url: "/api/onboarding/steps",
-      body: { step: "qa_templates", skipped: false },
-    });
+describe("loadSetup", () => {
+  const progress = {
+    state: "onboarding",
+    items: [item("tour", "pending", false)],
+    resumeStep: "tour",
+    missing: [],
+  };
+  const values = { "budget.cycle_weeks": 4 };
+  const ok = {
+    "GET /api/onboarding/progress": () => json(200, { ok: true, data: progress }),
+    "GET /api/settings": () => json(200, { ok: true, data: { values } }),
+  };
+
+  it("reads progress and settings", async () => {
+    expect(await loadSetup(gateway(ok).f)).toEqual({ progress, values });
   });
 
-  it("on Skip sends no answers, completes the step as skipped and shows the standard templates", async () => {
-    const { f, calls } = gateway();
-    const result = await finishQuestions({}, true, { fetch: f, sleep: noWait });
-    expect(result.ok).toBe(true);
-    expect(calls.some((c) => c.url === "/api/onboarding/setup-answers")).toBe(false);
-    expect(calls[0]).toMatchObject({ body: { step: "qa_templates", skipped: true } });
-    expect(calls.map((c) => c.url)).toContain("/api/budget/sample-cycle");
+  it.each(Object.keys(ok))("fails when %s is unreachable", async (key) => {
+    expect(await loadSetup(gateway({ ...ok, [key]: () => json(502, {}) }).f)).toBeNull();
   });
+});
 
-  it("does not complete the step when saving answers fails", async () => {
-    const { f, calls } = gateway({
-      "POST /api/onboarding/setup-answers": () => json(400, { ok: false }),
-    });
-    const result = await finishQuestions({ "budget.cycle_weeks": 4 }, false, {
-      fetch: f,
-      sleep: noWait,
-    });
-    expect(result).toEqual({ ok: false, errorKey: "onboarding.error.save" });
-    expect(calls.some((c) => c.url === "/api/onboarding/steps")).toBe(false);
-  });
+describe("loadSampleCycle", () => {
+  const data = { cycle: { id: "c", weeks: 4, firstDay: "2026-12-17" }, categories: [] };
 
-  it("waits for the previews to be generated and then gives up with an error", async () => {
+  it("waits for the draft to be generated", async () => {
     let n = 0;
-    const slow = gateway({
+    const g = gateway({
       "GET /api/budget/sample-cycle": () =>
-        ++n < 3 ? json(404, { ok: false }) : json(200, { ok: true, data: budget }),
+        ++n < 3 ? json(404, { ok: false }) : json(200, { ok: true, data }),
     });
-    const sleep = vitest.fn(noWait);
-    expect((await finishQuestions({}, true, { fetch: slow.f, sleep })).ok).toBe(true);
+    const sleep = vitest.fn(async () => {});
+    expect(await loadSampleCycle({ fetch: g.f, sleep })).toEqual(data);
     expect(sleep).toHaveBeenCalledTimes(2);
-
-    const never = gateway({ "GET /api/budget/sample-cycle": () => json(404, { ok: false }) });
-    expect(await finishQuestions({}, true, { fetch: never.f, sleep: noWait, attempts: 3 })).toEqual(
-      { ok: false, errorKey: "onboarding.error.previews" },
-    );
-  });
-});
-
-describe("OnboardingWizardView", () => {
-  const view = (props: Record<string, unknown>) =>
-    renderToStaticMarkup(
-      createElement(OnboardingWizardView, {
-        locale: "vi",
-        phase: "questions",
-        values: {},
-        busy: false,
-        errorKey: null,
-        previews: null,
-        onChange: () => {},
-        onContinue: () => {},
-        onSkip: () => {},
-        onRetry: () => {},
-        ...props,
-      } as never),
-    );
-
-  it("shows every question with a Skip button, in both locales", () => {
-    const html = view({});
-    for (const q of QUESTIONS) expect(html).toContain((vi as Record<string, string>)[q.labelKey]);
-    expect(html).toContain(vi["onboarding.skip"]);
-    expect(html).toContain(vi["onboarding.continue"]);
-    expect(view({ locale: "en" })).toContain(en["onboarding.skip"]);
   });
 
-  it("shows loading and error states", () => {
-    expect(view({ phase: "loading" })).toContain(vi["onboarding.loading"]);
-    expect(view({ errorKey: "onboarding.error.previews" })).toContain(
-      vi["onboarding.error.previews"],
-    );
-  });
-
-  it("shows the generated budget for review", () => {
-    const previews: Previews = { budget };
-    const html = view({ phase: "review", previews });
-    expect(html).toContain("Food");
-    expect(html).toContain(new Intl.NumberFormat("vi-VN").format(2_700_000));
-  });
-
-  it("has an empty state when a preview has no rows", () => {
-    const html = view({
-      phase: "review",
-      previews: { budget: { ...budget, categories: [] } },
-    });
-    expect(html).toContain(vi["onboarding.review.budget_empty"]);
-  });
-
-  it("has no sample schedule section or locale keys any more", () => {
-    const html = view({ phase: "review", previews: { budget } });
-    expect(html).not.toContain("onboarding.review.schedule");
-    expect(Object.keys(vi).some((k) => k.startsWith("onboarding.review.schedule"))).toBe(false);
-    expect(Object.keys(vi).some((k) => k.startsWith("schedule.sample."))).toBe(false);
-    expect(Object.keys(en).some((k) => k.startsWith("schedule.sample."))).toBe(false);
+  it("gives up after the attempts", async () => {
+    const g = gateway({ "GET /api/budget/sample-cycle": () => json(404, { ok: false }) });
+    const found = await loadSampleCycle({ fetch: g.f, sleep: async () => {}, attempts: 3 });
+    expect(found).toBeNull();
+    expect(g.calls).toHaveLength(3);
   });
 });

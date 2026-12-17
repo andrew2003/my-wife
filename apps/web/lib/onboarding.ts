@@ -1,131 +1,269 @@
+import {
+  GetSettingsResponseSchema,
+  SETTINGS,
+  SetupProgressResponseSchema,
+  type BudgetCategory,
+  type BudgetCycle,
+  type CompleteOnboardingStepRequestSchema,
+  type OnboardingStepSchema,
+  type SettingKey,
+} from "@my-wife/contracts";
+import type { z } from "zod";
+import type { Locale } from "./i18n";
+import { digitsOnly } from "./money-input";
+
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+export type OnboardingStep = z.infer<typeof OnboardingStepSchema>;
+export type SetupProgress = Extract<
+  z.infer<typeof SetupProgressResponseSchema>,
+  { ok: true }
+>["data"];
+export type SettingValues = Partial<Record<SettingKey, unknown>>;
 
-export type AnswerSetting = "routine.wake.time" | "routine.sleep.start" | "budget.cycle_weeks";
-export type AnswerValue = string | number;
+/** The screens of the step 1 tour, in the order of the artboard. */
+export const TOUR_SCREENS = [
+  "home",
+  "schedule",
+  "budget",
+  "routines",
+  "inbox",
+  "todo",
+  "settings",
+] as const;
 
-export interface Question {
-  setting: AnswerSetting;
-  /** Locale key of the question label. */
+export type FieldType = "time" | "money" | "count" | "text";
+
+/** The ten inputs of step 2, in the order of the artboard; each answers one user setting. */
+export const QUESTIONS = [
+  { key: "routine.wake.time", type: "time", labelKey: "onboarding.qa.wake" },
+  { key: "routine.sleep.start", type: "time", labelKey: "onboarding.qa.sleep" },
+  { key: "schedule.work_start", type: "time", labelKey: "onboarding.qa.workStart" },
+  { key: "schedule.work_end", type: "time", labelKey: "onboarding.qa.workEnd" },
+  { key: "schedule.best_focus_start", type: "time", labelKey: "onboarding.qa.focusFrom" },
+  { key: "schedule.best_focus_end", type: "time", labelKey: "onboarding.qa.focusTo" },
+  { key: "budget.cycle_total_vnd", type: "money", labelKey: "onboarding.qa.cycleTotal" },
+  { key: "budget.cycle_weeks", type: "count", labelKey: "onboarding.qa.cycleWeeks" },
+  {
+    key: "budget.fixed_costs_note",
+    type: "text",
+    labelKey: "onboarding.qa.fixedCosts",
+    placeholderKey: "onboarding.qa.fixedCosts.placeholder",
+    maxLength: 500,
+  },
+  {
+    key: "budget.first_account_bank",
+    type: "text",
+    labelKey: "onboarding.qa.bank",
+    placeholderKey: "onboarding.qa.bank.placeholder",
+    maxLength: 100,
+  },
+] as const satisfies readonly {
+  key: SettingKey;
+  type: FieldType;
   labelKey: string;
-  input: "time" | "number";
+  placeholderKey?: string;
+  maxLength?: number;
+}[];
+
+export type QuestionKey = (typeof QUESTIONS)[number]["key"];
+/** What the inputs hold; money and counts are digits only. */
+export type FormValues = Partial<Record<QuestionKey, string>>;
+
+/** The saved answers to prefill: a value equal to the registry default counts as not answered. */
+export function savedValues(values: SettingValues): FormValues {
+  const saved: FormValues = {};
+  for (const { key } of QUESTIONS) {
+    const value = values[key];
+    if (value !== undefined && value !== SETTINGS[key].default) saved[key] = String(value);
+  }
+  return saved;
 }
 
-/** Setup questions that map to a user setting (identity allowlist). Every one is skippable. */
-export const QUESTIONS: readonly Question[] = [
-  { setting: "routine.wake.time", labelKey: "onboarding.q.wake", input: "time" },
-  { setting: "routine.sleep.start", labelKey: "onboarding.q.sleep", input: "time" },
-  { setting: "budget.cycle_weeks", labelKey: "onboarding.q.cycle_weeks", input: "number" },
-];
+function normalized(type: FieldType, raw: string): string {
+  if (type === "money") {
+    const digits = digitsOnly(raw);
+    // A budget of 0 is "not given".
+    return Number(digits) === 0 ? "" : digits;
+  }
+  return raw.trim();
+}
 
-export type FormValues = Partial<Record<AnswerSetting, string>>;
-export type Answers = Partial<Record<AnswerSetting, AnswerValue>>;
+export type Built =
+  { ok: true; answers: SettingValues } | { ok: false; keys: readonly QuestionKey[] };
 
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-/** Keeps the filled answers; an unfilled question is left to the standard template. */
-export function buildAnswers(
-  values: FormValues,
-): { ok: true; answers: Answers } | { ok: false; errorKey: string } {
-  const answers: Answers = {};
-  for (const q of QUESTIONS) {
-    const raw = values[q.setting]?.trim();
-    if (!raw) continue;
-    if (q.input === "time") {
-      if (!TIME.test(raw)) return { ok: false, errorKey: "onboarding.error.invalid" };
-      answers[q.setting] = raw;
-    } else {
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1) return { ok: false, errorKey: "onboarding.error.invalid" };
-      answers[q.setting] = n;
+/** Only what changed since it was saved; a cleared field goes back to the registry default. */
+export function buildAnswers(form: FormValues, saved: FormValues): Built {
+  const answers: SettingValues = {};
+  for (const { key, type } of QUESTIONS) {
+    const value = normalized(type, form[key] ?? "");
+    if (value === normalized(type, saved[key] ?? "")) continue;
+    if (value === "") {
+      answers[key] = SETTINGS[key].default;
+      continue;
     }
+    const parsed = SETTINGS[key].schema.safeParse(
+      type === "money" || type === "count" ? Number(value) : value,
+    );
+    if (!parsed.success) return { ok: false, keys: [key] };
+    answers[key] = parsed.data;
   }
   return { ok: true, answers };
 }
 
-export interface BudgetPreview {
-  cycle: { id?: string; weeks: number; firstDay: string };
-  categories: { id: string; name: string; shortCode: string; cycleLimitVnd: number }[];
+/** The setup items behind each of the five steps. */
+const STEP_ITEMS: Record<number, readonly OnboardingStep[]> = {
+  1: ["tour"],
+  2: ["qa_templates"],
+  3: ["connect_channel", "llm_key", "notifications_camera_install"],
+  4: ["mail_forwarding"],
+  5: ["sign_contract"],
+};
+const STEP_NUMBERS = [1, 2, 3, 4, 5] as const;
+
+/** The step to open on arrival; `do_not_disturb` and "nothing left" open the last one. */
+export function resumeStepNumber(step: OnboardingStep | null): number {
+  return STEP_NUMBERS.find((n) => step !== null && STEP_ITEMS[n]!.includes(step)) ?? 5;
 }
 
-export interface Previews {
-  budget: BudgetPreview;
+/** Steps whose items are all complete; an optional item may also be skipped. */
+export function doneSteps(items: SetupProgress["items"]): Set<number> {
+  const complete = (step: OnboardingStep) => {
+    const item = items.find((i) => i.step === step);
+    return item?.status === "done" || (item?.status === "skipped" && !item.required);
+  };
+  return new Set(STEP_NUMBERS.filter((n) => STEP_ITEMS[n]!.every(complete)));
 }
 
-export type FinishResult = { ok: true; previews: Previews } | { ok: false; errorKey: string };
-
-export interface FinishDeps {
-  fetch?: FetchLike;
-  sleep?: (ms: number) => Promise<void>;
-  /** How many times the previews are read while the services generate them. */
-  attempts?: number;
-  delayMs?: number;
+/** Required items of a step that are still open. */
+export function missingCount(step: number, missing: readonly OnboardingStep[]): number {
+  return missing.filter((item) => STEP_ITEMS[step]?.includes(item)).length;
 }
 
-const DEFAULT_ATTEMPTS = 8;
-const DEFAULT_DELAY_MS = 1000;
-
-async function readData<T>(res: Response): Promise<T | null> {
-  try {
-    const body = (await res.json()) as { ok?: boolean; data?: T };
-    return res.ok && body.ok ? (body.data ?? null) : null;
-  } catch {
-    return null;
-  }
-}
-
-async function post(doFetch: FetchLike, url: string, body: unknown): Promise<boolean> {
+async function send(
+  doFetch: FetchLike,
+  method: "POST" | "PUT",
+  url: string,
+  body: unknown,
+): Promise<number> {
   try {
     const res = await doFetch(url, {
-      method: "POST",
+      method,
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    return res.ok;
+    return res.status;
   } catch {
-    return false;
+    return 0;
   }
 }
+const succeeded = (status: number) => status >= 200 && status < 300;
 
-async function get<T>(doFetch: FetchLike, url: string): Promise<T | null> {
+async function read(doFetch: FetchLike, url: string): Promise<unknown> {
   try {
-    return await readData<T>(await doFetch(url, { cache: "no-store" }));
+    const res = await doFetch(url, { cache: "no-store" });
+    return res.ok ? await res.json() : null;
   } catch {
     return null;
   }
 }
 
-/** Reads the generated budget; it is produced from the step event. */
-export async function loadPreviews(deps: FinishDeps = {}): Promise<Previews | null> {
-  const doFetch = deps.fetch ?? fetch;
-  const sleep = deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
-  const attempts = deps.attempts ?? DEFAULT_ATTEMPTS;
-  for (let i = 0; i < attempts; i++) {
-    if (i > 0) await sleep(deps.delayMs ?? DEFAULT_DELAY_MS);
-    const budget = await get<BudgetPreview>(doFetch, "/api/budget/sample-cycle");
-    if (budget) return { budget };
-  }
-  return null;
+/** Progress and settings, or null when either cannot be read. */
+export async function loadSetup(
+  doFetch: FetchLike = fetch,
+): Promise<{ progress: SetupProgress; values: SettingValues } | null> {
+  const [progressBody, settingsBody] = await Promise.all([
+    read(doFetch, "/api/onboarding/progress"),
+    read(doFetch, "/api/settings"),
+  ]);
+  const progress = SetupProgressResponseSchema.safeParse(progressBody);
+  const settings = GetSettingsResponseSchema.safeParse(settingsBody);
+  if (!progress.success || !progress.data.ok || !settings.success || !settings.data.ok) return null;
+  return { progress: progress.data.data, values: settings.data.data.values };
 }
 
-/**
- * Ends the questions step. Answers are saved first (never on Skip); the step is then completed,
- * which makes identity emit the event that generates the schedule and budget; finally the
- * generated previews are read. With Skip, or no answers, the services produce the standard templates.
- */
-export async function finishQuestions(
-  answers: Answers,
+/** Records a step as done or skipped. */
+export async function completeStep(
+  step: OnboardingStep,
   skipped: boolean,
-  deps: FinishDeps = {},
-): Promise<FinishResult> {
-  const doFetch = deps.fetch ?? fetch;
-  if (!skipped && Object.keys(answers).length > 0) {
-    if (!(await post(doFetch, "/api/onboarding/setup-answers", { answers }))) {
-      return { ok: false, errorKey: "onboarding.error.save" };
+  doFetch: FetchLike = fetch,
+): Promise<boolean> {
+  const body: z.infer<typeof CompleteOnboardingStepRequestSchema> = { step, skipped };
+  return succeeded(await send(doFetch, "POST", "/api/onboarding/steps", body));
+}
+
+/** Switches the language at once and goes back to the saved one if the profile refuses it. */
+export async function pickLanguage(
+  next: Locale,
+  current: Locale,
+  apply: (locale: Locale) => void,
+  doFetch: FetchLike = fetch,
+): Promise<boolean> {
+  apply(next);
+  const ok = succeeded(await send(doFetch, "PUT", "/api/profile/locale", { locale: next }));
+  if (!ok) apply(current);
+  return ok;
+}
+
+export type SubmitResult =
+  | { ok: true }
+  | { ok: false; errorKey: "onboarding.error.save" }
+  | { ok: false; errorKey: "onboarding.error.invalid"; keys: readonly QuestionKey[] };
+
+/**
+ * Ends step 2. Changed answers are saved first (never on Skip); completing the step then makes
+ * the services build the timetable and the first budget draft, with templates for the blanks.
+ */
+export async function submitQuestions(
+  form: FormValues,
+  saved: FormValues,
+  skipped: boolean,
+  doFetch: FetchLike = fetch,
+): Promise<SubmitResult> {
+  if (!skipped) {
+    const built = buildAnswers(form, saved);
+    if (!built.ok) return { ok: false, errorKey: "onboarding.error.invalid", keys: built.keys };
+    const sent = Object.keys(built.answers) as QuestionKey[];
+    if (sent.length > 0) {
+      const status = await send(doFetch, "POST", "/api/onboarding/setup-answers", {
+        answers: built.answers,
+      });
+      // The refusal does not say which answer, so every answer that was sent is named.
+      if (status === 400) return { ok: false, errorKey: "onboarding.error.invalid", keys: sent };
+      if (!succeeded(status)) return { ok: false, errorKey: "onboarding.error.save" };
     }
   }
-  if (!(await post(doFetch, "/api/onboarding/steps", { step: "qa_templates", skipped }))) {
-    return { ok: false, errorKey: "onboarding.error.save" };
+  return (await completeStep("qa_templates", skipped, doFetch))
+    ? { ok: true }
+    : { ok: false, errorKey: "onboarding.error.save" };
+}
+
+/** What `GET /budget/sample-cycle` returns, as far as the contract summary shows it. */
+export interface SampleCycle {
+  cycle: Pick<BudgetCycle, "id" | "weeks" | "firstDay">;
+  categories: Pick<BudgetCategory, "id" | "name" | "shortCode" | "cycleLimitVnd">[];
+}
+
+export interface SampleCycleDeps {
+  fetch?: FetchLike;
+  sleep?: (ms: number) => Promise<void>;
+  /** How many times the draft is read while budget generates it from the step event. */
+  attempts?: number;
+}
+
+const DEFAULT_ATTEMPTS = 8;
+const RETRY_DELAY_MS = 1000;
+
+/** The first cycle draft the contract is signed for. */
+export async function loadSampleCycle(deps: SampleCycleDeps = {}): Promise<SampleCycle | null> {
+  const doFetch = deps.fetch ?? fetch;
+  const sleep = deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; i < (deps.attempts ?? DEFAULT_ATTEMPTS); i++) {
+    if (i > 0) await sleep(RETRY_DELAY_MS);
+    const body = (await read(doFetch, "/api/budget/sample-cycle")) as {
+      ok?: boolean;
+      data?: SampleCycle;
+    } | null;
+    if (body?.ok && body.data) return body.data;
   }
-  const previews = await loadPreviews(deps);
-  return previews ? { ok: true, previews } : { ok: false, errorKey: "onboarding.error.previews" };
+  return null;
 }

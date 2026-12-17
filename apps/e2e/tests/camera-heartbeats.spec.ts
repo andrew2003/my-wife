@@ -14,15 +14,6 @@ test("fake camera: heartbeats only, CPU delegate, no frame leaves the page", asy
       await route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' });
       return;
     }
-    if (req.url().includes("/api/onboarding/steps/tour")) {
-      // This scenario is not about onboarding: report the tour as done so it cannot cover the page.
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: '{"ok":true,"data":{"step":"tour","completed":true,"skipped":false}}',
-      });
-      return;
-    }
     if (req.method() === "GET" && new URL(req.url()).pathname === `/api/sessions/${SESSION_ID}`) {
       // This scenario is about the camera, not the schedule: the focus screen needs a running session.
       const now = Date.now();
