@@ -1,7 +1,7 @@
 import { simpleParser } from "mailparser";
 import { SETTINGS, type EventEnvelope, type ReceiptState } from "@my-wife/contracts";
 import type { BankMailStore } from "./bank-mail";
-import { domainAligned, type DkimVerifier } from "./dkim";
+import { domainAligned, type DkimVerdict, type DkimVerifier } from "./dkim";
 import {
   extractCode,
   extractLink,
@@ -10,6 +10,7 @@ import {
   type ForwardingSender,
   type ForwardingStore,
 } from "./forwarding";
+import { soleFromAddress } from "./from-header";
 import {
   learningSettings,
   parserFromData,
@@ -156,6 +157,16 @@ export async function processInbound(
   }
 
   const { parsed, from, subject, body } = await readMail(mail.raw);
+  // One sender or nothing: refused before any path, and neither mail nor receipt is stored.
+  const sole = soleFromAddress(mail.raw);
+  const listed = parsed.from?.value ?? [];
+  if (sole === null || listed.length !== 1 || listed[0]?.group || from !== sole) {
+    await emit("receipt.rejected", { receiptId, reason: "sender_unknown", sender: null });
+    return { state: "rejected", receiptId, reason: "sender_unknown" };
+  }
+  /** The signature check must have read the same sender. */
+  const sameSender = ({ headerFrom }: DkimVerdict) =>
+    headerFrom === undefined || (headerFrom.length === 1 && headerFrom[0]?.toLowerCase() === sole);
   const messageId = parsed.messageId ?? null;
 
   const base: ReceiptRecord = {
@@ -185,6 +196,7 @@ export async function processInbound(
     if (
       verdict.result !== "pass" ||
       verdict.domain === null ||
+      !sameSender(verdict) ||
       !domainAligned(verdict.domain, from, forwardingSender.dkimDomain)
     ) {
       await emit("receipt.rejected", { receiptId, reason: "dkim_invalid", sender: from });
@@ -222,6 +234,7 @@ export async function processInbound(
     from !== null &&
     verdict.result === "pass" &&
     verdict.domain !== null &&
+    sameSender(verdict) &&
     domainAligned(verdict.domain, from, entry?.dkimDomain);
   if (!authentic) {
     await emit("receipt.rejected", { receiptId, reason: "dkim_invalid", sender: from });
