@@ -84,16 +84,33 @@ export type LearningSettings = {
   firstConfirmation: boolean;
 };
 
-/** User settings with the registry default as fallback; never a literal here. */
-export function learningSettings(s: PipelineDeps["settings"]): LearningSettings {
+/**
+ * The user's own settings, then the service's, then the registry default; never a literal
+ * here. A read of the user's settings that fails throws: defaults are not assumed for them.
+ */
+export async function learningSettings(
+  deps: PipelineDeps,
+  userId: string,
+): Promise<LearningSettings> {
+  const own = (await deps.userLearningSettings?.(userId)) ?? {};
+  const s = deps.settings;
   return {
-    confidenceFloor: s.llmConfidenceFloor ?? SETTINGS["ingest.llm_confidence_floor"].default,
+    confidenceFloor:
+      own.confidenceFloor ??
+      s.llmConfidenceFloor ??
+      SETTINGS["ingest.llm_confidence_floor"].default,
     promotionMatches:
-      s.templatePromotionMatches ?? SETTINGS["ingest.template_promotion_matches"].default,
+      own.promotionMatches ??
+      s.templatePromotionMatches ??
+      SETTINGS["ingest.template_promotion_matches"].default,
     demotionFailures:
-      s.templateDemotionFailures ?? SETTINGS["ingest.template_demotion_failures"].default,
+      own.demotionFailures ??
+      s.templateDemotionFailures ??
+      SETTINGS["ingest.template_demotion_failures"].default,
     firstConfirmation:
-      s.templateFirstConfirmation ?? SETTINGS["ingest.template_first_confirmation"].default,
+      own.firstConfirmation ??
+      s.templateFirstConfirmation ??
+      SETTINGS["ingest.template_first_confirmation"].default,
   };
 }
 
@@ -271,16 +288,16 @@ function emitter(deps: PipelineDeps, userId: string, now: Date) {
 export async function recordMatch(
   deps: PipelineDeps,
   tpl: LearnedTemplate,
+  settings: LearningSettings,
   now: Date,
 ): Promise<void> {
   const learning = deps.learning;
   if (!learning) return;
-  const s = learningSettings(deps.settings);
   const next: LearnedTemplate = { ...tpl, failureCount: 0 };
   let promoted = false;
   if (tpl.state === "learning") {
     next.matchCount = tpl.matchCount + 1;
-    if (next.matchCount >= s.promotionMatches) {
+    if (next.matchCount >= settings.promotionMatches) {
       next.state = "trusted";
       promoted = true;
     }
@@ -301,16 +318,16 @@ export async function recordMatch(
 export async function recordFailure(
   deps: PipelineDeps,
   tpl: LearnedTemplate,
+  settings: LearningSettings,
   now: Date,
 ): Promise<void> {
   const learning = deps.learning;
   if (!learning) return;
-  const s = learningSettings(deps.settings);
   const next: LearnedTemplate = { ...tpl, matchCount: 0 };
   let demoted = false;
   if (tpl.state === "trusted") {
     next.failureCount = tpl.failureCount + 1;
-    if (next.failureCount >= s.demotionFailures) {
+    if (next.failureCount >= settings.demotionFailures) {
       next.state = "learning";
       next.failureCount = 0;
       next.version = tpl.version + 1;
@@ -354,12 +371,14 @@ export async function handleTemplateReadResult(
     record.llmRead
   )
     return;
+  // Read before anything is decided or written.
+  const settings = await learningSettings(deps, record.userId);
   const emit = emitter(deps, record.userId, now);
   const verdict = verifyLlmRead({
     fields,
     confidence,
     body: record.mail.body,
-    confidenceFloor: learningSettings(deps.settings).confidenceFloor,
+    confidenceFloor: settings.confidenceFloor,
   });
   const received = stepAt("read", "received", now);
   if (!verdict.ok) {
@@ -430,7 +449,7 @@ export async function handleTemplateReadResult(
       stepAt("learn", "parser_generated", now),
     ),
   );
-  if (!isTest && !learningSettings(deps.settings).firstConfirmation)
+  if (!isTest && !settings.firstConfirmation)
     await confirmTemplateRead(deps, record.userId, receiptId, now);
 }
 

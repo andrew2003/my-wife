@@ -546,3 +546,85 @@ describe("bank-mail routes", () => {
     expect(res.statusCode).toBe(500);
   });
 });
+
+/** Runs `change` once, right after the next list read, as a concurrent request would. */
+function changeAfterList(change: () => Promise<unknown>): void {
+  const list = bankMail.listByUser.bind(bankMail);
+  let pending = true;
+  bankMail.listByUser = async (userId) => {
+    const rows = await list(userId);
+    if (pending) {
+      pending = false;
+      await change();
+    }
+    return rows;
+  };
+}
+
+describe("a newer test state is never overwritten", () => {
+  const claim = async () =>
+    bankMail.claimRead((await bankMail.find("user-1", "acc-1"))!, minutes(NOW, 1));
+
+  it.each([
+    ["read", claim, { testState: "read", testReadAt: minutes(NOW, 1).toISOString() }],
+    [
+      "restarted",
+      () => start(minutes(START, 40)),
+      { testState: "waiting", testStartedAt: minutes(START, 40).toISOString() },
+    ],
+    [
+      "reset",
+      () =>
+        saveBankMailSetting(
+          bankMail,
+          senderMap,
+          input({ account: account("acc-1", "******5678") }),
+        ),
+      { testState: "never_tested" },
+    ],
+  ])("expiry keeps a check %s after the list was loaded", async (_n, change, expected) => {
+    await start();
+    changeAfterList(change);
+    await expireTests(bankMail, "user-1", minutes(START, 31));
+    expect(await bankMail.find("user-1", "acc-1")).toMatchObject(expected);
+    expect(await bankMail.find("user-1", "acc-1")).not.toHaveProperty("testHint");
+  });
+
+  it.each([
+    [
+      "restarted",
+      () => start(minutes(NOW, 2)),
+      { testState: "waiting", testStartedAt: minutes(NOW, 2).toISOString() },
+    ],
+    [
+      "reset",
+      () =>
+        saveBankMailSetting(
+          bankMail,
+          senderMap,
+          input({ account: account("acc-1", "******5678") }),
+        ),
+      { testState: "never_tested" },
+    ],
+  ])("a failed publish keeps a check %s meanwhile", async (_n, change, expected) => {
+    await start();
+    deps.publish = async () => {
+      await change();
+      throw new Error("nats down");
+    };
+    await expect(run()).rejects.toThrow(/nats down/);
+    expect(await bankMail.find("user-1", "acc-1")).toMatchObject(expected);
+  });
+
+  it("a failed publish keeps a setting edited meanwhile", async () => {
+    await start();
+    deps.publish = async () => {
+      await saveBankMailSetting(bankMail, senderMap, input({ expectMail: false }));
+      throw new Error("nats down");
+    };
+    await expect(run()).rejects.toThrow(/nats down/);
+    const after = await bankMail.find("user-1", "acc-1");
+    expect(after).toMatchObject({ testState: "waiting", expectMail: false });
+    expect(after).not.toHaveProperty("testReadAt");
+  });
+});

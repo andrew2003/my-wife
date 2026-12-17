@@ -34,6 +34,16 @@ export interface BankMailStore {
    * was already read or restarted, so one check is answered once.
    */
   claimRead(setting: BankMailSetting, readAt: Date): Promise<boolean>;
+  /**
+   * Atomically fails the check that started at `setting.testStartedAt`, unless it was read or
+   * restarted since `setting` was loaded.
+   */
+  expireCheck(setting: BankMailSetting, hint: TestHint): Promise<void>;
+  /**
+   * Atomically undoes a claim: puts back the test state `before` had, unless the check was
+   * restarted or reset since. Other settings are left as they are now.
+   */
+  releaseRead(before: BankMailSetting): Promise<void>;
 }
 
 export class MemoryBankMailStore implements BankMailStore {
@@ -61,6 +71,25 @@ export class MemoryBankMailStore implements BankMailStore {
     const { testHint: _hint, ...rest } = row;
     this.rows.set(key, { ...rest, testState: "read", testReadAt: readAt.toISOString() });
     return true;
+  }
+
+  async expireCheck(setting: BankMailSetting, hint: TestHint) {
+    const key = this.key(setting.userId, setting.bankAccountId);
+    const row = this.rows.get(key);
+    if (row?.testState !== "waiting" || row.testStartedAt !== setting.testStartedAt) return;
+    this.rows.set(key, { ...row, testState: "failed", testHint: hint });
+  }
+
+  async releaseRead(before: BankMailSetting) {
+    const key = this.key(before.userId, before.bankAccountId);
+    const row = this.rows.get(key);
+    if (row?.testState !== "read" || row.testStartedAt !== before.testStartedAt) return;
+    const { testReadAt: _readAt, testHint: _hint, ...rest } = row;
+    this.rows.set(key, {
+      ...rest,
+      testState: before.testState,
+      ...(before.testHint ? { testHint: before.testHint } : {}),
+    });
   }
 }
 
@@ -145,7 +174,7 @@ export async function expireTests(
 ): Promise<void> {
   for (const s of await store.listByUser(userId)) {
     if (s.testState === "waiting" && now.getTime() >= expiresAt(s, timeoutMinutes)) {
-      await store.save({ ...s, testState: "failed", testHint: TEST_FAILED_HINTS[0] });
+      await store.expireCheck(s, TEST_FAILED_HINTS[0]);
     }
   }
 }
@@ -197,7 +226,7 @@ export async function answerWaitingTest(
   try {
     await announce(match);
   } catch (err) {
-    await store.save(match);
+    await store.releaseRead(match);
     throw err;
   }
   return true;
