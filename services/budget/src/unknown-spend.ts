@@ -128,9 +128,17 @@ export function offeredCategories<C extends { kind: string }>(categories: readon
 }
 
 /**
+ * Pure: whether spending of the current cycle can still be settled: booked from an unknown
+ * expense, or given its first category. A `closing` cycle is not closed yet (spec 10 section 3).
+ */
+export function acceptsSettlement(state: SampleBudgetRecord["cycle"]["state"]): boolean {
+  return state === "running" || state === "closing";
+}
+
+/**
  * Pure: why a reply to this open anomaly would be refused whatever the category (the conditions
  * of `resolveAnomaly`): it is a test check receipt, its bank reference is already booked, it is
- * from another cycle, or the cycle is not running. Undefined when a reply can book it.
+ * from another cycle, or the cycle is neither running nor closing. Undefined when a reply can book it.
  */
 export function unbookableReason(
   record: Pick<SampleBudgetRecord, "cycle" | "transactions" | "testReceiptIds">,
@@ -140,7 +148,7 @@ export function unbookableReason(
   const ref = anomaly.receipt.bankTransactionRef;
   if (record.transactions.some((t) => t.bankTransactionRef === ref)) return "already_booked";
   if (anomaly.cycleId !== record.cycle.id) return "earlier_cycle";
-  return record.cycle.state === "running" ? undefined : "cycle_not_running";
+  return acceptsSettlement(record.cycle.state) ? undefined : "cycle_not_running";
 }
 
 /** Pure: the categories an answer to this open anomaly would book; none when it is unbookable. */
@@ -392,9 +400,12 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     const record = await deps.store.find(event.userId);
     if (!record || record.testReceiptIds?.includes(payload.receiptId)) return;
     if (record.cycle.state !== "running") {
-      // Kept without reading its facts: nothing can be asked or booked now.
-      if (!record.anomalies.some((a) => a.receiptId === payload.receiptId)) {
-        await keep(event.userId, record, payload.receiptId);
+      const known = record.anomalies.find((a) => a.receiptId === payload.receiptId);
+      // Kept without reading its facts: nothing new is opened outside a running cycle.
+      if (!known) await keep(event.userId, record, payload.receiptId);
+      // Opened while running, but its publish failed: the question can still be answered.
+      else if (known.state === "open" && !known.openedAnnounced) {
+        if (!unbookableReason(record, known)) await announceOpened(event.userId, record, known);
       }
       return;
     }
