@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { servicePort, type AppConfig } from "@my-wife/config";
 import { SERVICE_NAMES, SETTINGS, type EventEnvelope, type ServiceName } from "@my-wife/contracts";
@@ -18,7 +18,13 @@ import {
   type IngestDeps,
 } from "@my-wife/ingest";
 import { createApp as monitor, type MonitorServiceDeps } from "@my-wife/monitor";
-import { createActionItemService, createApp as notify } from "@my-wife/notify";
+import {
+  channelSecretKey,
+  createActionItemService,
+  createApp as notify,
+  createChannelServices,
+  webhookBaseUrl,
+} from "@my-wife/notify";
 import { createApp as rules, type RulesDeps } from "@my-wife/rules";
 import {
   createActionItemPublisher,
@@ -101,6 +107,11 @@ export type RunnerOptions = {
   budget?: BudgetDeps;
   /** Extra dependencies for the ai service (publisher, clock, vision model, settings reader). */
   ai?: Parameters<typeof ai>[1];
+  /**
+   * The chat bot routes are always mounted, in memory. These replace the Telegram and Discord
+   * servers (tests) and the clock.
+   */
+  notify?: { telegramBaseUrl?: string; discordBaseUrl?: string; now?: () => Date };
   /**
    * The ingest webhook is always mounted. Everything is in memory unless given here: an empty
    * sender map and template list, a user resolver that knows nobody, the real DKIM verifier and
@@ -263,7 +274,17 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           settings: { get: async () => ({}) },
           sendDigest: async () => {},
         });
-        deps = { ...deps, actionItems, now: opts.schedule?.now } as ServiceDeps;
+        const channels = createChannelServices({
+          // In memory, so a random key is enough when none is configured.
+          secretKey: channelSecretKey(config.secretsMasterKey) ?? randomBytes(32),
+          publicBaseUrl: webhookBaseUrl((opts.env ?? process.env).WEB_URL),
+          clock: { now: opts.notify?.now ?? (() => new Date()) },
+          publish: deliver,
+          telegramBaseUrl: opts.notify?.telegramBaseUrl,
+          discordBaseUrl: opts.notify?.discordBaseUrl,
+          locale: config.uiLanguage,
+        });
+        deps = { ...deps, ...channels, actionItems, now: opts.schedule?.now } as ServiceDeps;
       }
       if (name === "identity") {
         const own = opts.identity?.publish;

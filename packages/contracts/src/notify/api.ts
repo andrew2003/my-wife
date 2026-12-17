@@ -44,6 +44,35 @@ export const LinkChannelResponseSchema = okOrError(
   z.object({ userToken: z.string().min(1), link: ChannelLinkSchema.nullable() }),
 );
 
+// Per-user chat bots (ADR 0022, ADR 0067). No response carries a token or a link code.
+const BotFieldSchema = z.string().min(1).max(256);
+export const LinkCodeSchema = z.string().regex(/^\d{6}$/);
+
+export const ConnectTelegramBotRequestSchema = z.object({
+  botToken: BotFieldSchema,
+  botUsername: BotFieldSchema,
+});
+export const ConnectTelegramBotResponseSchema = okOrError(z.object({ botUsername: z.string().min(1) }));
+export const TelegramChannelStatusResponseSchema = okOrError(
+  z.object({ connected: z.boolean(), linked: z.boolean(), botUsername: z.string().nullable() }),
+);
+
+export const ConnectDiscordBotRequestSchema = z.object({
+  botToken: BotFieldSchema,
+  applicationId: BotFieldSchema,
+  publicKey: BotFieldSchema,
+});
+export const ConnectDiscordBotResponseSchema = okOrError(
+  z.object({ applicationId: z.string().min(1), interactionsUrl: z.string().url() }),
+);
+export const DiscordChannelStatusResponseSchema = okOrError(
+  z.object({ connected: z.boolean(), linked: z.boolean(), applicationId: z.string().nullable() }),
+);
+
+/** The user types the code the bot sent; confirming links the chat it was sent to. */
+export const ConfirmChannelRequestSchema = z.object({ code: LinkCodeSchema });
+export const ConfirmChannelResponseSchema = okOrError(z.object({ linked: z.literal(true) }));
+
 export const PushSubscriptionRequestSchema = z.object({
   endpoint: z.string().url(),
   keys: z.object({ p256dh: z.string(), auth: z.string() }),

@@ -102,7 +102,12 @@ services:
   notify:
     <<: *service
     build: { context: .., dockerfile: services/notify/Dockerfile }
-    environment: { <<: *service-env, PORT: "4008" }
+    environment:
+      <<: *service-env
+      PORT: "4008"
+      # Chat bots (ADR 0022): the key that seals their tokens and the address of their webhooks.
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
+      WEB_URL: ${WEB_URL:-http://localhost:3100}
   sync:
     <<: *service
     build: { context: .., dockerfile: services/sync/Dockerfile }

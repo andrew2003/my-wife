@@ -54,6 +54,8 @@ export async function measureNotifyMemory(users: number): Promise<MemoryReport> 
       secretIndex: blindIndex(KEY, `secret-${i}`),
       codeHash: null,
       codeExpiresAt: null,
+      codeChatId: null,
+      codeAttempts: 0,
       createdAt: clock.now().toISOString(),
     });
     links.add({ userId, channel: "telegram", externalId: String(1000 + i) });

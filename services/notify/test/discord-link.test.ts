@@ -87,33 +87,61 @@ async function post(path: string, body: unknown, opts: Parameters<typeof fake.si
 
 async function connected(userId = "u1") {
   const { data } = (await connect(userId)).json();
-  return { code: data.code as string, path: new URL(data.interactionsUrl).pathname };
+  return { path: new URL(data.interactionsUrl).pathname };
 }
 
-const linkCommand = (code: string, channelId = CHANNEL) =>
-  slashCommand("link", { channelId, options: [{ name: "code", type: 3, value: code }] });
+const linkCommand = (channelId = CHANNEL) => slashCommand("link", { channelId });
+
+const confirm = (code: string, userId = "u1", target = app) =>
+  target.inject({
+    method: "POST",
+    url: "/channels/discord/confirm",
+    headers: { "x-user-id": userId },
+    payload: { code },
+  });
+
+const status = () =>
+  app.inject({ method: "GET", url: "/channels/discord", headers: { "x-user-id": "u1" } });
+
+const codeIn = (content: string) => /\b\d{6}\b/.exec(content)![0];
+
+/** Runs `/link` and returns the code the bot replied with. */
+async function askCode(path: string, channelId = CHANNEL) {
+  const res = await post(path, linkCommand(channelId));
+  return codeIn(res.json().data.content);
+}
+
+const wrongFor = (code: string) => (code === "000000" ? "000001" : "000000");
 
 describe("per-user Discord bot link", () => {
-  it("returns a six-digit code and the interactions URL, and registers the slash commands", async () => {
+  it("returns the interactions URL without a code and registers link without options", async () => {
     const res = await connect();
     expect(res.statusCode).toBe(201);
     const { data } = res.json();
-    expect(data.code).toMatch(/^\d{6}$/);
+    expect(Object.keys(data).sort()).toEqual(["applicationId", "interactionsUrl"]);
     expect(data.interactionsUrl).toMatch(
       new RegExp(`^${PUBLIC_BASE}/webhooks/discord/[A-Za-z0-9_-]{32,}$`),
     );
-    const names = fake.commandRegistrations.at(-1)!.commands.map((c) => c.name);
-    expect(names).toEqual(expect.arrayContaining(["link", "photo"]));
+    const commands = fake.commandRegistrations.at(-1)!.commands;
+    expect(commands.map((c) => c.name)).toEqual(expect.arrayContaining(["link", "photo"]));
+    expect(commands.find((c) => c.name === "link")!.options ?? []).toEqual([]);
   });
 
-  it("links the channel through the signed link command and emits channel.linked", async () => {
-    const { code, path } = await connected();
-    const res = await post(path, linkCommand(code));
+  it("replies to /link with a six-digit code that only the invoker sees", async () => {
+    const { path } = await connected();
+    const res = await post(path, linkCommand());
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({
-      type: 4,
-      data: { content: "Your bot is connected.", flags: 64 },
-    });
+    expect(res.json()).toMatchObject({ type: 4, data: { flags: 64 } });
+    expect(res.json().data.content).toMatch(/\b\d{6}\b/);
+    expect((await status()).json().data).toMatchObject({ connected: true, linked: false });
+    expect((await status()).body).not.toContain(codeIn(res.json().data.content));
+    expect(events).toHaveLength(0);
+  });
+
+  it("links the channel of the code when it is confirmed and emits channel.linked", async () => {
+    const { path } = await connected();
+    const res = await confirm(await askCode(path));
+    expect(res.json()).toEqual({ ok: true, data: { linked: true } });
     expect(links.findByUser("u1", "discord")?.externalId).toBe(CHANNEL);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
@@ -121,12 +149,8 @@ describe("per-user Discord bot link", () => {
       payload: { channel: "discord" },
       context: { userId: "u1", channel: "discord", externalId: CHANNEL },
     });
-    const status = await app.inject({
-      method: "GET",
-      url: "/channels/discord",
-      headers: { "x-user-id": "u1" },
-    });
-    expect(status.json().data).toMatchObject({ connected: true, linked: true });
+    expect(fake.lastBotMessage(CHANNEL)?.text).toBe("Your bot is connected.");
+    expect((await status()).json().data).toMatchObject({ connected: true, linked: true });
   });
 
   it("answers a signed ping with a pong", async () => {
@@ -137,8 +161,8 @@ describe("per-user Discord bot link", () => {
   });
 
   it("refuses a bad, foreign or stale signature and a tampered body", async () => {
-    const { code, path } = await connected();
-    const body = linkCommand(code);
+    const { path } = await connected();
+    const body = linkCommand();
 
     const foreign = await post(path, body, { key: InteractionDiscordFake.strangerKey() });
     expect(foreign.statusCode).toBe(401);
@@ -148,7 +172,7 @@ describe("per-user Discord bot link", () => {
       method: "POST",
       url: path,
       headers: signed.headers,
-      payload: signed.payload.replace(code, code === "000000" ? "000001" : "000000"),
+      payload: signed.payload.replace(CHANNEL, "666"),
     });
     expect(tampered.statusCode).toBe(401);
 
@@ -177,32 +201,36 @@ describe("per-user Discord bot link", () => {
   });
 
   it("refuses a request whose timestamp is too old even when it is signed", async () => {
-    const { code, path } = await connected();
-    const res = await post(path, linkCommand(code), { timestamp: "1000" });
+    const { path } = await connected();
+    const res = await post(path, linkCommand(), { timestamp: "1000" });
     expect(res.statusCode).toBe(401);
-    expect(links.findByUser("u1", "discord")).toBeUndefined();
+    expect(res.body).not.toMatch(/\b\d{6}\b/);
   });
 
-  it("answers a wrong, expired or replayed code with a message and does not link", async () => {
-    const { code, path } = await connected();
-    const wrong = code === "000000" ? "000001" : "000000";
-    const bad = await post(path, linkCommand(wrong));
-    expect(bad.statusCode).toBe(200);
-    expect(bad.json().data.content).toBe("That code is not valid. Start the link again.");
-    expect(links.findByUser("u1", "discord")).toBeUndefined();
+  it("refuses a wrong, expired or replayed code and does not link", async () => {
+    const { path } = await connected();
+    const code = await askCode(path);
+    const bad = await confirm(wrongFor(code));
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe("notify.invalid_code");
 
     await clock.advanceTo("2026-12-15T01:00:00.000Z");
-    await post(path, linkCommand(code));
+    expect((await confirm(code)).json().error.code).toBe("notify.code_expired");
     expect(links.findByUser("u1", "discord")).toBeUndefined();
     expect(events).toHaveLength(0);
+
+    const next = await askCode(path);
+    expect((await confirm(next)).statusCode).toBe(200);
+    expect((await confirm(next)).statusCode).toBe(400);
+    expect(events).toHaveLength(1);
   });
 
-  it("does not link twice with the same code", async () => {
-    const { code, path } = await connected();
-    await post(path, linkCommand(code));
-    await post(path, linkCommand(code, "777"));
-    expect(links.findByUser("u1", "discord")?.externalId).toBe(CHANNEL);
-    expect(events).toHaveLength(1);
+  it("locks a code after five wrong attempts", async () => {
+    const { path } = await connected();
+    const code = await askCode(path);
+    for (let i = 0; i < 5; i += 1) await confirm(wrongFor(code));
+    expect((await confirm(code)).statusCode).toBe(429);
+    expect(links.findByUser("u1", "discord")).toBeUndefined();
   });
 
   it("answers 404 for an unknown webhook secret", async () => {
@@ -235,8 +263,8 @@ describe("per-user Discord bot link", () => {
 
 describe("interactions of a linked channel", () => {
   async function linked() {
-    const { code, path } = await connected();
-    await post(path, linkCommand(code));
+    const { path } = await connected();
+    await confirm(await askCode(path));
     return path;
   }
 
@@ -268,12 +296,12 @@ describe("interactions of a linked channel", () => {
     expect(forwarded).toHaveLength(0);
   });
 
-  it("relinks to a new channel when a linked user sends a new code", async () => {
+  it("is unlinked after new credentials until the new code is confirmed", async () => {
     const path = await linked();
-    const { data } = (await connect()).json();
-    const newPath = new URL(data.interactionsUrl).pathname;
+    const { path: newPath } = await connected();
     expect(newPath).not.toBe(path);
-    await post(newPath, linkCommand(data.code, "888"));
+    expect((await status()).json().data.linked).toBe(false);
+    await confirm(await askCode(newPath, "888"));
     expect(links.findByUser("u1", "discord")?.externalId).toBe("888");
     expect(events.map((e) => e.name)).toEqual(["channel.linked", "channel.linked"]);
   });
@@ -284,28 +312,26 @@ describe("bot credential protection", () => {
     const connectRes = await connect();
     const { data } = connectRes.json();
     const path = new URL(data.interactionsUrl).pathname;
-    await post(path, linkCommand(data.code));
-    const status = await app.inject({
-      method: "GET",
-      url: "/channels/discord",
-      headers: { "x-user-id": "u1" },
-    });
+    const code = await askCode(path);
+    const confirmRes = await confirm(code);
+    const read = await status();
 
-    for (const body of [connectRes.body, status.body]) {
+    for (const body of [connectRes.body, confirmRes.body, read.body]) {
       expect(body).not.toContain("SECRET-discord-bot-token");
+      expect(body).not.toContain(code);
     }
-    expect(status.body).not.toContain(data.interactionsUrl);
+    expect(read.body).not.toContain(data.interactionsUrl);
     const persisted = JSON.stringify(store.dump());
     expect(persisted).not.toContain("SECRET-discord-bot-token");
     expect(persisted).not.toContain(path.split("/").at(-1)!);
     expect(logs.join("\n")).not.toContain("SECRET-discord-bot-token");
-    expect(logs.join("\n")).not.toContain(data.code);
+    expect(logs.join("\n")).not.toContain(code);
     expect(JSON.stringify(events)).not.toContain("SECRET-discord-bot-token");
   });
 
   it("sends with the decrypted token over plain HTTPS calls", async () => {
-    const { code, path } = await connected();
-    await post(path, linkCommand(code));
+    const { path } = await connected();
+    await confirm(await askCode(path));
     const channel = await service.channelFor("u1");
     await channel!.send(CHANNEL, {
       id: "m1",
@@ -335,7 +361,7 @@ describe("handling of interactions through the webhook path", () => {
   async function wired() {
     const photos: PhotoHandoff[] = [];
     const handled: PublishedEvent[] = [];
-    const { code, path } = await connected();
+    const { path } = await connected();
     const viaService = createDiscordBotService({
       store,
       links,
@@ -358,7 +384,12 @@ describe("handling of interactions through the webhook path", () => {
     const target = createApp(loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }), {
       discordBots: viaService,
     });
-    return { code, path, photos, handled, viaService, target };
+    const link = async () => {
+      const { headers, payload } = fake.signed(linkCommand());
+      const res = await target.inject({ method: "POST", url: path, headers, payload });
+      await confirm(codeIn(res.json().data.content), "u1", target);
+    };
+    return { link, path, photos, handled, viaService, target };
   }
 
   const send = async (target: ReturnType<typeof createApp>, path: string, body: unknown) => {
@@ -367,9 +398,9 @@ describe("handling of interactions through the webhook path", () => {
   };
 
   it("matches a /photo interaction to the photo request made earlier", async () => {
-    const { code, path, photos, viaService, target } = await wired();
+    const { link, path, photos, viaService, target } = await wired();
     try {
-      await send(target, path, linkCommand(code));
+      await link();
       const channel = (await viaService.channelFor("u1"))!;
       await channel.sendPhotoRequest(CHANNEL, message, "challenge-7");
       const attachment = fake.injectPhoto(CHANNEL, "d-user", new Uint8Array([9, 8, 7]));
@@ -391,9 +422,9 @@ describe("handling of interactions through the webhook path", () => {
   });
 
   it("ignores a signed interaction from a channel that is not the linked one", async () => {
-    const { code, path, photos, handled, target } = await wired();
+    const { link, path, photos, handled, target } = await wired();
     try {
-      await send(target, path, linkCommand(code));
+      await link();
       const attachment = fake.injectPhoto("999", "d-user", new Uint8Array([1]));
       const res = await send(
         target,

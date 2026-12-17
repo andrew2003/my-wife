@@ -1,13 +1,5 @@
-import {
-  createHash,
-  createPublicKey,
-  randomBytes,
-  randomInt,
-  timingSafeEqual,
-  verify,
-  type KeyObject,
-} from "node:crypto";
-import { notifyEvents, type ChatChannel, type Locale } from "@my-wife/contracts";
+import { createPublicKey, randomBytes, verify, type KeyObject } from "node:crypto";
+import type { ChatChannel, Locale } from "@my-wife/contracts";
 import { fetchWithPolicy } from "@my-wife/service-kit";
 import { renderMessage } from "../i18n";
 import { blindIndex, open, seal } from "../push/secret-box";
@@ -16,20 +8,25 @@ import {
   INTERACTION_COMMAND,
   INTERACTION_COMPONENT,
   INTERACTION_PING,
-  LINK_CODE_OPTION,
   LINK_COMMAND,
   PHOTO_COMMAND,
   PHOTO_FILE_OPTION,
-  commandOptions,
   createDiscordChannel,
   type DiscordApplicationCommand,
 } from "./discord";
+import {
+  confirmLinkCode,
+  newLinkCode,
+  NO_PENDING_CODE,
+  type PendingCode,
+  type PendingCodeStore,
+} from "./link-code";
 import { InvalidBotCredentialError } from "./telegram-bots";
 
 export { InvalidBotCredentialError };
 
 /** Stored record of one user's Discord bot. The token and the webhook secret are never kept in clear. */
-export interface DiscordBotRecord {
+export interface DiscordBotRecord extends PendingCode {
   userId: string;
   applicationId: string;
   /** Ed25519 public key (hex) of the application; public, used to verify interactions. */
@@ -38,16 +35,15 @@ export interface DiscordBotRecord {
   sealedToken: string;
   /** Keyed hash of the secret path segment of the interactions URL. */
   secretIndex: string;
-  /** Hash of the pending six-digit code; null once used. */
-  codeHash: string | null;
-  codeExpiresAt: string | null;
   createdAt: string;
 }
 
-export interface DiscordBotStore {
-  save(record: DiscordBotRecord): void;
-  findByUser(userId: string): DiscordBotRecord | undefined;
-  findBySecretIndex(index: string): DiscordBotRecord | undefined;
+export interface DiscordBotStore extends PendingCodeStore {
+  save(record: DiscordBotRecord): void | Promise<void>;
+  findByUser(userId: string): DiscordBotRecord | undefined | Promise<DiscordBotRecord | undefined>;
+  findBySecretIndex(
+    index: string,
+  ): DiscordBotRecord | undefined | Promise<DiscordBotRecord | undefined>;
 }
 
 export class InMemoryDiscordBotStore implements DiscordBotStore {
@@ -60,6 +56,21 @@ export class InMemoryDiscordBotStore implements DiscordBotStore {
   }
   findBySecretIndex(index: string) {
     return [...this.records.values()].find((r) => r.secretIndex === index);
+  }
+  setCode(userId: string, pending: PendingCode) {
+    const record = this.records.get(userId);
+    if (record) this.records.set(userId, { ...record, ...pending });
+  }
+  countAttempt(userId: string) {
+    const record = this.records.get(userId);
+    if (!record) return 0;
+    this.records.set(userId, { ...record, codeAttempts: record.codeAttempts + 1 });
+    return record.codeAttempts + 1;
+  }
+  claimCode(userId: string, codeHash: string) {
+    if (this.records.get(userId)?.codeHash !== codeHash) return false;
+    this.setCode(userId, NO_PENDING_CODE);
+    return true;
   }
   /** Test helper: everything as persisted. */
   dump() {
@@ -86,6 +97,8 @@ export interface DiscordBotServiceDeps {
   locale?: Locale;
   /** How long a link code stays valid. Default 15 minutes. */
   linkCodeTtlMinutes?: number;
+  /** Confirmations allowed per code before it is locked. Default 5. */
+  linkCodeMaxAttempts?: number;
   /** How far a signed timestamp may be from now before the request is refused. Default 5 minutes. */
   signatureToleranceSeconds?: number;
 }
@@ -93,8 +106,7 @@ export interface DiscordBotServiceDeps {
 export interface DiscordConnectResult {
   /** Paste this as the "Interactions Endpoint URL" of the application. */
   interactionsUrl: string;
-  code: string;
-  expiresAt: string;
+  applicationId: string;
 }
 
 export interface DiscordBotStatus {
@@ -116,21 +128,21 @@ export interface InteractionResult {
 }
 
 export interface DiscordBotService {
-  /** Validates the credentials, registers the slash commands and starts a link code. */
+  /** Validates the credentials and registers the slash commands; any earlier link is dropped. */
   connect(
     userId: string,
     input: { botToken: string; applicationId: string; publicKey: string },
   ): Promise<DiscordConnectResult>;
   /** Verifies and handles one interaction posted to the user's webhook. */
   handleInteraction(secret: string, request: InteractionRequest): Promise<InteractionResult>;
-  status(userId: string): DiscordBotStatus;
+  /** Confirms the code the bot replied with; throws `LinkCodeError` when it is refused. */
+  confirm(userId: string, code: string): Promise<void>;
+  status(userId: string): Promise<DiscordBotStatus>;
   /** A channel bound to the decrypted token, built per call; no long-lived client per user. */
   channelFor(userId: string): Promise<ChatChannel | undefined>;
 }
 
-const DEFAULT_CODE_TTL_MINUTES = 15;
 const DEFAULT_SIGNATURE_TOLERANCE_SECONDS = 300;
-const CODE_PATTERN = /^\d{6}$/;
 const APPLICATION_ID_PATTERN = /^\d{5,25}$/;
 const PUBLIC_KEY_PATTERN = /^[0-9a-fA-F]{64}$/;
 const TOKEN_MAX = 256;
@@ -141,13 +153,10 @@ const RESPONSE_PONG = 1;
 const RESPONSE_MESSAGE = 4;
 const RESPONSE_DEFERRED_UPDATE = 6;
 const FLAG_EPHEMERAL = 64;
-const OPTION_STRING = 3;
 const OPTION_ATTACHMENT = 11;
 
 /** DER prefix of an Ed25519 SubjectPublicKeyInfo; the 32 raw key bytes follow. */
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
-
-const hash = (value: string) => createHash("sha256").update(value).digest();
 
 function publicKeyOf(hex: string): KeyObject {
   return createPublicKey({
@@ -182,24 +191,16 @@ const ephemeral = (content: string): InteractionResult => ({
 export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBotService {
   const log = deps.log ?? (() => {});
   const locale = deps.locale ?? "vi";
-  const ttlMs = (deps.linkCodeTtlMinutes ?? DEFAULT_CODE_TTL_MINUTES) * 60_000;
   const toleranceMs =
     (deps.signatureToleranceSeconds ?? DEFAULT_SIGNATURE_TOLERANCE_SECONDS) * 1000;
-  const say = (key: string) => renderMessage({ key, params: {} }, locale);
+  const say = (key: string, params: Record<string, string> = {}) =>
+    renderMessage({ key, params }, locale);
 
   const builtInCommands = (): DiscordApplicationCommand[] => [
     {
       name: LINK_COMMAND,
       type: 1,
       description: say("notify.discord.command_link"),
-      options: [
-        {
-          name: LINK_CODE_OPTION,
-          type: OPTION_STRING,
-          description: say("notify.discord.option_code"),
-          required: true,
-        },
-      ],
     },
     {
       name: PHOTO_COMMAND,
@@ -234,21 +235,6 @@ export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBot
       challenges: challengesOf(record.userId),
     });
 
-  const codeMatches = (record: DiscordBotRecord, code: string): boolean => {
-    if (!record.codeHash || !record.codeExpiresAt || !CODE_PATTERN.test(code)) return false;
-    if (deps.clock.now().getTime() >= Date.parse(record.codeExpiresAt)) return false;
-    return timingSafeEqual(hash(code), Buffer.from(record.codeHash, "hex"));
-  };
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const linkCodeOf = (interaction: any): string | undefined => {
-    if (interaction?.type !== INTERACTION_COMMAND || interaction.data?.name !== LINK_COMMAND) {
-      return undefined;
-    }
-    const value = commandOptions(interaction).find((o) => o.name === LINK_CODE_OPTION)?.value;
-    return typeof value === "string" ? value.trim() : undefined;
-  };
-
   return {
     async connect(userId, input) {
       const { botToken, applicationId, publicKey } = input;
@@ -281,23 +267,20 @@ export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBot
         await channel.registerMenu("", []);
 
         const secret = randomBytes(32).toString("base64url");
-        const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-        const expiresAt = new Date(deps.clock.now().getTime() + ttlMs).toISOString();
-        deps.store.save({
+        await deps.links.remove(userId, "discord");
+        await deps.store.save({
           userId,
           applicationId,
           publicKey: publicKey.toLowerCase(),
           sealedToken: seal(deps.secretKey, botToken, userId),
           secretIndex: blindIndex(deps.secretKey, secret),
-          codeHash: hash(code).toString("hex"),
-          codeExpiresAt: expiresAt,
+          ...NO_PENDING_CODE,
           createdAt: deps.clock.now().toISOString(),
         });
-        log(`discord bot connected for user ${userId}; waiting for the link code`);
+        log(`discord bot connected for user ${userId}; waiting for the link command`);
         return {
           interactionsUrl: `${deps.publicBaseUrl}/webhooks/discord/${secret}`,
-          code,
-          expiresAt,
+          applicationId,
         };
       } catch (err) {
         if (err instanceof InvalidBotCredentialError) throw err;
@@ -306,7 +289,7 @@ export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBot
     },
 
     async handleInteraction(secret, request) {
-      const record = deps.store.findBySecretIndex(blindIndex(deps.secretKey, secret));
+      const record = await deps.store.findBySecretIndex(blindIndex(deps.secretKey, secret));
       if (!record) return { status: 404 };
       if (!signatureValid(record.publicKey, request)) return { status: 401 };
       // A signed but old request is a replay.
@@ -325,23 +308,24 @@ export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBot
         return { status: 200, body: { type: RESPONSE_PONG } };
       }
 
-      const code = linkCodeOf(interaction);
-      if (code !== undefined) {
-        if (!codeMatches(record, code)) return ephemeral(say("notify.discord.link_invalid"));
-        const channel = channelFrom(record);
-        const { externalId } = await channel.link(code, interaction);
-        deps.store.save({ ...record, codeHash: null, codeExpiresAt: null });
-        deps.links.add({ userId: record.userId, channel: "discord", externalId });
-        await deps.publish({
-          name: "channel.linked",
-          payload: notifyEvents["channel.linked"].parse({ channel: "discord" }),
-          context: { channel: "discord", externalId, userId: record.userId },
-        });
-        log(`discord channel linked for user ${record.userId}`);
-        return ephemeral(say("notify.channel_linked"));
+      if (
+        interaction?.type === INTERACTION_COMMAND &&
+        interaction.data?.name === LINK_COMMAND &&
+        interaction.channel_id !== undefined
+      ) {
+        const { code, pending } = newLinkCode(
+          deps.secretKey,
+          record.userId,
+          String(interaction.channel_id),
+          deps.clock.now(),
+          deps.linkCodeTtlMinutes,
+        );
+        await deps.store.setCode(record.userId, pending);
+        log(`discord link code sent for user ${record.userId}`);
+        return ephemeral(say("notify.discord.link_code", { code }));
       }
 
-      if (!deps.links.findByUser(record.userId, "discord")) {
+      if (!(await deps.links.findByUser(record.userId, "discord"))) {
         return ephemeral(say("notify.discord.not_linked"));
       }
       await deps.onLinkedUpdate?.(record.userId, interaction);
@@ -350,17 +334,47 @@ export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBot
         : ephemeral(say("notify.discord.received"));
     },
 
-    status(userId) {
-      const record = deps.store.findByUser(userId);
+    async confirm(userId, code) {
+      const record = await deps.store.findByUser(userId);
+      const externalId = await confirmLinkCode({
+        channel: "discord",
+        userId,
+        code,
+        pending: record,
+        store: deps.store,
+        links: deps.links,
+        secretKey: deps.secretKey,
+        now: deps.clock.now(),
+        maxAttempts: deps.linkCodeMaxAttempts,
+        publish: deps.publish,
+      });
+      log(`discord channel linked for user ${userId}`);
+      try {
+        await channelFrom(record!).send(externalId, {
+          id: `channel-linked-${userId}`,
+          class: "timed",
+          message: { key: "notify.channel_linked", params: {} },
+          locale,
+          sourceService: "notify",
+          isWakeUp: false,
+          createdAt: deps.clock.now().toISOString(),
+        });
+      } catch {
+        log(`discord confirmation message failed for user ${userId}`);
+      }
+    },
+
+    async status(userId) {
+      const record = await deps.store.findByUser(userId);
       return {
         connected: record !== undefined,
-        linked: deps.links.findByUser(userId, "discord") !== undefined,
+        linked: (await deps.links.findByUser(userId, "discord")) !== undefined,
         applicationId: record?.applicationId ?? null,
       };
     },
 
     async channelFor(userId) {
-      const record = deps.store.findByUser(userId);
+      const record = await deps.store.findByUser(userId);
       return record ? channelFrom(record) : undefined;
     },
   };

@@ -1,5 +1,9 @@
 import type { AppConfig } from "@my-wife/config";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import {
+  ConfirmChannelRequestSchema,
+  ConnectDiscordBotRequestSchema,
+  ConnectTelegramBotRequestSchema,
   InboxQuerySchema,
   LocaleSchema,
   PushSubscriptionRequestSchema,
@@ -19,6 +23,7 @@ import {
 } from "./questions/question-service";
 import { InvalidBotCredentialError, type TelegramBotService } from "./channels/telegram-bots";
 import { type DiscordBotService } from "./channels/discord-bots";
+import { LinkCodeError, type ConfirmFailure } from "./channels/link-code";
 import { InvalidPushEndpointError, type PushService } from "./push/push-service";
 
 export const SERVICE_NAME = "notify";
@@ -49,38 +54,34 @@ const CURSOR_PATTERN = /^[0-9TZ:.+-]+\|.+$/;
 
 const SUGGEST_QUERY_MAX = 64;
 
-const BOT_FIELD_MAX = 256;
+const CONFIRM_STATUS: Record<ConfirmFailure, number> = {
+  invalid_code: 400,
+  code_expired: 400,
+  too_many_attempts: 429,
+  event_unavailable: 503,
+};
 
-/** Reads the two credential fields; anything else in the body is ignored. */
-function parseBotCredentials(body: unknown): { botToken: string; botUsername: string } | null {
-  const { botToken, botUsername } = (body ?? {}) as Record<string, unknown>;
-  if (typeof botToken !== "string" || typeof botUsername !== "string") return null;
-  if (
-    !botToken ||
-    !botUsername ||
-    botToken.length > BOT_FIELD_MAX ||
-    botUsername.length > BOT_FIELD_MAX
-  )
-    return null;
-  return { botToken, botUsername };
-}
-
-/** Reads the three Discord credential fields; anything else in the body is ignored. */
-function parseDiscordCredentials(
-  body: unknown,
-): { botToken: string; applicationId: string; publicKey: string } | null {
-  const { botToken, applicationId, publicKey } = (body ?? {}) as Record<string, unknown>;
-  if (
-    typeof botToken !== "string" ||
-    typeof applicationId !== "string" ||
-    typeof publicKey !== "string" ||
-    !botToken ||
-    botToken.length > BOT_FIELD_MAX ||
-    applicationId.length > BOT_FIELD_MAX ||
-    publicKey.length > BOT_FIELD_MAX
-  )
-    return null;
-  return { botToken, applicationId, publicKey };
+/** Handler of `POST /channels/<kind>/confirm` `{ code }`: the user types the bot's code (ADR 0067). */
+function confirmHandler(confirm: (userId: string, code: string) => Promise<void>) {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+    }
+    const body = ConfirmChannelRequestSchema.safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ ok: false, error: { code: "notify.invalid_code" } });
+    }
+    try {
+      await confirm(userId, body.data.code);
+    } catch (err) {
+      if (!(err instanceof LinkCodeError)) throw err;
+      return reply
+        .code(CONFIRM_STATUS[err.reason])
+        .send({ ok: false, error: { code: `notify.${err.reason}` } });
+    }
+    return { ok: true, data: { linked: true } };
+  };
 }
 
 const UnsubscribeSchema = PushSubscriptionRequestSchema.pick({ endpoint: true });
@@ -221,12 +222,12 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       if (typeof userId !== "string" || userId === "") {
         return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
       }
-      const credentials = parseBotCredentials(req.body);
-      if (!credentials) {
+      const credentials = ConnectTelegramBotRequestSchema.safeParse(req.body);
+      if (!credentials.success) {
         return reply.code(400).send({ ok: false, error: { code: "notify.invalid_bot" } });
       }
       try {
-        const data = await telegramBots.connect(userId, credentials);
+        const data = await telegramBots.connect(userId, credentials.data);
         return reply.code(201).send({ ok: true, data });
       } catch (err) {
         if (err instanceof InvalidBotCredentialError) {
@@ -241,11 +242,16 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       if (typeof userId !== "string" || userId === "") {
         return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
       }
-      return { ok: true, data: telegramBots.status(userId) };
+      return { ok: true, data: await telegramBots.status(userId) };
     });
 
-    // One route per user: the secret path segment identifies the user's bot.
-    app.post("/webhooks/telegram/:secret", async (req, reply) => {
+    app.post(
+      "/channels/telegram/confirm",
+      confirmHandler((userId, code) => telegramBots.confirm(userId, code)),
+    );
+
+    // One route per user: the secret path segment identifies the user's bot, so it is not logged.
+    app.post("/webhooks/telegram/:secret", { logLevel: "silent" }, async (req, reply) => {
       const { secret } = req.params as { secret: string };
       const known = await telegramBots.handleWebhook(secret, req.body);
       if (!known) return reply.code(404).send({ ok: false, error: { code: "notify.not_found" } });
@@ -261,12 +267,12 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       if (typeof userId !== "string" || userId === "") {
         return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
       }
-      const credentials = parseDiscordCredentials(req.body);
-      if (!credentials) {
+      const credentials = ConnectDiscordBotRequestSchema.safeParse(req.body);
+      if (!credentials.success) {
         return reply.code(400).send({ ok: false, error: { code: "notify.invalid_bot" } });
       }
       try {
-        const data = await discordBots.connect(userId, credentials);
+        const data = await discordBots.connect(userId, credentials.data);
         return reply.code(201).send({ ok: true, data });
       } catch (err) {
         if (err instanceof InvalidBotCredentialError) {
@@ -281,15 +287,20 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       if (typeof userId !== "string" || userId === "") {
         return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
       }
-      return { ok: true, data: discordBots.status(userId) };
+      return { ok: true, data: await discordBots.status(userId) };
     });
+
+    app.post(
+      "/channels/discord/confirm",
+      confirmHandler((userId, code) => discordBots.confirm(userId, code)),
+    );
 
     // Interactions are signed over the exact body, so this scope keeps the body as text.
     void app.register(async (scope) => {
       scope.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) =>
         done(null, body),
       );
-      scope.post("/webhooks/discord/:secret", async (req, reply) => {
+      scope.post("/webhooks/discord/:secret", { logLevel: "silent" }, async (req, reply) => {
         const { secret } = req.params as { secret: string };
         const header = (name: string) => {
           const value = req.headers[name];
