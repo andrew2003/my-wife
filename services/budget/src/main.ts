@@ -10,6 +10,7 @@ import {
   REPLY_RECEIVED_SUBJECT,
   runEventConsumer,
   runOnboardingConsumer,
+  TEST_READ_SUBJECT,
   WEEK_CLOSED_SUBJECT,
   WEEK_PLANNED_SUBJECT,
 } from "./consumer";
@@ -41,6 +42,14 @@ void runEventConsumer({
   prefix,
   type: RECEIPT_SUBJECT,
   handler: app.onReceiptParsed,
+  log: app.log,
+});
+
+void runEventConsumer({
+  nats,
+  prefix,
+  type: TEST_READ_SUBJECT,
+  handler: app.onTestRead,
   log: app.log,
 });
 
