@@ -1,9 +1,10 @@
 /**
  * PostgreSQL store of receipts and their archived mail (spec 11, section 4). Every statement
- * runs as `ingest_app` scoped to one user; the one lookup without a user, by receipt id, may
- * read only that row. Mail text is stored sealed and is never logged.
+ * runs as `ingest_app` scoped to one user. Two lookups have no user: by receipt id, which may
+ * read only that row, and the unpublished events, which may read only rows that owe one. Mail text is stored sealed and is never logged.
  */
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import type { EventEnvelope } from "@my-wife/contracts";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { createDb } from "@my-wife/service-kit";
 import { createDrizzleForwardingStores, scoped, type Tx } from "./drizzle-forwarding";
@@ -38,6 +39,7 @@ const toRow = (r: ReceiptRecord) => ({
   pairKey: r.pairKey ?? null,
   pairedReceiptId: r.pairedReceiptId ?? null,
   mailKept: r.mail !== undefined,
+  pendingEvent: r.pendingEvent ?? null,
 });
 
 function toRecord(row: typeof receipt.$inferSelect): ReceiptRecord {
@@ -172,6 +174,30 @@ export function createDrizzleReceiptStore(db: NodePgDatabase, ring?: Keyring): I
           dkimResult,
           ...record.mail,
         });
+      });
+    },
+    async listPendingEvents() {
+      const rows = await within("app.outbox", "pending", (tx) =>
+        tx
+          .select({ userId: receipt.userId, receiptId: receipt.id, event: receipt.pendingEvent })
+          .from(receipt)
+          .where(isNotNull(receipt.pendingEvent))
+          .orderBy(asc(receipt.seq)),
+      );
+      return rows.map((row) => ({ ...row, event: row.event as EventEnvelope }));
+    },
+    async clearPendingEvent(userId, receiptId, eventId) {
+      await asUser(userId, async (tx) => {
+        await tx
+          .update(receipt)
+          .set({ pendingEvent: null })
+          .where(
+            and(
+              eq(receipt.userId, userId),
+              eq(receipt.id, receiptId),
+              sql`${receipt.pendingEvent}->>'id' = ${eventId}`,
+            ),
+          );
       });
     },
     saveRawMail: (mail) => asUser(mail.userId, (tx) => writeMail(tx, mail)),

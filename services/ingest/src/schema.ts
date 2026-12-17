@@ -40,6 +40,8 @@ export const receipt = schema.table(
     readAttempts: integer("read_attempts"),
     /** Whether the receipt still exposes its archived mail (`ReceiptRecord.mail`). */
     mailKept: boolean("mail_kept").notNull(),
+    /** The event announcing this receipt while it is still unpublished. */
+    pendingEvent: jsonb("pending_event"),
     /** Insertion order: "the latest receipt of a purchase". */
     seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
   },

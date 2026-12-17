@@ -192,6 +192,38 @@ describe.skipIf(!url)("receipts and raw mail (PostgreSQL)", () => {
     await second.close();
   });
 
+  it("keeps an owed event across a restart until it is marked published", async () => {
+    const debit = await buildMail({
+      messageId: "rp-owed@bank.test",
+      body: DEBIT_BODY.replace("FT26330ABC123", "RPOWED1"),
+    });
+    const first = await openIngestStores(url!, ring);
+    const failing = pipeline(first.receipts, []);
+    failing.publish = async () => {
+      throw new Error("bus down");
+    };
+    await expect(run(failing, debit)).rejects.toThrow("bus down");
+    await first.close();
+
+    const second = await openIngestStores(url!, ring);
+    const store = second.receipts;
+    const mine = async () =>
+      (await store.listPendingEvents()).filter((p) => p.userId.startsWith("rp-"));
+    const [owed] = await mine();
+    expect(owed).toMatchObject({ userId: USER, event: { type: "receipt.parsed" } });
+    // Neither another user nor another event id can clear it.
+    await store.clearPendingEvent(OTHER, owed!.receiptId, owed!.event.id);
+    await store.clearPendingEvent(USER, owed!.receiptId, "some-other-event");
+    expect(await mine()).toHaveLength(1);
+
+    const events: EventEnvelope[] = [];
+    expect((await run(pipeline(store, events), debit)).state).toBe("duplicate");
+    expect(events).toEqual([owed!.event]);
+    expect(await mine()).toEqual([]);
+    expect((await store.findById(owed!.receiptId))?.pendingEvent).toBeUndefined();
+    await second.close();
+  });
+
   it("isolates users in every lookup and with row-level security", async () => {
     const stores = await openIngestStores(url!, ring);
     const store = stores.receipts;

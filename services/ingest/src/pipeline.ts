@@ -11,6 +11,7 @@ import {
   type ForwardingStore,
 } from "./forwarding";
 import { recordFailure, recordMatch, parserFromData, type LearningDeps } from "./learning";
+import { publishOwed, saveAndPublish } from "./outbox";
 import { assertTransition } from "./receipt-state";
 import { answerTestCheck } from "./test-check";
 import type { IngestStore, ReceiptRecord } from "./store";
@@ -120,15 +121,17 @@ export async function processInbound(
   if (!user) return { state: "unknown_address" };
 
   const receiptId = deps.newId();
-  const emit = (type: EventEnvelope["type"], payload: unknown) =>
-    deps.publish({
+  const envelope = (type: EventEnvelope["type"], payload: unknown) =>
+    ({
       id: deps.newId(),
       type,
       occurredAt: now.toISOString(),
       userId: user.userId,
       schemaVersion: 1,
       payload,
-    } as EventEnvelope);
+    }) as EventEnvelope;
+  const emit = (type: EventEnvelope["type"], payload: unknown) =>
+    deps.publish(envelope(type, payload));
 
   // Rejected before anything is read or stored.
   const early = !user.emailConsent
@@ -220,8 +223,10 @@ export async function processInbound(
   }
   const authed = { ...base, dkimResult: "pass" as const };
 
-  // 2. Deduplicate by Message-ID.
-  if (messageId && (await deps.store.findByMessageId(user.userId, messageId))) {
+  // 2. Deduplicate by Message-ID. A redelivery also publishes what the first one still owes.
+  const seen = messageId ? await deps.store.findByMessageId(user.userId, messageId) : null;
+  if (seen) {
+    await publishOwed(deps, seen);
     return finish({ ...authed, state: "duplicate" });
   }
 
@@ -297,7 +302,9 @@ export async function processInbound(
 
   // 5. Deduplicate by (userId, bankTransactionRef).
   const ref = result.fields.bankTransactionRef;
-  if (await deps.store.findParsedByRef(user.userId, ref)) {
+  const booked = await deps.store.findParsedByRef(user.userId, ref);
+  if (booked) {
+    await publishOwed(deps, booked);
     return finish({ ...authed, state: "duplicate", fingerprint, bankTransactionRef: ref });
   }
 
@@ -362,27 +369,31 @@ export async function processInbound(
   if (held) assertTransition(held.state, "duplicate");
   if (held) await deps.store.save({ ...held, state: "duplicate", pairedReceiptId: receiptId });
 
-  const outcome = await finish({
+  const parsedRecord: ReceiptRecord = {
     ...common,
     state: "parsed",
     templateVersion: template.version,
     fields: result.fields,
     ...(foreign ? { pairKey: foreign.pairKey } : {}),
-  });
-  await emit("receipt.parsed", {
-    receiptId,
-    ...result.fields,
-    ...(foreign
-      ? {
-          currency: foreign.currency,
-          foreignAmountMinor: foreign.foreignAmountMinor,
-          merchant: foreign.merchant,
-        }
-      : {}),
-    source: "parser",
-    templateId: template.id,
-    templateVersion: template.version,
-    fxProvisional: false,
-  });
-  return outcome;
+  };
+  await saveAndPublish(
+    deps,
+    parsedRecord,
+    envelope("receipt.parsed", {
+      receiptId,
+      ...result.fields,
+      ...(foreign
+        ? {
+            currency: foreign.currency,
+            foreignAmountMinor: foreign.foreignAmountMinor,
+            merchant: foreign.merchant,
+          }
+        : {}),
+      source: "parser",
+      templateId: template.id,
+      templateVersion: template.version,
+      fxProvisional: false,
+    }),
+  );
+  return { state: "parsed", receiptId };
 }

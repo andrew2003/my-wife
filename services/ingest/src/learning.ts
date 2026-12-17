@@ -1,4 +1,5 @@
 import { aiEvents, SETTINGS, type EventEnvelope } from "@my-wife/contracts";
+import { publishOwed, saveAndPublish } from "./outbox";
 import { answerTestCheck } from "./test-check";
 import { assertTransition } from "./receipt-state";
 import type { PipelineDeps } from "./pipeline";
@@ -244,16 +245,26 @@ export function parserFromData(id: string, version: number, data: ParserData): T
   };
 }
 
+function envelope(
+  deps: PipelineDeps,
+  userId: string,
+  now: Date,
+  type: EventEnvelope["type"],
+  payload: unknown,
+): EventEnvelope {
+  return {
+    id: deps.newId(),
+    type,
+    occurredAt: now.toISOString(),
+    userId,
+    schemaVersion: 1,
+    payload,
+  } as EventEnvelope;
+}
+
 function emitter(deps: PipelineDeps, userId: string, now: Date) {
   return (type: EventEnvelope["type"], payload: unknown) =>
-    deps.publish({
-      id: deps.newId(),
-      type,
-      occurredAt: now.toISOString(),
-      userId,
-      schemaVersion: 1,
-      payload,
-    } as EventEnvelope);
+    deps.publish(envelope(deps, userId, now, type, payload));
 }
 
 /** A parser read that passed verification. Promotes a learning template at the Nth match. */
@@ -357,29 +368,36 @@ export async function handleTemplateReadResult(
     if (attempts >= llmReadAttempts(deps.settings.llmReadAttempts)) {
       // Verification failed too often: nothing is booked and the anomaly inbox keeps the mail.
       assertTransition(record.state, "failed");
-      await deps.store.save(
+      await saveAndPublish(
+        deps,
         withSteps(
           { ...record, state: "failed" as const, readAttempts: attempts },
           received,
           verify,
         ),
+        envelope(deps, record.userId, now, "receipt.failed", {
+          receiptId,
+          reason: verdict.reason,
+        }),
       );
-      await emit("receipt.failed", { receiptId, reason: verdict.reason });
       return;
     }
-    await deps.store.save(withSteps({ ...record, readAttempts: attempts }, received, verify));
-    await emit("receipt.unknown", {
-      receiptId,
-      templateFingerprint: record.fingerprint ?? "unknown",
-      sender: record.senderKey ?? record.sender ?? "unknown",
-    });
+    await saveAndPublish(
+      deps,
+      withSteps({ ...record, readAttempts: attempts }, received, verify),
+      envelope(deps, record.userId, now, "receipt.unknown", {
+        receiptId,
+        templateFingerprint: record.fingerprint ?? "unknown",
+        sender: record.senderKey ?? record.sender ?? "unknown",
+      }),
+    );
     return;
   }
   // Step 6: the bank reference may already be booked from another mail.
   const ref = verdict.read.fields.bankTransactionRef;
   if (await deps.store.findParsedByRef(record.userId, ref)) {
     assertTransition(record.state, "duplicate");
-    const { mail: _mail, ...rest } = record;
+    const { mail: _mail, pendingEvent: _stale, ...rest } = record;
     await deps.store.save(
       withSteps(
         { ...rest, state: "duplicate" as const, bankTransactionRef: ref },
@@ -401,9 +419,11 @@ export async function handleTemplateReadResult(
       receivedAt: new Date(record.receivedAt),
       readAt: now,
     }));
+  // A verified read replaces the earlier failure: nothing older is announced any more.
+  const { pendingEvent: _stale, ...current } = record;
   await deps.store.save(
     withSteps(
-      { ...record, llmRead: verdict.read },
+      { ...current, llmRead: verdict.read },
       received,
       stepAt("verify", "pass", now),
       stepAt("deduplicate_reference", "pass", now),
@@ -448,6 +468,11 @@ export async function confirmTemplateRead(
 ): Promise<ConfirmResult> {
   const record = await deps.store.findById(receiptId);
   if (!record || record.userId !== userId) return { ok: false, code: "not_found" };
+  // Confirmed before, but the announcement failed: confirming again sends it.
+  if (record.state === "parsed" && record.pendingEvent) {
+    await publishOwed(deps, record);
+    return { ok: true };
+  }
   const read = record.llmRead;
   if (!read || record.state !== "needs_confirmation" || !deps.learning)
     return { ok: false, code: "no_verified_read" };
@@ -496,8 +521,9 @@ async function finishConfirmed(
   now: Date,
 ): Promise<void> {
   const read = record.llmRead as VerifiedRead;
-  const { mail: _mail, llmRead: _read, ...rest } = record;
-  await deps.store.save(
+  const { mail: _mail, llmRead: _read, pendingEvent: _stale, ...rest } = record;
+  await saveAndPublish(
+    deps,
     withSteps(
       {
         ...rest,
@@ -510,18 +536,14 @@ async function finishConfirmed(
       },
       stepAt("emit", "receipt.parsed", now),
     ),
+    envelope(deps, record.userId, now, "receipt.parsed", {
+      receiptId: record.id,
+      ...read.fields,
+      source: "llm",
+      templateId: tpl.id,
+      templateVersion: tpl.version,
+      confidence: read.confidence,
+      fxProvisional: false,
+    }),
   );
-  await emitter(
-    deps,
-    record.userId,
-    now,
-  )("receipt.parsed", {
-    receiptId: record.id,
-    ...read.fields,
-    source: "llm",
-    templateId: tpl.id,
-    templateVersion: tpl.version,
-    confidence: read.confidence,
-    fxProvisional: false,
-  });
 }
