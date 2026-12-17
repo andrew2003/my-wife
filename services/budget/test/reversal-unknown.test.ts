@@ -301,6 +301,21 @@ describe("a reversal of an unknown purchase", () => {
     },
   );
 
+  it.each(["cycle_not_running", "earlier_cycle"] as const)(
+    "is income in a later cycle than a purchase closed without booking (%s)",
+    async (closedReason) => {
+      const s = await setup();
+      await s.arrive("r1");
+      Object.assign(s.record().anomalies[0]!, { state: "resolved", closedReason });
+      s.record().cycle.id = "next";
+      await s.reverse(AMOUNT_VND);
+      expect(s.income()).toEqual([AMOUNT_VND]);
+      expect(s.reversals()[0]).toMatchObject({ categoryId: null, restoredVnd: 0 });
+      expect(await s.check(0)).toEqual([]);
+      await s.app.close();
+    },
+  );
+
   it("is income when the purchase belongs to an earlier cycle", async () => {
     const s = await setup();
     await s.arrive("r1");

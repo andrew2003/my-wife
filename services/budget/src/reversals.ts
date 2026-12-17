@@ -27,8 +27,8 @@ const unbookedId = (ref: string) => `unbooked:${ref}`;
 
 /**
  * Pure: the booked transactions and the purchases still unbooked, one for each bank reference, for
- * `findRefundOriginal`. A purchase that can never be booked was counted in no cycle, so it
- * belongs to the current one: its return restores nothing and is no income either.
+ * `findRefundOriginal`. A purchase keeps its own cycle: one that can never be booked was counted
+ * nowhere, so a return within that cycle is no income, and one in a later cycle is income.
  */
 export function refundCandidates(
   record: Pick<SampleBudgetRecord, "cycle" | "transactions" | "fundings" | "anomalies">,
@@ -44,7 +44,7 @@ export function refundCandidates(
     return [
       {
         id: unbookedId(ref),
-        cycleId: a.state === "open" ? a.cycleId : record.cycle.id,
+        cycleId: a.cycleId,
         categoryId: null,
         direction: "out",
         amountVnd: a.receipt.amountVnd,
