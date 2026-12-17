@@ -183,7 +183,8 @@ describe("the contract id is attached to the cycle and to every penalty entry", 
         id: "55555555-5555-4555-8555-555555555555",
         type: "penalty_savings.withdrawal_detected",
         userId: USER,
-        occurredAt: "2026-11-03T00:00:00.000Z",
+        // The signing instant: a withdrawal from before it has no contract (MW-416).
+        occurredAt: "2026-11-03T01:00:00.000Z",
         schemaVersion: 1,
         payload: {
           bankAccountId: "66666666-6666-4666-8666-666666666666",

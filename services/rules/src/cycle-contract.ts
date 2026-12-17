@@ -45,16 +45,28 @@ export function evaluateCycleContract(
 
 export interface CycleContractStore {
   latest(userId: string): OpenedCycle | undefined;
+  /** Every opened cycle of the user, oldest first day first. */
+  history(userId: string): readonly OpenedCycle[];
+  /** Keeps one cycle per first day: the first one seen wins. */
   save(userId: string, cycle: OpenedCycle): void;
 }
 
 export class InMemoryCycleContractStore implements CycleContractStore {
-  private readonly rows = new Map<string, OpenedCycle>();
+  private readonly rows = new Map<string, OpenedCycle[]>();
   latest(userId: string) {
-    return this.rows.get(userId);
+    return this.rows.get(userId)?.at(-1);
+  }
+  history(userId: string) {
+    return this.rows.get(userId) ?? [];
   }
   save(userId: string, cycle: OpenedCycle) {
-    this.rows.set(userId, Object.freeze({ ...cycle }));
+    const list = this.rows.get(userId) ?? [];
+    if (list.some((c) => c.firstDay === cycle.firstDay)) return;
+    const next = [...list, Object.freeze({ ...cycle })];
+    this.rows.set(
+      userId,
+      next.sort((a, b) => a.firstDay.localeCompare(b.firstDay)),
+    );
   }
 }
 
@@ -72,8 +84,7 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
      * cycle id on the same first day (the first one seen wins) change nothing.
      */
     onCycleOpened(userId: string, cycle: OpenedCycle) {
-      const current = deps.store.latest(userId);
-      if (current && current.firstDay >= cycle.firstDay) return;
+      // A late older cycle only joins the history; `latest` stays the newest one.
       deps.store.save(userId, cycle);
     },
     status(userId: string, now: Date): CycleContractView | undefined {
@@ -87,6 +98,22 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
         contractId: contract?.id ?? null,
         ...evaluateCycleContract({ cycle, signed, cycleWeeks, timeZone }, now),
       };
+    },
+    /**
+     * Contract in force at `at`: that of the last cycle started by then (local midnight of its
+     * first day), or of the first cycle before any has started. Null when that contract was not
+     * signed by `at`, so a late report records what an on-time one would have.
+     */
+    contractIdAt(userId: string, at: Date): string | null {
+      const cycles = deps.store.history(userId);
+      const { timeZone } = deps.readSettings(userId);
+      const cycle =
+        cycles
+          .filter((c) => localMidnight(c.firstDay, timeZone, 0).getTime() <= at.getTime())
+          .at(-1) ?? cycles[0];
+      if (!cycle) return null;
+      const contract = deps.contracts.findSigned(userId, cycle.cycleId);
+      return contract && Date.parse(contract.signedAt) <= at.getTime() ? contract.id : null;
     },
     /** Instant until which loosening is locked for the user, if a cycle is open. */
     looseningLockedUntil(userId: string, now: Date): string | undefined {
