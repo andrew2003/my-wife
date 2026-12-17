@@ -2,6 +2,7 @@ import { summarizeAccountCategories } from "./account-summary";
 import { maskAccountNumber } from "./bank-accounts";
 import type { CellRejectReason } from "@my-wife/contracts";
 import { effectiveWeeklyLimit } from "./overspend";
+import { everyCycleCategory } from "./promote-cycle";
 import { weekIndexIn } from "./cycle-week";
 import type { PlanEdit, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { weeklyLimitsForRecord } from "./cycle-plan";
@@ -75,7 +76,7 @@ export function buildBudgetSheet(
   });
   const accountName = (id: string) => record.accounts.find((a) => a.id === id)?.name ?? null;
   const categoryName = (id: string | null) =>
-    record.categories.find((c) => c.id === id)?.name ?? null;
+    everyCycleCategory(record).find((c) => c.id === id)?.name ?? null;
 
   const tabs: Record<BudgetSheetTab, () => BudgetSheetRow[]> = {
     categories: () =>
@@ -133,15 +134,18 @@ export function buildBudgetSheet(
             cell("reconciliationResult", t.reconciliationResult),
           ]),
         ),
-      ...record.overspends.map((o) =>
-        row(o.id, [
-          cell("weekIndex", o.weekIndex),
-          cell("category", categoryName(o.categoryId)),
-          cell("weeklyLimitVnd", o.weeklyLimitVnd),
-          cell("spentVnd", o.spentVnd),
-          cell("excessVnd", o.excessVnd),
-        ]),
-      ),
+      // Week numbers repeat per cycle; earlier overspends are read from the history.
+      ...record.overspends
+        .filter((o) => o.cycleId === cycle.id)
+        .map((o) =>
+          row(o.id, [
+            cell("weekIndex", o.weekIndex),
+            cell("category", categoryName(o.categoryId)),
+            cell("weeklyLimitVnd", o.weeklyLimitVnd),
+            cell("spentVnd", o.spentVnd),
+            cell("excessVnd", o.excessVnd),
+          ]),
+        ),
     ],
     surplus: () => [
       ...record.cycleCloses.map((c) =>

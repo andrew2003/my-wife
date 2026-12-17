@@ -74,11 +74,17 @@ export function createCycleApprover(deps: ApproverDeps) {
     cycleId: string;
     commitmentId: string;
   }): Promise<ApproveResult> {
-    const record = await deps.store.find(input.userId);
+    const found = await deps.store.find(input.userId);
+    const next = found?.nextDraft?.cycle.id === input.cycleId ? found.nextDraft : undefined;
     // The next cycle drafted in the last week waits for the current one to close (spec 10 sec. 3).
-    if (record?.nextDraft?.cycle.id === input.cycleId && record.cycle.state !== "closed") {
-      return fail("budget.previous_cycle_not_closed", { state: record.cycle.state });
+    if (next && found && found.cycle.state !== "closed") {
+      return fail("budget.previous_cycle_not_closed", { state: found.cycle.state });
     }
+    // The next draft is checked as it will be once it is the current cycle.
+    let record =
+      found && next
+        ? { ...found, cycle: next.cycle, categories: next.categories, plan: next.plan }
+        : found;
     if (!record || record.cycle.id !== input.cycleId) return fail("budget.cycle_not_found");
     const retry =
       record.cycle.state === "awaiting_funds" &&
@@ -113,6 +119,8 @@ export function createCycleApprover(deps: ApproverDeps) {
       if (moved !== "ok") {
         return fail(moved === "not_found" ? "budget.cycle_not_found" : "budget.cycle_not_draft");
       }
+      // A persistent store hands out copies: read the approved cycle back.
+      record = (await deps.store.find(input.userId)) ?? record;
     }
 
     const transfers = buildFundRequests({
