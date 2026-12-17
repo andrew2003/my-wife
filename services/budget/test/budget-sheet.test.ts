@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import { CellEditResponseSchema, type EventEnvelope } from "@my-wife/contracts";
+import {
+  BudgetSheetAccountsResponseSchema,
+  CellEditResponseSchema,
+  type EventEnvelope,
+} from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
 import { BUDGET_SHEET_TABS } from "../src/budget-sheet";
@@ -133,6 +137,39 @@ describe("GET /budget/sheet", () => {
     expect(Object.keys(res.json().data.tabs)).toEqual(["accounts"]);
     const bad = await app.inject({ method: "GET", url: "/budget/sheet?tab=nope", headers });
     expect(bad.statusCode).toBe(400);
+  });
+});
+
+describe("GET /budget/sheet accounts and the categories they manage", () => {
+  async function read(query: string) {
+    const store = await onboarded();
+    const record = (await store.find("u1"))!;
+    const [first, second] = record.accounts;
+    record.categories.forEach((c, i) => {
+      c.bankAccountId = first!.id;
+      c.cycleLimitVnd = 100_000 * (i + 1);
+    });
+    const app = await createApp(config, { store, now: () => NOW });
+    const res = await app.inject({ method: "GET", url: `/budget/sheet${query}`, headers });
+    const parsed = BudgetSheetAccountsResponseSchema.parse(res.json());
+    if (!parsed.ok) throw new Error("expected a sheet");
+    return { record, first: first!, second: second!, rows: parsed.data.tabs.accounts };
+  }
+
+  it.each(["", "?tab=accounts"])("lists them with the sum of their limits (%s)", async (query) => {
+    const { record, first, rows } = await read(query);
+    const n = record.categories.length;
+    const row = rows.find((r) => r.entityId === first.id)!;
+    expect(row.categories).toEqual(record.categories.map((c) => ({ id: c.id, name: c.name })));
+    expect(row.cycleAmountVnd).toBe((100_000 * n * (n + 1)) / 2);
+    expect(row.cells.map((c) => c.field)).toContain("accountNumber");
+  });
+
+  it("gives an account without a category an empty list and 0", async () => {
+    const { second, rows } = await read("?tab=accounts");
+    const row = rows.find((r) => r.entityId === second.id)!;
+    expect(row.categories).toEqual([]);
+    expect(row.cycleAmountVnd).toBe(0);
   });
 });
 

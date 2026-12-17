@@ -18,6 +18,7 @@ import {
   TransactionSchema,
   WeeklyLimitSchema,
 } from "./entities";
+import { CellValueSchema } from "../sync/api";
 import { AnomalyKindSchema, BankAccountKindSchema, LearnScopeSchema, SurplusTargetSchema } from "./enums";
 
 export const CreateCycleDraftRequestSchema = z.object({
@@ -247,3 +248,28 @@ export const BudgetOverviewResponseSchema = okOrError(
   }),
 );
 export type BudgetOverviewResponse = z.infer<typeof BudgetOverviewResponseSchema>;
+
+/** A row of the accounts tab of `GET /budget/sheet` (ADR 0080). */
+export const BudgetSheetAccountRowSchema = z.object({
+  /** The bank account id. */
+  entityId: IdSchema,
+  cells: z.array(
+    z.object({ field: z.string().min(1), value: CellValueSchema, editable: z.boolean() }),
+  ),
+  /** The categories the account manages. */
+  categories: z.array(BudgetCategorySchema.pick({ id: true, name: true })),
+  /** Amount per cycle: the sum of the cycle limits of `categories`. */
+  cycleAmountVnd: NonNegativeVndSchema,
+});
+export type BudgetSheetAccountRow = z.infer<typeof BudgetSheetAccountRowSchema>;
+
+/** `GET /budget/sheet`, the part that reads the accounts tab (ADR 0080). */
+export const BudgetSheetAccountsResponseSchema = okOrError(
+  z.object({
+    cycle: BudgetCycleSchema.pick({ id: true, state: true, firstDay: true }),
+    readOnly: z.boolean(),
+    fixedCostsNote: z.string().nullable(),
+    tabs: z.object({ accounts: z.array(BudgetSheetAccountRowSchema) }),
+  }),
+);
+export type BudgetSheetAccountsResponse = z.infer<typeof BudgetSheetAccountsResponseSchema>;
