@@ -82,6 +82,44 @@ describe("setup questions", () => {
   });
 });
 
+describe("setup step 2 answers", () => {
+  const STEP_TWO = {
+    "schedule.work_start": "08:30",
+    "schedule.work_end": "17:00",
+    "schedule.best_focus_start": "09:00",
+    "schedule.best_focus_end": "11:00",
+    "budget.cycle_total_vnd": 12_000_000,
+    "budget.fixed_costs_note": "Rent, power, internet",
+    "budget.first_account_bank": "Vietcombank",
+  };
+
+  it.each(Object.entries(STEP_TWO))("stores %s and reads it back", async (key, value) => {
+    const { app, events } = setup();
+    const res = await answer(app, { [key]: value });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.changedKeys).toEqual([key]);
+    expect((await values(app))[key]).toBe(value);
+    expect(events).toHaveLength(1);
+    expect(parseEvent(events[0]).success).toBe(true);
+  });
+
+  it("rejects malformed values, storing nothing", async () => {
+    const { app, events } = setup();
+    for (const bad of [
+      { "schedule.work_start": "8am" },
+      { "schedule.best_focus_end": "" },
+      { "budget.cycle_total_vnd": -1 },
+      { "budget.cycle_total_vnd": 1000.5 },
+      { "budget.cycle_total_vnd": "1000" },
+      { "budget.fixed_costs_note": "x".repeat(501) },
+      { "budget.first_account_bank": "x".repeat(101) },
+    ]) {
+      expect((await answer(app, bad)).statusCode, JSON.stringify(bad)).toBe(400);
+    }
+    expect(events).toHaveLength(0);
+  });
+});
+
 describe("setup answers atomicity", () => {
   it("stores nothing and emits nothing when the batch cannot be saved", async () => {
     const config = loadConfig({ SESSION_SECRET: "s".repeat(32), LOG_LEVEL: "silent" });
