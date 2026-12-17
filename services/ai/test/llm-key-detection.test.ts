@@ -138,7 +138,7 @@ describe("POST /keys with only a key", () => {
     });
     const res = await post(app, { apiKey: "mystery-token-123456" });
     expect(res.statusCode).toBe(422);
-    expect(res.json().error).toBe("provider_unknown");
+    expect(res.json().error).toEqual({ code: "ai.provider_unknown" });
     expect(called).toBe(false);
     expect(keyStore.dump()).toHaveLength(0);
   });
