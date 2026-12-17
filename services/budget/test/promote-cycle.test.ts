@@ -20,7 +20,7 @@ import {
 } from "../src/onboarding";
 import { createWeekClosedHandler } from "../src/overspend";
 import { createCycleCloser } from "../src/surplus";
-import { createTransactionHandler } from "../src/transactions";
+import { createTransactionHandler, getCategoryBalances } from "../src/transactions";
 import { readWishlistPool } from "../src/wishlist";
 
 /** The first cycle runs 4 weeks from 2026-03-01; the next one is approved on 2026-03-30. */
@@ -516,5 +516,89 @@ describe("the earlier cycle is not mixed with the new one", () => {
     await createCycleCloser({ store: s.store, now: () => APPROVE_AT, publish: s.publish })("u1");
     expect(s.published.map((e) => e.id)).toContain(`cycle-closed-${s.old.cycle.id}`);
     expect((await s.store.find("u1"))!.cycleCloses[0]!.cycleAnnounced).toBe(true);
+  });
+});
+
+describe("a late coded transfer made before the new cycle opened", () => {
+  /** Closes the first cycle for real, then approves and, when asked, funds the next one. */
+  async function nextCycle(state: "awaiting_funds" | "running") {
+    const s = await setup();
+    fillFirstCycle((await s.store.find("u1"))!);
+    const app = createApp(loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }), {
+      store: s.store,
+      now: () => APPROVE_AT,
+      publish: s.publish,
+    });
+    await app.runDueCycleCloses(APPROVE_AT);
+    const next = await draftAndSign(s);
+    await approver(s)({ userId: "u1", cycleId: next.cycle.id, commitmentId: "k2" });
+    const record = (await s.store.find("u1"))!;
+    const old = record.pastCycles![0]!;
+    const food = old.categories.find((c) => c.kind === "variable" && c.priority !== "fund")!;
+    if (state === "running") {
+      const transfers = buildFundRequests({
+        sequence: 2,
+        accounts: record.accounts,
+        categories: record.categories,
+      }).filter((t) => t.requiredVnd > 0);
+      for (const [i, t] of transfers.entries()) {
+        await app.onReceiptParsed(incoming(`new-${i}`, t.memo, t.requiredVnd));
+      }
+    }
+    const spend = (occurredAt: string) =>
+      event("receipt.parsed", "ev-late", {
+        receiptId: "r-late",
+        bankTransactionRef: "late",
+        bankAccountHint: record.accounts[0]!.code,
+        direction: "out",
+        amountVnd: 30_000,
+        currency: "VND",
+        counterparty: null,
+        memo: food.shortCode,
+        occurredAt,
+        source: "email",
+        fxProvisional: false,
+      });
+    const read = async () => (await s.store.find("u1"))!;
+    return { ...s, app, next, old, food, spend, read };
+  }
+
+  // The first cycle ends on 28 March; the next one opens on 30 March at 09:00 UTC.
+  it.each([
+    { state: "awaiting_funds", name: "in the old cycle", at: "2026-03-25T10:00:00Z" },
+    { state: "awaiting_funds", name: "between the cycles", at: "2026-03-29T12:00:00Z" },
+    { state: "running", name: "in the old cycle", at: "2026-03-25T10:00:00Z" },
+    { state: "running", name: "between the cycles", at: "2026-03-29T12:00:00Z" },
+    { state: "running", name: "just before the opening", at: "2026-03-30T08:59:59Z" },
+  ] as const)("is booked to the previous cycle: $name, new one $state", async (row) => {
+    const s = await nextCycle(row.state);
+    expect((await s.read()).cycle).toMatchObject({ id: s.next.cycle.id, state: row.state });
+
+    await s.app.onReceiptParsed(s.spend(row.at));
+    await s.app.onReceiptParsed(s.spend(row.at));
+
+    const record = await s.read();
+    expect(record.transactions.filter((t) => t.bankTransactionRef === "late")).toMatchObject([
+      {
+        cycleId: s.old.cycle.id,
+        categoryId: s.food.id,
+        amountVnd: 30_000,
+        transactionType: "coded_unplanned",
+        reconciliationResult: "unplanned",
+      },
+    ]);
+    expect(
+      getCategoryBalances(record).every((c) => c.spentVnd === 0),
+      "nothing is spent in the new cycle",
+    ).toBe(true);
+    expect(record.overspends.filter((o) => o.cycleId === s.next.cycle.id)).toEqual([]);
+    // The close of the first cycle records a debt write-off of its own.
+    const booked = s.published.filter(
+      (e) =>
+        e.type === "txn.recorded" &&
+        (e as { payload: { memo: string } }).payload.memo === s.food.shortCode,
+    );
+    expect(booked).toHaveLength(1);
+    await s.app.close();
   });
 });
