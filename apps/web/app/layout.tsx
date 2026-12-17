@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "../components/app-shell";
 import { artDirectory } from "../lib/art";
-import { guardRedirect, LOGIN_PATH, SETUP_PATH } from "../lib/auth-guard";
+import { guardRedirect, SETUP_PATH } from "../lib/auth-guard";
 import { resolveGatewayUrl } from "../lib/gateway-url.mjs";
 import { translate } from "../lib/i18n";
 import { getRequestContext, getRequestLocale } from "../lib/request-context";
@@ -49,7 +49,7 @@ export const dynamic = "force-dynamic";
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const { locale, user, appearance, path } = await getRequestContext();
   const signed =
-    user?.state === "onboarding" && path !== SETUP_PATH && path !== LOGIN_PATH
+    user?.state === "onboarding"
       ? await fetchContractSigned(
           (await cookies()).get(SESSION_COOKIE)?.value,
           resolveGatewayUrl(process.env),

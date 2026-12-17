@@ -66,7 +66,8 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
   const current = STEPS[step - 1] ?? STEPS[0];
   const tag = (required: boolean) =>
     t(required ? "onboarding.tag.required" : "onboarding.tag.optional");
-  const blocked = props.missingLeft > 0 && (step === 3 || step === 4);
+  // Shown on steps 3 and 4; Continue stays open until they have screens (issues 666 and 667).
+  const itemsLeft = props.missingLeft > 0 && (step === 3 || step === 4);
 
   return (
     <div className="setup">
@@ -150,7 +151,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                     </button>
                   ) : null}
                   <span className="setup-spacer" />
-                  {blocked ? (
+                  {itemsLeft ? (
                     <span className="setup-left" role="status">
                       {t("onboarding.requiredLeft", { count: props.missingLeft })}
                     </span>
@@ -165,7 +166,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                       {t("onboarding.skip")}
                     </button>
                   ) : null}
-                  {step < 5 && !blocked ? (
+                  {step < 5 ? (
                     <button
                       type="button"
                       className="setup-button setup-button-primary"

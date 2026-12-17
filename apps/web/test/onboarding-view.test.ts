@@ -165,15 +165,13 @@ describe.each(["vi", "en"] as const)("setup screen (%s)", (locale) => {
     expect(html).toContain('value="9.000.000"');
   });
 
-  it.each([3, 4])("step %i: coming soon, required items left and no Continue", (step) => {
+  it.each([3, 4])("step %i: coming soon, required items left, Continue not blocked", (step) => {
     const html = render({ step, missingLeft: 2 });
     expect(html).toContain(t("onboarding.comingSoon"));
     expect(html).toContain(t("onboarding.requiredLeft").replace("{count}", "2"));
-    expect(button(html, t("onboarding.continue"))).toBeUndefined();
+    expect(button(html, t("onboarding.continue"))).toBeDefined();
     expect(button(html, t("onboarding.skip"))).toBeUndefined();
     expect(button(html, t("onboarding.back"))).toBeDefined();
-    const unblocked = render({ step, missingLeft: 0 });
-    expect(button(unblocked, t("onboarding.continue"))).toBeDefined();
   });
 
   it("step 5: the contract sits inside the section, with Back only", () => {

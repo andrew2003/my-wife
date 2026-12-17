@@ -208,11 +208,18 @@ describe("where a visitor may be", () => {
     expect(guardRedirect(path, user)).toBe(target);
   });
 
-  it("lets an account that signed the contract through while steps 3 and 4 are interim", () => {
-    const user = { ...active, state: "onboarding" as const };
-    expect(guardRedirect("/", user, true)).toBeNull();
-    expect(guardRedirect("/onboarding", user, true)).toBeNull();
-  });
+  it.each([
+    ["/", null],
+    ["/budget", null],
+    ["/onboarding", "/"],
+    ["/login", "/"],
+  ])(
+    "treats a signed account still in setup like an active one while setup is interim: %s",
+    (path, target) => {
+      const user = { ...active, state: "onboarding" as const };
+      expect(guardRedirect(path, user, true)).toBe(target);
+    },
+  );
 
   it.each([
     ["done", 200, true],

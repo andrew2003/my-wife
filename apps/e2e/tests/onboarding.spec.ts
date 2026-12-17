@@ -1,6 +1,11 @@
+import { readFileSync } from "node:fs";
 import { DEMO_LOGIN_URL } from "../support/env";
 import { text } from "../support/locale";
 import { expect, test } from "@playwright/test";
+
+const VI = JSON.parse(
+  readFileSync(new URL("../../web/locales/vi.json", import.meta.url), "utf8"),
+) as Record<string, string>;
 
 /**
  * Scenario 1: an account that has not finished setup signs in, picks its language, skips the
@@ -19,14 +24,19 @@ test("onboarding: language, tour, schedule and budget form, contract", async ({ 
     await expect(page).toHaveURL(/\/onboarding$/);
     await page.goto("/budget");
     await expect(page).toHaveURL(/\/onboarding$/);
-    await expect(page.getByRole("navigation", { name: text("nav.label") })).toHaveCount(0);
+    // The account still speaks Vietnamese here.
+    await expect(page.getByRole("navigation", { name: VI["nav.label"]! })).toHaveCount(0);
   });
 
   await test.step("picking English switches the whole screen at once", async () => {
+    const saved = page.waitForResponse(
+      (res) => res.url().includes("/api/profile/locale") && res.request().method() === "PUT",
+    );
     await page.getByRole("button", { name: text("onboarding.lang.en"), exact: true }).click();
     await expect(
       page.getByRole("heading", { level: 1, name: text("onboarding.title") }),
     ).toBeVisible();
+    expect((await saved).ok()).toBe(true);
     await page.reload();
     await expect(stepButton(1)).toHaveAttribute("aria-current", "step");
     await expect(
