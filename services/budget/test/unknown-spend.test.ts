@@ -159,6 +159,31 @@ describe("receipt.unknown opens an anomaly and asks (criterion 1)", () => {
   });
 });
 
+describe("a receipt booked before its unknown event is handled (#993)", () => {
+  it("opens nothing for a bank reference that is already in the ledger", async () => {
+    const s = await seeded();
+    await s.h.onReceiptUnknown(unknownEvent());
+    const ask = ofType(
+      s.published,
+      "ask.budget_category",
+    )[0] as EventEnvelope<"ask.budget_category">;
+    const anomaly = s.store.get("u1")!.anomalies[0]!;
+    await s.h.answer("u1", anomaly.id, ask.payload.options[0]!.value);
+    const before = s.published.length;
+
+    // A second mail of the same purchase: another receipt, the same bank reference.
+    const again = unknownEvent();
+    await s.h.onReceiptUnknown({
+      ...again,
+      id: "again",
+      payload: { ...(again.payload as object), receiptId: "another-receipt" },
+    } as EventEnvelope);
+
+    expect(s.store.get("u1")!.anomalies).toHaveLength(1);
+    expect(s.published).toHaveLength(before);
+  });
+});
+
 describe("the answer books the transaction (criterion 2)", () => {
   async function opened(amount = 80_000) {
     const s = await seeded({ amount });

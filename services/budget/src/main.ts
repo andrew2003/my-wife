@@ -12,6 +12,7 @@ import {
   WEEK_CLOSED_SUBJECT,
   WEEK_PLANNED_SUBJECT,
 } from "./consumer";
+import { createReceiptReader } from "./receipt-reader";
 import { startReceiptConsumers } from "./receipt-stream";
 
 /** How often events owed after a failed publish are sent again; a technical tick, not a user rule. */
@@ -21,6 +22,7 @@ const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const prefix = config.natsSubjectPrefix;
 const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
+const ingestUrl = process.env.INGEST_URL ?? `http://localhost:${servicePort("ingest")}`;
 const ledger = await openBudgetStore(config.databaseUrl);
 const app = await createApp(config, {
   nats,
@@ -29,6 +31,7 @@ const app = await createApp(config, {
     nats.publish(subject(prefix, event.type), JSON.stringify(event));
   },
   readSettings: createSettingsReader({ identityUrl }),
+  readReceipt: createReceiptReader({ ingestUrl }),
 });
 
 void runOnboardingConsumer({
