@@ -4,7 +4,12 @@
  * and in the surplus. A closed surplus split is never edited: a correction is appended to it. No
  * money moves. Time is a parameter; integer VND only.
  */
-import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
+import {
+  SETTINGS,
+  type BudgetCategory,
+  type EventEnvelope,
+  type SettingKey,
+} from "@my-wife/contracts";
 import { weekIndexIn, weekNumberIn } from "./cycle-week";
 import { contingencyBalanceOf, exceptionQuotaFrom, type ExceptionClaim } from "./exceptions";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
@@ -325,15 +330,31 @@ function correctSurplus(
 /**
  * Mutates the record in one step: books `txn` to its ended cycle and applies what follows from it.
  * Returns false, changing nothing, when `txn.cycleId` is not the ended cycle of the purchase.
+ * `newCategory` is added to that cycle when it has none with the same short code.
  */
 export function applyLateSpend(
   record: SampleBudgetRecord,
   txn: TransactionRecord,
   options: LateSpendOptions,
   at: Date,
+  newCategory?: BudgetCategory,
 ): boolean {
   const view = endedCycleFor(record, txn.occurredAt, options.timeZone);
   if (!view || view.cycle.id !== txn.cycleId) return false;
+  // The list is the cycle's own, shared with the record.
+  if (newCategory && !view.categories.some((c) => c.shortCode === newCategory.shortCode)) {
+    view.categories.push({ ...newCategory });
+    record.audit.push({
+      at: at.toISOString(),
+      userId: record.userId,
+      action: "category_created",
+      detail: {
+        cycleId: view.cycle.id,
+        categoryId: newCategory.id,
+        shortCode: newCategory.shortCode,
+      },
+    });
+  }
   bookToEndedCycle(record, view, txn, options, at);
   return true;
 }

@@ -213,6 +213,9 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
       }
       return;
     }
+    // A late payment waiting for its category is not a leg of an own-account transfer.
+    const ref = payload.bankTransactionRef;
+    if (record.anomalies.some((a) => a.bookAs && a.receipt.bankTransactionRef === ref)) return;
     if (record.cycle.state === "awaiting_funds") {
       await holdSendingLeg(userId, record, payload);
       return;

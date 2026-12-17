@@ -348,6 +348,7 @@ export interface SampleBudgetStore {
     txn: TransactionRecord,
     options: LateSpendOptions,
     at: Date,
+    newCategory?: BudgetCategory,
   ): Promise<"recorded" | "duplicate" | "not_late">;
   /**
    * Books a transaction with an audit record. A `bankTransactionRef` already booked for the user
@@ -949,13 +950,16 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     txn: TransactionRecord,
     options: LateSpendOptions,
     at: Date,
+    newCategory?: BudgetCategory,
   ) {
     const r = this.records.get(userId);
     if (!r) return "not_late" as const;
     if (r.transactions.some((t) => t.bankTransactionRef === txn.bankTransactionRef)) {
       return "duplicate" as const;
     }
-    return applyLateSpend(r, txn, options, at) ? ("recorded" as const) : ("not_late" as const);
+    return applyLateSpend(r, txn, options, at, newCategory)
+      ? ("recorded" as const)
+      : ("not_late" as const);
   }
 
   async markIncomeAnnounced(userId: string, entryId: string) {

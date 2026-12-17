@@ -122,7 +122,8 @@ export function createDueCycleCloses(deps: DueCycleClosesDeps) {
       await deps.store.markCycleClosingAnnounced(userId);
     }
     // An open unknown expense stays answerable until its deadline books it (spec 10 section 7).
-    // No new one is opened while closing, so this ends.
+    // A late bank mail can open another one while closing (MW-444, MW-446). Each has its own
+    // deadline and only purchases made before the cycle ended open one, so this ends.
     const open = record.anomalies.some((a) => a.cycleId === cycleId && a.state === "open");
     if (record.cycle.state === "closing" && open) return;
     // Closes a `closing` cycle and sends what an earlier close still owes.
