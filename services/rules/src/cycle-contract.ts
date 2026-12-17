@@ -101,21 +101,19 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
     },
     /**
      * Contract in force at `at`: that of the last cycle started by then (local midnight of its
-     * first day), or null when that cycle was not signed. Before the first cycle starts, its
-     * contract applies from the moment it was signed.
+     * first day), or of the first cycle before any has started. Null when that contract was not
+     * signed by `at`, so a late report records what an on-time one would have.
      */
     contractIdAt(userId: string, at: Date): string | null {
       const cycles = deps.store.history(userId);
       const { timeZone } = deps.readSettings(userId);
-      const started = cycles
-        .filter((c) => localMidnight(c.firstDay, timeZone, 0).getTime() <= at.getTime())
-        .at(-1);
-      const cycle = started ?? cycles[0];
+      const cycle =
+        cycles
+          .filter((c) => localMidnight(c.firstDay, timeZone, 0).getTime() <= at.getTime())
+          .at(-1) ?? cycles[0];
       if (!cycle) return null;
       const contract = deps.contracts.findSigned(userId, cycle.cycleId);
-      if (!contract) return null;
-      if (!started && Date.parse(contract.signedAt) > at.getTime()) return null;
-      return contract.id;
+      return contract && Date.parse(contract.signedAt) <= at.getTime() ? contract.id : null;
     },
     /** Instant until which loosening is locked for the user, if a cycle is open. */
     looseningLockedUntil(userId: string, now: Date): string | undefined {

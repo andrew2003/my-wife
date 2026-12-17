@@ -33,7 +33,10 @@ const withdrawal = (occurredAt: string): EventEnvelope =>
     },
   }) as EventEnvelope;
 
-function setup(now: string, opts: { trialState?: "active" | "settled" } = {}) {
+function setup(
+  now: string,
+  opts: { trialState?: "active" | "settled"; secondSignedAt?: string } = {},
+) {
   const contractStore = new InMemoryContractStore();
   const cycleContractStore = new InMemoryCycleContractStore();
   const trialStore = new InMemoryTrialStore();
@@ -48,7 +51,7 @@ function setup(now: string, opts: { trialState?: "active" | "settled" } = {}) {
       summary: stubContractSummary(),
     });
   contract(C1, FIRST.cycleId, SIGNED_AT);
-  contract(C2, SECOND.cycleId, "2026-11-28T03:00:00.000Z");
+  contract(C2, SECOND.cycleId, opts.secondSignedAt ?? "2026-11-28T03:00:00.000Z");
   cycleContractStore.save(USER, FIRST);
   cycleContractStore.save(USER, SECOND);
   const settled = opts.trialState === "settled";
@@ -115,13 +118,20 @@ describe("a late withdrawal penalty is dated by the time of the withdrawal", () 
       contractId: C2,
     },
     {
+      name: "made in a started cycle whose contract was signed only afterwards",
+      at: "2026-12-01T02:00:00.000Z",
+      secondSignedAt: "2026-12-03T02:00:00.000Z",
+      status: "due",
+      contractId: null,
+    },
+    {
       name: "made before any contract was signed",
       at: "2026-10-20T02:00:00.000Z",
       status: "suspended",
       contractId: null,
     },
-  ])("$name", async ({ at, status, contractId }) => {
-    const t = setup("2026-12-10T03:00:00.000Z");
+  ])("$name", async ({ at, status, contractId, secondSignedAt }) => {
+    const t = setup("2026-12-10T03:00:00.000Z", { secondSignedAt });
     const res = await t.deliver(withdrawal(at));
     expect(res.json().data).toMatchObject({ status, amountVnd: 600_000 });
     expect(t.penaltyStore.list(USER)[0]).toMatchObject({
