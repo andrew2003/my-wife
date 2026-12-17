@@ -44,6 +44,8 @@ export type IngestDeps = Omit<PipelineDeps, "newId"> & {
   /** Shared secret expected in the `x-ingest-secret` header, never logged; empty refuses all. */
   secret: string;
   newId?: () => string;
+  /** False while no mail can be stored (no master key); the webhook then answers 503. */
+  canStoreMail?: boolean;
   /** Time source so the service can be simulated. */
   now: () => Date;
 };
@@ -153,6 +155,12 @@ export function createApp(config: AppConfig, deps: ServiceDeps & { ingest?: Inge
     const onRequest = async (req: FastifyRequest, reply: FastifyReply) => {
       if (!secretMatches(req.headers[SECRET_HEADER], ingest.secret)) {
         return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+      }
+      // A temporary failure, so the mail worker delivers again once the key is set.
+      if (ingest.canStoreMail === false) {
+        return reply
+          .code(503)
+          .send({ ok: false, error: { code: "ingest.mail_storage_unavailable" } });
       }
     };
     app.post(WEBHOOK_PATH, { bodyLimit, onRequest }, async (req, reply) => {

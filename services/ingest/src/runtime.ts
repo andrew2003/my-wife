@@ -22,6 +22,8 @@ export type RuntimeOptions = {
   publish: IngestDeps["publish"];
   /** Webhook secret; empty turns the webhook off. */
   secret: string;
+  /** False without a master key to seal mail with. */
+  canStoreMail?: boolean;
   /** `in.<domain>`; null leaves users without an address. */
   mailDomain: string | null;
   verifyDkim?: DkimVerifier;
@@ -33,6 +35,7 @@ export function createRuntimeDeps(options: RuntimeOptions): IngestDeps {
   const { addresses } = options;
   return {
     secret: options.secret,
+    canStoreMail: options.canStoreMail,
     store: options.store,
     publish: options.publish,
     forwarding: options.forwarding,

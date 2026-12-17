@@ -17,12 +17,13 @@ import {
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const SECRET = "test-ingest-secret";
 
-async function setup() {
+async function setup(options: { canStoreMail?: boolean } = {}) {
   const store = new MemoryIngestStore();
   const published: string[] = [];
   const app = await createApp(config, {
     ingest: {
       secret: SECRET,
+      ...options,
       store,
       verifyDkim: createMailauthVerifier(testResolver),
       users: { resolve: async () => ({ userId: "user-1", emailConsent: true }) },
@@ -69,6 +70,26 @@ describe("POST /webhook/inbound-email", () => {
         payload: await payload(),
       });
       expect(res.statusCode).toBe(401);
+      expect(store.size()).toBe(0);
+      expect(published).toEqual([]);
+    },
+  );
+
+  it.each([
+    [SECRET, 503, "ingest.mail_storage_unavailable"],
+    ["wrong", 401, "unauthorized"],
+  ])(
+    "answers secret %s with %i and stores nothing while mail cannot be stored",
+    async (secret, status, code) => {
+      const { app, store, published } = await setup({ canStoreMail: false });
+      const res = await app.inject({
+        method: "POST",
+        url: "/webhook/inbound-email",
+        headers: { "x-ingest-secret": secret },
+        payload: await payload(),
+      });
+      expect(res.statusCode).toBe(status);
+      expect(res.json().error.code).toBe(code);
       expect(store.size()).toBe(0);
       expect(published).toEqual([]);
     },

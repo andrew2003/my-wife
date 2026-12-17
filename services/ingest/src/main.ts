@@ -18,8 +18,7 @@ const ring = config.secretsMasterKey
     })
   : undefined;
 const stores = await openIngestStores(config.databaseUrl, ring);
-// Mail is stored encrypted: without the key the webhook refuses it rather than lose it.
-const secret = ring ? (process.env.INGEST_WEBHOOK_SECRET ?? "") : "";
+const secret = process.env.INGEST_WEBHOOK_SECRET ?? "";
 const mailDomain = mailDomainOf(process.env.DOMAIN);
 const ingest = createRuntimeDeps({
   identityUrl: process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
@@ -31,6 +30,8 @@ const ingest = createRuntimeDeps({
   publish: async (event) =>
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event)),
   secret,
+  // Mail is stored encrypted: without the key it is refused for a later delivery.
+  canStoreMail: ring !== undefined,
   mailDomain,
 });
 const app = await createApp(config, { nats, ingest });
@@ -52,9 +53,8 @@ void (async () => {
     }
   }
 })();
-if (!ring) app.log.warn("SECRETS_MASTER_KEY is not set: the inbound webhook refuses all mail");
-else if (!secret)
-  app.log.warn("INGEST_WEBHOOK_SECRET is not set: the inbound webhook refuses all mail");
+if (!secret) app.log.warn("INGEST_WEBHOOK_SECRET is not set: the inbound webhook refuses all mail");
+if (!ring) app.log.warn("SECRETS_MASTER_KEY is not set: inbound mail is answered with 503");
 if (!mailDomain) app.log.warn("DOMAIN is not set: users have no forwarding address");
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 
