@@ -154,7 +154,10 @@ export type RunnerOptions = {
   /** Called with every event routed in process, before delivery (tests, tracing). */
   onEvent?: (event: EventEnvelope) => void;
   /** Called after a consumer service has handled an event. */
-  onDelivered?: (service: "budget" | "rules" | "schedule" | "notify", event: EventEnvelope) => void;
+  onDelivered?: (
+    service: "budget" | "rules" | "schedule" | "notify" | "monitor",
+    event: EventEnvelope,
+  ) => void;
 };
 
 /** Mounts the ten services in this one Node process (ADR 0007). */
@@ -167,6 +170,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
   let sleepJob: ((now: Date) => Promise<unknown>) | undefined;
   let gapCheck: ((now: Date) => Promise<unknown>) | undefined;
   let budgetApp: BudgetApp | undefined;
+  let monitorApp: MonitorApp | undefined;
   let notifyApp: NotifyApp | undefined;
   let scheduleApp: ScheduleApp | undefined;
   let ingestWiring: IngestDeps | undefined;
@@ -186,7 +190,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
   const deliver = async (event: EventEnvelope): Promise<void> => {
     opts.onEvent?.(event);
     const to = (
-      service: "budget" | "rules" | "schedule" | "notify",
+      service: "budget" | "rules" | "schedule" | "notify" | "monitor",
       run: () => Promise<void> | undefined,
     ) => Promise.resolve(run()).then(() => opts.onDelivered?.(service, event));
     const jobs: Array<Promise<void>> = [];
@@ -248,6 +252,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         jobs.push(to("notify", () => notifyApp?.onAnomalyResolved(event)));
         break;
     }
+    if (event.type.startsWith("session.")) {
+      jobs.push(to("monitor", () => monitorApp?.onScheduleSession(event)));
+    }
     const results = await Promise.allSettled(jobs);
     const failed = results.find((r) => r.status === "rejected");
     if (failed) throw (failed as PromiseRejectedResult).reason;
@@ -285,10 +292,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           // Notify starts after schedule; its URL is read lazily as well.
           publishActionItems:
             opts.schedule?.publishActionItems ?? createActionItemPublisher(() => urls.notify),
-          // Only the questions are routed: the other schedule events have no consumer here yet.
+          // Only the questions and the focus session events have a consumer here yet.
           publish: async (event) => {
             await opts.schedule?.publish?.(event);
-            if (event.type.startsWith("ask.")) await deliver(event);
+            if (/^(ask|session)\./.test(event.type)) await deliver(event);
           },
         };
         deps = withSettings;
@@ -452,6 +459,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       }
       if (name === "budget") budgetApp = app as unknown as BudgetApp;
       if (name === "notify") notifyApp = app as unknown as NotifyApp;
+      if (name === "monitor") monitorApp = app as unknown as MonitorApp;
       if (name === "monitor") gapCheck = (app as unknown as MonitorApp).runGapCheck;
       apps.push(app);
       await app.listen({ host: "127.0.0.1", port: opts.ephemeralPorts ? 0 : servicePort(name) });

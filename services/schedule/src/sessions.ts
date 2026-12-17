@@ -203,6 +203,7 @@ export async function startSession(
       sessionId: session.id,
       taskId,
       startedAt: session.startedAt,
+      monitoringProfile: task.monitoringProfile,
     }),
   );
   return { ok: true, session };

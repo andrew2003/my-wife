@@ -11,6 +11,8 @@ const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort(
 const notifyUrl = process.env.NOTIFY_URL ?? `http://localhost:${servicePort("notify")}`;
 /** How often late tasks are looked for; a technical tick, not a user rule. */
 const ACTION_ITEM_TICK_MS = 60_000;
+/** How often ended work sessions are announced; well under the heartbeat gap that follows. */
+const SESSION_END_TICK_MS = 5_000;
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const app = await createApp(config, {
   nats,
@@ -32,10 +34,12 @@ const actionItemTimer = setInterval(
   () => void app.runActionItemJob(new Date()),
   ACTION_ITEM_TICK_MS,
 );
+const sessionEndTimer = setInterval(() => void app.runSessionJob(new Date()), SESSION_END_TICK_MS);
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(actionItemTimer);
+    clearInterval(sessionEndTimer);
     void app.close().then(() => nats.drain());
   });
 }

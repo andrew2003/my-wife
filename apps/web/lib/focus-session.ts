@@ -162,8 +162,10 @@ const post = async (doFetch: FetchLike, url: string, body?: unknown): Promise<bo
   try {
     const res = await doFetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      // Without a body no content type: the server rejects an empty JSON body.
+      ...(body === undefined
+        ? {}
+        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     });
     return res.ok;
   } catch {

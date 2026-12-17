@@ -44,6 +44,7 @@ describe("work sessions", () => {
     expect(res.json().data.session.startedAt).toBe("2026-11-23T08:00:00.000Z");
     expect(events.map((e) => e.type)).toEqual(["task.started", "session.started"]);
     for (const e of events) expect(parseEvent(e).success).toBe(true);
+    expect(events[1]!.payload).toMatchObject({ monitoringProfile: "none" });
 
     advance(20 * MIN);
     const read = await app.inject({ method: "GET", url: `/sessions/${id}`, headers: H });
