@@ -15,6 +15,17 @@ vi.mock("@my-wife/service-kit", async (importOriginal) => ({
   }),
 }));
 
+// The container keeps the ledger in PostgreSQL; this test has no database.
+vi.mock("../src/drizzle-ledger", async () => {
+  const { MemorySampleBudgetStore } = await import("../src/onboarding");
+  return {
+    openBudgetStore: async () => ({
+      store: new MemorySampleBudgetStore(),
+      close: async () => undefined,
+    }),
+  };
+});
+
 describe("budget container (#950)", () => {
   it("subscribes to receipt.test_read in the budget queue group", async () => {
     vi.stubEnv("SESSION_SECRET", "x".repeat(32));

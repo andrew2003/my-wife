@@ -2,6 +2,7 @@ import { loadConfig, servicePort } from "@my-wife/config";
 import { type EventEnvelope } from "@my-wife/contracts";
 import { connectNats, subject } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
+import { openBudgetStore } from "./drizzle-ledger";
 import {
   CONTRACT_SIGNED_SUBJECT,
   createSettingsReader,
@@ -22,8 +23,10 @@ const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const prefix = config.natsSubjectPrefix;
 const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
+const ledger = await openBudgetStore(config.databaseUrl);
 const app = await createApp(config, {
   nats,
+  store: ledger.store,
   publish: (event: EventEnvelope) => {
     nats.publish(subject(prefix, event.type), JSON.stringify(event));
   },
@@ -104,6 +107,9 @@ const owedEventTimer = setInterval(() => {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(owedEventTimer);
-    void app.close().then(() => nats.drain());
+    void app
+      .close()
+      .then(() => nats.drain())
+      .then(() => ledger.close());
   });
 }

@@ -507,8 +507,22 @@ export interface SampleBudgetStore {
   ): Promise<void>;
 }
 
+/**
+ * Who holds an owed event right now. It lives in the process only: a restart releases every
+ * claim, so what was not marked published is owed again.
+ */
+export const createStoreClaims = () => ({
+  announcements: new Set<string>(),
+  overspends: new Set<string>(),
+  exceptions: new Set<string>(),
+});
+export type StoreClaims = ReturnType<typeof createStoreClaims>;
+
 export class MemorySampleBudgetStore implements SampleBudgetStore {
-  private readonly records = new Map<string, SampleBudgetRecord>();
+  constructor(
+    private readonly records = new Map<string, SampleBudgetRecord>(),
+    private readonly held: StoreClaims = createStoreClaims(),
+  ) {}
 
   async find(userId: string) {
     return this.records.get(userId);
@@ -520,24 +534,22 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     return true;
   }
 
-  private readonly claims = new Set<string>();
-
   // Synchronous check-and-set: no await between the test and the write.
   async claimAnnouncement(userId: string) {
     const r = this.records.get(userId);
-    if (!r || r.announced || this.claims.has(userId)) return undefined;
-    this.claims.add(userId);
+    if (!r || r.announced || this.held.announcements.has(userId)) return undefined;
+    this.held.announcements.add(userId);
     return r;
   }
 
   async releaseAnnouncementClaim(userId: string) {
-    this.claims.delete(userId);
+    this.held.announcements.delete(userId);
   }
 
   async markAnnounced(userId: string) {
     const r = this.records.get(userId);
     if (r) r.announced = true;
-    this.claims.delete(userId);
+    this.held.announcements.delete(userId);
   }
 
   async setAccountCode(userId: string, accountId: string, code: string, at: Date) {
@@ -1012,7 +1024,6 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (a) a.resolvedAnnounced = true;
   }
 
-  private readonly overspendClaims = new Set<string>();
   private readonly deferredWeekCloses = new Map<string, DeferredWeekClose>();
 
   async deferWeekClose(deferred: DeferredWeekClose) {
@@ -1161,16 +1172,16 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         o.cycleId === cycleId &&
         o.weekIndex === weekIndex &&
         !o.announced &&
-        !this.overspendClaims.has(o.id),
+        !this.held.overspends.has(o.id),
     );
-    for (const o of owed) this.overspendClaims.add(o.id);
+    for (const o of owed) this.held.overspends.add(o.id);
     return owed;
   }
 
   async releaseOverspendClaims(userId: string, cycleId: string, weekIndex: number) {
     const r = this.records.get(userId);
     for (const o of r?.overspends ?? []) {
-      if (o.cycleId === cycleId && o.weekIndex === weekIndex) this.overspendClaims.delete(o.id);
+      if (o.cycleId === cycleId && o.weekIndex === weekIndex) this.held.overspends.delete(o.id);
     }
   }
 
@@ -1178,8 +1189,6 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     const o = this.records.get(userId)?.overspends.find((x) => x.id === overspendId);
     if (o) o.announced = true;
   }
-
-  private readonly exceptionAnnounceClaims = new Set<string>();
 
   // Synchronous check-and-set: no await between the tests and the write.
   async claimException(userId: string, claim: ExceptionClaim, quota: number, at: Date) {
@@ -1220,16 +1229,16 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         c.state === "applied" &&
         c.fundedVnd > 0 &&
         !c.announced &&
-        !this.exceptionAnnounceClaims.has(c.id),
+        !this.held.exceptions.has(c.id),
     );
-    for (const c of owed) this.exceptionAnnounceClaims.add(c.id);
+    for (const c of owed) this.held.exceptions.add(c.id);
     return owed.map((c) => ({ ...c }));
   }
 
   async releaseExceptionClaims(userId: string, cycleId: string, weekIndex: number) {
     for (const c of this.records.get(userId)?.exceptionClaims ?? []) {
       if (c.cycleId === cycleId && c.weekIndex === weekIndex) {
-        this.exceptionAnnounceClaims.delete(c.id);
+        this.held.exceptions.delete(c.id);
       }
     }
   }
