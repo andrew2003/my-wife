@@ -79,14 +79,17 @@ export type PenaltyDebtRecord = {
   at: string;
   /** Debt carried in from earlier issuances, added to the penalty before allocating. */
   carriedInVnd: number;
+  /** Part of the penalty this record allocates. */
   penaltyVnd: number;
+  /** Set on the record of a raise: the penalty amount after it. */
+  raisedToVnd?: number;
   deductions: SourceDeduction[];
   /** Debt carried out; the balance after this record. */
   shortfallVnd: number;
 };
 
 export interface PenaltyDebtStore {
-  /** Inserts once per penalty; returns false when the penalty already has a record. */
+  /** Inserts once per penalty and raise; returns false when that record already exists. */
   insertOnce(userId: string, record: PenaltyDebtRecord): boolean;
   find(userId: string, penaltyId: string): PenaltyDebtRecord | undefined;
   list(userId: string): readonly PenaltyDebtRecord[];
@@ -98,7 +101,9 @@ export class InMemoryPenaltyDebtStore implements PenaltyDebtStore {
   private readonly rows = new Map<string, PenaltyDebtRecord[]>();
   insertOnce(userId: string, record: PenaltyDebtRecord) {
     const list = this.rows.get(userId) ?? [];
-    if (list.some((r) => r.penaltyId === record.penaltyId)) return false;
+    const same = (r: PenaltyDebtRecord) =>
+      r.penaltyId === record.penaltyId && r.raisedToVnd === record.raisedToVnd;
+    if (list.some(same)) return false;
     list.push(Object.freeze(record));
     this.rows.set(userId, list);
     return true;

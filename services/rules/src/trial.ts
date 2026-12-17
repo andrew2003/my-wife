@@ -129,6 +129,8 @@ export interface TrialStore {
   markDue(userId: string, lines: SettlementLine[]): void;
   /** Adds suspended entries to settle at trial end; an id already present is ignored. */
   addSuspended(userId: string, entries: SuspendedEntry[]): void;
+  /** Sets the amount of a still suspended entry after its penalty was raised. */
+  setSuspendedAmount(userId: string, entryId: string, amountVnd: number): void;
 }
 
 /** Holds the trial and its suspended entries until the penalty ledger has its own store. */
@@ -172,6 +174,10 @@ export class InMemoryTrialStore implements TrialStore {
       list.push({ ...e, status: "suspended", installments: [] });
     }
     this.ledger.set(userId, list);
+  }
+  setSuspendedAmount(userId: string, entryId: string, amountVnd: number) {
+    const e = (this.ledger.get(userId) ?? []).find((x) => x.id === entryId);
+    if (e?.status === "suspended") e.amountVnd = amountVnd;
   }
   entries(userId: string) {
     return this.ledger.get(userId) ?? [];
