@@ -235,7 +235,8 @@ export function buildDayBlocks(
     const latest = sessions
       .filter((x) => x.endedAt !== null)
       .sort((x, y) => Date.parse(y.endedAt as string) - Date.parse(x.endedAt as string))[0];
-    const finishedEarly = !!latest && !completedNaturally(latest);
+    // A late completion reads as done, whatever happened to the session given up before it.
+    const finishedEarly = !task?.completedLate && !!latest && !completedNaturally(latest);
     const { state, minutesLate } = deriveBlockState({
       nowMs,
       startMs,

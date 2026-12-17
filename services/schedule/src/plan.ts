@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, WeekPlannedItem } from "@my-wife/contracts";
+import { todayOf } from "./carry-over";
+import { zoneSetting } from "./review";
 
 export type WeekState = "draft" | "planned" | "active" | "reviewing" | "closed";
 export type TaskPriority = "high" | "normal" | "low";
@@ -23,6 +25,8 @@ export interface PlanTask {
   /** Open `ask.carry_over` question; the task stays on its day until it is answered or expires. */
   pendingAsk: { questionId: string; expiresAt: string } | null;
   parentRecurrenceId: string | null;
+  /** Marked done after it was given up as missed; internal, never sent to clients. */
+  completedLate?: boolean;
 }
 
 export interface PlanSubtask {
@@ -115,6 +119,15 @@ export interface PlanDeps {
   now: () => Date;
   /** First days of the cycles `budget` announced for the user (`cycle.opened`). */
   cycleFirstDays?: (userId: string) => string[];
+  /** The user's IANA time zone; the setting default applies without it. */
+  zoneOf?: (userId: string) => Promise<string>;
+  /** A leave was granted for the task, so it was not missed. */
+  onLeave?: (userId: string, taskId: string) => boolean;
+}
+
+/** The user's local date now. */
+async function localToday(deps: PlanDeps, userId: string): Promise<string> {
+  return todayOf(deps.now(), zoneSetting(await deps.zoneOf?.(userId)));
 }
 
 const DAY_MS = 86_400_000;
@@ -163,18 +176,25 @@ export type TaskResult =
   | { ok: true; task: PlanTask }
   | { ok: false; error: "not_in_plan" | "invalid_state" | "subtasks_open" };
 
+/** Left unstarted past its window on an earlier day. A task without a window is never missed. */
+const missedEarlier = (task: PlanTask, today: string) => task.window !== null && task.day < today;
+
 /**
  * Start: only a task of this user that is still `planned` can be started. The state is claimed
  * before the publish so concurrent calls emit once; a failed publish rolls the claim back.
+ * A task left unstarted on an earlier local day was missed and cannot be started any more.
  */
 export async function startTask(
   deps: PlanDeps,
   userId: string,
   taskId: string,
 ): Promise<TaskResult> {
+  // Read the day first: nothing may be awaited between the state check and the claim.
+  const today = await localToday(deps, userId);
   const task = deps.store.getTask(userId, taskId);
   if (!task) return { ok: false, error: "not_in_plan" };
-  if (task.state !== "planned") return { ok: false, error: "invalid_state" };
+  if (task.state !== "planned" || missedEarlier(task, today))
+    return { ok: false, error: "invalid_state" };
   task.state = "in_progress";
   try {
     await publishStarted(deps, task);
@@ -195,28 +215,39 @@ async function publishStarted(deps: PlanDeps, task: PlanTask) {
   );
 }
 
-/** Tick done. A task ticked while still `planned` passes through `in_progress`. No chat message. */
+/**
+ * Tick done. A task ticked while still `planned` passes through `in_progress`. No chat message.
+ * A missed task (left unstarted or given up) can be ticked late on its own local day only; a
+ * recorded fault stays, as nothing here touches the ledger.
+ */
 export async function completeTask(
   deps: PlanDeps,
   userId: string,
   taskId: string,
 ): Promise<TaskResult> {
+  const today = await localToday(deps, userId);
   const task = deps.store.getTask(userId, taskId);
   if (!task) return { ok: false, error: "not_in_plan" };
   const from = task.state;
-  if (from !== "planned" && from !== "in_progress") return { ok: false, error: "invalid_state" };
+  const allowed =
+    from === "in_progress" ||
+    (from === "planned" && !missedEarlier(task, today)) ||
+    (from === "skipped" && task.day === today && !deps.onLeave?.(userId, taskId));
+  if (!allowed) return { ok: false, error: "invalid_state" };
   // The parent can be completed only when every sub-task is done.
   if (deps.store.subtasksOf(userId, taskId).some((s) => !s.done))
     return { ok: false, error: "subtasks_open" };
   task.state = "done";
+  if (from === "skipped") task.completedLate = true;
   try {
-    if (from === "planned") await publishStarted(deps, task);
+    if (from !== "in_progress") await publishStarted(deps, task);
     const endedAt = deps.now().toISOString();
     await deps.publish(
       envelope(deps, `task-ended-${task.id}`, "task.ended", userId, { taskId, endedAt }),
     );
   } catch (err) {
     task.state = from;
+    delete task.completedLate;
     throw err;
   }
   return { ok: true, task };
