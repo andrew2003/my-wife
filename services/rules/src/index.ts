@@ -10,3 +10,4 @@ export * from "./cycle-contract";
 export * from "./reward";
 export * from "./evidence";
 export * from "./signed-cycle-lock";
+export { createFaultSettingsReader } from "./settings-reader";

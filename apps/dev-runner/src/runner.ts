@@ -38,7 +38,7 @@ import {
   type PushService,
   webhookBaseUrl,
 } from "@my-wife/notify";
-import { createApp as rules, type RulesDeps } from "@my-wife/rules";
+import { createApp as rules, createFaultSettingsReader, type RulesDeps } from "@my-wife/rules";
 import {
   createActionItemPublisher,
   createApp as schedule,
@@ -369,7 +369,14 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         deps = withPublish;
       }
       if (name === "rules") {
-        const withPublish: RulesDeps = { ...deps, publish: publishVia(opts.rules?.publish) };
+        const withPublish: RulesDeps = {
+          ...deps,
+          // Identity starts before rules; its URL is read per request.
+          readFaultSettings:
+            opts.rules?.readFaultSettings ??
+            createFaultSettingsReader({ identityUrl: () => urls.identity }),
+          publish: publishVia(opts.rules?.publish),
+        };
         deps = withPublish;
       }
       if (name === "monitor") {
