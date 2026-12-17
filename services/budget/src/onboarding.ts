@@ -71,6 +71,7 @@ export interface AuditRecord {
     | "anomaly_opened"
     | "anomaly_resolved"
     | "anomaly_closed"
+    | "anomaly_answer_recorded"
     | "debt_opened"
     | "debt_written_off"
     | "debt_settled"
@@ -397,6 +398,16 @@ export interface SampleBudgetStore {
     at: Date,
     by?: "answer" | "deadline",
   ): Promise<"resolved" | "already_resolved" | "not_found" | "not_running">;
+  /**
+   * Keeps the category chosen for an open anomaly that could not be booked yet, with an audit
+   * record. A resolved anomaly or the same choice again changes nothing.
+   */
+  recordAnomalyAnswer(
+    userId: string,
+    anomalyId: string,
+    categoryId: string,
+    at: Date,
+  ): Promise<void>;
   markAnomalyResolvedAnnounced(userId: string, anomalyId: string): Promise<void>;
   /**
    * Remembers that this receipt answered the test check of the user's own account, so it is never
@@ -1043,6 +1054,19 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       },
     );
     return "resolved" as const;
+  }
+
+  async recordAnomalyAnswer(userId: string, anomalyId: string, categoryId: string, at: Date) {
+    const r = this.records.get(userId);
+    const a = r?.anomalies.find((x) => x.id === anomalyId);
+    if (!r || !a || a.state !== "open" || a.answeredCategoryId === categoryId) return;
+    a.answeredCategoryId = categoryId;
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "anomaly_answer_recorded",
+      detail: { anomalyId, categoryId },
+    });
   }
 
   // Synchronous check-and-set, like `resolveAnomaly`.

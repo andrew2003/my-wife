@@ -40,6 +40,8 @@ export interface AnomalyRecord {
   resolvedAnnounced: boolean;
   /** True when the deadline booked it instead of an answer (spec 10 section 7). */
   resolvedByDeadline?: boolean;
+  /** The category the user chose while it could not be booked yet; the job books it first. */
+  answeredCategoryId?: string;
   /** Set when it was closed without booking: it must not, or can no longer, be booked. */
   closedReason?: CloseReason;
 }
@@ -286,6 +288,8 @@ export interface UnknownDeadlineDeps {
  * with room. Time is a parameter. It resolves the anomaly like an answer would (audit record, then
  * `txn.recorded` and `anomaly.resolved` with resolution `deadline:category:<id>`, which tells the
  * user); a failed publish is retried by the next run. With no `want` category nothing is booked.
+ * An anomaly with a kept answer (its reply came while the read could not be checked) is booked
+ * into the chosen category as soon as the check succeeds, whatever its deadline.
  * An anomaly whose read the user rejected is closed instead (`closed:receipt_rejected`). One that
  * cannot be checked stays open and the run fails after the others are done.
  * Then every open anomaly that no reply can book is closed without booking, whatever its
@@ -296,7 +300,9 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
 
   async function run(userId: string, now: Date): Promise<{ booked: number }> {
     const due = ((await deps.store.find(userId))?.anomalies ?? []).filter(
-      (a) => a.state === "open" && Date.parse(a.expiresAt) <= now.getTime(),
+      (a) =>
+        a.state === "open" &&
+        (a.answeredCategoryId !== undefined || Date.parse(a.expiresAt) <= now.getTime()),
     );
     let booked = 0;
     let unchecked: { err: unknown } | undefined;
@@ -316,11 +322,19 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
         await deps.store.closeAnomaly(userId, anomaly.id, now, "receipt_rejected");
         continue;
       }
-      const category = pickWantCategory(
-        record.categories,
-        getCategoryBalances(record),
-        anomaly.receipt.amountVnd,
+      const chosen = offeredCategories(record.categories).find(
+        (c) => c.id === anomaly.answeredCategoryId,
       );
+      // A choice that is no longer offered counts as no answer.
+      const category =
+        chosen ??
+        (Date.parse(anomaly.expiresAt) <= now.getTime()
+          ? pickWantCategory(
+              record.categories,
+              getCategoryBalances(record),
+              anomaly.receipt.amountVnd,
+            )
+          : undefined);
       if (!category) continue;
       const txn = bookAnomalyTransaction(record, anomaly, category, deps.newId());
       const result = await deps.store.resolveAnomaly(
@@ -329,7 +343,7 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
         category.id,
         txn,
         now,
-        "deadline",
+        chosen ? "answer" : "deadline",
       );
       if (result === "resolved") booked += 1;
     }
@@ -341,7 +355,7 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
     const fresh = await deps.store.find(userId);
     for (const a of fresh?.anomalies ?? []) {
       if (a.state !== "resolved" || a.resolvedAnnounced) continue;
-      if (!a.resolvedByDeadline && !a.closedReason) continue;
+      if (!a.resolvedByDeadline && !a.closedReason && !a.answeredCategoryId) continue;
       await announce(userId, a.id, now);
     }
     if (unchecked) throw unchecked.err;
@@ -491,6 +505,19 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
       await announceOpened(event.userId, record, anomaly);
   }
 
+  /** When the check fails, the choice is kept for the deadline job: a chat reply comes once. */
+  async function isRejected(userId: string, anomaly: AnomalyRecord, categoryId: string) {
+    try {
+      return await deps.isReceiptRejected?.(userId, anomaly.receiptId);
+    } catch (err) {
+      const record = await deps.store.find(userId);
+      if (record && offered(record).some((c) => c.id === categoryId)) {
+        await deps.store.recordAnomalyAnswer(userId, anomaly.id, categoryId, deps.now());
+      }
+      throw err;
+    }
+  }
+
   /**
    * The one booking rule of an answer, shared by the chat reply and the web route. A resolved
    * anomaly is never booked again, but events still owed by an earlier failed publish go out.
@@ -507,7 +534,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     let booked: AnswerResult | undefined;
     if (anomaly.state === "open") {
       // Checked before the category: whatever the reply says, a rejected read is never booked.
-      if (await deps.isReceiptRejected?.(userId, anomaly.receiptId)) {
+      if (await isRejected(userId, anomaly, categoryId)) {
         await deps.store.closeAnomaly(userId, anomaly.id, deps.now(), "receipt_rejected");
         await announce(userId, anomaly.id, deps.now());
         return { status: "receipt_rejected" };

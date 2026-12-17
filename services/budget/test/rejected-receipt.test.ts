@@ -77,14 +77,14 @@ async function wired(opts: { wantCategories?: boolean } = {}) {
   };
   const category = async () => (await get()).categories.find((c) => c.kind === "variable")!.id;
 
-  const reply = async (receiptId: string) => {
+  const reply = async (receiptId: string, value?: string) => {
     const anomaly = (await get()).anomalies.find((a) => a.receiptId === receiptId)!;
     await app.onReplyReceived(
       event("notify.reply_received", {
         questionId: anomaly.questionId,
         sourceService: "budget",
         kind: "budget_category",
-        value: await category(),
+        value: value ?? (await category()),
         channel: "telegram",
       }),
     );
@@ -187,6 +187,77 @@ describe("open anomaly from a rejected read (#1020)", () => {
     await act(s);
 
     expect((await s.get()).transactions).toHaveLength(1);
+  });
+});
+
+/**
+ * A chat reply is delivered once and notify then treats the question as answered, so the choice
+ * made while ingest cannot be asked has to be kept.
+ */
+describe("a category reply while ingest is down (#1020)", () => {
+  /** An offered category that the deadline would not pick by itself. */
+  const chosen = async (s: Wired) => {
+    const record = await s.get();
+    const wants = record.categories.filter((c) => c.priority === "want");
+    return record.categories.find((c) => c.kind === "variable" && !wants.slice(0, 1).includes(c))!
+      .id;
+  };
+  const replyWhileDown = async (s: Wired) => {
+    await s.open("r1");
+    const categoryId = await chosen(s);
+    s.ingest.down = true;
+    await s.reply("r1", categoryId).catch(() => undefined);
+    return categoryId;
+  };
+
+  it.each([
+    { name: "before the deadline", hours: 1 },
+    { name: "after the deadline", hours: 24 },
+  ])("books the chosen category once ingest is back, $name", async ({ hours }) => {
+    const s = await wired();
+    const categoryId = await replyWhileDown(s);
+    s.ingest.down = false;
+
+    await s.app.runUnknownDeadlines(at(hours));
+    await s.app.runUnknownDeadlines(at(48));
+
+    expect((await s.get()).transactions.map((t) => t.categoryId)).toEqual([categoryId]);
+    expect(s.resolutions()).toEqual([`category:${categoryId}`]);
+    expect(s.published.filter((e) => e.type === "txn.recorded")).toHaveLength(1);
+  });
+
+  it("books nothing while ingest stays down past the deadline", async () => {
+    const s = await wired();
+    await replyWhileDown(s);
+
+    await s.app.runUnknownDeadlines(at(48));
+
+    expect((await s.get()).transactions).toEqual([]);
+    expect((await s.get()).anomalies[0]!.state).toBe("open");
+  });
+
+  it("books nothing when the read turns out to be rejected", async () => {
+    const s = await wired();
+    await replyWhileDown(s);
+    s.ingest.down = false;
+    s.rejected.add("r1");
+
+    await s.app.runUnknownDeadlines(at(1));
+
+    expect((await s.get()).transactions).toEqual([]);
+    expect(s.resolutions()).toEqual(["closed:receipt_rejected"]);
+  });
+
+  it("keeps the last choice and records it in the audit trail", async () => {
+    const s = await wired();
+    const categoryId = await replyWhileDown(s);
+    await s.reply("r1", categoryId).catch(() => undefined);
+
+    const record = await s.get();
+    expect(record.anomalies[0]!.answeredCategoryId).toBe(categoryId);
+    expect(record.audit.filter((a) => a.action === "anomaly_answer_recorded")).toEqual([
+      expect.objectContaining({ detail: { anomalyId: record.anomalies[0]!.id, categoryId } }),
+    ]);
   });
 });
 
