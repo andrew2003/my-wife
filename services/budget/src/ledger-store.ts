@@ -77,6 +77,8 @@ type Write =
   | "writeOffDebt"
   | "markDebtWrittenOffAnnounced"
   | "settleDebt"
+  | "startCycleClosing"
+  | "markCycleClosingAnnounced"
   | "closeCycle"
   | "markCycleCloseAnnounced";
 
@@ -189,6 +191,9 @@ export function createPersistentBudgetStore(repository: LedgerRepository): Sampl
     writeOffDebt: write("writeOffDebt"),
     markDebtWrittenOffAnnounced: write("markDebtWrittenOffAnnounced"),
     settleDebt: write("settleDebt"),
+    listCycleCloseUsers: async () => over(await repository.readAll()).listCycleCloseUsers(),
+    startCycleClosing: write("startCycleClosing"),
+    markCycleClosingAnnounced: write("markCycleClosingAnnounced"),
     closeCycle: write("closeCycle"),
     markCycleCloseAnnounced: write("markCycleCloseAnnounced"),
   };

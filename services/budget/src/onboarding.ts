@@ -34,6 +34,7 @@ import { acceptsSettlement, unbookableReason, type AnomalyRecord } from "./unkno
 import type { DebtRecord } from "./debts";
 import type {
   LimitAdjustment,
+  SettleExcess,
   OverspendRecord,
   PenaltyDebt,
   DeferredWeekClose,
@@ -76,6 +77,7 @@ export interface AuditRecord {
     | "debt_opened"
     | "debt_written_off"
     | "debt_settled"
+    | "cycle_closing"
     | "cycle_closed"
     | "last_week_excess_settled"
     | "plan_cell_edited"
@@ -135,6 +137,8 @@ export interface SampleBudgetRecord {
   plannedItems: PlannedItem[];
   /** Week indexes whose planned items were published (#307); a week is published once. */
   publishedPlanWeeks: number[];
+  /** The cycle last moved to `closing`; `announced` flips after `cycle.closing` was published. */
+  cycleClosing?: { cycleId: string; announced: boolean };
   /** The surplus split of each closed cycle, with the flags of its two events (MW-065). */
   cycleCloses: CycleCloseRecord[];
   /**
@@ -534,13 +538,21 @@ export interface SampleBudgetStore {
    * Atomically closes a `closing` cycle with its surplus allocation and an audit record. A cycle
    * that is already closed returns `duplicate` and writes nothing.
    */
+  /** Users with a cycle to move on: `running`, `closing`, or with close events still owed. */
+  listCycleCloseUsers(): Promise<string[]>;
+  /**
+   * Atomically moves the running cycle `cycleId` to `closing`, with an audit record. Anything
+   * else is left unchanged.
+   */
+  startCycleClosing(userId: string, cycleId: string, at: Date): Promise<void>;
+  markCycleClosingAnnounced(userId: string): Promise<void>;
   closeCycle(
     userId: string,
     cycleId: string,
     allocation: SurplusAllocation,
     at: Date,
     /** Last-week excess of the cycle: deductions for the next cycle and what stays as debt. */
-    settlement?: { adjustments: LimitAdjustment[]; remainingDebts: PenaltyDebt[] },
+    settle?: SettleExcess,
   ): Promise<"closed" | "duplicate" | "not_closing">;
   markCycleCloseAnnounced(
     userId: string,
@@ -1489,12 +1501,36 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     return "settled" as const;
   }
 
+  async listCycleCloseUsers() {
+    return [...this.records.values()]
+      .filter(
+        (r) =>
+          r.cycle.state === "running" ||
+          r.cycle.state === "closing" ||
+          r.cycleCloses.some((c) => !c.surplusAnnounced || !c.cycleAnnounced),
+      )
+      .map((r) => r.userId);
+  }
+
+  async startCycleClosing(userId: string, cycleId: string, at: Date) {
+    const r = this.records.get(userId);
+    if (!r || r.cycle.id !== cycleId || r.cycle.state !== "running") return;
+    r.cycle.state = "closing";
+    r.cycleClosing = { cycleId, announced: false };
+    r.audit.push({ at: at.toISOString(), userId, action: "cycle_closing", detail: { cycleId } });
+  }
+
+  async markCycleClosingAnnounced(userId: string) {
+    const closing = this.records.get(userId)?.cycleClosing;
+    if (closing) closing.announced = true;
+  }
+
   async closeCycle(
     userId: string,
     cycleId: string,
     allocation: SurplusAllocation,
     at: Date,
-    settlement?: { adjustments: LimitAdjustment[]; remainingDebts: PenaltyDebt[] },
+    settle?: SettleExcess,
   ) {
     const r = this.records.get(userId);
     if (!r || r.cycle.id !== cycleId) return "not_closing" as const;
@@ -1502,9 +1538,13 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (r.cycle.state !== "closing") return "not_closing" as const;
     r.cycle.state = "closed";
     r.cycle.closedAt = at.toISOString();
-    if (settlement) {
+    let carriedExcess: PenaltyDebt[] = [];
+    if (settle) {
+      const settlement = settle(r);
       const owed = r.penaltyDebts.filter((d) => d.cycleId === cycleId);
       if (owed.length > 0) {
+        const kept = new Set(settlement.remainingDebts.map((d) => d.categoryId));
+        carriedExcess = owed.filter((d) => !kept.has(d.categoryId)).map((d) => ({ ...d }));
         r.penaltyDebts = [
           ...r.penaltyDebts.filter((d) => d.cycleId !== cycleId),
           ...settlement.remainingDebts.map((d) => ({ ...d })),
@@ -1528,6 +1568,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       closedAt: at.toISOString(),
       surplusAnnounced: false,
       cycleAnnounced: false,
+      ...(carriedExcess.length > 0 ? { carriedExcess } : {}),
     });
     r.audit.push({
       at: at.toISOString(),

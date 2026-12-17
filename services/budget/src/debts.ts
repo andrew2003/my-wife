@@ -197,11 +197,13 @@ export async function writeOffOverdueReceivables(
   userId: string,
   now: Date,
   bookedAt: Date,
+  /** The instant the receivables must be overdue at; `now` when omitted. */
+  overdueAt: Date = now,
 ): Promise<void> {
   const promptDays = writeOffPromptDays(deps.settings);
   const record = await deps.store.find(userId);
   if (!record || record.cycle.state !== "running") return;
-  for (const debt of receivablesToWriteOff(record.debts, now, promptDays)) {
+  for (const debt of receivablesToWriteOff(record.debts, overdueAt, promptDays)) {
     const fresh = (await deps.store.find(userId)) ?? record;
     const category = debt.fundingCategoryId
       ? fresh.categories.find((c) => c.id === debt.fundingCategoryId)

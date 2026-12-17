@@ -94,6 +94,8 @@ export type Runner = {
   runSleepJob(now: Date): Promise<void>;
   /** Books or closes unknown spend past its deadline with an injected `now`. */
   runUnknownDeadlineJob(now: Date): Promise<void>;
+  /** Closes the budget cycles whose end has passed. */
+  runCycleCloseJob(now: Date): Promise<void>;
   /** Checks missing heartbeats with an injected `now`. */
   runGapCheck(now: Date): Promise<void>;
   stop(): Promise<void>;
@@ -478,6 +480,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     },
     runUnknownDeadlineJob: async (now) => {
       await budgetApp?.runUnknownDeadlines(now);
+    },
+    runCycleCloseJob: async (now) => {
+      await budgetApp?.runDueCycleCloses(now);
     },
     runGapCheck: async (now) => {
       await gapCheck?.(now);

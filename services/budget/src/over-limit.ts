@@ -34,7 +34,10 @@ export interface OverLimitItem {
   deductionVnd: number;
   /** The week whose limit was reduced, or null when nothing was deducted or it became debt. */
   deductedFromWeekIndex: number | null;
-  /** True when the excess is of the last week of the cycle and was recorded as penalty debt. */
+  /**
+   * True when the excess is of the last week of the cycle and was recorded as penalty debt; false
+   * when it was deducted from the first week of the next cycle.
+   */
   penaltyDebt: boolean;
 }
 
@@ -60,15 +63,15 @@ function deductionOfRecord(
  * excess and the deduction it caused; it never changes anything.
  */
 export function buildOverLimitList(record: SampleBudgetRecord): OverLimitItem[] {
+  // Excess moved to the next cycle at the close is no longer a debt but is still this penalty.
+  const carried = record.cycleCloses.flatMap((c) => c.carriedExcess ?? []);
   return record.overspends
     .filter((o) => o.cycleId === record.cycle.id)
     .map((o) => {
-      const deductionVnd = deductionOfRecord(
-        o,
-        record.cycle.weeks,
-        record.limitAdjustments,
-        record.penaltyDebts,
-      );
+      const deductionVnd = deductionOfRecord(o, record.cycle.weeks, record.limitAdjustments, [
+        ...record.penaltyDebts,
+        ...carried,
+      ]);
       const last = o.weekIndex >= record.cycle.weeks;
       return {
         cycleId: o.cycleId,
@@ -80,7 +83,10 @@ export function buildOverLimitList(record: SampleBudgetRecord): OverLimitItem[] 
         excessVnd: o.excessVnd,
         deductionVnd,
         deductedFromWeekIndex: deductionVnd > 0 && !last ? o.weekIndex + 1 : null,
-        penaltyDebt: deductionVnd > 0 && last,
+        penaltyDebt:
+          deductionVnd > 0 &&
+          last &&
+          !carried.some((d) => d.cycleId === o.cycleId && d.categoryId === o.categoryId),
       };
     })
     .sort((a, b) => a.weekIndex - b.weekIndex || a.categoryId.localeCompare(b.categoryId));

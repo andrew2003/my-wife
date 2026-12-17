@@ -8,7 +8,7 @@ import {
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { contingencyBalanceOf, CONTINGENCY_SHORT_CODE } from "./exceptions";
 import { getCategoryBalances } from "./transactions";
-import { settleLastWeekExcess } from "./overspend";
+import { settleLastWeekExcess, type PenaltyDebt, type SettleExcess } from "./overspend";
 
 /** The surplus split of a closed cycle with the flags of its two events. */
 export interface CycleCloseRecord {
@@ -19,6 +19,11 @@ export interface CycleCloseRecord {
   surplusAnnounced: boolean;
   /** False until `cycle.closed` was published. */
   cycleAnnounced: boolean;
+  /**
+   * Last-week excess deducted from the next cycle instead of staying penalty debt, so the closed
+   * week still reports it. Absent when nothing was carried.
+   */
+  carriedExcess?: PenaltyDebt[];
 }
 
 type Settings = Partial<Record<SettingKey, unknown>>;
@@ -94,7 +99,7 @@ export interface CycleCloserDeps {
   publish: (event: EventEnvelope) => void | Promise<void>;
   readSettings?: (userId: string) => Promise<Settings>;
   /**
-   * Categories of the user's next cycle, when it exists. The last-week excess of the closing
+   * Overrides the categories of the next cycle, by default those of the stored next draft. The last-week excess of the closing
    * cycle is deducted from the first week of the same category there (matched by short code);
    * without a next cycle, or without that category, it stays penalty debt (spec 10 section 8).
    */
@@ -167,12 +172,17 @@ export function createCycleCloser(deps: CycleCloserDeps) {
       ...splitSurplus(totalVnd, cfg.savingsPercent, cfg.futurePurchasesPercent),
       remainderTarget: cfg.remainderTarget,
     };
-    const settlement = settleLastWeekExcess(
-      record.penaltyDebts.filter((d) => d.cycleId === cycleId),
-      record.categories.map((c) => ({ categoryId: c.id, shortCode: c.shortCode })),
-      await deps.findNextCycleCategories?.(userId),
-    );
-    const stored = await deps.store.closeCycle(userId, cycleId, allocation, deps.now(), settlement);
+    const found = await deps.findNextCycleCategories?.(userId);
+    const refs = (categories: typeof record.categories) =>
+      categories.map((c) => ({ categoryId: c.id, shortCode: c.shortCode }));
+    // Read inside the atomic close, so a draft created meanwhile is not missed.
+    const settle: SettleExcess = (current) =>
+      settleLastWeekExcess(
+        current.penaltyDebts.filter((d) => d.cycleId === cycleId),
+        refs(current.categories),
+        found ?? (current.nextDraft && refs(current.nextDraft.categories)),
+      );
+    const stored = await deps.store.closeCycle(userId, cycleId, allocation, deps.now(), settle);
     if (stored === "not_closing") return { ok: false, error: { code: "budget.cycle_not_closing" } };
     const announced = await announce(userId, cycleId);
     return { ok: true, data: announced ?? allocation };
