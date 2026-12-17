@@ -41,7 +41,7 @@ describe("prepareDemoLogin", () => {
     });
     login = result;
     expect(result !== undefined).toBe(enabled);
-    expect(await store.countUsers()).toBe(enabled ? 1 : 0);
+    expect(await store.countUsers()).toBe(enabled ? 2 : 0);
   });
 
   it("throws at startup in production and seeds nothing", async () => {

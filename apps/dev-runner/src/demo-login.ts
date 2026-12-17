@@ -6,10 +6,12 @@ import {
   demoStateStoreFromEnv,
   ensureDemoState,
 } from "./demo-state";
+import { DEMO_ONBOARDING_USER_ID, seedOnboardingAccount } from "./demo-onboarding";
 import { sign } from "./e2e-session";
 
 export const DEMO_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000d3";
 export const DEMO_LOGIN_PORT = 4100;
+const DEMO_ONBOARDING_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000e2";
 const SESSION_DAYS = 30;
 const COOKIE = "mw_session";
 
@@ -29,11 +31,12 @@ export type DemoLoginOptions = {
 };
 
 /**
- * Manual demo sign-in (#292): with DEMO_LOGIN=1 it resets the demo user in the given store,
- * saves one session and serves GET /demo-login on 127.0.0.1, which sets that session as the
- * normal `mw_session` cookie and redirects to WEB_URL. Returns undefined when the flag is
- * unset. Throws at startup when NODE_ENV is production. The cookie value is only ever sent
- * in the Set-Cookie header of that response and is never logged.
+ * Manual demo sign-in (#292): with DEMO_LOGIN=1 it resets the demo accounts in the given store,
+ * saves one session each and serves GET /demo-login (the demo user) and GET
+ * /demo-login/onboarding (the account before first-time setup) on 127.0.0.1. Each sets that
+ * session as the normal `mw_session` cookie and redirects to WEB_URL. Returns undefined when
+ * the flag is unset. Throws at startup when NODE_ENV is production. A cookie value is only
+ * ever sent in the Set-Cookie header of that response and is never logged.
  */
 export async function prepareDemoLogin(opts: DemoLoginOptions): Promise<DemoLogin | undefined> {
   const { env, store, secret, now } = opts;
@@ -44,25 +47,42 @@ export async function prepareDemoLogin(opts: DemoLoginOptions): Promise<DemoLogi
   const webUrl = new URL(env.WEB_URL ?? "http://localhost:3000").toString();
 
   await ensureDemoState({ store, world: createDemoWorld(demoStateStoreFromEnv(env)), now });
+  await seedOnboardingAccount(store, now);
   const expiresAt = new Date(now.getTime() + SESSION_DAYS * 86_400_000);
-  await store.saveSession({
-    id: DEMO_SESSION_ID,
-    userId: DEMO_USER_ID,
-    createdAt: now.toISOString(),
-    expiresAt: expiresAt.toISOString(),
-    revokedAt: null,
-  });
   const exp = Math.floor(expiresAt.getTime() / 1000);
-  const value = sign({ sub: DEMO_USER_ID, sid: DEMO_SESSION_ID, exp }, secret);
+  const session = async (userId: string, id: string) => {
+    await store.saveSession({
+      id,
+      userId,
+      createdAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      revokedAt: null,
+    });
+    return sign({ sub: userId, sid: id, exp }, secret);
+  };
+  const logins = [
+    { path: "/demo-login", value: await session(DEMO_USER_ID, DEMO_SESSION_ID), to: webUrl },
+    {
+      path: "/demo-login/onboarding",
+      value: await session(DEMO_ONBOARDING_USER_ID, DEMO_ONBOARDING_SESSION_ID),
+      // Where the Google sign-in sends an account that is still in setup.
+      to: `${webUrl.replace(/\/$/, "")}/onboarding`,
+    },
+  ];
 
   const app = Fastify({ logger: false });
-  app.get("/demo-login", async (_req, reply) => {
-    const maxAge = SESSION_DAYS * 86_400;
-    return reply
-      .header("set-cookie", `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`)
-      .header("cache-control", "no-store")
-      .redirect(webUrl, 302);
-  });
+  for (const { path, value, to } of logins) {
+    app.get(path, async (_req, reply) => {
+      const maxAge = SESSION_DAYS * 86_400;
+      return reply
+        .header(
+          "set-cookie",
+          `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`,
+        )
+        .header("cache-control", "no-store")
+        .redirect(to, 302);
+    });
+  }
   await app.listen({ host: "127.0.0.1", port: opts.port ?? DEMO_LOGIN_PORT });
   const address = app.server.address();
   const port = typeof address === "object" && address ? address.port : DEMO_LOGIN_PORT;

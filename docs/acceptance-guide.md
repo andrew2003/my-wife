@@ -59,6 +59,9 @@ xdg-open http://localhost:4100/demo-login             # 5. sign in as the demo a
 - The runner resets the demo user in its own in-memory store at startup. The demo state is the
   user `demo@example.test` (locale `vi`) with a running four-week budget cycle, a sample day
   schedule, a wake and a bedtime routine, and emulated chat channels.
+- A second made-up account, `newcomer@example.test` (locale `vi`), is in state `onboarding` with no
+  setup step recorded. Open `http://localhost:4100/demo-login/onboarding` to sign in as it and land
+  on `/onboarding`. Restarting step 3 puts it back to the start of setup.
 - Rebuild the demo state at any time by stopping step 3 and starting it again; `pnpm demo:reset`
   previews it.
 - For English, build the web app with `UI_LANGUAGE=en pnpm --filter @my-wife/web build` (pages are
