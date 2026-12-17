@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import { ConsentKindSchema, type EventEnvelope } from "@my-wife/contracts";
+import {
+  ConsentGrantResponseSchema,
+  ConsentKindSchema,
+  type EventEnvelope,
+} from "@my-wife/contracts";
 import {
   createApp,
   createConsentStore,
@@ -46,6 +50,30 @@ describe("consents", () => {
     const { app } = setup();
     const res = await check(app, "email");
     expect(res.json().data).toMatchObject({ kind: "email", granted: false });
+  });
+
+  it("answers a camera grant with the contract body", async () => {
+    const { app } = setup();
+    const res = await grant(app, "camera");
+    expect(res.statusCode).toBe(200);
+    expect(ConsentGrantResponseSchema.parse(res.json())).toEqual(res.json());
+    expect(res.json().data.consent).toEqual({
+      kind: "camera",
+      textVersion: 1,
+      grantedAt: "2026-01-01T00:00:00.000Z",
+      revokedAt: null,
+    });
+  });
+
+  it("answers an outdated text version with the contract body", async () => {
+    const { app, events } = setup({ camera: 2 });
+    const res = await grant(app, "camera", 1);
+    expect(res.statusCode).toBe(409);
+    expect(ConsentGrantResponseSchema.parse(res.json())).toEqual({
+      ok: false,
+      error: { code: "identity.consent_text_outdated" },
+    });
+    expect(events).toHaveLength(0);
   });
 
   it("grants, lists and emits consent.granted", async () => {

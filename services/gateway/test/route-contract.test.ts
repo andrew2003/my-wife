@@ -21,7 +21,9 @@ import {
   AnswerUnknownExpenseResponseSchema,
   BankSenderMapResponseSchema,
   BudgetOverviewResponseSchema,
+  ConsentGrantResponseSchema,
   ConsentListResponseSchema,
+  ConsentRequestSchema,
   ConfirmChannelRequestSchema,
   ConfirmChannelResponseSchema,
   ConnectDiscordBotRequestSchema,
@@ -253,7 +255,18 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/settings/time-zone-switch", "identity"),
   r("GET", "/api/sender-map", "identity", BankSenderMapResponseSchema, { entries: [] }),
   r("GET", "/api/consents", "identity", ConsentListResponseSchema, { consents: [] }),
-  r("POST", "/api/consents", "identity"),
+  {
+    ...r("POST", "/api/consents", "identity", ConsentGrantResponseSchema, {
+      consent: {
+        kind: "camera",
+        textVersion: 1,
+        grantedAt: "2026-12-17T03:00:00.000Z",
+        revokedAt: null,
+      },
+    }),
+    request: { schema: ConsentRequestSchema, body: { kind: "camera", textVersion: 1 } },
+    errors: [{ status: 409, error: { code: "identity.consent_text_outdated" } }],
+  },
   r("DELETE", "/api/consents/:kind", "identity"),
   r("GET", "/api/onboarding/checklist", "identity"),
   r("GET", "/api/onboarding/progress", "identity", SetupProgressResponseSchema, {
