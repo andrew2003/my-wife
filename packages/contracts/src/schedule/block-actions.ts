@@ -21,8 +21,23 @@ export const SessionViewSchema = z.object({
       remainingSeconds: z.number().int().nonnegative(),
     })
     .nullable(),
+  /** The running user pause; the work clock stands still until it is resumed or `endsAt` passes. */
+  pause: z.object({ startedAt: IsoDateTimeSchema, endsAt: IsoDateTimeSchema }).nullable().default(null),
   serverNow: IsoDateTimeSchema,
 });
+
+/** `POST /sessions/:id/pause` and `POST /sessions/:id/resume`: no body. */
+export const PauseSessionResponseSchema = okOrError(z.object({ session: SessionViewSchema }));
+export const ResumeSessionResponseSchema = PauseSessionResponseSchema;
+
+/** 409 refusals of the two routes. */
+export const PAUSE_SESSION_ERROR_CODES = [
+  /** The user's `monitor.breaks_per_day` pauses of today are used up. */
+  "break.quota_exceeded",
+  "break.already_running",
+  "schedule.session_invalid_state",
+] as const;
+export const RESUME_SESSION_ERROR_CODES = ["break.not_running"] as const;
 
 /** `POST /tasks/:id/finish-early`: no body. `:id` is the occurrence id of `GET /timetable-rows/day/:date`. */
 export const FinishEarlyResponseSchema = okOrError(

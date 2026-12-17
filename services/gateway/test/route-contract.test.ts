@@ -76,6 +76,8 @@ import {
   DaysResponseSchema,
   FinishEarlyResponseSchema,
   LeaveResponseSchema,
+  PauseSessionResponseSchema,
+  ResumeSessionResponseSchema,
   WeeklyReviewResponseSchema,
   SyncStatusResponseSchema,
   UpdateSettingRequestSchema,
@@ -272,6 +274,23 @@ const BANK_MAIL_SETTING = {
 };
 
 /** Every route named in docs/web-data-map.md, with the service the data map says serves it. */
+const pausedSession = {
+  session: {
+    id: "s1",
+    taskId: "t1",
+    startedAt: "2026-11-28T02:00:00.000Z",
+    durationMinutes: 25,
+    endedAt: null,
+    plannedEndAt: "2026-11-28T02:25:00.000Z",
+    remainingSeconds: 900,
+    phase: "work",
+    monitoringPaused: true,
+    break: null,
+    pause: { startedAt: "2026-11-28T02:10:00.000Z", endsAt: "2026-11-28T02:20:00.000Z" },
+    serverNow: "2026-11-28T02:12:00.000Z",
+  },
+};
+
 const WEB_ROUTES: WebRoute[] = [
   // gateway and identity
   r("GET", "/api/me", "gateway", SessionResponseSchema, sessionData),
@@ -775,6 +794,8 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/sessions/active", "schedule"),
   r("GET", "/api/sessions/:id", "schedule"),
   r("POST", "/api/sessions/:id/stop", "schedule"),
+  r("POST", "/api/sessions/:id/pause", "schedule", PauseSessionResponseSchema, pausedSession),
+  r("POST", "/api/sessions/:id/resume", "schedule", ResumeSessionResponseSchema, pausedSession),
   r("GET", "/api/wake/today", "schedule"),
   r("GET", "/api/weeks/current", "schedule", CurrentWeekResponseSchema, {
     week: { id: "w1", firstDay: "2026-11-23", state: "active" },

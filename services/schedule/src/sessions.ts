@@ -22,7 +22,27 @@ export interface WorkSession {
   endAnnounced: boolean;
   /** Break that follows if the pomodoro runs to its planned end; fixed at start from user settings. */
   pomodoroBreak: BreakPlan;
+  /** User pauses of the work clock, oldest first. */
+  pauses?: SessionPause[];
 }
+
+export interface SessionPause {
+  startedAt: string;
+  /** UTC ISO time of the resume or stop; null while nobody closed it. */
+  endedAt: string | null;
+  /** The longest the pause may last (`monitor.break_max_minutes` at its start). */
+  endsAt: string;
+}
+
+/** The pause that holds the clock at `atMs`: not closed and not past its longest length. */
+const runningPause = (s: WorkSession, atMs: number) =>
+  s.pauses?.find((p) => p.endedAt === null && atMs < Date.parse(p.endsAt));
+
+/** Total length of the pauses that are over at `atMs`; a running one is not counted yet. */
+const pausedMs = (s: WorkSession, atMs: number) =>
+  (s.pauses ?? [])
+    .filter((p) => p !== runningPause(s, atMs))
+    .reduce((sum, p) => sum + Date.parse(p.endedAt ?? p.endsAt) - Date.parse(p.startedAt), 0);
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic below. */
 export interface SessionStore {
@@ -62,8 +82,9 @@ export interface SessionView {
   plannedEndAt: string;
   remainingSeconds: number;
   phase: "work" | "break" | "done";
-  /** True during the break that follows a completed pomodoro; this is never a fault. */
+  /** True during a user pause and the break after a completed pomodoro; this is never a fault. */
   monitoringPaused: boolean;
+  pause: { startedAt: string; endsAt: string } | null;
   break: {
     kind: BreakKind;
     startedAt: string;
@@ -74,22 +95,38 @@ export interface SessionView {
   serverNow: string;
 }
 
-const plannedEndMs = (s: WorkSession) => Date.parse(s.startedAt) + s.durationMinutes * MINUTE_MS;
+/** The planned end as known at `atMs`: it moves later by every pause that is over by then. */
+const plannedEndMs = (s: WorkSession, atMs: number) =>
+  Date.parse(s.startedAt) + s.durationMinutes * MINUTE_MS + pausedMs(s, atMs);
 
 export const completedNaturally = (s: WorkSession) =>
-  s.endedAt !== null && Date.parse(s.endedAt) >= plannedEndMs(s);
+  s.endedAt !== null && Date.parse(s.endedAt) >= plannedEndMs(s, Date.parse(s.endedAt));
+
+/** When the session ended, or is planned to end as known at `atMs`. */
+export const sessionEndMs = (s: WorkSession, atMs: number) =>
+  s.endedAt !== null ? Date.parse(s.endedAt) : plannedEndMs(s, atMs);
+
+/** Length of an ended session without its pauses. */
+export const workedMs = (s: WorkSession) => {
+  const end = Date.parse(s.endedAt ?? s.startedAt);
+  return end - Date.parse(s.startedAt) - pausedMs(s, end);
+};
 
 /** Derives the remaining time from the stored start and duration at `now`. */
 export function viewSession(s: WorkSession, now: Date): SessionView {
-  const breakStartMs = plannedEndMs(s);
+  const pause = s.endedAt === null ? runningPause(s, now.getTime()) : undefined;
+  const breakStartMs = plannedEndMs(s, now.getTime());
+  /** A running pause freezes the clock at its start. */
+  const clockMs = pause ? Date.parse(pause.startedAt) : now.getTime();
   const breakEndMs = breakStartMs + s.pomodoroBreak.minutes * MINUTE_MS;
-  const reached = now.getTime() >= breakStartMs;
+  const reached = clockMs >= breakStartMs;
   const stoppedEarly = s.endedAt !== null && !completedNaturally(s);
   const hasBreak = reached && !stoppedEarly;
   const onBreak = hasBreak && now.getTime() < breakEndMs;
   return {
     phase: onBreak ? "break" : hasBreak || stoppedEarly ? "done" : "work",
-    monitoringPaused: onBreak,
+    monitoringPaused: onBreak || pause !== undefined,
+    pause: pause ? { startedAt: pause.startedAt, endsAt: pause.endsAt } : null,
     break: hasBreak
       ? {
           kind: s.pomodoroBreak.kind,
@@ -103,11 +140,9 @@ export function viewSession(s: WorkSession, now: Date): SessionView {
     startedAt: s.startedAt,
     durationMinutes: s.durationMinutes,
     endedAt: s.endedAt,
-    plannedEndAt: new Date(plannedEndMs(s)).toISOString(),
+    plannedEndAt: new Date(breakStartMs).toISOString(),
     serverNow: now.toISOString(),
-    remainingSeconds: s.endedAt
-      ? 0
-      : Math.max(0, Math.ceil((plannedEndMs(s) - now.getTime()) / 1000)),
+    remainingSeconds: s.endedAt ? 0 : Math.max(0, Math.ceil((breakStartMs - clockMs) / 1000)),
   };
 }
 
@@ -201,7 +236,9 @@ export async function stopSession(
   if (!s) return { ok: false, error: "not_found" };
   if (s.endedAt === null) {
     const nowMs = deps.plan.now().getTime();
-    s.endedAt = new Date(Math.min(nowMs, plannedEndMs(s))).toISOString();
+    const pause = runningPause(s, nowMs);
+    if (pause) pause.endedAt = new Date(nowMs).toISOString();
+    s.endedAt = new Date(Math.min(nowMs, plannedEndMs(s, nowMs))).toISOString();
   }
   await announceEnd(deps, s);
   return { ok: true, session: s };
@@ -217,8 +254,9 @@ export async function runSessionJob(
 ): Promise<{ ended: string[]; failed: string[] }> {
   const result = { ended: [] as string[], failed: [] as string[] };
   for (const s of deps.sessions.all()) {
-    if (s.endedAt === null && plannedEndMs(s) <= now.getTime()) {
-      s.endedAt = new Date(plannedEndMs(s)).toISOString();
+    const at = now.getTime();
+    if (s.endedAt === null && !runningPause(s, at) && plannedEndMs(s, at) <= at) {
+      s.endedAt = new Date(plannedEndMs(s, at)).toISOString();
     }
     if (s.endedAt === null || s.endAnnounced) continue;
     try {
@@ -228,6 +266,106 @@ export async function runSessionJob(
     }
   }
   return result;
+}
+
+export interface PauseLimits {
+  /** `monitor.breaks_per_day` */
+  perDay: number;
+  /** `monitor.break_max_minutes` */
+  maxMinutes: number;
+  /** The user's calendar day of an instant; the quota counts per such day. */
+  dayOf(at: Date): string;
+}
+
+export type PauseResult =
+  | { ok: true; session: WorkSession }
+  | {
+      ok: false;
+      error:
+        | "not_found"
+        | "invalid_state"
+        | "break.already_running"
+        | "break.quota_exceeded"
+        | "break.not_running";
+    };
+
+/**
+ * Stops the work clock. Only while the work time runs, and at most `perDay` times a day across
+ * the user's sessions. The pause is stored before its event and removed if publishing fails.
+ */
+export async function pauseSession(
+  deps: SessionDeps,
+  userId: string,
+  id: string,
+  limits: PauseLimits,
+): Promise<PauseResult> {
+  const s = deps.sessions.get(userId, id);
+  if (!s) return { ok: false, error: "not_found" };
+  const now = deps.plan.now();
+  const nowMs = now.getTime();
+  if (s.endedAt !== null) return { ok: false, error: "invalid_state" };
+  if (runningPause(s, nowMs)) return { ok: false, error: "break.already_running" };
+  if (plannedEndMs(s, nowMs) <= nowMs) return { ok: false, error: "invalid_state" };
+  const today = limits.dayOf(now);
+  const used = deps.sessions
+    .all()
+    .filter((o) => o.userId === userId)
+    .flatMap((o) => o.pauses ?? [])
+    .filter((p) => limits.dayOf(new Date(p.startedAt)) === today).length;
+  if (used >= limits.perDay) return { ok: false, error: "break.quota_exceeded" };
+  const pause: SessionPause = {
+    startedAt: now.toISOString(),
+    endedAt: null,
+    endsAt: new Date(nowMs + limits.maxMinutes * MINUTE_MS).toISOString(),
+  };
+  // A pause that ran out is closed at its longest length, so only one is ever open.
+  for (const p of s.pauses ?? []) p.endedAt ??= p.endsAt;
+  const pauses = (s.pauses ??= []);
+  pauses.push(pause);
+  try {
+    await deps.plan.publish(
+      envelope(deps.plan, `session-paused-${s.id}-${pauses.length}`, "session.paused", userId, {
+        sessionId: s.id,
+        taskId: s.taskId,
+        pausedAt: pause.startedAt,
+        resumeBy: pause.endsAt,
+      }),
+    );
+  } catch (err) {
+    pauses.splice(pauses.indexOf(pause), 1);
+    throw err;
+  }
+  return { ok: true, session: s };
+}
+
+/** Restarts the clock; a resume after the longest length credits only that length. */
+export async function resumeSession(
+  deps: SessionDeps,
+  userId: string,
+  id: string,
+): Promise<PauseResult> {
+  const s = deps.sessions.get(userId, id);
+  if (!s) return { ok: false, error: "not_found" };
+  const pause = s.endedAt === null ? s.pauses?.find((p) => p.endedAt === null) : undefined;
+  if (!pause) return { ok: false, error: "break.not_running" };
+  const resumedMs = Math.min(deps.plan.now().getTime(), Date.parse(pause.endsAt));
+  const resumedAt = new Date(resumedMs).toISOString();
+  pause.endedAt = resumedAt;
+  try {
+    await deps.plan.publish(
+      envelope(
+        deps.plan,
+        `session-resumed-${s.id}-${s.pauses!.indexOf(pause) + 1}`,
+        "session.resumed",
+        userId,
+        { sessionId: s.id, taskId: s.taskId, resumedAt },
+      ),
+    );
+  } catch (err) {
+    pause.endedAt = null;
+    throw err;
+  }
+  return { ok: true, session: s };
 }
 
 export type FinishEarlyResult =

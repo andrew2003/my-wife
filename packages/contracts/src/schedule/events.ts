@@ -38,6 +38,12 @@ export const scheduleEvents = {
   "task.overdue": taskRef.extend({ dueDay: IsoDateSchema }),
   "session.started": sessionRef.extend({ startedAt: IsoDateTimeSchema }),
   "session.ended": sessionRef.extend({ endedAt: IsoDateTimeSchema }),
+  /** A user pause (ADR 0086); it is over at `resumeBy` even without `session.resumed`. */
+  "session.paused": sessionRef.extend({
+    pausedAt: IsoDateTimeSchema,
+    resumeBy: IsoDateTimeSchema,
+  }),
+  "session.resumed": sessionRef.extend({ resumedAt: IsoDateTimeSchema }),
   "rhythm.morning_due": z.object({ date: IsoDateSchema }),
   "rhythm.evening_due": z.object({ date: IsoDateSchema }),
   "special_mode.started": z.object({
