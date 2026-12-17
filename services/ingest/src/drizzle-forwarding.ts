@@ -57,9 +57,9 @@ const toSetting = (row: typeof bankMailSetting.$inferSelect): BankMailSetting =>
   };
 };
 
-type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
+export type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
 
-function scoped(db: NodePgDatabase) {
+export function scoped(db: NodePgDatabase) {
   return <T>(setting: string, value: string, fn: (tx: Tx) => Promise<T>): Promise<T> =>
     db.transaction(async (tx) => {
       await tx.execute(sql.raw("SET LOCAL ROLE ingest_app"));

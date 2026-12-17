@@ -14,6 +14,8 @@ export {
   type ForwardingAddressStore,
 } from "./forwarding-address";
 export { openForwardingStores, createDrizzleForwardingStores } from "./drizzle-forwarding";
+export { openIngestStores, createDrizzleReceiptStore } from "./drizzle-receipts";
+export { parseKeyring, type Keyring } from "./sealed";
 export { IdentityUnavailableError, type IdentityFetch } from "./identity-client";
 export { createRuntimeDeps, type RuntimeOptions } from "./runtime";
 export {
@@ -24,7 +26,7 @@ export {
   type PendingConfirmation,
 } from "./forwarding";
 export { assertTransition, canTransition } from "./receipt-state";
-export { MemoryIngestStore, type IngestStore, type ReceiptRecord } from "./store";
+export { MemoryIngestStore, type IngestStore, type RawMail, type ReceiptRecord } from "./store";
 export {
   BASIC_BANK_TEMPLATE,
   FOREIGN_CARD_TEMPLATE,

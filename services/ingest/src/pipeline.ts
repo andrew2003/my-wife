@@ -225,6 +225,19 @@ export async function processInbound(
     return finish({ ...authed, state: "duplicate" });
   }
 
+  // Archived before anything is decided or announced, so no booked receipt lacks its mail.
+  await deps.store.saveRawMail({
+    receiptId,
+    userId: user.userId,
+    messageId,
+    sender: from,
+    receivedAt: base.receivedAt,
+    sizeBytes: base.sizeBytes,
+    dkimResult: authed.dkimResult,
+    subject,
+    body,
+  });
+
   // 3. Fingerprint the template; an unmapped sender or unknown layout is not parsed.
   const fingerprint = fingerprintTemplate({ sender: from, subject, body });
   const staticTemplate = entry

@@ -40,7 +40,7 @@ export function createRuntimeDeps(options: RuntimeOptions): IngestDeps {
     bankMail: options.bankMail,
     accounts: createBudgetClient({ budgetUrl: options.budgetUrl, fetch: options.budgetFetch }),
     testReadTimeout: (userId) => identity.testReadTimeoutMinutes(userId),
-    // Learned layouts do not outlive the process, like the receipts.
+    // TODO: learned layouts do not outlive the process yet, unlike the receipts.
     learning: { templates: new MemoryTemplateStore() },
     mailDomain: options.mailDomain,
     verifyDkim: options.verifyDkim ?? createMailauthVerifier(),
