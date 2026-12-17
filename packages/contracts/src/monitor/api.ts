@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApiErrorSchema, IdSchema, IsoDateTimeSchema, okOrError } from "../common";
+import { BlockFaultTypeSchema, HardSignalSchema } from "../rules/enums";
 import {
   MonitoringProfileSchema,
   MonitorErrorCodeSchema,
@@ -46,10 +47,26 @@ export const GiveReasonRequestSchema = z.object({
 });
 export const StartBreakRequestSchema = z.object({ sessionId: IdSchema });
 
+/** The hard signals a reason ticket can be opened for. */
+export const TicketSignalSchema = z.enum([
+  ...HardSignalSchema.options,
+  ...BlockFaultTypeSchema.options,
+]);
+export type TicketSignal = z.infer<typeof TicketSignalSchema>;
+
 /**
  * `GET /tickets/open`: the signed-in user's reason ticket that can still be answered and is due
- * first, or `null`. `answerBy` is the server time the current stage of the urgent escalation ends.
+ * first, or `null`. `answerBy` is the server time the current stage of the urgent escalation ends;
+ * `signal` is what opened the ticket.
  */
 export const OpenReasonTicketResponseSchema = okOrError(
-  z.object({ ticket: z.object({ id: IdSchema, answerBy: IsoDateTimeSchema }).nullable() }),
+  z.object({
+    ticket: z
+      .object({
+        id: IdSchema,
+        answerBy: IsoDateTimeSchema,
+        signal: TicketSignalSchema.optional(),
+      })
+      .nullable(),
+  }),
 );
