@@ -216,6 +216,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     publish: deps.publish ?? (() => undefined),
     now,
     cycleFirstDays: (userId) => ledgers.cycleFirstDays(userId),
+    zoneOf: async (userId) => zoneSetting((await readSettings(userId))["calendar.time_zone"]),
   };
   const timetableRows = deps.timetableRows ?? createTimetableRows();
   app.decorate(
@@ -250,7 +251,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const id = headers["x-user-id"];
     return typeof id === "string" && id ? id : undefined;
   };
-  const taskView = ({ userId: _userId, ...task }: PlanTask) => task;
+  const taskView = ({ userId: _userId, completedLate: _late, ...task }: PlanTask) => task;
 
   app.post("/tasks", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -928,6 +929,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     leaves: deps.leaveStore ?? createMemoryLeaveStore(),
     readSettings: readSettings as (userId: string) => Promise<Record<string, unknown>>,
   };
+  plan.onLeave = (userId, taskId) => leaveDeps.leaves.all(userId).some((l) => l.taskId === taskId);
   /** Ask for leave: only before the block starts; monitored blocks count against the weekly limit. */
   app.post("/tasks/:id/leave", async (req, reply) => {
     const userId = userOf(req.headers);
