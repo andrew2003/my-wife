@@ -150,6 +150,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     now,
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),
+    readSettings: deps.readSettings,
   });
   const recordRefundOrTransfer = createRefundTransferHandler({
     store,

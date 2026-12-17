@@ -67,6 +67,8 @@ type Write =
   | "recordAnomalyAnswer"
   | "closeWeek"
   | "reclassifyTransaction"
+  | "allocateByDeadline"
+  | "markAllocationAnnounced"
   | "applyWeekRecompute"
   | "markOverspendAnnounced"
   | "claimException"
@@ -182,6 +184,8 @@ export function createPersistentBudgetStore(repository: LedgerRepository): Sampl
     recordAnomalyAnswer: write("recordAnomalyAnswer"),
     closeWeek: write("closeWeek"),
     reclassifyTransaction: write("reclassifyTransaction"),
+    allocateByDeadline: write("allocateByDeadline"),
+    markAllocationAnnounced: write("markAllocationAnnounced"),
     applyWeekRecompute: write("applyWeekRecompute"),
     markOverspendAnnounced: write("markOverspendAnnounced"),
     claimException: write("claimException"),

@@ -30,6 +30,7 @@ import {
   type AccountInput,
 } from "./account-changes";
 import { isGapSpend, type TransactionRecord } from "./transactions";
+import { applyDeadlineAllocation, canBeAllocated } from "./deadline-allocation";
 import { acceptsSettlement, unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
 import type {
@@ -89,6 +90,7 @@ export interface AuditRecord {
     | "last_week_excess_settled"
     | "plan_cell_edited"
     | "transaction_reclassified"
+    | "transaction_allocated_by_deadline"
     | "overspend_recomputed"
     | "surplus_corrected"
     | "next_cycle_draft_created"
@@ -445,8 +447,22 @@ export interface SampleBudgetStore {
    * booked as unknown spend. A repeat or an account of another user changes nothing.
    */
   recordTestReceipt(userId: string, accountId: string, receiptId: string, at: Date): Promise<void>;
-  /** The users with an open anomaly, or with a deadline or close result not yet announced. */
+  /**
+   * The users with an open anomaly or a purchase the deadline can book, or with a deadline or close
+   * result not yet announced.
+   */
   listUnknownDeadlineUsers(): Promise<string[]>;
+  /**
+   * Atomically books a cash withdrawal or foreign card payment without a category to the `want`
+   * list, with its recompute and audit records. False, changing nothing, when it cannot be.
+   */
+  allocateByDeadline(
+    userId: string,
+    transactionId: string,
+    options: LateSpendOptions,
+    at: Date,
+  ): Promise<boolean>;
+  markAllocationAnnounced(userId: string, transactionId: string): Promise<void>;
   /** The resolved anomalies of all users whose events are not fully published yet. */
   listOwedResolutions(): Promise<{ userId: string; anomalyId: string }[]>;
   /**
@@ -1203,14 +1219,31 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
 
   async listUnknownDeadlineUsers() {
     return [...this.records.values()]
-      .filter((r) =>
-        r.anomalies.some(
-          (a) =>
-            a.state === "open" ||
-            (!a.resolvedAnnounced && (a.resolvedByDeadline || a.closedReason !== undefined)),
-        ),
+      .filter(
+        (r) =>
+          r.anomalies.some(
+            (a) =>
+              a.state === "open" ||
+              (!a.resolvedAnnounced && (a.resolvedByDeadline || a.closedReason !== undefined)),
+          ) || r.transactions.some((t) => t.allocationAnnounced === false || canBeAllocated(r, t)),
       )
       .map((r) => r.userId);
+  }
+
+  // Synchronous check-and-set: the test and the writes are one change.
+  async allocateByDeadline(
+    userId: string,
+    transactionId: string,
+    options: LateSpendOptions,
+    at: Date,
+  ) {
+    const r = this.records.get(userId);
+    return r ? applyDeadlineAllocation(r, transactionId, options, at) : false;
+  }
+
+  async markAllocationAnnounced(userId: string, transactionId: string) {
+    const t = this.records.get(userId)?.transactions.find((x) => x.id === transactionId);
+    if (t) t.allocationAnnounced = true;
   }
 
   async listOwedResolutions() {

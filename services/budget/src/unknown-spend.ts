@@ -2,6 +2,7 @@ import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contract
 import { classifyBankEvent } from "./bank-events";
 import { cashDeadlineHoursFromSettings } from "./bank-event-wiring";
 import { isForeignCardReceipt } from "./foreign-card";
+import { createDeadlineAllocation } from "./deadline-allocation";
 import { heldReceiptOf } from "./held-receipts";
 import {
   announceLateOverspends,
@@ -342,9 +343,12 @@ export interface UnknownDeadlineDeps {
  * cannot be checked stays open and the run fails after the others are done.
  * Then every open anomaly that no reply can book is closed without booking, whatever its
  * deadline, with an audit record and `anomaly.resolved` with resolution `closed:<reason>`.
+ * Last, cash withdrawals and foreign card payments read on time and past their deadline without a
+ * category are booked too (`createDeadlineAllocation`).
  */
 export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
   const announce = deps.announce ?? createResolutionAnnouncer(deps);
+  const allocate = createDeadlineAllocation(deps, lateSpendOptions);
 
   async function run(userId: string, now: Date): Promise<{ booked: number }> {
     const due = ((await deps.store.find(userId))?.anomalies ?? []).filter(
@@ -404,6 +408,7 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
       if (!a.resolvedByDeadline && !a.closedReason && !a.answeredCategoryId) continue;
       await announce(userId, a.id, now);
     }
+    booked += (await allocate(userId, now)).booked;
     if (unchecked) throw unchecked.err;
     return { booked };
   }

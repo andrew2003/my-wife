@@ -1,5 +1,6 @@
 /** Foreign card payments (spec 10 section 5, `foreign_card`). Integer VND only. */
-import type { EventEnvelope } from "@my-wife/contracts";
+import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
+import { cardDeadlineHoursFromSettings } from "./deadline-allocation";
 import type { SampleBudgetStore } from "./onboarding";
 import { isGapSpend, type TransactionRecord } from "./transactions";
 
@@ -36,13 +37,15 @@ export interface ForeignCardDeps {
   newId: () => string;
   publish: (event: EventEnvelope) => void | Promise<void>;
   fxProvider?: FxProvider;
+  readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
 }
 
 /**
  * Handles `receipt.parsed` for foreign card payments, after the coded, planned and bank-event
  * rules. Books type `foreign_card` with the VND amount of the email (never converted), keeps the
  * foreign currency and amount for the audit trail, and leaves the category unassigned
- * (`unknown`) until the user or a learned merchant rule assigns it. Once per `bankTransactionRef`.
+ * (`unknown`) until the user or a learned merchant rule assigns it, or `budget.unknown_deadline_hours`
+ * after it was read passes (`createDeadlineAllocation`). Once per `bankTransactionRef`.
  */
 export function createForeignCardHandler(deps: ForeignCardDeps) {
   const announce = async (userId: string, txn: TransactionRecord) => {
@@ -87,6 +90,7 @@ export function createForeignCardHandler(deps: ForeignCardDeps) {
     const hint = payload.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
     if (!account) return;
+    const hours = cardDeadlineHoursFromSettings((await deps.readSettings?.(userId)) ?? {});
 
     const txn: TransactionRecord = {
       id: deps.newId(),
@@ -102,6 +106,8 @@ export function createForeignCardHandler(deps: ForeignCardDeps) {
       transactionType: "foreign_card",
       reconciliationResult: "unknown",
       categoryId: null,
+      // From the reading, not the purchase: the user learns of it only now.
+      allocationDeadlineAt: new Date(deps.now().getTime() + hours * 3_600_000).toISOString(),
       currency: payload.currency.toUpperCase(),
       ...(payload.foreignAmountMinor === undefined
         ? {}

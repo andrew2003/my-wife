@@ -370,25 +370,42 @@ export function bookToEndedCycle(
   options: LateSpendOptions,
   at: Date,
 ) {
-  const before = surplusTotalVnd(asClosed(view));
-  record.transactions.push({ ...txn });
-  const item = view.plannedItems.find((i) => i.id === txn.plannedItemId);
-  if (item) item.status = txn.reconciliationResult === "matched" ? "matched" : "mismatch";
-  record.audit.push({
-    at: at.toISOString(),
-    userId: record.userId,
-    action: "transaction_recorded",
-    detail: {
-      cycleId: txn.cycleId,
-      transactionId: txn.id,
-      receiptId: txn.receiptId,
-      bankTransactionRef: txn.bankTransactionRef,
-      categoryId: txn.categoryId ?? "",
-      amountVnd: txn.amountVnd,
-      reconciliationResult: txn.reconciliationResult,
-      lateBooking: 1,
-    },
+  addSpendToCycle(record, view, txn, options, at, () => {
+    record.transactions.push({ ...txn });
+    const item = view.plannedItems.find((i) => i.id === txn.plannedItemId);
+    if (item) item.status = txn.reconciliationResult === "matched" ? "matched" : "mismatch";
+    record.audit.push({
+      at: at.toISOString(),
+      userId: record.userId,
+      action: "transaction_recorded",
+      detail: {
+        cycleId: txn.cycleId,
+        transactionId: txn.id,
+        receiptId: txn.receiptId,
+        bankTransactionRef: txn.bankTransactionRef,
+        categoryId: txn.categoryId ?? "",
+        amountVnd: txn.amountVnd,
+        reconciliationResult: txn.reconciliationResult,
+        lateBooking: 1,
+      },
+    });
   });
+}
+
+/**
+ * Applies `add`, which makes `txn` count in its category of the cycle `view`, and what follows from
+ * it: closed weeks are recomputed and a closed surplus split gets a correction.
+ */
+export function addSpendToCycle(
+  record: SampleBudgetRecord,
+  view: SampleBudgetRecord,
+  txn: TransactionRecord,
+  options: LateSpendOptions,
+  at: Date,
+  add: () => void,
+) {
+  const before = surplusTotalVnd(asClosed(view));
+  add();
   recomputeOverspend(record, view, txn, options, at);
   // After the recompute, which may have funded an exception from the contingency fund. `view`
   // may be a copy of the record, but it reads the same transaction and claim lists.
