@@ -1,7 +1,12 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
 import { heldReceiptOf } from "./held-receipts";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
-import { getCategoryBalances, type CategoryBalance, type TransactionRecord } from "./transactions";
+import {
+  getCategoryBalances,
+  isGapSpend,
+  type CategoryBalance,
+  type TransactionRecord,
+} from "./transactions";
 
 /**
  * The facts of an unknown receipt that `budget` needs to book it. `receipt.unknown` carries only
@@ -372,6 +377,11 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
       // Booked before this delivery (another mail, or a confirmed read): nothing to ask.
       const ref = receipt.bankTransactionRef;
       if (record.transactions.some((t) => t.bankTransactionRef === ref)) return;
+      // From before the cycle opened: asking would put it into this cycle, so it is only kept.
+      if (isGapSpend(record.cycle, receipt)) {
+        await keep(event.userId, record, payload.receiptId, receipt);
+        return;
+      }
       const settings = (await deps.readSettings?.(event.userId)) ?? {};
       const raw = settings["budget.unknown_deadline_hours"];
       const hours =

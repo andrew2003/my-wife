@@ -48,6 +48,20 @@ export interface CodedTransferReceipt {
   bankAccountHint: string;
 }
 
+/**
+ * Pure: whether a receipt is gap spending of an opened cycle: money that left before the cycle
+ * opened, however late the receipt arrives (spec 10 section 3). It is never counted in that
+ * cycle. The opening instant itself belongs to the cycle; instants are compared, so the user's
+ * time zone plays no part.
+ */
+export function isGapSpend(
+  cycle: { openedAt: string | null },
+  receipt: { direction: "in" | "out"; occurredAt: string },
+): boolean {
+  if (receipt.direction !== "out" || cycle.openedAt === null) return false;
+  return Date.parse(receipt.occurredAt) < Date.parse(cycle.openedAt);
+}
+
 export interface Classification {
   transactionType: "coded_unplanned";
   reconciliationResult: "unplanned";
@@ -149,8 +163,8 @@ export function toleranceFromSettings(
 }
 
 /**
- * Handles `receipt.parsed` for a `running` cycle: a coded transfer is booked once per
- * `bankTransactionRef` (idempotent) with an audit record, then `txn.recorded` is published with
+ * Handles `receipt.parsed` for a `running` cycle (gap spending goes to the previous cycle): a
+ * coded transfer is booked once per `bankTransactionRef` (idempotent) with an audit record, then `txn.recorded` is published with
  * the deterministic id `txn-recorded-<transactionId>`. A failed publish is retried by the next
  * delivery of the same receipt, never by booking twice.
  */
@@ -214,11 +228,11 @@ export function createTransactionHandler(deps: TransactionDeps) {
   }
 
   /**
-   * Spending while the next cycle awaits funds goes to the previous cycle as `coded_unplanned` /
-   * `unplanned`, with no overspend check and no penalty (spec 10 section 3). Only a coded
-   * transfer can be booked, as it names its category.
+   * Gap spending (while the next cycle awaits funds, or from before it opened) goes to the
+   * previous cycle as `coded_unplanned` / `unplanned`, with no overspend check and no penalty
+   * (spec 10 section 3). Only a coded transfer can be booked, as it names its category.
    */
-  async function bookAwaitingFunds(
+  async function bookGapSpend(
     userId: string,
     record: SampleBudgetRecord,
     payload: CodedTransferReceipt & {
@@ -248,7 +262,7 @@ export function createTransactionHandler(deps: TransactionDeps) {
       categoryId: found.categoryId,
       announced: false,
     };
-    const result = await deps.store.recordAwaitingFundsTransaction(userId, txn, deps.now());
+    const result = await deps.store.recordGapTransaction(userId, txn, deps.now());
     if (result === "recorded") await announce(userId, txn);
   }
 
@@ -265,8 +279,8 @@ export function createTransactionHandler(deps: TransactionDeps) {
       if (!existing.announced) await announce(event.userId, existing);
       return;
     }
-    if (record.cycle.state === "awaiting_funds") {
-      await bookAwaitingFunds(event.userId, record, payload);
+    if (record.cycle.state === "awaiting_funds" || isGapSpend(record.cycle, payload)) {
+      await bookGapSpend(event.userId, record, payload);
       return;
     }
     if (record.cycle.state !== "running") return;

@@ -29,7 +29,7 @@ import {
   type AccountChangeResult,
   type AccountInput,
 } from "./account-changes";
-import type { TransactionRecord } from "./transactions";
+import { isGapSpend, type TransactionRecord } from "./transactions";
 import { unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
 import type {
@@ -131,8 +131,8 @@ export interface SampleBudgetRecord {
   /** The surplus split of each closed cycle, with the flags of its two events (MW-065). */
   cycleCloses: CycleCloseRecord[];
   /**
-   * The cycle before the current one, kept while the current one is `awaiting_funds` so spending
-   * in the gap can still be booked to it (spec 10 section 3). Its categories are a snapshot of
+   * The cycle before the current one, kept so gap spending, also when its receipt arrives after
+   * the current cycle opened, can still be booked to it (spec 10 section 3). Its categories are a snapshot of
    * their ids and short codes. Absent when there is no earlier cycle.
    */
   previousCycle?: PreviousCycleRef;
@@ -330,16 +330,16 @@ export interface SampleBudgetStore {
     newCategory?: BudgetCategory,
   ): Promise<"recorded" | "duplicate" | "not_running">;
   /**
-   * Books a transaction to the previous cycle while the current cycle is `awaiting_funds`
-   * (spec 10 section 3). Append-only: no existing record of the previous cycle is edited. A
-   * `bankTransactionRef` already recorded is `duplicate`; no previous cycle or a current cycle
-   * that is not `awaiting_funds` is `not_awaiting`.
+   * Books gap spending to the previous cycle: the current cycle is `awaiting_funds`, or the
+   * money left before it opened (spec 10 section 3). Append-only: no existing record of the
+   * previous cycle is edited. A `bankTransactionRef` already recorded is `duplicate`; no
+   * previous cycle, or a transaction that is not gap spending, is `not_gap`.
    */
-  recordAwaitingFundsTransaction(
+  recordGapTransaction(
     userId: string,
     txn: TransactionRecord,
     at: Date,
-  ): Promise<"recorded" | "duplicate" | "not_awaiting">;
+  ): Promise<"recorded" | "duplicate" | "not_gap">;
   markTransactionAnnounced(userId: string, transactionId: string): Promise<void>;
   markIncomeAnnounced(userId: string, entryId: string): Promise<void>;
   /** Keeps a receipt leg until its pair arrives; the same `bankTransactionRef` is kept once. */
@@ -825,12 +825,11 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     return "recorded" as const;
   }
 
-  async recordAwaitingFundsTransaction(userId: string, txn: TransactionRecord, at: Date) {
+  async recordGapTransaction(userId: string, txn: TransactionRecord, at: Date) {
     const r = this.records.get(userId);
-    if (!r || !r.previousCycle || r.cycle.state !== "awaiting_funds") {
-      return "not_awaiting" as const;
-    }
-    if (txn.cycleId !== r.previousCycle.id) return "not_awaiting" as const;
+    if (!r || !r.previousCycle || txn.cycleId !== r.previousCycle.id) return "not_gap" as const;
+    const awaitingFunds = r.cycle.state === "awaiting_funds";
+    if (!awaitingFunds && !isGapSpend(r.cycle, txn)) return "not_gap" as const;
     if (r.transactions.some((t) => t.bankTransactionRef === txn.bankTransactionRef)) {
       return "duplicate" as const;
     }
@@ -847,7 +846,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         categoryId: txn.categoryId ?? "",
         amountVnd: txn.amountVnd,
         reconciliationResult: txn.reconciliationResult,
-        awaitingFunds: 1,
+        ...(awaitingFunds ? { awaitingFunds: 1 } : { beforeOpening: 1 }),
       },
     });
     return "recorded" as const;

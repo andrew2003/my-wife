@@ -1,7 +1,7 @@
 /** Foreign card payments (spec 10 section 5, `foreign_card`). Integer VND only. */
 import type { EventEnvelope } from "@my-wife/contracts";
 import type { SampleBudgetStore } from "./onboarding";
-import type { TransactionRecord } from "./transactions";
+import { isGapSpend, type TransactionRecord } from "./transactions";
 
 /** The local currency; a receipt in any other currency is a foreign card payment. */
 const LOCAL_CURRENCY = "VND";
@@ -83,7 +83,7 @@ export function createForeignCardHandler(deps: ForeignCardDeps) {
       }
       return;
     }
-    if (!isForeignCardReceipt(payload)) return;
+    if (!isForeignCardReceipt(payload) || isGapSpend(record.cycle, payload)) return;
     const hint = payload.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
     if (!account) return;
