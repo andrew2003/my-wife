@@ -501,6 +501,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     snapshots: new MemoryBalanceSnapshotStore(),
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings,
+    isReceiptRejected: deps.isReceiptRejected,
   });
   app.post("/budget/balance-snapshots", async (req, reply) => {
     const userId = req.headers["x-user-id"];
