@@ -4,8 +4,11 @@ import type { Skin } from "./theme";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-/** The dashboard has its own character and the focus session must stay quiet. */
-const NO_PANEL_ROUTES: readonly string[] = ["/", "/monitor"];
+/**
+ * The dashboard has its own character, the focus session must stay quiet and the timetable
+ * artboard draws no companion.
+ */
+const NO_PANEL_ROUTES: readonly string[] = ["/", "/monitor", "/schedule/timetable"];
 
 export function showsCompanion(pathname: string): boolean {
   return !NO_PANEL_ROUTES.some(

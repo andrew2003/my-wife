@@ -12,6 +12,7 @@ import "./globals.css";
 import "./ui.css";
 import "./topbar.css";
 import "./schedule.css";
+import "./timetable.css";
 import "./routines.css";
 import "./focus.css";
 import "./home.css";

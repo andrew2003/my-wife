@@ -1,0 +1,401 @@
+/* Timetable sheet, the `Timetable` artboard. Colours come from the design tokens (tints are
+   mixes of them), so every skin and mode follows. The table and the week scroll inside their
+   own cards, so 390 px never scrolls sideways. */
+.shell-body:has(.timetable) > .shell-content {
+  max-width: calc(1220px + 28px);
+  /* .shell-body already keeps the 14 px page margin below the wide breakpoint. */
+  padding: 16px 0 40px;
+}
+.timetable {
+  --tt-line2: color-mix(in srgb, var(--mw-color-text) 22%, transparent);
+  --tt-card: color-mix(in srgb, var(--mw-color-surface) 80%, transparent);
+  --tt-row: color-mix(in srgb, var(--mw-color-surface) 70%, transparent);
+  --tt-gold-bg: color-mix(in srgb, var(--mw-color-gold) 16%, transparent);
+  --tt-gold-line: color-mix(in srgb, var(--mw-color-gold) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.timetable *,
+.timetable *::before,
+.timetable *::after {
+  box-sizing: border-box;
+}
+.timetable-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--mw-touch-min);
+  color: var(--mw-color-primary);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.timetable-title {
+  margin: 0;
+  font-family: var(--mw-font-title);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--mw-color-primary);
+}
+.timetable-intro,
+.timetable-note {
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.timetable-intro {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.timetable-alert {
+  margin: 0;
+  color: var(--mw-late-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.timetable-link {
+  color: var(--mw-color-primary);
+  font-weight: 600;
+}
+
+/* Problems box */
+.timetable-problems {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: 22px;
+  background: var(--tt-card);
+  border: 1px solid var(--mw-late-ink);
+}
+.timetable-problems[data-valid="true"] {
+  background: var(--mw-color-ok-bg);
+  border-color: transparent;
+}
+.timetable-problems-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--mw-late-ink);
+}
+.timetable-problems[data-valid="true"] .timetable-problems-title {
+  color: var(--mw-color-ok-ink);
+}
+.timetable-problems-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+.timetable-problem {
+  flex: none;
+  min-height: var(--mw-touch-min);
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--tt-line2);
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Cards and buttons */
+.timetable-card,
+.timetable .mw-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 26px;
+  background: var(--tt-card);
+  border: 1px solid var(--mw-color-line);
+}
+.timetable-card-title {
+  font-size: 17px;
+  font-weight: 700;
+}
+.timetable-export {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.timetable-export-text {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.timetable-export-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+.timetable-button {
+  min-height: var(--mw-touch-min);
+  padding: 0 18px;
+  border: 1px solid var(--mw-color-primary);
+  border-radius: 999px;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+  font: 600 13px var(--mw-font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.timetable-button:disabled {
+  cursor: not-allowed;
+}
+.timetable-button-line {
+  border-color: var(--tt-line2);
+  background: var(--mw-color-surface);
+  color: var(--mw-color-primary);
+}
+.timetable-export-button:disabled {
+  border: 1px dashed var(--tt-line2);
+  background: transparent;
+  color: var(--mw-color-muted);
+}
+.timetable-open {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mw-touch-min);
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* Tab switch and panel; the shared Tabs supplies the roles and keyboard moves. */
+.timetable-tabs > div {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.timetable .mw-tablist {
+  gap: 4px;
+  padding: 4px;
+  border-radius: 26px;
+  background: var(--mw-color-chip);
+  border: 1px solid var(--mw-color-line);
+}
+.timetable .mw-tab {
+  height: var(--mw-touch-min);
+  border: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mw-color-muted);
+}
+.timetable .mw-tab[aria-selected="true"] {
+  color: var(--mw-color-on-primary);
+}
+
+/* Blocks table */
+.timetable-table {
+  overflow: auto;
+  max-height: 420px;
+  padding: 0 4px 4px 0;
+}
+.timetable-grid {
+  display: grid;
+  grid-template-columns:
+    110px 110px minmax(160px, 1.6fr) 130px 150px minmax(250px, 1.4fr)
+    90px 80px;
+  gap: 10px;
+  align-items: center;
+  min-width: 1120px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--mw-color-line);
+}
+.timetable-header {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mw-color-muted);
+}
+.timetable-row {
+  min-width: 1120px;
+}
+.timetable-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--mw-touch-min);
+  padding: 0 12px;
+  border-radius: 14px;
+  border: 1px solid var(--tt-line2);
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font: 500 14px var(--mw-font-ui);
+}
+.timetable-input:disabled {
+  background: var(--mw-color-soft);
+  border-color: transparent;
+  color: var(--mw-color-text);
+  -webkit-text-fill-color: var(--mw-color-text);
+  opacity: 1;
+}
+.timetable-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+.timetable-day {
+  height: var(--mw-touch-min);
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--tt-line2);
+  background: var(--mw-color-surface);
+  color: var(--mw-color-muted);
+  font: 600 12px var(--mw-font-ui);
+  cursor: pointer;
+}
+.timetable-day[aria-pressed="true"] {
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.timetable-day:disabled {
+  cursor: default;
+}
+.timetable-grid .timetable-button {
+  width: 100%;
+  padding: 0 12px;
+}
+.timetable-grid .timetable-lock[aria-pressed="true"] {
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.timetable-grid .timetable-delete {
+  color: var(--mw-late-ink);
+}
+.timetable-grid .timetable-delete:disabled {
+  opacity: 0.4;
+}
+.timetable-pending {
+  /* Stays in view while the table is scrolled sideways. */
+  position: sticky;
+  left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  max-width: min(100%, calc(100vw - 80px));
+  margin: 6px 0;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px dashed var(--tt-gold-line);
+  background: var(--tt-gold-bg);
+  color: var(--mw-color-warning);
+  font-size: 13px;
+  font-weight: 600;
+}
+.timetable-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Week */
+.timetable-week-scroll {
+  overflow-x: auto;
+}
+.timetable-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 980px;
+}
+.timetable-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.timetable-column-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 16px;
+  border: 1px solid var(--mw-color-line);
+  background: var(--tt-card);
+}
+.timetable-column-head[data-today="true"] {
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.timetable-column-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+.timetable-column-sum {
+  font-size: 11px;
+  font-weight: 600;
+}
+.timetable-column .timetable-off {
+  padding: 0 6px;
+  font-size: 12px;
+}
+.timetable-column .timetable-off[aria-pressed="true"] {
+  background: var(--mw-late-bg);
+  color: var(--mw-late-ink);
+}
+.timetable-column .timetable-off:disabled {
+  opacity: 0.5;
+}
+.timetable-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 2px;
+}
+.timetable-block {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--mw-color-line);
+  background: var(--tt-row);
+  overflow-wrap: anywhere;
+}
+.timetable-block[data-monitored="true"] {
+  background: var(--mw-color-soft);
+}
+.timetable-column[data-off="true"] .timetable-block {
+  opacity: 0.35;
+}
+.timetable-block-time,
+.timetable-block-watch {
+  font-size: 11px;
+  color: var(--mw-color-muted);
+}
+.timetable-block-time {
+  font-weight: 600;
+}
+.timetable-block-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@media (min-width: 1100px) {
+  .shell-body:has(.timetable) > .shell-content {
+    padding: 24px 14px 40px;
+  }
+  .timetable-title {
+    font-size: 36px;
+  }
+  .timetable-card,
+  .timetable .mw-tabpanel {
+    padding: 22px;
+  }
+}

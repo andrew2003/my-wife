@@ -18,7 +18,7 @@ describe("internal links of the schedule screen", () => {
     expect(existsSync(`${root}/app${href}/page.tsx`)).toBe(true);
   });
   it("sends the pages that are not built yet to the ones that exist today", () => {
-    expect(read("app/schedule/timetable/page.tsx")).toContain('redirect("/schedule/sheet")');
+    expect(read("app/schedule/sheet/page.tsx")).toContain('redirect("/schedule/timetable")');
     expect(read("app/schedule/focus/page.tsx")).toContain('redirect("/monitor")');
   });
 });
