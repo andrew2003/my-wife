@@ -24,35 +24,12 @@ async function opens(page: import("@playwright/test").Page, path: string, headin
   await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).toHaveCount(0);
 }
 
-walkTest("manual guide, scenario 1: tour, questions, review, contract", async ({ page }) => {
-  await walkTest.step("1: the tour shows, Skip closes it, the navigation is visible", async () => {
-    await page.goto("/budget");
-    const tour = page.getByRole("dialog", { name: text("tour.label") });
-    await expect(tour).toBeVisible();
-    await tour.getByRole("button", { name: text("tour.skip"), exact: true }).click();
-    await expect(tour).toBeHidden();
-    await expect(page.getByRole("navigation", { name: text("nav.label") })).toBeVisible();
-  });
-
-  await walkTest.step("1: onboarding questions, review and contract", async () => {
-    await page.goto("/onboarding");
-    await expect(
-      page.getByRole("heading", { level: 1, name: text("onboarding.title") }),
-    ).toBeVisible();
-    // The guide says a skipped wake answer gives 06:30, but the registry default is 06:00
-    // (`routine.wake.time`); answer 06:30 so the step checks the generated schedule.
-    await page.getByLabel(text("onboarding.q.wake")).fill("06:30");
-    await page.getByRole("button", { name: text("onboarding.continue") }).click();
-    await expect(page.getByText(text("onboarding.review.intro"))).toBeVisible({ timeout: 30_000 });
-    const budget = page.getByRole("region", { name: text("onboarding.review.budget") });
-    await expect(budget.getByText(/^4 weeks from /)).toBeVisible();
-    await page.getByRole("button", { name: text("onboarding.to_contract") }).click();
-    const contract = page.getByRole("region", { name: text("contract.title") });
-    await contract.getByLabel(text("contract.agree")).check();
-    await contract.getByRole("button", { name: text("contract.sign") }).click();
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(text("home.title"));
-  });
+// Setup itself is walked by onboarding.spec.ts: the demo onboarding account is consumed once.
+walkTest("manual guide, scenario 1: an active account never sees setup again", async ({ page }) => {
+  await page.goto("/onboarding");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(text("home.title"));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 base(

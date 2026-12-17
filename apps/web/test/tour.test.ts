@@ -1,99 +1,54 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+/**
+ * The product tour. It was a modal over the signed-in shell (MW-010); it is now step 1 of
+ * first-time setup, as on the `Onboarding` artboard (MW-267, lead decision L-5).
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi as vitest } from "vitest";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
-import { TourView } from "../components/tour-view";
-import { TOUR_STEPS, completeTour, loadTourState } from "../lib/tour";
+import { completeStep, TOUR_SCREENS } from "../lib/onboarding";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-describe("tour steps", () => {
-  it("covers schedule, budget, inbox and settings with locale keys in both locales", () => {
-    expect(TOUR_STEPS.map((s) => s.id)).toEqual(["schedule", "budget", "inbox", "settings"]);
-    for (const s of TOUR_STEPS) {
-      for (const k of [s.titleKey, s.bodyKey]) {
-        expect(vi).toHaveProperty([k]);
-        expect(en).toHaveProperty([k]);
+describe("tour of the screens", () => {
+  it("shows the seven screens of the artboard with a name and a line in both locales", () => {
+    expect(TOUR_SCREENS).toEqual([
+      "home",
+      "schedule",
+      "budget",
+      "routines",
+      "inbox",
+      "todo",
+      "settings",
+    ]);
+    for (const id of TOUR_SCREENS) {
+      for (const part of ["name", "text"]) {
+        expect(vi).toHaveProperty([`onboarding.tour.${id}.${part}`]);
+        expect(en).toHaveProperty([`onboarding.tour.${id}.${part}`]);
       }
     }
   });
-});
 
-describe("TourView", () => {
-  const view = (props: Record<string, unknown>) =>
-    renderToStaticMarkup(
-      createElement(TourView, {
-        locale: "vi",
-        index: 0,
-        busy: false,
-        errorKey: null,
-        onNext: () => {},
-        onSkip: () => {},
-        ...props,
-      } as never),
-    );
-
-  it("shows every step and Skip is available on each one", () => {
-    TOUR_STEPS.forEach((s, i) => {
-      const html = view({ index: i });
-      expect(html).toContain((vi as Record<string, string>)[s.titleKey]);
-      expect(html).toContain(vi["tour.skip"]);
-    });
-  });
-
-  it("offers Next before the last step and Done on the last", () => {
-    expect(view({ index: 0 })).toContain(vi["tour.next"]);
-    const last = view({ index: TOUR_STEPS.length - 1 });
-    expect(last).toContain(vi["tour.finish"]);
-    expect(last).not.toContain(`>${vi["tour.next"]}<`);
-  });
-
-  it("shows an error and renders English", () => {
-    expect(view({ errorKey: "tour.error" })).toContain(vi["tour.error"]);
-    expect(view({ locale: "en" })).toContain(en["tour.skip"]);
+  it("is no longer drawn over the signed-in shell", () => {
+    const shell = readFileSync(join(import.meta.dirname, "..", "components/app-shell.tsx"), "utf8");
+    expect(shell).not.toMatch(/ProductTour|product-tour/);
   });
 });
 
-describe("loadTourState", () => {
-  it("is pending when the tour was not completed", async () => {
-    const f = vitest.fn(async (_u: string) =>
-      json(200, { ok: true, data: { step: "tour", completed: false, skipped: false } }),
-    );
-    expect(await loadTourState(f as never)).toBe("pending");
-    expect(f.mock.calls[0]![0]).toBe("/api/onboarding/steps/tour");
-  });
-
-  it("is done when completed or skipped", async () => {
-    const f = async () =>
-      json(200, { ok: true, data: { step: "tour", completed: true, skipped: true } });
-    expect(await loadTourState(f as never)).toBe("done");
-  });
-
-  it("never shows the tour when the state is unknown", async () => {
-    expect(await loadTourState((async () => json(502, {})) as never)).toBe("unknown");
-    const down = async () => {
-      throw new Error("down");
-    };
-    expect(await loadTourState(down as never)).toBe("unknown");
-  });
-});
-
-describe("completeTour", () => {
-  it("posts onboarding step tour with skipped true on skip", async () => {
+describe("completeStep", () => {
+  it.each([true, false])("records the tour with skipped %s", async (skipped) => {
     const f = vitest.fn(async (_u: string, _i: RequestInit) =>
-      json(200, { ok: true, data: { step: "tour", skipped: true } }),
+      json(200, { ok: true, data: { step: "tour", skipped } }),
     );
-    expect(await completeTour(true, f as never)).toBe(true);
+    expect(await completeStep("tour", skipped, f as never)).toBe(true);
     expect(f.mock.calls[0]![0]).toBe("/api/onboarding/steps");
     expect(f.mock.calls[0]![1].method).toBe("POST");
-    expect(JSON.parse(String(f.mock.calls[0]![1].body))).toEqual({ step: "tour", skipped: true });
+    expect(JSON.parse(String(f.mock.calls[0]![1].body))).toEqual({ step: "tour", skipped });
   });
 
-  it("posts skipped false on finish and reports failure", async () => {
-    const f = vitest.fn(async (_u: string, _i: RequestInit) => json(503, { ok: false }));
-    expect(await completeTour(false, f as never)).toBe(false);
-    expect(JSON.parse(String(f.mock.calls[0]![1].body))).toEqual({ step: "tour", skipped: false });
+  it("reports a failure", async () => {
+    expect(await completeStep("tour", false, (async () => json(503, {})) as never)).toBe(false);
   });
 });

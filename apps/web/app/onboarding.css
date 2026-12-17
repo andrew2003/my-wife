@@ -1,0 +1,400 @@
+/* First-time setup (artboard Onboarding). Always navy; light or dark follows the mode. */
+.setup {
+  --setup-line: light-dark(rgb(201 210 232), rgb(143 208 245 / 0.32));
+  --setup-row: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.04));
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  overflow-x: clip;
+  color: var(--mw-color-text);
+}
+.setup-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 28px;
+}
+.setup-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.setup-spacer {
+  flex: 1;
+}
+.setup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--mw-radius-control);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.setup-chip-signed {
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.setup-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mw-color-ok);
+}
+.setup-chip-first {
+  border: 1px solid light-dark(rgb(231 211 166), rgb(217 181 110 / 0.45));
+  background: light-dark(rgb(251 245 232), rgb(217 181 110 / 0.14));
+  color: light-dark(rgb(110 83 34), rgb(232 203 142));
+}
+.setup-body {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 28px;
+  padding: 12px 28px 40px;
+}
+.setup-main {
+  flex: 999 1 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  max-width: 860px;
+}
+.setup-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--mw-color-muted);
+  font-size: 14px;
+}
+.setup-heading h1 {
+  margin: 0;
+  color: var(--mw-color-primary);
+  font-family: var(--mw-font-title);
+  font-size: 36px;
+}
+.setup-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.setup-legend .setup-tag {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.setup-legend .setup-tag ~ .setup-tag {
+  margin-left: 8px;
+}
+.setup-tag {
+  padding: 2px 8px;
+  border-radius: var(--mw-radius-control);
+  background: var(--mw-color-soft);
+  color: var(--mw-color-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.setup-tag-required {
+  background: var(--mw-late-bg);
+  color: var(--mw-late-ink);
+}
+.setup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.setup button {
+  cursor: pointer;
+}
+.setup button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.setup a:focus-visible,
+.setup button:focus-visible,
+.setup input:focus-visible {
+  outline: 2px solid var(--mw-color-gold);
+  outline-offset: 2px;
+}
+.setup-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--setup-line);
+  border-radius: var(--mw-radius-control);
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.setup-pill[aria-current="step"] {
+  border-color: transparent;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.setup-number {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-muted);
+  font-size: 12px;
+}
+.setup-number[data-done] {
+  background: var(--mw-color-ok);
+  color: var(--mw-color-knob);
+}
+.setup-pill[aria-current="step"] .setup-number {
+  background: var(--mw-color-on-primary);
+  color: var(--mw-color-primary);
+}
+.setup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 440px;
+  padding: 28px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 28px;
+  background: light-dark(rgb(255 255 255 / 0.8), rgb(18 26 58 / 0.72));
+  backdrop-filter: blur(12px);
+}
+.setup-step {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.setup-step h2 {
+  margin: 0;
+  font-family: var(--mw-font-ui);
+  font-size: 20px;
+  font-weight: 700;
+}
+.setup-muted {
+  margin: 0;
+  color: var(--mw-color-muted);
+  font-size: 14px;
+}
+.setup-note {
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.setup-row,
+.setup-tour-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 20px;
+  background: var(--setup-row);
+}
+.setup-question {
+  font-size: 17px;
+  font-weight: 700;
+}
+.setup-languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.setup-language {
+  min-width: 140px;
+  min-height: 48px;
+  padding: 0 20px;
+  border: 1px solid var(--setup-line);
+  border-radius: var(--mw-radius-control);
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+.setup-language[aria-pressed="true"] {
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.setup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.setup-tour-card {
+  gap: 6px;
+}
+.setup-tour-name {
+  color: var(--mw-color-primary);
+  font-size: 15px;
+  font-weight: 700;
+}
+.setup-fields {
+  gap: 14px;
+}
+.setup-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.setup-fields input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--setup-line);
+  border-radius: 16px;
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font-size: 15px;
+  font-weight: 500;
+}
+.setup-alert {
+  margin: 0;
+  color: var(--mw-color-danger);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.setup-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+.setup-button {
+  min-height: 48px;
+  padding: 0 22px;
+  border: 1px solid var(--setup-line);
+  border-radius: var(--mw-radius-control);
+  background: var(--mw-color-surface);
+  color: var(--mw-color-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+.setup-button-skip {
+  background: transparent;
+  color: var(--mw-color-muted);
+}
+.setup-button-primary {
+  padding: 0 26px;
+  border-color: transparent;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.setup-left {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: var(--mw-radius-control);
+  background: var(--mw-late-bg);
+  color: var(--mw-late-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+/* Step 5 keeps the contract summary until issue 667 draws it. */
+.setup .contract h2 {
+  margin-top: 0;
+}
+.setup .onboarding-field {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.setup .onboarding-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.setup .contract .button {
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: var(--mw-radius-control);
+}
+.setup-aside {
+  display: flex;
+  flex: 0 1 300px;
+  flex-direction: column;
+  align-items: center;
+  min-width: 240px;
+}
+.setup-bubble {
+  align-self: stretch;
+  padding: 14px 18px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 24px;
+  background: var(--mw-color-surface);
+  box-shadow: 0 14px 30px rgb(11 16 41 / 0.16);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.setup-figure img,
+.setup-figure .fallback-art {
+  display: block;
+  width: 312px;
+  height: 520px;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+}
+@media (max-width: 820px) {
+  .setup-header {
+    padding: 12px 14px;
+  }
+  .setup-body {
+    gap: 20px;
+    padding: 10px 14px 28px;
+  }
+  .setup-heading h1 {
+    font-size: 28px;
+  }
+  .setup-card {
+    padding: 16px;
+    border-radius: 20px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .setup-step {
+    animation: setup-in 300ms ease-out;
+  }
+  .setup button {
+    transition:
+      transform var(--mw-motion-fast) ease,
+      filter var(--mw-motion-fast) ease;
+  }
+  .setup button:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+  .setup button:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+}
+@keyframes setup-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

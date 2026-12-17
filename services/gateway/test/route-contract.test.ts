@@ -252,12 +252,12 @@ const WEB_ROUTES: WebRoute[] = [
   }),
   {
     ...r("POST", "/api/onboarding/steps", "identity", CompleteOnboardingStepResponseSchema, {
-      step: "tour",
+      step: "qa_templates",
       skipped: false,
     }),
     request: {
       schema: CompleteOnboardingStepRequestSchema,
-      body: { step: "tour", skipped: false },
+      body: { step: "qa_templates", skipped: false },
     },
     errors: [
       { status: 400, error: { code: "identity.step_required" } },
@@ -268,9 +268,23 @@ const WEB_ROUTES: WebRoute[] = [
     ...r("POST", "/api/onboarding/setup-answers", "identity", SetupAnswersResponseSchema, {
       changedKeys: ["routine.wake.time"],
     }),
+    // The ten answers of setup step 2.
     request: {
       schema: SetupAnswersRequestSchema,
-      body: { answers: { "routine.wake.time": "06:00" } },
+      body: {
+        answers: {
+          "routine.wake.time": "06:00",
+          "routine.sleep.start": "23:00",
+          "schedule.work_start": "08:00",
+          "schedule.work_end": "17:30",
+          "schedule.best_focus_start": "08:00",
+          "schedule.best_focus_end": "12:00",
+          "budget.cycle_total_vnd": 9_000_000,
+          "budget.cycle_weeks": 4,
+          "budget.fixed_costs_note": "Rent",
+          "budget.first_account_bank": "ACB",
+        },
+      },
     },
     errors: [{ status: 400, error: { code: "identity.invalid_setting" } }],
   },
@@ -453,6 +467,7 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/budget/debts", "budget", DebtListResponseSchema, { debts: [] }),
   r("POST", "/api/budget/debts", "budget"),
   r("GET", "/api/budget/over-limit", "budget"),
+  r("GET", "/api/budget/sample-cycle", "budget"),
   r("GET", "/api/budget/plan/checks", "budget"),
   r("GET", "/api/budget/sheet", "budget"),
   r("POST", "/api/budget/sheet/cells", "budget"),

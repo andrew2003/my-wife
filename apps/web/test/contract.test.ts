@@ -5,7 +5,7 @@ import en from "../locales/en.json";
 import vi from "../locales/vi.json";
 import { ContractSigningView } from "../components/contract-signing-view";
 import { signContract } from "../lib/contract";
-import type { BudgetPreview } from "../lib/onboarding";
+import type { SampleCycle } from "../lib/onboarding";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -61,7 +61,7 @@ describe("signContract", () => {
 });
 
 describe("ContractSigningView", () => {
-  const budget: BudgetPreview = {
+  const budget: SampleCycle = {
     cycle: { id: "cycle-1", weeks: 4, firstDay: "2026-11-26" },
     categories: [{ id: "c1", name: "Food", shortCode: "AN", cycleLimitVnd: 2_700_000 }],
   };

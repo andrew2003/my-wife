@@ -1,9 +1,9 @@
 import { translate, type Locale } from "../lib/i18n";
-import type { BudgetPreview } from "../lib/onboarding";
+import type { SampleCycle } from "../lib/onboarding";
 
 export interface ContractSigningViewProps {
   locale: Locale;
-  budget: BudgetPreview;
+  budget: SampleCycle;
   agreed: boolean;
   busy: boolean;
   /** Locale key of the last error, if any. */
@@ -27,17 +27,17 @@ export function ContractSigningView(props: ContractSigningViewProps) {
       <ul>
         <li>
           <strong>{t("contract.item.budget")}</strong>{" "}
-          {t("onboarding.review.cycle", {
+          {t("contract.budget.cycle", {
             weeks: budget.cycle.weeks,
             firstDay: budget.cycle.firstDay,
           })}
           {budget.categories.length === 0 ? (
-            <p>{t("onboarding.review.budget_empty")}</p>
+            <p>{t("contract.budget.empty")}</p>
           ) : (
             <ul>
               {budget.categories.map((c) => (
                 <li key={c.id}>
-                  {c.name} {money.format(c.cycleLimitVnd)} {t("onboarding.review.currency")}
+                  {c.name} {money.format(c.cycleLimitVnd)} {t("contract.budget.currency")}
                 </li>
               ))}
             </ul>
