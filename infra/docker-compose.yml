@@ -82,7 +82,13 @@ services:
   ingest:
     <<: *service
     build: { context: .., dockerfile: services/ingest/Dockerfile }
-    environment: { <<: *service-env, PORT: "4003" }
+    environment:
+      <<: *service-env
+      PORT: "4003"
+      # Forwarding addresses are u-<token>@in.<DOMAIN>; the mail worker sends the secret
+      # (ADR 0073). Either one empty leaves inbound mail off.
+      DOMAIN: ${DOMAIN:-}
+      INGEST_WEBHOOK_SECRET: ${INGEST_WEBHOOK_SECRET:-}
   schedule:
     <<: *service
     build: { context: .., dockerfile: services/schedule/Dockerfile }
