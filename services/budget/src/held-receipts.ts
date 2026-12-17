@@ -4,6 +4,7 @@
  */
 import type { EventEnvelope } from "@my-wife/contracts";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { isGapSpend } from "./transactions";
 import type { UnknownReceipt } from "./unknown-spend";
 
 export interface HeldReceipt {
@@ -77,15 +78,16 @@ export function unbookedHeldReceipts(
 }
 
 /**
- * Runs after the `receipt.parsed` handlers: when the cycle is not running, what they did not
- * book is kept. The record is read again, so a cycle that closed during the delivery counts.
+ * Runs after the `receipt.parsed` handlers: when the cycle is not running, or the spend is from
+ * before it opened (MW-413), what they did not book is kept. The record is read again, so a cycle that closed during the delivery counts.
  */
 export function createParsedReceiptKeeper(deps: { store: SampleBudgetStore; now: () => Date }) {
   return async function keepParsedReceipt(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.parsed") return;
     const { payload } = event as EventEnvelope<"receipt.parsed">;
     const record = await deps.store.find(event.userId);
-    if (!record || record.cycle.state === "running") return;
+    if (!record) return;
+    if (record.cycle.state === "running" && !isGapSpend(record.cycle, payload)) return;
     const at = deps.now();
     const held = heldReceiptOf(record, payload.receiptId, at, {
       bankTransactionRef: payload.bankTransactionRef,
