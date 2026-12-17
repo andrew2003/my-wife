@@ -7,6 +7,7 @@ import {
   handleTemplateReadMessage,
   MemoryTemplateStore,
 } from "../src/learning";
+import { republishOwed } from "../src/outbox";
 import { fingerprintOfMail, processInbound, type PipelineDeps } from "../src/pipeline";
 import { MemoryIngestStore } from "../src/store";
 import { BANK_ADDRESS, BANK_DOMAIN, buildMail, DEBIT_BODY, testResolver } from "./fixtures";
@@ -130,19 +131,48 @@ describe("a waiting test check and a transaction with an unknown layout", () => 
     expect(types()).toEqual(["template.read_requested", "receipt.unknown"]);
   });
 
-  it("announces nothing while a read of it fails verification", async () => {
+  it.each([
+    ["the model proposed no fields", null],
+    ["a proposed value is not in the mail", { ...READ, amountVnd: 999999 }],
+  ])("announces unknown spend and books nothing when %s", async (_name, fields) => {
+    const id = await send();
+    await handleTemplateReadMessage(
+      deps,
+      { name: "ai.template_read_result", payload: { receiptId: id, fields, confidence: 0.99 } },
+      minutes(NOW, 1),
+    );
+    expect(types()).toEqual(["template.read_requested", "receipt.unknown"]);
+    expect(events[1]?.payload).toMatchObject({ receiptId: id, sender: "bank" });
+    const record = await deps.store.findById(id);
+    expect(record?.state).toBe("needs_confirmation");
+    expect(record?.pendingEvent).toBeUndefined();
+    expect(await state()).toBe("waiting");
+  });
+
+  it("keeps the announcement of a failed read owed until it can be published", async () => {
+    const id = await send();
+    const publish = deps.publish;
+    deps.publish = async () => {
+      throw new Error("bus down");
+    };
+    await expect(read(id, { ...READ, amountVnd: 999999 })).rejects.toThrow("bus down");
+    deps.publish = publish;
+    await republishOwed(deps);
+    expect(types()).toEqual(["template.read_requested", "receipt.unknown"]);
+  });
+
+  it("can still answer the check after a failed read", async () => {
     const id = await send();
     await read(id, { ...READ, amountVnd: 999999 });
-    expect(types()).toEqual(["template.read_requested"]);
     await read(id);
-    expect(types()).toEqual(["template.read_requested", "receipt.test_read"]);
+    expect(types()).toEqual(["template.read_requested", "receipt.unknown", "receipt.test_read"]);
   });
 
   it("still reports a read that failed for good", async () => {
     const id = await send();
     await read(id, { ...READ, amountVnd: 999999 });
     await read(id, { ...READ, amountVnd: 999999 });
-    expect(types()).toEqual(["template.read_requested", "receipt.failed"]);
+    expect(types()).toEqual(["template.read_requested", "receipt.unknown", "receipt.failed"]);
   });
 
   it("holds a mail whose learned parser failed", async () => {

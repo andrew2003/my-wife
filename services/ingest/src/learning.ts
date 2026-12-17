@@ -1,6 +1,6 @@
 import { aiEvents, SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import { publishOwed, saveAndPublish } from "./outbox";
-import { answerTestCheck, mayBeTestReceipt } from "./test-check";
+import { answerTestCheck } from "./test-check";
 import { assertTransition } from "./receipt-state";
 import { withRefLock } from "./ref-lock";
 import type { PipelineDeps } from "./pipeline";
@@ -423,16 +423,10 @@ export async function handleTemplateReadResult(
       );
       return;
     }
+    // Announced also while a test check is waiting: no second read is requested, so holding it
+    // would leave no trace. Without verified facts `budget` cannot ask about it or book it.
     const unread = withSteps({ ...record, readAttempts: attempts }, received, verify);
-    const mayBeTest =
-      record.senderKey !== undefined &&
-      (await mayBeTestReceipt(deps, {
-        userId: record.userId,
-        senderKey: record.senderKey,
-        receivedAt: new Date(record.receivedAt),
-      }));
-    if (mayBeTest) await deps.store.save(unread);
-    else await saveAndPublish(deps, unread, unknown());
+    await saveAndPublish(deps, unread, unknown());
     return;
   }
   // Step 6: the bank reference may already be booked, or read as the test, from another mail.
