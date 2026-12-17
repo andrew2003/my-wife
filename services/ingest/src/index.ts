@@ -15,6 +15,7 @@ export {
 } from "./forwarding-address";
 export { openForwardingStores, createDrizzleForwardingStores } from "./drizzle-forwarding";
 export { openIngestStores, createDrizzleReceiptStore } from "./drizzle-receipts";
+export { createDrizzleTemplateStore } from "./drizzle-templates";
 export { parseKeyring, type Keyring } from "./sealed";
 export { IdentityUnavailableError, type IdentityFetch } from "./identity-client";
 export { createRuntimeDeps, type RuntimeOptions } from "./runtime";
