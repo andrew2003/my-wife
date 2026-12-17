@@ -13,11 +13,19 @@ export interface ChannelLink {
   externalId: string;
 }
 
+/** Implementations may be synchronous (memory) or not (PostgreSQL); callers always await. */
 export interface ChannelLinkStore {
-  findByUser(userId: string, channel: ChannelKind): ChannelLink | undefined;
-  findByExternalId(channel: ChannelKind, externalId: string): ChannelLink | undefined;
+  findByUser(
+    userId: string,
+    channel: ChannelKind,
+  ): ChannelLink | undefined | Promise<ChannelLink | undefined>;
+  findByExternalId(
+    channel: ChannelKind,
+    externalId: string,
+  ): ChannelLink | undefined | Promise<ChannelLink | undefined>;
   /** Adds a link; a user has one link per channel, so an existing one is replaced. */
-  add(link: ChannelLink): void;
+  add(link: ChannelLink): void | Promise<void>;
+  remove(userId: string, channel: ChannelKind): void | Promise<void>;
 }
 
 export class InMemoryChannelLinkStore implements ChannelLinkStore {
@@ -27,6 +35,9 @@ export class InMemoryChannelLinkStore implements ChannelLinkStore {
       (l) => !(l.userId === link.userId && l.channel === link.channel),
     );
     this.links.push(link);
+  }
+  remove(userId: string, channel: ChannelKind) {
+    this.links = this.links.filter((l) => !(l.userId === userId && l.channel === channel));
   }
   findByUser(userId: string, channel: ChannelKind) {
     return this.links.find((l) => l.userId === userId && l.channel === channel);
@@ -76,18 +87,18 @@ export class ChannelService {
     return channel;
   }
 
-  private target(userId: string, kind: ChannelKind): string {
-    const link = this.deps.links.findByUser(userId, kind);
+  private async target(userId: string, kind: ChannelKind): Promise<string> {
+    const link = await this.deps.links.findByUser(userId, kind);
     if (!link) throw new Error(`user is not linked to ${kind}`);
     return link.externalId;
   }
 
-  isLinked(userId: string, kind: ChannelKind): boolean {
-    return this.deps.links.findByUser(userId, kind) !== undefined;
+  async isLinked(userId: string, kind: ChannelKind): Promise<boolean> {
+    return (await this.deps.links.findByUser(userId, kind)) !== undefined;
   }
 
   async deliver(userId: string, kind: ChannelKind, message: OutboundMessage): Promise<void> {
-    await this.channel(kind).send(this.target(userId, kind), message);
+    await this.channel(kind).send(await this.target(userId, kind), message);
     await this.deps.publish({
       name: "notify.sent",
       payload: notifyEvents["notify.sent"].parse({
@@ -105,7 +116,7 @@ export class ChannelService {
     question: Question,
   ): Promise<void> {
     for (const channel of this.deps.channels) {
-      const link = this.deps.links.findByUser(userId, channel.kind);
+      const link = await this.deps.links.findByUser(userId, channel.kind);
       if (!link) continue;
       await channel.sendQuestion(link.externalId, message, question);
       await this.deps.publish({
@@ -127,7 +138,11 @@ export class ChannelService {
     message: OutboundMessage,
     challengeId: string,
   ): Promise<void> {
-    await this.channel(kind).sendPhotoRequest(this.target(userId, kind), message, challengeId);
+    await this.channel(kind).sendPhotoRequest(
+      await this.target(userId, kind),
+      message,
+      challengeId,
+    );
   }
 
   /** Handles one raw channel update. Updates from unlinked chats are ignored. */
@@ -135,7 +150,7 @@ export class ChannelService {
     const channel = this.channel(kind);
     const reply = await channel.parseReply(raw);
     if (!reply) return;
-    const link = this.deps.links.findByExternalId(kind, reply.externalId);
+    const link = await this.deps.links.findByExternalId(kind, reply.externalId);
     if (!link) return;
     const context: ChatContext = {
       channel: kind,

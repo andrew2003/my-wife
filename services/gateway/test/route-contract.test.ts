@@ -22,6 +22,14 @@ import {
   BankSenderMapResponseSchema,
   BudgetOverviewResponseSchema,
   ConsentListResponseSchema,
+  ConfirmChannelRequestSchema,
+  ConfirmChannelResponseSchema,
+  ConnectDiscordBotRequestSchema,
+  ConnectDiscordBotResponseSchema,
+  ConnectTelegramBotRequestSchema,
+  ConnectTelegramBotResponseSchema,
+  DiscordChannelStatusResponseSchema,
+  TelegramChannelStatusResponseSchema,
   CustomCommandMutationResponseSchema,
   DebtListResponseSchema,
   GetSettingsResponseSchema,
@@ -340,10 +348,54 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/notify/inbox", "notify", InboxResponseSchema, { items: [], nextCursor: null }),
   r("POST", "/api/notify/questions/answer", "notify"),
   r("GET", "/api/notify/commands/suggest", "notify"),
-  r("GET", "/api/notify/channels/telegram", "notify"),
-  r("POST", "/api/notify/channels/telegram", "notify"),
-  r("GET", "/api/notify/channels/discord", "notify"),
-  r("POST", "/api/notify/channels/discord", "notify"),
+  r("GET", "/api/notify/channels/telegram", "notify", TelegramChannelStatusResponseSchema, {
+    connected: false,
+    linked: false,
+    botUsername: null,
+  }),
+  {
+    ...r("POST", "/api/notify/channels/telegram", "notify", ConnectTelegramBotResponseSchema, {
+      botUsername: "my_bot",
+    }),
+    request: {
+      schema: ConnectTelegramBotRequestSchema,
+      body: { botToken: "1:a", botUsername: "my_bot" },
+    },
+    errors: [{ status: 400, error: { code: "notify.invalid_bot" } }],
+  },
+  r("GET", "/api/notify/channels/discord", "notify", DiscordChannelStatusResponseSchema, {
+    connected: false,
+    linked: false,
+    applicationId: null,
+  }),
+  {
+    ...r("POST", "/api/notify/channels/discord", "notify", ConnectDiscordBotResponseSchema, {
+      applicationId: "123456",
+      interactionsUrl: "https://app.example.test/api/notify/webhooks/discord/x",
+    }),
+    request: {
+      schema: ConnectDiscordBotRequestSchema,
+      body: { botToken: "t", applicationId: "123456", publicKey: "ab" },
+    },
+    errors: [{ status: 400, error: { code: "notify.invalid_bot" } }],
+  },
+  ...["telegram", "discord"].map((channel) => ({
+    ...r(
+      "POST",
+      `/api/notify/channels/${channel}/confirm`,
+      "notify",
+      ConfirmChannelResponseSchema,
+      {
+        linked: true,
+      },
+    ),
+    request: { schema: ConfirmChannelRequestSchema, body: { code: "012345" } },
+    errors: [
+      { status: 400, error: { code: "notify.invalid_code" } },
+      { status: 400, error: { code: "notify.code_expired" } },
+      { status: 429, error: { code: "notify.too_many_attempts" } },
+    ],
+  })),
   r("POST", "/api/push/subscriptions", "notify"),
   // ingest
   r("GET", "/api/ingest/bank-mail-settings", "ingest"),

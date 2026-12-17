@@ -1,6 +1,7 @@
 {
   "notify.test_message": "Notification channel connected.",
   "notify.channel_linked": "Your bot is connected.",
+  "notify.link_code": "Your link code is {code}. Type it in the app within a few minutes. Do not share it.",
   "notify.question.budget_category": "Which category does this payment belong to?",
   "notify.question.routine_checkin": "How did your routine go?",
   "notify.question.carry_over": "What should we do with the unfinished task?",
@@ -31,11 +32,10 @@
   "commands.desc.angry": "Tell me you feel angry.",
   "commands.desc.reason": "Give a reason for a miss.",
   "notify.todo_digest": "You have {count} things to do. Open the To do list to see them.",
-  "notify.discord.command_link": "Link this chat with the six-digit code.",
-  "notify.discord.option_code": "The six-digit code shown in the app.",
+  "notify.discord.command_link": "Get the six-digit code that links this chat.",
+  "notify.discord.link_code": "Your link code is {code}. Type it in the app within a few minutes. Do not share it.",
   "notify.discord.command_photo": "Send a photo, for example your wake-up photo.",
   "notify.discord.option_file": "The photo to send.",
-  "notify.discord.link_invalid": "That code is not valid. Start the link again.",
-  "notify.discord.not_linked": "This chat is not linked yet. Use the link command with the code from the app.",
+  "notify.discord.not_linked": "This chat is not linked yet. Run the link command and type the code in the app.",
   "notify.discord.received": "Received."
 }

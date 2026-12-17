@@ -1,6 +1,7 @@
 {
   "notify.test_message": "Kênh thông báo đã được kết nối.",
   "notify.channel_linked": "Bot của bạn đã được kết nối.",
+  "notify.link_code": "Mã liên kết của bạn là {code}. Hãy nhập mã này vào ứng dụng trong vài phút. Đừng chia sẻ cho ai.",
   "notify.question.budget_category": "Khoản chi này thuộc danh mục nào?",
   "notify.question.routine_checkin": "Thói quen của bạn hôm nay thế nào?",
   "notify.question.carry_over": "Bạn muốn xử lý việc chưa xong này ra sao?",
@@ -31,11 +32,10 @@
   "commands.desc.angry": "Cho em biết anh đang giận.",
   "commands.desc.reason": "Nêu lý do cho việc bị lỡ.",
   "notify.todo_digest": "Bạn có {count} việc cần làm. Mở danh sách Việc cần làm để xem.",
-  "notify.discord.command_link": "Liên kết cuộc trò chuyện này bằng mã sáu chữ số.",
-  "notify.discord.option_code": "Mã sáu chữ số hiển thị trong ứng dụng.",
+  "notify.discord.command_link": "Lấy mã sáu chữ số để liên kết cuộc trò chuyện này.",
+  "notify.discord.link_code": "Mã liên kết của bạn là {code}. Hãy nhập mã này vào ứng dụng trong vài phút. Đừng chia sẻ cho ai.",
   "notify.discord.command_photo": "Gửi một ảnh, ví dụ ảnh thức dậy.",
   "notify.discord.option_file": "Ảnh cần gửi.",
-  "notify.discord.link_invalid": "Mã không hợp lệ. Hãy bắt đầu liên kết lại.",
-  "notify.discord.not_linked": "Cuộc trò chuyện này chưa được liên kết. Hãy dùng lệnh link với mã trong ứng dụng.",
+  "notify.discord.not_linked": "Cuộc trò chuyện này chưa được liên kết. Hãy dùng lệnh link rồi nhập mã vào ứng dụng.",
   "notify.discord.received": "Đã nhận."
 }

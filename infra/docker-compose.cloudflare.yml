@@ -10,6 +10,10 @@ services:
   sync:
     environment:
       WEB_URL: ${WEB_URL:-https://${APP_SUBDOMAIN:-mywife}.${DOMAIN:?set DOMAIN}}
+  notify:
+    environment:
+      # Telegram and Discord reach the bot webhooks through the public hostname.
+      WEB_URL: ${WEB_URL:-https://${APP_SUBDOMAIN:-mywife}.${DOMAIN:?set DOMAIN}}
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped

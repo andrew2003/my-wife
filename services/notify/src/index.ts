@@ -36,3 +36,4 @@ export {
   type DiscordBotService,
   type DiscordBotStore,
 } from "./channels/discord-bots";
+export { createChannelServices, channelSecretKey, webhookBaseUrl } from "./channels/wiring";

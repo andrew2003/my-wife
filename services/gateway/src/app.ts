@@ -29,6 +29,14 @@ export type GatewayOptions = {
 /** Routes reachable without a session. Everything else under /api needs one. */
 const PUBLIC_ROUTES = new Set<string>(["GET /api/auth/google", "GET /api/auth/google/callback"]);
 
+/** The headers that authenticate a bot webhook (Discord, Telegram); no others are forwarded. */
+const WEBHOOK_HEADERS = [
+  "x-signature-ed25519",
+  "x-signature-timestamp",
+  "x-telegram-bot-api-secret-token",
+] as const;
+const WEBHOOK_SECRET = /^[A-Za-z0-9_-]+$/;
+
 /** Public routes answer with a redirect and cookies; these headers pass through untouched. */
 const PASSTHROUGH_HEADERS = ["location", "set-cookie", "cache-control"] as const;
 
@@ -277,6 +285,42 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
       return reply.code(502).send(unavailable);
     }
   };
+
+  // Telegram and Discord call notify without a session; notify authenticates each request by the
+  // secret path segment or the signature. The body is forwarded as sent, because Discord signs it.
+  void app.register(async (scope) => {
+    scope.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) =>
+      done(null, body),
+    );
+    scope.post(
+      "/api/notify/webhooks/:channel(^(?:telegram|discord)$)/:secret",
+      // The secret is part of the URL, so requests are not logged.
+      { logLevel: "silent" },
+      async (req, reply) => {
+        const { channel, secret } = req.params as { channel: string; secret: string };
+        if (!WEBHOOK_SECRET.test(secret)) return reply.code(400).send(badRequest);
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        for (const name of WEBHOOK_HEADERS) {
+          const value = req.headers[name];
+          if (typeof value === "string") headers[name] = value;
+        }
+        try {
+          const res = await doFetch(`${upstreams.notify}/webhooks/${channel}/${secret}`, {
+            method: "POST",
+            headers,
+            body: typeof req.body === "string" ? req.body : "",
+            redirect: "manual",
+          });
+          reply.code(res.status);
+          const type = res.headers.get("content-type");
+          if (type) reply.header("content-type", type);
+          return reply.send(await res.text());
+        } catch {
+          return reply.code(502).send(unavailable);
+        }
+      },
+    );
+  });
 
   // The sign-in query holds the Google code and state, so these two do not log requests.
   for (const url of ["/api/auth/google", "/api/auth/google/callback"]) {

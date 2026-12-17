@@ -36,7 +36,9 @@ export class InteractionDiscordFake extends DiscordFake {
   protected override async handle(ctx: RouteContext): Promise<void> {
     const path = ctx.url.pathname.replace(/^\/api\/v\d+/, "");
     if (ctx.req.headers.authorization === `Bot ${this.token}`) {
-      if (path === "/users/@me") return sendJson(ctx.res, 200, { id: APPLICATION_ID, bot: true });
+      if (path === "/applications/@me") {
+        return sendJson(ctx.res, 200, { id: APPLICATION_ID, verify_key: this.publicKey });
+      }
       if (ctx.req.method === "PUT" && path === `/applications/${APPLICATION_ID}/commands`) {
         this.commandRegistrations.push({ path, commands: ctx.body });
         return sendJson(ctx.res, 200, ctx.body);
