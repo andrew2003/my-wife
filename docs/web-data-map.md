@@ -371,11 +371,11 @@ Artboard: `Focus`.
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| State label, block title and time range, monitoring kind | `GET /api/sessions/active` | local session view; `WorkSessionSchema` has no title | schedule | C |
-| Pomodoro phase and remaining time on the server clock | `GET /api/sessions/:id` | local session view | schedule | C |
+| State label, block title and time range, monitoring kind | `GET /api/sessions/active` | `SessionViewSchema` (no title; block title from the day view) | schedule | C (response envelope #1040) |
+| Pomodoro phase and remaining time on the server clock; frozen while paused | `GET /api/sessions/:id` | `SessionViewSchema` `phase`, `remainingSeconds`, `pause`, `serverNow`, `durationMinutes` | schedule | OK (envelope schema #1040) |
 | Start | `POST /api/monitor/sessions/start` | `MonitorStartSessionRequestSchema`, `MonitorStartSessionResponseSchema` | monitor | OK |
-| Pause, resume the clock | `POST /api/sessions/:id/pause`, `POST /api/sessions/:id/resume` | `PauseSessionResponseSchema`, `ResumeSessionResponseSchema` | schedule | served (ADR 0086); the screen still calls the monitor breaks |
-| Pause, resume monitoring | `POST /api/monitor/breaks/start`, `/end` | `StartBreakRequestSchema` | monitor | OK |
+| Pause, resume the clock (also pauses monitoring, ADR 0087) | `POST /api/sessions/:id/pause`, `POST /api/sessions/:id/resume` | `PauseSessionResponseSchema`, `ResumeSessionResponseSchema` `data.session`; 409 `PAUSE_SESSION_ERROR_CODES`, `RESUME_SESSION_ERROR_CODES` | schedule | OK (MW-443) |
+| Running pause shown after a reload | `GET /api/sessions/:id` | `SessionViewSchema` `pause` | schedule | OK (UI state: MW-441 #1050) |
 | Finish | `POST /api/sessions/:id/stop`, `POST /api/monitor/sessions/:id/end` | schemas missing | schedule, monitor | C |
 | Leave with a reason | `POST /api/tasks/:id/leave` | schema missing | schedule | C |
 | Heartbeat and presence signal | `POST /api/monitor/heartbeat` | `HeartbeatRequestSchema` | monitor | OK |

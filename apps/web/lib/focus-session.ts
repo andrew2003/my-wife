@@ -1,13 +1,20 @@
 import {
   ListFaultsResponseSchema,
   OpenReasonTicketResponseSchema,
+  PauseSessionResponseSchema,
   ReasonKindSchema,
-  SessionViewSchema,
+  ResumeSessionResponseSchema,
 } from "@my-wife/contracts";
 import type { z } from "zod";
 import { loadTimeZone } from "./budget-overview";
 import { loadChecklist, utcDate } from "./checklist";
-import { systemClock, type Clock } from "./countdown";
+import {
+  readSessionView,
+  sessionClock,
+  systemClock,
+  type Clock,
+  type SessionClock,
+} from "./countdown";
 import { localDayAndTime } from "./dashboard";
 
 export type ReasonKind = z.infer<typeof ReasonKindSchema>;
@@ -17,28 +24,23 @@ export const REASON_KINDS: readonly ReasonKind[] = ReasonKindSchema.options;
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 /** A running focus session as the screen needs it; times are UTC ms. */
-export interface FocusSession {
+export interface FocusSession extends SessionClock {
   id: string;
   startedAtMs: number;
-  endsAtMs: number;
   durationMinutes: number;
   phase: "work" | "break" | "done";
   /** Length of the break that follows the work phase, from the user's pomodoro settings. */
   breakMinutes: number;
-  /** Server time minus device time, measured when the session was fetched. */
-  serverOffsetMs: number;
 }
 
-/** Share of the work phase still to run, from 1 to 0, computed from the end time. */
-export function ringFraction(session: FocusSession, serverNowMs: number): number {
-  const total = session.endsAtMs - session.startedAtMs;
-  if (total <= 0) return 0;
-  return Math.min(1, Math.max(0, (session.endsAtMs - serverNowMs) / total));
+/** Share of the work time still to run, from 1 to 0; pauses do not count. */
+export function ringFraction(remainingSeconds: number, durationMinutes: number): number {
+  return Math.min(1, Math.max(0, remainingSeconds / (durationMinutes * 60)));
 }
 
 /** Percentage of the work phase already elapsed. */
-export function pomodoroPercent(session: FocusSession, serverNowMs: number): number {
-  return Math.round((1 - ringFraction(session, serverNowMs)) * 100);
+export function pomodoroPercent(remainingSeconds: number, durationMinutes: number): number {
+  return Math.round((1 - ringFraction(remainingSeconds, durationMinutes)) * 100);
 }
 
 /** Whole seconds left to answer an urgent prompt; never negative. */
@@ -82,11 +84,10 @@ export async function findRunningSession(
       });
       // A task in progress without a running session is normal; keep looking.
       if (res.status === 404) continue;
-      const body = (await res.json()) as { ok?: boolean; data?: { session?: unknown } };
-      const parsed = SessionViewSchema.safeParse(body.data?.session);
-      if (!res.ok || !body.ok || !parsed.success) return { status: "error" };
-      const session = parsed.data;
-      if (Date.parse(session.plannedEndAt) > Date.parse(session.serverNow)) {
+      const session = await readSessionView(res);
+      if (!session) return { status: "error" };
+      // A paused session has time left even when its planned end has passed.
+      if (session.pause !== null || session.remainingSeconds > 0) {
         return { status: "found", sessionId: session.id };
       }
       ranOut ??= session.id;
@@ -95,6 +96,22 @@ export async function findRunningSession(
   } catch {
     return { status: "error" };
   }
+}
+
+function toFocusSession(
+  view: NonNullable<Awaited<ReturnType<typeof readSessionView>>>,
+  beforeMs: number,
+  afterMs: number,
+): FocusSession {
+  const breakMs = view.break ? Date.parse(view.break.endsAt) - Date.parse(view.break.startedAt) : 0;
+  return {
+    id: view.id,
+    startedAtMs: Date.parse(view.startedAt),
+    durationMinutes: view.durationMinutes,
+    phase: view.phase,
+    breakMinutes: Math.round(breakMs / 60_000),
+    ...sessionClock(view, beforeMs, afterMs),
+  };
 }
 
 /** Reads one session from the schedule service; null on any failure. */
@@ -110,33 +127,8 @@ export async function loadFocusSession(
     const res = await doFetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
       cache: "no-store",
     });
-    const body = (await res.json()) as {
-      ok?: boolean;
-      data?: {
-        session?: {
-          id: string;
-          startedAt: string;
-          durationMinutes: number;
-          plannedEndAt: string;
-          serverNow: string;
-          phase: FocusSession["phase"];
-          break: { startedAt: string; endsAt: string } | null;
-        };
-      };
-    };
-    const s = body.data?.session;
-    if (!res.ok || !body.ok || !s) return null;
-    const mid = (before + clock.now()) / 2;
-    const breakMs = s.break ? Date.parse(s.break.endsAt) - Date.parse(s.break.startedAt) : 0;
-    return {
-      id: s.id,
-      startedAtMs: Date.parse(s.startedAt),
-      endsAtMs: Date.parse(s.plannedEndAt),
-      durationMinutes: s.durationMinutes,
-      phase: s.phase,
-      breakMinutes: Math.round(breakMs / 60_000),
-      serverOffsetMs: Date.parse(s.serverNow) - mid,
-    };
+    const view = await readSessionView(res);
+    return view ? toFocusSession(view, before, clock.now()) : null;
   } catch {
     return null;
   }
@@ -173,12 +165,49 @@ const post = async (doFetch: FetchLike, url: string, body?: unknown): Promise<bo
   }
 };
 
-/** Pause uses a break, so the monitor's quota and length limit apply. False when refused. */
-export const pauseSession = (sessionId: string, doFetch: FetchLike = fetch) =>
-  post(doFetch, "/api/monitor/breaks/start", { sessionId });
+/** The clock after a pause or resume, or the locale key that says why it did not happen. */
+export type ClockChange =
+  | { ok: true; session: FocusSession }
+  | { ok: false; messageKey: "focus.pause_refused" | "focus.action_failed" };
 
-export const resumeSession = (sessionId: string, doFetch: FetchLike = fetch) =>
-  post(doFetch, "/api/monitor/breaks/end", { sessionId });
+async function changeClock(
+  sessionId: string,
+  action: "pause" | "resume",
+  doFetch: FetchLike,
+  clock: Clock,
+): Promise<ClockChange> {
+  const failed = { ok: false, messageKey: "focus.action_failed" } as const;
+  try {
+    const before = clock.now();
+    // No body and so no content type: the server rejects an empty JSON body.
+    const res = await doFetch(`/api/sessions/${encodeURIComponent(sessionId)}/${action}`, {
+      method: "POST",
+    });
+    // Every 409 of the pause route means the pause is not available.
+    if (action === "pause" && res.status === 409) {
+      return { ok: false, messageKey: "focus.pause_refused" };
+    }
+    const schema = action === "pause" ? PauseSessionResponseSchema : ResumeSessionResponseSchema;
+    const parsed = schema.safeParse(await res.json());
+    if (!res.ok || !parsed.success || !parsed.data.ok) return failed;
+    return { ok: true, session: toFocusSession(parsed.data.data.session, before, clock.now()) };
+  } catch {
+    return failed;
+  }
+}
+
+/** Pauses the work clock; the monitoring follows it on the server. */
+export const pauseSession = (
+  sessionId: string,
+  doFetch: FetchLike = fetch,
+  clock: Clock = systemClock,
+) => changeClock(sessionId, "pause", doFetch, clock);
+
+export const resumeSession = (
+  sessionId: string,
+  doFetch: FetchLike = fetch,
+  clock: Clock = systemClock,
+) => changeClock(sessionId, "resume", doFetch, clock);
 
 /** Answers an open urgent ticket; true only when the server accepted it. */
 export const giveReason = (ticketId: string, kind: ReasonKind, doFetch: FetchLike = fetch) =>
