@@ -28,6 +28,7 @@ const base: OnboardingWizardViewProps = {
   pending: null,
   alert: null,
   contract: null,
+  connections: null,
   onStep: noop,
   onLanguage: noop,
   onChange: noop,
@@ -165,8 +166,21 @@ describe.each(["vi", "en"] as const)("setup screen (%s)", (locale) => {
     expect(html).toContain('value="9.000.000"');
   });
 
-  it.each([3, 4])("step %i: coming soon, required items left, Continue not blocked", (step) => {
-    const html = render({ step, missingLeft: 2 });
+  it("step 3: the connections card, then Back and Continue, with no Skip", () => {
+    const html = render({ step: 3, connections: createElement("p", null, "CONNECT") });
+    inOrder(html, ["<section", "CONNECT", t("onboarding.back"), t("onboarding.continue")]);
+    expect(html).not.toContain(t("onboarding.comingSoon"));
+    expect(button(html, t("onboarding.skip"))).toBeUndefined();
+  });
+
+  it("step 3: hides Continue while a required item is open", () => {
+    const html = render({ step: 3, missingLeft: 2 });
+    expect(html).toContain(t("onboarding.requiredLeft").replace("{count}", "2"));
+    expect(button(html, t("onboarding.continue"))).toBeUndefined();
+  });
+
+  it("step 4: coming soon, required items left, Continue not blocked", () => {
+    const html = render({ step: 4, missingLeft: 2 });
     expect(html).toContain(t("onboarding.comingSoon"));
     expect(html).toContain(t("onboarding.requiredLeft").replace("{count}", "2"));
     expect(button(html, t("onboarding.continue"))).toBeDefined();

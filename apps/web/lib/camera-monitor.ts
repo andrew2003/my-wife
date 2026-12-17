@@ -40,6 +40,14 @@ export interface FrameAnalyzer {
   analyze(frame: unknown, atMs: number): DetectedEvent[];
 }
 
+/**
+ * The analyser of this device. A placeholder until the MediaPipe landmarker is wired in: it takes
+ * the frame and reports nothing.
+ */
+export function deviceFrameAnalyzer(delegate: Delegate): FrameAnalyzer & { delegate: Delegate } {
+  return { delegate, analyze: () => [] };
+}
+
 export type HeartbeatSender = (jsonBody: string) => Promise<unknown>;
 
 export interface CameraMonitorOptions {

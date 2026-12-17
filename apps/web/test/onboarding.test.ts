@@ -157,7 +157,8 @@ describe("resume step and done numbers", () => {
     ["llm_key", 3],
     ["notifications_camera_install", 3],
     ["mail_forwarding", 4],
-    ["do_not_disturb", 5],
+    ["time_zone", 3],
+    ["do_not_disturb", 3],
     ["sign_contract", 5],
     [null, 5],
   ] as const)("resumes %s at step %i", (step, number) => {
@@ -172,7 +173,7 @@ describe("resume step and done numbers", () => {
       [1, 2],
     ],
     [
-      "step 3 needs all three required items",
+      "step 3 needs every required item",
       [
         item("connect_channel", "done", true),
         item("llm_key", "done", true),
@@ -186,8 +187,9 @@ describe("resume step and done numbers", () => {
         item("connect_channel", "done", true),
         item("llm_key", "done", true),
         item("notifications_camera_install", "done", true),
+        item("time_zone", "done", true),
         item("mail_forwarding", "done", true),
-        item("do_not_disturb", "pending", false),
+        item("do_not_disturb", "done", false),
         item("sign_contract", "done", true),
       ],
       [3, 4, 5],

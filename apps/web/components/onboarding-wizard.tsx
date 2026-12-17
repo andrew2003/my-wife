@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { signContract } from "../lib/contract";
 import { translate, type Locale } from "../lib/i18n";
 import {
@@ -22,6 +22,7 @@ import {
   type SetupProgress,
 } from "../lib/onboarding";
 import { formatVnd } from "../lib/money-input";
+import { readCalendarReturn } from "../lib/onboarding-connect";
 import { LOCALE_COOKIE } from "../lib/session";
 import type { Mode } from "../lib/theme";
 import { ContractSigningView } from "./contract-signing-view";
@@ -31,6 +32,8 @@ import {
   type SetupStatus,
 } from "./onboarding-wizard-view";
 import { ScreenState, stateKeys } from "./screen-state";
+import { SetupConnectionsView } from "./setup-connections-view";
+import { useConnections } from "./use-connections";
 
 interface Failure {
   key: string;
@@ -59,6 +62,16 @@ export function OnboardingWizard(props: {
   const [failure, setFailure] = useState<Failure | null>(null);
   const step = chosen ?? 1;
 
+  const googleReturn = useRef<{ errorKey: string | null } | null>(null);
+  // Google sends the browser back to step 3 with the result in the address.
+  useEffect(() => {
+    const found = readCalendarReturn(window.location.search);
+    if (!found) return;
+    googleReturn.current = found;
+    setChosen(3);
+    router.replace("/onboarding");
+  }, [router]);
+
   const load = useCallback(async () => {
     setStatus("loading");
     const found = await loadSetup();
@@ -81,6 +94,14 @@ export function OnboardingWizard(props: {
     if (found) setProgress(found.progress);
   };
 
+  const connections = useConnections({
+    active: status === "ready" && step === 3,
+    items: progress?.items ?? [],
+    values,
+    refresh,
+    googleReturn,
+  });
+
   const open = (next: number) => {
     if (pending) return;
     setFailure(null);
@@ -89,7 +110,7 @@ export function OnboardingWizard(props: {
 
   const leave = async (button: "skip" | "continue") => {
     if (pending) return;
-    if (step > 2) {
+    if (step > 3) {
       open(step + 1);
       return;
     }
@@ -99,6 +120,9 @@ export function OnboardingWizard(props: {
     let failed: Failure | null = null;
     if (step === 1) {
       if (!(await completeStep("tour", skipped))) failed = SAVE_FAILED;
+    } else if (step === 3) {
+      // The Do Not Disturb note is on this step; continuing records that it was shown.
+      if (!(await completeStep("do_not_disturb", false))) failed = SAVE_FAILED;
     } else {
       const result = await submitQuestions(form, saved, skipped);
       if (!result.ok) {
@@ -144,7 +168,7 @@ export function OnboardingWizard(props: {
       email={props.email}
       mode={props.mode}
       artAvailable={props.artAvailable}
-      status={status}
+      status={status === "ready" && step === 3 ? connections.status : status}
       step={step}
       done={doneSteps(progress?.items ?? [])}
       missingLeft={missingCount(step, progress?.missing ?? [])}
@@ -161,6 +185,9 @@ export function OnboardingWizard(props: {
             })
           : null
       }
+      connections={
+        connections.view ? <SetupConnectionsView locale={locale} {...connections.view} /> : null
+      }
       contract={step === 5 ? <Commitment locale={locale} /> : null}
       onStep={open}
       onLanguage={(next) => void language(next)}
@@ -168,7 +195,7 @@ export function OnboardingWizard(props: {
       onBack={() => open(step - 1)}
       onSkip={() => void leave("skip")}
       onContinue={() => void leave("continue")}
-      onRetry={() => void load()}
+      onRetry={() => void (status === "error" ? load() : connections.retry())}
     />
   );
 }

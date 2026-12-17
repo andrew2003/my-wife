@@ -54,6 +54,7 @@ import {
   SessionResponseSchema,
   LastSheetExportResponseSchema,
   SheetExportResponseSchema,
+  StartLinkRequestSchema,
   StartLinkResponseSchema,
   CalendarStatusResponseSchema,
   CurrentWeekResponseSchema,
@@ -77,6 +78,7 @@ import {
   LeaveResponseSchema,
   WeeklyReviewResponseSchema,
   SyncStatusResponseSchema,
+  UpdateSettingRequestSchema,
   UpdateSettingResponseSchema,
   PushPublicKeyResponseSchema,
   PushSubscriptionRequestSchema,
@@ -109,8 +111,11 @@ type WebRoute = {
   schema?: Schema;
   /** Valid `data` payload for the schema; sent by the stub upstream. */
   fixture?: unknown;
-  /** Contract request body; it must reach the owning service unchanged and validate. */
-  request?: { schema: Schema; body: object };
+  /**
+   * Contract request body; it must reach the owning service unchanged and validate. `also` holds
+   * the other bodies the web sends to the same route.
+   */
+  request?: { schema: Schema; body: object; also?: object[] };
   /** Contract refusals: status and `error` body the service answers with. */
   errors?: { status: number; error: object }[];
 };
@@ -260,11 +265,21 @@ const WEB_ROUTES: WebRoute[] = [
     errors: [{ status: 400, error: { code: "identity.invalid_locale" } }],
   },
   r("GET", "/api/settings", "identity", GetSettingsResponseSchema, { values: {} }),
-  r("PUT", "/api/settings", "identity", UpdateSettingResponseSchema, {
-    key: "appearance.skin",
-    direction: "tightening",
-    effectiveFrom: "2026-02-01T00:00:00.000Z",
-  }),
+  {
+    ...r("PUT", "/api/settings", "identity", UpdateSettingResponseSchema, {
+      key: "calendar.time_zone",
+      direction: "tightening",
+      effectiveFrom: "2026-02-01T00:00:00.000Z",
+    }),
+    request: {
+      schema: UpdateSettingRequestSchema,
+      body: { key: "calendar.time_zone", value: "Asia/Ho_Chi_Minh" },
+    },
+    errors: [
+      { status: 400, error: { code: "identity.invalid_setting" } },
+      { status: 503, error: { code: "identity.event_unavailable" } },
+    ],
+  },
   r("GET", "/api/settings/time-zone-switch", "identity"),
   r("GET", "/api/sender-map", "identity", BankSenderMapResponseSchema, { entries: [] }),
   r("GET", "/api/consents", "identity", ConsentListResponseSchema, { consents: [] }),
@@ -277,7 +292,14 @@ const WEB_ROUTES: WebRoute[] = [
         revokedAt: null,
       },
     }),
-    request: { schema: ConsentRequestSchema, body: { kind: "camera", textVersion: 1 } },
+    request: {
+      schema: ConsentRequestSchema,
+      body: { kind: "camera", textVersion: 1 },
+      also: [
+        { kind: "google_sync", textVersion: 1 },
+        { kind: "apple_calendar_sync", textVersion: 1 },
+      ],
+    },
     errors: [{ status: 409, error: { code: "identity.consent_text_outdated" } }],
   },
   r("DELETE", "/api/consents/:kind", "identity"),
@@ -299,6 +321,7 @@ const WEB_ROUTES: WebRoute[] = [
     request: {
       schema: CompleteOnboardingStepRequestSchema,
       body: { step: "qa_templates", skipped: false },
+      also: [{ step: "do_not_disturb", skipped: false }],
     },
     errors: [
       { status: 400, error: { code: "identity.step_required" } },
@@ -484,9 +507,12 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/sync/calendar/now", "sync"),
   r("POST", "/api/sync/export", "sync", SheetExportResponseSchema, { export: sheetExport }),
   r("GET", "/api/sync/export", "sync", LastSheetExportResponseSchema, { export: null }),
-  r("POST", "/api/sync/link/start", "sync", StartLinkResponseSchema, {
-    authorizationUrl: "https://accounts.example.com/auth",
-  }),
+  {
+    ...r("POST", "/api/sync/link/start", "sync", StartLinkResponseSchema, {
+      authorizationUrl: "https://accounts.example.com/auth",
+    }),
+    request: { schema: StartLinkRequestSchema, body: { target: "calendar" } },
+  },
   {
     ...r("POST", "/api/sync/link/apple", "sync", AppleConnectResponseSchema, { connected: true }),
     request: {
@@ -943,9 +969,12 @@ describe("web route contract (docs/web-data-map.md)", () => {
   it.each(working.filter((route) => route.request).map((route) => [keyOf(route), route] as const))(
     "request validates against its contract schema: %s",
     async (name, route) => {
-      const { forwarded } = await probe(route);
-      const parsed = route.request!.schema.safeParse(forwarded);
-      expect(parsed.success, `${name}: ${parsed.error?.message ?? ""}`).toBe(true);
+      const { schema, body, also = [] } = route.request!;
+      for (const sent of [body, ...also]) {
+        const { forwarded } = await probe({ ...route, request: { schema, body: sent } });
+        const parsed = schema.safeParse(forwarded);
+        expect(parsed.success, `${name}: ${parsed.error?.message ?? ""}`).toBe(true);
+      }
     },
   );
 
