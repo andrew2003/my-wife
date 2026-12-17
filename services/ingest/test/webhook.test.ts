@@ -120,6 +120,20 @@ describe("POST /webhook/inbound-email", () => {
     expect(res.json()).toMatchObject({ ok: false, error: { code: "dkim_invalid" } });
   });
 
+  it("answers a signed mail of an unmapped sender with sender_unknown", async () => {
+    const { app, store, published } = await setup();
+    const res = await app.inject({
+      method: "POST",
+      url: "/webhook/inbound-email",
+      headers: { "x-ingest-secret": SECRET },
+      payload: await payload({ from: `news@${BANK_DOMAIN}` }),
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ ok: false, error: { code: "sender_unknown" } });
+    expect(store.size()).toBe(0);
+    expect(published).toEqual(["receipt.rejected"]);
+  });
+
   it.each([
     ["upper case", "U-tok123@IN.EXAMPLE.TEST"],
     ["angle brackets", "<u-tok123@in.example.test>"],

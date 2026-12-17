@@ -139,6 +139,14 @@ describe("Gmail forwarding confirmation mail", () => {
     await run();
     expect(types()).not.toContain("receipt.unknown");
   });
+
+  it("is the only mail of its sender accepted without a map entry", async () => {
+    const out = await run({ subject: "Your weekly news" });
+    expect(out).toMatchObject({ state: "rejected", reason: "sender_unknown" });
+    expect(types()).toEqual(["receipt.rejected"]);
+    expect(receipts.size()).toBe(0);
+    expect(await forwarding.findPending("user-1", NOW)).toBeNull();
+  });
 });
 
 describe("GET /forwarding/pending", () => {
