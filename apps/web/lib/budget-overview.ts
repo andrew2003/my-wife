@@ -24,15 +24,35 @@ export type OverviewResult =
 /** Cycle states that have spending to show. */
 const SHOWN_STATES = new Set(["running", "closing"]);
 
-/** Reads the budget overview of the current cycle through the gateway. */
+/** Reads the budget overview of the current cycle; `empty` when the cycle has no spending. */
 export async function loadOverview(doFetch: FetchLike = fetch): Promise<OverviewResult> {
+  const res = await readOverview(doFetch);
+  if (res.status !== "ready" || SHOWN_STATES.has(res.overview.cycle.state)) return res;
+  return { status: "empty" };
+}
+
+export type AnomaliesResult =
+  { status: "ready"; anomalies: Anomaly[] } | { status: "empty" } | { status: "error" };
+
+/**
+ * Reads the open anomalies in every cycle state: a late receipt kept by `budget` must be seen
+ * while no cycle is running.
+ */
+export async function loadAnomalies(doFetch: FetchLike = fetch): Promise<AnomaliesResult> {
+  const res = await readOverview(doFetch);
+  if (res.status !== "ready") return res;
+  const { anomalies } = res.overview;
+  return anomalies.length === 0 ? { status: "empty" } : { status: "ready", anomalies };
+}
+
+/** Reads the budget overview through the gateway, whatever the cycle state. */
+async function readOverview(doFetch: FetchLike): Promise<OverviewResult> {
   try {
     const res = await doFetch("/api/budget/overview", { cache: "no-store" });
     if (res.status === 404) return { status: "empty" };
     if (!res.ok) return { status: "error" };
     const parsed = BudgetOverviewResponseSchema.safeParse(await res.json());
     if (!parsed.success || !parsed.data.ok) return { status: "error" };
-    if (!SHOWN_STATES.has(parsed.data.data.cycle.state)) return { status: "empty" };
     return { status: "ready", overview: parsed.data.data };
   } catch {
     return { status: "error" };

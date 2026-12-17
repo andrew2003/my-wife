@@ -344,7 +344,10 @@ export interface SampleBudgetStore {
   markIncomeAnnounced(userId: string, entryId: string): Promise<void>;
   /** Keeps a receipt leg until its pair arrives; the same `bankTransactionRef` is kept once. */
   holdLeg(userId: string, leg: PendingLeg): Promise<void>;
-  /** Keeps a receipt the cycle could not book, once, with an audit record. */
+  /**
+   * Keeps a receipt the cycle could not book, once, with an audit record. Facts missing from the
+   * kept entry are added by a later call, with another audit record.
+   */
   holdReceipt(userId: string, held: HeldReceipt, at: Date): Promise<void>;
   /**
    * Atomically books the legs of an internal transfer (each with an audit record) and drops the
@@ -866,10 +869,13 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     const ref = held.facts?.bankTransactionRef;
     if (!r) return;
     const kept = (r.heldReceipts ??= []);
-    if (kept.some((h) => sameReceipt(h, { receiptId: held.receiptId, bankTransactionRef: ref }))) {
-      return;
-    }
-    kept.push({ ...held });
+    const existing = kept.find((h) =>
+      sameReceipt(h, { receiptId: held.receiptId, bankTransactionRef: ref }),
+    );
+    // Facts that arrive later (`receipt.parsed` after `receipt.unknown`) are added once.
+    if (existing && (existing.facts || !held.facts)) return;
+    if (existing) existing.facts = held.facts;
+    else kept.push({ ...held });
     r.audit.push({
       at: at.toISOString(),
       userId,

@@ -225,6 +225,20 @@ describe("a late unknown receipt is kept for the user", () => {
     expect(s.published).toEqual([]);
   });
 
+  it("keeps the facts when receipt.parsed follows for the same receipt", async () => {
+    const s = await seeded("closed");
+    await s.app.onReceiptUnknown(unknownEvent("r-u"));
+    await s.app.onReceiptParsed(receipt({ ref: "u" }));
+    await s.app.onReceiptParsed(receipt({ ref: "u" }));
+    expect(s.listed()).toHaveLength(1);
+    expect(s.store.get("u1")!.heldReceipts).toMatchObject([
+      { receiptId: "r-u", facts: { bankTransactionRef: "u", amountVnd: 80_000 } },
+    ]);
+    // One audit record for keeping it, one for adding the facts.
+    expect(s.held()).toHaveLength(2);
+    expect(s.held()[1]).toMatchObject({ detail: { bankTransactionRef: "u", amountVnd: 80_000 } });
+  });
+
   it("stops listing it once the same receipt is booked", async () => {
     const s = await seeded("closed");
     await s.app.onReceiptUnknown(unknownEvent("r-u"));

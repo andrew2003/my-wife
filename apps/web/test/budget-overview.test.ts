@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
+import { AnomalyListView } from "../components/anomaly-list-view";
 import { BudgetOverviewScreen } from "../components/budget-overview-screen";
 import { BudgetOverviewView, type OverviewViewProps } from "../components/budget-overview-view";
 import {
@@ -10,6 +11,7 @@ import {
   budgetFacts,
   cycleRange,
   duePenalty,
+  loadAnomalies,
   loadOverview,
   loadPenalties,
   loadTimeZone,
@@ -198,6 +200,46 @@ describe("loadOverview", () => {
         throw new Error("net");
       }),
     ).toBe("error");
+  });
+});
+
+describe("loadAnomalies", () => {
+  const held = { id: "held-r1", kind: "unknown_receipt", subjectRef: "receipt:r1" };
+  const answer = (state: string) =>
+    (async () =>
+      json(200, {
+        ok: true,
+        data: { ...overview, cycle: { ...overview.cycle, state }, anomalies: [held] },
+      })) as never;
+
+  it.each(["draft", "awaiting_funds", "running", "closing", "closed"])(
+    "lists a held receipt while the cycle is %s",
+    async (state) => {
+      const res = await loadAnomalies(answer(state));
+      expect(res).toEqual({ status: "ready", anomalies: [held] });
+      const html = renderToStaticMarkup(
+        createElement(AnomalyListView, {
+          locale: "en",
+          status: "ready",
+          anomalies: res.status === "ready" ? res.anomalies : [],
+          onRetry: () => {},
+        }),
+      );
+      expect(html).toContain('href="/receipts/r1"');
+      expect(textOf(html)).toContain(en["budget.anomaly.unknown_receipt"]);
+    },
+  );
+
+  it("leaves the overview tiles gated by the cycle state", async () => {
+    expect((await loadOverview(answer("closed"))).status).toBe("empty");
+  });
+
+  it("is empty without a budget or items, error on failure", async () => {
+    const run = async (status: number, body: unknown) =>
+      (await loadAnomalies((async () => json(status, body)) as never)).status;
+    expect(await run(404, { ok: false, error: { code: "budget.cycle_not_found" } })).toBe("empty");
+    expect(await run(200, { ok: true, data: { ...overview, anomalies: [] } })).toBe("empty");
+    expect(await run(500, { ok: false })).toBe("error");
   });
 });
 
