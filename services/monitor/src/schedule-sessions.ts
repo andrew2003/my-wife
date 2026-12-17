@@ -52,6 +52,11 @@ async function onPaused(deps: MonitorDeps, userId: string, p: EventPayload<"sess
   if (!s || s.endedAt !== null) return;
   const id = `schedule-${s.id}-${p.pausedAt}`;
   if (deps.state.breaks.all().some((b) => b.id === id)) return;
+  // Delivered after its own resume: it must not switch monitoring off again.
+  if (s.resumedAt && Date.parse(p.pausedAt) < Date.parse(s.resumedAt)) return;
+  // An earlier pause that nobody resumed ran out at its longest length.
+  const ranOut = openBreaks(deps, s.id).filter((b) => b.kind === "schedule");
+  for (const b of ranOut) b.endedAt = b.allowedUntil;
   // Stored before publishing: a failed announcement must not leave the user monitored.
   deps.state.breaks.add({
     id,
@@ -62,6 +67,7 @@ async function onPaused(deps: MonitorDeps, userId: string, p: EventPayload<"sess
     allowedUntil: p.resumeBy,
     endedAt: null,
   });
+  for (const b of ranOut) await announceBreakEnd(deps, b);
   await deps.publish(
     envelope(deps, `break-started-${id}`, "break.started", userId, {
       sessionId: s.id,
@@ -76,11 +82,12 @@ async function onPaused(deps: MonitorDeps, userId: string, p: EventPayload<"sess
 async function onResumed(deps: MonitorDeps, userId: string, p: EventPayload<"session.resumed">) {
   const s = deps.state.sessions.get(userId, p.sessionId);
   if (!s || s.endedAt !== null) return;
+  s.resumedAt = p.resumedAt;
+  // The resume is a sign of life: absence counts from here.
+  if (Date.parse(p.resumedAt) > Date.parse(s.lastHeartbeatAt)) s.lastHeartbeatAt = p.resumedAt;
   const b = openBreaks(deps, s.id).find((open) => open.kind === "schedule");
   if (!b) return;
   b.endedAt = p.resumedAt;
-  // The resume is a sign of life: absence counts from here.
-  if (Date.parse(p.resumedAt) > Date.parse(s.lastHeartbeatAt)) s.lastHeartbeatAt = p.resumedAt;
   await announceBreakEnd(deps, b);
 }
 

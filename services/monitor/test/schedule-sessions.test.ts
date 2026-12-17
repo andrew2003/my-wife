@@ -178,6 +178,28 @@ describe("a pause of the focus session", () => {
     }
   });
 
+  it("ends a later pause on its resume when an earlier one had run out", async () => {
+    const s = await pausedSession();
+    const second = 10 + BREAK_MIN * 60 + 30;
+    s.setNow(second);
+    await s.paused(second);
+    s.setNow(second + 20);
+    await s.resumed(second + 20);
+    expect(s.app.monitorState.breaks.all().filter((b) => b.endedAt === null)).toEqual([]);
+    expect(await s.gap(second + 20 + GAP)).toHaveLength(1);
+  });
+
+  it("is not reopened by a pause delivered after its resume", async () => {
+    const s = await setup();
+    await s.started();
+    s.setNow(10);
+    await s.beat();
+    s.setNow(100);
+    await s.resumed(100);
+    await s.paused(10);
+    expect(await s.gap(100 + GAP)).toHaveLength(1);
+  });
+
   it("is over when the focus session is stopped", async () => {
     const s = await pausedSession();
     s.setNow(100);

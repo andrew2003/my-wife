@@ -41,6 +41,8 @@ export interface MonitoringSession {
    * heartbeat to miss. The first heartbeat of a monitored profile clears it.
    */
   awaitingHeartbeat?: boolean;
+  /** Time of the latest resume of the focus session; a pause from before it is over. */
+  resumedAt?: string;
 }
 
 export interface ReasonTicket {
