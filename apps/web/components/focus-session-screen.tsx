@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createCountdown, documentVisibility, systemClock } from "../lib/countdown";
+import { documentVisibility, followSessionClock, systemClock } from "../lib/countdown";
 import {
   findRunningSession,
   finishEarly,
@@ -15,6 +15,7 @@ import {
   resumeSession,
   ringFraction,
   urgentSecondsLeft,
+  type ClockChange,
   type FocusSession,
   type OpenTicket,
   type ReasonKind,
@@ -52,6 +53,14 @@ export function FocusSessionScreen(props: {
   const [notice, setNotice] = useState<string | null>(null);
   const offsetRef = useRef(0);
 
+  const show = useCallback((s: FocusSession) => {
+    offsetRef.current = s.serverOffsetMs;
+    setSession(s);
+    setStatus(s.phase === "done" ? "ended" : "ready");
+    // A pause that is over, also one that ran out on its own, leaves the paused state.
+    if (!s.pause) setPaused(false);
+  }, []);
+
   const load = useCallback(async () => {
     if (sessionId === "") {
       const found = await findRunningSession(taskId ?? null, new Date(systemClock.now()));
@@ -60,31 +69,25 @@ export function FocusSessionScreen(props: {
     }
     const s = await loadFocusSession(sessionId);
     if (!s) return setStatus("error");
-    offsetRef.current = s.serverOffsetMs;
-    setSession(s);
-    setStatus(s.phase === "done" ? "ended" : "ready");
-  }, [sessionId, taskId]);
+    show(s);
+  }, [sessionId, taskId, show]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // The ring and the number come from the end time on the server clock, never from counted ticks.
+  // The ring and the number come from the server's clock, never from counted ticks.
   useEffect(() => {
     if (!session) return;
-    const c = createCountdown({
-      endsAtMs: session.endsAtMs,
-      serverOffsetMs: session.serverOffsetMs,
-      visibility: documentVisibility,
-      resync: async () => {
-        const fresh = await loadFocusSession(sessionId);
-        if (fresh) offsetRef.current = fresh.serverOffsetMs;
-        return fresh?.serverOffsetMs ?? null;
-      },
+    const c = followSessionClock({
+      session,
+      read: () => loadFocusSession(sessionId),
+      onChange: show,
       onTick: setRemaining,
+      visibility: documentVisibility,
     });
     return c.stop;
-  }, [session, sessionId]);
+  }, [session, sessionId, show]);
 
   useEffect(() => {
     if (!session) return;
@@ -106,8 +109,6 @@ export function FocusSessionScreen(props: {
     };
   }, [session]);
 
-  const serverNowMs = session ? session.endsAtMs - remaining * 1000 : 0;
-
   const finish = async (run: () => Promise<boolean>) => {
     const ok = await run();
     if (ok) setStatus("ended");
@@ -126,6 +127,13 @@ export function FocusSessionScreen(props: {
       );
     }
   };
+
+  const changeClock = (change: Promise<ClockChange>, pausedAfter: boolean) =>
+    void change.then((res) => {
+      if (!res.ok) return setNotice(translate(locale, res.messageKey));
+      show(res.session);
+      setPaused(pausedAfter);
+    });
 
   if (status === "none") {
     return <EmptyState title={translate(locale, "focus.empty")} />;
@@ -153,8 +161,8 @@ export function FocusSessionScreen(props: {
         locale={locale}
         session={session}
         remainingSeconds={remaining}
-        fraction={ringFraction(session, serverNowMs)}
-        pomodoroPercent={pomodoroPercent(session, serverNowMs)}
+        fraction={ringFraction(remaining, session.durationMinutes)}
+        pomodoroPercent={pomodoroPercent(remaining, session.durationMinutes)}
         distractions={distractions}
         faults={faults}
         paused={paused}
@@ -170,16 +178,8 @@ export function FocusSessionScreen(props: {
             : null
         }
         leaveOpen={leaveOpen}
-        onPause={() =>
-          void pauseSession(sessionId).then((ok) =>
-            ok ? setPaused(true) : setNotice(translate(locale, "focus.pause_refused")),
-          )
-        }
-        onResume={() =>
-          void resumeSession(sessionId).then((ok) =>
-            ok ? setPaused(false) : setNotice(translate(locale, "focus.action_failed")),
-          )
-        }
+        onPause={() => changeClock(pauseSession(sessionId), true)}
+        onResume={() => changeClock(resumeSession(sessionId), false)}
         onFinish={() => void finish(() => finishEarly(sessionId))}
         onLeave={() => setLeaveOpen(true)}
         onCloseLeave={() => setLeaveOpen(false)}
@@ -193,7 +193,8 @@ export function FocusSessionScreen(props: {
             <PipToggle locale={locale} text={formatRemaining(remaining)} />
             <EndSoundToggle
               locale={locale}
-              endsAtMs={session.endsAtMs}
+              endsAtMs={session.remainingSeconds > 0 ? session.endsAtMs : null}
+              paused={session.pause !== null}
               serverOffsetMs={session.serverOffsetMs}
             />
           </>

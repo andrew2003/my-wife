@@ -1,3 +1,12 @@
+import { SessionViewSchema } from "@my-wife/contracts";
+import { z } from "zod";
+
+/** Envelope of the session reads, around the contract view. */
+const SessionResponseSchema = z.object({
+  ok: z.literal(true),
+  data: z.object({ session: SessionViewSchema }),
+});
+
 /** Time source; tests inject a fake one so no real waiting is needed. */
 export interface Clock {
   now(): number;
@@ -131,12 +140,131 @@ export function createCountdown(opts: CountdownOptions): { stop: () => void } {
   };
 }
 
+/** The work clock of a session as read from the server; times are UTC ms on the server clock. */
+export interface SessionClock {
+  /** Server time of the read plus the remaining time; meaningless while paused. */
+  endsAtMs: number;
+  /** Server time minus device time, measured when the session was fetched. */
+  serverOffsetMs: number;
+  /** Seconds of work left at the read; the number stays there while paused. */
+  remainingSeconds: number;
+  /** The running user pause, which ends on its own at `endsAtMs`. */
+  pause: { endsAtMs: number } | null;
+}
+
+/** Builds the clock of a session view fetched between the device times `beforeMs` and `afterMs`. */
+export function sessionClock(
+  view: z.infer<typeof SessionViewSchema>,
+  beforeMs: number,
+  afterMs: number,
+): SessionClock {
+  const serverNowMs = Date.parse(view.serverNow);
+  return {
+    endsAtMs: serverNowMs + view.remainingSeconds * 1000,
+    serverOffsetMs: serverNowMs - (beforeMs + afterMs) / 2,
+    remainingSeconds: view.remainingSeconds,
+    pause: view.pause ? { endsAtMs: Date.parse(view.pause.endsAt) } : null,
+  };
+}
+
+/** The server rounds the remaining time to whole seconds, so two reads can differ by this much. */
+const END_ROUNDING_MS = 1000;
+/** Wait before asking again when the server still reports a pause that should be over. */
+const PAUSE_REREAD_MS = 5000;
+
+function sameClock(a: SessionClock, b: SessionClock): boolean {
+  if (a.pause || b.pause) {
+    return a.pause?.endsAtMs === b.pause?.endsAtMs && a.remainingSeconds === b.remainingSeconds;
+  }
+  if (a.remainingSeconds === 0 && b.remainingSeconds === 0) return true;
+  return Math.abs(a.endsAtMs - b.endsAtMs) <= END_ROUNDING_MS;
+}
+
+/** Runs `fn` once after `ms`; returns the cancel function. */
+export type Delay = (fn: () => void, ms: number) => () => void;
+
+const timeoutDelay: Delay = (fn, ms) => {
+  const id = setTimeout(fn, ms);
+  return () => clearTimeout(id);
+};
+
+export interface FollowOptions<S extends SessionClock> {
+  session: S;
+  /** Reads the session again; null on failure. */
+  read: () => Promise<S | null>;
+  /** Called when a later read shows another clock than the one followed. */
+  onChange: (fresh: S) => void;
+  onTick: (remainingSeconds: number) => void;
+  clock?: Clock;
+  ticker?: Ticker;
+  visibility?: VisibilitySource;
+  delay?: Delay;
+}
+
+/**
+ * Shows the clock of a session. Running, it counts down to the end; paused, the number stands still
+ * and the session is read again when the pause ends on the server clock or the tab turns visible.
+ */
+export function followSessionClock<S extends SessionClock>(
+  opts: FollowOptions<S>,
+): { stop: () => void } {
+  const { session, onTick, visibility } = opts;
+  const clock = opts.clock ?? systemClock;
+  let stopped = false;
+  /** Reports a changed clock; otherwise returns the fresh read, if there is one. */
+  const reread = async (): Promise<S | null> => {
+    const fresh = await opts.read().catch(() => null);
+    if (stopped || !fresh) return null;
+    if (sameClock(session, fresh)) return fresh;
+    stopped = true;
+    opts.onChange(fresh);
+    return null;
+  };
+
+  const { pause } = session;
+  if (!pause) {
+    const countdown = createCountdown({
+      endsAtMs: session.endsAtMs,
+      serverOffsetMs: session.serverOffsetMs,
+      clock,
+      ticker: opts.ticker,
+      visibility,
+      resync: async () => (await reread())?.serverOffsetMs ?? null,
+      onTick,
+    });
+    return {
+      stop: () => {
+        stopped = true;
+        countdown.stop();
+      },
+    };
+  }
+
+  onTick(session.remainingSeconds);
+  const delay = opts.delay ?? timeoutDelay;
+  let cancel = () => {};
+  const wait = (ms: number) => {
+    cancel = delay(() => {
+      void reread().then(() => {
+        if (!stopped) wait(PAUSE_REREAD_MS);
+      });
+    }, ms);
+  };
+  wait(Math.max(0, pause.endsAtMs - (clock.now() + session.serverOffsetMs)));
+  const unsubscribe = visibility?.subscribe(() => void reread());
+  return {
+    stop: () => {
+      stopped = true;
+      cancel();
+      unsubscribe?.();
+    },
+  };
+}
+
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-export interface ActiveSession {
+export interface ActiveSession extends SessionClock {
   id: string;
-  endsAtMs: number;
-  serverOffsetMs: number;
 }
 
 /** Loads the running session of a task (reload path). Null when none or on any failure. */
@@ -150,19 +278,16 @@ export async function loadActiveSession(
     const res = await doFetch(`/api/sessions/active?taskId=${encodeURIComponent(taskId)}`, {
       cache: "no-store",
     });
-    const body = (await res.json()) as {
-      ok?: boolean;
-      data?: { session?: { id: string; plannedEndAt: string; serverNow: string } };
-    };
-    const s = body.data?.session;
-    if (!res.ok || !body.ok || !s) return null;
-    const mid = (before + clock.now()) / 2;
-    return {
-      id: s.id,
-      endsAtMs: Date.parse(s.plannedEndAt),
-      serverOffsetMs: Date.parse(s.serverNow) - mid,
-    };
+    const view = await readSessionView(res);
+    return view ? { id: view.id, ...sessionClock(view, before, clock.now()) } : null;
   } catch {
     return null;
   }
+}
+
+/** The session of a successful session read; null for a refusal or an off-contract answer. */
+export async function readSessionView(res: Response) {
+  const body: unknown = await res.json();
+  const parsed = SessionResponseSchema.safeParse(body);
+  return res.ok && parsed.success ? parsed.data.data.session : null;
 }

@@ -6,7 +6,9 @@ import vi from "../locales/vi.json";
 import { SessionCountdownView } from "../components/session-countdown";
 import {
   createCountdown,
+  followSessionClock,
   formatRemaining,
+  loadActiveSession,
   remainingSeconds,
   type Ticker,
   type VisibilitySource,
@@ -232,5 +234,63 @@ describe("hidden tab", () => {
     expect(seen.at(-1)).toBe(300);
     c.stop();
     expect(v.isUnsubscribed()).toBe(true);
+  });
+});
+
+describe("the running session of a task", () => {
+  const view = (over: object) => ({
+    ok: true,
+    data: {
+      session: {
+        id: "s1",
+        taskId: "t1",
+        startedAt: new Date(END - 25 * 60_000).toISOString(),
+        durationMinutes: 25,
+        endedAt: null,
+        plannedEndAt: new Date(END).toISOString(),
+        remainingSeconds: 600,
+        phase: "work",
+        monitoringPaused: false,
+        pause: null,
+        break: null,
+        serverNow: new Date(END + 60_000).toISOString(),
+        ...over,
+      },
+    },
+  });
+  const load = (body: unknown) =>
+    loadActiveSession("t1", { now: () => END + 60_000 }, async () => Response.json(body));
+
+  it("ends at the server time plus the remaining seconds", async () => {
+    expect(await load(view({}))).toEqual({
+      id: "s1",
+      endsAtMs: END + 660_000,
+      serverOffsetMs: 0,
+      remainingSeconds: 600,
+      pause: null,
+    });
+  });
+  it("stays frozen while paused, although the planned end has passed", async () => {
+    const pause = {
+      startedAt: new Date(END - 60_000).toISOString(),
+      endsAt: new Date(END + 300_000).toISOString(),
+    };
+    const session = (await load(view({ pause })))!;
+    const seen: number[] = [];
+    let ticking = false;
+    followSessionClock({
+      session,
+      read: async () => null,
+      onChange: () => {},
+      onTick: (s) => seen.push(s),
+      clock: { now: () => END + 60_000 },
+      ticker: () => ((ticking = true), () => {}),
+      delay: () => () => {},
+    });
+    expect(seen).toEqual([600]);
+    expect(ticking).toBe(false);
+  });
+  it("is null for an off-contract session", async () => {
+    expect(await load({ ok: true, data: { session: { id: "s1" } } })).toBeNull();
   });
 });

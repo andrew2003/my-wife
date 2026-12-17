@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  createCountdown,
   documentVisibility,
+  followSessionClock,
   formatRemaining,
   loadActiveSession,
   type ActiveSession,
@@ -74,11 +74,15 @@ export function PipToggle({ locale, text }: { locale: Locale; text: string }) {
 export function EndSoundToggle({
   locale,
   endsAtMs,
+  paused = false,
   serverOffsetMs,
   clock,
 }: {
   locale: Locale;
-  endsAtMs: number;
+  /** Null when there is no end ahead to announce. */
+  endsAtMs: number | null;
+  /** A paused clock has no end: a scheduled tone is dropped. */
+  paused?: boolean;
   serverOffsetMs?: number;
   clock?: Clock;
 }) {
@@ -92,10 +96,11 @@ export function EndSoundToggle({
     return () => soundRef.current?.cancel();
   }, []);
   useEffect(() => {
-    if (!on || !settings.enabled) return;
+    if (paused) return soundRef.current?.cancel();
+    if (!on || !settings.enabled || endsAtMs === null) return;
     const c = clock ?? { now: () => Date.now() };
     soundRef.current?.schedule(endsAtMs, { now: () => c.now() + (serverOffsetMs ?? 0) });
-  }, [on, settings, endsAtMs, serverOffsetMs, clock]);
+  }, [on, settings, endsAtMs, paused, serverOffsetMs, clock]);
   const apply = (next: EndSoundSettings) => {
     saveEndSoundSettings(typeof localStorage === "undefined" ? undefined : localStorage, next);
     soundRef.current?.configure(next);
@@ -185,40 +190,40 @@ export function TaskCountdown({ locale, taskId }: { locale: Locale; taskId: stri
   return (
     <SessionCountdown
       locale={locale}
-      endsAtMs={session.endsAtMs}
-      serverOffsetMs={session.serverOffsetMs}
-      resync={() => loadActiveSession(taskId).then((s) => s?.serverOffsetMs ?? null)}
+      session={session}
+      read={() => loadActiveSession(taskId)}
+      onChange={setSession}
     />
   );
 }
 
-/** Ticks every second from the stored end time; clock and ticker are injectable for tests. */
+/** Follows the session's clock; clock and ticker are injectable for tests. */
 export function SessionCountdown(props: {
   locale: Locale;
-  endsAtMs: number;
-  serverOffsetMs?: number;
+  session: ActiveSession;
+  read: () => Promise<ActiveSession | null>;
+  onChange: (fresh: ActiveSession) => void;
   clock?: Clock;
   ticker?: Ticker;
   visibility?: VisibilitySource;
-  resync?: () => Promise<number | null>;
 }) {
-  const { locale, endsAtMs, serverOffsetMs, clock, ticker, resync } = props;
+  const { locale, session, clock, ticker, onChange } = props;
   const visibility = props.visibility ?? documentVisibility;
-  const resyncRef = useRef(resync);
-  resyncRef.current = resync;
+  const readRef = useRef(props.read);
+  readRef.current = props.read;
   const [remaining, setRemaining] = useState<number | null>(null);
   useEffect(() => {
-    const c = createCountdown({
-      endsAtMs,
-      serverOffsetMs,
+    const c = followSessionClock({
+      session,
+      read: () => readRef.current(),
+      onChange,
+      onTick: setRemaining,
       clock,
       ticker,
       visibility,
-      resync: () => resyncRef.current?.() ?? Promise.resolve(null),
-      onTick: setRemaining,
     });
     return c.stop;
-  }, [endsAtMs, serverOffsetMs, clock, ticker, visibility]);
+  }, [session, onChange, clock, ticker, visibility]);
   if (remaining === null) return null;
   return (
     <>
@@ -226,8 +231,9 @@ export function SessionCountdown(props: {
       <PipToggle locale={locale} text={formatRemaining(remaining)} />
       <EndSoundToggle
         locale={locale}
-        endsAtMs={endsAtMs}
-        serverOffsetMs={serverOffsetMs}
+        endsAtMs={session.remainingSeconds > 0 ? session.endsAtMs : null}
+        paused={session.pause !== null}
+        serverOffsetMs={session.serverOffsetMs}
         clock={clock}
       />
     </>

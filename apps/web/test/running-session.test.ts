@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import en from "../locales/en.json";
 import { FocusSessionScreen } from "../components/focus-session-screen";
-import { findRunningSession, loadOpenTicket } from "../lib/focus-session";
+import { findRunningSession, loadFocusSession, loadOpenTicket } from "../lib/focus-session";
 
 // Like the real `redirect`, this one never returns.
 const redirect = vi.fn((to: string): never => {
@@ -38,7 +38,7 @@ function server(tasks: Record<string, unknown[]>, sessions: Record<string, strin
       durationMinutes: 25,
       endedAt: null,
       plannedEndAt: plannedEndAt.toISOString(),
-      remainingSeconds: 60,
+      remainingSeconds: id?.startsWith("old") ? 0 : 60,
       phase: "work",
       monitoringPaused: false,
       break: null,
@@ -85,6 +85,53 @@ describe("findRunningSession", () => {
   it("falls back to an unended session whose time ran out", async () => {
     const f = server(twoRunning, { a: "old-a" });
     expect(await findRunningSession(null, NOW, f)).toEqual({ status: "found", sessionId: "old-a" });
+  });
+  it("finds a paused session whose planned end has passed and shows its frozen time", async () => {
+    const past = new Date(NOW.getTime() - 60_000).toISOString();
+    const view = (id: string, over: object) => ({
+      id,
+      taskId: "task",
+      startedAt: past,
+      durationMinutes: 25,
+      endedAt: null,
+      plannedEndAt: past,
+      remainingSeconds: 0,
+      phase: "work",
+      monitoringPaused: false,
+      pause: null,
+      break: null,
+      serverNow: NOW.toISOString(),
+      ...over,
+    });
+    const paused = view("paused", {
+      remainingSeconds: 420,
+      monitoringPaused: true,
+      pause: { startedAt: past, endsAt: new Date(NOW.getTime() + 60_000).toISOString() },
+    });
+    const f = vi.fn(async (url: string) => {
+      const u = new URL(url, "http://web");
+      if (u.pathname === "/api/sessions/paused") {
+        return json(200, { ok: true, data: { session: paused } });
+      }
+      if (u.pathname === "/api/settings") return json(200, { ok: true, data: { values: {} } });
+      if (u.pathname === "/api/checklist") {
+        const tasks = [
+          { id: "a", state: "in_progress" },
+          { id: "b", state: "in_progress" },
+        ];
+        return json(200, { ok: true, data: { date: u.searchParams.get("date"), tasks } });
+      }
+      const session = u.searchParams.get("taskId") === "a" ? view("old", {}) : paused;
+      return json(200, { ok: true, data: { session } });
+    });
+    expect(await findRunningSession(null, NOW, f)).toEqual({
+      status: "found",
+      sessionId: "paused",
+    });
+    const session = await loadFocusSession("paused", { now: () => NOW.getTime() }, f);
+    expect(session?.phase).toBe("work");
+    expect(session?.remainingSeconds).toBe(420);
+    expect(session?.pause).not.toBeNull();
   });
   it("reports none when nothing runs", async () => {
     const f = server({ "2026-11-28": [{ id: "t4", state: "in_progress" }] }, {});
