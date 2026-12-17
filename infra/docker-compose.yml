@@ -114,7 +114,12 @@ services:
   monitor:
     <<: *service
     build: { context: .., dockerfile: services/monitor/Dockerfile }
-    environment: { <<: *service-env, PORT: "4005" }
+    environment:
+      <<: *service-env
+      PORT: "4005"
+      # The user's settings, and whether a focus session still runs.
+      IDENTITY_URL: http://identity:4001
+      SCHEDULE_URL: http://schedule:4004
   rules:
     <<: *service
     build: { context: .., dockerfile: services/rules/Dockerfile }

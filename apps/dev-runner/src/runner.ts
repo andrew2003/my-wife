@@ -21,7 +21,13 @@ import {
   MemoryIngestStore,
   type IngestDeps,
 } from "@my-wife/ingest";
-import { createApp as monitor, type MonitorServiceDeps } from "@my-wife/monitor";
+import {
+  createApp as monitor,
+  createFocusSessionReader,
+  createSettingsReader as createMonitorSettingsReader,
+  type MonitorJobs,
+  type MonitorServiceDeps,
+} from "@my-wife/monitor";
 import {
   channelSecretKey,
   createActionItemService,
@@ -98,6 +104,12 @@ export type Runner = {
   runCycleCloseJob(now: Date): Promise<void>;
   /** Checks missing heartbeats with an injected `now`. */
   runGapCheck(now: Date): Promise<void>;
+  /** Opens tickets for monitored blocks that were not started, with an injected `now`. */
+  runLateStartCheck(now: Date): Promise<void>;
+  /** Sends, escalates and expires urgent messages with an injected `now`. */
+  runUrgentJob(now: Date): Promise<void>;
+  /** The three monitoring jobs, for the real-time timers of `main.ts`. */
+  monitorJobs: MonitorJobs;
   stop(): Promise<void>;
 };
 
@@ -168,7 +180,6 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
   let actionItemJob: ((now: Date) => Promise<unknown>) | undefined;
   let sessionJob: ((now: Date) => Promise<unknown>) | undefined;
   let sleepJob: ((now: Date) => Promise<unknown>) | undefined;
-  let gapCheck: ((now: Date) => Promise<unknown>) | undefined;
   let budgetApp: BudgetApp | undefined;
   let monitorApp: MonitorApp | undefined;
   let notifyApp: NotifyApp | undefined;
@@ -364,6 +375,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       if (name === "monitor") {
         const withPublish: MonitorServiceDeps = {
           ...deps,
+          // Identity and schedule start before monitor; their URLs are read per request.
+          readSettings:
+            opts.monitor?.readSettings ?? createMonitorSettingsReader(() => urls.identity),
+          readFocusSession:
+            opts.monitor?.readFocusSession ?? createFocusSessionReader(() => urls.schedule),
           publish: publishVia(opts.monitor?.publish),
         };
         deps = withPublish;
@@ -460,7 +476,6 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       if (name === "budget") budgetApp = app as unknown as BudgetApp;
       if (name === "notify") notifyApp = app as unknown as NotifyApp;
       if (name === "monitor") monitorApp = app as unknown as MonitorApp;
-      if (name === "monitor") gapCheck = (app as unknown as MonitorApp).runGapCheck;
       apps.push(app);
       await app.listen({ host: "127.0.0.1", port: opts.ephemeralPorts ? 0 : servicePort(name) });
       const address = app.server.address();
@@ -471,8 +486,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     await Promise.all(apps.map((a) => a.close()));
     throw err;
   }
+  const monitoring = monitorApp!;
   return {
     urls,
+    monitorJobs: monitoring,
     publish: deliver,
     runTrialJob: async (now) => {
       await trialJob?.(now);
@@ -493,7 +510,13 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       await budgetApp?.runDueCycleCloses(now);
     },
     runGapCheck: async (now) => {
-      await gapCheck?.(now);
+      await monitoring.runGapCheck(now);
+    },
+    runLateStartCheck: async (now) => {
+      await monitoring.runLateStartCheck(now);
+    },
+    runUrgentJob: async (now) => {
+      await monitoring.runUrgentJob(now);
     },
     stop: async () => {
       // Before the services close: a read in progress still asks ingest for the mail.
@@ -522,6 +545,15 @@ export function mountSessionJob(runner: Runner, clock: JobClock, intervalMs: num
 /** Runs the heartbeat gap check on the shared clock; the job receives `now` from the simulator. */
 export function mountGapCheckJob(runner: Runner, clock: JobClock, intervalMs: number): number {
   return clock.scheduleEvery(intervalMs, () => runner.runGapCheck(clock.now()));
+}
+
+/** Runs the three monitoring jobs on the shared clock. */
+export function mountMonitorJobs(runner: Runner, clock: JobClock, intervalMs: number): number[] {
+  return [
+    mountGapCheckJob(runner, clock, intervalMs),
+    clock.scheduleEvery(intervalMs, () => runner.runLateStartCheck(clock.now())),
+    clock.scheduleEvery(intervalMs, () => runner.runUrgentJob(clock.now())),
+  ];
 }
 
 /** Runs the bedtime reminder job on the shared clock; the job receives `now` from the simulator. */

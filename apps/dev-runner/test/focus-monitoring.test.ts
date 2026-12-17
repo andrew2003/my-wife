@@ -3,7 +3,13 @@ import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { createApp as gateway } from "@my-wife/gateway";
 import { SimClock } from "@my-wife/test-kit";
-import { mountGapCheckJob, mountSessionJob, startAll, type Runner } from "../src/runner";
+import {
+  mountGapCheckJob,
+  mountMonitorJobs,
+  mountSessionJob,
+  startAll,
+  type Runner,
+} from "../src/runner";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const MIN = 60_000;
@@ -96,5 +102,33 @@ describe("focus monitoring in the dev runner", () => {
     }
     await s.clock.advanceBy(60 * MIN);
     expect(s.faults()).toEqual([]);
+  });
+
+  it("applies the user's settings to a fault that reaches rules", async () => {
+    const s = await setup();
+    const gap = 120;
+    const saved = await fetch(`${runner!.urls.identity}/settings`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-user-id": "u1" },
+      body: JSON.stringify({ key: "monitor.heartbeat_missing_seconds", value: gap }),
+    });
+    expect(saved.status).toBe(200);
+    await s.beat();
+    await s.clock.advanceBy((gap - 5) * 1000);
+    expect(s.faults()).toEqual([]);
+    await s.clock.advanceBy(10_000);
+    expect(s.faults()).toHaveLength(1);
+    const listed = await fetch(`${runner!.urls.rules}/faults`, { headers: { "x-user-id": "u1" } });
+    expect(JSON.stringify(await listed.json())).toContain(s.sessionId);
+  });
+
+  it("runs the late-start and urgent jobs as time passes", async () => {
+    const s = await setup();
+    mountMonitorJobs(runner!, s.clock, 5_000);
+    await s.beat();
+    await s.clock.advanceBy(2 * MIN);
+    expect(s.faults()).toHaveLength(1);
+    await runner!.runLateStartCheck(s.clock.now());
+    await runner!.runUrgentJob(s.clock.now());
   });
 });
