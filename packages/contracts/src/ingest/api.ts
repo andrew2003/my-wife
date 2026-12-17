@@ -54,3 +54,37 @@ export const ForwardingPendingResponseSchema = okOrError(
     confirmationExpiresAt: IsoDateTimeSchema.nullable(),
   }),
 );
+
+export const BankMailTestStateSchema = z.enum(["never_tested", "waiting", "read", "failed"]);
+/** Why a check failed; the texts live in the locale files. */
+export const BankMailTestHintSchema = z.enum(["check_forwarding_filter", "check_sender"]);
+
+/** `PUT /bank-mail-settings/:accountId` (ADR 0079). The account supplies the bank and the hint. */
+export const SaveBankMailSettingRequestSchema = z.object({
+  /** Must be an address of the admin sender map. */
+  senderAddress: z.string().trim().min(1).max(254),
+  expectMail: z.boolean().default(true),
+});
+
+export const BankMailSettingSchema = z.object({
+  bankAccountId: IdSchema,
+  bankBin: z.string().regex(/^\d{6}$/),
+  senderKey: z.string().min(1),
+  senderAddress: z.string().min(1),
+  /** The last four digits of the account number, never more. */
+  bankAccountHint: z.string().regex(/^\d{4}$/),
+  expectMail: z.boolean(),
+  testState: BankMailTestStateSchema,
+  testStartedAt: IsoDateTimeSchema.optional(),
+  testHint: BankMailTestHintSchema.optional(),
+});
+
+/** Answer of the save route and of `POST /bank-mail-settings/:accountId/test` (no body). */
+export const BankMailSettingResponseSchema = okOrError(BankMailSettingSchema);
+/** `GET /bank-mail-settings`. */
+export const BankMailSettingListResponseSchema = okOrError(
+  z.object({ settings: z.array(BankMailSettingSchema) }),
+);
+export type BankMailTestState = z.infer<typeof BankMailTestStateSchema>;
+export type BankMailTestHint = z.infer<typeof BankMailTestHintSchema>;
+export type BankMailSetting = z.infer<typeof BankMailSettingSchema>;

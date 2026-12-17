@@ -1,10 +1,18 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { parseEvent, type EventEnvelope } from "@my-wife/contracts";
+import {
+  BankMailSettingListResponseSchema,
+  BankMailSettingResponseSchema,
+  parseEvent,
+  SaveBankMailSettingRequestSchema,
+  type EventEnvelope,
+} from "@my-wife/contracts";
 import { processInbound, type PipelineDeps } from "../src/pipeline";
 import { MemoryIngestStore } from "../src/store";
 import { createMailauthVerifier } from "../src/dkim";
 import { BASIC_BANK_TEMPLATE, fingerprintTemplate } from "../src/templates";
 import { expireTests, MemoryBankMailStore, saveBankMailSetting, startTest } from "../src/bank-mail";
+import { handleTemplateReadMessage, MemoryTemplateStore } from "../src/learning";
+import { BudgetUnavailableError } from "../src/budget-client";
 import {
   BANK_ADDRESS,
   BANK_DOMAIN,
@@ -23,6 +31,19 @@ let events: EventEnvelope[];
 let bankMail: MemoryBankMailStore;
 let deps: PipelineDeps;
 let seq = 0;
+
+const account = (id: string, accountNumberMasked = "******1234") => ({
+  id,
+  bankBin: "970400",
+  accountNumberMasked,
+});
+const input = (over: Record<string, unknown> = {}) => ({
+  userId: "user-1",
+  account: account("acc-1"),
+  senderAddress: BANK_ADDRESS,
+  expectMail: true,
+  ...over,
+});
 
 const senderMap = [{ senderKey: "bank", senderAddress: BANK_ADDRESS, dkimDomain: BANK_DOMAIN }];
 
@@ -57,75 +78,68 @@ beforeEach(async () => {
     settings: { maxEmailBytes: 1048576, holdMatchWindowHours: 72 },
     bankMail,
   };
-  await saveBankMailSetting(
-    bankMail,
-    senderMap,
-    {
-      userId: "user-1",
-      bankAccountId: "acc-1",
-      bank: "Bank",
-      senderKey: "bank",
-      bankAccountHint: "1234",
-      expectMail: true,
-    },
-    START,
-  );
+  await saveBankMailSetting(bankMail, senderMap, input());
 });
 
 const run = async (now = NOW, body = DEBIT_BODY) =>
   processInbound({ toAddress: TO, raw: await buildMail({ body }) }, deps, now);
 const types = () => events.map((e) => e.type);
 const state = async () => (await bankMail.find("user-1", "acc-1"))?.testState;
+const start = (at = START, acc = account("acc-1")) => startTest(bankMail, "user-1", acc, at);
 
 describe("bank-mail settings", () => {
-  it("starts as never_tested and rejects a sender outside the admin map", async () => {
-    expect(await state()).toBe("never_tested");
+  it("stores the map entry and the account's last four digits as hint", async () => {
+    expect(await bankMail.find("user-1", "acc-1")).toMatchObject({
+      senderKey: "bank",
+      senderAddress: BANK_ADDRESS,
+      bankBin: "970400",
+      bankAccountHint: "1234",
+      testState: "never_tested",
+    });
+  });
+
+  it("matches the sender address regardless of case and stores the map's spelling", async () => {
+    const saved = await saveBankMailSetting(
+      bankMail,
+      senderMap,
+      input({ senderAddress: BANK_ADDRESS.toUpperCase() }),
+    );
+    expect(saved.senderAddress).toBe(BANK_ADDRESS);
+  });
+
+  it("refuses an address outside the admin map", async () => {
     await expect(
-      saveBankMailSetting(
-        bankMail,
-        senderMap,
-        {
-          userId: "user-1",
-          bankAccountId: "acc-2",
-          bank: "X",
-          senderKey: "nope",
-          bankAccountHint: "9",
-          expectMail: true,
-        },
-        START,
-      ),
+      saveBankMailSetting(bankMail, senderMap, input({ senderAddress: "x@evil.test" })),
     ).rejects.toThrow(/sender/);
   });
 
-  it("keeps the test state when the settings are edited again", async () => {
-    await startTest(bankMail, "user-1", "acc-1", START);
+  it("keeps the test state when nothing a read depends on changed", async () => {
+    await start();
+    await saveBankMailSetting(bankMail, senderMap, input({ expectMail: false }));
+    expect(await state()).toBe("waiting");
+  });
+
+  it("resets the test state when the account number changed", async () => {
+    await start();
+    await run();
     await saveBankMailSetting(
       bankMail,
       senderMap,
-      {
-        userId: "user-1",
-        bankAccountId: "acc-1",
-        bank: "Bank 2",
-        senderKey: "bank",
-        bankAccountHint: "1234",
-        expectMail: true,
-      },
-      NOW,
+      input({ account: account("acc-1", "******5678") }),
     );
-    expect(await state()).toBe("waiting");
+    expect(await state()).toBe("never_tested");
   });
 });
 
 describe("test-transaction check", () => {
   it("becomes read and emits receipt.test_read once for a matching receipt", async () => {
-    await startTest(bankMail, "user-1", "acc-1", START);
+    await start();
     expect(await state()).toBe("waiting");
     const out = await run();
     expect(out.state).toBe("needs_confirmation");
     expect(await state()).toBe("read");
     expect(types()).toEqual(["receipt.test_read"]);
     expect(events[0]?.payload).toMatchObject({ bankAccountId: "acc-1", bankAccountHint: "1234" });
-    // A second receipt for the same account does not emit it again.
     await processInbound(
       {
         toAddress: TO,
@@ -140,14 +154,39 @@ describe("test-transaction check", () => {
     expect(types().filter((t) => t === "receipt.test_read")).toHaveLength(1);
   });
 
+  it("emits once when two receipts arrive at the same moment", async () => {
+    await start();
+    const publish = deps.publish;
+    deps.publish = async (e) => {
+      await new Promise((r) => setTimeout(r, 5));
+      return publish(e);
+    };
+    const other = DEBIT_BODY.replace("FT26330ABC123", "FT26330ZZZ999");
+    await Promise.all([
+      run(),
+      processInbound(
+        { toAddress: TO, raw: await buildMail({ body: other, messageId: "m2@bank.test" }) },
+        deps,
+        NOW,
+      ),
+    ]);
+    expect(types().filter((t) => t === "receipt.test_read")).toHaveLength(1);
+  });
+
+  it("matches a full account number printed in the mail by its last digits", async () => {
+    await start();
+    await run(NOW, DEBIT_BODY.replace("****1234", "0071001231234"));
+    expect(await state()).toBe("read");
+  });
+
   it("does not book the test receipt as a normal transaction", async () => {
-    await startTest(bankMail, "user-1", "acc-1", START);
+    await start();
     await run();
     expect(types()).not.toContain("receipt.parsed");
   });
 
   it("ignores a receipt of another account", async () => {
-    await startTest(bankMail, "user-1", "acc-1", START);
+    await start();
     await run(NOW, DEBIT_BODY.replace("****1234", "****9999"));
     expect(await state()).toBe("waiting");
     expect(types()).toEqual(["receipt.parsed"]);
@@ -159,8 +198,23 @@ describe("test-transaction check", () => {
     expect(types()).toEqual(["receipt.parsed"]);
   });
 
+  it.each([
+    ["forged", { sign: "forged" as const }],
+    ["unsigned", { sign: "none" as const }],
+  ])("stays waiting for %s mail", async (_n, options) => {
+    await start();
+    const out = await processInbound(
+      { toAddress: TO, raw: await buildMail({ body: DEBIT_BODY, ...options }) },
+      deps,
+      NOW,
+    );
+    expect(out.state).toBe("rejected");
+    expect(await state()).toBe("waiting");
+    expect(types()).toEqual(["receipt.rejected"]);
+  });
+
   it("fails with a hint when no receipt arrives before the timeout", async () => {
-    await startTest(bankMail, "user-1", "acc-1", START);
+    await start();
     await expireTests(bankMail, "user-1", minutes(START, 29));
     expect(await state()).toBe("waiting");
     await expireTests(bankMail, "user-1", minutes(START, 30));
@@ -169,65 +223,30 @@ describe("test-transaction check", () => {
     expect(s?.testHint).toBe("check_forwarding_filter");
   });
 
-  it("uses the configured timeout", async () => {
-    await startTest(bankMail, "user-1", "acc-1", START);
-    await expireTests(bankMail, "user-1", minutes(START, 6), 5);
+  it("uses the user's configured timeout for an arriving receipt", async () => {
+    deps.testReadTimeout = async () => 5;
+    await start();
+    await run(minutes(START, 6));
     expect(await state()).toBe("failed");
+    expect(types()).not.toContain("receipt.test_read");
   });
 
   it("does not read a receipt that arrives after the timeout", async () => {
-    await startTest(bankMail, "user-1", "acc-1", START);
+    await start();
     await run(minutes(START, 31));
     expect(await state()).toBe("failed");
     expect(types()).not.toContain("receipt.test_read");
   });
 
   it("can be started again after a failure", async () => {
-    await startTest(bankMail, "user-1", "acc-1", START);
+    await start();
     await expireTests(bankMail, "user-1", minutes(START, 31));
-    await startTest(bankMail, "user-1", "acc-1", minutes(START, 40));
+    await start(minutes(START, 40));
     expect(await state()).toBe("waiting");
   });
-});
 
-describe("bank-mail routes", () => {
-  it("starts the check and lists the state, failing it after the timeout", async () => {
-    const { loadConfig } = await import("@my-wife/config");
-    const { createApp } = await import("../src/index");
-    let at = START;
-    const app = await createApp(
-      loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }),
-      {
-        ingest: { ...deps, secret: "s", now: () => at },
-      },
-    );
-    const h = { "x-user-id": "user-1" };
-    const started = await app.inject({
-      method: "POST",
-      url: "/bank-mail-settings/acc-1/test",
-      headers: h,
-    });
-    expect(started.json().data.testState).toBe("waiting");
-    at = minutes(START, 30);
-    const list = await app.inject({ method: "GET", url: "/bank-mail-settings", headers: h });
-    expect(list.json().data.settings[0]).toMatchObject({
-      testState: "failed",
-      testHint: "check_forwarding_filter",
-    });
-    expect((await app.inject({ method: "GET", url: "/bank-mail-settings" })).statusCode).toBe(401);
-    const bad = await app.inject({
-      method: "PUT",
-      url: "/bank-mail-settings/acc-9",
-      headers: h,
-      payload: { bank: "B", senderKey: "nope", bankAccountHint: "1", expectMail: true },
-    });
-    expect(bad.statusCode).toBe(422);
-  });
-});
-
-describe("failure handling", () => {
-  it("stays waiting when publishing receipt.test_read fails, so a retry can succeed", async () => {
-    await startTest(bankMail, "user-1", "acc-1", START);
+  it("stays waiting when publishing fails, so a retry can succeed", async () => {
+    await start();
     const publish = deps.publish;
     let fail = true;
     deps.publish = async (e) => {
@@ -241,43 +260,189 @@ describe("failure handling", () => {
     expect(await state()).toBe("read");
     expect(types()).toContain("receipt.test_read");
   });
+});
 
-  const setup = async (find?: () => Promise<never>) => {
+describe("test-transaction check through a model read of an unknown layout", () => {
+  const read = {
+    amountVnd: 150000,
+    reference: "FT26330ABC123",
+    occurredAt: "2026-11-26T10:15:30+07:00",
+    accountTail: "1234",
+    direction: "out",
+  };
+  const result = (receiptId: string, fields: Record<string, unknown> = read) => ({
+    name: "ai.template_read_result",
+    payload: { receiptId, fields, confidence: 0.99 },
+  });
+  let receiptId: string;
+
+  beforeEach(async () => {
+    deps.templates = [];
+    deps.learning = { templates: new MemoryTemplateStore() };
+    // Even without the first-read confirmation a test receipt is not booked by itself.
+    deps.settings.templateFirstConfirmation = false;
+    await start();
+    const out = await run();
+    receiptId = (out as { receiptId: string }).receiptId;
+    events.length = 0;
+  });
+
+  it("is read once, and nothing is booked", async () => {
+    await handleTemplateReadMessage(deps, result(receiptId), minutes(NOW, 1));
+    await handleTemplateReadMessage(deps, result(receiptId), minutes(NOW, 2));
+    expect(await state()).toBe("read");
+    expect(types()).toEqual(["receipt.test_read"]);
+    expect(events[0]?.userId).toBe("user-1");
+    expect((await deps.store.findById(receiptId))?.state).toBe("needs_confirmation");
+  });
+
+  it("counts the arrival of the mail, not the time of the model's answer", async () => {
+    await expireTests(bankMail, "user-1", minutes(START, 45));
+    await handleTemplateReadMessage(deps, result(receiptId), minutes(START, 45));
+    expect(await state()).toBe("read");
+  });
+
+  it("stays waiting when the read is not verbatim in the mail", async () => {
+    await handleTemplateReadMessage(
+      deps,
+      result(receiptId, { ...read, amountVnd: 999999 }),
+      minutes(NOW, 1),
+    );
+    expect(await state()).toBe("waiting");
+    expect(types()).not.toContain("receipt.test_read");
+  });
+
+  it("ignores a message that is not a valid read result", async () => {
+    await handleTemplateReadMessage(deps, { name: "other", payload: {} }, NOW);
+    await handleTemplateReadMessage(deps, result("unknown-receipt"), NOW);
+    expect(await state()).toBe("waiting");
+  });
+});
+
+describe("bank-mail routes", () => {
+  const h = { "x-user-id": "user-1" };
+  let at: Date;
+  const accounts = {
+    list: async (userId: string) => (userId === "user-1" ? [account("acc-1")] : [account("acc-2")]),
+  };
+  const app = async (over: Record<string, unknown> = {}) => {
     const { loadConfig } = await import("@my-wife/config");
     const { createApp } = await import("../src/index");
-    if (find) bankMail.find = find;
     return createApp(loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }), {
-      ingest: { ...deps, secret: "s", now: () => START },
+      ingest: { ...deps, secret: "s", accounts, now: () => at, ...over },
     });
   };
-  const h = { "x-user-id": "user-1" };
+  const payload = { senderAddress: BANK_ADDRESS, expectMail: true };
+  beforeEach(() => {
+    at = START;
+  });
 
-  it.each([
-    ["bank", { bank: " ", senderKey: "bank", bankAccountHint: "1" }],
-    ["senderKey", { bank: "B", senderKey: "", bankAccountHint: "1" }],
-    ["hint", { bank: "B", senderKey: "bank", bankAccountHint: "" }],
-    ["whitespace hint", { bank: "B", senderKey: "bank", bankAccountHint: "  " }],
-  ])("rejects an empty %s with 400", async (_n, payload) => {
-    const app = await setup();
-    const res = await app.inject({
+  it("saves, starts and lists, each answer matching its contract", async () => {
+    const server = await app();
+    const saved = await server.inject({
       method: "PUT",
       url: "/bank-mail-settings/acc-1",
       headers: h,
-      payload: { ...payload, expectMail: true },
+      payload: SaveBankMailSettingRequestSchema.parse(payload),
     });
-    expect(res.statusCode).toBe(400);
+    expect(saved.statusCode).toBe(200);
+    expect(BankMailSettingResponseSchema.parse(saved.json())).toMatchObject({
+      data: { bankAccountId: "acc-1", senderKey: "bank", bankAccountHint: "1234" },
+    });
+    expect(saved.json().data.userId).toBeUndefined();
+    const started = await server.inject({
+      method: "POST",
+      url: "/bank-mail-settings/acc-1/test",
+      headers: h,
+    });
+    expect(BankMailSettingResponseSchema.parse(started.json())).toMatchObject({
+      data: { testState: "waiting" },
+    });
+    at = minutes(START, 30);
+    const list = await server.inject({ method: "GET", url: "/bank-mail-settings", headers: h });
+    expect(BankMailSettingListResponseSchema.parse(list.json())).toMatchObject({
+      data: { settings: [{ testState: "failed", testHint: "check_forwarding_filter" }] },
+    });
+  });
+
+  it("applies the user's timeout to the list", async () => {
+    const server = await app({ testReadTimeout: async () => 5 });
+    await start();
+    at = minutes(START, 5);
+    const list = await server.inject({ method: "GET", url: "/bank-mail-settings", headers: h });
+    expect(list.json().data.settings[0].testState).toBe("failed");
+  });
+
+  it("answers 422 unknown_sender naming the field", async () => {
+    const res = await (
+      await app()
+    ).inject({
+      method: "PUT",
+      url: "/bank-mail-settings/acc-1",
+      headers: h,
+      payload: { ...payload, senderAddress: "nobody@evil.test" },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error).toEqual({
+      code: "unknown_sender",
+      details: { field: "senderAddress" },
+    });
+  });
+
+  it.each([
+    ["PUT", "/bank-mail-settings/acc-2"],
+    ["POST", "/bank-mail-settings/acc-2/test"],
+  ] as const)("answers 404 to %s %s, another user's account", async (method, url) => {
+    const res = await (
+      await app()
+    ).inject({ method, url, headers: h, ...(method === "PUT" ? { payload } : {}) });
+    expect(res.statusCode).toBe(404);
+    expect(await bankMail.find("user-1", "acc-2")).toBeNull();
+  });
+
+  it("answers 404 to a check of an account without saved settings", async () => {
+    const res = await (
+      await app({ accounts: { list: async () => [account("acc-9")] } })
+    ).inject({ method: "POST", url: "/bank-mail-settings/acc-9/test", headers: h });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it.each([{ senderAddress: " " }, { senderAddress: 5 }, {}])(
+    "rejects the body %j with 400",
+    async (body) => {
+      const res = await (
+        await app()
+      ).inject({ method: "PUT", url: "/bank-mail-settings/acc-1", headers: h, payload: body });
+      expect(res.statusCode).toBe(400);
+    },
+  );
+
+  it("answers 401 without a user", async () => {
+    const res = await (await app()).inject({ method: "GET", url: "/bank-mail-settings" });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("answers 503 when budget cannot be read", async () => {
+    const res = await (
+      await app({
+        accounts: {
+          list: async () => {
+            throw new BudgetUnavailableError("down");
+          },
+        },
+      })
+    ).inject({ method: "PUT", url: "/bank-mail-settings/acc-1", headers: h, payload });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe("ingest.budget_unavailable");
   });
 
   it("does not turn a store failure into unknown_sender", async () => {
-    const app = await setup(async () => {
+    bankMail.find = async () => {
       throw new Error("db down");
-    });
-    const res = await app.inject({
-      method: "PUT",
-      url: "/bank-mail-settings/acc-1",
-      headers: h,
-      payload: { bank: "B", senderKey: "bank", bankAccountHint: "1", expectMail: true },
-    });
+    };
+    const res = await (
+      await app()
+    ).inject({ method: "PUT", url: "/bank-mail-settings/acc-1", headers: h, payload });
     expect(res.statusCode).toBe(500);
   });
 });

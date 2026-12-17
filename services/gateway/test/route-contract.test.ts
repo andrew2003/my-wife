@@ -83,6 +83,9 @@ import {
   PushPublicKeyResponseSchema,
   PushSubscriptionRequestSchema,
   PushSubscriptionResponseSchema,
+  BankMailSettingListResponseSchema,
+  BankMailSettingResponseSchema,
+  SaveBankMailSettingRequestSchema,
   ForwardingAddressResponseSchema,
   ForwardingPendingResponseSchema,
 } from "@my-wife/contracts";
@@ -256,6 +259,17 @@ const r = (
   schema?: Schema,
   fixture?: unknown,
 ): WebRoute => ({ method, path, owner, schema, fixture });
+
+const BANK_MAIL_SETTING = {
+  bankAccountId: "acc-1",
+  bankBin: "970400",
+  senderKey: "bank",
+  senderAddress: "alerts@bank.example",
+  bankAccountHint: "0101",
+  expectMail: true,
+  testState: "waiting",
+  testStartedAt: "2026-02-01T00:00:00.000Z",
+};
 
 /** Every route named in docs/web-data-map.md, with the service the data map says serves it. */
 const WEB_ROUTES: WebRoute[] = [
@@ -485,9 +499,33 @@ const WEB_ROUTES: WebRoute[] = [
     errors: [{ status: 400, error: { code: "notify.invalid_subscription" } }],
   },
   // ingest
-  r("GET", "/api/ingest/bank-mail-settings", "ingest"),
-  r("PUT", "/api/ingest/bank-mail-settings/:accountId", "ingest"),
-  r("POST", "/api/ingest/bank-mail-settings/:accountId/test", "ingest"),
+  r("GET", "/api/ingest/bank-mail-settings", "ingest", BankMailSettingListResponseSchema, {
+    settings: [BANK_MAIL_SETTING],
+  }),
+  {
+    ...r(
+      "PUT",
+      "/api/ingest/bank-mail-settings/:accountId",
+      "ingest",
+      BankMailSettingResponseSchema,
+      BANK_MAIL_SETTING,
+    ),
+    request: {
+      schema: SaveBankMailSettingRequestSchema,
+      body: { senderAddress: "alerts@bank.example", expectMail: true },
+    },
+    errors: [
+      { status: 404, error: { code: "not_found" } },
+      { status: 422, error: { code: "unknown_sender", details: { field: "senderAddress" } } },
+    ],
+  },
+  r(
+    "POST",
+    "/api/ingest/bank-mail-settings/:accountId/test",
+    "ingest",
+    BankMailSettingResponseSchema,
+    BANK_MAIL_SETTING,
+  ),
   r("GET", "/api/ingest/forwarding/address", "ingest", ForwardingAddressResponseSchema, {
     address: "u-7f3k9@in.example.test",
     pendingConfirmationCode: null,

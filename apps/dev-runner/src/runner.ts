@@ -17,6 +17,7 @@ import {
   mailDomainOf,
   MemoryForwardingAddressStore,
   MemoryForwardingStore,
+  MemoryBankMailStore,
   MemoryIngestStore,
   type IngestDeps,
 } from "@my-wife/ingest";
@@ -397,6 +398,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         const real = createRuntimeDeps({
           // Identity starts before ingest; its URL is read per request.
           identityUrl: () => urls.identity,
+          budgetUrl: () => urls.budget,
+          bankMail: given.bankMail ?? new MemoryBankMailStore(),
           addresses: given.addresses ?? new MemoryForwardingAddressStore(),
           forwarding: given.forwarding ?? new MemoryForwardingStore(),
           store: given.store ?? new MemoryIngestStore(),

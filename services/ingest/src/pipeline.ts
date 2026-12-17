@@ -1,6 +1,6 @@
 import { simpleParser } from "mailparser";
 import { SETTINGS, type EventEnvelope, type ReceiptState } from "@my-wife/contracts";
-import { markRead, matchWaitingTest, type BankMailStore } from "./bank-mail";
+import type { BankMailStore } from "./bank-mail";
 import { domainAligned, type DkimVerifier } from "./dkim";
 import {
   extractCode,
@@ -12,6 +12,7 @@ import {
 } from "./forwarding";
 import { recordFailure, recordMatch, parserFromData, type LearningDeps } from "./learning";
 import { assertTransition } from "./receipt-state";
+import { answerTestCheck } from "./test-check";
 import type { IngestStore, ReceiptRecord } from "./store";
 import { fingerprintTemplate, verifyEvidence, type RegisteredTemplate } from "./templates";
 import { stepAt, withSteps } from "./unknown-pipeline";
@@ -64,6 +65,8 @@ export type PipelineDeps = {
   forwardingSenders?: ForwardingSender[];
   /** Bank-mail settings; with it a receipt can answer a waiting test-transaction check. */
   bankMail?: BankMailStore;
+  /** The user's `ingest.test_read_timeout_minutes`; the service setting applies when absent. */
+  testReadTimeout?: (userId: string) => Promise<number | undefined>;
 };
 
 export type InboundMail = {
@@ -288,34 +291,25 @@ export async function processInbound(
   if (learned) await recordMatch(deps, learned, now);
 
   // Test-transaction check: a receipt of the account under test is read, not booked.
-  if (deps.bankMail && !result.foreign) {
-    const waiting = await matchWaitingTest(
-      deps.bankMail,
-      user.userId,
-      entry.senderKey,
-      result.fields.bankAccountHint,
-      now,
-      deps.settings.testReadTimeoutMinutes,
-    );
-    if (waiting) {
-      await emit("receipt.test_read", {
-        receiptId,
-        bankAccountId: waiting.bankAccountId,
-        bankAccountHint: waiting.bankAccountHint,
-        sender: entry.senderKey,
-      });
-      // After the publish: a failed publish leaves the check waiting so a retry can emit it.
-      await markRead(deps.bankMail, waiting);
-      return finish({
-        ...authed,
-        state: "needs_confirmation",
-        fingerprint,
-        templateId: template.id,
-        templateVersion: template.version,
-        bankTransactionRef: ref,
-        fields: result.fields,
-      });
-    }
+  if (
+    !result.foreign &&
+    (await answerTestCheck(deps, emit, {
+      receiptId,
+      userId: user.userId,
+      senderKey: entry.senderKey,
+      accountTail: result.fields.bankAccountHint,
+      receivedAt: now,
+    }))
+  ) {
+    return finish({
+      ...authed,
+      state: "needs_confirmation",
+      fingerprint,
+      templateId: template.id,
+      templateVersion: template.version,
+      bankTransactionRef: ref,
+      fields: result.fields,
+    });
   }
 
   // 6. Foreign card: an authorization is held, never booked; the debit carries the final VND.

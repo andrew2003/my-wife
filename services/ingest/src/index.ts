@@ -34,6 +34,7 @@ export {
 } from "./templates";
 export {
   confirmTemplateRead,
+  handleTemplateReadMessage,
   handleTemplateReadResult,
   MemoryTemplateStore,
   verifyLlmRead,
@@ -51,3 +52,10 @@ export {
   type BankMailStore,
   type TestState,
 } from "./bank-mail";
+export {
+  BudgetUnavailableError,
+  createBudgetClient,
+  type BankAccountSource,
+  type BankAccountSummary,
+  type BudgetFetch,
+} from "./budget-client";

@@ -1,12 +1,14 @@
 /**
- * PostgreSQL store of forwarding addresses and pending Gmail confirmations. Every statement
+ * PostgreSQL store of forwarding addresses, pending Gmail confirmations and bank-mail settings.
+ * Every statement
  * runs as the non-bypassing `ingest_app` role scoped to one user (spec 40 section 5); the one
  * lookup without a user, from an address token, may read only the row of that token.
  */
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, ne, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 import { createDb, serviceSchema } from "@my-wife/service-kit";
+import type { BankMailSetting, BankMailStore } from "./bank-mail";
 import type { ForwardingStore } from "./forwarding";
 import type { ForwardingAddressStore } from "./forwarding-address";
 import { migrate } from "./migrate";
@@ -26,6 +28,33 @@ const confirmation = schema.table("forwarding_confirmation", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
 
+const bankMailSetting = schema.table(
+  "bank_mail_setting",
+  {
+    userId: text("user_id").notNull(),
+    bankAccountId: text("bank_account_id").notNull(),
+    bankBin: text("bank_bin").notNull(),
+    senderKey: text("sender_key").notNull(),
+    senderAddress: text("sender_address").notNull(),
+    bankAccountHint: text("bank_account_hint").notNull(),
+    expectMail: boolean("expect_mail").notNull(),
+    testState: text("test_state").notNull(),
+    testStartedAt: timestamp("test_started_at", { withTimezone: true }),
+    testHint: text("test_hint"),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.bankAccountId] })],
+);
+
+const toSetting = (row: typeof bankMailSetting.$inferSelect): BankMailSetting => {
+  const { testState, testStartedAt, testHint, ...rest } = row;
+  return {
+    ...rest,
+    testState: testState as BankMailSetting["testState"],
+    ...(testStartedAt ? { testStartedAt: testStartedAt.toISOString() } : {}),
+    ...(testHint ? { testHint: testHint as BankMailSetting["testHint"] } : {}),
+  };
+};
+
 type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
 
 function scoped(db: NodePgDatabase) {
@@ -40,12 +69,63 @@ function scoped(db: NodePgDatabase) {
 export function createDrizzleForwardingStores(db: NodePgDatabase): {
   addresses: ForwardingAddressStore;
   forwarding: ForwardingStore;
+  bankMail: BankMailStore;
 } {
   const within = scoped(db);
   const asUser = <T>(userId: string, fn: (tx: Tx) => Promise<T>) =>
     within("app.user_id", userId, fn);
 
+  const own = (userId: string, bankAccountId: string) =>
+    and(eq(bankMailSetting.userId, userId), eq(bankMailSetting.bankAccountId, bankAccountId));
+
   return {
+    bankMail: {
+      find: (userId, bankAccountId) =>
+        asUser(userId, async (tx) => {
+          const [row] = await tx.select().from(bankMailSetting).where(own(userId, bankAccountId));
+          return row ? toSetting(row) : null;
+        }),
+      listByUser: (userId) =>
+        asUser(userId, async (tx) => {
+          const rows = await tx
+            .select()
+            .from(bankMailSetting)
+            .where(eq(bankMailSetting.userId, userId))
+            .orderBy(bankMailSetting.bankAccountId);
+          return rows.map(toSetting);
+        }),
+      async save(setting) {
+        const values = {
+          ...setting,
+          testStartedAt: setting.testStartedAt ? new Date(setting.testStartedAt) : null,
+          testHint: setting.testHint ?? null,
+        };
+        await asUser(setting.userId, (tx) =>
+          tx
+            .insert(bankMailSetting)
+            .values(values)
+            .onConflictDoUpdate({
+              target: [bankMailSetting.userId, bankMailSetting.bankAccountId],
+              set: values,
+            }),
+        );
+      },
+      claimRead: (setting) =>
+        asUser(setting.userId, async (tx) => {
+          const claimed = await tx
+            .update(bankMailSetting)
+            .set({ testState: "read", testHint: null })
+            .where(
+              and(
+                own(setting.userId, setting.bankAccountId),
+                ne(bankMailSetting.testState, "read"),
+                eq(bankMailSetting.testStartedAt, new Date(setting.testStartedAt ?? 0)),
+              ),
+            )
+            .returning({ id: bankMailSetting.bankAccountId });
+          return claimed.length > 0;
+        }),
+    },
     addresses: {
       claimToken: (userId, candidate, now) =>
         asUser(userId, async (tx) => {

@@ -17,6 +17,7 @@ export type IdentityFetch = (
 /** Transport limit of one read, not a user rule. */
 const READ_TIMEOUT_MS = 3_000;
 const HOLD_WINDOW_KEY = "ingest.hold_match_window_hours";
+const TEST_TIMEOUT_KEY = "ingest.test_read_timeout_minutes";
 
 export function createIdentityClient(deps: {
   identityUrl: string | (() => string);
@@ -40,6 +41,18 @@ export function createIdentityClient(deps: {
     throw new IdentityUnavailableError(`identity read failed: ${path}`);
   }
 
+  /** The user's setting; undefined (so the service default applies) when identity has none. */
+  async function setting(
+    key: typeof HOLD_WINDOW_KEY | typeof TEST_TIMEOUT_KEY,
+    userId: string,
+  ): Promise<number | undefined> {
+    const { values } = await read("/settings", userId);
+    const value = SETTINGS[key].schema.safeParse(
+      (values as Record<string, unknown> | undefined)?.[key],
+    );
+    return value.success ? (value.data as number) : undefined;
+  }
+
   return {
     async emailConsent(userId: string): Promise<boolean> {
       const { granted } = await read("/consents/email/check", userId);
@@ -52,13 +65,7 @@ export function createIdentityClient(deps: {
       if (!parsed.success) throw new IdentityUnavailableError("malformed sender map");
       return parsed.data;
     },
-    /** The user's setting; undefined (so the service default applies) when identity has none. */
-    async holdMatchWindowHours(userId: string): Promise<number | undefined> {
-      const { values } = await read("/settings", userId);
-      const value = SETTINGS[HOLD_WINDOW_KEY].schema.safeParse(
-        (values as Record<string, unknown> | undefined)?.[HOLD_WINDOW_KEY],
-      );
-      return value.success ? (value.data as number) : undefined;
-    },
+    holdMatchWindowHours: (userId: string) => setting(HOLD_WINDOW_KEY, userId),
+    testReadTimeoutMinutes: (userId: string) => setting(TEST_TIMEOUT_KEY, userId),
   };
 }
