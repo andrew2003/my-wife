@@ -36,7 +36,7 @@ async function setup() {
   const published: EventEnvelope[] = [];
   const facts = new Map<string, UnknownReceipt>();
   const rejected = new Set<string>();
-  const ingest = { down: false };
+  const ingest: { down: boolean; meanwhile?: () => Promise<void> } = { down: false };
   const clock = { at: OPENED };
   const store = new MemorySampleBudgetStore();
   await createOnboardingHandler({
@@ -54,6 +54,10 @@ async function setup() {
     readReceipt: async (_userId: string, receiptId: string) => facts.get(receiptId),
     isReceiptRejected: async (_userId: string, receiptId: string) => {
       if (ingest.down) throw new Error("ingest down");
+      // Runs once, while the first caller still waits for ingest.
+      const meanwhile = ingest.meanwhile;
+      delete ingest.meanwhile;
+      await meanwhile?.();
       return rejected.has(receiptId);
     },
   });
@@ -164,6 +168,39 @@ describe("balance check and an unknown purchase", () => {
       await s.app.close();
     },
   );
+
+  it.each(["answer", "deadline"] as const)(
+    "counts it once when the %s books it while the check waits for ingest",
+    async (path) => {
+      const s = await setup();
+      await s.arrive("r1");
+      await s.snapshot(START_VND, T0);
+      s.ingest.meanwhile = () => book[path](s);
+      await s.snapshot(START_VND - AMOUNT_VND, T1);
+      expect(s.record().transactions).toHaveLength(1);
+      expect(s.gaps()).toEqual([]);
+      await s.app.close();
+    },
+  );
+
+  it("counts it once when its funding arrives while the check waits for ingest", async () => {
+    const s = await setup();
+    await s.arrive("r1");
+    await s.snapshot(START_VND, T0);
+    s.ingest.meanwhile = async () => {
+      s.record().fundings.push({
+        bankAccountId: s.other.id,
+        bankTransactionRef: "funding",
+        amountVnd: AMOUNT_VND,
+        occurredAt: SPENT_AT,
+        sourceLegRef: "r1",
+        sourceLeg: { bankAccountId: s.account.id, occurredAt: SPENT_AT },
+      } as never);
+    };
+    await s.snapshot(START_VND - AMOUNT_VND, T1);
+    expect(s.gaps()).toEqual([]);
+    await s.app.close();
+  });
 
   it("counts one bank reference once however many receipts ask about it", async () => {
     const s = await setup();

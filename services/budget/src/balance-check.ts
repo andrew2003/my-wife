@@ -242,11 +242,17 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
         takenAt: b.takenAt,
       });
       if (!previous) continue;
+      // An answer or the deadline may have booked one during the awaits: it is a transaction now.
+      const unbooked = new Set(unknownOutflows(record).map((m) => m.receiptId));
       const result = evaluateBalance({
         bankAccountId: b.bankAccountId,
         previous,
         actual: b,
-        transactions: [...record.transactions, ...heldOutflows(record), ...unknown],
+        transactions: [
+          ...record.transactions,
+          ...heldOutflows(record),
+          ...unknown.filter((m) => unbooked.has(m.receiptId)),
+        ],
         fundings: record.fundings,
         toleranceVnd,
       });
