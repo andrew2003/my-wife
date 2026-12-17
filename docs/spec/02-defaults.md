@@ -11,6 +11,9 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `calendar.week_start_day` | `monday` | user | budget, schedule (shared first day) |
 | `calendar.time_zone` | `Asia/Ho_Chi_Minh` | user | all (display and job scheduling) |
 | `budget.cycle_weeks` | 4 | user | budget |
+| `budget.cycle_total_vnd` | 0 (not given) | user | budget (first budget draft, setup step 2) |
+| `budget.fixed_costs_note` | empty | user | budget (note on the budget sheet) |
+| `budget.first_account_bank` | empty | user | web (prefills the first account in setup step 4) |
 | `budget.weekly_limit_rounding_vnd` | 1000 | user | budget |
 | `budget.week_split` | `even` (or `manual`) | user | budget |
 | `budget.tolerance_percent` | 5 | user | budget (reconciliation) |
@@ -88,6 +91,10 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 
 | Key | Default | Scope | Used by |
 | --- | --- | --- | --- |
+| `schedule.work_start` | 08:00 | user | schedule (day template) |
+| `schedule.work_end` | 17:30 | user | schedule (day template) |
+| `schedule.best_focus_start` | 08:00 | user | schedule (day template) |
+| `schedule.best_focus_end` | 12:00 | user | schedule (day template) |
 | `schedule.task_default_minutes` | 30 | user | schedule |
 | `schedule.pomodoro_work_minutes` | 25 | user | schedule |
 | `schedule.pomodoro_break_minutes` | 5 | user | schedule |
