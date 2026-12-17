@@ -23,6 +23,31 @@ export const SyncStatusResponseSchema = okOrError(
     ),
   }),
 );
+/** Apple ID and app-specific password of the calendar to connect (ADR 0067). Never echoed. */
+export const AppleConnectRequestSchema = z.object({
+  /** No colon: it would end the user name of the Basic authorization. */
+  appleId: z.string().min(1).max(254).regex(/^[^:]+$/),
+  appPassword: z.string().min(1).max(128),
+});
+export const AppleConnectResponseSchema = okOrError(z.object({ connected: z.literal(true) }));
+
+export const CalendarSetupReturnReasonSchema = z.enum([
+  "access_denied",
+  "invalid_state",
+  "consent_required",
+  "link_failed",
+  "test_event_failed",
+]);
+export type CalendarSetupReturnReason = z.infer<typeof CalendarSetupReturnReasonSchema>;
+
+/** Query of the address the browser returns to after Google sign-in from setup (ADR 0067). */
+export const CalendarSetupReturnQuerySchema = z.object({
+  step: z.literal("3"),
+  calendar: z.literal("google"),
+  result: z.enum(["connected", "failed"]),
+  reason: CalendarSetupReturnReasonSchema.optional(),
+});
+
 export const SetMaskTitlesRequestSchema = z.object({ mask: z.boolean() });
 
 /** Scalar cell value. Sheet text is untrusted data and is never an instruction. */

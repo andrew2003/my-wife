@@ -6,11 +6,18 @@ export type SyncLinkState = "unlinked" | "linking" | "ready" | "syncing" | "erro
 
 /** Narrow scope: only files the app created or the user opened with it. */
 export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-export const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+/** Creates the dedicated calendar and reads and writes events only in calendars the app made. */
+export const CALENDAR_APP_CREATED_SCOPE = "https://www.googleapis.com/auth/calendar.app.created";
 
 const SCOPES: Record<SyncTarget, string[]> = {
   sheets: [DRIVE_FILE_SCOPE],
-  calendar: [CALENDAR_EVENTS_SCOPE],
+  calendar: [CALENDAR_APP_CREATED_SCOPE],
+};
+
+export type TestWriteContext = {
+  /** The dedicated calendar of an earlier link, if any. */
+  calendarId?: string;
+  saveCalendarId(id: string): Promise<void>;
 };
 
 /** Port to Google; the real HTTP client implements it, tests use a fake. */
@@ -18,7 +25,7 @@ export interface GoogleOAuthClient {
   buildAuthorizationUrl(p: { scopes: string[]; state: string }): string;
   exchangeCode(code: string): Promise<{ refreshToken: string; accessToken: string }>;
   /** A cheap write that proves the granted access works. */
-  testWrite(target: SyncTarget, accessToken: string): Promise<void>;
+  testWrite(target: SyncTarget, accessToken: string, ctx?: TestWriteContext): Promise<void>;
   refreshAccessToken(refreshToken: string): Promise<{ accessToken: string }>;
   revoke(refreshToken: string): Promise<void>;
 }
@@ -32,6 +39,8 @@ export type LinkRecord = {
   refreshTokenEnc: string | null;
   lastSyncedAt: string | null;
   maskTitles: boolean;
+  /** The dedicated calendar the app created in the user's account. */
+  calendarId?: string;
 };
 
 export interface LinkStore {
@@ -58,7 +67,10 @@ export class InMemoryLinkStore implements LinkStore {
 }
 
 export class SyncAuthError extends Error {
-  constructor(public readonly code: "consent_required" | "invalid_state" | "link_failed") {
+  constructor(
+    public readonly code:
+      "consent_required" | "invalid_state" | "link_failed" | "test_event_failed",
+  ) {
     super(code);
   }
 }
@@ -105,6 +117,7 @@ export class GoogleAuthService {
       refreshTokenEnc: null,
       lastSyncedAt: prev?.lastSyncedAt ?? null,
       maskTitles: prev?.maskTitles ?? false,
+      calendarId: prev?.calendarId,
     });
     const authorizationUrl = this.deps.google.buildAuthorizationUrl({
       scopes: SCOPES[target],
@@ -125,21 +138,46 @@ export class GoogleAuthService {
       throw new SyncAuthError("invalid_state");
     }
     if (!(await this.deps.hasConsent(userId))) throw new SyncAuthError("consent_required");
+    let calendarId = link.calendarId;
+    const failed = async (code: "link_failed" | "test_event_failed") => {
+      await this.deps.store.put({ ...link, calendarId, state: "error", pendingState: null });
+      return new SyncAuthError(code);
+    };
+    let tokens: { refreshToken: string; accessToken: string };
     try {
-      const tokens = await this.deps.google.exchangeCode(code);
-      await this.deps.google.testWrite(target, tokens.accessToken);
-      const next: LinkRecord = {
-        ...link,
-        state: "ready",
-        pendingState: null,
-        refreshTokenEnc: encryptToken(tokens.refreshToken, this.deps.encryptionKey),
-      };
-      await this.deps.store.put(next);
-      return toStatus(next);
+      tokens = await this.deps.google.exchangeCode(code);
     } catch {
-      await this.deps.store.put({ ...link, state: "error", pendingState: null });
-      throw new SyncAuthError("link_failed");
+      throw await failed("link_failed");
     }
+    try {
+      await this.deps.google.testWrite(target, tokens.accessToken, {
+        calendarId,
+        saveCalendarId: async (id) => {
+          calendarId = id;
+        },
+      });
+    } catch {
+      throw await failed("test_event_failed");
+    }
+    const next: LinkRecord = {
+      ...link,
+      calendarId,
+      state: "ready",
+      pendingState: null,
+      refreshTokenEnc: encryptToken(tokens.refreshToken, this.deps.encryptionKey),
+    };
+    await this.deps.store.put(next);
+    return toStatus(next);
+  }
+
+  /** The user refused on Google's screen: true when `state` was the pending one. */
+  async abort(userId: string, target: SyncTarget, state: string): Promise<boolean> {
+    const link = await this.deps.store.get(userId, target);
+    if (!link || link.state !== "linking" || !link.pendingState || link.pendingState !== state) {
+      return false;
+    }
+    await this.deps.store.put({ ...link, state: "error", pendingState: null });
+    return true;
   }
 
   async status(userId: string): Promise<{ links: LinkStatus[] }> {

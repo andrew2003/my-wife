@@ -1,6 +1,10 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME, sheetLabels } from "./app";
+import { InMemoryAppleCredentialStore } from "./apple/apple-calendar";
+import { InMemoryLinkStore } from "./auth/google-auth";
+import { createConsentReader } from "./auth/identity-consent";
+import { googleCalendarClientFromEnv } from "./setup-from-env";
 import { createHistorySource, createTimetableSource } from "./sheets/export-sources";
 import { InMemorySheetExportStore, SheetExportService } from "./sheets/sheet-export";
 
@@ -9,8 +13,7 @@ const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const url = (name: "identity" | "schedule" | "budget") =>
   process.env[`${name.toUpperCase()}_URL`] ?? `http://localhost:${servicePort(name)}`;
 const now = () => new Date();
-// There is no real Google client yet, so nobody can be linked here: the routes answer, and an
-// export is refused as not_linked before any client call.
+// There is no Sheets client yet, so an export is refused as not_linked before any client call.
 const unavailable = async (): Promise<never> => {
   throw new Error("google_client_not_configured");
 };
@@ -28,7 +31,28 @@ const exporter = new SheetExportService({
   labels: sheetLabels(config.uiLanguage),
   now,
 });
-const app = await createApp(config, { nats, exporter });
+const consent = (kind: "google_sync" | "apple_calendar_sync") =>
+  createConsentReader({ identityUrl: url("identity"), kind });
+const google = googleCalendarClientFromEnv(process.env, config.uiLanguage, now);
+const app = await createApp(config, {
+  nats,
+  exporter,
+  // Without a Google OAuth client and WEB_URL the Google link routes are not mounted.
+  ...(google
+    ? {
+        syncAuth: {
+          google,
+          store: new InMemoryLinkStore(),
+          webUrl: process.env.WEB_URL,
+          hasConsent: consent("google_sync"),
+        },
+      }
+    : {}),
+  appleSetup: {
+    credentials: new InMemoryAppleCredentialStore(config.sessionSecret),
+    hasConsent: consent("apple_calendar_sync"),
+  },
+});
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {

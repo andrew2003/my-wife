@@ -74,5 +74,10 @@
   "sync.export.review.completedDay": "Ngày",
   "sync.export.review.completedTask": "Công việc đã xong",
   "sync.error.source_unavailable": "Không đọc được dữ liệu để xuất. Vui lòng thử lại.",
-  "sync.error.export_failed": "Ghi Google Sheet không thành công. Vui lòng thử lại."
+  "sync.error.export_failed": "Ghi Google Sheet không thành công. Vui lòng thử lại.",
+  "sync.error.test_event_failed": "Không ghi được sự kiện thử vào lịch. Vui lòng thử lại.",
+  "sync.error.invalid_credentials": "Apple từ chối Apple ID hoặc mật khẩu dành riêng cho ứng dụng này.",
+  "sync.error.apple_unavailable": "Hiện không kết nối được tới Apple Calendar. Vui lòng thử lại.",
+  "sync.calendar.name": "My Wife",
+  "sync.calendar.test_event_title": "Sự kiện thử của My Wife"
 }

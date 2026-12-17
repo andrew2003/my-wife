@@ -74,5 +74,10 @@
   "sync.export.review.completedDay": "Day",
   "sync.export.review.completedTask": "Completed task",
   "sync.error.source_unavailable": "The data to export could not be read. Please try again.",
-  "sync.error.export_failed": "Writing the Google Sheet failed. Please try again."
+  "sync.error.export_failed": "Writing the Google Sheet failed. Please try again.",
+  "sync.error.test_event_failed": "Connected, but the test event could not be written. Please try again.",
+  "sync.error.invalid_credentials": "Apple refused this Apple ID or app-specific password.",
+  "sync.error.apple_unavailable": "Apple Calendar cannot be reached right now. Please try again.",
+  "sync.calendar.name": "My Wife",
+  "sync.calendar.test_event_title": "My Wife test event"
 }
