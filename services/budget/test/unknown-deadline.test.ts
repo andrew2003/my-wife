@@ -183,8 +183,8 @@ describe("anomalies no reply can book are closed by the deadline job (#873)", ()
       reasons: ["earlier_cycle"],
     },
     {
-      name: "cycle no longer running",
-      arrange: (s) => (record(s).cycle.state = "closing"),
+      name: "cycle already closed",
+      arrange: (s) => (record(s).cycle.state = "closed"),
       after: 1,
       booked: 0,
       reasons: ["cycle_not_running"],

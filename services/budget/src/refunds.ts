@@ -70,8 +70,9 @@ export interface RefundOriginal<T extends RefundCandidate = RefundCandidate> {
 const normalizePayer = (value: string | null) => (value ?? "").trim().toLowerCase();
 
 /**
- * Pure: finds the original payment an incoming receipt refunds. It is an outgoing, categorised
- * payment to the same counterparty, made no later than the refund. The most recent original
+ * Pure: finds the original payment an incoming receipt refunds. It is an outgoing payment to the
+ * same counterparty, made no later than the refund, that is categorised or is a foreign card
+ * payment (spent before it has a category). The most recent original
  * with room left wins; when none has room the most recent one is linked (the whole refund is
  * then income). Undefined means the receipt is not a refund.
  */
@@ -86,7 +87,7 @@ export function findRefundOriginal<T extends RefundCandidate>(
     .filter(
       (t) =>
         t.direction === "out" &&
-        t.categoryId !== null &&
+        (t.categoryId !== null || t.transactionType === "foreign_card") &&
         t.transactionType !== "refund" &&
         t.transactionType !== "internal_transfer" &&
         normalizePayer(t.counterparty) === payer &&
