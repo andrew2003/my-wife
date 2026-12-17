@@ -38,6 +38,7 @@ import {
   type MonitorDeps,
   type MonitorState,
 } from "./monitoring";
+import { followScheduleSession } from "./schedule-sessions";
 import {
   answerTaper,
   createMemorySupervisionStore,
@@ -73,6 +74,8 @@ declare module "fastify" {
     /** Opens a `late_start` ticket for monitored blocks with no session after the grace period. */
     runLateStartCheck: (now: Date) => Promise<{ tickets: string[]; failed: string[] }>;
     monitorState: MonitorState;
+    /** Consumer of the `session.*` events: opens, pauses and ends the monitoring session. */
+    onScheduleSession: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `week.closed`; the weekly review that may ask `ask.supervision_taper`. */
     onWeekClosed: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `notify.reply_received` and `notify.question_expired` for the taper question. */
@@ -245,6 +248,9 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
   app.decorate("runLateStartCheck", (at: Date) => runLateStartCheck(monitor, at));
   app.decorate("runUrgentJob", (at: Date) => runUrgentJob(monitor, at));
   app.decorate("monitorState", state);
+  app.decorate("onScheduleSession", (event: EventEnvelope) =>
+    followScheduleSession(monitor, event),
+  );
   app.decorate("onWeekClosed", (event: EventEnvelope) => reviewWeek(monitor, event));
   app.decorate("onSpecialMode", (event: EventEnvelope) => trackSpecialMode(monitor, event));
   app.decorate("onReplyReceived", (event: EventEnvelope) => answerTaper(monitor, event));

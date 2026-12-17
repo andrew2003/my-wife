@@ -36,6 +36,11 @@ export interface MonitoringSession {
   endedAt: string | null;
   /** Server time of the last heartbeat; the session start counts as the first sign of life. */
   lastHeartbeatAt: string;
+  /**
+   * Set on a session opened from `session.started`: no device has reported yet, so there is no
+   * heartbeat to miss. The first heartbeat of a monitored profile clears it.
+   */
+  awaitingHeartbeat?: boolean;
 }
 
 export interface ReasonTicket {
@@ -148,12 +153,15 @@ export function createMemoryNudgeStore(): NudgeStore {
   };
 }
 
-/** A pause of monitoring. `manual` breaks use the daily quota; `scheduled` ones (pomodoro, meal) do not. */
+/**
+ * A pause of monitoring. `manual` breaks use the daily quota; `scheduled` ones (pomodoro, meal) do
+ * not. A `schedule` one mirrors a pause of the focus session, which `schedule` counts and ends.
+ */
 export interface Break {
   id: string;
   userId: string;
   sessionId: string;
-  kind: "manual" | "scheduled";
+  kind: "manual" | "scheduled" | "schedule";
   startedAt: string;
   /** Server time the allowed break ends; absence counts from here. */
   allowedUntil: string;
@@ -364,6 +372,7 @@ export function recordHeartbeat(
   const s = deps.state.sessions.get(userId, sessionId);
   if (!s) return "not_found";
   if (s.endedAt !== null) return "ended";
+  if (s.profile === "camera" || s.profile === "checklist_only") s.awaitingHeartbeat = false;
   s.lastHeartbeatAt = deps.now().toISOString();
   deps.state.heartbeats.add(s.id, s.lastHeartbeatAt);
   return "ok";
@@ -412,6 +421,9 @@ export async function processSoftSignals(
 ): Promise<Nudge[]> {
   const minConfidence = await minimumConfidence(deps, session.userId);
   const given: Nudge[] = [];
+  // Nothing is signalled while a pause or break runs.
+  const paused = openBreaks(deps, session.id).some((b) => Date.parse(b.allowedUntil) > +now);
+  if (paused) return given;
   for (const e of events) {
     const parsed = SoftSignalSchema.safeParse(e.type);
     if (!parsed.success || parsed.data === "late_night") continue;
@@ -504,9 +516,9 @@ async function positiveSetting(
 }
 const MINUTE_MS = 60 * SECOND_MS;
 
-/** The break not yet closed; it may be past its allowed end (the gap check needs that case). */
-const openBreak = (deps: MonitorDeps, sessionId: string) =>
-  deps.state.breaks.all().find((b) => b.sessionId === sessionId && b.endedAt === null);
+/** The breaks not yet closed; one may be past its allowed end (the gap check needs that case). */
+export const openBreaks = (deps: MonitorDeps, sessionId: string) =>
+  deps.state.breaks.all().filter((b) => b.sessionId === sessionId && b.endedAt === null);
 
 /** Same UTC calendar day; the user's time zone is not known to monitor yet (see decisions.md). */
 const sameDay = (a: string, b: Date) => a.slice(0, 10) === b.toISOString().slice(0, 10);
@@ -536,7 +548,7 @@ export async function startBreak(
 ): Promise<BreakResult> {
   const s = deps.state.sessions.get(userId, input.sessionId);
   if (!s || s.endedAt !== null) return { ok: false, error: "session.not_found" };
-  const open = openBreak(deps, s.id);
+  const [open] = openBreaks(deps, s.id);
   if (open) {
     // A break past its allowed end no longer blocks a new one; it is closed without a sign of life.
     if (Date.parse(open.allowedUntil) > now.getTime()) {
@@ -596,7 +608,8 @@ export async function endBreak(
 ): Promise<BreakResult> {
   const s = deps.state.sessions.get(userId, sessionId);
   if (!s || s.endedAt !== null) return { ok: false, error: "session.not_found" };
-  const b = openBreak(deps, s.id);
+  // A pause of the focus session is ended by `schedule` only.
+  const b = openBreaks(deps, s.id).find((open) => open.kind !== "schedule");
   if (!b) return { ok: false, error: "break.not_running" };
   await deps.publish(
     envelope(now, `break-ended-${b.id}`, "break.ended", userId, { sessionId: s.id }),
@@ -664,14 +677,14 @@ export async function runGapCheck(
 ): Promise<{ tickets: string[]; failed: string[] }> {
   const result = { tickets: [] as string[], failed: [] as string[] };
   for (const s of deps.state.sessions.allActive()) {
+    if (s.awaitingHeartbeat) continue;
     try {
       const seconds = await gapSeconds(deps, s.userId);
       // During a break the gap starts at the end of the allowed break (never retroactive).
-      const pause = openBreak(deps, s.id);
-      const lastSign =
-        pause && Date.parse(pause.allowedUntil) > Date.parse(s.lastHeartbeatAt)
-          ? pause.allowedUntil
-          : s.lastHeartbeatAt;
+      const lastSign = openBreaks(deps, s.id).reduce(
+        (last, b) => (Date.parse(b.allowedUntil) > Date.parse(last) ? b.allowedUntil : last),
+        s.lastHeartbeatAt,
+      );
       if (now.getTime() - Date.parse(lastSign) < seconds * SECOND_MS) continue;
       const signalRef = `heartbeat_lost-${s.id}-${lastSign}`;
       if (deps.state.tickets.hasRef(signalRef)) continue;
