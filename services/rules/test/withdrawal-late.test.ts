@@ -137,8 +137,8 @@ describe("a late withdrawal penalty is dated by the time of the withdrawal", () 
     expect(t.penaltyStore.list(USER)[0]).toMatchObject({
       status,
       contractId,
-      // Seven days (the default due window) after the withdrawal itself.
-      dueDate: new Date(Date.parse(at) + 7 * 86_400_000).toISOString(),
+      // Seven days (the default due window) after processing: the user gets the full window.
+      dueDate: "2026-12-17T03:00:00.000Z",
     });
     await t.app.close();
   });

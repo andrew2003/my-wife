@@ -662,9 +662,10 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     /**
      * Consumes `penalty_savings.withdrawal_detected`: money left the penalty savings account.
      * The user repays it and pays `penalty.withdrawal_extra_percent` extra, so one flagged
-     * `withdrawal` entry of repayment plus extra is issued. Contract, trial status and due date
-     * follow the time of the withdrawal (`occurredAt`), however late it arrives: one made
-     * before the trial ended is suspended. Once per bank transaction, or per event when a balance reconciliation
+     * `withdrawal` entry of repayment plus extra is issued. Contract and trial status follow the
+     * time of the withdrawal (`occurredAt`), however late it arrives: one made before the trial
+     * ended is suspended. The due date counts from processing (`now`), so the user always has the
+     * full window to pay. Once per bank transaction, or per event when a balance reconciliation
      * found it without one. It is not taken from the want list and creates no debt.
      */
     async onWithdrawalDetected(event: EventEnvelope, now: Date): Promise<OverspendResult> {
@@ -701,7 +702,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         source: "withdrawal",
         amountVnd: result.totalVnd,
         status: inTrial ? "suspended" : "due",
-        dueDate: new Date(at.getTime() + dueDays * DAY_MS).toISOString(),
+        dueDate: new Date(now.getTime() + dueDays * DAY_MS).toISOString(),
         transferCode: `MW-PH-WD-${(p.transactionId ?? event.id).replace(/-/g, "").slice(0, 8)}`,
         sourceKey,
         auditRefs: [],
