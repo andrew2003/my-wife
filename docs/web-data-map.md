@@ -374,7 +374,8 @@ Artboard: `Focus`.
 | State label, block title and time range, monitoring kind | `GET /api/sessions/active` | local session view; `WorkSessionSchema` has no title | schedule | C |
 | Pomodoro phase and remaining time on the server clock | `GET /api/sessions/:id` | local session view | schedule | C |
 | Start | `POST /api/monitor/sessions/start` | `MonitorStartSessionRequestSchema`, `MonitorStartSessionResponseSchema` | monitor | OK |
-| Pause, resume | `POST /api/monitor/breaks/start`, `/end` | `StartBreakRequestSchema` | monitor | OK |
+| Pause, resume the clock | `POST /api/sessions/:id/pause`, `POST /api/sessions/:id/resume` | `PauseSessionResponseSchema`, `ResumeSessionResponseSchema` | schedule | served (ADR 0086); the screen still calls the monitor breaks |
+| Pause, resume monitoring | `POST /api/monitor/breaks/start`, `/end` | `StartBreakRequestSchema` | monitor | OK |
 | Finish | `POST /api/sessions/:id/stop`, `POST /api/monitor/sessions/:id/end` | schemas missing | schedule, monitor | C |
 | Leave with a reason | `POST /api/tasks/:id/leave` | schema missing | schedule | C |
 | Heartbeat and presence signal | `POST /api/monitor/heartbeat` | `HeartbeatRequestSchema` | monitor | OK |

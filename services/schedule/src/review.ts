@@ -1,6 +1,6 @@
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import type { PlanDeps, PlanStore, PlanWeek } from "./plan";
-import type { SessionStore } from "./sessions";
+import { workedMs, type SessionStore } from "./sessions";
 import type { WakeStore } from "./wake";
 import {
   chooseReviewNotes,
@@ -412,7 +412,7 @@ export function buildReview(
   const measuredTasks = completed.flatMap((t) => {
     const mine = ended.filter((x) => x.taskId === t.id);
     if (mine.length === 0 || t.estimatedMinutes <= 0) return [];
-    const ms = mine.reduce((a, x) => a + (Date.parse(x.endedAt!) - Date.parse(x.startedAt)), 0);
+    const ms = mine.reduce((a, x) => a + workedMs(x), 0);
     const actualMinutes = Math.round(ms / MINUTE_MS);
     return [{ taskId: t.id, title: t.title, estimatedMinutes: t.estimatedMinutes, actualMinutes }];
   });
@@ -440,11 +440,7 @@ export function buildReview(
     return { day, planned: mine.length, completed: mine.filter((t) => t.state === "done").length };
   });
   const lateCount = faults.filter((f) => LATE_FAULT_TYPES.includes(f.type)).length;
-  const focusMs = sum(
-    ended
-      .filter((x) => days.has(dayOf(x.startedAt)))
-      .map((x) => Date.parse(x.endedAt!) - Date.parse(x.startedAt)),
-  );
+  const focusMs = sum(ended.filter((x) => days.has(dayOf(x.startedAt))).map(workedMs));
   const streakWeeks = store
     .allWeeks()
     .filter((w) => w.userId === week.userId)

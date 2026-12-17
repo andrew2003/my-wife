@@ -2,7 +2,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, WeekdaySchema } from "@my-wife/contracts";
 import type { PlanDeps } from "./plan";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
-import type { SessionStore, WorkSession } from "./sessions";
+import { sessionEndMs, type SessionStore } from "./sessions";
 
 const DAY_MS = 24 * 60 * 60_000;
 const WEEKDAYS = WeekdaySchema.options as readonly string[];
@@ -319,9 +319,6 @@ export async function runRoutineRemindersForUser(
   }
 }
 
-const sessionEndMs = (s: WorkSession) =>
-  s.endedAt !== null ? Date.parse(s.endedAt) : Date.parse(s.startedAt) + s.durationMinutes * 60_000;
-
 /**
  * Once a meal window has passed and a work session overlapped it, prompts a meal break (once
  * per meal and day). When the budget has a menu for the day the prompt names the dish; a
@@ -349,7 +346,9 @@ export async function runMealBreakPromptsForUser(
     if (nowMs < endMs) continue;
     const id = `routine-meal-break-${userId}-${r.id}-${date}`;
     if (deps.store.hasReminded(id)) continue;
-    const worked = mine.some((s) => Date.parse(s.startedAt) < endMs && sessionEndMs(s) > startMs);
+    const worked = mine.some(
+      (s) => Date.parse(s.startedAt) < endMs && sessionEndMs(s, nowMs) > startMs,
+    );
     if (!worked) continue;
     let dish: string | undefined;
     try {

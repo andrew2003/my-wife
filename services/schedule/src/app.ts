@@ -56,9 +56,12 @@ import {
   finishEarly,
   runSessionJob,
   startSession,
+  pauseSession,
+  resumeSession,
   stopSession,
   viewSession,
   type SessionStore,
+  type PauseResult,
 } from "./sessions";
 import { zoneSetting } from "./review";
 import { wakeGraceMinutes } from "./checkin-lateness";
@@ -986,6 +989,36 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
 
   /** Entry for the scheduler and the dev-runner clock; `now` is a parameter. */
   app.decorate("runSessionJob", (at: Date) => runSessionJob(sessionDeps, at));
+
+  const pauseReply = (reply: { code(n: number): unknown }, res: PauseResult) => {
+    if (res.ok) return { ok: true, data: { session: viewSession(res.session, now()) } };
+    if (res.error === "not_found") return fail(reply, 404, "schedule.session_not_found");
+    const code = res.error === "invalid_state" ? "schedule.session_invalid_state" : res.error;
+    return fail(reply, 409, code);
+  };
+  /** A user pause of the work clock, limited by the user's break settings. */
+  app.post("/sessions/:id/pause", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const raw = await readSettings(userId);
+    const zone = zoneSetting(raw["calendar.time_zone"]);
+    const setting = (key: "monitor.breaks_per_day" | "monitor.break_max_minutes"): number => {
+      const parsed = SETTINGS[key].schema.safeParse(raw[key]);
+      return parsed.success ? parsed.data : SETTINGS[key].default;
+    };
+    const res = await pauseSession(sessionDeps, userId, (req.params as { id: string }).id, {
+      perDay: setting("monitor.breaks_per_day"),
+      maxMinutes: setting("monitor.break_max_minutes"),
+      dayOf: (at) => todayOf(at, zone),
+    });
+    return pauseReply(reply, res);
+  });
+  app.post("/sessions/:id/resume", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const res = await resumeSession(sessionDeps, userId, (req.params as { id: string }).id);
+    return pauseReply(reply, res);
+  });
   const sleepDeps = {
     plan,
     store: deps.sleepStore ?? createMemorySleepStore(),
