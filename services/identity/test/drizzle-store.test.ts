@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { createDb } from "@my-wife/service-kit";
@@ -112,6 +113,33 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
       eventAt: "2026-01-01T00:00:05.000Z",
     });
     expect(await store.findOnboardingStep("u2", "qa_templates")).toBeUndefined();
+  });
+
+  it("reads a text setting that looks like JSON back as the same text", async () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const change = (key: string, value: string) => ({
+      key,
+      value,
+      audit: {
+        id: randomUUID(),
+        userId: "u-text",
+        actorId: "u-text",
+        key,
+        before: "",
+        after: value,
+        at,
+      },
+    });
+    await store.saveSettings("u-text", [
+      change("budget.fixed_costs_note", "123"),
+      change("budget.first_account_bank", "true"),
+    ]);
+    expect(await store.getSettingOverrides("u-text")).toEqual({
+      "budget.fixed_costs_note": "123",
+      "budget.first_account_bank": "true",
+    });
+    const audit = await store.listSettingAudit("u-text");
+    expect(audit.map((a) => a.after).sort()).toEqual(["123", "true"]);
   });
 
   it("saves several settings with their audit entries in one transaction", async () => {

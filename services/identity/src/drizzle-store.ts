@@ -1,4 +1,4 @@
-import { and, asc, count, eq, sql } from "drizzle-orm";
+import { and, asc, count, eq, getTableColumns, sql, type AnyColumn } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type {
   IdentityStore,
@@ -17,6 +17,12 @@ import {
   userSettings,
   users,
 } from "./schema";
+
+/**
+ * The driver already parses `jsonb`. Drizzle would parse a string value a second time, turning
+ * the text "123" into a number, so the value is read without the column's decoder.
+ */
+const asStored = (column: AnyColumn) => sql<unknown>`${column}`;
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 const date = (s: string | null): Date | null => (s ? new Date(s) : null);
@@ -150,7 +156,10 @@ export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
     },
     async getSettingOverrides(userId) {
       const rows = await scoped(userId, (tx) =>
-        tx.select().from(userSettings).where(eq(userSettings.userId, userId)),
+        tx
+          .select({ key: userSettings.key, value: asStored(userSettings.value) })
+          .from(userSettings)
+          .where(eq(userSettings.userId, userId)),
       );
       return Object.fromEntries(rows.map((r) => [r.key, r.value]));
     },
@@ -175,7 +184,11 @@ export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
     async listSettingAudit(userId) {
       const rows = await scoped(userId, (tx) =>
         tx
-          .select()
+          .select({
+            ...getTableColumns(settingAudit),
+            before: asStored(settingAudit.before),
+            after: asStored(settingAudit.after),
+          })
           .from(settingAudit)
           .where(eq(settingAudit.userId, userId))
           .orderBy(asc(settingAudit.at)),

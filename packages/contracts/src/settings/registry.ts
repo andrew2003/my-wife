@@ -63,6 +63,12 @@ export const SETTINGS = {
   "calendar.week_start_day": def(WeekdaySchema, "monday", "identity"),
   "calendar.time_zone": def(z.string().min(1), "Asia/Ho_Chi_Minh", "identity"),
   "budget.cycle_weeks": def(posInt, 4, "budget"),
+  /** Total budget of a cycle as answered in first-time setup; 0 means not given (ADR 0065). */
+  "budget.cycle_total_vnd": def(vnd, 0, "budget"),
+  /** Free text from setup step 2, shown as a note on the budget sheet; never parsed. */
+  "budget.fixed_costs_note": def(z.string().max(500), "", "budget"),
+  /** Bank name typed in setup step 2, used to prefill the first account in step 4. */
+  "budget.first_account_bank": def(z.string().max(100), "", "budget"),
   "budget.weekly_limit_rounding_vnd": def(posInt, 1000, "budget"),
   "budget.week_split": def(z.enum(["even", "manual"]), "even", "budget"),
   "budget.tolerance_percent": def(PercentSchema, 5, "budget"),
@@ -168,6 +174,11 @@ export const SETTINGS = {
   "schedule.sick_retroactive_hours": def(nonNegInt, 24, "schedule"),
   "schedule.days_range_max_days": def(posInt, 42, "schedule"),
   "schedule.leave_per_week": def(nonNegInt, 2, "schedule"),
+  /** Fixed work or study hours and best focus hours, from setup step 2 (ADR 0065). */
+  "schedule.work_start": def(TimeOfDaySchema, "08:00", "schedule"),
+  "schedule.work_end": def(TimeOfDaySchema, "17:30", "schedule"),
+  "schedule.best_focus_start": def(TimeOfDaySchema, "08:00", "schedule"),
+  "schedule.best_focus_end": def(TimeOfDaySchema, "12:00", "schedule"),
   "monitor.heartbeat_interval_seconds": def(posInt, 10, "monitor", "admin"),
   "monitor.heartbeat_missing_seconds": def(posInt, 30, "monitor"),
   "monitor.late_start_grace_minutes": def(posInt, 5, "monitor"),

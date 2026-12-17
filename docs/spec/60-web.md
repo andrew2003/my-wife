@@ -45,13 +45,17 @@ First-time setup appears only on the first sign-in and never again. Each item is
 
 | Step | Content | Required |
 | --- | --- | --- |
-| 1. Language and tour | Choose `vi` or `en`; a tour of the seven tabs | language yes, tour skippable |
-| 2. Schedule and budget | One merged form: work hours, wake and sleep times, meals; cycle total, weeks per cycle | optional, defaults apply |
+| 1. Language and tour | Choose `vi` or `en` (Vietnamese is preselected); a tour of the seven tabs | skippable; a language is always set |
+| 2. Schedule and budget | One merged form: wake and sleep times, work or study start and end, best focus from and to; budget per cycle, weeks per cycle, fixed costs (free text), bank in use | optional, defaults apply |
 | 3. Connections | The user's own chat bot (Telegram: bot token and bot username; Discord: bot token, application id and public key) proven by a six-digit code; the LLM API key proven by a test call; time zone; camera permission proven by a preview. Google or Apple Calendar | bot, key, time zone and camera yes; calendar optional |
 | 4. Bank mail | The user commits that receipts arrive at the sign-in Gmail; at least one `penalty_savings` account (the default kind of the first account) and one `spending` account, each with bank, account number, holder name, account code and bank-mail settings; the Gmail forwarding guide; one test transaction the bot must read | yes |
 | 5. Commitment | Review and sign the commitment contract | yes |
 
 Everything entered here is saved once and reused: the accounts appear in the budget sheet, the time zone, bot and key in Settings. Nothing is asked twice.
+
+The setup screens always use the navy sign-in look.
+
+Step 2 (Q-0025): meal times, repeating activities and a savings goal are not asked; the defaults apply. The fixed-costs text is stored and shown as a note on the budget sheet. The bank prefills the bank of the first account in step 4. Going back to step 2 saves the edits as settings; a budget sheet and timetable already generated do not change.
 
 ## 5. Home
 

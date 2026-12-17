@@ -52,7 +52,7 @@ There is no "download all my data" and no account deletion in the web (owner dec
 
 Shown only on the first sign-in, and resumed if it was left unfinished; never shown again once the account is `active`. Each item is marked required or optional on the screen. Screens and fields are in `60-web.md` section 4.
 
-1. **Language and tour:** choose `vi` or `en` (required); a tour of the seven tabs (skippable).
+1. **Language and tour:** choose `vi` or `en` (`vi` is preselected, so no action is needed); a tour of the seven tabs. The step is skippable (Q-0025).
 2. **Schedule and budget:** one merged form (optional; unanswered questions use the standard templates below).
 3. **Connections**, each with a real check:
    - The user's own chat bot (required): Telegram bot token and bot username, or Discord bot token, application id and public key; the user sends the six-digit code shown on the screen to the bot and the step passes when `notify` receives it.
@@ -69,8 +69,10 @@ Questions and defaults of step 2:
 
 | Template | Questions | If unanswered |
 | --- | --- | --- |
-| Schedule | Fixed work or study hours, preferred wake-up time, sleep hours, meals, recurring activities, best focus hours | Standard day template |
-| Budget | Total budget per cycle, weeks per cycle, fixed expenses, savings goal | Standard category set split by sample ratios |
+| Schedule | Fixed work or study hours, preferred wake-up time, sleep hours, best focus hours | Standard day template |
+| Budget | Total budget per cycle, weeks per cycle, fixed expenses (free text, kept as a note on the budget sheet), bank in use (prefills the first account of step 4) | Standard category set split by sample ratios |
+
+Meal times, recurring activities and a savings goal are not asked (Q-0025).
 
 Routine levels at the start: sleep and meals at `track`; wake-up at `remind`, the user opts into `commit`.
 

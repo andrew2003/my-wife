@@ -227,6 +227,15 @@ describe("settings registry", () => {
     expect(SettingKeySchema.safeParse("penalty.need_overspend_mode").success).toBe(true);
     expect(SETTINGS["penalty.need_overspend_mode"].default).toBe("penalize");
   });
+  it("has the setup step 2 keys with their defaults (ADR 0065)", () => {
+    expect(SETTINGS["schedule.work_start"].default).toBe("08:00");
+    expect(SETTINGS["schedule.work_end"].default).toBe("17:30");
+    expect(SETTINGS["schedule.best_focus_start"].default).toBe("08:00");
+    expect(SETTINGS["schedule.best_focus_end"].default).toBe("12:00");
+    expect(SETTINGS["budget.cycle_total_vnd"].default).toBe(0);
+    expect(SETTINGS["budget.fixed_costs_note"].default).toBe("");
+    expect(SETTINGS["budget.first_account_bank"].default).toBe("");
+  });
   it("validates values per key", () => {
     expect(validateSettingValue("budget.cycle_weeks", 6).success).toBe(true);
     expect(validateSettingValue("budget.cycle_weeks", 0).success).toBe(false);

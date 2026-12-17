@@ -516,7 +516,14 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
   const SETUP_ANSWER_KEYS: readonly SettingKey[] = [
     "routine.wake.time",
     "routine.sleep.start",
+    "schedule.work_start",
+    "schedule.work_end",
+    "schedule.best_focus_start",
+    "schedule.best_focus_end",
+    "budget.cycle_total_vnd",
     "budget.cycle_weeks",
+    "budget.fixed_costs_note",
+    "budget.first_account_bank",
   ];
 
   /** Stores validated values in one transaction and emits one `user.updated`; returns changed keys. */
