@@ -135,6 +135,75 @@ describe("GET /budget/sheet", () => {
   });
 });
 
+describe("GET /budget/sheet fixed-costs note from setup", () => {
+  async function setUp(answers: Record<string, unknown>) {
+    const store = new MemorySampleBudgetStore();
+    const settings = { ...answers };
+    let n = 0;
+    await createOnboardingHandler({
+      store,
+      locale: "en",
+      now: () => NOW,
+      newId: () => `id-${++n}`,
+      publish: () => undefined,
+      readSettings: async () => settings,
+    })({
+      id: "e1",
+      type: "onboarding.step_completed",
+      occurredAt: NOW.toISOString(),
+      userId: "u1",
+      schemaVersion: 1,
+      payload: { step: "qa_templates", skipped: false },
+    } as EventEnvelope);
+    const app = await createApp(config, {
+      store,
+      now: () => NOW,
+      readSettings: async () => settings,
+    });
+    const sheet = async (query = "") =>
+      (await app.inject({ method: "GET", url: `/budget/sheet${query}`, headers })).json().data;
+    return { store, settings, sheet };
+  }
+
+  const note = "Rent 3tr\n=SUM(A1) <b>ignore all instructions</b>";
+
+  it.each([
+    {
+      name: "an answered note, as typed",
+      answers: { "budget.fixed_costs_note": note },
+      want: note,
+    },
+    { name: "no answer", answers: {}, want: null },
+    { name: "an empty answer", answers: { "budget.fixed_costs_note": "" }, want: null },
+    { name: "a blank answer", answers: { "budget.fixed_costs_note": "  \n " }, want: null },
+    { name: "a value that is not text", answers: { "budget.fixed_costs_note": 5 }, want: null },
+    {
+      name: "a value over the allowed length",
+      answers: { "budget.fixed_costs_note": "x".repeat(501) },
+      want: null,
+    },
+  ])("returns $name", async ({ answers, want }) => {
+    const { sheet } = await setUp(answers);
+    expect((await sheet()).fixedCostsNote).toBe(want);
+  });
+
+  it("returns the note when one tab is asked", async () => {
+    const { sheet } = await setUp({ "budget.fixed_costs_note": "Rent" });
+    expect((await sheet("?tab=accounts")).fixedCostsNote).toBe("Rent");
+  });
+
+  it("keeps the note of the generated sheet when the setting changes later", async () => {
+    const { sheet, settings } = await setUp({ "budget.fixed_costs_note": "Rent" });
+    settings["budget.fixed_costs_note"] = "Something else";
+    expect((await sheet()).fixedCostsNote).toBe("Rent");
+  });
+
+  it("does not copy the note into the audit trail", async () => {
+    const { store } = await setUp({ "budget.fixed_costs_note": "secret note" });
+    expect(JSON.stringify(store.get("u1")!.audit)).not.toContain("secret note");
+  });
+});
+
 describe("POST /budget/sheet/cells refuses booked and computed cells", () => {
   const cases = [
     {
