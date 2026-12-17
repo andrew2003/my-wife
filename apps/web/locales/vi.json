@@ -432,6 +432,7 @@
   "monitor.start": "Bật giám sát bằng camera",
   "monitor.running": "Đang giám sát. Video chỉ nằm trên thiết bị này.",
   "monitor.denied": "Chưa được cấp quyền truy cập camera.",
+  "monitor.analysis_unavailable": "Không khởi động được phần phân tích camera. Hãy tải lại trang để thử lại.",
   "monitor.delegate": "Chế độ phân tích: {delegate}",
   "wake.title": "Đã ghi nhận giờ dậy",
   "wake.recorded": "Giờ dậy của bạn được ghi nhận lúc {time}.",

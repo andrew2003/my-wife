@@ -1,5 +1,5 @@
-import { HeartbeatRequestSchema, type Signal } from "@my-wife/contracts";
-import { systemClock, workerTicker, type Clock, type Ticker } from "./countdown";
+import { HeartbeatRequestSchema, SETTINGS, type Signal } from "@my-wife/contracts";
+import { systemClock, workerTickerEvery, type Clock, type Ticker } from "./countdown";
 
 /**
  * Focus monitoring in the browser (spec 21, principle 5). Frames are analysed here and never
@@ -37,15 +37,22 @@ export interface DetectedEvent {
 
 /** Local frame analyser (MediaPipe in production). Frames stay inside it. */
 export interface FrameAnalyzer {
+  /** The episodes still running, and those that ended on this frame. */
   analyze(frame: unknown, atMs: number): DetectedEvent[];
+  /** Ends every running episode: nothing is analysed from now on for a while. */
+  interrupt?(atMs: number): DetectedEvent[];
 }
 
-/**
- * The analyser of this device. A placeholder until the MediaPipe landmarker is wired in: it takes
- * the frame and reports nothing.
- */
-export function deviceFrameAnalyzer(delegate: Delegate): FrameAnalyzer & { delegate: Delegate } {
-  return { delegate, analyze: () => [] };
+const episodeKey = (event: DetectedEvent) => `${event.type}|${event.startedAt}`;
+
+/** Returns the events of episodes not met before, and remembers them in `seen`. */
+export function newEpisodes(seen: Set<string>, events: DetectedEvent[]): DetectedEvent[] {
+  return events.filter((event) => {
+    const key = episodeKey(event);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export type HeartbeatSender = (jsonBody: string) => Promise<unknown>;
@@ -58,8 +65,13 @@ export interface CameraMonitorOptions {
   analyzer: FrameAnalyzer;
   send: HeartbeatSender;
   clock?: Clock;
+  /** `monitor.camera_fps`. */
+  framesPerSecond?: number;
   /** Runs in a Web Worker by default so a hidden tab keeps beating. */
+  tickerFor?: (periodMs: number) => Ticker;
   ticker?: Ticker;
+  /** True during a break or pause, when nothing is analysed (spec 21 section 4). */
+  isPaused?: () => boolean;
   /** Subscribe to tab visibility changes; returns an unsubscribe function. */
   onVisibility?: (cb: (hidden: boolean) => void) => () => void;
 }
@@ -69,23 +81,29 @@ export function createCameraMonitor(opts: CameraMonitorOptions): {
   stop: () => void;
 } {
   const clock = opts.clock ?? systemClock;
-  const ticker = opts.ticker ?? workerTicker;
+  const fps = opts.framesPerSecond ?? SETTINGS["monitor.camera_fps"].default;
+  const ticker = opts.ticker ?? (opts.tickerFor ?? workerTickerEvery)(Math.round(1000 / fps));
   let stopTicker: (() => void) | null = null;
   let stopVisibility: (() => void) | null = null;
-  let pending: DetectedEvent[] = [];
+  // One entry per episode: a later frame replaces what an earlier one said about it.
+  const pending = new Map<string, DetectedEvent>();
   let lastSentMs = 0;
   let hiddenSinceMs: number | null = null;
 
   const iso = (ms: number) => new Date(ms).toISOString();
+
+  const add = (events: DetectedEvent[]) => {
+    for (const event of events) pending.set(episodeKey(event), event);
+  };
 
   const flush = (nowMs: number) => {
     lastSentMs = nowMs;
     const body = HeartbeatRequestSchema.parse({
       sessionId: opts.sessionId,
       sentAt: iso(nowMs),
-      events: pending,
+      events: [...pending.values()],
     });
-    pending = [];
+    pending.clear();
     // Fire and forget: a failed send is simply followed by the next heartbeat.
     void opts.send(JSON.stringify(body)).catch(() => undefined);
   };
@@ -93,8 +111,11 @@ export function createCameraMonitor(opts: CameraMonitorOptions): {
   const tick = () => {
     const nowMs = clock.now();
     // A hidden tab cannot be analysed; the heartbeat still goes out from the worker timer.
-    if (hiddenSinceMs === null) {
-      pending.push(...opts.analyzer.analyze(opts.grabFrame(), nowMs));
+    try {
+      if (opts.isPaused?.()) add(opts.analyzer.interrupt?.(nowMs) ?? []);
+      else if (hiddenSinceMs === null) add(opts.analyzer.analyze(opts.grabFrame(), nowMs));
+    } catch {
+      // A frame that cannot be analysed must not stop the heartbeat.
     }
     if (nowMs - lastSentMs >= opts.heartbeatEverySeconds * 1000) flush(nowMs);
   };
@@ -106,14 +127,17 @@ export function createCameraMonitor(opts: CameraMonitorOptions): {
         opts.onVisibility?.((hidden) => {
           const nowMs = clock.now();
           if (hidden) {
+            add(opts.analyzer.interrupt?.(nowMs) ?? []);
             hiddenSinceMs = nowMs;
           } else if (hiddenSinceMs !== null) {
-            pending.push({
-              type: "tab_away",
-              startedAt: iso(hiddenSinceMs),
-              endedAt: iso(nowMs),
-              confidence: 1,
-            });
+            add([
+              {
+                type: "tab_away",
+                startedAt: iso(hiddenSinceMs),
+                endedAt: iso(nowMs),
+                confidence: 1,
+              },
+            ]);
             hiddenSinceMs = null;
           }
         }) ?? null;

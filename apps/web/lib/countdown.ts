@@ -26,25 +26,36 @@ export function formatRemaining(seconds: number): string {
  * Real ticker: the interval runs in a Web Worker so a background tab does not throttle it.
  * Falls back to a page timer where Workers are unavailable.
  */
-export const workerTicker: Ticker = (fn) => {
-  if (typeof Worker !== "undefined" && typeof Blob !== "undefined" && typeof URL !== "undefined") {
-    try {
-      const url = URL.createObjectURL(
-        new Blob(["setInterval(() => postMessage(0), 1000);"], { type: "text/javascript" }),
-      );
-      const worker = new Worker(url);
-      worker.onmessage = () => fn();
-      return () => {
-        worker.terminate();
-        URL.revokeObjectURL(url);
-      };
-    } catch {
-      // fall through to the page timer
+export function workerTickerEvery(periodMs: number): Ticker {
+  return (fn) => {
+    if (
+      typeof Worker !== "undefined" &&
+      typeof Blob !== "undefined" &&
+      typeof URL !== "undefined"
+    ) {
+      try {
+        const url = URL.createObjectURL(
+          new Blob([`setInterval(() => postMessage(0), ${periodMs});`], {
+            type: "text/javascript",
+          }),
+        );
+        const worker = new Worker(url);
+        worker.onmessage = () => fn();
+        return () => {
+          worker.terminate();
+          URL.revokeObjectURL(url);
+        };
+      } catch {
+        // fall through to the page timer
+      }
     }
-  }
-  const id = setInterval(fn, 1000);
-  return () => clearInterval(id);
-};
+    const id = setInterval(fn, periodMs);
+    return () => clearInterval(id);
+  };
+}
+
+/** About one tick a second, for the countdown. */
+export const workerTicker: Ticker = workerTickerEvery(1000);
 
 /** Notifies when the page becomes visible again. */
 export interface VisibilitySource {

@@ -204,6 +204,8 @@ export function FocusSessionScreen(props: {
             sessionId={sessionId}
             heartbeatEverySeconds={props.heartbeatEverySeconds}
             forcedDelegate={props.forcedDelegate}
+            // The end of the work phase starts a break even before the session is read again.
+            paused={paused || session.phase === "break" || remaining <= 0}
             onEvents={(events) => setDistractions((n) => n + events.length)}
           />
         }
