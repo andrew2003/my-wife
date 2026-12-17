@@ -6,6 +6,7 @@ import { everyCycleCategory } from "./promote-cycle";
 import { weekIndexIn } from "./cycle-week";
 import type { PlanEdit, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { weeklyLimitsForRecord } from "./cycle-plan";
+import { effectiveAllocation } from "./surplus";
 
 /** The five per-cycle tabs of the budget sheet (ADR 0015, spec 41-sync). */
 export const BUDGET_SHEET_TABS = [
@@ -148,15 +149,16 @@ export function buildBudgetSheet(
         ),
     ],
     surplus: () => [
-      ...record.cycleCloses.map((c) =>
-        row(`surplus:${c.cycleId}`, [
-          cell("totalVnd", c.allocation.totalVnd),
-          cell("savingsVnd", c.allocation.savingsVnd),
-          cell("futurePurchasesVnd", c.allocation.futurePurchasesVnd),
-          cell("remainderVnd", c.allocation.remainderVnd),
+      ...record.cycleCloses.map((c) => {
+        const allocation = effectiveAllocation(c);
+        return row(`surplus:${c.cycleId}`, [
+          cell("totalVnd", allocation.totalVnd),
+          cell("savingsVnd", allocation.savingsVnd),
+          cell("futurePurchasesVnd", allocation.futurePurchasesVnd),
+          cell("remainderVnd", allocation.remainderVnd),
           cell("closedAt", c.closedAt),
-        ]),
-      ),
+        ]);
+      }),
       ...record.penaltyDebts.map((d) =>
         row(penaltyId(d.cycleId, d.categoryId), [
           cell("category", categoryName(d.categoryId)),

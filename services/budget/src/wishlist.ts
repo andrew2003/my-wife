@@ -1,3 +1,5 @@
+import { effectiveAllocation } from "./surplus";
+
 /** A wishlist item as stored (spec 10 section 10). `savedVnd` is derived, never stored. */
 export interface WishlistEntry {
   id: string;
@@ -213,7 +215,11 @@ export function readWishlistPool(
   record:
     | {
         categories: { key?: string; cycleLimitVnd: number }[];
-        cycleCloses: { cycleId?: string; allocation: { futurePurchasesVnd: number } }[];
+        cycleCloses: {
+          cycleId?: string;
+          allocation: { futurePurchasesVnd: number };
+          corrections?: { allocation: { futurePurchasesVnd: number } }[];
+        }[];
         pastCycles?: {
           cycle: { id: string };
           categories: { key?: string; cycleLimitVnd: number }[];
@@ -227,7 +233,7 @@ export function readWishlistPool(
   const limit = limitOf(record?.categories);
   const completed = (record?.cycleCloses ?? []).map((c) => {
     const past = record?.pastCycles?.find((p) => p.cycle.id === c.cycleId);
-    return (past ? limitOf(past.categories) : limit) + c.allocation.futurePurchasesVnd;
+    return (past ? limitOf(past.categories) : limit) + effectiveAllocation(c).futurePurchasesVnd;
   });
   return {
     savedPoolVnd: completed.reduce((a, b) => a + b, 0),

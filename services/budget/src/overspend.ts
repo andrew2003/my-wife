@@ -244,8 +244,12 @@ export interface WeekClosedDeps {
   writeOffAsOfWeekEnd?: boolean;
 }
 
-function createWeekCloser(deps: WeekClosedDeps) {
-  const announce = async (userId: string, cycleId: string, weekIndex: number, at: Date) => {
+/**
+ * Publishes `overspend.detected` for every overspend of the week still owed. A failed publish
+ * releases the claim, so a later call sends it.
+ */
+export function createOverspendAnnouncer(deps: Pick<WeekClosedDeps, "store" | "publish">) {
+  return async (userId: string, cycleId: string, weekIndex: number, at: Date) => {
     const owed = await deps.store.claimOverspends(userId, cycleId, weekIndex);
     try {
       for (const o of owed) {
@@ -272,6 +276,10 @@ function createWeekCloser(deps: WeekClosedDeps) {
       throw err;
     }
   };
+}
+
+function createWeekCloser(deps: WeekClosedDeps) {
+  const announce = createOverspendAnnouncer(deps);
 
   const announceExceptions = async (
     userId: string,

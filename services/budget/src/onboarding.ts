@@ -7,7 +7,6 @@ import {
   type EventEnvelope,
   type Locale,
   type PlannedItem,
-  type SurplusAllocation,
   type SettingKey,
 } from "@my-wife/contracts";
 import { t } from "./i18n";
@@ -44,7 +43,8 @@ import type {
 import type { WeekRecompute } from "./over-limit";
 import type { ExceptionClaim } from "./exceptions";
 import { sameReceipt, type HeldReceipt } from "./held-receipts";
-import type { CycleCloseRecord } from "./surplus";
+import type { AllocateSurplus, CycleCloseRecord, SurplusShares } from "./surplus";
+import { applyLateSpend, type LateSpendOptions } from "./late-spend";
 import { promoteNextDraft, type PastCycle } from "./promote-cycle";
 
 export interface AuditRecord {
@@ -84,6 +84,7 @@ export interface AuditRecord {
     | "plan_cell_edited"
     | "transaction_reclassified"
     | "overspend_recomputed"
+    | "surplus_corrected"
     | "next_cycle_draft_created"
     | "cycle_became_current"
     | "first_day_moved"
@@ -335,6 +336,13 @@ export interface SampleBudgetStore {
     leg: FundingSourceLeg,
     at: Date,
   ): Promise<void>;
+  /** Books spending of a cycle that left `running` (see `applyLateSpend`); atomic. */
+  recordLateSpend(
+    userId: string,
+    txn: TransactionRecord,
+    options: LateSpendOptions,
+    at: Date,
+  ): Promise<"recorded" | "duplicate" | "not_late">;
   /**
    * Books a transaction with an audit record. A `bankTransactionRef` already booked for the user
    * is `duplicate` and changes nothing; a cycle that is not `running` is `not_running`.
@@ -554,10 +562,11 @@ export interface SampleBudgetStore {
   closeCycle(
     userId: string,
     cycleId: string,
-    allocation: SurplusAllocation,
+    allocate: AllocateSurplus,
     at: Date,
     /** Last-week excess of the cycle: deductions for the next cycle and what stays as debt. */
     settle?: SettleExcess,
+    shares?: SurplusShares,
   ): Promise<"closed" | "duplicate" | "not_closing">;
   markCycleCloseAnnounced(
     userId: string,
@@ -920,6 +929,21 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       },
     });
     return "recorded" as const;
+  }
+
+  // Synchronous check-and-set: the booking and what follows from it are one change.
+  async recordLateSpend(
+    userId: string,
+    txn: TransactionRecord,
+    options: LateSpendOptions,
+    at: Date,
+  ) {
+    const r = this.records.get(userId);
+    if (!r) return "not_late" as const;
+    if (r.transactions.some((t) => t.bankTransactionRef === txn.bankTransactionRef)) {
+      return "duplicate" as const;
+    }
+    return applyLateSpend(r, txn, options, at) ? ("recorded" as const) : ("not_late" as const);
   }
 
   async markIncomeAnnounced(userId: string, entryId: string) {
@@ -1355,6 +1379,8 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   async markOverspendAnnounced(userId: string, overspendId: string) {
     const o = this.records.get(userId)?.overspends.find((x) => x.id === overspendId);
     if (o) o.announced = true;
+    // A later recompute may owe the same overspend again, with a higher excess.
+    this.held.overspends.delete(overspendId);
   }
 
   // Synchronous check-and-set: no await between the tests and the write.
@@ -1545,14 +1571,16 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   async closeCycle(
     userId: string,
     cycleId: string,
-    allocation: SurplusAllocation,
+    allocate: AllocateSurplus,
     at: Date,
     settle?: SettleExcess,
+    shares?: SurplusShares,
   ) {
     const r = this.records.get(userId);
     if (!r || r.cycle.id !== cycleId) return "not_closing" as const;
     if (r.cycleCloses.some((c) => c.cycleId === cycleId)) return "duplicate" as const;
     if (r.cycle.state !== "closing") return "not_closing" as const;
+    const allocation = allocate(r);
     r.cycle.state = "closed";
     r.cycle.closedAt = at.toISOString();
     let carriedExcess: PenaltyDebt[] = [];
@@ -1586,6 +1614,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       surplusAnnounced: false,
       cycleAnnounced: false,
       ...(carriedExcess.length > 0 ? { carriedExcess } : {}),
+      ...(shares ? { shares: { ...shares } } : {}),
     });
     r.audit.push({
       at: at.toISOString(),
