@@ -151,6 +151,14 @@ const unknownDeadlines = process.env.DEV_RUNNER_NO_REDIS
           console.error(JSON.stringify({ msg, error: String((details as { err?: unknown }).err) })),
       },
     });
+// As the tick in budget's main.ts: a cycle whose end has passed is closed (spec 10 section 3).
+const cycleCloseTimer = setInterval(() => {
+  runner
+    .runCycleCloseJob(now())
+    .catch((err: unknown) =>
+      console.error(JSON.stringify({ msg: "cycle close failed", error: String(err) })),
+    );
+}, 60_000);
 if (demoLogin) {
   await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
   await publishConnectionsSetup(runner, now());
@@ -169,6 +177,7 @@ console.log(
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
+    clearInterval(cycleCloseTimer);
     void Promise.resolve(unknownDeadlines?.stop())
       .then(() => Promise.all([runner.stop(), demoLogin?.stop(), demoFakes?.stop()]))
       .then(() => nats?.drain());

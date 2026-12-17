@@ -131,6 +131,9 @@ export function settleLastWeekExcess(
   return { adjustments, remainingDebts };
 }
 
+/** Computes the settlement from the record as it is at the moment of the close. */
+export type SettleExcess = (record: SampleBudgetRecord) => ReturnType<typeof settleLastWeekExcess>;
+
 /** Pure: the weekly limit after the deductions caused by earlier overspends; never below 0. */
 export function effectiveWeeklyLimit(
   baseLimitVnd: number,
@@ -234,6 +237,11 @@ export interface WeekClosedDeps {
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
   /** Ids for the transactions of written-off debts; defaults to random UUIDs. */
   newId?: () => string;
+  /**
+   * For a week closed long after it ended: judge overdue receivables as of the end of the week,
+   * not as of now, so a later due debt is not booked into it.
+   */
+  writeOffAsOfWeekEnd?: boolean;
 }
 
 function createWeekCloser(deps: WeekClosedDeps) {
@@ -387,6 +395,7 @@ function createWeekCloser(deps: WeekClosedDeps) {
       event.userId,
       deps.now(),
       new Date(Date.parse(endsAt) - 1),
+      deps.writeOffAsOfWeekEnd ? new Date(endsAt) : undefined,
     );
     const fresh = (await deps.store.find(event.userId)) ?? record;
     const rounding = settings["budget.weekly_limit_rounding_vnd"];

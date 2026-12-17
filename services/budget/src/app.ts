@@ -14,6 +14,7 @@ import { createServiceApp, type ServiceAppOptions, type ServiceDeps } from "@my-
 import { registerAccountRoutes } from "./account-routes";
 import { createReceiptHandler, createTestReadHandler } from "./accounts";
 import { createBankEventHandler } from "./bank-event-wiring";
+import { createDueCycleCloses } from "./cycle-close-job";
 import { createForeignCardHandler } from "./foreign-card";
 import { createPenaltySavingsWithdrawalHandler } from "./penalty-savings-withdrawal";
 import { createParsedReceiptKeeper } from "./held-receipts";
@@ -199,6 +200,16 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     readSettings: deps.readSettings,
     onError: (err, eventId) => app.log.error({ err, eventId }, "week close failed"),
   });
+  app.decorate(
+    "runDueCycleCloses",
+    createDueCycleCloses({
+      store,
+      newId: randomUUID,
+      publish: deps.publish ?? (() => undefined),
+      readSettings: deps.readSettings,
+      onError: (err) => app.log.error({ err }, "cycle close failed"),
+    }),
+  );
   const debtCloseDeps = {
     store,
     publish: deps.publish ?? (() => undefined),
@@ -870,6 +881,8 @@ declare module "fastify" {
     onTestRead: (event: EventEnvelope) => Promise<void>;
     /** Publishes the events still owed after a failed publish; run on a timer by main.ts. */
     runOwedEventRetry: (now: Date) => Promise<void>;
+    /** Moves every cycle whose end has passed to `closing` and closes it (spec 10 section 3). */
+    runDueCycleCloses: (now: Date) => Promise<void>;
     /** Books or closes the due unknown spend of every user; the scheduler calls it (#1000). */
     runUnknownDeadlines: (now: Date) => Promise<void>;
     /** Consumer of `receipt.unknown`; opens an anomaly and asks for a category. */

@@ -17,7 +17,10 @@ import { createReceiptReader, createRejectionCheck } from "./receipt-reader";
 import { startReceiptConsumers } from "./receipt-stream";
 import { startUnknownDeadlineScheduler } from "./unknown-deadline-scheduler";
 
-/** How often events owed after a failed publish are sent again; a technical tick, not a user rule. */
+/**
+ * How often owed events are sent again and ended cycles are closed; a technical tick, not a user
+ * rule.
+ */
 const OWED_EVENT_TICK_MS = 60_000;
 
 const config = loadConfig(process.env);
@@ -93,6 +96,7 @@ await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort
 const owedEventTimer = setInterval(() => {
   app
     .runOwedEventRetry(new Date())
+    .then(() => app.runDueCycleCloses(new Date()))
     .catch((err: unknown) => app.log.error({ err }, "event retry failed"));
 }, OWED_EVENT_TICK_MS);
 
