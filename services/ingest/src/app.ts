@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "@my-wife/config";
 import { InboundEmailWebhookRequestSchema } from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
@@ -53,11 +54,13 @@ export function createApp(config: AppConfig, deps: ServiceDeps & { ingest?: Inge
   if (ingest) {
     // base64 inflates by 4/3; the exact size is checked again on the decoded message.
     const bodyLimit = Math.ceil((ingest.settings.maxEmailBytes * 4) / 3) + 4096;
-    app.post(WEBHOOK_PATH, { bodyLimit }, async (req, reply) => {
-      // Authenticate before looking at, parsing or storing anything.
+    // Checked on the headers alone, so the body of an unknown caller is never read or parsed.
+    const onRequest = async (req: FastifyRequest, reply: FastifyReply) => {
       if (!secretMatches(req.headers[SECRET_HEADER], ingest.secret)) {
         return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
       }
+    };
+    app.post(WEBHOOK_PATH, { bodyLimit, onRequest }, async (req, reply) => {
       const body = InboundEmailWebhookRequestSchema.safeParse(req.body);
       if (!body.success) {
         return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });

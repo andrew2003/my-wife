@@ -155,6 +155,21 @@ describe("POST /webhook/inbound-email", () => {
     expect(res.body).not.toContain("wrong");
   });
 
+  it.each([
+    ["malformed", "{not json"],
+    ["oversized", "x".repeat(2 * 1048576)],
+  ])("refuses a wrong secret before reading a %s body", async (_name, body) => {
+    const { app, store } = await setup();
+    const res = await app.inject({
+      method: "POST",
+      url: "/webhook/inbound-email",
+      headers: { "content-type": "application/json", "x-ingest-secret": "wrong" },
+      payload: body,
+    });
+    expect(res.statusCode).toBe(401);
+    expect(store.size()).toBe(0);
+  });
+
   it("rejects an invalid body", async () => {
     const { app } = await setup();
     const res = await app.inject({
