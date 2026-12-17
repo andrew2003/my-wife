@@ -1,0 +1,58 @@
+/** The real dependencies of the inbound pipeline, shared by main.ts and the dev runner. */
+import { SETTINGS } from "@my-wife/contracts";
+import type { IngestDeps } from "./app";
+import { createMailauthVerifier, type DkimVerifier } from "./dkim";
+import type { ForwardingStore } from "./forwarding";
+import type { ForwardingAddressStore } from "./forwarding-address";
+import { createIdentityClient, type IdentityFetch } from "./identity-client";
+import type { IngestStore } from "./store";
+
+export type RuntimeOptions = {
+  identityUrl: string | (() => string);
+  fetch?: IdentityFetch;
+  addresses: ForwardingAddressStore;
+  forwarding: ForwardingStore;
+  store: IngestStore;
+  publish: IngestDeps["publish"];
+  /** Webhook secret; empty turns the webhook off. */
+  secret: string;
+  /** `in.<domain>`; null leaves users without an address. */
+  mailDomain: string | null;
+  verifyDkim?: DkimVerifier;
+  now?: () => Date;
+};
+
+export function createRuntimeDeps(options: RuntimeOptions): IngestDeps {
+  const identity = createIdentityClient(options);
+  const { addresses } = options;
+  return {
+    secret: options.secret,
+    store: options.store,
+    publish: options.publish,
+    forwarding: options.forwarding,
+    addresses,
+    mailDomain: options.mailDomain,
+    verifyDkim: options.verifyDkim ?? createMailauthVerifier(),
+    now: options.now ?? (() => new Date()),
+    users: {
+      resolve: async (token) => {
+        const userId = await addresses.findUserByToken(token.toLowerCase());
+        if (!userId) return null;
+        const emailConsent = await identity.emailConsent(userId);
+        // Nothing more is read for a user whose mail is going to be refused.
+        const holdMatchWindowHours = emailConsent
+          ? await identity.holdMatchWindowHours(userId)
+          : undefined;
+        return { userId, emailConsent, holdMatchWindowHours };
+      },
+    },
+    senderMap: (userId) => identity.senderMap(userId),
+    // No layout is registered in code; an unknown one waits for the user.
+    templates: [],
+    settings: {
+      maxEmailBytes: SETTINGS["ingest.max_email_bytes"].default,
+      holdMatchWindowHours: SETTINGS["ingest.hold_match_window_hours"].default,
+      forwardConfirmationTtlHours: SETTINGS["ingest.forward_confirmation_ttl_hours"].default,
+    },
+  };
+}

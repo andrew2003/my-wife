@@ -1,7 +1,21 @@
 export { createApp, SERVICE_NAME, WEBHOOK_PATH, SECRET_HEADER, type IngestDeps } from "./app";
 export { createMailauthVerifier, type DkimVerifier, type DnsResolver } from "./dkim";
 export { createDkimResolver, type DkimEnvironment, type DkimResolverOptions } from "./dkim-trust";
-export { fingerprintOfMail, type PipelineDeps, type SenderMapEntry } from "./pipeline";
+export {
+  fingerprintOfMail,
+  type PipelineDeps,
+  type SenderMapEntry,
+  type SenderMapSource,
+} from "./pipeline";
+export {
+  forwardingAddress,
+  mailDomainOf,
+  MemoryForwardingAddressStore,
+  type ForwardingAddressStore,
+} from "./forwarding-address";
+export { openForwardingStores, createDrizzleForwardingStores } from "./drizzle-forwarding";
+export { IdentityUnavailableError, type IdentityFetch } from "./identity-client";
+export { createRuntimeDeps, type RuntimeOptions } from "./runtime";
 export {
   GMAIL_FORWARDING_SENDERS,
   MemoryForwardingStore,
