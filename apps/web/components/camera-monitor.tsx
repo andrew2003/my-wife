@@ -10,6 +10,7 @@ import {
   type Delegate,
   type DetectedEvent,
   newEpisodes,
+  startOnce,
 } from "../lib/camera-monitor";
 import { loadCameraSettings } from "../lib/camera-settings";
 import { canvasVariance, createDeviceAnalyzer, loadFaceLandmarker } from "../lib/face-analyzer";
@@ -37,6 +38,7 @@ export function CameraMonitor(props: {
   paused.current = props.paused ?? false;
   const release = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
+  const starting = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -108,6 +110,7 @@ export function CameraMonitor(props: {
         () => setUnavailable(true),
       );
     } catch {
+      starting.current = false;
       setState("denied");
     }
   }
@@ -116,7 +119,7 @@ export function CameraMonitor(props: {
     <section>
       <video ref={video} muted playsInline hidden />
       {state === "idle" && (
-        <button type="button" onClick={() => void start()}>
+        <button type="button" onClick={() => void startOnce(starting, start)}>
           {translate(locale, "monitor.start")}
         </button>
       )}

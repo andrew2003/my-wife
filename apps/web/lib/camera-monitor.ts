@@ -55,6 +55,24 @@ export function newEpisodes(seen: Set<string>, events: DetectedEvent[]): Detecte
   });
 }
 
+/**
+ * Runs `start` unless it is already running or has run: a second monitor would keep the camera
+ * and its heartbeats with nothing left to stop it. A failed start can be tried again.
+ */
+export async function startOnce(
+  guard: { current: boolean },
+  start: () => Promise<void>,
+): Promise<void> {
+  if (guard.current) return;
+  guard.current = true;
+  try {
+    await start();
+  } catch (error) {
+    guard.current = false;
+    throw error;
+  }
+}
+
 export type HeartbeatSender = (jsonBody: string) => Promise<unknown>;
 
 export interface CameraMonitorOptions {
