@@ -60,6 +60,7 @@ import {
 } from "@my-wife/sync";
 import { createOfflineGoogle, offlineCalDav } from "./offline-calendar";
 import { signInDeps } from "./sign-in";
+import { createTemplateReads, type TemplateReads } from "./template-reads";
 
 type ScheduleApp = Awaited<ReturnType<typeof schedule>>;
 type MonitorApp = Awaited<ReturnType<typeof monitor>>;
@@ -164,6 +165,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
   let budgetApp: BudgetApp | undefined;
   let notifyApp: NotifyApp | undefined;
   let scheduleApp: ScheduleApp | undefined;
+  let ingestWiring: IngestDeps | undefined;
+  let templateReads: TemplateReads | undefined;
   const post = async (url: string, event: EventEnvelope, service: string) => {
     const res = await fetch(url, {
       method: "POST",
@@ -201,6 +204,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         break;
       case "receipt.test_read":
         jobs.push(to("budget", () => budgetApp?.onTestRead(event)));
+        break;
+      case "template.read_requested":
+        templateReads?.request(event);
         break;
       case "receipt.unknown":
         jobs.push(to("budget", () => budgetApp?.onReceiptUnknown(event)));
@@ -416,6 +422,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         });
         const ingestDeps: IngestDeps = { ...real, ...given, publish: real.publish };
         deps = { ...deps, ingest: ingestDeps } as ServiceDeps;
+        ingestWiring = ingestDeps;
       }
       const app = await FACTORIES[name](config, deps);
       if (name === "rules") {
@@ -430,6 +437,15 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       if (name === "schedule") actionItemJob = (app as unknown as ScheduleApp).runActionItemJob;
       if (name === "schedule") sessionJob = (app as unknown as ScheduleApp).runSessionJob;
       if (name === "schedule") sleepJob = (app as unknown as ScheduleApp).runSleepJob;
+      if (name === "ai") {
+        // Ingest starts before ai, so its URL and wiring are known here.
+        templateReads = createTemplateReads({
+          ingest: ingestWiring!,
+          ingestUrl: urls.ingest,
+          provider: opts.ai?.provider,
+          log: app.log,
+        });
+      }
       if (name === "budget") budgetApp = app as unknown as BudgetApp;
       if (name === "notify") notifyApp = app as unknown as NotifyApp;
       if (name === "monitor") gapCheck = (app as unknown as MonitorApp).runGapCheck;
@@ -462,6 +478,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       await gapCheck?.(now);
     },
     stop: async () => {
+      // Before the services close: a read in progress still asks ingest for the mail.
+      await templateReads?.stop();
       await Promise.all(apps.map((a) => a.close()));
     },
   };
