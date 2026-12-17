@@ -18,7 +18,7 @@ export type UnknownReceiptStep = (typeof UNKNOWN_RECEIPT_STEPS)[number];
 
 /**
  * Outcome of the `read` step when `receipt.unknown` was held back because the mail may be the
- * transaction of a waiting test check: it is still owed if the read shows it is not.
+ * transaction of a waiting test check: it is sent when the read fails, or shows it is not.
  */
 export const READ_REQUESTED_UNANNOUNCED = "requested_unannounced";
 
