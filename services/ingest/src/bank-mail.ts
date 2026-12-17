@@ -165,6 +165,35 @@ const timeoutMs = (minutes?: number) =>
 const expiresAt = (s: BankMailSetting, minutes?: number) =>
   Date.parse(s.testStartedAt ?? "") + timeoutMs(minutes);
 
+/** Checks of this sender that were already running when the mail arrived, expired or not. */
+async function runningChecks(store: BankMailStore, mail: ArrivedMail) {
+  const at = mail.receivedAt.getTime();
+  return (await store.listByUser(mail.userId)).filter(
+    (s) =>
+      (s.testState === "waiting" || s.testState === "failed") &&
+      s.senderKey === mail.senderKey &&
+      s.testStartedAt !== undefined &&
+      Date.parse(s.testStartedAt) <= at,
+  );
+}
+
+type ArrivedMail = Pick<TestReceipt, "userId" | "senderKey" | "receivedAt">;
+
+/**
+ * Whether a mail whose facts are not read yet could still answer a check: the account digits
+ * are unknown, so any unexpired check of its sender counts. Changes nothing.
+ */
+export async function mayAnswerTest(
+  store: BankMailStore,
+  mail: ArrivedMail,
+  readTimeout: () => Promise<number | undefined>,
+): Promise<boolean> {
+  const checks = await runningChecks(store, mail);
+  if (checks.length === 0) return false;
+  const minutes = await readTimeout();
+  return checks.some((s) => mail.receivedAt.getTime() < expiresAt(s, minutes));
+}
+
 /** Fails every waiting check of the user that has outlived the timeout. Time is a parameter. */
 export async function expireTests(
   store: BankMailStore,
@@ -207,13 +236,8 @@ export async function answerWaitingTest(
   announce: (setting: BankMailSetting) => Promise<void>,
 ): Promise<boolean> {
   const at = receipt.receivedAt.getTime();
-  const candidates = (await store.listByUser(receipt.userId)).filter(
-    (s) =>
-      (s.testState === "waiting" || s.testState === "failed") &&
-      s.senderKey === receipt.senderKey &&
-      sameAccount(s.bankAccountHint, receipt.accountTail) &&
-      s.testStartedAt !== undefined &&
-      Date.parse(s.testStartedAt) <= at,
+  const candidates = (await runningChecks(store, receipt)).filter((s) =>
+    sameAccount(s.bankAccountHint, receipt.accountTail),
   );
   if (candidates.length === 0) return false;
   const minutes = await readTimeout();
