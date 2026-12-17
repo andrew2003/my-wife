@@ -25,6 +25,14 @@ Owner: `monitor`, with the browser-side camera and timer code in `apps/web`. Foc
 
 Client sends a heartbeat every `monitor.heartbeat_interval_seconds` with filtered events at 2 to 5 fps (`monitor.camera_fps`); events contain type, timestamps and confidence, no images. Reduced fps on slow machines; paused during breaks.
 
+The cut-offs are settings (`02-defaults.md`, ADR 0084):
+
+- Covered camera: the frame variance is under `monitor.camera_covered_variance_below`. `camera_off` has no duration.
+- `looking_away`: the head turns left or right by more than `monitor.looking_away_yaw_degrees`.
+- `head_down`: the head pitches down by more than `monitor.head_down_pitch_degrees`.
+- `yawn`: the `jawOpen` blendshape is above `monitor.yawn_jaw_open_above`.
+- `drowsy`: both eyes are closed (blink blendshape above `monitor.drowsy_eye_closed_above`) for `monitor.drowsy_seconds`.
+
 ## 3. Urgent escalation
 
 On a hard signal the monitor opens a **reason ticket** and an urgent message that escalates:

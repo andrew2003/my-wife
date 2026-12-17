@@ -188,6 +188,16 @@ export const SETTINGS = {
   "monitor.tab_away_seconds": def(posInt, 60, "monitor"),
   "monitor.camera_fps": def(z.number().int().min(1).max(30), 3, "web"),
   "monitor.ambiguous_confidence_below": def(z.number().min(0).max(1), 0.6, "web"),
+  // On-device camera analysis (ADR 0084).
+  /** Variance of the frame's 8-bit grey levels; under it the camera counts as covered. */
+  "monitor.camera_covered_variance_below": def(z.number().positive().max(16256), 20, "web"),
+  "monitor.looking_away_yaw_degrees": def(z.number().positive().max(90), 30, "web"),
+  "monitor.head_down_pitch_degrees": def(z.number().positive().max(90), 20, "web"),
+  /** `jawOpen` blendshape score. */
+  "monitor.yawn_jaw_open_above": def(z.number().positive().max(1), 0.6, "web"),
+  /** Eye-blink blendshape score of both eyes; drowsy once held for `drowsy_seconds`. */
+  "monitor.drowsy_eye_closed_above": def(z.number().positive().max(1), 0.5, "web"),
+  "monitor.drowsy_seconds": def(posInt, 2, "web"),
   "monitor.break_max_minutes": def(posInt, 10, "monitor"),
   "monitor.breaks_per_day": def(nonNegInt, 6, "monitor"),
   "monitor.urgent_chat_after_seconds": def(posInt, 60, "monitor"),

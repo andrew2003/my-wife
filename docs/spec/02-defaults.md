@@ -119,6 +119,12 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `monitor.tab_away_seconds` | 60 | user | monitor |
 | `monitor.camera_fps` | 3 | user | web |
 | `monitor.ambiguous_confidence_below` | 0.6 | user | web |
+| `monitor.camera_covered_variance_below` | 20 | user | web (variance of 8-bit grey levels) |
+| `monitor.looking_away_yaw_degrees` | 30 | user | web |
+| `monitor.head_down_pitch_degrees` | 20 | user | web |
+| `monitor.yawn_jaw_open_above` | 0.6 | user | web (`jawOpen` blendshape score) |
+| `monitor.drowsy_eye_closed_above` | 0.5 | user | web (eye-blink blendshape score) |
+| `monitor.drowsy_seconds` | 2 | user | web |
 | `monitor.break_max_minutes` | 10 | user | monitor |
 | `monitor.breaks_per_day` | 6 | user | monitor |
 | `monitor.urgent_chat_after_seconds` | 60 | user | monitor |
