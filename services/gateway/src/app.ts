@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Writable } from "node:stream";
 import type { AppConfig } from "@my-wife/config";
 import { servicePort } from "@my-wife/config";
+import { SETTINGS } from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 
 export const SERVICE_NAME = "gateway";
@@ -36,6 +37,12 @@ const WEBHOOK_HEADERS = [
   "x-telegram-bot-api-secret-token",
 ] as const;
 const WEBHOOK_SECRET = /^[A-Za-z0-9_-]+$/;
+
+/** The mail worker's webhook; ingest authenticates it by the shared secret header. */
+const INBOUND_EMAIL_PATH = "/webhook/inbound-email";
+const INGEST_SECRET_HEADER = "x-ingest-secret";
+/** A mail of `ingest.max_email_bytes` as base64 plus its JSON envelope, as ingest accepts it. */
+const INBOUND_BODY_LIMIT = Math.ceil((SETTINGS["ingest.max_email_bytes"].default * 4) / 3) + 4096;
 
 /** Public routes answer with a redirect and cookies; these headers pass through untouched. */
 const PASSTHROUGH_HEADERS = ["location", "set-cookie", "cache-control"] as const;
@@ -286,6 +293,7 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
     }
   };
 
+  // Senders without a session: the mail worker (ingest checks its secret) and the chat bots.
   // Telegram and Discord call notify without a session; notify authenticates each request by the
   // secret path segment or the signature. The body is forwarded as sent, because Discord signs it.
   void app.register(async (scope) => {
@@ -308,6 +316,35 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
           const res = await doFetch(`${upstreams.notify}/webhooks/${channel}/${secret}`, {
             method: "POST",
             headers,
+            body: typeof req.body === "string" ? req.body : "",
+            redirect: "manual",
+          });
+          reply.code(res.status);
+          const type = res.headers.get("content-type");
+          if (type) reply.header("content-type", type);
+          return reply.send(await res.text());
+        } catch {
+          return reply.code(502).send(unavailable);
+        }
+      },
+    );
+    scope.post(
+      `/api/ingest${INBOUND_EMAIL_PATH}`,
+      {
+        bodyLimit: INBOUND_BODY_LIMIT,
+        // Refused before the body is read; ingest is what checks the value.
+        onRequest: async (req, reply) => {
+          if (!req.headers[INGEST_SECRET_HEADER]) return reply.code(401).send(unauthorized);
+        },
+      },
+      async (req, reply) => {
+        try {
+          const res = await doFetch(`${upstreams.ingest}${INBOUND_EMAIL_PATH}`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              [INGEST_SECRET_HEADER]: String(req.headers[INGEST_SECRET_HEADER]),
+            },
             body: typeof req.body === "string" ? req.body : "",
             redirect: "manual",
           });

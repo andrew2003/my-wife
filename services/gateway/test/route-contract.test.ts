@@ -83,6 +83,8 @@ import {
   PushPublicKeyResponseSchema,
   PushSubscriptionRequestSchema,
   PushSubscriptionResponseSchema,
+  ForwardingAddressResponseSchema,
+  ForwardingPendingResponseSchema,
 } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 
@@ -486,7 +488,16 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/ingest/bank-mail-settings", "ingest"),
   r("PUT", "/api/ingest/bank-mail-settings/:accountId", "ingest"),
   r("POST", "/api/ingest/bank-mail-settings/:accountId/test", "ingest"),
-  r("GET", "/api/ingest/forwarding/pending", "ingest"),
+  r("GET", "/api/ingest/forwarding/address", "ingest", ForwardingAddressResponseSchema, {
+    address: "u-7f3k9@in.example.test",
+    pendingConfirmationCode: null,
+    confirmationExpiresAt: null,
+  }),
+  r("GET", "/api/ingest/forwarding/pending", "ingest", ForwardingPendingResponseSchema, {
+    pendingConfirmationCode: null,
+    confirmationLink: null,
+    confirmationExpiresAt: null,
+  }),
   r("GET", "/api/ingest/receipts/:id", "ingest"),
   r("POST", "/api/ingest/receipts/:id/confirm-template", "ingest"),
   // monitor
