@@ -21,6 +21,7 @@ import {
   endBreak,
   startBreak,
   createMemoryNudgeStore,
+  processHardSignals,
   createMemorySessionStore,
   processSoftSignals,
   createMemoryTicketStore,
@@ -159,9 +160,15 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     if (res === "not_found") return fail(reply, 404, "monitor.session_not_found");
     if (res === "ended") return fail(reply, 409, "monitor.session_ended");
     const session = monitor.state.sessions.get(userId, parsed.data.sessionId);
-    const nudges = session
-      ? await processSoftSignals(monitor, session, parsed.data.events, monitor.now())
-      : [];
+    let nudges: Awaited<ReturnType<typeof processSoftSignals>> = [];
+    if (session) {
+      const { events, sentAt } = parsed.data;
+      // Hard signals first: a failing soft announcement must not lose them.
+      const hard = await processHardSignals(monitor, session, events, sentAt, monitor.now());
+      if (hard.failed.length > 0)
+        req.log.warn({ failed: hard.failed }, "hard signals not recorded");
+      nudges = await processSoftSignals(monitor, session, events, monitor.now());
+    }
     return {
       ok: true,
       data: { nudges: nudges.map((n) => ({ signal: n.signal, messageKey: n.messageKey })) },

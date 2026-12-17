@@ -3,6 +3,7 @@ import {
   SETTINGS,
   SoftSignalSchema,
   type FocusEventSchema,
+  type TicketSignal,
   type SettingKey,
   type EventEnvelope,
   type Locale,
@@ -41,7 +42,7 @@ export interface ReasonTicket {
   id: string;
   userId: string;
   sessionId: string;
-  signal: "heartbeat_lost" | "late_start";
+  signal: TicketSignal;
   /** Stable key of the signal occurrence; one ticket per key. */
   signalRef: string;
   state: TicketState;
@@ -388,12 +389,20 @@ export async function endMonitoring(
   return s;
 }
 
+/** `monitor.ambiguous_confidence_below`: results under it never count (spec 21, section 1). */
+async function minimumConfidence(deps: MonitorDeps, userId: string): Promise<number> {
+  const answer = (await deps.readSettings(userId))["monitor.ambiguous_confidence_below"];
+  return typeof answer === "number" && answer >= 0 && answer <= 1
+    ? answer
+    : SETTINGS["monitor.ambiguous_confidence_below"].default;
+}
+
 /**
  * Soft signals (looking away, head down, yawn, drowsy) only nudge (principle 3): each accepted
  * event is announced as `focus.signal_detected` (soft class) and answered with a nudge key the
  * client turns into a locale text. Nothing here opens a ticket, an urgent message or a fault.
  * Events below `monitor.ambiguous_confidence_below` are ignored; a repeat of the same event
- * (session, signal, start time) gives no second nudge. Hard signals are not handled here.
+ * (session, signal, start time) gives no second nudge. Hard signals: `processHardSignals`.
  */
 export async function processSoftSignals(
   deps: MonitorDeps,
@@ -401,11 +410,7 @@ export async function processSoftSignals(
   events: FocusEvent[],
   now: Date,
 ): Promise<Nudge[]> {
-  const answer = (await deps.readSettings(session.userId))["monitor.ambiguous_confidence_below"];
-  const minConfidence =
-    typeof answer === "number" && answer >= 0 && answer <= 1
-      ? answer
-      : SETTINGS["monitor.ambiguous_confidence_below"].default;
+  const minConfidence = await minimumConfidence(deps, session.userId);
   const given: Nudge[] = [];
   for (const e of events) {
     const parsed = SoftSignalSchema.safeParse(e.type);
@@ -439,6 +444,8 @@ export async function processSoftSignals(
 type PositiveKey =
   | "monitor.break_max_minutes"
   | "monitor.heartbeat_missing_seconds"
+  | "monitor.no_face_seconds"
+  | "monitor.tab_away_seconds"
   | "monitor.urgent_chat_after_seconds"
   | "monitor.urgent_silent_fault_after_seconds"
   | "monitor.urgent_min_gap_minutes";
@@ -601,7 +608,13 @@ export async function endBreak(
 }
 
 /** A lost heartbeat is scored as the fault type `camera_off` (spec 21, section 2). */
-const FAULT_TYPE_OF_SIGNAL = { heartbeat_lost: "camera_off", late_start: "late_start" } as const;
+const FAULT_TYPE_OF_SIGNAL = {
+  heartbeat_lost: "camera_off",
+  late_start: "late_start",
+  camera_off: "camera_off",
+  no_face: "no_face",
+  tab_away: "tab_away",
+} as const;
 
 /** `fault.detected` at ticket open: no reason yet, so rules keeps the fault in `pending_reason`. */
 async function publishFaultDetected(deps: MonitorDeps, t: ReasonTicket, now: Date) {
@@ -620,6 +633,23 @@ async function publishFaultDetected(deps: MonitorDeps, t: ReasonTicket, now: Dat
 
 const gapSeconds = (deps: MonitorDeps, userId: string) =>
   positiveSetting(deps, userId, "monitor.heartbeat_missing_seconds");
+
+/** Stores the ticket with its urgent message, which `runUrgentJob` delivers. */
+function openTicket(deps: MonitorDeps, ticket: ReasonTicket, message: MessageRef) {
+  deps.state.tickets.add(ticket);
+  deps.state.urgent.add({
+    id: randomUUID(),
+    userId: ticket.userId,
+    ticketId: ticket.id,
+    class: "urgent",
+    message,
+    locale: deps.locale,
+    sourceService: "monitor",
+    isWakeUp: false,
+    createdAt: ticket.createdAt,
+    delivered: false,
+  });
+}
 
 /**
  * Idempotent job. For every active session with no heartbeat for the configured gap it opens one
@@ -656,25 +686,104 @@ export async function runGapCheck(
         createdAt: now.toISOString(),
       };
       await publishFaultDetected(deps, ticket, now);
-      deps.state.tickets.add(ticket);
-      deps.state.urgent.add({
-        id: randomUUID(),
-        userId: s.userId,
-        ticketId: ticket.id,
-        class: "urgent",
-        message: { key: "monitor.urgent.heartbeat_lost", params: { seconds } },
-        locale: deps.locale,
-        sourceService: "monitor",
-        isWakeUp: false,
-        createdAt: now.toISOString(),
-        delivered: false,
-      });
+      openTicket(deps, ticket, { key: "monitor.urgent.heartbeat_lost", params: { seconds } });
       result.tickets.push(ticket.id);
     } catch {
       result.failed.push(s.id);
     }
   }
   return result;
+}
+
+/** The hard signals a browser reports, with the profiles they apply to and their duration setting. */
+const CLIENT_HARD_SIGNALS = {
+  camera_off: { profiles: ["camera"], secondsKey: null },
+  no_face: { profiles: ["camera"], secondsKey: "monitor.no_face_seconds" },
+  tab_away: { profiles: ["camera", "checklist_only"], secondsKey: "monitor.tab_away_seconds" },
+} as const;
+
+const isClientHardSignal = (type: string): type is keyof typeof CLIENT_HARD_SIGNALS =>
+  Object.hasOwn(CLIENT_HARD_SIGNALS, type);
+
+type Span = [from: number, to: number];
+
+/** The parts of `span` that lie outside every break of the session. */
+function outsideBreaks(deps: MonitorDeps, sessionId: string, span: Span): Span[] {
+  let free: Span[] = [span];
+  for (const b of deps.state.breaks.all()) {
+    if (b.sessionId !== sessionId) continue;
+    const from = Date.parse(b.startedAt);
+    const allowed = Date.parse(b.allowedUntil);
+    const to = b.endedAt === null ? allowed : Math.min(Date.parse(b.endedAt), allowed);
+    free = free.flatMap(([x, y]): Span[] => {
+      if (to < x || from > y) return [[x, y]];
+      const rest: Span[] = [];
+      if (x < from) rest.push([x, from]);
+      if (y > to) rest.push([to, y]);
+      return rest;
+    });
+  }
+  return free;
+}
+
+/**
+ * Hard signals reported in a heartbeat (`camera_off`, `no_face`, `tab_away`) each open one reason
+ * ticket, one urgent message and `fault.detected` (reason `none`), once per occurrence (session,
+ * signal, reported start). Nothing opens for an ambiguous result, for time inside a break or
+ * pause, or before the episode has lasted the signal's duration setting. Browser times are
+ * shifted by the clock difference seen in `sentAt` and kept between session start and `now`.
+ * A failed publish leaves no ticket: the user is not penalised for a server failure.
+ */
+export async function processHardSignals(
+  deps: MonitorDeps,
+  session: MonitoringSession,
+  events: FocusEvent[],
+  sentAt: string,
+  now: Date,
+): Promise<{ failed: string[] }> {
+  const failed: string[] = [];
+  const offset = now.getTime() - Date.parse(sentAt);
+  const sessionStart = Date.parse(session.startedAt);
+  const serverMs = (iso: string) =>
+    Math.min(now.getTime(), Math.max(sessionStart, Date.parse(iso) + offset));
+  for (const e of events) {
+    const signal = e.type;
+    if (!isClientHardSignal(signal)) continue;
+    const { profiles, secondsKey } = CLIENT_HARD_SIGNALS[signal];
+    if (!(profiles as readonly Profile[]).includes(session.profile)) continue;
+    const signalRef = `${signal}-${session.id}-${e.startedAt}`;
+    try {
+      if (deps.state.tickets.hasRef(signalRef)) continue;
+      if (e.confidence < (await minimumConfidence(deps, session.userId))) continue;
+      const start = serverMs(e.startedAt);
+      const end = Math.max(start, e.endedAt === undefined ? now.getTime() : serverMs(e.endedAt));
+      const free = outsideBreaks(deps, session.id, [start, end]);
+      const seconds = secondsKey ? await positiveSetting(deps, session.userId, secondsKey) : 0;
+      // An ongoing episode lasts until now; it counts on a later heartbeat if still too short.
+      const counted = free.find(([from, to]) => to - from >= seconds * SECOND_MS);
+      if (!counted) continue;
+      const ticket: ReasonTicket = {
+        id: randomUUID(),
+        userId: session.userId,
+        sessionId: session.id,
+        signal,
+        signalRef,
+        state: "open",
+        occurredAt: new Date(counted[0]).toISOString(),
+        createdAt: now.toISOString(),
+      };
+      await publishFaultDetected(deps, ticket, now);
+      // A concurrent heartbeat with the same event may have stored it meanwhile.
+      if (deps.state.tickets.hasRef(signalRef)) continue;
+      openTicket(deps, ticket, {
+        key: `monitor.urgent.${signal}`,
+        params: secondsKey ? { seconds } : {},
+      });
+    } catch {
+      failed.push(signalRef);
+    }
+  }
+  return { failed };
 }
 
 /**
@@ -722,19 +831,7 @@ export async function runLateStartCheck(
         createdAt: now.toISOString(),
       };
       await publishFaultDetected(deps, ticket, now);
-      deps.state.tickets.add(ticket);
-      deps.state.urgent.add({
-        id: randomUUID(),
-        userId: b.userId,
-        ticketId: ticket.id,
-        class: "urgent",
-        message: { key: "monitor.urgent.late_start", params: { minutes: grace } },
-        locale: deps.locale,
-        sourceService: "monitor",
-        isWakeUp: false,
-        createdAt: now.toISOString(),
-        delivered: false,
-      });
+      openTicket(deps, ticket, { key: "monitor.urgent.late_start", params: { minutes: grace } });
       result.tickets.push(ticket.id);
     } catch {
       result.failed.push(b.blockId);
@@ -837,7 +934,7 @@ export async function findOpenTicket(
   deps: MonitorDeps,
   userId: string,
   now: Date,
-): Promise<{ id: string; answerBy: string } | null> {
+): Promise<{ id: string; signal: TicketSignal; answerBy: string } | null> {
   const unanswered = deps.state.tickets
     .all()
     .filter((t) => t.userId === userId && (t.state === "open" || t.state === "escalated"));
@@ -854,10 +951,10 @@ export async function findOpenTicket(
     if (now.getTime() >= silentBy) return [];
     const chatBy = Date.parse(t.createdAt) + chatMs;
     const answerBy = t.state === "open" && now.getTime() < chatBy ? chatBy : silentBy;
-    return [{ id: t.id, answerBy }];
+    return [{ id: t.id, signal: t.signal, answerBy }];
   });
   const due = answerable.sort((a, b) => a.answerBy - b.answerBy)[0];
-  return due ? { id: due.id, answerBy: new Date(due.answerBy).toISOString() } : null;
+  return due ? { ...due, answerBy: new Date(due.answerBy).toISOString() } : null;
 }
 
 async function sendUrgentOnce(
