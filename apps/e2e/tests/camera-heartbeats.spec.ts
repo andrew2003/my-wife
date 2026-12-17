@@ -1,8 +1,31 @@
-import { HeartbeatRequestSchema } from "@my-wife/contracts";
+import { HeartbeatRequestSchema, SessionViewSchema } from "@my-wife/contracts";
 import { text } from "../support/locale";
 import { expect, test } from "../support/signed-in";
 
 const SESSION_ID = "0190a0a0-0000-7000-8000-000000000001";
+const TASK_ID = "0190a0a0-0000-7000-8000-000000000002";
+
+/** A running work session, checked against the contract the web parses it with. */
+function runningSession(now: number) {
+  const session = SessionViewSchema.safeParse({
+    id: SESSION_ID,
+    taskId: TASK_ID,
+    startedAt: new Date(now).toISOString(),
+    durationMinutes: 25,
+    endedAt: null,
+    plannedEndAt: new Date(now + 25 * 60_000).toISOString(),
+    remainingSeconds: 25 * 60,
+    phase: "work",
+    monitoringPaused: false,
+    break: null,
+    pause: null,
+    serverNow: new Date(now).toISOString(),
+  });
+  if (!session.success) {
+    throw new Error(`Session mock does not match SessionViewSchema: ${session.error.message}`);
+  }
+  return session.data;
+}
 
 test("fake camera: heartbeats only, CPU delegate, no frame leaves the page", async ({ page }) => {
   const heartbeats: Buffer[] = [];
@@ -16,16 +39,7 @@ test("fake camera: heartbeats only, CPU delegate, no frame leaves the page", asy
     }
     if (req.method() === "GET" && new URL(req.url()).pathname === `/api/sessions/${SESSION_ID}`) {
       // This scenario is about the camera, not the schedule: the focus screen needs a running session.
-      const now = Date.now();
-      const session = {
-        id: SESSION_ID,
-        startedAt: new Date(now).toISOString(),
-        durationMinutes: 25,
-        plannedEndAt: new Date(now + 25 * 60_000).toISOString(),
-        serverNow: new Date(now).toISOString(),
-        phase: "work",
-        break: null,
-      };
+      const session = runningSession(Date.now());
       await route.fulfill({
         status: 200,
         contentType: "application/json",
