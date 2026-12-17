@@ -476,11 +476,11 @@ describe("sending leg that arrives before its funding", () => {
     const s = await awaitingFunds();
     await s.snapshot(s.source.id, 50_000_000, T0);
     await s.receipt("out", s.source.code, "out", "rent");
-    await s.snapshot(s.source.id, 50_000_000 - s.amount, T1);
+    await s.snapshot(s.source.id, 50_000_000 - 2 * s.amount, T1);
     expect(s.record.pendingLegs).toHaveLength(1);
     expect(s.record.transactions).toEqual([]);
-    // Money the ledger does not explain is still reported.
-    expect(s.discrepancies()).toHaveLength(1);
+    // The held receipt explains its own amount (MW-415); the rest is still reported.
+    expect(s.discrepancies()).toMatchObject([{ payload: { differenceVnd: -s.amount } }]);
     await s.app.close();
   });
 
