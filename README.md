@@ -73,6 +73,28 @@ reply: for Telegram open `http://127.0.0.1:4101/telegram/start` (the Start butto
 `http://127.0.0.1:4101/discord/link?endpoint=<the URL setup shows>` (the `/link` command). Camera
 and calendar work as in the rest of the demo.
 
+Two more made-up accounts start later in setup. `http://localhost:4100/demo-login/bank-mail` signs in
+`bank-mail@example.test`, which has steps 1 to 3 done, a draft first cycle and no bank account, and
+opens at step 4. `http://localhost:4100/demo-login/commitment` signs in `commitment@example.test`,
+which also has step 4 done (two made-up accounts whose test receipt was read) and opens at step 5.
+All of the following is made up:
+
+| Field (step 4)                       | Value                                  |
+| ------------------------------------ | -------------------------------------- |
+| Forwarding address                   | `u-7f3k9@in.mywife.example`            |
+| Gmail confirmation code              | `482 913 771`                          |
+| Bank sender address                  | `alerts@bank.example.test`             |
+| DKIM domain of the sender map        | `bank.example.test`                    |
+| Bank BIN (reserved test value)       | `970400`                               |
+| Account numbers, penalty, spending   | for example `9990001111`, `9990002222` |
+| Account holder, mail subject keyword | `NGUYEN VAN MAU`, `Balance change`     |
+
+After saving the two accounts and starting the test check, open
+`http://127.0.0.1:4101/bank/test-receipt` in another tab: the made-up bank mail arrives, passes DKIM
+and each waiting account turns to read. The DKIM key is made anew at every start, is kept in memory
+only and is trusted only with `DEMO_LOGIN=1`; without it neither these accounts, the key nor the
+delivery exists.
+
 Keep `-H 127.0.0.1` in step 4: the demo signs in any email address without a password, and
 `next start` listens on all network interfaces by default.
 

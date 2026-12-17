@@ -23,10 +23,12 @@ import {
 } from "@my-wife/sync";
 import { aiDemoOptions } from "./ai-options";
 import { seedDemoActionItems } from "./demo-action-items";
+import { createDemoBankMail } from "./demo-bank-mail";
 import { seedDemoData } from "./demo-data";
 import { demoConfigEnv, startDemoFakes } from "./demo-fakes";
 import { prepareDemoLogin } from "./demo-login";
-import { publishConnectionsSetup } from "./demo-onboarding";
+import { DEMO_BANK_MAIL_USER_ID, publishConnectionsSetup } from "./demo-onboarding";
+import { seedDemoSetupServices } from "./demo-setup";
 import { DEMO_USER_ID } from "./demo-state";
 import { seedE2eSession } from "./e2e-session";
 import { startAll, type Runner } from "./runner";
@@ -101,10 +103,16 @@ if (demoLogin) {
 const nats = process.env.DEV_RUNNER_NO_NATS
   ? undefined
   : await connectNats(config.natsUrl, "dev-runner");
+// The made-up bank and its DKIM key; does nothing unless DEMO_LOGIN=1 (#958).
+const demoBank = await createDemoBankMail({
+  env: process.env,
+  ingestUrl: () => runner.urls.ingest,
+});
 // The stand-in bots and push of the demo; does nothing unless DEMO_LOGIN=1.
 const demoFakes = await startDemoFakes({
   env: process.env,
   notifyUrl: () => runner.urls.notify,
+  deliverTestReceipt: demoBank && (() => demoBank.deliverTestReceipts(DEMO_BANK_MAIL_USER_ID)),
 });
 const runner: Runner = await startAll(config, {
   deps: { nats },
@@ -120,7 +128,7 @@ const runner: Runner = await startAll(config, {
     ...(demoNow ? { now } : {}),
   },
   rules: { penaltyStore },
-  ingest: { store: receiptStore },
+  ingest: { store: receiptStore, ...demoBank?.ingest },
   sync: { links: syncLinks, coordinator: calendar, apple: appleCredentials, now },
   ai: aiDemoOptions(process.env),
   notify: demoFakes?.notify,
@@ -129,6 +137,9 @@ notifyAt.url = runner.urls.notify;
 if (demoLogin) {
   await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
   await publishConnectionsSetup(runner, now());
+}
+if (demoFakes && demoBank) {
+  await seedDemoSetupServices({ runner, fakesUrl: demoFakes.url, bank: demoBank, now: now() });
 }
 console.log(
   JSON.stringify({

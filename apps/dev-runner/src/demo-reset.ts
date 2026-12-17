@@ -7,6 +7,8 @@ import {
   resetDemoState,
 } from "./demo-state";
 import {
+  DEMO_BANK_MAIL_EMAIL,
+  DEMO_COMMITMENT_EMAIL,
   DEMO_CONNECTIONS_EMAIL,
   DEMO_ONBOARDING_EMAIL,
   seedOnboardingAccount,
@@ -35,7 +37,7 @@ export async function runDemoReset(env: Record<string, string | undefined>): Pro
       now,
     });
     await seedOnboardingAccount(store, now);
-    return `${describeDemoState(state)}\nonboarding user: ${DEMO_ONBOARDING_EMAIL}\nsetup step 3 user: ${DEMO_CONNECTIONS_EMAIL}`;
+    return `${describeDemoState(state)}\nonboarding user: ${DEMO_ONBOARDING_EMAIL}\nsetup step 3 user: ${DEMO_CONNECTIONS_EMAIL}\nsetup step 4 user: ${DEMO_BANK_MAIL_EMAIL}\nsetup step 5 user: ${DEMO_COMMITMENT_EMAIL}`;
   } finally {
     await close?.();
   }

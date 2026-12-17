@@ -7,6 +7,8 @@ import {
   ensureDemoState,
 } from "./demo-state";
 import {
+  DEMO_BANK_MAIL_USER_ID,
+  DEMO_COMMITMENT_USER_ID,
   DEMO_CONNECTIONS_USER_ID,
   DEMO_ONBOARDING_USER_ID,
   seedOnboardingAccount,
@@ -17,6 +19,8 @@ export const DEMO_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000d3";
 export const DEMO_LOGIN_PORT = 4100;
 const DEMO_ONBOARDING_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000e2";
 const DEMO_CONNECTIONS_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000e4";
+const DEMO_BANK_MAIL_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000e6";
+const DEMO_COMMITMENT_SESSION_ID = "0190a0a0-0000-7000-8000-0000000000e8";
 const SESSION_DAYS = 30;
 const COOKIE = "mw_session";
 
@@ -38,8 +42,9 @@ export type DemoLoginOptions = {
 /**
  * Manual demo sign-in (#292): with DEMO_LOGIN=1 it resets the demo accounts in the given store,
  * saves one session each and serves GET /demo-login (the demo user), GET
- * /demo-login/onboarding (the account before first-time setup) and GET /demo-login/connections
- * (the account at setup step 3) on 127.0.0.1. Each sets that
+ * /demo-login/onboarding (the account before first-time setup), GET /demo-login/connections,
+ * /demo-login/bank-mail and /demo-login/commitment (the accounts at setup steps 3, 4 and 5) on
+ * 127.0.0.1. Each sets that
  * session as the normal `mw_session` cookie and redirects to WEB_URL. Returns undefined when
  * the flag is unset. Throws at startup when NODE_ENV is production. A cookie value is only
  * ever sent in the Set-Cookie header of that response and is never logged.
@@ -78,6 +83,16 @@ export async function prepareDemoLogin(opts: DemoLoginOptions): Promise<DemoLogi
     {
       path: "/demo-login/connections",
       value: await session(DEMO_CONNECTIONS_USER_ID, DEMO_CONNECTIONS_SESSION_ID),
+      to: setupUrl,
+    },
+    {
+      path: "/demo-login/bank-mail",
+      value: await session(DEMO_BANK_MAIL_USER_ID, DEMO_BANK_MAIL_SESSION_ID),
+      to: setupUrl,
+    },
+    {
+      path: "/demo-login/commitment",
+      value: await session(DEMO_COMMITMENT_USER_ID, DEMO_COMMITMENT_SESSION_ID),
       to: setupUrl,
     },
   ];

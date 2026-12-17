@@ -1,6 +1,7 @@
 /**
  * Stand-in Telegram and Discord for the demo: it answers the Bot API calls `notify` makes for the
- * made-up bots, and plays the user's part of linking a chat. Demo only, on 127.0.0.1.
+ * made-up bots, and plays the user's part of linking a chat. It also triggers the made-up bank's
+ * test receipt. Demo only, on 127.0.0.1.
  */
 import { sign } from "node:crypto";
 import Fastify from "fastify";
@@ -22,6 +23,8 @@ export async function startDemoBots(opts: {
   /** Where the runner's notify service listens; read per request. */
   notifyUrl: () => string;
   port: number;
+  /** The made-up bank; answers how many waiting test checks got a receipt. */
+  deliverTestReceipt?: () => Promise<number>;
 }): Promise<DemoBots> {
   const app = Fastify({ logger: false });
   const telegramSent: string[] = [];
@@ -113,6 +116,18 @@ export async function startDemoBots(opts: {
     const answer = (await res.json()) as { data?: { content?: string } };
     return { replies: [answer.data?.content ?? ""] };
   });
+
+  const { deliverTestReceipt } = opts;
+  if (deliverTestReceipt) {
+    /** The bank mail of the test transfer arrives at the step 4 account. */
+    app.get("/bank/test-receipt", async (_req, reply) => {
+      const delivered = await deliverTestReceipt();
+      if (delivered === 0) {
+        return reply.code(409).send({ error: "start the test check in setup step 4 first" });
+      }
+      return { delivered };
+    });
+  }
 
   await app.listen({ host: "127.0.0.1", port: opts.port });
   const address = app.server.address();

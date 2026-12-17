@@ -25,10 +25,10 @@
     "@my-wife/schedule": "workspace:*",
     "@my-wife/service-kit": "workspace:*",
     "@my-wife/sync": "workspace:*",
+    "@my-wife/test-kit": "workspace:*",
     "fastify": "^5.2.0"
   },
   "devDependencies": {
-    "@my-wife/test-kit": "workspace:*",
     "tsx": "^4.19.0",
     "vitest": "^3.0.0"
   }
