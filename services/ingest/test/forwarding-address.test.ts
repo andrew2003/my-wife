@@ -11,6 +11,7 @@ import {
   createMailauthVerifier,
   createRuntimeDeps,
   mailDomainOf,
+  MemoryBankMailStore,
   MemoryForwardingAddressStore,
   MemoryForwardingStore,
   MemoryIngestStore,
@@ -62,6 +63,8 @@ function world(over: { secret?: string; mailDomain?: string | null } = {}) {
       ingest: {
         ...createRuntimeDeps({
           identityUrl: "http://identity",
+          budgetUrl: "http://budget",
+          bankMail: new MemoryBankMailStore(),
           fetch: identity.fetch,
           addresses,
           forwarding,
@@ -239,7 +242,11 @@ describe("inbound mail with identity behind it", () => {
     expect((await deliver(app, address)).json()).toMatchObject({
       data: { state: "needs_confirmation" },
     });
-    expect(w.events.map((e) => e.type)).toEqual(["receipt.rejected", "receipt.unknown"]);
+    expect(w.events.map((e) => e.type)).toEqual([
+      "receipt.rejected",
+      "receipt.unknown",
+      "template.read_requested",
+    ]);
     expect(w.events[1]).toMatchObject({ userId: "user-a", payload: { sender: "bank" } });
   });
 

@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats, subject } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
 import { openForwardingStores } from "./drizzle-forwarding";
 import { mailDomainOf } from "./forwarding-address";
+import { handleTemplateReadMessage } from "./learning";
 import { createRuntimeDeps } from "./runtime";
 import { MemoryIngestStore } from "./store";
 
@@ -11,20 +13,38 @@ const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const stores = await openForwardingStores(config.databaseUrl);
 const secret = process.env.INGEST_WEBHOOK_SECRET ?? "";
 const mailDomain = mailDomainOf(process.env.DOMAIN);
-const app = await createApp(config, {
-  nats,
-  ingest: createRuntimeDeps({
-    identityUrl: process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
-    addresses: stores.addresses,
-    forwarding: stores.forwarding,
-    // Receipts have no PostgreSQL store yet; they do not outlive the process.
-    store: new MemoryIngestStore(),
-    publish: async (event) =>
-      nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event)),
-    secret,
-    mailDomain,
-  }),
+const ingest = createRuntimeDeps({
+  identityUrl: process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
+  budgetUrl: process.env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`,
+  bankMail: stores.bankMail,
+  addresses: stores.addresses,
+  forwarding: stores.forwarding,
+  // Receipts have no PostgreSQL store yet; they do not outlive the process.
+  store: new MemoryIngestStore(),
+  publish: async (event) =>
+    nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event)),
+  secret,
+  mailDomain,
 });
+const app = await createApp(config, { nats, ingest });
+// The answer of `ai` to `template.read_requested`; every field is verified against the mail.
+const reads = nats.subscribe(subject(config.natsSubjectPrefix, "ai.template_read_result"), {
+  queue: SERVICE_NAME,
+});
+void (async () => {
+  for await (const msg of reads) {
+    try {
+      await handleTemplateReadMessage(
+        { ...ingest, newId: randomUUID },
+        JSON.parse(msg.string()),
+        ingest.now(),
+      );
+    } catch (err) {
+      // The name only: the message and the error may carry mail content.
+      app.log.warn({ errorName: (err as Error).name }, "template read result not handled");
+    }
+  }
+})();
 if (!secret) app.log.warn("INGEST_WEBHOOK_SECRET is not set: the inbound webhook refuses all mail");
 if (!mailDomain) app.log.warn("DOMAIN is not set: users have no forwarding address");
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });

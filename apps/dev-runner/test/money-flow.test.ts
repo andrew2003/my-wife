@@ -124,7 +124,7 @@ describe("money flow in the dev runner", () => {
     await start();
     const [res] = await send("fee");
     expect(res).toMatchObject({ status: 200, body: { data: { state: "needs_confirmation" } } });
-    expect(types()).toEqual(["receipt.unknown"]);
+    expect(types()).toEqual(["receipt.unknown", "template.read_requested"]);
     expect(delivered).toContain("budget:receipt.unknown");
   });
 

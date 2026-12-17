@@ -1,9 +1,20 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "@my-wife/config";
-import { InboundEmailWebhookRequestSchema } from "@my-wife/contracts";
+import {
+  InboundEmailWebhookRequestSchema,
+  SaveBankMailSettingRequestSchema,
+} from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
-import { expireTests, saveBankMailSetting, startTest, UnknownSenderError } from "./bank-mail";
+import {
+  expireTests,
+  saveBankMailSetting,
+  startTest,
+  UnknownSenderError,
+  type BankMailSetting,
+  type BankMailStore,
+} from "./bank-mail";
+import { BudgetUnavailableError, type BankAccountSource } from "./budget-client";
 import {
   forwardingAddress,
   newAddressToken,
@@ -28,6 +39,8 @@ export type IngestDeps = Omit<PipelineDeps, "newId"> & {
   addresses?: ForwardingAddressStore;
   /** `in.<domain>` of the forwarding addresses; null while the deployment has no domain. */
   mailDomain?: string | null;
+  /** The user's bank accounts; with it and `bankMail` the bank-mail routes exist. */
+  accounts?: BankAccountSource;
   /** Shared secret expected in the `x-ingest-secret` header, never logged; empty refuses all. */
   secret: string;
   newId?: () => string;
@@ -40,6 +53,84 @@ const digest = (s: string) => createHash("sha256").update(s).digest();
 function secretMatches(given: unknown, expected: string): boolean {
   if (!expected || typeof given !== "string" || given.length === 0) return false;
   return timingSafeEqual(digest(given), digest(expected));
+}
+
+const view = ({ userId: _userId, ...setting }: BankMailSetting) => setting;
+
+/** The gateway sets `x-user-id` after verifying the session. */
+function registerBankMailRoutes(
+  app: ReturnType<typeof createServiceApp>,
+  ingest: IngestDeps,
+  bankMail: BankMailStore,
+  accounts: BankAccountSource,
+) {
+  const userOf = (req: FastifyRequest) => {
+    const userId = req.headers[USER_HEADER];
+    return typeof userId === "string" && userId.length > 0 ? userId : null;
+  };
+  const refuse = (reply: FastifyReply, status: number, code: string, field?: string) =>
+    reply
+      .code(status)
+      .send({ ok: false, error: { code, ...(field ? { details: { field } } : {}) } });
+  const timeout = async (userId: string) =>
+    (await ingest.testReadTimeout?.(userId)) ?? ingest.settings.testReadTimeoutMinutes;
+  /** An id that is not among the user's own accounts is not found, whoever else has it. */
+  const ownAccount = async (userId: string, accountId: string) =>
+    (await accounts.list(userId)).find((a) => a.id === accountId);
+  const errorHandler = (err: Error, req: FastifyRequest, reply: FastifyReply) => {
+    if (err instanceof BudgetUnavailableError)
+      return refuse(reply, 503, "ingest.budget_unavailable");
+    if (err instanceof IdentityUnavailableError)
+      return refuse(reply, 503, "ingest.identity_unavailable");
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status < 500) return refuse(reply, status, "invalid_request");
+    req.log.error({ errorName: err.name }, "bank-mail request failed");
+    return refuse(reply, 500, "internal_error");
+  };
+
+  app.get("/bank-mail-settings", { errorHandler }, async (req, reply) => {
+    const userId = userOf(req);
+    if (!userId) return refuse(reply, 401, "unauthorized");
+    await expireTests(bankMail, userId, ingest.now(), await timeout(userId));
+    return { ok: true, data: { settings: (await bankMail.listByUser(userId)).map(view) } };
+  });
+
+  app.put<{ Params: { accountId: string } }>(
+    "/bank-mail-settings/:accountId",
+    { errorHandler },
+    async (req, reply) => {
+      const userId = userOf(req);
+      if (!userId) return refuse(reply, 401, "unauthorized");
+      const body = SaveBankMailSettingRequestSchema.safeParse(req.body);
+      if (!body.success) return refuse(reply, 400, "invalid_request");
+      const account = await ownAccount(userId, req.params.accountId);
+      if (!account) return refuse(reply, 404, "not_found");
+      try {
+        const saved = await saveBankMailSetting(
+          bankMail,
+          await loadSenderMap(ingest.senderMap, userId),
+          { userId, account, ...body.data },
+        );
+        return { ok: true, data: view(saved) };
+      } catch (err) {
+        if (!(err instanceof UnknownSenderError)) throw err;
+        return refuse(reply, 422, "unknown_sender", "senderAddress");
+      }
+    },
+  );
+
+  app.post<{ Params: { accountId: string } }>(
+    "/bank-mail-settings/:accountId/test",
+    { errorHandler },
+    async (req, reply) => {
+      const userId = userOf(req);
+      if (!userId) return refuse(reply, 401, "unauthorized");
+      const account = await ownAccount(userId, req.params.accountId);
+      const started = account && (await startTest(bankMail, userId, account, ingest.now()));
+      if (!started) return refuse(reply, 404, "not_found");
+      return { ok: true, data: view(started) };
+    },
+  );
 }
 
 /** Factory used by main.ts, the dev runner and tests; no process-level globals (ADR 0007). */
@@ -139,69 +230,8 @@ export function createApp(config: AppConfig, deps: ServiceDeps & { ingest?: Inge
     });
   }
 
-  const bankMail = ingest?.bankMail;
-  if (ingest && bankMail) {
-    const userOf = (h: Record<string, unknown>) =>
-      typeof h[USER_HEADER] === "string" && h[USER_HEADER] ? (h[USER_HEADER] as string) : null;
-    const timeout = () => ingest.settings.testReadTimeoutMinutes;
-    app.get("/bank-mail-settings", async (req, reply) => {
-      const userId = userOf(req.headers);
-      if (!userId) return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
-      await expireTests(bankMail, userId, ingest.now(), timeout());
-      return { ok: true, data: { settings: await bankMail.listByUser(userId) } };
-    });
-    app.put<{ Params: { accountId: string }; Body: Record<string, unknown> }>(
-      "/bank-mail-settings/:accountId",
-      async (req, reply) => {
-        const userId = userOf(req.headers);
-        if (!userId) return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
-        const b = req.body ?? {};
-        if (
-          typeof b.bank !== "string" ||
-          typeof b.senderKey !== "string" ||
-          typeof b.bankAccountHint !== "string" ||
-          typeof b.expectMail !== "boolean" ||
-          !b.bank.trim() ||
-          !b.senderKey.trim() ||
-          !b.bankAccountHint.trim()
-        ) {
-          return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
-        }
-        try {
-          const saved = await saveBankMailSetting(
-            bankMail,
-            await loadSenderMap(ingest.senderMap, userId),
-            {
-              userId,
-              bankAccountId: req.params.accountId,
-              bank: b.bank,
-              senderKey: b.senderKey,
-              bankAccountHint: b.bankAccountHint,
-              expectMail: b.expectMail,
-            },
-            ingest.now(),
-          );
-          return { ok: true, data: saved };
-        } catch (err) {
-          if (!(err instanceof UnknownSenderError)) throw err;
-          return reply.code(422).send({ ok: false, error: { code: "unknown_sender" } });
-        }
-      },
-    );
-    app.post<{ Params: { accountId: string } }>(
-      "/bank-mail-settings/:accountId/test",
-      async (req, reply) => {
-        const userId = userOf(req.headers);
-        if (!userId) return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
-        if (!(await bankMail.find(userId, req.params.accountId))) {
-          return reply.code(404).send({ ok: false, error: { code: "not_found" } });
-        }
-        return {
-          ok: true,
-          data: await startTest(bankMail, userId, req.params.accountId, ingest.now()),
-        };
-      },
-    );
+  if (ingest?.bankMail && ingest.accounts) {
+    registerBankMailRoutes(app, ingest, ingest.bankMail, ingest.accounts);
   }
 
   if (ingest) {

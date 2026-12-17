@@ -1,4 +1,5 @@
-import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
+import { aiEvents, SETTINGS, type EventEnvelope } from "@my-wife/contracts";
+import { answerTestCheck } from "./test-check";
 import { assertTransition } from "./receipt-state";
 import type { PipelineDeps } from "./pipeline";
 import type { ReceiptRecord } from "./store";
@@ -389,6 +390,16 @@ export async function handleTemplateReadResult(
     );
     return;
   }
+  // A test receipt is only read: it keeps the verified fields and waits for the user.
+  const isTest =
+    record.senderKey !== undefined &&
+    (await answerTestCheck(deps, emit, {
+      receiptId,
+      userId: record.userId,
+      senderKey: record.senderKey,
+      accountTail: verdict.read.fields.bankAccountHint,
+      receivedAt: new Date(record.receivedAt),
+    }));
   await deps.store.save(
     withSteps(
       { ...record, llmRead: verdict.read },
@@ -398,8 +409,30 @@ export async function handleTemplateReadResult(
       stepAt("learn", "parser_generated", now),
     ),
   );
-  if (!learningSettings(deps.settings).firstConfirmation)
+  if (!isTest && !learningSettings(deps.settings).firstConfirmation)
     await confirmTemplateRead(deps, record.userId, receiptId, now);
+}
+
+/**
+ * One `ai.template_read_result` message as `ai` publishes it: a name and a payload. The user is
+ * the owner of the receipt that ingest itself stored, never taken from the message.
+ */
+export async function handleTemplateReadMessage(
+  deps: PipelineDeps,
+  message: unknown,
+  now: Date,
+): Promise<void> {
+  const { name, payload } = (message ?? {}) as { name?: unknown; payload?: unknown };
+  if (name !== "ai.template_read_result") return;
+  const parsed = aiEvents["ai.template_read_result"].safeParse(payload);
+  if (!parsed.success) return;
+  const record = await deps.store.findById(parsed.data.receiptId);
+  if (!record) return;
+  await handleTemplateReadResult(
+    deps,
+    { type: name, userId: record.userId, payload: parsed.data } as EventEnvelope,
+    now,
+  );
 }
 
 export type ConfirmResult =

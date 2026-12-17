@@ -1,33 +1,38 @@
-import { SETTINGS } from "@my-wife/contracts";
+import {
+  SETTINGS,
+  type BankMailSetting as BankMailSettingView,
+  type BankMailTestHint,
+  type BankMailTestState,
+} from "@my-wife/contracts";
+import type { BankAccountSummary } from "./budget-client";
 
 /** Spec 11, section 1: bank-mail settings per bank account and the test-transaction check. */
 
-export type TestState = "never_tested" | "waiting" | "read" | "failed";
+export type TestState = BankMailTestState;
 
 /** Hint keys shown with a failed check; the texts live in the locale files. */
 export const TEST_FAILED_HINTS = ["check_forwarding_filter", "check_sender"] as const;
-export type TestHint = (typeof TEST_FAILED_HINTS)[number];
+export type TestHint = BankMailTestHint;
 
-export type BankMailSetting = {
+export type BankMailSetting = BankMailSettingView & { userId: string };
+
+export type BankMailInput = {
   userId: string;
-  bankAccountId: string;
-  bank: string;
-  /** A key of the admin-curated sender map; users cannot add senders. */
-  senderKey: string;
-  /** The account tail printed in the bank's mails (`bank_account_hint`). */
-  bankAccountHint: string;
+  /** The user's own account, as `budget` lists it. */
+  account: BankAccountSummary;
+  senderAddress: string;
   expectMail: boolean;
-  testState: TestState;
-  testStartedAt?: string;
-  testHint?: TestHint;
 };
-
-export type BankMailInput = Omit<BankMailSetting, "testState" | "testStartedAt" | "testHint">;
 
 export interface BankMailStore {
   find(userId: string, bankAccountId: string): Promise<BankMailSetting | null>;
   listByUser(userId: string): Promise<BankMailSetting[]>;
   save(setting: BankMailSetting): Promise<void>;
+  /**
+   * Atomically marks the check that started at `setting.testStartedAt` as read; false when it
+   * was already read or restarted, so one check is answered once.
+   */
+  claimRead(setting: BankMailSetting): Promise<boolean>;
 }
 
 export class MemoryBankMailStore implements BankMailStore {
@@ -46,41 +51,77 @@ export class MemoryBankMailStore implements BankMailStore {
   async save(setting: BankMailSetting) {
     this.rows.set(this.key(setting.userId, setting.bankAccountId), { ...setting });
   }
+
+  async claimRead(setting: BankMailSetting) {
+    const key = this.key(setting.userId, setting.bankAccountId);
+    const row = this.rows.get(key);
+    if (!row || row.testState === "read" || row.testStartedAt !== setting.testStartedAt)
+      return false;
+    const { testHint: _hint, ...rest } = row;
+    this.rows.set(key, { ...rest, testState: "read" });
+    return true;
+  }
 }
 
-/** The sender key is not in the admin-curated sender map. */
+/** The sender address is not in the admin-curated sender map. */
 export class UnknownSenderError extends Error {}
 
-/** Creates or edits the settings of one account; an edit keeps the test state. */
+/** Only the four digits the masked view shows; a number without them cannot be checked. */
+function hintOf(account: BankAccountSummary): string {
+  const hint = /\d{4}$/.exec(account.accountNumberMasked)?.[0];
+  if (!hint) throw new Error("bank account number has no four-digit tail");
+  return hint;
+}
+
+/**
+ * Creates or edits the settings of one account. A passed or waiting check stays only while
+ * the bank, the sender and the account digits it depends on are unchanged.
+ */
 export async function saveBankMailSetting(
   store: BankMailStore,
-  senderMap: readonly { senderKey: string }[],
+  senderMap: readonly { senderKey: string; senderAddress: string }[],
   input: BankMailInput,
-  _now: Date,
 ): Promise<BankMailSetting> {
-  if (!senderMap.some((s) => s.senderKey === input.senderKey)) {
-    throw new UnknownSenderError(`sender ${input.senderKey} is not in the admin sender map`);
-  }
-  const existing = await store.find(input.userId, input.bankAccountId);
-  const next: BankMailSetting = existing
-    ? { ...existing, ...input }
-    : { ...input, testState: "never_tested" };
+  const wanted = input.senderAddress.toLowerCase();
+  const entry = senderMap.find((s) => s.senderAddress.toLowerCase() === wanted);
+  if (!entry) throw new UnknownSenderError("sender is not in the admin sender map");
+  const data = {
+    userId: input.userId,
+    bankAccountId: input.account.id,
+    bankBin: input.account.bankBin,
+    senderKey: entry.senderKey,
+    senderAddress: entry.senderAddress,
+    bankAccountHint: hintOf(input.account),
+    expectMail: input.expectMail,
+  };
+  const existing = await store.find(input.userId, input.account.id);
+  const unchanged =
+    existing !== null &&
+    existing.senderKey === data.senderKey &&
+    existing.bankBin === data.bankBin &&
+    existing.bankAccountHint === data.bankAccountHint;
+  const next: BankMailSetting = unchanged
+    ? { ...existing, ...data }
+    : { ...data, testState: "never_tested" };
   await store.save(next);
   return next;
 }
 
-/** Starts (or restarts) the check: the state becomes `waiting` from `now`. */
+/** Starts (or restarts) the check from `now`; null when the account has no saved settings. */
 export async function startTest(
   store: BankMailStore,
   userId: string,
-  bankAccountId: string,
+  account: BankAccountSummary,
   now: Date,
-): Promise<BankMailSetting> {
-  const s = await store.find(userId, bankAccountId);
-  if (!s) throw new Error("bank-mail settings not found");
+): Promise<BankMailSetting | null> {
+  const s = await store.find(userId, account.id);
+  if (!s) return null;
   const { testHint: _hint, ...rest } = s;
   const next: BankMailSetting = {
     ...rest,
+    // The number may have been edited since the settings were saved.
+    bankBin: account.bankBin,
+    bankAccountHint: hintOf(account),
     testState: "waiting",
     testStartedAt: now.toISOString(),
   };
@@ -88,54 +129,73 @@ export async function startTest(
   return next;
 }
 
-const timeoutMinutes = (override?: number) =>
-  override ?? SETTINGS["ingest.test_read_timeout_minutes"].default;
+const timeoutMs = (minutes?: number) =>
+  (minutes ?? SETTINGS["ingest.test_read_timeout_minutes"].default) * 60_000;
 
-const isExpired = (s: BankMailSetting, now: Date, timeout?: number) =>
-  s.testStartedAt !== undefined &&
-  now.getTime() - Date.parse(s.testStartedAt) >= timeoutMinutes(timeout) * 60_000;
+const expiresAt = (s: BankMailSetting, minutes?: number) =>
+  Date.parse(s.testStartedAt ?? "") + timeoutMs(minutes);
 
 /** Fails every waiting check of the user that has outlived the timeout. Time is a parameter. */
 export async function expireTests(
   store: BankMailStore,
   userId: string,
   now: Date,
-  timeoutMinutesOverride?: number,
+  timeoutMinutes?: number,
 ): Promise<void> {
   for (const s of await store.listByUser(userId)) {
-    if (s.testState === "waiting" && isExpired(s, now, timeoutMinutesOverride)) {
+    if (s.testState === "waiting" && now.getTime() >= expiresAt(s, timeoutMinutes)) {
       await store.save({ ...s, testState: "failed", testHint: TEST_FAILED_HINTS[0] });
     }
   }
 }
 
-/**
- * The waiting check this receipt answers, matched by sender key and account hint. A check that
- * has already timed out is failed instead and matches nothing.
- */
-export async function matchWaitingTest(
-  store: BankMailStore,
-  userId: string,
-  senderKey: string,
-  bankAccountHint: string,
-  now: Date,
-  timeoutMinutesOverride?: number,
-): Promise<BankMailSetting | null> {
-  await expireTests(store, userId, now, timeoutMinutesOverride);
-  const all = await store.listByUser(userId);
-  return (
-    all.find(
-      (s) =>
-        s.testState === "waiting" &&
-        s.senderKey === senderKey &&
-        s.bankAccountHint === bankAccountHint &&
-        s.testStartedAt !== undefined &&
-        Date.parse(s.testStartedAt) <= now.getTime(),
-    ) ?? null
-  );
-}
+/** The digits a mail prints may be fewer or more than the four that are stored. */
+const MIN_TAIL_DIGITS = 3;
+const sameAccount = (hint: string, tail: string) =>
+  tail.length >= MIN_TAIL_DIGITS && (tail.endsWith(hint) || hint.endsWith(tail));
 
-export async function markRead(store: BankMailStore, s: BankMailSetting): Promise<void> {
-  const { testHint: _hint, ...rest } = s;
-  await store.save({ ...rest, testState: "read" });
+/** A receipt that passed authentication and verification. */
+export type TestReceipt = {
+  userId: string;
+  senderKey: string;
+  /** The account digits printed in the mail. */
+  accountTail: string;
+  /** When the mail arrived: a slow read of it does not count against the timeout. */
+  receivedAt: Date;
+};
+
+/**
+ * Answers the check this receipt belongs to, if any: it is claimed, then announced. When the
+ * announcement fails the check is put back, so a redelivery can answer it.
+ */
+export async function answerWaitingTest(
+  store: BankMailStore,
+  receipt: TestReceipt,
+  readTimeout: () => Promise<number | undefined>,
+  announce: (setting: BankMailSetting) => Promise<void>,
+): Promise<boolean> {
+  const at = receipt.receivedAt.getTime();
+  const candidates = (await store.listByUser(receipt.userId)).filter(
+    (s) =>
+      (s.testState === "waiting" || s.testState === "failed") &&
+      s.senderKey === receipt.senderKey &&
+      sameAccount(s.bankAccountHint, receipt.accountTail) &&
+      s.testStartedAt !== undefined &&
+      Date.parse(s.testStartedAt) <= at,
+  );
+  if (candidates.length === 0) return false;
+  const minutes = await readTimeout();
+  await expireTests(store, receipt.userId, receipt.receivedAt, minutes);
+  // Two accounts can share their last digits: the check started last is the one in progress.
+  const match = candidates
+    .filter((s) => at < expiresAt(s, minutes))
+    .sort((a, b) => Date.parse(b.testStartedAt!) - Date.parse(a.testStartedAt!))[0];
+  if (!match || !(await store.claimRead(match))) return false;
+  try {
+    await announce(match);
+  } catch (err) {
+    await store.save(match);
+    throw err;
+  }
+  return true;
 }

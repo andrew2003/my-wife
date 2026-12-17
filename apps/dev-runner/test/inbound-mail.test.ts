@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
+  BankMailSettingListResponseSchema,
   ForwardingAddressResponseSchema,
   ForwardingPendingResponseSchema,
   type EventEnvelope,
@@ -94,5 +95,25 @@ describe("inbound mail in the dev runner", () => {
       userId: "u-mail",
       payload: { sender: "bank" },
     });
+  });
+});
+
+describe("bank-mail settings in the dev runner", () => {
+  it("serves the routes and checks the account against budget", async () => {
+    runner = await startAll(config, { ephemeralPorts: true, env: {} });
+    const { ingest } = runner.urls;
+    const headers = { "content-type": "application/json", "x-user-id": "u-bank" };
+    const list = await fetch(`${ingest}/bank-mail-settings`, { headers });
+    expect(BankMailSettingListResponseSchema.parse(await list.json())).toEqual({
+      ok: true,
+      data: { settings: [] },
+    });
+    // The user has entered no account, so no id is theirs.
+    const saved = await fetch(`${ingest}/bank-mail-settings/acc-1`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ senderAddress: "alerts@bank.test" }),
+    });
+    expect(saved.status).toBe(404);
   });
 });

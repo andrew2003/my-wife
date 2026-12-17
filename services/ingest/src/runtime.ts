@@ -1,15 +1,21 @@
 /** The real dependencies of the inbound pipeline, shared by main.ts and the dev runner. */
 import { SETTINGS } from "@my-wife/contracts";
 import type { IngestDeps } from "./app";
+import type { BankMailStore } from "./bank-mail";
+import { createBudgetClient, type BudgetFetch } from "./budget-client";
 import { createMailauthVerifier, type DkimVerifier } from "./dkim";
 import type { ForwardingStore } from "./forwarding";
 import type { ForwardingAddressStore } from "./forwarding-address";
 import { createIdentityClient, type IdentityFetch } from "./identity-client";
+import { MemoryTemplateStore } from "./learning";
 import type { IngestStore } from "./store";
 
 export type RuntimeOptions = {
   identityUrl: string | (() => string);
   fetch?: IdentityFetch;
+  budgetUrl: string | (() => string);
+  budgetFetch?: BudgetFetch;
+  bankMail: BankMailStore;
   addresses: ForwardingAddressStore;
   forwarding: ForwardingStore;
   store: IngestStore;
@@ -31,6 +37,11 @@ export function createRuntimeDeps(options: RuntimeOptions): IngestDeps {
     publish: options.publish,
     forwarding: options.forwarding,
     addresses,
+    bankMail: options.bankMail,
+    accounts: createBudgetClient({ budgetUrl: options.budgetUrl, fetch: options.budgetFetch }),
+    testReadTimeout: (userId) => identity.testReadTimeoutMinutes(userId),
+    // Learned layouts do not outlive the process, like the receipts.
+    learning: { templates: new MemoryTemplateStore() },
     mailDomain: options.mailDomain,
     verifyDkim: options.verifyDkim ?? createMailauthVerifier(),
     now: options.now ?? (() => new Date()),
