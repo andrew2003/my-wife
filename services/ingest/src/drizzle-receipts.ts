@@ -8,6 +8,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { createDb } from "@my-wife/service-kit";
 import { createDrizzleForwardingStores, scoped, type Tx } from "./drizzle-forwarding";
+import { createDrizzleTemplateStore } from "./drizzle-templates";
 import { migrate } from "./migrate";
 import { rawEmail, receipt } from "./schema";
 import { open, seal, type Keyring } from "./sealed";
@@ -212,6 +213,7 @@ export async function openIngestStores(databaseUrl: string, ring?: Keyring) {
   return {
     ...createDrizzleForwardingStores(database.db),
     receipts: createDrizzleReceiptStore(database.db, ring),
+    templates: createDrizzleTemplateStore(database.db),
     close: database.close,
   };
 }

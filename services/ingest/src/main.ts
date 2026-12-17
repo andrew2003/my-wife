@@ -31,6 +31,7 @@ const ingest = createRuntimeDeps({
   addresses: stores.addresses,
   forwarding: stores.forwarding,
   store: stores.receipts,
+  templates: stores.templates,
   publish: async (event) => {
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event));
     // Published only once the server has it; until then the event stays owed.
