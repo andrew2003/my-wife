@@ -160,6 +160,14 @@ describe("session actions", () => {
       `/api/monitor/sessions/${SID}/end`,
     ]);
   });
+  it("finish early sends no content type without a body, which a server rejects", async () => {
+    const f = vi.fn(async (_u: string, _i?: RequestInit) => ok());
+    await finishEarly(SID, f);
+    for (const [, init] of f.mock.calls) {
+      expect(init?.body).toBeUndefined();
+      expect(new Headers(init?.headers).has("content-type")).toBe(false);
+    }
+  });
   it("leave sends the reason first when a ticket is open, then ends", async () => {
     const f = vi.fn(async (_u: string, _i?: RequestInit) => ok());
     const TICKET = "0190a0a0-0000-7000-8000-0000000000aa";
