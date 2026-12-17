@@ -79,12 +79,13 @@ function fundingMovements(input: EvaluateBalanceInput): Movement[] {
 
 /**
  * The money of held receipts that left an account and that the ledger shows nowhere else
- * (MW-415). The bank mail explains the gap, so nothing is booked and nothing is missing. A
- * receipt kept without its facts, or naming no declared account, explains nothing.
+ * (MW-415). The bank mail explains the gap, so nothing is booked and nothing is missing. Only
+ * confirmed facts count: an undecided or rejected model read, a receipt kept without facts or
+ * one naming no declared account explains nothing.
  */
 function heldOutflows(record: SampleBudgetRecord): Movement[] {
-  return unbookedHeldReceipts(record).flatMap(({ facts }): Movement[] => {
-    if (!facts || facts.direction !== "out" || facts.amountVnd <= 0) return [];
+  return unbookedHeldReceipts(record).flatMap(({ facts, confirmed }): Movement[] => {
+    if (!confirmed || !facts || facts.direction !== "out" || facts.amountVnd <= 0) return [];
     const hint = facts.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
     return account ? [{ ...facts, bankAccountId: account.id }] : [];

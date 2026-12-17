@@ -20,6 +20,7 @@ const AMOUNT_VND = 200_000;
 interface Spend {
   memo?: string;
   currency?: string;
+  amount?: number;
   direction?: "in" | "out";
   hint?: string;
   at?: string;
@@ -54,7 +55,7 @@ async function seeded(state: "awaiting_funds" | "running" | "closing" | "closed"
     bankTransactionRef: o.ref ?? "spend",
     bankAccountHint: o.hint ?? spending.code,
     direction: o.direction ?? "out",
-    amountVnd: AMOUNT_VND,
+    amountVnd: o.amount ?? AMOUNT_VND,
     occurredAt: o.at ?? BEFORE,
     memo: o.memo ?? "coffee",
     counterparty: null,
@@ -64,6 +65,8 @@ async function seeded(state: "awaiting_funds" | "running" | "closing" | "closed"
     now: () => NOW,
     publish: (e) => void published.push(e),
     readReceipt: async () => facts(),
+    // The user rejected the read; ingest publishes no event about it.
+    isReceiptRejected: async () => true,
   });
   const parsed = (o: Spend = {}) =>
     app.onReceiptParsed({
@@ -132,14 +135,6 @@ describe("balance check with a held pre-cycle outflow between two snapshots", ()
     await s.app.close();
   });
 
-  it("reports nothing for an unknown receipt kept with its facts", async () => {
-    const s = await seeded();
-    await s.unknown();
-    expect(s.ledger().heldReceipts).toHaveLength(1);
-    expect(await s.check(-AMOUNT_VND)).toEqual([]);
-    await s.app.close();
-  });
-
   it.each(["closing", "closed"] as const)(
     "reports nothing for a fee held while the cycle is %s",
     async (state) => {
@@ -180,6 +175,65 @@ describe("balance check with a held pre-cycle outflow between two snapshots", ()
     const s = await seeded();
     await s.parsed(spend);
     expect(await s.check(delta)).toEqual(reported);
+    await s.app.close();
+  });
+
+  it.each<{ name: string; state: "running" | "closed"; delta: number; spend?: Spend }>([
+    { name: "a held inflow", state: "closed", delta: AMOUNT_VND, spend: { direction: "in" } },
+    { name: "a held amount of zero", state: "running", delta: -AMOUNT_VND, spend: { amount: 0 } },
+    {
+      name: "a held negative amount",
+      state: "running",
+      delta: -AMOUNT_VND,
+      spend: { amount: -AMOUNT_VND },
+    },
+    { name: "an entry without facts", state: "closed", delta: -AMOUNT_VND },
+  ])("does not count $name", async ({ state, delta, spend }) => {
+    const s = await seeded(state);
+    await (spend ? s.parsed(spend) : s.unknown());
+    expect(s.ledger().heldReceipts).toHaveLength(1);
+    expect(await s.check(delta)).toEqual([delta]);
+    await s.app.close();
+  });
+
+  // A rejected read and one the user has not decided on look the same: no `receipt.parsed`.
+  it("still reports the gap of a held unknown read that was rejected or not decided", async () => {
+    const s = await seeded();
+    await s.unknown();
+    expect(s.ledger().heldReceipts).toHaveLength(1);
+    expect(await s.check(-AMOUNT_VND)).toEqual([-AMOUNT_VND]);
+    await s.app.close();
+  });
+
+  it.each<{ name: string; state: "running" | "closed" }>([
+    { name: "kept with its facts", state: "running" },
+    { name: "kept without facts", state: "closed" },
+  ])("counts an unknown read $name once the user confirmed it", async ({ state }) => {
+    const s = await seeded(state);
+    await s.unknown();
+    await s.parsed();
+    await s.parsed(); // redelivery
+    await s.unknown(); // late redelivery of the first event
+    expect(s.ledger().heldReceipts).toHaveLength(1);
+    expect(s.ledger().audit.filter((a) => a.action === "receipt_held")).toHaveLength(2);
+    expect(await s.check(-AMOUNT_VND)).toEqual([]);
+    await s.app.close();
+  });
+
+  it("counts a confirmed read dated after the opening that no rule books", async () => {
+    const s = await seeded();
+    const at = "2026-03-06T00:00:00.000Z";
+    s.ledger().heldReceipts = [
+      {
+        receiptId: "r-spend",
+        cycleId: s.record.cycle.id,
+        cycleState: "awaiting_funds",
+        heldAt: at,
+      },
+    ];
+    await s.parsed({ at });
+    expect(s.ledger().transactions).toEqual([]);
+    expect(await s.check(-AMOUNT_VND)).toEqual([]);
     await s.app.close();
   });
 
