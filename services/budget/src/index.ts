@@ -79,6 +79,11 @@ export {
   isPastWriteOffPrompt,
   receivablesToWriteOff,
   resolveDueAt,
+  createDebtCloser,
+  createOwedDebtRetry,
+  type CloseDebtError,
+  type CloseDebtResult,
+  type DebtCloserDeps,
   writeOffOverdueReceivables,
   type DebtRecord,
 } from "./debts";

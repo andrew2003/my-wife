@@ -120,6 +120,10 @@ export const CreateDebtRequestSchema = DebtSchema.pick({
   fundingCategoryId: true,
 });
 
+/** `POST /budget/debts`, `.../:id/write-off` and `.../:id/paid`: the debt after the call (ADR 0072). */
+export const DebtResponseSchema = okOrError(DebtSchema);
+export type DebtResponse = z.infer<typeof DebtResponseSchema>;
+
 export const SurplusAllocationSchema = z.object({
   cycleId: IdSchema,
   totalVnd: NonNegativeVndSchema,

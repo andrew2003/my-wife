@@ -114,7 +114,7 @@ async function seeded(settings: Record<string, unknown> = {}) {
 const ofType = (p: EventEnvelope[], type: string) => p.filter((e) => e.type === type);
 
 describe("opening a debt (MW-061, criterion 1)", () => {
-  it("a loan to a friend emits debt.opened and has a due date", async () => {
+  it("a loan to a friend emits debt.opened and keeps no due date", async () => {
     const s = await seeded();
     const category = s.store.get("u1")!.categories[0]!;
     const result = await s.opener.open("u1", {
@@ -130,24 +130,12 @@ describe("opening a debt (MW-061, criterion 1)", () => {
     const payload = (opened[0] as EventEnvelope<"debt.opened">).payload;
     expect(payload.kind).toBe("receivable");
     expect(payload.amountVnd).toBe(500_000);
-    expect(payload.dueAt).toBe("2026-03-12T10:00:00.000Z");
+    expect(payload.dueAt).toBeNull();
     const stored = s.store.get("u1")!.debts[0]!;
-    expect(stored.dueAt).toBe("2026-03-12T10:00:00.000Z");
+    expect(stored.dueAt).toBeNull();
     expect(stored.state).toBe("open");
     expect(stored.settledVnd).toBe(0);
     expect(s.store.get("u1")!.audit.some((a) => a.action === "debt_opened")).toBe(true);
-  });
-
-  it("the default due days are a setting", async () => {
-    const s = await seeded({ "debt.receivable_write_off_prompt_days": 3 });
-    await s.opener.open("u1", {
-      kind: "receivable",
-      person: "Minh",
-      amountVnd: 100_000,
-      dueAt: null,
-      fundingCategoryId: null,
-    });
-    expect(s.store.get("u1")!.debts[0]!.dueAt).toBe("2026-03-08T10:00:00.000Z");
   });
 
   it("keeps a requested due date and also opens a payable", async () => {

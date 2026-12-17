@@ -33,7 +33,9 @@ import {
   DiscordChannelStatusResponseSchema,
   TelegramChannelStatusResponseSchema,
   CustomCommandMutationResponseSchema,
+  CreateDebtRequestSchema,
   DebtListResponseSchema,
+  DebtResponseSchema,
   GetSettingsResponseSchema,
   InboxResponseSchema,
   ListCustomCommandsResponseSchema,
@@ -228,6 +230,17 @@ const taskErrors = [
   { status: 404, error: { code: "schedule.task_not_in_plan" } },
   { status: 409, error: { code: "schedule.task_invalid_state" } },
 ];
+
+const debtData = (kind: "receivable" | "payable", state: string, settledVnd: number) => ({
+  id: "d1",
+  kind,
+  person: "Minh",
+  amountVnd: 500000,
+  settledVnd,
+  dueAt: null,
+  state,
+  fundingCategoryId: null,
+});
 
 const r = (
   method: Method,
@@ -579,7 +592,46 @@ const WEB_ROUTES: WebRoute[] = [
     ],
   }),
   r("GET", "/api/budget/debts", "budget", DebtListResponseSchema, { debts: [] }),
-  r("POST", "/api/budget/debts", "budget"),
+  {
+    ...r(
+      "POST",
+      "/api/budget/debts",
+      "budget",
+      DebtResponseSchema,
+      debtData("receivable", "open", 0),
+    ),
+    request: {
+      schema: CreateDebtRequestSchema,
+      body: {
+        kind: "receivable",
+        person: "Minh",
+        amountVnd: 500000,
+        dueAt: null,
+        fundingCategoryId: null,
+      },
+    },
+    errors: [{ status: 400, error: { code: "budget.invalid_debt" } }],
+  },
+  {
+    ...r(
+      "POST",
+      "/api/budget/debts/:id/write-off",
+      "budget",
+      DebtResponseSchema,
+      debtData("receivable", "written_off", 200000),
+    ),
+    errors: [{ status: 409, error: { code: "budget.debt_closed" } }],
+  },
+  {
+    ...r(
+      "POST",
+      "/api/budget/debts/:id/paid",
+      "budget",
+      DebtResponseSchema,
+      debtData("payable", "settled", 500000),
+    ),
+    errors: [{ status: 404, error: { code: "budget.debt_not_found" } }],
+  },
   r("GET", "/api/budget/over-limit", "budget"),
   r("GET", "/api/budget/sample-cycle", "budget"),
   r("GET", "/api/budget/plan/checks", "budget"),

@@ -385,8 +385,8 @@ Artboards: `Budget`, `BudgetPenalties` (tabs overview, transactions, unusual tra
 | Rules in force: tiers, cap, signed date | `GET /api/contracts/status` | `CommitmentContractSchema.summary`; response wrapper local | rules | C |
 | Reward: clean days N of M, unlocked date and amount | none (the current web calls `/api/rewards`, which does not exist) | none | rules | R (gap B-23) |
 | Debts: kind, person, amount left, due, state | `GET /api/budget/debts` | `DebtListResponseSchema` `debts[]` | budget | OK |
-| Debts: add | `POST /api/budget/debts` | `CreateDebtRequestSchema`; response local | budget | C |
-| Debts: close or settle | none | none | budget | R (gap B-24) |
+| Debts: add | `POST /api/budget/debts` | `CreateDebtRequestSchema`; `DebtResponseSchema` (ADR 0072) | budget | OK |
+| Debts: write off (receivable), mark as paid (payable) | `POST /api/budget/debts/:id/write-off`, `POST /api/budget/debts/:id/paid` | `DebtResponseSchema`, no request body (ADR 0072) | budget | OK |
 | History: past weeks and cycles (budget, spent, left, penalty) | none | none | budget | R (gap B-25) |
 | History: export to Google Sheets and "Open sheet" | none | none | sync | R (gap B-18) |
 | "Open budget sheet", "Edit in the budget sheet" | navigation | none | web | OK |
@@ -639,7 +639,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-21 | A fault has no fact line (block, interval) and a penalty has no week reference | budget faults | rules |
 | B-22 | No evidence catalogue (accepted evidence kinds per fault type) | budget faults | rules |
 | B-23 | No reward route (clean days so far, reward unlocked, date, amount) | budget faults | rules |
-| B-24 | No route to close or settle a debt | budget debts | budget |
+| B-24 | Delivered by MW-375 (#940, ADR 0072): write-off and mark-as-paid routes, debt response schema, `dueAt: null` for a debt added without a date (B-64), and the two artboard debts in the demo seed (B-36, debts part) | budget debts | budget |
 | B-25 | No budget history (closed weeks and cycles with budget, spent, left, penalty) | budget history | budget |
 | B-26 | Budget sheet has no cycle and weeks section: cycle total, split mode, per-week limits with dates, remainder to the last week, week check | budget sheet | budget |
 | B-27 | Sheet edits only allow category `name` and `cycleLimitVnd`; code, priority, kind, managing account, add and delete are missing | budget sheet | budget |
@@ -653,7 +653,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-39 | Closed by #797: own commands and overrides persist in `commands.custom` and `commands.overrides`; sample `/hop` seeded | settings | ai |
 | B-40 | Closed by #797: `GET /api/ai/commands/system` lists every system command with its group | settings | ai |
 | B-35 | No route lists the models a key can use with the list update time | settings | ai |
-| B-36 | Demo seed and the canvas sample data. Home: delivered (schedule rows #814 and #846, six action items #856, demo clock on the budget service and the cycle pinned to 16/11 to 13/12 at week 2 with 260.000 ₫ spent this week #668). Schedule part: #808. Budget overview part (#673): delivered by #869 (five canvas categories, the canvas ledger, one open unknown expense, a 50.000 ₫ penalty due 30/11 in rules). Budget transactions part (#674): delivered by #883 (canvas times and memos, the 16/11 cycle funding receipt, cycle 4, account `CT`). | all | budget, schedule, rules, notify |
+| B-36 | Demo seed and the canvas sample data. Home: delivered (schedule rows #814 and #846, six action items #856, demo clock on the budget service and the cycle pinned to 16/11 to 13/12 at week 2 with 260.000 ₫ spent this week #668). Schedule part: #808. Budget overview part (#673): delivered by #869 (five canvas categories, the canvas ledger, one open unknown expense, a 50.000 ₫ penalty due 30/11 in rules). Budget transactions part (#674): delivered by #883 (canvas times and memos, the 16/11 cycle funding receipt, cycle 4, account `CT`). Budget debts part (#677): delivered by MW-375 (#940). | all | budget, schedule, rules, notify |
 | B-37 | No route gives today's routine rows (wake-up, meals, bedtime) with their state and reminder time, so the home wheel and the schedule day cannot show them beside the tasks | home, schedule today | schedule |
 | B-38 | The ai persona ignores `persona.address_user`, `persona.self_reference` and `persona.wife_label`: the system prompt always uses the locale keys `ai.persona.address.*`, so the forms of address edited in Settings never reach the bot. The registry default is empty and the defaults live only in the web locale files, so ai needs the same defaults. Does not block the Settings screen (every value it shows has a route) | settings, messages | ai |
 | B-41 | Closed by #802 (ADR 0046). No day view of the timetable with per-occurrence state. The schedule day list, the running card and the details need, for each block of a date: the row id, the task (or routine occurrence) id used by `finish-early`, `leave` and sessions, `start`, `end`, `name`, `type`, `monitored`, the state (`done`, `missed`, `in_progress`, `upcoming`, `finished_early`, `leave_requested`, `leave_granted`), minutes late (B-08), and for a routine block its routine id, check-in kind (wake photo, reminder) and reminder time (B-37). Today timetable rows and plan tasks are two unlinked stores (`PlanTask` has no row id; `/timetable-rows/day/:date` has no state). Proposal: extend `GET /api/timetable-rows/day/:date` with an `occurrence` object per block, response schema in contracts (ADR, with #722) | schedule today, home | schedule, contracts |
