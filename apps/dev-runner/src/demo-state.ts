@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { SETTINGS, type ChannelKind, type CycleState, type SettingKey } from "@my-wife/contracts";
-import { buildSampleBudget, DEFAULT_SAMPLE_TOTAL_VND, DEMO_BUDGET_TEMPLATE } from "@my-wife/budget";
+import { buildSampleBudget, DEMO_BUDGET_TEMPLATE } from "@my-wife/budget";
 import type { IdentityStore } from "@my-wife/identity";
 import { DEMO_SCHEDULE_SETTINGS } from "@my-wife/schedule";
 
@@ -117,7 +117,7 @@ export function buildDemoState(now: Date): DemoState {
   const rounding = SETTINGS["budget.weekly_limit_rounding_vnd"].default as number;
   const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const budget = buildSampleBudget({
-    totalVnd: DEFAULT_SAMPLE_TOTAL_VND,
+    totalVnd: SETTINGS["budget.default_cycle_total_vnd"].default,
     roundingVnd: rounding,
     template: DEMO_BUDGET_TEMPLATE,
   });

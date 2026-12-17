@@ -11,9 +11,9 @@ export { SAMPLE_ACCOUNT_NUMBERS } from "./bank-accounts";
 export { DEMO_BUDGET_TEMPLATE, seedDemoBudget, type DemoSeedDeps } from "./demo-seed";
 export { createFundingHandler, matchFunding, type FundingReceipt } from "./funding";
 export { createApp, SERVICE_NAME, type BudgetDeps } from "./app";
+export { createSettingsReader } from "./consumer";
 export {
   createOnboardingHandler,
-  DEFAULT_SAMPLE_TOTAL_VND,
   MemorySampleBudgetStore,
   type SampleBudgetRecord,
   type SampleBudgetStore,

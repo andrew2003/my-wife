@@ -79,7 +79,6 @@ export type BudgetDeps = ServiceDeps & {
   publish?: (event: EventEnvelope) => void | Promise<void>;
   wishlistStore?: WishlistStore;
   weeklyMenuStore?: WeeklyMenuStore;
-  totalVnd?: (userId: string) => number | undefined;
   /** Reads the facts of an unknown receipt from ingest (`receipt.unknown` has no amount). */
   readReceipt?: UnknownSpendDeps["readReceipt"];
   /** Overrides of the QR memo limit and service code (defaults live in transfer-qr.ts). */
@@ -107,7 +106,6 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings,
-    totalVnd: deps.totalVnd,
   });
   // Event consumers are wired by main.ts (NATS) and the dev runner.
   app.decorate("onOnboardingStepCompleted", onOnboardingStepCompleted);

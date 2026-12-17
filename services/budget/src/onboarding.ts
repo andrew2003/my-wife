@@ -13,7 +13,11 @@ import { t } from "./i18n";
 import { buildWeekLimits, type CyclePlan, type WeekSplit } from "./cycle-plan";
 import { RESERVED_SHORT_CODES } from "./transfer-codes";
 import { defaultPenaltySavingsUnlock, type PenaltySavingsUnlock } from "./penalty-savings-unlock";
-import { buildSampleBudget, type SampleCategoryTemplate } from "./sample-budget";
+import {
+  buildSampleBudget,
+  firstCycleTotalVnd,
+  type SampleCategoryTemplate,
+} from "./sample-budget";
 import { sampleBankDetails } from "./bank-accounts";
 import type { TransactionRecord } from "./transactions";
 import { unbookableReason, type AnomalyRecord } from "./unknown-spend";
@@ -28,12 +32,6 @@ import type {
 import type { WeekRecompute } from "./over-limit";
 import type { ExceptionClaim } from "./exceptions";
 import type { CycleCloseRecord } from "./surplus";
-
-/**
- * Default total of the sample budget when the user gave no answer (decisions.md, MW-013).
- * A default only: the real total comes from the user's setup answer when it exists.
- */
-export const DEFAULT_SAMPLE_TOTAL_VND = 10_000_000;
 
 export interface AuditRecord {
   at: string;
@@ -1334,8 +1332,6 @@ export interface OnboardingDeps {
   publish: (event: EventEnvelope) => void | Promise<void>;
   /** Reads the user's settings (identity); missing or invalid keys fall back to registry defaults. */
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
-  /** The user's total budget answer per cycle, when one exists. */
-  totalVnd?: (userId: string) => number | undefined;
   /** Override of the sample ratios. */
   template?: readonly SampleCategoryTemplate[];
   /** Number of the generated cycle; 1 by default, the demo seed shows a later one. */
@@ -1395,7 +1391,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
     userId: string,
     values: Partial<Record<SettingKey, unknown>>,
   ): SampleBudgetRecord {
-    const total = deps.totalVnd?.(userId) ?? DEFAULT_SAMPLE_TOTAL_VND;
+    const total = firstCycleTotalVnd(values);
     const weeks = pick(values, "budget.cycle_weeks", isPosInt);
     const draft = buildSampleBudget({
       totalVnd: total,

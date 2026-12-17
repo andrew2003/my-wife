@@ -236,6 +236,14 @@ describe("settings registry", () => {
     expect(SETTINGS["budget.fixed_costs_note"].default).toBe("");
     expect(SETTINGS["budget.first_account_bank"].default).toBe("");
   });
+  it("has a user-configurable default first cycle total (ADR 0066)", () => {
+    const setting = SETTINGS["budget.default_cycle_total_vnd"];
+    expect(setting.default).toBe(10_000_000);
+    expect(setting.scope).toBe("user");
+    expect(validateSettingValue("budget.default_cycle_total_vnd", 8_000_000).success).toBe(true);
+    for (const bad of [0, -1, 1000.5, "1000"])
+      expect(validateSettingValue("budget.default_cycle_total_vnd", bad).success).toBe(false);
+  });
   it("validates values per key", () => {
     expect(validateSettingValue("budget.cycle_weeks", 6).success).toBe(true);
     expect(validateSettingValue("budget.cycle_weeks", 0).success).toBe(false);

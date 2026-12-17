@@ -65,6 +65,8 @@ export const SETTINGS = {
   "budget.cycle_weeks": def(posInt, 4, "budget"),
   /** Total budget of a cycle as answered in first-time setup; 0 means not given (ADR 0065). */
   "budget.cycle_total_vnd": def(vnd, 0, "budget"),
+  /** Total of the first cycle draft when setup gave no answer (ADR 0066). */
+  "budget.default_cycle_total_vnd": def(posInt, 10_000_000, "budget"),
   /** Free text from setup step 2, shown as a note on the budget sheet; never parsed. */
   "budget.fixed_costs_note": def(z.string().max(500), "", "budget"),
   /** Bank name typed in setup step 2, used to prefill the first account in step 4. */
