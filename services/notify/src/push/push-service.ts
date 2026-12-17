@@ -18,27 +18,40 @@ export interface StoredPushSubscription {
 }
 
 export interface PushStore {
-  findByEndpoint(userId: string, endpointIndex: string): StoredPushSubscription | undefined;
-  listByUser(userId: string): StoredPushSubscription[];
-  add(record: StoredPushSubscription): void;
-  remove(id: string): void;
+  findByEndpoint(
+    userId: string,
+    endpointIndex: string,
+  ): Promise<StoredPushSubscription | undefined>;
+  listByUser(userId: string): Promise<StoredPushSubscription[]>;
+  /**
+   * Inserts the record, or replaces the sealed value of the same user's same endpoint.
+   * Returns the id of the stored row.
+   */
+  save(record: StoredPushSubscription): Promise<string>;
+  remove(userId: string, id: string): Promise<void>;
 }
 
 export class InMemoryPushStore implements PushStore {
   private records = new Map<string, StoredPushSubscription>();
-  findByEndpoint(userId: string, endpointIndex: string) {
+  private find(userId: string, endpointIndex: string) {
     return [...this.records.values()].find(
       (r) => r.userId === userId && r.endpointIndex === endpointIndex,
     );
   }
-  listByUser(userId: string) {
+  async findByEndpoint(userId: string, endpointIndex: string) {
+    return this.find(userId, endpointIndex);
+  }
+  async listByUser(userId: string) {
     return [...this.records.values()].filter((r) => r.userId === userId);
   }
-  add(record: StoredPushSubscription) {
-    this.records.set(record.id, record);
+  async save(record: StoredPushSubscription) {
+    const existing = this.find(record.userId, record.endpointIndex);
+    const id = existing?.id ?? record.id;
+    this.records.set(id, existing ? { ...existing, sealed: record.sealed } : record);
+    return id;
   }
-  remove(id: string) {
-    this.records.delete(id);
+  async remove(userId: string, id: string) {
+    if (this.records.get(id)?.userId === userId) this.records.delete(id);
   }
   /** Test helper: everything as persisted. */
   dump() {
@@ -70,6 +83,8 @@ export interface PushServiceDeps {
 }
 
 export interface PushService {
+  /** The VAPID public key browsers subscribe with. */
+  publicKey: string;
   subscribe(userId: string, input: PushSubscriptionInput): Promise<{ id: string }>;
   unsubscribe(userId: string, endpoint: string): Promise<void>;
   send(userId: string, message: OutboundMessage): Promise<SendResult>;
@@ -93,25 +108,25 @@ export function createPushService(deps: PushServiceDeps): PushService {
   }
 
   return {
+    publicKey: deps.vapid.publicKey,
+
     async subscribe(userId, input) {
       checkEndpoint(input.endpoint);
       const endpointIndex = blindIndex(deps.secretKey, input.endpoint);
-      const existing = deps.store.findByEndpoint(userId, endpointIndex);
-      if (existing) return { id: existing.id };
-      const record: StoredPushSubscription = {
+      const id = await deps.store.save({
         id: randomUUID(),
         userId,
         endpointIndex,
         sealed: seal(deps.secretKey, JSON.stringify(input), userId),
         createdAt: deps.now().toISOString(),
-      };
-      deps.store.add(record);
-      return { id: record.id };
+      });
+      return { id };
     },
 
     async unsubscribe(userId, endpoint) {
-      const found = deps.store.findByEndpoint(userId, blindIndex(deps.secretKey, endpoint));
-      if (found) deps.store.remove(found.id);
+      const index = blindIndex(deps.secretKey, endpoint);
+      const found = await deps.store.findByEndpoint(userId, index);
+      if (found) await deps.store.remove(userId, found.id);
     },
 
     async send(userId, message) {
@@ -119,7 +134,7 @@ export function createPushService(deps: PushServiceDeps): PushService {
       if (message.class !== "urgent" && !message.isWakeUp) {
         return { ...result, skipped: true };
       }
-      for (const record of deps.store.listByUser(userId)) {
+      for (const record of await deps.store.listByUser(userId)) {
         const sub = JSON.parse(
           open(deps.secretKey, record.sealed, userId),
         ) as PushSubscriptionInput;
@@ -137,7 +152,7 @@ export function createPushService(deps: PushServiceDeps): PushService {
             },
           });
           if (res.status === 404 || res.status === 410) {
-            deps.store.remove(record.id);
+            await deps.store.remove(userId, record.id);
             result.removed += 1;
             log(`push subscription ${record.id} removed: gone`);
           } else if (res.status >= 200 && res.status < 300) {
