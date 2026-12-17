@@ -1,3 +1,4 @@
+import { summarizeAccountCategories } from "./account-summary";
 import { maskAccountNumber } from "./bank-accounts";
 import type { CellRejectReason } from "@my-wife/contracts";
 import { effectiveWeeklyLimit } from "./overspend";
@@ -94,8 +95,8 @@ export function buildBudgetSheet(
         ]);
       }),
     accounts: () =>
-      record.accounts.map((a) =>
-        row(a.id, [
+      record.accounts.map((a) => ({
+        ...row(a.id, [
           cell("name", a.name),
           cell("code", a.code),
           cell("kind", a.kind),
@@ -106,7 +107,8 @@ export function buildBudgetSheet(
           cell("mailSubjectKeyword", a.mailSubjectKeyword),
           cell("emailNotificationsConfirmed", a.emailNotificationsConfirmed),
         ]),
-      ),
+        ...summarizeAccountCategories(a.id, record.categories),
+      })),
     weeklyPlan: () =>
       record.plannedItems.map((i) =>
         row(i.id, [
