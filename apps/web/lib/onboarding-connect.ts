@@ -7,6 +7,7 @@ import {
   ConnectTelegramBotResponseSchema,
   ConsentGrantResponseSchema,
   DiscordChannelStatusResponseSchema,
+  GetSettingsResponseSchema,
   PushPublicKeyResponseSchema,
   PushSubscriptionRequestSchema,
   PushSubscriptionResponseSchema,
@@ -192,6 +193,22 @@ export const CHANNEL_FIELDS: Record<ChannelKind, readonly FieldId[]> = {
   discord: ["discordToken", "discordAppId", "discordPublicKey"],
 };
 
+/** The bot was accepted: the step waits for its code and the token is not kept in the page. */
+export function botSent(
+  state: ConnectState,
+  channel: ChannelKind,
+  interactionsUrl: string | null,
+): ConnectState {
+  const token = channel === "telegram" ? "telegramToken" : "discordToken";
+  return {
+    ...state,
+    // New credentials drop the earlier link until the new code is confirmed.
+    linked: { ...state.linked, [channel]: false },
+    stage2: { channel, interactionsUrl },
+    fields: { ...state.fields, [token]: "", code: "" },
+  };
+}
+
 /** The zone "Confirm the time zone" would save; empty while no name is typed. */
 export const chosenZone = (state: ConnectState) =>
   state.zoneChoice === "vn" ? VIETNAM_ZONE : state.fields.zoneName.trim();
@@ -328,23 +345,29 @@ export interface Connections {
   telegram: ChannelState;
   discord: ChannelState;
   calendar: Connected;
+  /** `calendar.time_zone`, read each time the step is entered. */
+  savedZone: string;
 }
 
-/** Both channel statuses and the calendar status, or null when one cannot be read. */
+/** Both channel statuses, the calendar status and the zone, or null when one cannot be read. */
 export async function loadConnections(doFetch: FetchLike = fetch): Promise<Connections | null> {
-  const [telegramReply, discordReply, calendarReply] = await Promise.all([
+  const [telegramReply, discordReply, calendarReply, settingsReply] = await Promise.all([
     call(doFetch, "GET", "/api/notify/channels/telegram"),
     call(doFetch, "GET", "/api/notify/channels/discord"),
     call(doFetch, "GET", "/api/sync/calendar/status"),
+    call(doFetch, "GET", "/api/settings"),
   ]);
   const telegram = dataOf(TelegramChannelStatusResponseSchema, telegramReply);
   const discord = dataOf(DiscordChannelStatusResponseSchema, discordReply);
   const calendar = dataOf(CalendarStatusResponseSchema, calendarReply);
-  if (!telegram || !discord || !calendar) return null;
+  const settings = dataOf(GetSettingsResponseSchema, settingsReply);
+  if (!telegram || !discord || !calendar || !settings) return null;
+  const zone = settings.values["calendar.time_zone"];
   return {
     telegram: { connected: telegram.connected, linked: telegram.linked },
     discord: { connected: discord.connected, linked: discord.linked },
     calendar: { google: calendar.google.connected, apple: calendar.apple.connected },
+    savedZone: typeof zone === "string" ? zone : DEFAULT_ZONE,
   };
 }
 

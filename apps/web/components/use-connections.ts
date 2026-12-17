@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SETTINGS, type ChannelKind } from "@my-wife/contracts";
+import type { ChannelKind } from "@my-wife/contracts";
 import { deviceFrameAnalyzer, selectDelegate } from "../lib/camera-monitor";
-import type { SettingValues, SetupProgress } from "../lib/onboarding";
+import type { SetupProgress } from "../lib/onboarding";
 import {
+  botSent,
   CHANNEL_FIELDS,
   checkCamera,
   chosenZone,
@@ -63,10 +64,9 @@ const BOT_FIELDS: readonly FieldId[] = [
 ];
 
 export interface UseConnections {
-  /** True while step 3 is open and the progress and settings are read. */
+  /** True while step 3 is open and the progress is read. */
   active: boolean;
   items: SetupProgress["items"];
-  values: SettingValues;
   /** Reads the progress again after a check. */
   refresh: () => Promise<void>;
   /** The result of a Google calendar return that is still to be shown. */
@@ -74,15 +74,15 @@ export interface UseConnections {
 }
 
 /** Client state of step 3: its own reads, the five checks and the camera stream. */
-export function useConnections({ active, items, values, refresh, googleReturn }: UseConnections) {
+export function useConnections({ active, items, refresh, googleReturn }: UseConnections) {
   const [status, setStatus] = useState<SetupStatus>("loading");
   const [state, setState] = useState<ConnectState | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   // Bumped whenever the step is left, so late answers and streams are dropped.
   const generation = useRef(0);
-  const latest = useRef({ items, values });
-  latest.current = { items, values };
+  const latest = useRef(items);
+  latest.current = items;
 
   const stopCamera = () => {
     stream.current?.getTracks().forEach((track) => track.stop());
@@ -98,11 +98,9 @@ export function useConnections({ active, items, values, refresh, googleReturn }:
       setStatus("error");
       return;
     }
-    const zone = latest.current.values["calendar.time_zone"];
     let next = initialConnect({
       ...found,
-      items: latest.current.items,
-      savedZone: typeof zone === "string" ? zone : SETTINGS["calendar.time_zone"].default,
+      items: latest.current,
       browserZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     const back = googleReturn.current;
@@ -201,13 +199,7 @@ export function useConnections({ active, items, values, refresh, googleReturn }:
       const target = state.channel;
       const result = await connectBot(target, fields);
       if (result.ok) {
-        update((s) => ({
-          ...s,
-          // New credentials drop the earlier link until the new code is confirmed.
-          linked: { ...s.linked, [target]: false },
-          stage2: { channel: target, interactionsUrl: result.interactionsUrl },
-          fields: { ...s.fields, code: "" },
-        }));
+        update((s) => botSent(s, target, result.interactionsUrl));
         await refresh();
       } else update((s) => withAlert(s, id, result.errorKey));
     } else if (id === "key") {

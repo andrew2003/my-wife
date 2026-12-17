@@ -97,7 +97,6 @@ export function OnboardingWizard(props: {
   const connections = useConnections({
     active: status === "ready" && step === 3,
     items: progress?.items ?? [],
-    values,
     refresh,
     googleReturn,
   });

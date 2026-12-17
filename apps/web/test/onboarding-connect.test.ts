@@ -2,6 +2,7 @@ import { describe, expect, it, vi as vitest } from "vitest";
 import { GET } from "../app/sw.js/route";
 import { decodePublicKey } from "../lib/push-subscription";
 import {
+  botSent,
   checkCamera,
   codeDigits,
   confirmBotCode,
@@ -313,13 +314,15 @@ describe("requests", () => {
   const status = (connected: boolean) => ({ connected, linked: false });
   const provider = (connected: boolean) => ({ connected, lastSyncedAt: null, lastResult: null });
 
-  it("reads both channels and the calendar status", async () => {
+  it("reads both channels, the calendar status and the saved zone", async () => {
     const doFetch = async (url: string) => {
       if (url.endsWith("telegram")) return ok({ ...status(true), botUsername: "b" });
       if (url.endsWith("discord")) return ok({ ...status(false), applicationId: null });
+      if (url.endsWith("settings")) return ok({ values: { "calendar.time_zone": "Asia/Tokyo" } });
       return ok({ google: provider(false), apple: provider(true) });
     };
     expect(await loadConnections(doFetch)).toEqual({
+      savedZone: "Asia/Tokyo",
       telegram: status(true),
       discord: status(false),
       calendar: { google: false, apple: true },
@@ -328,6 +331,63 @@ describe("requests", () => {
 
   it("is null when one read fails", async () => {
     expect(await loadConnections(async () => json(500, {}))).toBeNull();
+  });
+
+  it.each([
+    ["Asia/Ho_Chi_Minh", "Asia/Tokyo", "other", "Asia/Tokyo"],
+    ["Asia/Tokyo", "Asia/Ho_Chi_Minh", "vn", ""],
+  ])(
+    "shows the server's zone when step 3 is entered again, from %s to %s",
+    async (before, after, choice, name) => {
+      let zone = before;
+      const server = async (url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          zone = (JSON.parse(init.body as string) as { value: string }).value;
+          return ok({
+            key: "calendar.time_zone",
+            direction: "tightening",
+            effectiveFrom: "2026-12-17T00:00:00Z",
+          });
+        }
+        if (url.endsWith("settings")) return ok({ values: { "calendar.time_zone": zone } });
+        if (url.endsWith("telegram")) return ok({ ...status(false), botUsername: null });
+        if (url.endsWith("discord")) return ok({ ...status(false), applicationId: null });
+        return ok({ google: provider(false), apple: provider(false) });
+      };
+      const enter = async () =>
+        initialConnect({
+          ...(await loadConnections(server))!,
+          items: [item("time_zone", "done")],
+          browserZone: "Asia/Ho_Chi_Minh",
+        });
+      await enter();
+      await saveTimeZone(after, server);
+      const again = await enter();
+      expect(again.confirmedZone).toBe(after);
+      expect(again.zoneChoice).toBe(choice);
+      expect(again.fields.zoneName).toBe(name);
+    },
+  );
+
+  it.each([
+    ["telegram", "telegramToken", null],
+    ["discord", "discordToken", "https://app.example.test/hook"],
+  ] as const)("drops the %s token once the bot is accepted", (channel, token, url) => {
+    const before = initialConnect({
+      telegram: status(false),
+      discord: status(false),
+      calendar: noCalendar,
+      items: [],
+      savedZone: "Asia/Ho_Chi_Minh",
+      browserZone: "Asia/Ho_Chi_Minh",
+    });
+    const fields = { ...before.fields, [token]: "secret", code: "1" };
+    const after = botSent({ ...before, channel, fields }, channel, url);
+    expect(after.fields[token]).toBe("");
+    expect(after.fields.code).toBe("");
+    expect(after.linked[channel]).toBe(false);
+    expect(after.stage2).toEqual({ channel, interactionsUrl: url });
+    expect(rowAction("chat", after, rowsDone([], noCalendar))).toBe("stage2");
   });
 
   it("sends the Telegram and Discord credentials and returns the Discord address", async () => {
