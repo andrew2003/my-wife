@@ -409,9 +409,15 @@ export interface SampleBudgetStore {
   listOwedResolutions(): Promise<{ userId: string; anomalyId: string }[]>;
   /**
    * Atomically resolves, without booking, an open anomaly that no reply can book, with an audit
-   * record. An anomaly that is resolved or still bookable is left unchanged.
+   * record. An anomaly that is resolved or still bookable is left unchanged, unless the caller
+   * gives the reason that forbids booking it (the user rejected the read).
    */
-  closeAnomaly(userId: string, anomalyId: string, at: Date): Promise<void>;
+  closeAnomaly(
+    userId: string,
+    anomalyId: string,
+    at: Date,
+    forbidden?: "receipt_rejected",
+  ): Promise<void>;
   /**
    * Atomically records the close of a week with its overspends, deductions, debts and an audit
    * record. A (cycle, week) already closed returns `duplicate` and writes nothing.
@@ -1040,11 +1046,11 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   }
 
   // Synchronous check-and-set, like `resolveAnomaly`.
-  async closeAnomaly(userId: string, anomalyId: string, at: Date) {
+  async closeAnomaly(userId: string, anomalyId: string, at: Date, forbidden?: "receipt_rejected") {
     const r = this.records.get(userId);
     const a = r?.anomalies.find((x) => x.id === anomalyId);
     if (!r || !a || a.state !== "open") return;
-    const reason = unbookableReason(r, a);
+    const reason = forbidden ?? unbookableReason(r, a);
     if (!reason) return;
     a.state = "resolved";
     a.closedReason = reason;

@@ -2,7 +2,8 @@
  * Reads the facts of an unknown receipt from ingest (`GET /receipts/:receiptId`), because
  * `receipt.unknown` carries only the receipt id. It throws whenever the facts cannot be read, so
  * the delivery is not acknowledged and is tried again. Email-derived data: nothing from the
- * answer is ever put into an error or a log.
+ * answer is ever put into an error or a log. A receipt the user rejected has no facts to read, and
+ * `createRejectionCheck` tells that apart before money is booked (MW-420).
  */
 import { ReceiptParsedPayloadSchema } from "@my-wife/contracts";
 import type { UnknownSpendDeps } from "./unknown-spend";
@@ -10,30 +11,40 @@ import type { UnknownSpendDeps } from "./unknown-spend";
 /** A technical limit on one internal call, not a user setting. */
 const TIMEOUT_MS = 10_000;
 
+/** Ingest's error code of a read the user rejected. */
+const REJECTED_CODE = "ingest.receipt_rejected";
+
 const unreadable = (why: string) => new Error(`receipt facts not readable: ${why}`);
 
-export function createReceiptReader(opts: {
+export interface ReceiptReaderOptions {
   ingestUrl: string;
   fetchFn?: typeof fetch;
   timeoutMs?: number;
-}): UnknownSpendDeps["readReceipt"] {
+}
+
+/** One internal call to ingest; throws when it gives no readable answer. */
+async function fetchReceipt(opts: ReceiptReaderOptions, userId: string, receiptId: string) {
+  const doFetch = opts.fetchFn ?? fetch;
+  try {
+    const res = await doFetch(`${opts.ingestUrl}/receipts/${encodeURIComponent(receiptId)}`, {
+      headers: { "x-user-id": userId },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS),
+    });
+    const answer = (await res.json().catch(() => undefined)) as
+      { ok?: boolean; data?: { receipt?: unknown }; error?: { code?: unknown } } | undefined;
+    return { ok: res.ok, status: res.status, answer };
+  } catch {
+    throw unreadable("ingest did not answer");
+  }
+}
+
+/** Resolves to undefined only for a receipt the user rejected: there is nothing to ask about. */
+export function createReceiptReader(opts: ReceiptReaderOptions): UnknownSpendDeps["readReceipt"] {
   return async (userId, receiptId) => {
-    const doFetch = opts.fetchFn ?? fetch;
-    let status: number;
-    let body: unknown;
-    try {
-      const res = await doFetch(`${opts.ingestUrl}/receipts/${encodeURIComponent(receiptId)}`, {
-        headers: { "x-user-id": userId },
-        signal: AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS),
-      });
-      status = res.status;
-      body = res.ok ? await res.json() : undefined;
-    } catch {
-      throw unreadable("ingest did not answer");
-    }
-    const answer = body as { ok?: boolean; data?: { receipt?: unknown } } | undefined;
+    const { ok, status, answer } = await fetchReceipt(opts, userId, receiptId);
+    if (status === 404 && answer?.error?.code === REJECTED_CODE) return undefined;
     const parsed = ReceiptParsedPayloadSchema.safeParse(
-      answer?.ok ? answer.data?.receipt : undefined,
+      ok && answer?.ok ? answer.data?.receipt : undefined,
     );
     if (!parsed.success || parsed.data.receiptId !== receiptId) throw unreadable(`HTTP ${status}`);
     const r = parsed.data;
@@ -46,5 +57,21 @@ export function createReceiptReader(opts: {
       memo: r.memo,
       counterparty: r.counterparty,
     };
+  };
+}
+
+/**
+ * Whether the user rejected this receipt. "No" is only ingest's own answer (the receipt, or that
+ * it has none); anything else throws, so money is not booked on a guess.
+ */
+export function createRejectionCheck(
+  opts: ReceiptReaderOptions,
+): NonNullable<UnknownSpendDeps["isReceiptRejected"]> {
+  return async (userId, receiptId) => {
+    const { ok, status, answer } = await fetchReceipt(opts, userId, receiptId);
+    const code = status === 404 ? answer?.error?.code : undefined;
+    if (code === REJECTED_CODE) return true;
+    if (code === "not_found" || (ok && answer?.ok)) return false;
+    throw unreadable(`HTTP ${status}`);
   };
 }

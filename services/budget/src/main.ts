@@ -13,7 +13,7 @@ import {
   WEEK_CLOSED_SUBJECT,
   WEEK_PLANNED_SUBJECT,
 } from "./consumer";
-import { createReceiptReader } from "./receipt-reader";
+import { createReceiptReader, createRejectionCheck } from "./receipt-reader";
 import { startReceiptConsumers } from "./receipt-stream";
 import { startUnknownDeadlineScheduler } from "./unknown-deadline-scheduler";
 
@@ -34,6 +34,7 @@ const app = await createApp(config, {
   },
   readSettings: createSettingsReader({ identityUrl }),
   readReceipt: createReceiptReader({ ingestUrl }),
+  isReceiptRejected: createRejectionCheck({ ingestUrl }),
 });
 
 void runOnboardingConsumer({
