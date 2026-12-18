@@ -44,7 +44,11 @@ let runner: Runner;
 
 beforeAll(async () => {
   login = (await prepareDemoLogin({ env, store, secret: SECRET, now, port: 0 }))!;
-  bank = (await createDemoBankMail({ env, ingestUrl: () => runner.urls.ingest }))!;
+  bank = (await createDemoBankMail({
+      env,
+      ingestUrl: () => runner.urls.ingest,
+      budgetUrl: () => runner.urls.budget,
+    }))!;
   fakes = (await startDemoFakes({
     env,
     port: 0,
@@ -108,7 +112,17 @@ const STEPS_ONE_TO_THREE = [
   "do_not_disturb",
 ];
 
+async function consentKinds(userId: string): Promise<string[]> {
+  const res = await call(`${runner.urls.identity}/consents`, userId);
+  const body = res.json as { data: { consents: { kind: string }[] } };
+  return body.data.consents.map((c) => c.kind).sort();
+}
+
 describe("demo account at setup step 4", () => {
+  it("starts without the email and bank consents", async () => {
+    expect(await consentKinds(DEMO_BANK_MAIL_USER_ID)).toEqual(["camera"]);
+  });
+
   it("is listed by demo:reset together with the step 5 account", async () => {
     const out = await runDemoReset({ DEMO_STATE_FILE: env.DEMO_STATE_FILE });
     expect(out).toContain(DEMO_BANK_MAIL_EMAIL);
@@ -182,6 +196,14 @@ describe("made-up test receipt", () => {
       expect(started.status).toBe(200);
     }
 
+    // Step 4 starts without the consents; the user signs them there.
+    for (const kind of ["email", "bank"]) {
+      const signed = await call(`${runner.urls.identity}/consents`, DEMO_BANK_MAIL_USER_ID, {
+        kind,
+        textVersion: 1,
+      });
+      expect(signed.status).toBeLessThan(300);
+    }
     const res = await deliver();
     expect(res).toEqual({ status: 200, json: { delivered: 2 } });
 
@@ -190,6 +212,13 @@ describe("made-up test receipt", () => {
       ["read", true],
       ["read", true],
     ]);
+    // The memo of each receipt carries the code issued for its account.
+    const accounts = await accountsOf(DEMO_BANK_MAIL_USER_ID);
+    for (const setting of settings) {
+      const code = accounts.find((a) => a.id === setting.bankAccountId)?.fundingCode;
+      expect(code).toMatch(/^MW-F-C\d+-/);
+      expect(setting.testReadMemo).toContain(code);
+    }
     const done = await doneSteps(DEMO_BANK_MAIL_USER_ID);
     expect(done).toContain("bank_accounts");
     expect(done).toContain("mail_forwarding");
@@ -203,6 +232,10 @@ describe("demo account at setup step 5", () => {
     const found = await progress(DEMO_COMMITMENT_USER_ID);
     expect(found.resumeStep).toBe("sign_contract");
     expect(found.missing).toEqual(["sign_contract"]);
+  });
+
+  it("keeps the camera, email and bank consents", async () => {
+    expect(await consentKinds(DEMO_COMMITMENT_USER_ID)).toEqual(["bank", "camera", "email"]);
   });
 
   it("has two made-up accounts with read tests", async () => {

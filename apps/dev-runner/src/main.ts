@@ -112,6 +112,7 @@ const nats = process.env.DEV_RUNNER_NO_NATS
 const demoBank = await createDemoBankMail({
   env: process.env,
   ingestUrl: () => runner.urls.ingest,
+  budgetUrl: () => runner.urls.budget,
 });
 // The stand-in bots and push of the demo; does nothing unless DEMO_LOGIN=1.
 const demoFakes = await startDemoFakes({

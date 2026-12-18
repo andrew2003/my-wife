@@ -5,7 +5,11 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { resolve } from "node:dns/promises";
-import { BankMailSettingListResponseSchema, SETTINGS } from "@my-wife/contracts";
+import {
+  BankAccountListResponseSchema,
+  BankMailSettingListResponseSchema,
+  SETTINGS,
+} from "@my-wife/contracts";
 import {
   BASIC_BANK_TEMPLATE,
   createMailauthVerifier,
@@ -36,6 +40,7 @@ export const DEMO_FORWARDING_ADDRESS = forwardingAddress(DEMO_ADDRESS_TOKEN, DEM
 export const DEMO_CONFIRMATION_CODE = "482913771";
 /** Made-up amount of the test transfer. */
 const TEST_AMOUNT = "10,000";
+const TEST_MEMO = "made-up test transfer";
 /** The demo bank prints Vietnam local time, as the basic layout reads it. */
 const BANK_UTC_OFFSET_MS = 7 * 3_600_000;
 
@@ -44,8 +49,8 @@ type Env = Record<string, string | undefined>;
 export type DemoBankMail = {
   /** What the demo replaces in the ingest wiring of the runner. */
   ingest: Partial<IngestDeps> & { addresses: MemoryForwardingAddressStore };
-  /** A signed made-up receipt of the account that ends in `accountHint`. */
-  testReceipt(accountHint: string, now: Date): Promise<Buffer>;
+  /** A signed made-up receipt of the account that ends in `accountHint`; `memo` is its details. */
+  testReceipt(accountHint: string, now: Date, memo?: string): Promise<Buffer>;
   /** Delivers one receipt per waiting check of the user; answers how many were accepted. */
   deliverTestReceipts(userId: string): Promise<number>;
 };
@@ -56,7 +61,7 @@ function bankTime(at: Date): string {
   return `${date.split("-").reverse().join("/")} ${time}`;
 }
 
-function rawReceipt(accountHint: string, now: Date): string {
+function rawReceipt(accountHint: string, now: Date, memo = TEST_MEMO): string {
   return [
     `From: Example Bank <${DEMO_BANK_SENDER}>`,
     `To: ${DEMO_FORWARDING_ADDRESS}`,
@@ -71,7 +76,7 @@ function rawReceipt(accountHint: string, now: Date): string {
     `Credit: ${TEST_AMOUNT} VND`,
     `Time: ${bankTime(now)}`,
     `Ref: DEMO${randomBytes(6).toString("hex").toUpperCase()}`,
-    "Details: made-up test transfer",
+    `Details: ${memo}`,
     "",
   ].join("\r\n");
 }
@@ -80,6 +85,8 @@ export async function createDemoBankMail(opts: {
   env: Env;
   /** Where the runner's ingest listens; read per delivery. */
   ingestUrl: () => string;
+  /** Where budget listens; read per delivery. Without it the memo has no funding code. */
+  budgetUrl?: () => string;
   now?: () => Date;
 }): Promise<DemoBankMail | undefined> {
   const { env } = opts;
@@ -99,9 +106,9 @@ export async function createDemoBankMail(opts: {
       : ((await resolve(name, rr)) as string[][]),
   );
 
-  const testReceipt = async (accountHint: string, at: Date) =>
+  const testReceipt = async (accountHint: string, at: Date, memo?: string) =>
     Buffer.from(
-      await signEmail(rawReceipt(accountHint, at), {
+      await signEmail(rawReceipt(accountHint, at, memo), {
         domain: DEMO_BANK_DKIM_DOMAIN,
         key,
         signTime: at,
@@ -144,10 +151,28 @@ export async function createDemoBankMail(opts: {
       const waiting = body.data.settings.filter(
         (s) => s.testState === "waiting" && s.senderAddress === DEMO_BANK_SENDER,
       );
+      // The funding code issued for each account goes into the memo, as a transfer would carry it.
+      const codes = new Map<string, string>();
+      if (opts.budgetUrl) {
+        const res = await fetch(`${opts.budgetUrl()}/budget/accounts`, {
+          headers: { "x-user-id": userId },
+        });
+        const accounts = BankAccountListResponseSchema.parse(await res.json());
+        if (accounts.ok) {
+          for (const a of accounts.data.accounts) {
+            if (a.fundingCode) codes.set(a.id, a.fundingCode);
+          }
+        }
+      }
       // The step 4 account has its own address; any other account is given one on request.
       const token = await addresses.claimToken(userId, randomBytes(10).toString("hex"), now());
       for (const setting of waiting) {
-        const mail = await testReceipt(setting.bankAccountHint, now());
+        const code = codes.get(setting.bankAccountId);
+        const mail = await testReceipt(
+          setting.bankAccountHint,
+          now(),
+          code ? `${code} ${TEST_MEMO}` : undefined,
+        );
         const res = await fetch(`${opts.ingestUrl()}${WEBHOOK_PATH}`, {
           method: "POST",
           headers: { "content-type": "application/json", [SECRET_HEADER]: secret },

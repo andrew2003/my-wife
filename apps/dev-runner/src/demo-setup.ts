@@ -43,7 +43,13 @@ async function send<T>(
 }
 
 /** The made-up chat bot, API key and consents of setup step 3, and the draft of step 2. */
-async function seedConnections(runner: Runner, fakesUrl: string, userId: string, now: Date) {
+async function seedConnections(
+  runner: Runner,
+  fakesUrl: string,
+  userId: string,
+  now: Date,
+  consents: readonly string[],
+) {
   const user = { "x-user-id": userId };
   await runner.publish({
     id: randomUUID(),
@@ -75,8 +81,7 @@ async function seedConnections(runner: Runner, fakesUrl: string, userId: string,
   await send(`${runner.urls.notify}/channels/discord/confirm`, user, { code });
 
   await send(`${runner.urls.ai}/keys`, user, { apiKey: DEMO_LLM_API_KEY });
-  // `email` and `bank` let the forwarded test receipt be read in step 4.
-  for (const kind of ["camera", "email", "bank"]) {
+  for (const kind of consents) {
     await send(`${runner.urls.identity}/consents`, user, { kind, textVersion: 1 });
   }
 }
@@ -120,8 +125,13 @@ export async function seedDemoSetupServices(opts: {
     },
     "PUT",
   );
-  for (const userId of [DEMO_BANK_MAIL_USER_ID, DEMO_COMMITMENT_USER_ID]) {
-    await seedConnections(runner, fakesUrl, userId, now);
-  }
+  // The step 4 account signs `email` and `bank` itself, as the user does before the test receipt
+  // is read; the commitment account is past that step and keeps them.
+  await seedConnections(runner, fakesUrl, DEMO_BANK_MAIL_USER_ID, now, ["camera"]);
+  await seedConnections(runner, fakesUrl, DEMO_COMMITMENT_USER_ID, now, [
+    "camera",
+    "email",
+    "bank",
+  ]);
   await seedTestedAccounts(runner, bank, DEMO_COMMITMENT_USER_ID);
 }
