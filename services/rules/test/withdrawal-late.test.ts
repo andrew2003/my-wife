@@ -124,12 +124,6 @@ describe("a late withdrawal penalty is dated by the time of the withdrawal", () 
       status: "due",
       contractId: null,
     },
-    {
-      name: "made before any contract was signed",
-      at: "2026-10-20T02:00:00.000Z",
-      status: "suspended",
-      contractId: null,
-    },
   ])("$name", async ({ at, status, contractId, secondSignedAt }) => {
     const t = setup("2026-12-10T03:00:00.000Z", { secondSignedAt });
     const res = await t.deliver(withdrawal(at));
@@ -140,6 +134,15 @@ describe("a late withdrawal penalty is dated by the time of the withdrawal", () 
       // Seven days (the default due window) after processing: the user gets the full window.
       dueDate: "2026-12-17T03:00:00.000Z",
     });
+    await t.app.close();
+  });
+
+  it("is not penalised when made before the first signed contract, however late", async () => {
+    const t = setup("2026-12-10T03:00:00.000Z");
+    const res = await t.deliver(withdrawal("2026-10-20T02:00:00.000Z"));
+    expect(res.json().data).toMatchObject({ status: "none", amountVnd: 0 });
+    expect(t.penaltyStore.list(USER)).toHaveLength(0);
+    expect(t.published).toEqual([]);
     await t.app.close();
   });
 

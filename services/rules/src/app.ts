@@ -275,6 +275,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     currentContractId: async (userId, now) =>
       (await cycleContracts.status(userId, now))?.contractId ?? null,
     contractIdAt: (userId, at) => cycleContracts.contractIdAt(userId, at),
+    firstSignedAt: (userId) => cycleContracts.firstSignedAt(userId),
     publish: deps.publish,
     readSettings: deps.readPenaltySettings,
     resolveTransferCode: deps.resolveTransferCode,

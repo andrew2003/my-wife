@@ -334,6 +334,11 @@ export type PenaltyServiceDeps = {
   currentContractId?: (userId: string, now: Date) => Awaitable<string | null>;
   /** Contract id in force at a past instant; used to date withdrawal entries. */
   contractIdAt?: (userId: string, at: Date) => Awaitable<string | null>;
+  /**
+   * Instant of the user's first signed contract, undefined while none is signed. When given, a
+   * withdrawal from before it is recorded but not penalised; when absent, none is waived.
+   */
+  firstSignedAt?: (userId: string) => Awaitable<Date | undefined>;
   publish?: (event: EventEnvelope) => void | Promise<void>;
   /** Penalty settings in force for the user; registry defaults when absent. */
   readSettings?: (userId: string) => Promise<PenaltySettings>;
@@ -730,7 +735,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
      * `withdrawal` entry of repayment plus extra is issued. Contract and trial status follow the
      * time of the withdrawal (`occurredAt`), however late it arrives: one made before the trial
      * ended is suspended. The due date counts from processing (`now`), so the user always has the
-     * full window to pay. Once per bank transaction, or per event when a balance reconciliation
+     * full window to pay. One made before the first signed contract is not penalised. Once per bank transaction, or per event when a balance reconciliation
      * found it without one. It is not taken from the want list and creates no debt.
      */
     async onWithdrawalDetected(event: EventEnvelope, now: Date): Promise<OverspendResult> {
@@ -998,6 +1003,13 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     // Never later than now: a clock that is ahead must not move the entry into the future.
     const occurred = Date.parse(event.occurredAt);
     const at = new Date(occurred < now.getTime() ? occurred : now.getTime());
+    // Before the first signed contract there is no commitment to break: no penalty, however late.
+    if (deps.firstSignedAt) {
+      const first = await deps.firstSignedAt(userId);
+      if (first === undefined || at.getTime() < first.getTime()) {
+        return { status: "none", warnOnly: false, amountVnd: 0, duplicate: false };
+      }
+    }
     // No state check: the trial may have ended or settled by the time the report arrives;
     // the trial job settles an entry added late.
     const trial = await deps.trialStore.find(userId);

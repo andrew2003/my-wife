@@ -118,6 +118,19 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
       const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
       return contract && Date.parse(contract.signedAt) <= at.getTime() ? contract.id : null;
     },
+    /**
+     * Instant the user signed their first contract (the earliest across all cycles); undefined
+     * while none is signed. A withdrawal before it is not penalised (spec 12 section 4).
+     */
+    async firstSignedAt(userId: string): Promise<Date | undefined> {
+      let first: number | undefined;
+      for (const cycle of await deps.store.history(userId)) {
+        const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
+        const at = contract ? Date.parse(contract.signedAt) : Number.NaN;
+        if (!Number.isNaN(at) && (first === undefined || at < first)) first = at;
+      }
+      return first === undefined ? undefined : new Date(first);
+    },
     /** Instant until which loosening is locked for the user, if a cycle is open. */
     async looseningLockedUntil(userId: string, now: Date): Promise<string | undefined> {
       return (await this.status(userId, now))?.looseningLockedUntil ?? undefined;
