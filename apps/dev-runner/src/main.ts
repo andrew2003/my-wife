@@ -26,6 +26,7 @@ import { connectNats } from "@my-wife/service-kit";
 import {
   createActionItemPublisher,
   createDemoCalendar,
+  InMemoryChosenProviders,
   InMemoryAppleCredentialStore,
   InMemoryLinkStore,
   seedDemoCalendar,
@@ -99,8 +100,10 @@ const appleCredentials = new InMemoryAppleCredentialStore(config.sessionSecret);
 // Set once the services listen; syncs before that have nowhere to publish to.
 const notifyAt: { url?: string } = {};
 const publishToNotify = createActionItemPublisher(() => notifyAt.url!);
+const chosenProviders = new InMemoryChosenProviders();
 const calendar = createDemoCalendar({
   links: syncLinks,
+  chosenStore: chosenProviders,
   apple: appleCredentials,
   publishActionItems: async (userId, items) => {
     if (notifyAt.url) await publishToNotify(userId, items);
@@ -151,7 +154,7 @@ const runner: Runner = await startAll(config, {
     ...createBudgetReaders({ budgetUrl: () => runner.urls.budget }),
   },
   ingest: { store: receiptStore, ...demoBank?.ingest },
-  sync: { links: syncLinks, coordinator: calendar, apple: appleCredentials, now },
+  sync: { links: syncLinks, coordinator: calendar, chosenProviders, apple: appleCredentials, now },
   ai: aiDemoOptions(process.env),
   notify: demoFakes?.notify,
 });
