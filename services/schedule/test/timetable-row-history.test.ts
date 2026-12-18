@@ -68,6 +68,7 @@ describe("past days of a deleted row", () => {
     [true, "2026-12-09", "2026-11-23"],
   ])("keep blocks and outcome (monitored %s, read on %s, %s)", async (monitored, readOn, past) => {
     const { create, remove, setNow, day, call } = await setup();
+    setNow("2026-11-23T08:00:00Z");
     const id = idOf(await create({ monitored }));
     setNow(`${readOn}T08:00:00Z`);
     const before = await day(past);
@@ -93,6 +94,7 @@ describe("past days of a deleted row", () => {
 
   it("do not gain the rows later created in the same slot", async () => {
     const { create, remove, setNow, day } = await setup();
+    setNow("2026-11-23T08:00:00Z");
     const first = idOf(await create());
     const before = await day("2026-11-23");
     await remove(first);

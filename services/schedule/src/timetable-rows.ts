@@ -167,7 +167,7 @@ export interface TimetableRows {
    * Fills the sheet with generated rows, once per user. Does nothing when the user already has
    * or had a row, so that edits and deletions are never overwritten. The rows must be valid.
    */
-  seed(userId: string, inputs: RowInput[]): boolean;
+  seed(userId: string, inputs: RowInput[], today?: string): boolean;
   /** Saves a new row; changes already due are applied first, so a removed slot is free. */
   create(userId: string, body: unknown, ctx: Pick<RowContext, "today">): SaveResult;
   open(userId: string, id: string, ctx: RowContext): TimetableRow | undefined;
@@ -191,6 +191,8 @@ export function createTimetableRows(): TimetableRows {
   const byUser = new Map<string, TimetableRow[]>();
   const offByUser = new Map<string, Set<string>>();
   const rowsOf = (u: string) => byUser.get(u) ?? [];
+  /** Local date each row was created on; a row is not on any earlier day, so none is missed. */
+  const createdOn = new Map<string, string>();
   /** Deleted rows, oldest removal first, kept so that past days stay as they were. */
   const removedByUser = new Map<string, Array<{ row: TimetableRow; removedFrom: string }>>();
   /** Takes a row off the sheet; it no longer shows from the local date `removedFrom` on. */
@@ -227,10 +229,12 @@ export function createTimetableRows(): TimetableRows {
     pendingChange: null,
   });
   return {
-    seed(userId, inputs) {
+    seed(userId, inputs, today) {
       // A user who had rows keeps a list, empty or not, or a removed row.
       if (byUser.has(userId) || removedByUser.has(userId)) return false;
-      byUser.set(userId, inputs.map(newRow));
+      const rows = inputs.map(newRow);
+      if (today) for (const r of rows) createdOn.set(r.id, today);
+      byUser.set(userId, rows);
       return true;
     },
     list(u, ctx) {
@@ -242,6 +246,7 @@ export function createTimetableRows(): TimetableRows {
       const { input, problems } = validate(userId, body);
       if (problems.length > 0) return { status: "invalid", problems };
       const row = newRow(input);
+      createdOn.set(row.id, ctx.today);
       byUser.set(userId, [...rowsOf(userId), row]);
       return { status: "saved", row };
     },
@@ -313,9 +318,15 @@ export function createTimetableRows(): TimetableRows {
       // A slot freed by a delete may be filled again; on the days before, the deleted row wins.
       const removed: TimetableRow[] = [];
       for (const { row, removedFrom } of removedByUser.get(userId) ?? [])
-        if (date < removedFrom && onDay(row) && !removed.some((o) => intersects(o, row)))
+        if (
+          date < removedFrom &&
+          (createdOn.get(row.id) ?? "") <= date &&
+          onDay(row) &&
+          !removed.some((o) => intersects(o, row))
+        )
           removed.push(row);
       const live = rowsOf(userId)
+        .filter((r) => (createdOn.get(r.id) ?? "") <= date)
         .map((r) => viewOn(r, date))
         .filter(onDay)
         .filter((r) => !removed.some((o) => intersects(o, r)));

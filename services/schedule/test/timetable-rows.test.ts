@@ -16,10 +16,12 @@ const row = (over: Record<string, unknown> = {}) => ({
 });
 
 async function setup() {
-  const app = await createApp(config, { now: () => new Date("2026-11-25T08:00:00Z") });
+  let at = new Date("2026-11-25T08:00:00Z");
+  const app = await createApp(config, { now: () => at });
+  const setNow = (d: string) => (at = new Date(d));
   const save = (payload: unknown, url = "/timetable-rows", method: "POST" | "PUT" = "POST") =>
     app.inject({ method, url, headers: H, payload: payload as object });
-  return { app, save };
+  return { app, save, setNow };
 }
 
 describe("timetable rows: overlap", () => {
@@ -144,7 +146,9 @@ describe("timetable rows: other cases", () => {
 
 describe("timetable rows: repeat days", () => {
   it("shows a block on each of its weekdays, ordered by start", async () => {
-    const { save, app } = await setup();
+    const { save, app, setNow } = await setup();
+    // Created on the Monday, so that every shown day is on or after the creation day.
+    setNow("2026-11-23T08:00:00Z");
     await save(row({ name: "Late", start: "14:00", end: "15:00" }));
     await save(row({ name: "Early" }));
     const day = async (date: string) =>
