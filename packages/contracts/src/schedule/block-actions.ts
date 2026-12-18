@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { IdSchema, IsoDateSchema, IsoDateTimeSchema, okOrError } from "../common";
+import { ReasonKindSchema } from "../monitor/enums";
 import { TaskSchema } from "./entities";
 
 /** The session as the schedule service returns it from its routes (stored fields plus derived ones). */
@@ -26,6 +27,8 @@ export const SessionViewSchema = z.object({
   /** 1-based place of this pomodoro in its block, and how many the block holds. */
   pomodoroIndex: z.number().int().positive().default(1),
   pomodoroCount: z.number().int().positive().default(1),
+  /** Why the user stopped early (ADR 0094); null while running, on a natural end and with no reason. */
+  stopReason: ReasonKindSchema.nullable().default(null),
   serverNow: IsoDateTimeSchema,
 });
 
@@ -83,3 +86,22 @@ export const LeaveLimitDetailsSchema = z.object({ limit: z.number().int().nonneg
 export const ActiveSessionResponseSchema = okOrError(z.object({ session: SessionViewSchema }));
 export const GetSessionResponseSchema = ActiveSessionResponseSchema;
 export const StopSessionResponseSchema = ActiveSessionResponseSchema;
+
+/**
+ * `POST /sessions/start` (ADR 0094). The start time is the server time; a client time is ignored.
+ * `durationMinutes` defaults to the user's `schedule.pomodoro_work_minutes`. 404
+ * `schedule.task_not_in_plan`; 409 `schedule.session_invalid_state`, `schedule.session_already_active`.
+ */
+export const StartSessionRequestSchema = z.object({
+  taskId: IdSchema,
+  durationMinutes: z.number().int().positive().optional(),
+});
+export const StartSessionResponseSchema = ActiveSessionResponseSchema;
+export const START_SESSION_ERROR_CODES = [
+  "schedule.session_invalid_state",
+  "schedule.session_already_active",
+] as const;
+
+/** `POST /sessions/:id/stop` body (ADR 0094, Q-0029). Optional: a stop with no body keeps no reason. */
+export const StopSessionRequestSchema = z.object({ reason: ReasonKindSchema.optional() });
+export type StopSessionRequest = z.infer<typeof StopSessionRequestSchema>;

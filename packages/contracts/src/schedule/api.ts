@@ -134,6 +134,9 @@ export const DayBlockOccurrenceSchema = z.object({
   minutesLate: z.number().int().nonnegative().nullable(),
   /** Present only for a routine block whose routine is on. */
   routine: DayBlockRoutineSchema.nullable(),
+  /** 1-based pomodoro the block is at and how many it holds (ADR 0094); null with no plan task. */
+  pomodoroIndex: z.number().int().positive().nullable().default(null),
+  pomodoroCount: z.number().int().positive().nullable().default(null),
 });
 
 export const DayBlockSchema = z.object({
