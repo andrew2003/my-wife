@@ -1,4 +1,9 @@
-import type { CycleSummary, HistoryCategory, WeekSummary } from "@my-wife/contracts";
+import type {
+  CycleSummary,
+  HistoryCategory,
+  SheetPeriodExport,
+  WeekSummary,
+} from "@my-wife/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -6,6 +11,7 @@ import { BudgetHistoryView, type BudgetHistoryViewProps } from "../components/bu
 import {
   exportErrorKey,
   exportPeriod,
+  exportUrls,
   historyRows,
   historyTabUrl,
   leftOverVnd,
@@ -221,7 +227,7 @@ describe("exports", () => {
     weekIndex: 4,
     url: "https://docs.example.test/sheet/1",
     exportedAt: "2026-12-18T01:00:00.000Z",
-  };
+  } satisfies SheetPeriodExport;
 
   it("reads the exported periods; a failed read is an empty list", async () => {
     const urls: string[] = [];
@@ -232,6 +238,17 @@ describe("exports", () => {
     expect(urls).toEqual(["/api/sync/export/periods"]);
     expect(ok).toEqual([exported]);
     expect(await loadPeriodExports(async () => json(500, {}))).toEqual([]);
+  });
+
+  it("links only https spreadsheet addresses", () => {
+    const urls = exportUrls([
+      exported,
+      { ...exported, weekIndex: 3, url: "javascript:alert(1)" },
+      { ...exported, weekIndex: 2, url: "http://docs.example.test/sheet/2" },
+    ]);
+    expect(urls).toEqual({
+      [periodKey("week", CYCLE_3, 4)]: "https://docs.example.test/sheet/1",
+    });
   });
 
   it("posts one period, or the mode alone for every listed period", async () => {

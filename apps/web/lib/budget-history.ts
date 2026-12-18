@@ -169,10 +169,20 @@ export async function loadPeriodExports(doFetch: FetchLike = fetch): Promise<She
   }
 }
 
-/** The spreadsheet address of each exported period, by period key. */
+const isHttps = (url: string) => {
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+/** The spreadsheet address of each exported period, by period key; only https addresses are linked. */
 export function exportUrls(periods: SheetPeriodExport[]): Record<string, string> {
   return Object.fromEntries(
-    periods.map((p) => [periodKey(p.mode, p.cycleId, p.weekIndex), p.url] as const),
+    periods
+      .filter((p) => isHttps(p.url))
+      .map((p) => [periodKey(p.mode, p.cycleId, p.weekIndex), p.url] as const),
   );
 }
 
