@@ -75,6 +75,8 @@ export function createIdentityClient(deps: {
       pick(await userValues(userId), "ingest.hold_match_window_hours"),
     testReadTimeoutMinutes: async (userId: string) =>
       pick(await userValues(userId), "ingest.test_read_timeout_minutes"),
+    mailRetentionDays: async (userId: string) =>
+      pick(await userValues(userId), "ingest.mail_retention_days"),
     async learningSettings(userId: string): Promise<Partial<LearningSettings>> {
       const values = await userValues(userId);
       return {
