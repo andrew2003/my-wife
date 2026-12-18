@@ -526,7 +526,7 @@ Artboard: `Inbox`.
 | Bot messages: text, time, quick reply buttons | `GET /api/notify/inbox` | `InboxItemSchema` `messageKey`, `params`, `createdAt`, `question.options` | notify | OK |
 | The user's own messages in the thread (sent from web, Telegram or Discord) | none | `InboxItemSchema` has no author or user text | notify, ai | F (gap B-32) |
 | Send a message | `POST /api/chat/message` | `ChatMessageRequestSchema`, `ChatMessageResponseSchema` | ai | OK |
-| Answer a quick reply | `POST /api/notify/questions/answer` (called by the current web) | `AnswerQuestionRequestSchema` exists; notify has no such route | notify | R (gap B-33) |
+| Answer a quick reply | `POST /api/notify/questions/answer` | `AnswerQuestionRequestSchema`, `AnswerQuestionResponseSchema` `accepted` | notify | OK (B-33 closed by #1129) |
 | Stickers from the active expression set | `GET /api/settings` | key `appearance.expression_set` | identity | OK for the set; Q-B for what a sent sticker is |
 | `/` command autocomplete | `GET /api/notify/commands/suggest?q=` | response schema missing | notify | C |
 | Empty state | none | none | web | LOCAL |
@@ -677,7 +677,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-30 | Routines are a fixed starter set: no add, rename or delete, and the `routine.commit.<routine>` settings are not in the registry | routines | schedule, identity |
 | B-31 | No per-day done or missed history for the routine week strip | routines | schedule |
 | B-32 | The inbox does not hold the user's own messages, so the conversation cannot be shown | messages | notify, ai |
-| B-33 | No route to answer a quick reply (`/api/notify/questions/answer` does not exist) | messages | notify |
+| B-33 | Closed by #1129: `POST /api/notify/questions/answer` (`AnswerQuestionResponseSchema`); the first reply publishes `notify.reply_received` and the owning service applies it (a budget category answer closes the anomaly and books the spend) | messages | notify |
 | B-34 | Closed by #797 for edit and switch (`PUT /api/ai/commands/custom/:name`); a "try a command" result route is still missing | settings | ai |
 | B-39 | Closed by #797: own commands and overrides persist in `commands.custom` and `commands.overrides`; sample `/hop` seeded | settings | ai |
 | B-40 | Closed by #797: `GET /api/ai/commands/system` lists every system command with its group | settings | ai |
