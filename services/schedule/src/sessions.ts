@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { completeTask, startTask, type PlanDeps, type PlanTask } from "./plan";
-import { planBreak, pomodoroCount, type BreakKind, type BreakPlan, type PomodoroSettings } from "./pomodoro";
+import {
+  planBreak,
+  pomodoroCount,
+  type BreakKind,
+  type BreakPlan,
+  type PomodoroSettings,
+} from "./pomodoro";
 
 const MINUTE_MS = 60_000;
 
