@@ -212,7 +212,7 @@ describe("paying a raised penalty (table)", () => {
   const cases = [
     { name: "old amount sent before the raise", vnd: 50_000, sent: 0.5, paid: 50_000 },
     { name: "new amount sent before the raise", vnd: 80_000, sent: 0.5, paid: 80_000 },
-    { name: "old amount sent after the raise", vnd: 50_000, sent: 2, paid: undefined },
+    { name: "old amount sent after the grace window", vnd: 50_000, sent: 5, paid: undefined },
     { name: "new amount sent after the raise", vnd: 80_000, sent: 2, paid: 80_000 },
     { name: "too little sent before the raise", vnd: 49_999, sent: 0.5, paid: undefined },
   ];
@@ -225,5 +225,66 @@ describe("paying a raised penalty (table)", () => {
     expect(entry().amountVnd).toBe(paid ?? 80_000);
     const sentPaid = events.find((e) => e.type === "penalty.paid");
     expect((sentPaid?.payload as { amountVnd: number } | undefined)?.amountVnd).toBe(paid);
+  });
+});
+
+describe("the old amount sent just after a raise (table)", () => {
+  // Raised from 50,000 to 80,000 at day 1; the grace window is `penalty.payment_grace_days`.
+  const cases = [
+    { name: "old amount inside the window", vnd: 50_000, sent: 2, days: 3, paid: 50_000 },
+    { name: "old amount at the window end", vnd: 50_000, sent: 4, days: 3, paid: undefined },
+    { name: "old amount after the window", vnd: 50_000, sent: 5, days: 3, paid: undefined },
+    { name: "window of zero days", vnd: 50_000, sent: 1.5, days: 0, paid: undefined },
+    { name: "too little inside the window", vnd: 49_999, sent: 2, days: 3, paid: undefined },
+  ];
+  it.each(cases)("$name", async ({ vnd, sent, days, paid }) => {
+    const { service, entry, events, settings } = setup();
+    settings.paymentGraceDays = days;
+    await service.onOverspendDetected(overspend(50_000), T0);
+    await service.onOverspendDetected(overspend(80_000), later(1));
+    const r = await service.onReceiptParsed(
+      receipt(vnd, entry().transferCode, later(sent)),
+      later(sent),
+    );
+    expect(entry().status).toBe(paid === undefined ? "due" : "paid");
+    expect(entry().amountVnd).toBe(paid ?? 80_000);
+    if (paid !== undefined) {
+      expect(r.status).toBe("paid");
+      return;
+    }
+    // Not silently ignored: the user is told the amount still owed.
+    expect(r).toEqual({ status: "underpaid", owedVnd: 80_000 });
+    const told = events.filter((e) => e.type === "penalty.issued");
+    expect(told).toHaveLength(2);
+    expect(told[1]!.payload).toMatchObject({
+      penaltyId: entry().id,
+      amountVnd: 80_000,
+      transferCode: entry().transferCode,
+    });
+  });
+
+  it("tells once per receipt, and a later full payment still works", async () => {
+    const { service, entry, events } = setup();
+    await service.onOverspendDetected(overspend(50_000), T0);
+    await service.onOverspendDetected(overspend(80_000), later(1));
+    const short = receipt(10_000, entry().transferCode, later(2), "FT9");
+    await service.onReceiptParsed(short, later(2));
+    await service.onReceiptParsed(short, later(2));
+    expect(new Set(events.filter((e) => e.type === "penalty.issued").map((e) => e.id)).size).toBe(
+      2,
+    );
+    const r = await service.onReceiptParsed(
+      receipt(80_000, entry().transferCode, later(3), "FT10"),
+      later(3),
+    );
+    expect(r.status).toBe("paid");
+  });
+
+  it("ignores a transfer that does not name an entry", async () => {
+    const { service, events } = setup();
+    await service.onOverspendDetected(overspend(50_000), T0);
+    const r = await service.onReceiptParsed(receipt(10_000, "hello", later(2)), later(2));
+    expect(r).toEqual({ status: "ignored" });
+    expect(events.filter((e) => e.type === "penalty.issued")).toHaveLength(1);
   });
 });

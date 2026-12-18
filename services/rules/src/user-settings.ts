@@ -61,6 +61,7 @@ export function createUserSettingsReaders(opts: {
         overspendPercent: pick(all, "penalty.overspend_percent"),
         wantDeductionOrder: pick(all, "penalty.want_deduction_order"),
         withdrawalExtraPercent: pick(all, "penalty.withdrawal_extra_percent"),
+        paymentGraceDays: pick(all, "penalty.payment_grace_days"),
       };
     },
     readWeeklyPenaltySettings: async (userId) => {
