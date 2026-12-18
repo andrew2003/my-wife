@@ -136,7 +136,8 @@ describe("canvas demo seed", () => {
         type: "task",
         end: "10:30",
         monitored: true,
-        minutesLate: 0,
+        // Current with no session yet: the lateness is read from the clock (09:00 to 09:35).
+        minutesLate: 35,
         repeatDays: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"],
       });
       // The six types the Timetable artboard draws.
