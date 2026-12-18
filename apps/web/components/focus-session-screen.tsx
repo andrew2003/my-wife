@@ -306,7 +306,7 @@ export function FocusSessionScreen(props: {
   };
 
   const away = ticket !== null && running;
-  const state = focusState({ session, away });
+  const state = focusState({ session, away, blockEnded: block?.ended ?? false });
   const reduced = settings !== null && settings.supervision !== "full";
   const workMinutes =
     session?.durationMinutes ??

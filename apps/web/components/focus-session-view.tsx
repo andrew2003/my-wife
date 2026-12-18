@@ -204,7 +204,7 @@ export function FocusSessionView(props: FocusSessionViewProps) {
                   {props.log.length === 0 ? (
                     <div className="focus-log-row focus-log-info">
                       <span className="focus-log-time">--:--:--</span>
-                      <span>{t("focus.log.empty")}</span>
+                      <span>{t(state === "ended" ? "focus.log.empty_ended" : "focus.log.empty")}</span>
                     </div>
                   ) : (
                     props.log.map((line, i) => (

@@ -1500,6 +1500,7 @@
   "focus.log.title": "Nhật ký phiên",
   "focus.log.label": "Nhật ký phiên, cuộn để xem thêm",
   "focus.log.empty": "Chưa có sự kiện nào. Bấm Bắt đầu để vào phiên.",
+  "focus.log.empty_ended": "Phiên này không có sự kiện nào.",
   "focus.penalties_link": "Xem Lỗi và khoản phạt",
   "focus.note.idle": "Mỗi pomodoro {minutes} phút",
   "focus.note.running": "Tính theo đồng hồ máy chủ",

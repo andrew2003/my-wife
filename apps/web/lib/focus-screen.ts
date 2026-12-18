@@ -25,9 +25,14 @@ export type FocusState = "idle" | "focusing" | "paused" | "break" | "ended" | "a
 export type ActionId = "start" | "pause" | "resume" | "finish" | "leave" | "restart";
 
 /** Which of the six states the artboard draws the screen is in. */
-export function focusState(input: { session: FocusSession | null; away: boolean }): FocusState {
+export function focusState(input: {
+  session: FocusSession | null;
+  away: boolean;
+  /** The block's session is already over and no session can be read (404): "Ended", not idle. */
+  blockEnded?: boolean;
+}): FocusState {
   const { session, away } = input;
-  if (!session) return "idle";
+  if (!session) return input.blockEnded ? "ended" : "idle";
   if (session.phase === "done") return "ended";
   if (away) return "away";
   if (session.pause !== null) return "paused";
@@ -130,10 +135,14 @@ export interface FocusBlock {
   monitored: boolean;
   pomodoroIndex: number;
   pomodoroCount: number;
+  /** The occurrence is done, finished early or missed: its session is over. */
+  ended: boolean;
 }
 
 export interface PickedBlock {
   block: DayBlock;
+  /** The named block already ended: Start is hidden and the screen reads "Ended". */
+  ended: boolean;
   /** False when the block shown is only the next one: Start is hidden (Q-0029). */
   startAllowed: boolean;
 }
@@ -146,18 +155,19 @@ export function pickBlock(blocks: readonly DayBlock[], taskId: string | null): P
   if (taskId) {
     const named = blocks.find((b) => b.occurrence.id === taskId);
     if (named) {
-      const open =
-        named.occurrence.state === "in_progress" || named.occurrence.state === "upcoming";
-      return { block: named, startAllowed: open };
+      const st = named.occurrence.state;
+      const ended = st === "done" || st === "finished_early" || st === "missed";
+      const open = st === "in_progress" || st === "upcoming";
+      return { block: named, startAllowed: open, ended };
     }
   }
   const monitored = blocks
     .filter((b) => b.monitored && b.occurrence.id !== null)
     .sort((a, b) => a.start.localeCompare(b.start));
   const now = monitored.find((b) => b.occurrence.state === "in_progress");
-  if (now) return { block: now, startAllowed: true };
+  if (now) return { block: now, startAllowed: true, ended: false };
   const next = monitored.find((b) => b.occurrence.state === "upcoming");
-  return next ? { block: next, startAllowed: false } : null;
+  return next ? { block: next, startAllowed: false, ended: false } : null;
 }
 
 export interface FocusSettings {
@@ -226,6 +236,7 @@ export async function loadFocusBlock(
       monitored: block.monitored,
       pomodoroIndex: block.occurrence.pomodoroIndex ?? 1,
       pomodoroCount: block.occurrence.pomodoroCount ?? 1,
+      ended: picked.ended,
     },
   };
 }

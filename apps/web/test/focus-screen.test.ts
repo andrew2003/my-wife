@@ -95,6 +95,8 @@ describe("state of the screen", () => {
     expect(s({ phase: "done" })).toBe("ended");
     expect(s({}, { away: true })).toBe("away");
     expect(s(null, { away: true })).toBe("idle");
+    expect(s(null, { blockEnded: true })).toBe("ended");
+    expect(s({}, { blockEnded: true })).toBe("focusing");
     expect(s({ phase: "done" }, { away: true })).toBe("ended");
   });
 
@@ -156,6 +158,13 @@ describe("picking the block", () => {
   it("takes the block of the task the link names", () => {
     expect(pickBlock(rows, "c")).toMatchObject({ startAllowed: true, block: { name: "Later" } });
   });
+  it("marks a named block whose session already ended", () => {
+    for (const state of ["done", "finished_early", "missed"]) {
+      const r = [block({ name: "Over" }, { id: "z", state })] as never[];
+      expect(pickBlock(r, "z")).toMatchObject({ startAllowed: false, ended: true });
+    }
+    expect(pickBlock(rows, "c")).toMatchObject({ ended: false });
+  });
   it("takes the monitored block that is current", () => {
     expect(pickBlock(rows, null)).toMatchObject({ startAllowed: true, block: { name: "Now" } });
   });
@@ -209,6 +218,17 @@ describe("reads", () => {
       supervision: "full",
       workMinutes: 25,
       breakMinutes: 5,
+    });
+  });
+  it("reports a block whose session ended as ended, without Start", async () => {
+    const s = { timeZone: "UTC", supervision: "full", workMinutes: 25, breakMinutes: 5 };
+    const f = vi.fn(async () =>
+      json(200, dayBody([block({}, { id: TASK, state: "finished_early" })])),
+    );
+    expect(await loadFocusBlock(TASK, new Date(NOW), s, f)).toMatchObject({
+      status: "ready",
+      startAllowed: false,
+      block: { ended: true },
     });
   });
   it("is an error when the day cannot be read and empty when no block fits", async () => {
@@ -435,6 +455,7 @@ const baseBlock: FocusBlock = {
   monitored: true,
   pomodoroIndex: 1,
   pomodoroCount: 3,
+  ended: false,
 };
 const props = (over: Record<string, unknown> = {}) => ({
   locale: "en" as const,
@@ -488,6 +509,13 @@ describe("FocusSessionView", () => {
     expect(html).toContain(en["focus.log.empty"]);
     expect(html).toContain('href="/budget?tab=penalties"');
     expect(html).toContain(en["focus.privacy"]);
+  });
+  it("reads Ended with no Start and an ended log note for a block whose session is over", () => {
+    const html = render({ state: "ended", startAllowed: false });
+    expect(html).toContain(en["focus.state.ended"]);
+    expect(html).toContain(en["focus.log.empty_ended"]);
+    expect(html).not.toContain(en["focus.log.empty"]);
+    expect(html).not.toContain(`>${en["focus.action.start"]}<`);
   });
   it("renders the idle state with Start, the three switches and no prototype buttons", () => {
     const html = render();
