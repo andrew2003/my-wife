@@ -160,7 +160,7 @@ const DEMO_DEBTS: (Pick<DebtRecord, "kind" | "person" | "amountVnd" | "settledVn
 ];
 
 /**
- * The three closed cycles before the cycle of the artboard (ADR 0097), oldest first. `spentVnd`
+ * The three closed cycles before the cycle of the artboard (ADR 0098), oldest first. `spentVnd`
  * holds what each of the four weeks spent; every figure stays within the weekly limit, so the seed
  * carries no over-limit deduction. Cycle 1 ran in trial mode with a smaller budget.
  */
@@ -440,7 +440,7 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
     },
   } as EventEnvelope);
 
-  // Closed history: week 1 of this cycle and the three cycles before it (ADR 0097).
+  // Closed history: week 1 of this cycle and the three cycles before it (ADR 0098).
   const withCategories = await store.find(userId);
   if (!withCategories) return "exists";
   await store.seedPastCycles(userId, buildDemoHistory(withCategories, firstMonday), at);

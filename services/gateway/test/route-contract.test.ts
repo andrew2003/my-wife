@@ -299,6 +299,14 @@ const HISTORY_CATEGORY = {
   limitVnd: 800_000,
   spentVnd: 760_000,
 };
+const HISTORY_TRANSACTION = {
+  id: "t1",
+  occurredAt: "2026-11-11T05:00:00.000Z",
+  amountVnd: 760_000,
+  direction: "out",
+  memo: "Groceries",
+  categoryId: "cat-1",
+};
 const HISTORY_WEEK = {
   cycleId: "c1",
   cycleSequence: 3,
@@ -846,8 +854,8 @@ const WEB_ROUTES: WebRoute[] = [
     total: 1,
   }),
   r("GET", "/api/budget/history/export", "budget", BudgetHistoryExportResponseSchema, {
-    weeks: [HISTORY_WEEK],
-    cycles: [HISTORY_CYCLE],
+    weeks: [{ ...HISTORY_WEEK, transactions: [HISTORY_TRANSACTION] }],
+    cycles: [{ ...HISTORY_CYCLE, transactions: [HISTORY_TRANSACTION] }],
   }),
   r("GET", "/api/budget/debts", "budget", DebtListResponseSchema, { debts: [] }),
   {

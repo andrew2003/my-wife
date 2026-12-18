@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
   BudgetHistoryCyclesResponseSchema,
+  BudgetHistoryExportResponseSchema,
   BudgetHistoryWeeksResponseSchema,
   BudgetOverviewResponseSchema,
   type EventEnvelope,
@@ -211,17 +212,14 @@ describe("overview demo data of the Budget artboard", () => {
     const code = (id: string | null) =>
       data.categories.find((c) => c.category.id === id)?.category.shortCode;
     expect(
-      // The rows of the current cycle; earlier cycles only feed the history.
-      data.transactions
-        .filter((t) => t.cycleId === data.cycle.id)
-        .map((t) => [
-          t.occurredAt,
-          t.memo,
-          t.amountVnd,
-          code(t.categoryId),
-          t.direction,
-          t.reconciliationResult,
-        ]),
+      data.transactions.map((t) => [
+        t.occurredAt,
+        t.memo,
+        t.amountVnd,
+        code(t.categoryId),
+        t.direction,
+        t.reconciliationResult,
+      ]),
     ).toEqual([
       ["2026-11-28T05:14:00.000Z", memos[0], 60_000, "AU", "out", "matched"],
       ["2026-11-28T00:40:00.000Z", memos[1], 5_000, "DL", "out", "matched"],
@@ -238,7 +236,7 @@ describe("overview demo data of the Budget artboard", () => {
     const spending = data.bankAccounts.find((a) => a.kind === "spending")!;
     expect(spending.code).toBe("CT");
     expect(data.cycle.sequence).toBe(4);
-    expect(data.transactions.filter((t) => t.cycleId === data.cycle.id).at(-1)).toMatchObject({
+    expect(data.transactions.at(-1)).toMatchObject({
       transactionType: "cycle_funding",
       bankAccountId: spending.id,
       fundingCode: "MW-F-C04-CT",
@@ -430,5 +428,41 @@ describe("demo history of the Budget artboard (#1163)", () => {
     const { store } = await history();
     expect(store.get(USER)!.audit.filter((a) => a.action === "history_seeded")).toHaveLength(1);
     expect(store.get(USER)!.pastCycles).toHaveLength(3);
+  });
+
+  it("keeps the rows of replaced earlier cycles out of the overview", async () => {
+    const { app } = await history();
+    const res = await app.inject({ method: "GET", url: "/budget/overview", headers });
+    const { data } = BudgetOverviewResponseSchema.parse(res.json()) as {
+      data: { cycle: { id: string }; transactions: { cycleId: string }[] };
+    };
+    expect(data.transactions.length).toBeGreaterThan(0);
+    expect(new Set(data.transactions.map((t) => t.cycleId))).toEqual(new Set([data.cycle.id]));
+  });
+
+  it("lists each period's transactions in the export, adding up to its spending", async () => {
+    const { app } = await history();
+    const res = await app.inject({ method: "GET", url: "/budget/history/export", headers });
+    const { data } = BudgetHistoryExportResponseSchema.parse(res.json()) as {
+      data: {
+        weeks: {
+          cycleSequence: number;
+          weekIndex: number;
+          spentVnd: number;
+          transactions: { amountVnd: number; direction: string }[];
+        }[];
+        cycles: { sequence: number; spentVnd: number; transactions: { amountVnd: number }[] }[];
+      };
+    };
+    const sum = (rows: { amountVnd: number }[]) => rows.reduce((a, t) => a + t.amountVnd, 0);
+    for (const w of data.weeks) {
+      expect(w.transactions.every((t) => t.direction === "out")).toBe(true);
+      expect([w.cycleSequence, w.weekIndex, sum(w.transactions)]).toEqual([
+        w.cycleSequence,
+        w.weekIndex,
+        w.spentVnd,
+      ]);
+    }
+    for (const c of data.cycles) expect(sum(c.transactions)).toBe(c.spentVnd);
   });
 });

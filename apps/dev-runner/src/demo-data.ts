@@ -111,7 +111,7 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
 
 /**
  * Stores the weekly results of `rules` for the weeks the budget seed closed with fault points, so
- * the History tab reads the same story from both services (ADR 0097). A repeat changes nothing.
+ * the History tab reads the same story from both services (ADR 0098). A repeat changes nothing.
  */
 export async function seedDemoWeeklyPenalties(deps: {
   store: WeeklyPenaltyStore;

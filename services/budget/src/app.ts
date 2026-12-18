@@ -58,7 +58,7 @@ import {
 } from "./budget-sheet";
 import { buildOverview, roundingFrom } from "./overview";
 import { buildCycleRead } from "./cycle-read";
-import { buildHistory, paginate, parsePaging, type History } from "./history";
+import { buildHistory, buildHistoryExport, paginate, parsePaging, type History } from "./history";
 import type { WeekFault } from "./rules-reader";
 import {
   createOwedResolutionRetry,
@@ -691,19 +691,21 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     return { ok: true, data: { items: buildOverLimitList(record) } };
   });
   // History summaries per closed week and per cycle (spec 10 section 2), newest first, paginated.
-  // Fault points and the fault penalty come from `rules` (ADR 0097); an unreadable `rules` is a 502.
-  const historyOf = async (userId: string) => {
+  // Fault points and the fault penalty come from `rules` (ADR 0098); an unreadable `rules` is a 502.
+  const historyOf = async (userId: string, withTransactions = false) => {
     const record = await store.find(userId);
     if (!record) return undefined;
     const settings = (await deps.readSettings?.(userId)) ?? {};
     const faults = await deps.readWeekFaults?.(userId);
     const trialWeeks = settings["trial.weeks"];
-    return buildHistory(record, roundingFrom(settings), timeZoneFrom(settings), {
+    const facts = {
       weekFaults: new Map((faults ?? []).map((f) => [f.firstDay, f])),
       ...(Number.isSafeInteger(trialWeeks) && (trialWeeks as number) > 0
         ? { trialWeeks: trialWeeks as number }
         : {}),
-    });
+    };
+    const build = withTransactions ? buildHistoryExport : buildHistory;
+    return build(record, roundingFrom(settings), timeZoneFrom(settings), facts);
   };
   /** Runs `read` for the gateway user; 401 without a user, 404 without a cycle, 502 without rules. */
   const historyRoute =
@@ -717,7 +719,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       if (!paging) return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
       let history: History | undefined;
       try {
-        history = await historyOf(userId);
+        history = await historyOf(userId, !withPaging);
       } catch {
         return reply.code(502).send({ ok: false, error: { code: "source_unavailable" } });
       }

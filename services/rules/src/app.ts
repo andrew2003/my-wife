@@ -473,7 +473,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     return { ok: true, data: { penalties, suspendedTotalVnd } };
   });
 
-  // Internal read for `budget` (history, ADR 0097): the stored result of each computed week,
+  // Internal read for `budget` (history, ADR 0098): the stored result of each computed week,
   // newest first. Only the facts the history shows; the inputs of the computation stay here.
   app.get("/weekly-penalties", async (req, reply) => {
     const userId = req.headers["x-user-id"];

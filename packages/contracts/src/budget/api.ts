@@ -283,7 +283,7 @@ export const BudgetOverviewResponseSchema = okOrError(
 );
 export type BudgetOverviewResponse = z.infer<typeof BudgetOverviewResponseSchema>;
 
-/** One category of a closed week or cycle: its limit and net spending, as they were at closing (ADR 0097). */
+/** One category of a closed week or cycle: its limit and net spending, as they were at closing (ADR 0098). */
 export const HistoryCategorySchema = z.object({
   categoryId: IdSchema,
   name: z.string().min(1),
@@ -340,15 +340,32 @@ const pagedOf = <T extends z.ZodTypeAny>(item: T) =>
     }),
   );
 
-/** `GET /budget/history/weeks`, newest week first, paged (ADR 0097). */
+/** `GET /budget/history/weeks`, newest week first, paged (ADR 0098). */
 export const BudgetHistoryWeeksResponseSchema = pagedOf(WeekSummarySchema);
 export type BudgetHistoryWeeksResponse = z.infer<typeof BudgetHistoryWeeksResponseSchema>;
-/** `GET /budget/history/cycles`, newest cycle first, paged (ADR 0097). */
+/** `GET /budget/history/cycles`, newest cycle first, paged (ADR 0098). */
 export const BudgetHistoryCyclesResponseSchema = pagedOf(CycleSummarySchema);
 export type BudgetHistoryCyclesResponse = z.infer<typeof BudgetHistoryCyclesResponseSchema>;
-/** `GET /budget/history/export`: the whole history without paging, for the sync export (ADR 0097). */
+/** A booked transaction of a closed period, as the sync export lists it. `memo` is untrusted text. */
+export const HistoryTransactionSchema = z.object({
+  id: IdSchema,
+  occurredAt: IsoDateTimeSchema,
+  amountVnd: NonNegativeVndSchema,
+  direction: z.enum(["in", "out"]),
+  memo: z.string(),
+  categoryId: IdSchema.nullable(),
+});
+export type HistoryTransaction = z.infer<typeof HistoryTransactionSchema>;
+
+/**
+ * `GET /budget/history/export`: the whole history without paging, for the sync export. Each period
+ * also lists the transactions booked to its categories (ADR 0098).
+ */
 export const BudgetHistoryExportResponseSchema = okOrError(
-  z.object({ weeks: z.array(WeekSummarySchema), cycles: z.array(CycleSummarySchema) }),
+  z.object({
+    weeks: z.array(WeekSummarySchema.extend({ transactions: z.array(HistoryTransactionSchema) })),
+    cycles: z.array(CycleSummarySchema.extend({ transactions: z.array(HistoryTransactionSchema) })),
+  }),
 );
 export type BudgetHistoryExportResponse = z.infer<typeof BudgetHistoryExportResponseSchema>;
 

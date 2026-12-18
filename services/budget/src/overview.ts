@@ -176,6 +176,7 @@ export function buildOverview(
   cycleSpentVnd += netForeignCardVnd(record, () => true);
   weekSpentVnd += netForeignCardVnd(record, isThisWeek);
   todaySpentVnd += netForeignCardVnd(record, isToday);
+  const pastIds = new Set((record.pastCycles ?? []).map((p) => p.cycle.id));
   const ledger = [...record.transactions, ...fundingTransactions(record)];
   const moneyIn = ledger.filter((t) => t.cycleId === cycle.id);
   const sumVnd = (rows: typeof moneyIn) => rows.reduce((sum, t) => sum + moneyInVnd(t), 0);
@@ -193,7 +194,9 @@ export function buildOverview(
     cycleInVnd: sumVnd(moneyIn),
     bankAccounts: record.accounts.map(toPublicAccount),
     categories,
+    // Rows of an earlier cycle that a later one replaced belong to its history, not to this overview.
     transactions: ledger
+      .filter((t) => !pastIds.has(t.cycleId))
       .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
       .map((t) => ({
         id: t.id,

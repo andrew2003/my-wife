@@ -2,11 +2,13 @@ import { SETTINGS } from "@my-wife/contracts";
 import type {
   CycleSummary as ContractCycleSummary,
   HistoryCategory,
+  HistoryTransaction,
   WeekSummary as ContractWeekSummary,
 } from "@my-wife/contracts";
 import { buildOverLimitList } from "./over-limit";
 import type { SampleBudgetRecord } from "./onboarding";
 import { weekRows } from "./overspend";
+import { weekNumberIn } from "./cycle-week";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
@@ -21,6 +23,9 @@ export interface HistoryFacts {
   /** `trial.weeks`; the registry default when absent. */
   trialWeeks?: number;
 }
+
+/** A closed period with the transactions booked to its categories (the sync export, ADR 0098). */
+export type WithTransactions<T> = T & { transactions: HistoryTransaction[] };
 
 export interface History {
   /** Newest week first. */
@@ -158,6 +163,58 @@ export function buildHistory(
     });
   }
   return { weeks, cycles };
+}
+
+/**
+ * Pure: the history with, for each week and cycle, the transactions booked to its categories in
+ * its closed weeks, oldest first. A cycle is read with its own categories, as in `buildHistory`.
+ */
+export function buildHistoryExport(
+  record: SampleBudgetRecord,
+  roundingVnd: number,
+  timeZone?: string,
+  facts: HistoryFacts = {},
+): { weeks: WithTransactions<WeekSummary>[]; cycles: WithTransactions<CycleSummary>[] } {
+  const history = buildHistory(record, roundingVnd, timeZone, facts);
+  const cycleOf = (cycleId: string): SampleBudgetRecord =>
+    cycleId === record.cycle.id
+      ? record
+      : (() => {
+          const past = (record.pastCycles ?? []).find((p) => p.cycle.id === cycleId)!;
+          return { ...record, plan: undefined, ...past };
+        })();
+  const listed = (week: WeekSummary): HistoryTransaction[] => {
+    const view = cycleOf(week.cycleId);
+    const ids = new Set(week.categories.map((c) => c.categoryId));
+    return record.transactions
+      .filter(
+        (t) =>
+          t.cycleId === week.cycleId &&
+          t.categoryId !== null &&
+          ids.has(t.categoryId) &&
+          weekNumberIn(view, new Date(t.occurredAt), timeZone) === week.weekIndex,
+      )
+      .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+      .map((t) => ({
+        id: t.id,
+        occurredAt: t.occurredAt,
+        amountVnd: t.amountVnd,
+        direction: t.direction,
+        memo: t.memo,
+        categoryId: t.categoryId,
+      }));
+  };
+  const byWeek = history.weeks.map((w) => ({ ...w, transactions: listed(w) }));
+  return {
+    weeks: byWeek,
+    cycles: history.cycles.map((c) => ({
+      ...c,
+      transactions: byWeek
+        .filter((w) => w.cycleId === c.cycleId)
+        .flatMap((w) => w.transactions)
+        .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)),
+    })),
+  };
 }
 
 export interface Page<T> {

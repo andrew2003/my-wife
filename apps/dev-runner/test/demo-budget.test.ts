@@ -58,8 +58,7 @@ describe("budget overview demo data through the dev runner", () => {
       "GT",
     ]);
     expect(body.data.cycleTotalVnd).toBe(10_000_000);
-    // Seven rows in this cycle; the rows of the earlier cycles only feed the history (#1163).
-    expect(body.data.transactions.filter((t) => t.cycleId === body.data.cycle.id)).toHaveLength(7);
+    expect(body.data.transactions).toHaveLength(7);
     expect(body.data.cycleInVnd).toBe(10_000_000);
     expect(body.data.anomalies.map((a) => a.expense?.amountVnd)).toEqual([40_000]);
   });

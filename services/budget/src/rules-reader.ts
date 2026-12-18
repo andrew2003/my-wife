@@ -1,5 +1,5 @@
 /**
- * Reads the weekly results of `rules` for the history (ADR 0097): the fault points of a week and
+ * Reads the weekly results of `rules` for the history (ADR 0098): the fault points of a week and
  * the fault-tier penalty issued for it. The read is internal REST; the web never joins services.
  */
 
