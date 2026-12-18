@@ -17,7 +17,7 @@ const input = (over: Partial<StateInput>): StateInput => ({
 describe("deriveBlockState", () => {
   const table: [string, Partial<StateInput>, string, number | null][] = [
     ["before start, no task", {}, "upcoming", null],
-    ["inside window, no task", { nowMs: START + 5 * MIN }, "in_progress", 5],
+    ["inside window, no task", { nowMs: START + 5 * MIN }, "in_progress", null],
     ["after end, no task", { nowMs: END + MIN }, "missed", null],
     [
       "planned task before start",
@@ -30,6 +30,15 @@ describe("deriveBlockState", () => {
       {
         nowMs: START + 20 * MIN,
         task: { state: "planned", startedAtMs: null, finishedEarly: false },
+      },
+      "in_progress",
+      null,
+    ],
+    [
+      "in progress, started 20 minutes in",
+      {
+        nowMs: START + 25 * MIN,
+        task: { state: "in_progress", startedAtMs: START + 20 * MIN, finishedEarly: false },
       },
       "in_progress",
       20,
@@ -107,7 +116,7 @@ describe("deriveBlockState", () => {
       null,
     ],
     ["leave granted wins over time", { leave: true, nowMs: END + MIN }, "leave_granted", null],
-    ["exactly at start", { nowMs: START }, "in_progress", 0],
+    ["exactly at start", { nowMs: START }, "in_progress", null],
     ["exactly at end", { nowMs: END }, "missed", null],
   ];
   it.each(table)("%s", (_name, over, state, late) => {

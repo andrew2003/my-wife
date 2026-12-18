@@ -85,7 +85,7 @@ describe("GET /timetable-rows/day/:date occurrences", () => {
     await row({});
     const t = await task();
     clock = new Date("2026-12-16T02:20:00Z");
-    expect((await day())[0]!.occurrence).toMatchObject({ state: "in_progress", minutesLate: 20 });
+    expect((await day())[0]!.occurrence).toMatchObject({ state: "in_progress", minutesLate: null });
     await post("/sessions/start", { taskId: t.id });
     clock = new Date("2026-12-16T02:30:00Z");
     await post(`/tasks/${t.id}/finish-early`, {});

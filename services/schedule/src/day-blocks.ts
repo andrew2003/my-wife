@@ -41,7 +41,7 @@ const lateMinutes = (fromMs: number, startMs: number): number =>
 /**
  * Pure: the state of a task block and how late it started. A granted leave wins over the
  * clock. The clock decides only where the plan is silent: a planned task inside its window
- * counts as running, and one left unstarted past the end is missed.
+ * counts as running (with no lateness until it starts), and one left unstarted past the end is missed.
  */
 export function deriveBlockState(i: StateInput): { state: BlockState; minutesLate: number | null } {
   if (i.leave) return { state: "leave_granted", minutesLate: null };
@@ -66,8 +66,9 @@ export function deriveBlockState(i: StateInput): { state: BlockState; minutesLat
     };
   }
   if (i.nowMs < i.startMs) return { state: "upcoming", minutesLate: null };
-  if (i.nowMs < i.endMs)
-    return { state: "in_progress", minutesLate: lateMinutes(i.nowMs, i.startMs) };
+  // Current by the clock with no recorded start: lateness is the gap to a real start, and
+  // there is none yet, so it is unknown rather than counted from the clock.
+  if (i.nowMs < i.endMs) return { state: "in_progress", minutesLate: null };
   return { state: "missed", minutesLate: null };
 }
 
