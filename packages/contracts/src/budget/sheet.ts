@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IdSchema, IsoDateSchema, NonNegativeVndSchema, okOrError } from "../common";
 import { CellValueSchema } from "../sync/api";
+import { CellRejectReasonSchema } from "../sync/enums";
 import { CycleStateSchema } from "./enums";
 
 /** How the cycle total is spread over the weeks (setting `budget.week_split`, ADR 0027). */
@@ -111,3 +112,20 @@ export const PlanChecksResponseSchema = okOrError(
   z.object({ ok: z.boolean(), problems: z.array(PlanProblemSchema) }),
 );
 export type PlanChecksResponse = z.infer<typeof PlanChecksResponseSchema>;
+
+/**
+ * `POST /budget/sheet/cells`: a superset of `CellEditResponseSchema` (same `status`, `reason` and
+ * `offer`). `stored`, `capped` and `requested` are present on an applied edit that a cap changed
+ * or checked, so the gold note can say what was kept (ADR 0099).
+ */
+export const BudgetSheetCellEditResponseSchema = okOrError(
+  z.object({
+    status: z.enum(["applied", "rejected"]),
+    reason: CellRejectReasonSchema.optional(),
+    offer: z.enum(["next_cycle"]).optional(),
+    stored: CellValueSchema.optional(),
+    capped: z.boolean().optional(),
+    requested: CellValueSchema.optional(),
+  }),
+);
+export type BudgetSheetCellEditResponse = z.infer<typeof BudgetSheetCellEditResponseSchema>;

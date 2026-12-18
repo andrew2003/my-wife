@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   BudgetSheetCategoryRowSchema,
+  BudgetSheetCellEditResponseSchema,
+  CellEditResponseSchema,
   BudgetSheetResponseSchema,
   CategoryWriteRequestSchema,
   CategoryWriteResponseSchema,
@@ -120,5 +122,21 @@ describe("plan checks response (B-79)", () => {
     const bad = { ...problem, link: { ...problem.link, tab: "x" } };
     const body = { ok: true, data: { ok: false, problems: [bad] } };
     expect(PlanChecksResponseSchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe("cell edit response (ADR 0099)", () => {
+  it("accepts the old shape and a capped write", () => {
+    const old = {
+      ok: true,
+      data: { status: "rejected", reason: "locked_cell", offer: "next_cycle" },
+    };
+    expect(CellEditResponseSchema.safeParse(old).success).toBe(true);
+    expect(BudgetSheetCellEditResponseSchema.safeParse(old).success).toBe(true);
+    const capped = {
+      ok: true,
+      data: { status: "applied", stored: 3_000_000, capped: true, requested: 4_000_000 },
+    };
+    expect(BudgetSheetCellEditResponseSchema.parse(capped)).toEqual(capped);
   });
 });
