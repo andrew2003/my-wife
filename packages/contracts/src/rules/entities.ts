@@ -9,6 +9,20 @@ import {
   WaiverCauseSchema,
 } from "./enums";
 
+const LocalDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** The facts of the timetable block a fault came from; all set by code from the monitor signal. */
+export const FaultBlockFactsSchema = z.object({
+  title: z.string().min(1).max(200),
+  /** When the block was expected to start. */
+  expectedAt: IsoDateTimeSchema,
+  /** When it actually started; null when it never did. */
+  actualAt: IsoDateTimeSchema.nullable(),
+  /** The distance between the two times in seconds; null when there is no actual time. */
+  spanSeconds: z.number().int().nonnegative().nullable(),
+});
+export type FaultBlockFacts = z.infer<typeof FaultBlockFactsSchema>;
+
 export const FaultEntrySchema = z.object({
   id: IdSchema,
   type: FaultTypeSchema,
@@ -26,6 +40,10 @@ export const FaultEntrySchema = z.object({
   systemCause: z.string().nullable(),
   /** The focus session the fault came from; null or absent for a fault with no session. */
   sessionId: IdSchema.nullable().optional(),
+  /** The block the fault came from; null or absent for a fault with no block. */
+  block: FaultBlockFactsSchema.nullable().optional(),
+  /** First local day (`YYYY-MM-DD`) of the user's week the fault falls in; absent on old entries. */
+  weekFirstDay: LocalDaySchema.nullable().optional(),
 });
 export type FaultEntry = z.infer<typeof FaultEntrySchema>;
 
@@ -39,6 +57,8 @@ export const PenaltyLedgerEntrySchema = z.object({
   paymentTransactionId: IdSchema.nullable(),
   auditRefs: z.array(z.string()),
   contractId: IdSchema.nullable(),
+  /** First local day of the week a weekly penalty names; null for other sources. */
+  weekFirstDay: LocalDaySchema.nullable().optional(),
 });
 export type PenaltyLedgerEntry = z.infer<typeof PenaltyLedgerEntrySchema>;
 

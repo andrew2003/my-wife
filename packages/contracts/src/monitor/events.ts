@@ -29,6 +29,14 @@ export const monitorEvents = {
     weight: z.number().int().nonnegative().optional(),
     /** The focus session the signal came from, so rules can list faults by session. */
     sessionId: IdSchema.optional(),
+    /** The timetable block the signal came from; rules derives the span itself. */
+    block: z
+      .object({
+        title: z.string().min(1).max(200),
+        expectedAt: IsoDateTimeSchema,
+        actualAt: IsoDateTimeSchema.nullable(),
+      })
+      .optional(),
   }),
   "reason.given": z.object({
     ticketId: IdSchema,
