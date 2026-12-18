@@ -43,7 +43,7 @@ base(
       await opens(page, "/budget/funding", vi("funding.title"));
       await opens(page, "/inbox", vi("inbox.title"));
       await opens(page, "/anomalies", vi("anomalies.title"));
-      await opens(page, "/debts", vi("debts.title"));
+      await opens(page, "/budget?tab=debts", vi("budget.title"));
       for (const path of ["/penalties", "/cycle-close"]) {
         const res = await page.goto(path);
         expect(res?.status(), path).toBeLessThan(400);
