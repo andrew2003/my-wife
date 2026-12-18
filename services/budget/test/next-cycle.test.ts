@@ -183,3 +183,54 @@ describe("approving the next draft", () => {
     expect(s.published.some((e) => e.type === "cycle.funds_requested")).toBe(false);
   });
 });
+
+describe("an unpublished draft announcement across promotion", () => {
+  it("still publishes cycle.draft_created once after the signed draft was approved", async () => {
+    const s = await seeded();
+    s.setNow(new Date("2026-03-23T09:00:00Z"));
+    let down = true;
+    const failing = createNextCycleDrafter({
+      store: s.store,
+      now: () => new Date("2026-03-23T09:00:00Z"),
+      newId: (() => {
+        let k = 0;
+        return () => `n-${++k}`;
+      })(),
+      publish: (e) => {
+        if (down) throw new Error("bus down");
+        s.published.push(e);
+      },
+    });
+    await expect(failing({ userId: "u1" })).rejects.toThrow("bus down");
+    const record = s.store.get("u1")!;
+    const next = record.nextDraft!;
+    record.cycle.state = "closed";
+    for (const a of record.accounts) a.emailNotificationsConfirmed = true;
+    await s.signed({
+      id: "ev-s",
+      type: "contract.signed",
+      occurredAt: "2026-03-23T09:05:00Z",
+      userId: "u1",
+      schemaVersion: 1,
+      payload: { contractId: "k2", cycleId: next.cycle.id, version: 1 },
+    } as EventEnvelope);
+    s.setNow(new Date("2026-03-30T09:00:00Z"));
+    const approved = await s.approver({
+      userId: "u1",
+      cycleId: next.cycle.id,
+      commitmentId: "k2",
+    });
+    expect(approved.ok).toBe(true);
+    expect(s.store.get("u1")!.nextDraft).toBeUndefined();
+
+    down = false;
+    await failing({ userId: "u1" });
+    await failing({ userId: "u1" });
+    const created = s.published.filter((e) => e.type === "cycle.draft_created");
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({
+      id: `draft-created-${next.cycle.id}`,
+      payload: { cycleId: next.cycle.id, sequence: next.cycle.sequence },
+    });
+  });
+});
