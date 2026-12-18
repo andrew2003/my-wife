@@ -19,14 +19,16 @@ export interface StoredQuestion {
   subjectRef?: string;
 }
 
+type MaybePromise<T> = T | Promise<T>;
+
 export interface QuestionStore {
   /** Returns false when a question with this id already exists (redelivery). */
-  create(record: StoredQuestion): boolean;
-  get(questionId: string): StoredQuestion | undefined;
+  create(record: StoredQuestion): MaybePromise<boolean>;
+  get(questionId: string): MaybePromise<StoredQuestion | undefined>;
   /** Atomic compare and set; returns false when the state was not `from`. */
-  transition(questionId: string, from: QuestionState[], to: QuestionState): boolean;
+  transition(questionId: string, from: QuestionState[], to: QuestionState): MaybePromise<boolean>;
   /** Questions currently in one of the given states. */
-  listByState(states: QuestionState[]): StoredQuestion[];
+  listByState(states: QuestionState[]): MaybePromise<StoredQuestion[]>;
 }
 
 export class InMemoryQuestionStore implements QuestionStore {
@@ -64,15 +66,15 @@ const OPEN_STATES: QuestionState[] = ["delivered", "delivered_inbox_only"];
  * Cancels the pending question about an anomaly that `budget` reports as resolved, for example
  * answered on the web, so a later tap is refused. Answered and expired questions are kept.
  */
-export function closeResolvedQuestion(store: QuestionStore, raw: unknown): void {
+export async function closeResolvedQuestion(store: QuestionStore, raw: unknown): Promise<void> {
   const parsed = parseEvent(raw);
   if (!parsed.success || parsed.data.type !== "anomaly.resolved") return;
   const { anomalyId } = parsed.data.payload as { anomalyId: string };
   const pending: QuestionState[] = ["created", ...OPEN_STATES];
-  for (const { userId, question, subjectRef } of store.listByState(pending)) {
+  for (const { userId, question, subjectRef } of await store.listByState(pending)) {
     if (userId !== parsed.data.userId || question.sourceService !== "budget") continue;
     if (subjectRef === `anomaly:${anomalyId}`) {
-      store.transition(question.id, pending, "cancelled");
+      await store.transition(question.id, pending, "cancelled");
     }
   }
 }
@@ -104,7 +106,7 @@ export class QuestionService {
       state: "created",
     };
     const record = { userId: event.userId, question, subjectRef: ask.subjectRef };
-    if (!this.deps.store.create(record)) return;
+    if (!(await this.deps.store.create(record))) return;
 
     const message: OutboundMessage = {
       id: `question-${question.id}`,
@@ -117,10 +119,10 @@ export class QuestionService {
     };
     try {
       await this.deps.deliver(event.userId, message, question);
-      this.deps.store.transition(question.id, ["created"], "delivered");
+      await this.deps.store.transition(question.id, ["created"], "delivered");
     } catch {
       // Chat delivery failed: the question stays usable from the web inbox.
-      this.deps.store.transition(question.id, ["created"], "delivered_inbox_only");
+      await this.deps.store.transition(question.id, ["created"], "delivered_inbox_only");
     }
   }
 
@@ -132,9 +134,9 @@ export class QuestionService {
   async expireDue(): Promise<number> {
     const now = this.deps.clock.now().getTime();
     let count = 0;
-    for (const { question } of this.deps.store.listByState(OPEN_STATES)) {
+    for (const { userId, question } of await this.deps.store.listByState(OPEN_STATES)) {
       if (now < Date.parse(question.expiresAt)) continue;
-      if (!this.deps.store.transition(question.id, OPEN_STATES, "expired")) continue;
+      if (!(await this.deps.store.transition(question.id, OPEN_STATES, "expired"))) continue;
       try {
         await this.deps.publish({
           name: "notify.question_expired",
@@ -143,11 +145,12 @@ export class QuestionService {
             sourceService: question.sourceService,
             kind: question.kind,
           }),
+          userId,
         });
         count += 1;
       } catch {
         // Release the claim so the next sweep retries the publish.
-        this.deps.store.transition(question.id, ["expired"], question.state);
+        await this.deps.store.transition(question.id, ["expired"], question.state);
       }
     }
     return count;
@@ -162,12 +165,12 @@ export class QuestionService {
     answeredAt: string = this.deps.clock.now().toISOString(),
     context?: PublishedEvent["context"],
   ): Promise<boolean> {
-    const record = this.deps.store.get(questionId);
+    const record = await this.deps.store.get(questionId);
     if (!record || record.userId !== userId) return false;
     const { question } = record;
     if (!question.options.some((o) => o.value === value)) return false;
     if (this.deps.clock.now().getTime() >= Date.parse(question.expiresAt)) return false;
-    if (!this.deps.store.transition(questionId, OPEN_STATES, "answered")) return false;
+    if (!(await this.deps.store.transition(questionId, OPEN_STATES, "answered"))) return false;
     try {
       await this.deps.publish({
         name: "notify.reply_received",
@@ -183,7 +186,7 @@ export class QuestionService {
       });
     } catch (err) {
       // Release the claim so a later tap can retry the publish.
-      this.deps.store.transition(questionId, ["answered"], question.state);
+      await this.deps.store.transition(questionId, ["answered"], question.state);
       throw err;
     }
     return true;

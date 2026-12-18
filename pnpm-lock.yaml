@@ -433,6 +433,9 @@ importers:
       '@my-wife/service-kit':
         specifier: workspace:*
         version: link:../../packages/service-kit
+      bullmq:
+        specifier: ^5
+        version: 5.81.6
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)

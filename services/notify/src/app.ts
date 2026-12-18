@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { AppConfig } from "@my-wife/config";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import {
@@ -9,6 +10,7 @@ import {
   PushSubscriptionRequestSchema,
   SyncActionItemsRequestSchema,
   type CommandDefinition,
+  EVENT_SCHEMA_VERSION,
   type EventEnvelope,
 } from "@my-wife/contracts";
 import type { ActionItemService } from "./action-items/action-item-service";
@@ -41,6 +43,8 @@ export type NotifyDeps = ServiceDeps & {
   inbox?: Inbox;
   /** Joins the question of a question message; defaults to an in-memory store. */
   questionStore?: QuestionStore;
+  /** Sends an event to the bus; without it replies and expiry are not announced. */
+  publish?: (event: EventEnvelope) => Promise<void>;
   /** The user's command definitions (built-ins with overrides plus custom); enables autocomplete. */
   commandSource?: (userId: string) => Promise<CommandDefinition[]>;
   /** Time is a parameter so it can be simulated; defaults to the system clock. */
@@ -99,8 +103,19 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     store: questionStore,
     clock: { now: deps.now ?? (() => new Date()) },
     defaultLocale: config.uiLanguage,
-    // Only replies and expiry publish; neither runs through this instance yet.
-    publish: async () => {},
+    publish: async (event) => {
+      if (!deps.publish) return;
+      const userId = event.userId ?? event.context?.userId;
+      if (!userId) throw new Error(`${event.name} has no owner to publish for`);
+      await deps.publish({
+        id: randomUUID(),
+        type: event.name,
+        occurredAt: (deps.now ?? (() => new Date()))().toISOString(),
+        userId,
+        schemaVersion: EVENT_SCHEMA_VERSION,
+        payload: event.payload,
+      } as EventEnvelope);
+    },
     deliver: async (userId, message) => {
       await inbox.add(userId, { message, pendingDigest: false });
       // Thrown so the question is marked inbox only until a chat channel is wired.
@@ -108,14 +123,15 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     },
   });
   app.decorate("onAsk", async (event: EventEnvelope) => questions.handleEvent(event));
+  app.decorate("runQuestionExpiry", async () => questions.expireDue());
   app.decorate("onAnomalyResolved", async (event: EventEnvelope) =>
     closeResolvedQuestion(questionStore, event),
   );
   {
-    const questionOf = (userId: string, entry: InboxEntry) => {
+    const questionOf = async (userId: string, entry: InboxEntry) => {
       const { id, class: cls } = entry.message;
       if (cls !== "question" || !id.startsWith(QUESTION_MESSAGE_PREFIX)) return null;
-      const record = questionStore.get(id.slice(QUESTION_MESSAGE_PREFIX.length));
+      const record = await questionStore.get(id.slice(QUESTION_MESSAGE_PREFIX.length));
       return record && record.userId === userId ? record.question : null;
     };
 
@@ -147,21 +163,25 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       const page = await inbox.page(userId, {
         limit: q.limit,
         after,
-        accept: (entry) => {
+        accept: async (entry) => {
           if (q.service !== undefined && entry.message.sourceService !== q.service) return false;
           if (q.class !== undefined && entry.message.class !== q.class) return false;
-          if (q.state !== undefined && questionOf(userId, entry)?.state !== q.state) return false;
+          if (q.state !== undefined && (await questionOf(userId, entry))?.state !== q.state) {
+            return false;
+          }
           return true;
         },
       });
-      const items = page.items.map((entry) => ({
-        id: entry.message.id,
-        class: entry.message.class,
-        messageKey: entry.message.message.key,
-        params: entry.message.message.params,
-        question: questionOf(userId, entry),
-        createdAt: entry.message.createdAt,
-      }));
+      const items = await Promise.all(
+        page.items.map(async (entry) => ({
+          id: entry.message.id,
+          class: entry.message.class,
+          messageKey: entry.message.message.key,
+          params: entry.message.message.params,
+          question: await questionOf(userId, entry),
+          createdAt: entry.message.createdAt,
+        })),
+      );
       const last = page.items[page.items.length - 1];
       const nextCursor =
         page.next === null || !last
@@ -384,6 +404,7 @@ declare module "fastify" {
   interface FastifyInstance {
     /** Consumer of `ask.*`; creates the question once per question id. Wired by main.ts. */
     onAsk: (event: EventEnvelope) => Promise<void>;
+    runQuestionExpiry: () => Promise<number>;
     /** Consumer of `anomaly.resolved`; closes the pending chat question. Wired by main.ts. */
     onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
   }

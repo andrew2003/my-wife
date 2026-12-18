@@ -58,6 +58,8 @@ export interface PublishedEvent {
   payload: unknown;
   /** Chat context of inbound events; not part of the contract payload. */
   context?: ChatContext;
+  /** The owner of events that no chat context belongs to, such as an expired question. */
+  userId?: string;
 }
 
 /** Image bytes handed to the caller; notify never stores them. */

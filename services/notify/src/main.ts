@@ -1,4 +1,5 @@
 import { loadConfig, servicePort } from "@my-wife/config";
+import type { EventEnvelope } from "@my-wife/contracts";
 import { connectNats, createDb, subject } from "@my-wife/service-kit";
 import { createActionItemService } from "./action-items/action-item-service";
 import { createApp, SERVICE_NAME } from "./app";
@@ -8,6 +9,8 @@ import { startNotifyConsumer } from "./consumer";
 import { migrate } from "./migrate";
 import { createDrizzlePushStore } from "./push/drizzle-push-store";
 import { createPushFromEnv } from "./push/wiring";
+import { createDrizzleQuestionStore } from "./questions/drizzle-question-store";
+import { startQuestionExpiryScheduler } from "./questions/expiry-scheduler";
 
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
@@ -44,7 +47,18 @@ const push =
     now: () => new Date(),
     log: (msg) => console.log(JSON.stringify({ service: SERVICE_NAME, msg })),
   });
-const app = await createApp(config, { nats, actionItems, push, ...channels });
+const publish = async (event: EventEnvelope) =>
+  nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event));
+// Questions are kept in PostgreSQL so a pending question survives a restart.
+const questionStore = database && createDrizzleQuestionStore(database.db);
+const app = await createApp(config, {
+  nats,
+  actionItems,
+  push,
+  publish,
+  questionStore,
+  ...channels,
+});
 if (!channels) app.log.warn("SECRETS_MASTER_KEY is not set; chat channels are disabled");
 if (!push) app.log.warn("web push is not configured; push routes answer notify.push_unavailable");
 const consumer = await startNotifyConsumer({
@@ -53,12 +67,23 @@ const consumer = await startNotifyConsumer({
   handlers: app,
   log: app.log,
 });
+// Expires questions past their deadline; needs the question table, so only with the database.
+const questionExpiry = questionStore
+  ? startQuestionExpiryScheduler({
+      redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
+      keyPrefix: config.natsSubjectPrefix,
+      run: app.runQuestionExpiry,
+      now: () => new Date(),
+      log: app.log,
+    })
+  : undefined;
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     consumer.stop();
-    void consumer.done
+    void (questionExpiry?.stop() ?? Promise.resolve())
+      .then(() => consumer.done)
       .then(() => app.close())
       .then(() => nats.drain())
       .then(() => database?.close());
