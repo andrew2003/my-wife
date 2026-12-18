@@ -21,6 +21,7 @@ export function createProductionDeps(opts: {
   const budgetUrl = env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`;
   return {
     nats,
+    evidenceSealKey: evidenceSealKey(config.secretsMasterKey),
     ...opts.stores,
     // A fault is final, and a week is computed, only once the fault events and the incident
     // events stored up to then are both read.
@@ -37,4 +38,12 @@ export function createProductionDeps(opts: {
     publish: (event) =>
       nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event)),
   };
+}
+
+/** The deployment master key seals evidence files; without it evidence is refused, never stored clear. */
+function evidenceSealKey(masterKey: string | undefined): Buffer | undefined {
+  if (!masterKey) return undefined;
+  const key = Buffer.from(masterKey, "base64");
+  if (key.length !== 32) throw new Error("SECRETS_MASTER_KEY must be 32 bytes, base64-encoded");
+  return key;
 }
