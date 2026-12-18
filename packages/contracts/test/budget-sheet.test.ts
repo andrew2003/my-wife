@@ -113,6 +113,14 @@ describe("plan checks response (B-79)", () => {
     link: { tab: "categories", entityId: "cat-1", field: "bankAccountId" },
   };
 
+  it.each(["cycle", "categories", "accounts", "rules"])("accepts a link to the %s tab", (tab) => {
+    const body = {
+      ok: true,
+      data: { ok: false, problems: [{ ...problem, link: { ...problem.link, tab } }] },
+    };
+    expect(PlanChecksResponseSchema.parse(body)).toEqual(body);
+  });
+
   it("accepts a plan with one problem", () => {
     const body = { ok: true, data: { ok: false, problems: [problem] } };
     expect(PlanChecksResponseSchema.parse(body)).toEqual(body);

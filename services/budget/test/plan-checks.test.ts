@@ -47,6 +47,8 @@ describe("validatePlan", () => {
       field: string;
       /** Index of the category the link must point to; omitted for a whole-section link. */
       category?: number;
+      /** Set to link to the penalty savings account instead of a category. */
+      account?: "penalty_savings";
     }[];
   }[] = [
     {
@@ -97,7 +99,10 @@ describe("validatePlan", () => {
       mutate: (r) => {
         r.plan!.weekLimitsVnd[0]! = -1;
       },
-      expected: [{ code: "invalid_amount", tab: "cycle", field: "weekLimitsVnd" }],
+      expected: [
+        { code: "invalid_amount", tab: "cycle", field: "weekLimitsVnd" },
+        { code: "week_limits_below_total", tab: "cycle", field: "weekLimitsVnd" },
+      ],
     },
     {
       name: "a fractional week limit",
@@ -107,6 +112,83 @@ describe("validatePlan", () => {
       expected: [
         { code: "invalid_amount", tab: "cycle", field: "weekLimitsVnd" },
         { code: "week_limits_exceed_total", tab: "cycle", field: "weekLimitsVnd" },
+      ],
+    },
+    {
+      name: "week limits below the cycle total",
+      mutate: (r) => {
+        r.plan!.weekLimitsVnd[0]! -= 1_000;
+      },
+      expected: [{ code: "week_limits_below_total", tab: "cycle", field: "weekLimitsVnd" }],
+    },
+    {
+      name: "a week at zero",
+      mutate: (r) => {
+        const w = r.plan!.weekLimitsVnd;
+        w[1]! += w[0]!;
+        w[0]! = 0;
+      },
+      expected: [{ code: "week_limit_zero", tab: "cycle", field: "weekLimitsVnd" }],
+    },
+    {
+      name: "a category at zero",
+      mutate: (r) => {
+        r.plan!.totalVnd -= r.categories[1]!.cycleLimitVnd;
+        r.plan!.weekLimitsVnd[3]! -= r.categories[1]!.cycleLimitVnd;
+        r.categories[1]!.cycleLimitVnd = 0;
+      },
+      expected: [
+        { code: "category_amount_zero", tab: "categories", field: "cycleLimitVnd", category: 1 },
+      ],
+    },
+    {
+      name: "a missing category code",
+      mutate: (r) => {
+        r.categories[1]!.shortCode = " ";
+      },
+      expected: [
+        { code: "category_code_missing", tab: "categories", field: "shortCode", category: 1 },
+      ],
+    },
+    {
+      name: "a duplicate category code (case-insensitive)",
+      mutate: (r) => {
+        r.categories[1]!.shortCode = r.categories[0]!.shortCode.toLowerCase();
+      },
+      expected: [
+        { code: "category_code_duplicate", tab: "categories", field: "shortCode", category: 0 },
+        { code: "category_code_duplicate", tab: "categories", field: "shortCode", category: 1 },
+      ],
+    },
+    {
+      name: "a reserved category code",
+      mutate: (r) => {
+        r.categories[2]!.shortCode = "mw";
+      },
+      expected: [
+        { code: "category_code_reserved", tab: "categories", field: "shortCode", category: 2 },
+      ],
+    },
+    {
+      name: "no want category",
+      mutate: (r) => {
+        for (const c of r.categories) if (c.priority === "want") c.priority = "need";
+      },
+      expected: [{ code: "no_want_category", tab: "rules", field: "wantDeductionOrder" }],
+    },
+    {
+      name: "a penalty savings account managing a category",
+      mutate: (r) => {
+        const acc = r.accounts.find((a) => a.kind === "penalty_savings")!;
+        r.categories[0]!.bankAccountId = acc.id;
+      },
+      expected: [
+        {
+          code: "penalty_savings_manages_category",
+          tab: "accounts",
+          field: "categories",
+          account: "penalty_savings",
+        },
       ],
     },
     {
@@ -135,17 +217,50 @@ describe("validatePlan", () => {
       const e = expected[i]!;
       expect(p.link.tab).toBe(e.tab);
       expect(p.link.field).toBe(e.field);
-      expect(p.link.entityId).toBe(
-        e.category === undefined ? null : record.categories[e.category]!.id,
-      );
+      const expectedId = e.account
+        ? record.accounts.find((a) => a.kind === e.account)!.id
+        : e.category === undefined
+          ? null
+          : record.categories[e.category]!.id;
+      expect(p.link.entityId).toBe(expectedId);
       expect(p.messageKey).toBe(`budget.plan_check.${p.code}`);
     });
   });
 
-  it("allows week limits below the cycle total", async () => {
+  it("passes the penalties category at 0 on the penalty savings account", async () => {
     const { record } = await draft();
-    record.plan!.weekLimitsVnd[0]! -= 1_000;
+    const fund = record.categories.find((c) => c.key === "penalties")!;
+    const account = record.accounts.find((a) => a.kind === "penalty_savings")!;
+    expect(fund.cycleLimitVnd).toBe(0);
+    expect(fund.bankAccountId).toBe(account.id);
     expect(validatePlan(record)).toEqual({ ok: true, problems: [] });
+  });
+
+  it("a total of zero lists the total, every week and every category at zero", async () => {
+    const { record } = await draft();
+    record.plan!.totalVnd = 0;
+    record.plan!.weekLimitsVnd = record.plan!.weekLimitsVnd.map(() => 0);
+    for (const c of record.categories) c.cycleLimitVnd = 0;
+    const result = validatePlan(record);
+    expect(result.ok).toBe(false);
+    expect(result.problems.map((p) => p.code)).toEqual([
+      "total_zero",
+      ...record.plan!.weekLimitsVnd.map(() => "week_limit_zero"),
+      // The built-in penalties category starts at 0 by design.
+      ...record.categories.filter((c) => c.key !== "penalties").map(() => "category_amount_zero"),
+    ]);
+    expect(result.problems.find((p) => p.code === "week_limit_zero")!.params).toEqual({ week: 1 });
+  });
+
+  it("every link points to one of the four tabs", async () => {
+    const { record } = await draft();
+    record.plan!.totalVnd = 0;
+    record.categories[0]!.shortCode = "";
+    for (const c of record.categories) if (c.priority === "want") c.priority = "need";
+    record.categories[1]!.bankAccountId = "missing";
+    for (const p of validatePlan(record).problems) {
+      expect(["cycle", "categories", "accounts", "rules"]).toContain(p.link.tab);
+    }
   });
 
   it("lists every problem, not just the first", async () => {

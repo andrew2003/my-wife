@@ -103,7 +103,7 @@ export const PlanProblemSchema = z.object({
   messageKey: z.string().regex(/^budget\.plan_check\./),
   params: z.record(z.union([z.string(), z.number()])),
   link: z.object({
-    tab: z.enum(["cycle", "categories"]),
+    tab: z.enum(["cycle", "categories", "accounts", "rules"]),
     entityId: IdSchema.nullable(),
     field: z.string().min(1),
   }),

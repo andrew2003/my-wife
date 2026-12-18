@@ -21,5 +21,14 @@
   "budget.plan_check.plan_missing": "Kế hoạch chu kỳ chưa có tổng.",
   "budget.plan_check.invalid_amount": "Số tiền phải là số nguyên VND, từ 0 trở lên.",
   "budget.plan_check.week_limits_exceed_total": "Tổng hạn mức các tuần là {actualVnd} VND, vượt tổng của chu kỳ là {expectedVnd} VND.",
+  "budget.plan_check.total_zero": "Tổng của chu kỳ là 0 VND.",
+  "budget.plan_check.week_limits_below_total": "Tổng hạn mức các tuần là {actualVnd} VND, thấp hơn tổng của chu kỳ là {expectedVnd} VND.",
+  "budget.plan_check.week_limit_zero": "Tuần {week} có hạn mức 0 VND.",
+  "budget.plan_check.category_amount_zero": "Danh mục {category} có số tiền 0 VND.",
+  "budget.plan_check.category_code_missing": "Danh mục {category} chưa có mã chuyển khoản.",
+  "budget.plan_check.category_code_duplicate": "Danh mục {category} dùng mã chuyển khoản {code}, trùng với một danh mục khác.",
+  "budget.plan_check.category_code_reserved": "Danh mục {category} dùng mã chuyển khoản dành riêng {code}.",
+  "budget.plan_check.no_want_category": "Chưa có danh mục Muốn, nên tiền phạt không có nơi để trừ.",
+  "budget.plan_check.penalty_savings_manages_category": "Tài khoản tiết kiệm tiền phạt {account} đang quản lý một danh mục.",
   "budget.sheet.new_category": "Danh mục mới"
 }

@@ -1,4 +1,5 @@
 import type { SampleBudgetRecord } from "./onboarding";
+import { RESERVED_SHORT_CODES } from "./transfer-codes";
 
 /** Every kind of problem the checks box can list (spec 60-web section 7). */
 export const PLAN_PROBLEM_CODES = [
@@ -8,12 +9,21 @@ export const PLAN_PROBLEM_CODES = [
   "week_limits_exceed_total",
   "category_without_account",
   "category_name_empty",
+  "total_zero",
+  "week_limits_below_total",
+  "week_limit_zero",
+  "category_amount_zero",
+  "category_code_missing",
+  "category_code_duplicate",
+  "category_code_reserved",
+  "no_want_category",
+  "penalty_savings_manages_category",
 ] as const;
 export type PlanProblemCode = (typeof PLAN_PROBLEM_CODES)[number];
 
 /** Where the web jumps to: a sheet section, an optional row and the field. */
 export interface PlanProblemLink {
-  tab: "cycle" | "categories";
+  tab: "cycle" | "categories" | "accounts" | "rules";
   /** The row, or null when the problem is about the section as a whole. */
   entityId: string | null;
   field: string;
@@ -32,6 +42,9 @@ export interface PlanChecks {
   ok: boolean;
   problems: PlanProblem[];
 }
+
+/** Sample key of the built-in category that collects penalty money. */
+const PENALTY_CATEGORY_KEY = "penalties";
 
 const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);
 
@@ -55,22 +68,24 @@ export function validatePlan(
     if (!validVnd(plan.totalVnd)) {
       add("invalid_amount", { tab: "cycle", entityId: null, field: "totalVnd" });
     }
+    if (plan.totalVnd === 0) {
+      add("total_zero", { tab: "cycle", entityId: null, field: "totalVnd" });
+    }
+    const weekLink = { tab: "cycle", entityId: null, field: "weekLimitsVnd" } as const;
     plan.weekLimitsVnd.forEach((v, i) => {
-      if (!validVnd(v)) {
-        add(
-          "invalid_amount",
-          { tab: "cycle", entityId: null, field: "weekLimitsVnd" },
-          { week: i + 1 },
-        );
-      }
+      if (!validVnd(v)) add("invalid_amount", weekLink, { week: i + 1 });
+      else if (v === 0) add("week_limit_zero", weekLink, { week: i + 1 });
     });
-    // Week limits are capped by the cycle total: only a sum above it is a problem.
+    // The weeks must add up exactly to the cycle total (spec 60-web section 7, ADR 0103).
     const weeksTotal = sum(plan.weekLimitsVnd);
-    if (weeksTotal > plan.totalVnd) {
+    if (weeksTotal !== plan.totalVnd) {
       add(
-        "week_limits_exceed_total",
-        { tab: "cycle", entityId: null, field: "weekLimitsVnd" },
-        { expectedVnd: plan.totalVnd, actualVnd: weeksTotal },
+        weeksTotal > plan.totalVnd ? "week_limits_exceed_total" : "week_limits_below_total",
+        weekLink,
+        {
+          expectedVnd: plan.totalVnd,
+          actualVnd: weeksTotal,
+        },
       );
     }
     const categoriesTotal = sum(record.categories.map((c) => c.cycleLimitVnd));
@@ -84,13 +99,43 @@ export function validatePlan(
   }
 
   const accountIds = new Set(record.accounts.map((a) => a.id));
+  const penaltySavingsIds = new Set(
+    record.accounts.filter((a) => a.kind === "penalty_savings").map((a) => a.id),
+  );
+  const codeCounts = new Map<string, number>();
   for (const c of record.categories) {
+    const code = c.shortCode.trim().toUpperCase();
+    if (code !== "") codeCounts.set(code, (codeCounts.get(code) ?? 0) + 1);
+  }
+  const penaltyManaged = new Set<string>();
+  for (const c of record.categories) {
+    // The built-in penalties category lives on the penalty savings account and starts at 0: it
+    // receives penalty money and is not planned spending, so it is exempt from those two checks.
+    const isPenaltyFund = c.key === PENALTY_CATEGORY_KEY;
     if (c.name.trim() === "") {
       add("category_name_empty", { tab: "categories", entityId: c.id, field: "name" });
     }
     if (!validVnd(c.cycleLimitVnd)) {
       add("invalid_amount", { tab: "categories", entityId: c.id, field: "cycleLimitVnd" });
     }
+    if (!isPenaltyFund && c.cycleLimitVnd === 0) {
+      add(
+        "category_amount_zero",
+        { tab: "categories", entityId: c.id, field: "cycleLimitVnd" },
+        { category: c.name },
+      );
+    }
+    const code = c.shortCode.trim().toUpperCase();
+    const codeLink = { tab: "categories", entityId: c.id, field: "shortCode" } as const;
+    if (code === "") {
+      add("category_code_missing", codeLink, { category: c.name });
+    } else if (RESERVED_SHORT_CODES.includes(code)) {
+      add("category_code_reserved", codeLink, { category: c.name, code });
+    } else if ((codeCounts.get(code) ?? 0) > 1) {
+      add("category_code_duplicate", codeLink, { category: c.name, code });
+    }
+    if (!isPenaltyFund && penaltySavingsIds.has(c.bankAccountId))
+      penaltyManaged.add(c.bankAccountId);
     if (!accountIds.has(c.bankAccountId)) {
       add(
         "category_without_account",
@@ -98,6 +143,19 @@ export function validatePlan(
         { category: c.name },
       );
     }
+  }
+  for (const a of record.accounts) {
+    if (penaltyManaged.has(a.id)) {
+      add(
+        "penalty_savings_manages_category",
+        { tab: "accounts", entityId: a.id, field: "categories" },
+        { account: a.name },
+      );
+    }
+  }
+  // Penalties are deducted only from want categories, so the rules need at least one.
+  if (!record.categories.some((c) => c.priority === "want")) {
+    add("no_want_category", { tab: "rules", entityId: null, field: "wantDeductionOrder" });
   }
   return { ok: problems.length === 0, problems };
 }
