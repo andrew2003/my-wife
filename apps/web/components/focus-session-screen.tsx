@@ -12,6 +12,7 @@ import { loadEndSoundSettings, createEndSound, type EndSound } from "../lib/end-
 import {
   finishEarlyTask,
   focusState,
+  frozenRemaining,
   loadFocusBlock,
   loadFocusSettings,
   loadSummary,
@@ -312,7 +313,11 @@ export function FocusSessionScreen(props: {
     session?.durationMinutes ??
     settings?.workMinutes ??
     SETTINGS["schedule.pomodoro_work_minutes"].default;
-  const shownRemaining = session && !ended ? remaining : workMinutes * 60;
+  // The canvas stops the clock and the ring while the urgent prompt is open.
+  const held = useRef<number | null>(null);
+  held.current = frozenRemaining(held.current, away, remaining);
+  const clockRemaining = held.current ?? remaining;
+  const shownRemaining = session && !ended ? clockRemaining : workMinutes * 60;
   const idleBlock = block ?? { pomodoroIndex: 1, pomodoroCount: 1 };
   const index = session?.pomodoroIndex ?? idleBlock.pomodoroIndex;
   const count = session?.pomodoroCount ?? idleBlock.pomodoroCount;
@@ -333,9 +338,9 @@ export function FocusSessionScreen(props: {
       block={block}
       reducedMonitoring={reduced}
       clockText={formatRemaining(shownRemaining)}
-      fraction={session && !ended ? ringFraction(remaining, workMinutes) : 1}
+      fraction={session && !ended ? ringFraction(clockRemaining, workMinutes) : 1}
       workMinutes={workMinutes}
-      pomodoroPercent={session ? blockPercent(index, count, remaining, workMinutes) : 0}
+      pomodoroPercent={session ? blockPercent(index, count, clockRemaining, workMinutes) : 0}
       pomodoroText={`${index} / ${count}`}
       distractions={summary?.distractions ?? 0}
       faultPoints={summary?.faultPoints ?? 0}

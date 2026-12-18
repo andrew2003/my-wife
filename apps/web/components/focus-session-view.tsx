@@ -56,7 +56,7 @@ export interface FocusSessionViewProps {
   presence: SignalValue;
   tabOpen: SignalValue;
   switches: Record<SwitchId, boolean>;
-  /** True while the camera is running: its video replaces the note in the frame. */
+  /** True while the camera is running on the device. The frame never shows its video. */
   cameraLive?: boolean;
   /** The video element, supplied by the screen. */
   camera: ReactNode;
@@ -204,7 +204,9 @@ export function FocusSessionView(props: FocusSessionViewProps) {
                   {props.log.length === 0 ? (
                     <div className="focus-log-row focus-log-info">
                       <span className="focus-log-time">--:--:--</span>
-                      <span>{t(state === "ended" ? "focus.log.empty_ended" : "focus.log.empty")}</span>
+                      <span>
+                        {t(state === "ended" ? "focus.log.empty_ended" : "focus.log.empty")}
+                      </span>
                     </div>
                   ) : (
                     props.log.map((line, i) => (
@@ -302,8 +304,10 @@ export function FocusSessionView(props: FocusSessionViewProps) {
                     <button
                       type="button"
                       className="focus-button focus-button-primary focus-button-small"
-                      disabled={props.leaveReason.trim() === ""}
-                      onClick={props.onSendLeave}
+                      aria-disabled={props.leaveReason.trim() === "" ? true : undefined}
+                      onClick={() => {
+                        if (props.leaveReason.trim() !== "") props.onSendLeave();
+                      }}
                     >
                       {t("focus.leave.send")}
                     </button>
@@ -384,25 +388,21 @@ export function FocusSessionView(props: FocusSessionViewProps) {
                 </div>
                 <div role="img" aria-label={t("focus.camera.frame")} className="focus-frame">
                   {props.camera}
-                  {live ? null : (
-                    <>
-                      <svg
-                        width="40"
-                        height="40"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <rect x="3" y="6" width="13" height="12" rx="3" />
-                        <path d="M16 10l5-3v10l-5-3z" />
-                      </svg>
-                      <span className="focus-frame-note">{t(cam.note)}</span>
-                    </>
-                  )}
+                  <svg
+                    width="40"
+                    height="40"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="3" y="6" width="13" height="12" rx="3" />
+                    <path d="M16 10l5-3v10l-5-3z" />
+                  </svg>
+                  <span className="focus-frame-note">{t(cam.note)}</span>
                 </div>
                 <p className="focus-privacy">{t("focus.privacy")}</p>
                 <div className="focus-signals">

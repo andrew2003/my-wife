@@ -39,6 +39,19 @@ export function focusState(input: {
   return session.phase === "break" ? "break" : "focusing";
 }
 
+/**
+ * While the urgent prompt is open the canvas stops the clock and the ring where they were. The
+ * server clock goes on; the screen only holds its picture until the prompt closes.
+ */
+export function frozenRemaining(
+  held: number | null,
+  away: boolean,
+  remaining: number,
+): number | null {
+  if (!away) return null;
+  return held ?? remaining;
+}
+
 export interface StateView {
   /** Locale keys of the state chip, the clock note and the camera chip and note. */
   chip: string;

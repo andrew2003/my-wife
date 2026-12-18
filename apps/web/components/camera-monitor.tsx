@@ -183,7 +183,7 @@ export function CameraMonitor(props: {
         ref={video}
         muted
         playsInline
-        hidden={!embedded || state !== "running"}
+        hidden={!embedded}
         className={embedded ? "focus-video" : undefined}
       />
       {state === "idle" && !embedded && (

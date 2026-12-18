@@ -15,6 +15,7 @@ import {
   cameraView,
   finishEarlyTask,
   focusState,
+  frozenRemaining,
   loadFocusBlock,
   loadFocusSettings,
   loadSummary,
@@ -545,9 +546,13 @@ describe("FocusSessionView", () => {
   it("shows the leave form with Send disabled while the reason is empty", () => {
     const html = render({ state: "focusing", leaveOpen: true });
     expect(html).toContain(en["focus.leave.label"]);
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>[^<]*Send reason and stop the session/);
+    // The canvas button is drawn like any other and does nothing while the field is empty.
+    expect(html).toMatch(
+      /<button[^>]*aria-disabled="true"[^>]*>[^<]*Send reason and stop the session/,
+    );
+    expect(html).not.toMatch(/<button[^>]*[ ]disabled[^>]*>[^<]*Send reason and stop the session/);
     const filled = render({ state: "focusing", leaveOpen: true, leaveReason: "meeting" });
-    expect(filled).not.toMatch(/<button[^>]*disabled[^>]*>[^<]*Send reason and stop the session/);
+    expect(filled).not.toMatch(/aria-disabled[^>]*>[^<]*Send reason and stop the session/);
   });
   it("urgent prompt: heading by signal, countdown, four reason chips, no text field", () => {
     const html = render({
@@ -616,6 +621,46 @@ describe("FocusSessionView", () => {
   });
   it("never renders a video or an image outside the camera slot", () => {
     expect(render()).not.toMatch(/<img|<canvas/);
+  });
+});
+
+describe("camera frame (Q-0031, option A)", () => {
+  it("never shows video: the icon and the caption stay while the camera runs", () => {
+    for (const state of ["focusing", "paused", "away"] as const) {
+      const html = render({ state, cameraLive: true, presence: state === "away" ? "no" : "yes" });
+      expect(html).toContain('class="focus-frame-note"');
+      expect(html).toContain('viewBox="0 0 24 24"');
+    }
+    expect(render({ state: "paused", cameraLive: true })).toContain(en["focus.camera.note.paused"]);
+  });
+  it("the on-device video element is not visible", () => {
+    const css = readFileSync(new URL("../app/focus.css", import.meta.url), "utf8");
+    const rule = css.match(/\.focus-video \{[^}]*\}/)?.[0] ?? "";
+    expect(rule).toContain("opacity: 0");
+    expect(rule).toContain("pointer-events: none");
+    const src = readFileSync(new URL("../components/camera-monitor.tsx", import.meta.url), "utf8");
+    expect(src).not.toContain('hidden={!embedded || state !== "running"}');
+  });
+});
+
+describe("frozenRemaining", () => {
+  it("holds the value from the moment the urgent prompt opens until it closes", () => {
+    expect(frozenRemaining(null, false, 600)).toBeNull();
+    expect(frozenRemaining(null, true, 600)).toBe(600);
+    expect(frozenRemaining(600, true, 590)).toBe(600);
+    expect(frozenRemaining(600, false, 570)).toBeNull();
+  });
+});
+
+describe("focus.css against the canvas", () => {
+  const css = readFileSync(new URL("../app/focus.css", import.meta.url), "utf8");
+  it("keeps the canvas column bases and the 56 px clock at every width", () => {
+    expect(css).not.toMatch(/flex-basis:\s*378px/);
+    expect(css).not.toMatch(/\.focus-time \{\s*font-size:\s*38px/);
+  });
+  it("the back link never wraps or shrinks", () => {
+    expect(css.match(/\.focus-back \{[^}]*\}/)?.[0]).toMatch(/flex-shrink:\s*0/);
+    expect(css.match(/\.focus-back \{[^}]*\}/)?.[0]).toMatch(/white-space:\s*nowrap/);
   });
 });
 
