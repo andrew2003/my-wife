@@ -21,6 +21,7 @@ import {
   type ActionItemReport,
   type EventEnvelope,
   LeaveRequestSchema,
+  StopSessionRequestSchema,
   DayOffParamsSchema,
   DayOffRequestSchema,
 } from "@my-wife/contracts";
@@ -982,7 +983,14 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   app.post("/sessions/:id/stop", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    const res = await stopSession(sessionDeps, userId, (req.params as { id: string }).id);
+    const body = StopSessionRequestSchema.safeParse(req.body ?? {});
+    if (!body.success) return fail(reply, 400, "schedule.invalid_request");
+    const res = await stopSession(
+      sessionDeps,
+      userId,
+      (req.params as { id: string }).id,
+      body.data.reason,
+    );
     if (!res.ok) return fail(reply, 404, "schedule.session_not_found");
     return { ok: true, data: { session: viewSession(res.session, now()) } };
   });

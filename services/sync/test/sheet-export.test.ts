@@ -61,6 +61,8 @@ const block = (name: string) => ({
     endsAt: "2026-12-16T03:00:00.000Z",
     minutesLate: 5,
     routine: null,
+    pomodoroIndex: null,
+    pomodoroCount: null,
   },
 });
 const day = (date: string, name = "Write") => ({ date, dayOff: false, blocks: [block(name)] });

@@ -41,6 +41,8 @@ export function block(spec: BlockSpec = {}): DayBlock {
       endsAt: utc(end),
       minutesLate: spec.minutesLate ?? null,
       routine: spec.routine ?? null,
+      pomodoroIndex: null,
+      pomodoroCount: null,
     },
   };
 }

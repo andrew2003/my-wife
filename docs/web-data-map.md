@@ -376,7 +376,8 @@ Artboard: `Focus`.
 | Start | `POST /api/monitor/sessions/start` | `MonitorStartSessionRequestSchema`, `MonitorStartSessionResponseSchema` | monitor | OK |
 | Pause, resume the clock (also pauses monitoring, ADR 0087) | `POST /api/sessions/:id/pause`, `POST /api/sessions/:id/resume` | `PauseSessionResponseSchema`, `ResumeSessionResponseSchema` `data.session`; 409 `PAUSE_SESSION_ERROR_CODES`, `RESUME_SESSION_ERROR_CODES` | schedule | OK (MW-443) |
 | Running pause shown after a reload | `GET /api/sessions/:id` | `SessionViewSchema` `pause` | schedule | OK (UI state: MW-441 #1050) |
-| Finish | `POST /api/sessions/:id/stop`, `POST /api/monitor/sessions/:id/end` | `StopSessionResponseSchema`, `MonitorEndSessionResponseSchema` | schedule, monitor | OK (ADR 0091) |
+| Start the work clock | `POST /api/sessions/start` | `StartSessionRequestSchema`, `StartSessionResponseSchema` | schedule | OK (ADR 0094) |
+| Finish, with the stop reason | `POST /api/sessions/:id/stop`, `POST /api/monitor/sessions/:id/end` | `StopSessionRequestSchema` `reason`, `StopSessionResponseSchema` `stopReason`, `MonitorEndSessionResponseSchema` | schedule, monitor | OK (ADR 0091, 0094) |
 | Leave with a reason | `POST /api/tasks/:id/leave` | schema missing | schedule | C |
 | Heartbeat and presence signal | `POST /api/monitor/heartbeat` | `HeartbeatRequestSchema`, `HeartbeatResponseSchema` | monitor | OK |
 | Distraction count, fault points of this session, session log | none | none | monitor | R (gap B-19) |

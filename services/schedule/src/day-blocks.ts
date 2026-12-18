@@ -9,6 +9,7 @@ import {
   type RoutineStore,
 } from "./routines";
 import { planRoutineBlocks, wakeTimeOf } from "./routine-blocks";
+import { pomodoroCount, resolvePomodoroSettings } from "./pomodoro";
 import { completedNaturally, type WorkSession } from "./sessions";
 import type { WakeStore } from "./wake";
 import type { TimetableRow } from "./timetable-rows";
@@ -150,6 +151,9 @@ export interface DayBlockOccurrence {
   endsAt: string;
   minutesLate: number | null;
   routine: { routineId: string; checkinKind: BlockCheckinKind; reminderAt: string | null } | null;
+  /** Pomodoro the block is at and how many it holds; null with no plan task (ADR 0094). */
+  pomodoroIndex: number | null;
+  pomodoroCount: number | null;
 }
 
 /** Adds the occurrence (ids, state, lateness, routine facts) to each block of one local day. */
@@ -210,6 +214,8 @@ export function buildDayBlocks(
           state,
           ...base,
           minutesLate,
+          pomodoroIndex: null,
+          pomodoroCount: null,
           routine: {
             routineId: routine.routineId,
             checkinKind: routine.checkinKind,
@@ -245,9 +251,26 @@ export function buildDayBlocks(
       task: task ? { state: task.state, startedAtMs: first, finishedEarly } : null,
       leave: !!task && leaves.some((l) => l.taskId === task.id),
     });
+    // The next pomodoro is the one after the completed ones; the count never falls below it.
+    const index = task ? sessions.filter(completedNaturally).length + 1 : null;
+    const count =
+      task && index !== null
+        ? Math.max(
+            index,
+            pomodoroCount(task.estimatedMinutes, resolvePomodoroSettings(raw).workMinutes),
+          )
+        : null;
     return {
       ...row,
-      occurrence: { id: task?.id ?? null, state, ...base, minutesLate, routine: null },
+      occurrence: {
+        id: task?.id ?? null,
+        state,
+        ...base,
+        minutesLate,
+        routine: null,
+        pomodoroIndex: index,
+        pomodoroCount: count,
+      },
     };
   });
 }
