@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { createApp } from "../src/app";
+import { InMemoryContractStore, stubContractSummary } from "../src/contract";
+import { InMemoryCycleContractStore } from "../src/cycle-contract";
 import { InMemoryPenaltyStore } from "../src/penalty";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
@@ -18,8 +20,22 @@ const event = (type: string, payload: unknown) => ({
 describe("POST /events/penalty-savings-withdrawal", () => {
   it("issues a withdrawal penalty with the default extra percent", async () => {
     const store = new InMemoryPenaltyStore();
+    // The first contract was signed before the withdrawal; before it nothing is penalised.
+    const contractStore = new InMemoryContractStore();
+    const cycleContractStore = new InMemoryCycleContractStore();
+    const cycleId = "22222222-2222-4222-8222-222222222222";
+    cycleContractStore.save(USER, { cycleId, firstDay: "2026-11-02" });
+    contractStore.save(USER, {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      cycleId,
+      version: 1,
+      signedAt: "2026-11-01T03:00:00.000Z",
+      summary: stubContractSummary(),
+    });
     const app = createApp(config, {
       penaltyStore: store,
+      contractStore,
+      cycleContractStore,
       now: () => new Date("2026-11-27T03:00:00.000Z"),
     });
     const res = await app.inject({
