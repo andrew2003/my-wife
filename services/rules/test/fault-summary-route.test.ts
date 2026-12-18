@@ -111,6 +111,41 @@ describe("GET /faults/summary", () => {
   });
 
   it.each([
+    // status, outcome, counted points of the running week (ADR 0112, amends ADR 0100)
+    ["recorded", null, 2],
+    ["final", "kept", 2],
+    ["final", "waived_system", 0],
+    ["under_review", null, 0],
+    ["pending_reason", null, 0],
+  ] as const)(
+    "a %s fault (%s) of the running week counts %s points",
+    async (status, outcome, expected) => {
+      const res = await get(
+        build([{ status, outcome, at: "2026-12-15T09:00:00.000Z" }]),
+        "/faults/summary",
+      );
+      const body = FaultSummaryResponseSchema.parse(res.json());
+      if (!body.ok) throw new Error("expected ok");
+      expect(body.data.weekCountedPoints).toBe(expected);
+    },
+  );
+
+  it("counts a recorded fault together with final faults and leaves out another week", async () => {
+    const res = await get(
+      build([
+        { status: "recorded", at: "2026-12-14T09:12:00.000Z", points: 1 },
+        { status: "final", at: "2026-12-15T09:00:00.000Z", points: 3 },
+        { status: "recorded", at: "2026-12-13T09:00:00.000Z", points: 9 },
+        { status: "under_review", at: "2026-12-15T10:00:00.000Z", points: 4 },
+      ]),
+      "/faults/summary",
+    );
+    const body = FaultSummaryResponseSchema.parse(res.json());
+    if (!body.ok) throw new Error("expected ok");
+    expect(body.data.weekCountedPoints).toBe(4);
+  });
+
+  it.each([
     [0, null],
     [5, null],
     [6, { points: 6, amountVnd: 20000 }],

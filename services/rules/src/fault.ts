@@ -1048,6 +1048,14 @@ export function createFaultService(deps: FaultServiceDeps) {
 
 export type FaultService = ReturnType<typeof createFaultService>;
 
+/**
+ * Points shown for the running week (ADR 0112): a recorded fault counts at once, a final fault
+ * counts unless cancelled. An `under_review` or `pending_reason` fault never counts.
+ */
+export function countsTowardWeekPoints(f: Pick<FaultEntry, "status" | "outcome">): boolean {
+  return f.status === "recorded" || countsTowardWeek(f);
+}
+
 /** Points of a fault count toward the week's penalty only when it is final and not cancelled. */
 export function countsTowardWeek(f: Pick<FaultEntry, "status" | "outcome">): boolean {
   return f.status === "final" && outcomeCounts(f.outcome);

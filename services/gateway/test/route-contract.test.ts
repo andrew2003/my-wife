@@ -1184,7 +1184,13 @@ const WEB_ROUTES: WebRoute[] = [
         penaltyId: "11111111-1111-4111-8111-111111111111",
         transferCode: "MW-PH-C3W3-GT",
         dueDate: "2026-11-30T00:00:00.000Z",
-        deductions: [{ categoryId: "22222222-2222-4222-8222-222222222222", amountVnd: 50000 }],
+        deductions: [
+          {
+            categoryId: "22222222-2222-4222-8222-222222222222",
+            categoryName: "Entertainment",
+            amountVnd: 50000,
+          },
+        ],
         paidAt: "2026-11-25T08:30:00.000Z",
         matchedReceiptId: "33333333-3333-4333-8333-333333333333",
       },
