@@ -6,6 +6,7 @@ import {
   type CalendarCoordinatorDeps,
   type CalendarContent,
 } from "./calendar-coordinator";
+import { createChosenProviders, type ChosenProviderStore } from "./calendar-choice";
 import type { ProviderCalendar } from "./calendar-providers";
 
 /** Link states in which Google can write to the calendar. */
@@ -55,12 +56,19 @@ export function createDemoCalendar(deps: {
   links: LinkStore;
   apple?: AppleCredentialStore;
   providers?: CalendarCoordinatorDeps["providers"];
-  chosen?: CalendarProvider[];
+  /** The saved `sync.calendar_providers`; a fixed list or a per-user read. */
+  chosen?: CalendarProvider[] | ((userId: string) => Promise<CalendarProvider[]>);
+  /** Calendars connected in setup; shared with `createApp` so a connection joins the choice. */
+  chosenStore?: ChosenProviderStore;
   publishActionItems?: CalendarCoordinatorDeps["publishActionItems"];
 }): CalendarCoordinator {
+  const saved = deps.chosen ?? DEMO_CHOSEN;
+  const setting = typeof saved === "function" ? saved : async () => saved;
   return new CalendarCoordinator({
     providers: deps.providers ?? { google: OFFLINE },
-    chosen: async () => deps.chosen ?? DEMO_CHOSEN,
+    chosen: deps.chosenStore
+      ? createChosenProviders({ store: deps.chosenStore, setting })
+      : setting,
     source: async () => [],
     content: async () => DEFAULT_CONTENT,
     autoIntervalMinutes: async () => SETTINGS["sync.calendar_auto_interval_minutes"].default,

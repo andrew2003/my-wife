@@ -5,6 +5,7 @@ export * from "./sheets/sheet-conflicts";
 export * from "./link/sync-link";
 export * from "./calendar/calendar-sync";
 export * from "./calendar/calendar-providers";
+export * from "./calendar/calendar-choice";
 export * from "./apple/apple-calendar";
 export * from "./calendar/calendar-coordinator";
 export * from "./calendar/calendar-timer";

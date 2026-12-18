@@ -96,6 +96,8 @@ export type GoogleAuthDeps = {
   encryptionKey: string;
   /** True while the user's `google_sync` consent is granted. */
   hasConsent(userId: string): Promise<boolean>;
+  /** Called once a link reached `ready` (the test write worked). */
+  onConnected?(userId: string, target: SyncTarget): Promise<void> | void;
 };
 
 export class GoogleAuthService {
@@ -167,6 +169,7 @@ export class GoogleAuthService {
       refreshTokenEnc: encryptToken(tokens.refreshToken, this.deps.encryptionKey),
     };
     await this.deps.store.put(next);
+    await this.deps.onConnected?.(userId, target);
     return toStatus(next);
   }
 

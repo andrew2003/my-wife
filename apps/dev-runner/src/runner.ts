@@ -53,6 +53,8 @@ import {
   type AppleCredentialStore,
   type AppleSetupDeps,
   createDemoCalendar,
+  InMemoryChosenProviders,
+  type ChosenProviderStore,
   createFakeSheetsClient,
   createHistorySource,
   createTimetableSource,
@@ -158,6 +160,8 @@ export type RunnerOptions = {
   sync?: {
     links?: LinkStore;
     coordinator?: CalendarCoordinator;
+    /** Calendars connected in setup; pass the store the coordinator reads. */
+    chosenProviders?: ChosenProviderStore;
     sheets?: SheetsClient;
     now?: () => Date;
     /** Apple credentials; pass the same store the coordinator reads to report the connection. */
@@ -406,8 +410,16 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         // leaves the machine. Apple always uses its stand-in here.
         const links = opts.sync?.links ?? new InMemoryLinkStore();
         const apple = opts.sync?.apple ?? new InMemoryAppleCredentialStore(config.sessionSecret);
+        const chosenProviders = opts.sync?.chosenProviders ?? new InMemoryChosenProviders();
         const coordinator =
-          opts.sync?.coordinator ?? createDemoCalendar({ links, apple, providers: {}, chosen: [] });
+          opts.sync?.coordinator ??
+          createDemoCalendar({
+            links,
+            apple,
+            providers: {},
+            chosen: [],
+            chosenStore: chosenProviders,
+          });
         const now = opts.sync?.now ?? (() => new Date());
         const env = opts.env ?? process.env;
         const google = googleCalendarClientFromEnv(env, config.uiLanguage, now);
@@ -433,6 +445,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           ...deps,
           exporter,
           calendar: { coordinator },
+          chosenProviders,
           syncAuth: {
             store: links,
             webUrl: env.WEB_URL,

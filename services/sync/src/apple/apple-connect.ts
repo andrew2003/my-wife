@@ -23,6 +23,8 @@ export type AppleSetupDeps = {
   /** The user's `apple_calendar_sync` consent; false means no CalDAV call at all. */
   hasConsent(userId: string): Promise<boolean>;
   now?: () => Date;
+  /** Called after the credentials were saved. */
+  onConnected?(userId: string): Promise<void> | void;
 };
 
 const isICloud = (url: URL) =>
@@ -67,6 +69,7 @@ export async function connectAppleCalendar(
     throw fail(e, "test_event_failed", [401]);
   }
   await deps.credentials.save(userId, credentials);
+  await deps.onConnected?.(userId);
 }
 
 /** CalDAV discovery: the account's principal, then its calendar home (on a per-user host). */

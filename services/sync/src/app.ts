@@ -20,6 +20,7 @@ import {
   type LinkStore,
   type SyncTarget,
 } from "./auth/google-auth";
+import type { ChosenProviderStore } from "./calendar/calendar-choice";
 import type { CalendarCoordinator } from "./calendar/calendar-coordinator";
 import type { SheetExportService } from "./sheets/sheet-export";
 import { startCalendarTimer } from "./calendar/calendar-timer";
@@ -48,6 +49,8 @@ export type SyncAuthDeps = {
 
 export type SyncServiceDeps = ServiceDeps & {
   syncAuth?: SyncAuthDeps;
+  /** Where a calendar connected in setup is recorded as chosen (`sync.calendar_providers`). */
+  chosenProviders?: ChosenProviderStore;
   appleSetup?: AppleSetupDeps;
   /** Log destination; tests capture it to prove secrets never reach logs. */
   logStream?: Writable;
@@ -82,6 +85,8 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       store: a.store ?? new InMemoryLinkStore(),
       encryptionKey: config.sessionSecret,
       hasConsent: a.hasConsent,
+      onConnected: (userId, target) =>
+        target === "calendar" ? deps.chosenProviders?.add(userId, "google") : undefined,
     });
     // The gateway sets x-user-id. Responses never carry token material.
     const userOf = (h: unknown) => (typeof h === "string" && h ? h : "local");
@@ -187,10 +192,15 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       const body = AppleConnectRequestSchema.safeParse(req.body);
       if (!body.success) return reply.code(400).send(fail("bad_request"));
       try {
-        await connectAppleCalendar(setup, user, body.data, {
-          calendarName: text("sync.calendar.name"),
-          testEventTitle: text("sync.calendar.test_event_title"),
-        });
+        await connectAppleCalendar(
+          { ...setup, onConnected: (u) => deps.chosenProviders?.add(u, "apple") },
+          user,
+          body.data,
+          {
+            calendarName: text("sync.calendar.name"),
+            testEventTitle: text("sync.calendar.test_event_title"),
+          },
+        );
         return { ok: true, data: { connected: true } };
       } catch (e) {
         if (e instanceof AppleConnectError) {

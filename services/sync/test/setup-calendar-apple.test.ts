@@ -2,7 +2,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { AppleConnectResponseSchema } from "@my-wife/contracts";
-import { createApp, InMemoryAppleCredentialStore } from "../src/index";
+import { createApp, InMemoryAppleCredentialStore, InMemoryChosenProviders } from "../src/index";
 
 const KEY = "k".repeat(32);
 const NOW = new Date("2026-12-17T03:00:00Z");
@@ -45,11 +45,13 @@ function fakeICloud(opts: { status?: Partial<Record<string, number>>; home?: str
 
 async function setup(icloud = fakeICloud(), consent = true) {
   const credentials = new InMemoryAppleCredentialStore(KEY);
+  const chosen = new InMemoryChosenProviders();
   const logs: string[] = [];
   const logStream = new PassThrough();
   logStream.on("data", (c) => logs.push(String(c)));
   const app = await createApp(loadConfig({ SESSION_SECRET: KEY, LOG_LEVEL: "debug" }), {
     logStream,
+    chosenProviders: chosen,
     appleSetup: {
       fetch: icloud.fetchFn,
       credentials,
@@ -71,7 +73,7 @@ async function setup(icloud = fakeICloud(), consent = true) {
     bodies.push(res.body);
     return { status: res.statusCode, body: AppleConnectResponseSchema.parse(res.json()) };
   };
-  return { credentials, connect, logs, bodies, icloud };
+  return { credentials, chosen, connect, logs, bodies, icloud };
 }
 
 const code = (r: { body: { ok: boolean; error?: { code: string } } }) =>
@@ -96,6 +98,14 @@ describe("Apple Calendar from first-time setup", () => {
       appPassword: PASSWORD,
       calendarUrl: calendar,
     });
+  });
+
+  it("adds apple to the chosen calendars only when it connected", async () => {
+    const t = await setup();
+    await t.connect({ appleId: APPLE_ID, appPassword: "wrong-pass-word-here" });
+    expect(await t.chosen.list("u1")).toEqual([]);
+    await t.connect();
+    expect(await t.chosen.list("u1")).toEqual(["apple"]);
   });
 
   it("refuses wrong credentials and stores nothing (criterion 3)", async () => {
