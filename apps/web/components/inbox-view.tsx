@@ -29,6 +29,8 @@ export interface InboxViewProps {
   onAnswer: (questionId: string, value: string) => void;
 }
 
+const LOCALE_KEY_SHAPE = /^[a-z0-9_]+(\.[a-z0-9_]+)+$/;
+
 /** Presentational inbox: messages with read state and question buttons. */
 export function InboxView(props: InboxViewProps) {
   const { locale, status, items, readIds, now, timeZone, filter, busyId, replyError } = props;
@@ -80,8 +82,12 @@ export function InboxView(props: InboxViewProps) {
     </div>
   );
 
-  const label = (labelKey: string, value: string) =>
-    translate(locale, labelKey) === labelKey ? value : t(labelKey);
+  // A label is a locale key, or plain user text such as a category name (budget sends the
+  // name); an unknown locale key shows the value instead of raw key text.
+  const label = (labelKey: string, value: string) => {
+    if (translate(locale, labelKey) !== labelKey) return t(labelKey);
+    return LOCALE_KEY_SHAPE.test(labelKey) || labelKey === "" ? value : labelKey;
+  };
   const art = (
     <Mascot
       artKey="chibi-greet"

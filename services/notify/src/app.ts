@@ -5,6 +5,7 @@ import {
   ConfirmChannelRequestSchema,
   ConnectDiscordBotRequestSchema,
   ConnectTelegramBotRequestSchema,
+  AnswerQuestionRequestSchema,
   InboxQuerySchema,
   LocaleSchema,
   PushSubscriptionRequestSchema,
@@ -134,6 +135,31 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       const record = await questionStore.get(id.slice(QUESTION_MESSAGE_PREFIX.length));
       return record && record.userId === userId ? record.question : null;
     };
+
+    // Reply from the web inbox; the first valid reply from any channel wins (idempotent).
+    app.post("/questions/answer", async (req, reply) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string" || userId === "") {
+        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      }
+      const parsed = AnswerQuestionRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ ok: false, error: { code: "notify.invalid_answer" } });
+      }
+      const { questionId, value } = parsed.data;
+      const record = await questionStore.get(questionId);
+      if (!record || record.userId !== userId) {
+        return reply.code(404).send({ ok: false, error: { code: "notify.question_not_found" } });
+      }
+      let accepted: boolean;
+      try {
+        accepted = await questions.answer(userId, questionId, value, "web");
+      } catch {
+        return reply.code(503).send({ ok: false, error: { code: "notify.answer_unavailable" } });
+      }
+      const state = (await questionStore.get(questionId))?.question.state ?? record.question.state;
+      return { ok: true, data: { state, accepted } };
+    });
 
     // Newest first, keyset-paginated; `nextCursor` is opaque and null on the last page.
     app.get("/inbox", async (req, reply) => {

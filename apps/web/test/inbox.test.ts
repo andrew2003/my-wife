@@ -244,3 +244,47 @@ describe("inline answers", () => {
     }
   });
 });
+
+describe("chat question texts and category labels", () => {
+  const budgetItem = {
+    id: "33333333-3333-4333-8333-333333333333",
+    class: "question",
+    messageKey: "notify.question.budget_category",
+    params: { amountVnd: 45000, anomalyId: "a1" },
+    question: question({
+      options: [
+        { value: "cat-uuid-1", labelKey: "Ăn uống" },
+        { value: "cat-uuid-2", labelKey: "Food & drinks" },
+      ],
+    }),
+    createdAt: "2026-11-30T00:00:00.000Z",
+  };
+  it("has a text for every question kind in both locales", () => {
+    for (const kind of [
+      "budget_category",
+      "routine_checkin",
+      "carry_over",
+      "supervision_taper",
+      "other",
+    ]) {
+      expect(en).toHaveProperty([`notify.question.${kind}`]);
+      expect(vi).toHaveProperty([`notify.question.${kind}`]);
+    }
+  });
+  it.each(["en", "vi"] as const)("shows the question text in %s", (locale) => {
+    const html = render({ locale, items: [budgetItem] });
+    const dict = locale === "en" ? en : vi;
+    expect(html).not.toContain(dict["inbox.message_unavailable"]);
+    expect(html).toContain(dict["notify.question.budget_category"].split("{")[0]!.trim());
+  });
+  it("shows a category name given as a plain label, not its id", () => {
+    const html = render({ items: [budgetItem] });
+    expect(html).toContain("Ăn uống");
+    expect(html).toContain("Food &amp; drinks");
+    expect(html).not.toContain(">cat-uuid-1<");
+  });
+  it("still falls back to the value for an unknown locale key", () => {
+    const html = render({});
+    expect(html).toContain(">food<");
+  });
+});

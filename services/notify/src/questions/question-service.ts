@@ -183,6 +183,7 @@ export class QuestionService {
           via,
         }),
         context,
+        userId,
       });
     } catch (err) {
       // Release the claim so a later tap can retry the publish.
