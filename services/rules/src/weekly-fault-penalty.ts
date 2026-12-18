@@ -165,9 +165,14 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
 
   async function issue(userId: string, record: WeeklyPenaltyRecord, now: Date) {
     if (record.issuedVnd <= 0) return;
+    // The fact is the closed week: its last instant, so a trial that ended at the week
+    // boundary still covers it however late the penalty is computed.
+    const zone = await deps.readTimeZone?.(userId);
+    const { to } = zone ? userWeekWindow(record.firstDay, zone) : weekWindow(record.firstDay);
     const out = await deps.penalties.issueMonitoring(
       userId,
       {
+        factAt: new Date(to.getTime() - 1).toISOString(),
         sourceKey: `monitoring:${record.weekId}`,
         amountVnd: record.issuedVnd,
         transferCode: `MW-PH-MON-${record.weekId.replace(/-/g, "").slice(0, 8)}`,
