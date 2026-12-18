@@ -5,6 +5,7 @@ import {
   type EventEnvelope,
   type EventPayload,
 } from "@my-wife/contracts";
+import type { Awaitable } from "./keyed-queue";
 
 export type CommitmentContract = (typeof CommitmentContractSchema)["_output"];
 export type ContractSummary = CommitmentContract["summary"];
@@ -19,13 +20,14 @@ type StoredContract = {
 };
 
 export interface ContractStore {
-  findSigned(userId: string, cycleId: string): CommitmentContract | undefined;
+  findSigned(userId: string, cycleId: string): Awaitable<CommitmentContract | undefined>;
   /** Atomically claims the owed event of the contract; undefined if none is owed or it is claimed. */
-  claimOwedEvent(userId: string, cycleId: string): CommitmentContract | undefined;
-  releaseEventClaim(contractId: string): void;
-  latestVersion(userId: string, cycleId: string): number;
-  save(userId: string, contract: CommitmentContract): void;
-  markEventPublished(contractId: string, at: string): void;
+  claimOwedEvent(userId: string, cycleId: string): Awaitable<CommitmentContract | undefined>;
+  releaseEventClaim(userId: string, contractId: string): Awaitable<void>;
+  latestVersion(userId: string, cycleId: string): Awaitable<number>;
+  /** Inserts unless the cycle already has this version; returns whether it did. */
+  save(userId: string, contract: CommitmentContract): Awaitable<boolean>;
+  markEventPublished(userId: string, contractId: string, at: string): Awaitable<void>;
 }
 
 /** Signed contracts are immutable: the store has no update, only save and a publish marker. */
@@ -42,7 +44,7 @@ export class InMemoryContractStore implements ContractStore {
     row.eventClaimed = true;
     return row.contract;
   }
-  releaseEventClaim(contractId: string) {
+  releaseEventClaim(_userId: string, contractId: string) {
     const row = this.rows.find((r) => r.contract.id === contractId);
     if (row) row.eventClaimed = false;
   }
@@ -50,14 +52,16 @@ export class InMemoryContractStore implements ContractStore {
     return this.latest(userId, cycleId)?.contract.version ?? 0;
   }
   save(userId: string, contract: CommitmentContract) {
+    if (this.latestVersion(userId, contract.cycleId) >= contract.version) return false;
     this.rows.push({
       userId,
       contract: Object.freeze(contract),
       eventPublishedAt: null,
       eventClaimed: false,
     });
+    return true;
   }
-  markEventPublished(contractId: string, at: string) {
+  markEventPublished(_userId: string, contractId: string, at: string) {
     const row = this.rows.find((r) => r.contract.id === contractId);
     if (row) row.eventPublishedAt = at;
   }
@@ -108,33 +112,39 @@ export function createContractService(deps: ContractServiceDeps) {
         schemaVersion: EVENT_SCHEMA_VERSION,
         payload,
       } as EventEnvelope);
-      deps.store.markEventPublished(contract.id, deps.now().toISOString());
+      await deps.store.markEventPublished(userId, contract.id, deps.now().toISOString());
     } catch (err) {
-      deps.store.releaseEventClaim(contract.id);
+      await deps.store.releaseEventClaim(userId, contract.id);
       deps.onPublishError?.(err);
     }
   }
 
+  async function sign(
+    userId: string,
+    cycleId: string,
+  ): Promise<{ contract: CommitmentContract; alreadySigned: boolean }> {
+    const existing = await deps.store.findSigned(userId, cycleId);
+    if (existing) {
+      const owed = await deps.store.claimOwedEvent(userId, cycleId);
+      if (owed) await emit(userId, owed);
+      return { contract: existing, alreadySigned: true };
+    }
+    const contract: CommitmentContract = {
+      id: newId(),
+      cycleId,
+      version: (await deps.store.latestVersion(userId, cycleId)) + 1,
+      signedAt: deps.now().toISOString(),
+      summary: buildSummary(userId, cycleId),
+    };
+    // Another request signed meanwhile: answer with its contract.
+    if (!(await deps.store.save(userId, contract))) return sign(userId, cycleId);
+    const claimed = await deps.store.claimOwedEvent(userId, cycleId);
+    if (claimed) await emit(userId, claimed);
+    return { contract, alreadySigned: false };
+  }
+
   return {
     /** Signs the cycle's contract once; a repeat call returns it and emits nothing new. */
-    async sign(userId: string, cycleId: string) {
-      const existing = deps.store.findSigned(userId, cycleId);
-      if (existing) {
-        const owed = deps.store.claimOwedEvent(userId, cycleId);
-        if (owed) await emit(userId, owed);
-        return { contract: existing, alreadySigned: true };
-      }
-      const contract: CommitmentContract = {
-        id: newId(),
-        cycleId,
-        version: deps.store.latestVersion(userId, cycleId) + 1,
-        signedAt: deps.now().toISOString(),
-        summary: buildSummary(userId, cycleId),
-      };
-      deps.store.save(userId, contract);
-      const claimed = deps.store.claimOwedEvent(userId, cycleId);
-      if (claimed) await emit(userId, claimed);
-      return { contract, alreadySigned: false };
-    },
+    sign,
   };
 }

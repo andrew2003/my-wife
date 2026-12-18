@@ -8,6 +8,7 @@ import {
   type FaultOutcome,
   type FaultType,
 } from "@my-wife/contracts";
+import { createKeyedQueue, type Awaitable } from "./keyed-queue";
 import { computeFaultDeadline, defaultWeekClose, outcomeCounts } from "./fault-lifecycle";
 
 const WEEK_MS = 7 * 24 * 3_600_000;
@@ -156,8 +157,6 @@ export type HeldReason = {
   sourceEventId: string;
 };
 
-type Awaitable<T> = T | Promise<T>;
-
 /** Fields a transition may change besides the status. */
 export type FaultPatch = Partial<
   Pick<
@@ -227,6 +226,10 @@ export interface FaultStore {
     after: string | null,
   ): Awaitable<{ items: readonly FaultLedgerEntry[]; next: string | null }>;
   audit(userId: string): Awaitable<readonly FaultAuditRecord[]>;
+  /** Admin incidents learned from `incident.*` events; inserts or replaces by id. */
+  saveIncident(incident: IncidentWindow): Awaitable<void>;
+  findIncident(id: string): Awaitable<IncidentWindow | undefined>;
+  listIncidents(): Awaitable<readonly IncidentWindow[]>;
 }
 
 /** Append-only: entries are frozen and the store has no update or delete. */
@@ -236,6 +239,17 @@ export class InMemoryFaultStore implements FaultStore {
   /** Per-user rows kept sorted by key descending, maintained on insert (the in-memory index). */
   private readonly byRecency = new Map<string, Stored[]>();
   private readonly reasons = new Map<string, HeldReason>();
+  private readonly incidents = new Map<string, IncidentWindow>();
+
+  saveIncident(incident: IncidentWindow) {
+    this.incidents.set(incident.id, incident);
+  }
+  findIncident(id: string) {
+    return this.incidents.get(id);
+  }
+  listIncidents() {
+    return [...this.incidents.values()];
+  }
 
   holdReason(userId: string, reason: HeldReason) {
     const key = JSON.stringify([userId, reason.signalRef]);
@@ -372,10 +386,8 @@ export function createFaultService(deps: FaultServiceDeps) {
   const listIncidents = deps.listIncidents ?? (async () => []);
   const readSettings = deps.readSettings ?? (async () => DEFAULT_FAULT_SETTINGS);
   const weekCloseOf = deps.weekCloseOf ?? (async (_u: string, at: Date) => defaultWeekClose(at));
-  /** Incidents learned from `incident.*` events, by id. */
-  const known = new Map<string, IncidentWindow>();
   const allIncidents = async (userId: string): Promise<readonly IncidentWindow[]> => [
-    ...known.values(),
+    ...(await deps.store.listIncidents()),
     ...(await listIncidents(userId)),
   ];
 
@@ -474,12 +486,7 @@ export function createFaultService(deps: FaultServiceDeps) {
    * Per user: every write to an open fault reads the record, counts the honest reasons and
    * writes as one step, so nothing is scored from a copy that another write has replaced.
    */
-  const queues = new Map<string, Promise<unknown>>();
-  function oneAtATime<T>(userId: string, work: () => Promise<T>): Promise<T> {
-    const run = (queues.get(userId) ?? Promise.resolve()).then(work, work);
-    queues.set(userId, run);
-    return run;
-  }
+  const oneAtATime = createKeyedQueue();
 
   async function withinQuota(userId: string, f: FaultLedgerEntry, settings: FaultSettings) {
     const to = new Date(f.occurredAt);
@@ -645,6 +652,38 @@ export function createFaultService(deps: FaultServiceDeps) {
     return waived;
   }
 
+  /** Applies an `incident.*` event to the stored window; returns the one that now waives. */
+  async function rememberIncident(event: EventEnvelope): Promise<IncidentWindow | undefined> {
+    if (event.type === "incident.declared") {
+      const p = event.payload as EventPayload<"incident.declared">;
+      const prior = await deps.store.findIncident(p.incidentId);
+      if (prior && (prior.state === "cancelled" || prior.state === "ended")) return undefined;
+      const incident: IncidentWindow = {
+        id: p.incidentId,
+        state: "declared",
+        startsAt: p.startsAt,
+        endsAt: p.endsAt,
+        scope: p.scope,
+      };
+      await deps.store.saveIncident(incident);
+      return incident;
+    }
+    if (event.type === "incident.ended") {
+      const p = event.payload as EventPayload<"incident.ended">;
+      const prior = await deps.store.findIncident(p.incidentId);
+      if (!prior || prior.state === "cancelled") return undefined;
+      const incident: IncidentWindow = { ...prior, state: "ended", endsAt: p.endsAt };
+      await deps.store.saveIncident(incident);
+      return incident;
+    }
+    if (event.type === "incident.cancelled") {
+      const p = event.payload as EventPayload<"incident.cancelled">;
+      const prior = await deps.store.findIncident(p.incidentId);
+      if (prior) await deps.store.saveIncident({ ...prior, state: "cancelled" });
+    }
+    return undefined;
+  }
+
   return {
     /**
      * Consumes `incident.declared`, `incident.ended` and `incident.cancelled`. Remembers the
@@ -653,32 +692,9 @@ export function createFaultService(deps: FaultServiceDeps) {
      * new faults; waivers already granted stay (undoing them is a manual decision).
      */
     async onIncidentEvent(event: EventEnvelope, now: Date): Promise<{ waived: number }> {
-      let incident: IncidentWindow;
-      if (event.type === "incident.declared") {
-        const p = event.payload as EventPayload<"incident.declared">;
-        const prior = known.get(p.incidentId);
-        if (prior && (prior.state === "cancelled" || prior.state === "ended")) return { waived: 0 };
-        incident = {
-          id: p.incidentId,
-          state: "declared",
-          startsAt: p.startsAt,
-          endsAt: p.endsAt,
-          scope: p.scope,
-        };
-      } else if (event.type === "incident.ended") {
-        const p = event.payload as EventPayload<"incident.ended">;
-        const prior = known.get(p.incidentId);
-        if (!prior || prior.state === "cancelled") return { waived: 0 };
-        incident = { ...prior, state: "ended", endsAt: p.endsAt };
-      } else if (event.type === "incident.cancelled") {
-        const p = event.payload as EventPayload<"incident.cancelled">;
-        const prior = known.get(p.incidentId);
-        if (prior) known.set(p.incidentId, { ...prior, state: "cancelled" });
-        return { waived: 0 };
-      } else {
-        return { waived: 0 };
-      }
-      known.set(incident.id, incident);
+      // One key for every incident: an `ended` must not overtake its own `declared`.
+      const incident = await oneAtATime("\0incidents", () => rememberIncident(event));
+      if (!incident) return { waived: 0 };
       const users =
         incident.scope === "all" ? await deps.store.listUserIds() : [...new Set(incident.scope)];
       let waived = 0;

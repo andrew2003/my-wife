@@ -6,6 +6,7 @@ import {
   type EventPayload,
 } from "@my-wife/contracts";
 
+import { createKeyedQueue, type Awaitable } from "./keyed-queue";
 import { nextWeekStart, type Weekday } from "./rule-change";
 
 const HOUR_MS = 3_600_000;
@@ -120,20 +121,21 @@ export type LedgerEntry = SuspendedEntry & {
 };
 
 export interface TrialStore {
-  find(userId: string): TrialRecord | undefined;
-  create(record: TrialRecord): void;
-  update(userId: string, patch: Partial<TrialRecord>): void;
+  find(userId: string): Awaitable<TrialRecord | undefined>;
+  /** Inserts unless the user already has a trial; returns whether it did. */
+  create(record: TrialRecord): Awaitable<boolean>;
+  update(userId: string, patch: Partial<TrialRecord>): Awaitable<void>;
   /** Users whose trial still has something to do, including suspended entries left after settlement. */
-  open(): TrialRecord[];
-  suspended(userId: string): SuspendedEntry[];
-  markDue(userId: string, lines: SettlementLine[]): void;
+  open(): Awaitable<TrialRecord[]>;
+  suspended(userId: string): Awaitable<SuspendedEntry[]>;
+  markDue(userId: string, lines: SettlementLine[]): Awaitable<void>;
   /** Adds suspended entries to settle at trial end; an id already present is ignored. */
-  addSuspended(userId: string, entries: SuspendedEntry[]): void;
+  addSuspended(userId: string, entries: SuspendedEntry[]): Awaitable<void>;
   /** Sets the amount of a still suspended entry after its penalty was raised. */
-  setSuspendedAmount(userId: string, entryId: string, amountVnd: number): void;
+  setSuspendedAmount(userId: string, entryId: string, amountVnd: number): Awaitable<void>;
 }
 
-/** Holds the trial and its suspended entries until the penalty ledger has its own store. */
+/** The trial and its suspended entries, in memory. */
 export class InMemoryTrialStore implements TrialStore {
   private readonly trials = new Map<string, TrialRecord>();
   private readonly ledger = new Map<string, LedgerEntry[]>();
@@ -142,7 +144,9 @@ export class InMemoryTrialStore implements TrialStore {
     return this.trials.get(userId);
   }
   create(record: TrialRecord) {
+    if (this.trials.has(record.userId)) return false;
     this.trials.set(record.userId, record);
+    return true;
   }
   update(userId: string, patch: Partial<TrialRecord>) {
     const row = this.trials.get(userId);
@@ -226,9 +230,17 @@ export function createTrialService(deps: TrialServiceDeps) {
     }
   }
 
+  const oneAtATime = createKeyedQueue();
+
+  /** Writes the change and applies it to the copy in hand. */
+  async function patch(t: TrialRecord, change: Partial<TrialRecord>): Promise<void> {
+    await deps.store.update(t.userId, change);
+    Object.assign(t, change);
+  }
+
   /** Suspended entries that may be settled now. */
   async function settleable(userId: string): Promise<SuspendedEntry[]> {
-    return [...deps.store.suspended(userId)];
+    return [...(await deps.store.suspended(userId))];
   }
 
   /** Settles the given entries; false when the penalty ledger failed and the run must retry. */
@@ -236,7 +248,9 @@ export function createTrialService(deps: TrialServiceDeps) {
     t: TrialRecord,
     entries: SuspendedEntry[],
     now: Date,
-  ): Promise<SettlementLine[] | undefined> {
+    /** Written before the entries leave `suspended`, so a crash cannot lose it. */
+    beforeMarkDue?: (lines: SettlementLine[]) => Promise<void>,
+  ): Promise<boolean> {
     const lines = settleTrial({
       entries,
       installmentsK: t.settings.installmentsK,
@@ -247,10 +261,11 @@ export function createTrialService(deps: TrialServiceDeps) {
       await deps.onSettled?.(t.userId, lines, now);
     } catch (err) {
       deps.onPublishError?.(err);
-      return undefined;
+      return false;
     }
-    deps.store.markDue(t.userId, lines);
-    return lines;
+    await beforeMarkDue?.(lines);
+    await deps.store.markDue(t.userId, lines);
+    return true;
   }
 
   async function advance(t: TrialRecord, now: Date): Promise<void> {
@@ -267,11 +282,11 @@ export function createTrialService(deps: TrialServiceDeps) {
         now,
       );
       if (!ok) return;
-      deps.store.update(userId, { startedPublished: true });
+      await patch(t, { startedPublished: true });
     }
     if (t.state === "active" && now.getTime() >= Date.parse(t.endsAt)) {
       const total = (await settleable(userId)).reduce((sum, e) => sum + e.amountVnd, 0);
-      deps.store.update(userId, { state: "ended", endReason: "elapsed", suspendedTotalVnd: total });
+      await patch(t, { state: "ended", endReason: "elapsed", suspendedTotalVnd: total });
     }
     if (t.state === "ended" && !t.endedPublished) {
       const ok = await emit(
@@ -286,17 +301,18 @@ export function createTrialService(deps: TrialServiceDeps) {
         now,
       );
       if (!ok) return;
-      deps.store.update(userId, { endedPublished: true });
+      await patch(t, { endedPublished: true });
     }
     if (t.state === "ended" && t.endedPublished) {
       const entries = await settleable(userId);
-      const lines = await settleEntries(t, entries, now);
-      if (!lines) return;
       const byId = new Map(entries.map((e) => [e.id, e.amountVnd]));
-      deps.store.update(userId, {
-        state: "settled",
-        settledTotalVnd: lines.reduce((s, l) => s + (byId.get(l.entryId) ?? 0), 0),
-      });
+      const settled = await settleEntries(t, entries, now, (lines) =>
+        patch(t, {
+          state: "settled",
+          settledTotalVnd: lines.reduce((s, l) => s + (byId.get(l.entryId) ?? 0), 0),
+        }),
+      );
+      if (!settled) return;
     }
     if (t.state === "settled" && !t.settledPublished) {
       const ok = await emit(
@@ -305,7 +321,7 @@ export function createTrialService(deps: TrialServiceDeps) {
         { totalVnd: t.settledTotalVnd ?? 0, installmentsK: t.settings.installmentsK },
         now,
       );
-      if (ok) deps.store.update(userId, { settledPublished: true });
+      if (ok) await patch(t, { settledPublished: true });
     }
     // Entries released from an appeal after settlement are settled by the same rules; the
     // trial.settled event is not repeated (it carries the total settled at the end).
@@ -315,53 +331,63 @@ export function createTrialService(deps: TrialServiceDeps) {
     }
   }
 
+  async function start(event: EventEnvelope, now: Date): Promise<{ started: boolean }> {
+    const { userId } = event;
+    if (await deps.store.find(userId)) return { started: false };
+    const settings = await readSettings(userId);
+    const startsAt = computeTrialStart(now, settings);
+    const record: TrialRecord = {
+      userId,
+      settings,
+      signedAt: now.toISOString(),
+      startedAt: startsAt.toISOString(),
+      endsAt: computeTrialEnd(startsAt, settings.weeks).toISOString(),
+      state: "active",
+      startedPublished: false,
+      endedPublished: false,
+      settledPublished: false,
+    };
+    if (!(await deps.store.create(record))) return { started: false };
+    await advance(record, now);
+    return { started: true };
+  }
+
+  async function turnOff(
+    userId: string,
+    reason: Exclude<TrialEndReason, "elapsed">,
+    now: Date,
+  ): Promise<{ ended: boolean }> {
+    const t = await deps.store.find(userId);
+    if (!t || t.state !== "active") return { ended: false };
+    const total = (await settleable(userId)).reduce((sum, e) => sum + e.amountVnd, 0);
+    await patch(t, {
+      state: "ended",
+      endReason: reason,
+      endsAt: now.toISOString(),
+      suspendedTotalVnd: total,
+    });
+    await advance(t, now);
+    return { ended: true };
+  }
+
   return {
     /** Starts the user's one trial; later contracts (other cycles) do not restart it. */
-    async onContractSigned(event: EventEnvelope, now: Date): Promise<{ started: boolean }> {
-      const { userId } = event;
-      if (deps.store.find(userId)) return { started: false };
-      const settings = await readSettings(userId);
-      if (deps.store.find(userId)) return { started: false };
-      const start = computeTrialStart(now, settings);
-      const record: TrialRecord = {
-        userId,
-        settings,
-        signedAt: now.toISOString(),
-        startedAt: start.toISOString(),
-        endsAt: computeTrialEnd(start, settings.weeks).toISOString(),
-        state: "active",
-        startedPublished: false,
-        endedPublished: false,
-        settledPublished: false,
-      };
-      deps.store.create(record);
-      await advance(record, now);
-      return { started: true };
-    },
+    onContractSigned: (event: EventEnvelope, now: Date) =>
+      oneAtATime(event.userId, () => start(event, now)),
     /**
      * Turning the trial off (or closing the account) ends it immediately: `trial.ended` carries
      * the reason and the suspended totals become due in the same run, with no review window.
      */
-    async endEarly(
-      userId: string,
-      reason: Exclude<TrialEndReason, "elapsed">,
-      now: Date,
-    ): Promise<{ ended: boolean }> {
-      const t = deps.store.find(userId);
-      if (!t || t.state !== "active") return { ended: false };
-      const total = (await settleable(userId)).reduce((sum, e) => sum + e.amountVnd, 0);
-      deps.store.update(userId, {
-        state: "ended",
-        endReason: reason,
-        endsAt: now.toISOString(),
-        suspendedTotalVnd: total,
-      });
-      await advance(t, now);
-      return { ended: true };
-    },
+    endEarly: (userId: string, reason: Exclude<TrialEndReason, "elapsed">, now: Date) =>
+      oneAtATime(userId, () => turnOff(userId, reason, now)),
     /** The trial job: run with an injected `now` (test-kit clock in scenarios). */
     async runJob(now: Date): Promise<void> {
-      for (const t of deps.store.open()) await advance(t, now);
+      for (const { userId } of await deps.store.open()) {
+        await oneAtATime(userId, async () => {
+          const t = await deps.store.find(userId);
+          if (t) await advance(t, now);
+        });
+      }
     },
   };
 }

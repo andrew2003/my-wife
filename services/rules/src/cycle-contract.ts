@@ -1,5 +1,6 @@
 import { localMidnight } from "./rule-change";
 import type { ContractStore } from "./contract";
+import type { Awaitable } from "./keyed-queue";
 
 export type OpenedCycle = {
   cycleId: string;
@@ -44,11 +45,11 @@ export function evaluateCycleContract(
 }
 
 export interface CycleContractStore {
-  latest(userId: string): OpenedCycle | undefined;
+  latest(userId: string): Awaitable<OpenedCycle | undefined>;
   /** Every opened cycle of the user, oldest first day first. */
-  history(userId: string): readonly OpenedCycle[];
+  history(userId: string): Awaitable<readonly OpenedCycle[]>;
   /** Keeps one cycle per first day: the first one seen wins. */
-  save(userId: string, cycle: OpenedCycle): void;
+  save(userId: string, cycle: OpenedCycle): Awaitable<void>;
 }
 
 export class InMemoryCycleContractStore implements CycleContractStore {
@@ -83,15 +84,15 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
      * `cycle.opened`: the newest cycle wins; redelivery, late older cycles and a different
      * cycle id on the same first day (the first one seen wins) change nothing.
      */
-    onCycleOpened(userId: string, cycle: OpenedCycle) {
+    async onCycleOpened(userId: string, cycle: OpenedCycle) {
       // A late older cycle only joins the history; `latest` stays the newest one.
-      deps.store.save(userId, cycle);
+      await deps.store.save(userId, cycle);
     },
-    status(userId: string, now: Date): CycleContractView | undefined {
-      const cycle = deps.store.latest(userId);
+    async status(userId: string, now: Date): Promise<CycleContractView | undefined> {
+      const cycle = await deps.store.latest(userId);
       if (!cycle) return undefined;
       const { cycleWeeks, timeZone } = deps.readSettings(userId);
-      const contract = deps.contracts.findSigned(userId, cycle.cycleId);
+      const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
       const signed = contract !== undefined;
       return {
         cycleId: cycle.cycleId,
@@ -104,20 +105,20 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
      * first day), or of the first cycle before any has started. Null when that contract was not
      * signed by `at`, so a late report records what an on-time one would have.
      */
-    contractIdAt(userId: string, at: Date): string | null {
-      const cycles = deps.store.history(userId);
+    async contractIdAt(userId: string, at: Date): Promise<string | null> {
+      const cycles = await deps.store.history(userId);
       const { timeZone } = deps.readSettings(userId);
       const cycle =
         cycles
           .filter((c) => localMidnight(c.firstDay, timeZone, 0).getTime() <= at.getTime())
           .at(-1) ?? cycles[0];
       if (!cycle) return null;
-      const contract = deps.contracts.findSigned(userId, cycle.cycleId);
+      const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
       return contract && Date.parse(contract.signedAt) <= at.getTime() ? contract.id : null;
     },
     /** Instant until which loosening is locked for the user, if a cycle is open. */
-    looseningLockedUntil(userId: string, now: Date): string | undefined {
-      return this.status(userId, now)?.looseningLockedUntil ?? undefined;
+    async looseningLockedUntil(userId: string, now: Date): Promise<string | undefined> {
+      return (await this.status(userId, now))?.looseningLockedUntil ?? undefined;
     },
   };
 }

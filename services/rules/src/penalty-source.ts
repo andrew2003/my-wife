@@ -1,4 +1,5 @@
 import { SETTINGS } from "@my-wife/contracts";
+import type { Awaitable } from "./keyed-queue";
 
 /** A `want` category with the part of this week's limit that is still unspent. */
 export type WantLimit = { categoryId: string; remainingLimitVnd: number };
@@ -90,11 +91,11 @@ export type PenaltyDebtRecord = {
 
 export interface PenaltyDebtStore {
   /** Inserts once per penalty and raise; returns false when that record already exists. */
-  insertOnce(userId: string, record: PenaltyDebtRecord): boolean;
-  find(userId: string, penaltyId: string): PenaltyDebtRecord | undefined;
-  list(userId: string): readonly PenaltyDebtRecord[];
+  insertOnce(userId: string, record: PenaltyDebtRecord): Awaitable<boolean>;
+  find(userId: string, penaltyId: string): Awaitable<PenaltyDebtRecord | undefined>;
+  list(userId: string): Awaitable<readonly PenaltyDebtRecord[]>;
   /** Penalty debt carried over now: the shortfall of the latest record, 0 when none. */
-  balance(userId: string): number;
+  balance(userId: string): Awaitable<number>;
 }
 
 export class InMemoryPenaltyDebtStore implements PenaltyDebtStore {

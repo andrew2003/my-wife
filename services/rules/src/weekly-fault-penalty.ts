@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 import { countsTowardWeek, type FaultStore } from "./fault";
+import type { Awaitable } from "./keyed-queue";
 import type { PenaltyService } from "./penalty";
 import {
   DEFAULT_WEEKLY_PENALTY_SETTINGS,
@@ -42,17 +43,48 @@ export type WeeklyPenaltyRecord = {
 };
 
 export interface WeeklyPenaltyStore {
-  /** Synchronously inserts the record unless (user, weekId) exists; returns whether it did. */
-  insertOnce(userId: string, record: WeeklyPenaltyRecord): boolean;
-  find(userId: string, weekId: string): WeeklyPenaltyRecord | undefined;
-  attachPenalty(userId: string, weekId: string, penaltyId: string): void;
+  /** Atomically inserts the record unless (user, weekId) exists; returns whether it did. */
+  insertOnce(userId: string, record: WeeklyPenaltyRecord): Awaitable<boolean>;
+  find(userId: string, weekId: string): Awaitable<WeeklyPenaltyRecord | undefined>;
+  attachPenalty(userId: string, weekId: string, penaltyId: string): Awaitable<void>;
   /** Debt carried out of the latest week that starts before `firstDay`; 0 when none. */
-  carriedInto(userId: string, firstDay: string): number;
-  list(userId: string): readonly WeeklyPenaltyRecord[];
+  carriedInto(userId: string, firstDay: string): Awaitable<number>;
+  list(userId: string): Awaitable<readonly WeeklyPenaltyRecord[]>;
+  /** Keeps a `week.closed` whose faults are not all `final`; one per user and week. */
+  defer(event: EventEnvelope): Awaitable<void>;
+  undefer(userId: string, weekId: string): Awaitable<void>;
+  /** Every waiting week close, oldest week first. */
+  deferred(): Awaitable<readonly EventEnvelope[]>;
+}
+
+/** Week closes waiting for their faults, in memory. */
+export class DeferredWeeks {
+  private readonly events = new Map<string, EventEnvelope>();
+  add(event: EventEnvelope) {
+    const { weekId } = event.payload as EventPayload<"week.closed">;
+    this.events.set(JSON.stringify([event.userId, weekId]), event);
+  }
+  remove(userId: string, weekId: string) {
+    this.events.delete(JSON.stringify([userId, weekId]));
+  }
+  all() {
+    const day = (e: EventEnvelope) => (e.payload as EventPayload<"week.closed">).firstDay;
+    return [...this.events.values()].sort((a, b) => day(a).localeCompare(day(b)));
+  }
 }
 
 export class InMemoryWeeklyPenaltyStore implements WeeklyPenaltyStore {
   private readonly rows = new Map<string, WeeklyPenaltyRecord[]>();
+  private readonly waiting = new DeferredWeeks();
+  defer(event: EventEnvelope) {
+    this.waiting.add(event);
+  }
+  undefer(userId: string, weekId: string) {
+    this.waiting.remove(userId, weekId);
+  }
+  deferred() {
+    return this.waiting.all();
+  }
   insertOnce(userId: string, record: WeeklyPenaltyRecord) {
     const list = this.rows.get(userId) ?? [];
     if (list.some((r) => r.weekId === record.weekId)) return false;
@@ -97,6 +129,8 @@ export type WeeklyPenaltyServiceDeps = {
   newId?: () => string;
 };
 
+export const weekIdOf = (e: EventEnvelope) => (e.payload as EventPayload<"week.closed">).weekId;
+
 /** Every method takes `now`; nothing here reads the system clock. */
 export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
   const newId = deps.newId ?? randomUUID;
@@ -124,18 +158,9 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
       },
       now,
     );
-    deps.weeklyStore.attachPenalty(userId, record.weekId, out.penaltyId);
+    await deps.weeklyStore.attachPenalty(userId, record.weekId, out.penaltyId);
     return out.penaltyId;
   }
-
-  /**
-   * Week closes that arrived while a fault of the week was not `final`, by `userId|weekId`.
-   * `runDeferred` retries them. In memory like the stores around it; a persistent version is
-   * a follow-up together with the Drizzle stores.
-   */
-  const deferred = new Map<string, EventEnvelope>();
-  const deferKey = (e: EventEnvelope) =>
-    `${e.userId}|${(e.payload as EventPayload<"week.closed">).weekId}`;
 
   const view = (
     r: WeeklyPenaltyRecord,
@@ -163,18 +188,18 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
      */
     async onWeekClosed(event: EventEnvelope, now: Date): Promise<WeeklyPenaltyResult> {
       const result = await compute(event, now);
-      if (result.waiting) deferred.set(deferKey(event), event);
-      else deferred.delete(deferKey(event));
+      if (result.waiting) await deps.weeklyStore.defer(event);
+      else await deps.weeklyStore.undefer(event.userId, weekIdOf(event));
       return result;
     },
 
     /** Computes the penalty of every waiting week whose faults are all `final` by now. */
     async runDeferred(now: Date): Promise<WeeklyPenaltyResult[]> {
       const done: WeeklyPenaltyResult[] = [];
-      for (const [key, event] of [...deferred]) {
+      for (const event of await deps.weeklyStore.deferred()) {
         const result = await compute(event, now);
         if (result.waiting) continue;
-        deferred.delete(key);
+        await deps.weeklyStore.undefer(event.userId, weekIdOf(event));
         done.push(result);
       }
       return done;
@@ -185,10 +210,10 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
     {
       const { userId } = event;
       const p = event.payload as EventPayload<"week.closed">;
-      const existing = deps.weeklyStore.find(userId, p.weekId);
+      const existing = await deps.weeklyStore.find(userId, p.weekId);
       if (existing) {
         await issue(userId, existing, now);
-        return view(deps.weeklyStore.find(userId, p.weekId)!, true);
+        return view((await deps.weeklyStore.find(userId, p.weekId))!, true);
       }
       const settings = await readSettings(userId, now);
       const { from, to } = weekWindow(p.firstDay);
@@ -212,7 +237,7 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
       }
       const counted = inWeek.filter(countsTowardWeek);
       const points = counted.reduce((sum, f) => sum + f.points, 0);
-      const carriedInVnd = deps.weeklyStore.carriedInto(userId, p.firstDay);
+      const carriedInVnd = await deps.weeklyStore.carriedInto(userId, p.firstDay);
       const result = computeWeeklyPenalty({ points, carriedDebtVnd: carriedInVnd }, settings);
       const record: WeeklyPenaltyRecord = {
         id: newId(),
@@ -230,10 +255,10 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
         carryOutVnd: result.carryOutVnd,
         penaltyId: null,
       };
-      const inserted = deps.weeklyStore.insertOnce(userId, record);
-      const stored = deps.weeklyStore.find(userId, p.weekId)!;
+      const inserted = await deps.weeklyStore.insertOnce(userId, record);
+      const stored = (await deps.weeklyStore.find(userId, p.weekId))!;
       await issue(userId, stored, now);
-      return view(deps.weeklyStore.find(userId, p.weekId)!, !inserted);
+      return view((await deps.weeklyStore.find(userId, p.weekId))!, !inserted);
     }
   }
 }
