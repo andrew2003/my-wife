@@ -304,6 +304,15 @@ describe("actions", () => {
       ),
     ).toBe(false);
   });
+  it("finish early sends no content type without a body, which a server rejects", async () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) =>
+      json(200, { ok: true, data: { task: { id: TASK }, session: null } }),
+    );
+    await finishEarlyTask(TASK, f);
+    const init = f.mock.calls[0]![1];
+    expect(init?.body).toBeUndefined();
+    expect(new Headers(init?.headers).has("content-type")).toBe(false);
+  });
   it("sends only the four drawn reason kinds, with no text", () => {
     for (const kind of ["restroom", "interruption", "water", "other"]) {
       expect(GiveReasonRequestSchema.safeParse({ ticketId: SID, kind }).success).toBe(true);
