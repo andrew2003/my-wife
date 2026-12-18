@@ -5,7 +5,7 @@
  */
 import type { AnomalyRecord } from "./unknown-spend";
 import type { SampleBudgetRecord } from "./onboarding";
-import type { RefundCandidate } from "./refunds";
+import { findRefundOriginal, splitRefund, type RefundCandidate } from "./refunds";
 import type { TransactionRecord } from "./transactions";
 
 /** Closed without booking although the money left: its cycle can no longer take it. */
@@ -104,6 +104,136 @@ export function linkReversals(
         purchaseTransactionId: purchase.id,
         categoryId: purchase.categoryId ?? "",
         restoredVnd: reversal.restoredVnd ?? 0,
+      },
+    });
+  }
+}
+
+/**
+ * Mutates the record, in the step that opens the question of `purchase`: an incoming leg that was
+ * held because its purchase was unknown to the ledger then is netted against it, as if it had
+ * arrived afterwards (spec 10 sections 5 and 7). The booking is the one `refund-wiring` makes, with
+ * deterministic ids and an audit record each; the events are owed until announced.
+ */
+export function netHeldReversals(
+  record: SampleBudgetRecord,
+  purchase: AnomalyRecord,
+  at: Date,
+): void {
+  const ref = purchase.receipt.bankTransactionRef;
+  // A cycle that is no longer running takes only the purchases of its own cycle (spec 10, #1082).
+  if (record.cycle.state !== "running" && purchase.cycleId !== record.cycle.id) return;
+  const held = record.pendingLegs
+    .filter((l) => l.direction === "in" && l.amountVnd > 0)
+    .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
+  for (const leg of held) {
+    const found = findRefundOriginal(
+      { counterparty: leg.counterparty ?? null, occurredAt: leg.occurredAt },
+      refundCandidates(record),
+    );
+    if (found?.original.unbooked?.receipt.bankTransactionRef !== ref) continue;
+    const split = splitRefund({
+      originalVnd: found.original.amountVnd,
+      alreadyRestoredVnd: found.alreadyRestoredVnd,
+      refundVnd: leg.amountVnd,
+      sameCycle: found.original.cycleId === record.cycle.id,
+    });
+    const txn: TransactionRecord = {
+      id: `reversal-${leg.bankTransactionRef}`,
+      cycleId: record.cycle.id,
+      receiptId: leg.receiptId,
+      bankTransactionRef: leg.bankTransactionRef,
+      bankAccountId: leg.bankAccountId,
+      direction: "in",
+      amountVnd: leg.amountVnd,
+      occurredAt: leg.occurredAt,
+      memo: leg.memo,
+      counterparty: leg.counterparty ?? null,
+      transactionType: "refund",
+      reconciliationResult: "adjusted",
+      categoryId: found.original.categoryId,
+      reversalOfRef: ref,
+      restoredVnd: split.restoredVnd,
+      announced: false,
+    };
+    record.pendingLegs = record.pendingLegs.filter(
+      (l) => l.bankTransactionRef !== leg.bankTransactionRef,
+    );
+    record.transactions.push(txn);
+    record.audit.push({
+      at: at.toISOString(),
+      userId: record.userId,
+      action: "transaction_recorded",
+      detail: {
+        cycleId: txn.cycleId,
+        transactionId: txn.id,
+        receiptId: txn.receiptId,
+        bankTransactionRef: txn.bankTransactionRef,
+        categoryId: txn.categoryId ?? "",
+        amountVnd: txn.amountVnd,
+        reconciliationResult: txn.reconciliationResult,
+        reversalOfRef: ref,
+      },
+    });
+    if (split.incomeVnd > 0) {
+      const entry = {
+        id: `income-${txn.id}`,
+        amountVnd: split.incomeVnd,
+        payer: leg.counterparty ?? "",
+        receivedAt: leg.occurredAt,
+        sourceTransactionId: txn.id,
+        allocatedCycleId: null,
+        announced: false,
+      };
+      record.incomePool.push(entry);
+      record.audit.push({
+        at: at.toISOString(),
+        userId: record.userId,
+        action: "income_recorded",
+        detail: {
+          cycleId: txn.cycleId,
+          entryId: entry.id,
+          transactionId: txn.id,
+          amountVnd: entry.amountVnd,
+        },
+      });
+    }
+  }
+}
+
+/**
+ * Mutates the record, when the read behind `purchase` is rejected: it will never be booked and was
+ * counted nowhere, so a return within its own cycle is not income. Each unlinked reversal of that
+ * cycle stays a refund with no category and restores nothing; the audit record states the
+ * outcome, once. A return in a later cycle is already income in full and is left as it is.
+ */
+export function reevaluateReversals(
+  record: SampleBudgetRecord,
+  purchase: AnomalyRecord,
+  at: Date,
+): void {
+  const ref = purchase.receipt.bankTransactionRef;
+  for (const txn of record.transactions) {
+    if (txn.reversalOfRef !== ref || txn.refundOfTransactionId) continue;
+    if (txn.cycleId !== purchase.cycleId) continue;
+    const done = record.audit.some(
+      (a) => a.action === "reversal_reevaluated" && a.detail.transactionId === txn.id,
+    );
+    if (done) continue;
+    const restoredVnd = txn.restoredVnd ?? 0;
+    txn.categoryId = null;
+    txn.restoredVnd = 0;
+    record.audit.push({
+      at: at.toISOString(),
+      userId: record.userId,
+      action: "reversal_reevaluated",
+      detail: {
+        cycleId: txn.cycleId,
+        transactionId: txn.id,
+        bankTransactionRef: txn.bankTransactionRef,
+        purchaseRef: ref,
+        outcome: "not_income",
+        releasedVnd: restoredVnd,
       },
     });
   }

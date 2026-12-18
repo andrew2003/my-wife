@@ -10,6 +10,7 @@ import { createApp } from "../src/app";
 import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
 import { getCategoryBalances } from "../src/transactions";
 import type { UnknownReceipt } from "../src/unknown-spend";
+import { netHeldReversals } from "../src/reversals";
 
 const OPENED = new Date("2026-03-02T03:00:00Z");
 const T0 = "2026-03-02T04:00:00.000Z";
@@ -338,5 +339,162 @@ describe("a reversal of an unknown purchase", () => {
     await s.reverse(AMOUNT_VND, "back", o);
     expect(s.reversals()).toEqual([]);
     await s.app.close();
+  });
+});
+
+describe("a reversal read before the unknown purchase it returns", () => {
+  it.each(CASES.filter((c) => c.state === "running"))(
+    "is netted once the purchase arrives: $name, $by",
+    async ({ back, spentVnd, incomeVnd, by }) => {
+      const s = await setup();
+      await reverseAll(s, back);
+      expect(s.reversals()).toHaveLength(0);
+      await s.arrive("r1");
+      expect(s.reversals()).toHaveLength(back.length);
+      expect(s.record().pendingLegs).toEqual([]);
+      expect(s.income()).toEqual(incomeVnd);
+      await BOOK[by](s);
+      expect(s.spent()).toBe(spentVnd);
+      for (const reversal of s.reversals()) {
+        expect(reversal.categoryId).toBe(s.purchase()!.categoryId);
+        expect(reversal.refundOfTransactionId).toBe(s.purchase()!.id);
+      }
+      expect(await s.check(-AMOUNT_VND + sum(back))).toEqual([]);
+      await s.app.close();
+    },
+  );
+
+  it("announces the netted refund once and audits it", async () => {
+    const s = await setup();
+    await s.reverse(AMOUNT_VND + 30_000);
+    await s.arrive("r1");
+    await s.arrive("r1");
+    expect(s.published.filter((e) => e.type === "txn.recorded")).toHaveLength(1);
+    expect(s.published.filter((e) => e.type === "income.recorded")).toHaveLength(1);
+    expect(s.record().audit.filter((a) => a.detail.reversalOfRef === "r1")).toHaveLength(1);
+    await s.app.close();
+  });
+
+  it.each([
+    { name: "another payer", o: { counterparty: "Shop B" } },
+    { name: "money in before the purchase", o: { occurredAt: T0 } },
+  ])("is left held for $name", async ({ o }) => {
+    const s = await setup();
+    await s.reverse(AMOUNT_VND, "back", o);
+    await s.arrive("r1");
+    expect(s.reversals()).toEqual([]);
+    expect(s.record().pendingLegs).toHaveLength(1);
+    await s.app.close();
+  });
+});
+
+describe("a purchase whose read is rejected after its reversal was recorded", () => {
+  it.each([
+    { name: "full", back: AMOUNT_VND, incomeVnd: [] },
+    { name: "partial", back: 50_000, incomeVnd: [] },
+    { name: "excess", back: AMOUNT_VND + 30_000, incomeVnd: [30_000] },
+  ])("stays a category-less refund, not income: $name", async ({ back, incomeVnd }) => {
+    const s = await setup();
+    await s.arrive("r1");
+    await s.reverse(back);
+    expect(s.reversals()).toHaveLength(1);
+    s.rejected.add("r1");
+    await s.deadline();
+    expect(s.record().anomalies[0]).toMatchObject({
+      state: "resolved",
+      closedReason: "receipt_rejected",
+    });
+    expect(s.reversals()[0]).toMatchObject({ categoryId: null, restoredVnd: 0 });
+    expect(s.income()).toEqual(incomeVnd);
+    const audit = s.record().audit.filter((a) => a.action === "reversal_reevaluated");
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.detail).toMatchObject({ outcome: "not_income" });
+    expect(await s.check(back)).toEqual([]);
+    await s.app.close();
+  });
+
+  it("writes the audit record once when the rejection is delivered again", async () => {
+    const s = await setup();
+    await s.arrive("r1");
+    await s.reverse(AMOUNT_VND);
+    s.rejected.add("r1");
+    await s.deadline();
+    await s.deadline();
+    await s.app.runUnknownDeadlines(PAST_DEADLINE);
+    expect(s.record().audit.filter((a) => a.action === "reversal_reevaluated")).toHaveLength(1);
+    await s.app.close();
+  });
+});
+
+describe("netHeldReversals", () => {
+  const leg = {
+    receiptId: "rb",
+    bankTransactionRef: "back",
+    bankAccountId: "acc",
+    direction: "in" as const,
+    amountVnd: 50_000,
+    occurredAt: BACK_AT,
+    memo: "",
+    counterparty: "Shop A",
+  };
+  const anomaly = (ref: string, cycleId: string, payer = "Shop A") =>
+    ({
+      id: `a-${ref}`,
+      kind: "unknown_receipt",
+      receiptId: ref,
+      cycleId,
+      state: "open",
+      receipt: {
+        bankTransactionRef: ref,
+        bankAccountHint: "x",
+        direction: "out",
+        amountVnd: AMOUNT_VND,
+        occurredAt: SPENT_AT,
+        memo: "",
+        counterparty: payer,
+      },
+    }) as never;
+  const run = (state: string, anomalies: unknown[]) => {
+    const record = {
+      userId: "u1",
+      cycle: { id: "c2", state },
+      pendingLegs: [{ ...leg }],
+      transactions: [],
+      fundings: [],
+      anomalies,
+      incomePool: [],
+      audit: [],
+    } as never as Parameters<typeof netHeldReversals>[0];
+    for (const a of anomalies) netHeldReversals(record, a as never, OPENED);
+    return record;
+  };
+
+  it.each([
+    { state: "running", cycle: "c2", netted: true, restored: 50_000, income: [] },
+    { state: "closing", cycle: "c2", netted: true, restored: 50_000, income: [] },
+    { state: "closed", cycle: "c2", netted: true, restored: 50_000, income: [] },
+    { state: "running", cycle: "c1", netted: true, restored: 0, income: [50_000] },
+    { state: "closing", cycle: "c1", netted: false, restored: 0, income: [] },
+    { state: "closed", cycle: "c1", netted: false, restored: 0, income: [] },
+  ])("$state cycle, purchase of $cycle", ({ state, cycle, netted, restored, income }) => {
+    const record = run(state, [anomaly("p1", cycle)]);
+    expect(record.transactions).toHaveLength(netted ? 1 : 0);
+    expect(record.pendingLegs).toHaveLength(netted ? 0 : 1);
+    if (netted) expect(record.transactions[0]!.restoredVnd).toBe(restored);
+    expect(record.incomePool.map((e) => e.amountVnd)).toEqual(income);
+  });
+
+  it("nets a leg to the right one of two purchases of the same payer", () => {
+    const older = anomaly("p1", "c2");
+    (older as { receipt: { occurredAt: string } }).receipt.occurredAt = "2026-03-03T05:00:00.000Z";
+    const record = run("running", [older, anomaly("p2", "c2")]);
+    expect(record.transactions.map((t) => t.reversalOfRef)).toEqual(["p2"]);
+    expect(record.pendingLegs).toEqual([]);
+  });
+
+  it("ignores a purchase of another payer", () => {
+    const record = run("running", [anomaly("p1", "c2", "Shop B")]);
+    expect(record.transactions).toEqual([]);
+    expect(record.pendingLegs).toHaveLength(1);
   });
 });

@@ -253,6 +253,44 @@ export function pickWantCategory<
 }
 
 /**
+ * Publishes what the netting of reversals of a purchase left owed (`txn.recorded` of a reversal
+ * and `income.recorded` of its income), each marked once sent. Ids are deterministic, so a retry
+ * after a failed publish never duplicates an event.
+ */
+async function announceReversals(
+  deps: Pick<UnknownSpendDeps, "store" | "publish">,
+  userId: string,
+  purchaseRef: string,
+): Promise<void> {
+  const record = await deps.store.find(userId);
+  if (!record) return;
+  const owedTxns = record.transactions.filter(
+    (t) => t.reversalOfRef === purchaseRef && !t.announced,
+  );
+  for (const txn of owedTxns) {
+    await deps.publish(txnRecordedEvent(userId, txn));
+    await deps.store.markTransactionAnnounced(userId, txn.id);
+  }
+  const ids = new Set(
+    record.transactions.filter((t) => t.reversalOfRef === purchaseRef).map((t) => t.id),
+  );
+  for (const entry of record.incomePool) {
+    if (entry.announced || !entry.sourceTransactionId || !ids.has(entry.sourceTransactionId)) {
+      continue;
+    }
+    await deps.publish({
+      id: `income-recorded-${entry.id}`,
+      type: "income.recorded",
+      occurredAt: entry.receivedAt,
+      userId,
+      schemaVersion: 1,
+      payload: { entryId: entry.id, amountVnd: entry.amountVnd, payer: entry.payer },
+    } as EventEnvelope);
+    await deps.store.markIncomeAnnounced(userId, entry.id);
+  }
+}
+
+/**
  * Publishes the events still owed by a resolved anomaly: `txn.recorded` (when it booked money),
  * then `anomaly.resolved`, each marked once sent. A call that overlaps a running one for the same
  * anomaly joins it, so the web answer and the retry never send the same event side by side.
@@ -535,6 +573,9 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     if (anomaly.state === "open" && !anomaly.openedAnnounced) {
       const current = (await deps.store.find(event.userId)) ?? record;
       await announceOpened(event.userId, current, anomaly);
+    }
+    if (anomaly.state === "open") {
+      await announceReversals(deps, event.userId, anomaly.receipt.bankTransactionRef);
     }
   }
 
