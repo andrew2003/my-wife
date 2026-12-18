@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 import { countsTowardWeek, type FaultStore } from "./fault";
+import { localMidnight } from "./rule-change";
 import type { Awaitable } from "./keyed-queue";
 import type { PenaltyService } from "./penalty";
 import {
@@ -16,6 +17,28 @@ const WEEK_MS = 7 * 24 * 3_600_000;
 export function weekWindow(firstDay: string): { from: Date; to: Date } {
   const from = new Date(`${firstDay}T00:00:00.000Z`);
   return { from, to: new Date(from.getTime() + WEEK_MS) };
+}
+
+/** The user's week: seven local days from the local midnight of `firstDay`, end exclusive. */
+export function userWeekWindow(firstDay: string, timeZone: string): { from: Date; to: Date } {
+  return { from: localMidnight(firstDay, timeZone, 0), to: localMidnight(firstDay, timeZone, 7) };
+}
+
+/**
+ * Whether every fault event published up to `now` has been consumed. Without a check (no bus in
+ * between) the answer is yes; a check that fails counts as not yet, so a week is never computed
+ * from a ledger that a queued fault has not reached.
+ */
+export async function faultsReadUpTo(
+  check: ((upTo: Date) => Promise<boolean>) | undefined,
+  now: Date,
+): Promise<boolean> {
+  if (!check) return true;
+  try {
+    return await check(now);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -126,6 +149,10 @@ export type WeeklyPenaltyServiceDeps = {
   penalties: Pick<PenaltyService, "issueMonitoring">;
   /** Thresholds and cap in force for the user; registry defaults when absent. */
   readSettings?: (userId: string, at: Date) => Promise<WeeklyPenaltySettings>;
+  /** `calendar.time_zone` of the user; the week is seven UTC days from `firstDay` when absent. */
+  readTimeZone?: (userId: string) => Promise<string>;
+  /** Whether the fault stream is read up to a time; the week waits while it is not. */
+  faultsDrained?: (upTo: Date) => Promise<boolean>;
   newId?: () => string;
 };
 
@@ -216,13 +243,17 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
         return view((await deps.weeklyStore.find(userId, p.weekId))!, true);
       }
       const settings = await readSettings(userId, now);
-      const { from, to } = weekWindow(p.firstDay);
+      const zone = await deps.readTimeZone?.(userId);
+      const { from, to } = zone ? userWeekWindow(p.firstDay, zone) : weekWindow(p.firstDay);
       const inWeek = (await deps.faultStore.list(userId)).filter((f) => {
         const t = Date.parse(f.occurredAt);
         return t >= from.getTime() && t < to.getTime();
       });
       // The week's penalty is issued only when every fault of the week is final.
-      if (inWeek.some((f) => f.status !== "final")) {
+      if (
+        !(await faultsReadUpTo(deps.faultsDrained, now)) ||
+        inWeek.some((f) => f.status !== "final")
+      ) {
         return {
           weekId: p.weekId,
           points: 0,

@@ -17,23 +17,38 @@ type NatsConnection = Parameters<typeof ensureStream>[0];
 const FAULTS_STREAM = "FAULTS";
 const DURABLE = "rules-fault";
 
+/** A durable consumer whose backlog a computation must not run ahead of. */
+export type WatchedConsumer = { stream: string; durable: string };
+
 /**
- * Whether the consumer has taken every message stored up to `upTo`: either nothing is left, or
- * the oldest message not yet acknowledged was stored later. A message being redelivered still
- * counts as waiting. Throws when the bus cannot answer.
+ * Whether every watched consumer has taken every message stored up to `upTo`: either nothing is
+ * left, or the oldest message not yet acknowledged was stored later. A message being redelivered
+ * still counts as waiting. Throws when the bus cannot answer.
  */
+export function createDrainCheck(
+  nats: NatsConnection,
+  watched: readonly WatchedConsumer[],
+): (upTo: Date) => Promise<boolean> {
+  return async (upTo) => {
+    const jsm = await nats.jetstreamManager();
+    for (const { stream, durable } of watched) {
+      const info = await jsm.consumers.info(stream, durable);
+      if (info.num_pending === 0 && info.num_ack_pending === 0) continue;
+      const oldest = await jsm.streams.getMessage(stream, { seq: info.ack_floor.stream_seq + 1 });
+      if (oldest.time.getTime() <= upTo.getTime()) return false;
+    }
+    return true;
+  };
+}
+
+/** The fault events (and their reasons) alone. */
 export function createReasonDrainCheck(
   nats: NatsConnection,
   prefix: string,
 ): (upTo: Date) => Promise<boolean> {
-  const stream = jetstreamName(FAULTS_STREAM, prefix);
-  return async (upTo) => {
-    const jsm = await nats.jetstreamManager();
-    const info = await jsm.consumers.info(stream, DURABLE);
-    if (info.num_pending === 0 && info.num_ack_pending === 0) return true;
-    const oldest = await jsm.streams.getMessage(stream, { seq: info.ack_floor.stream_seq + 1 });
-    return oldest.time.getTime() > upTo.getTime();
-  };
+  return createDrainCheck(nats, [
+    { stream: jetstreamName(FAULTS_STREAM, prefix), durable: DURABLE },
+  ]);
 }
 
 export async function startFaultConsumer(opts: {
