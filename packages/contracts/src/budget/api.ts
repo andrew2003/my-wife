@@ -164,7 +164,10 @@ export const CreateBankAccountRequestSchema = z.object({
   code: requiredText(20),
   bankBin: BankAccountSchema.shape.bankBin,
   /** The full number. Six digits or more, so the masked view never shows all of it. */
-  accountNumber: z.string().trim().regex(/^\d{6,19}$/),
+  accountNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{6,19}$/),
   holderName: requiredText(100),
   mailSender: requiredText(254),
   mailSubjectKeyword: requiredText(200),
@@ -292,6 +295,37 @@ export const HistoryCategorySchema = z.object({
   spentVnd: NonNegativeVndSchema,
 });
 export type HistoryCategory = z.infer<typeof HistoryCategorySchema>;
+
+/**
+ * One row of the over-limit list (ADR 0104): the excess of a closed week of the running cycle or an
+ * earlier one, with the deduction it caused. Integer VND. `deductedFromWeekIndex` and
+ * `deductedFromWeekFirstDay` are null when nothing was deducted or the excess became penalty debt.
+ */
+export const OverLimitItemSchema = z.object({
+  cycleId: IdSchema,
+  cycleSequence: z.number().int().positive(),
+  weekIndex: z.number().int().positive(),
+  weekFirstDay: IsoDateSchema,
+  weekLastDay: IsoDateSchema,
+  categoryId: IdSchema,
+  categoryName: z.string().min(1),
+  shortCode: z.string().min(1),
+  priority: PrioritySchema,
+  weeklyLimitVnd: NonNegativeVndSchema,
+  spentVnd: NonNegativeVndSchema,
+  excessVnd: NonNegativeVndSchema,
+  deductionVnd: NonNegativeVndSchema,
+  deductedFromWeekIndex: z.number().int().positive().nullable(),
+  deductedFromWeekFirstDay: IsoDateSchema.nullable(),
+  penaltyDebt: z.boolean(),
+  /** Outgoing receipts booked to the category in that week. */
+  receiptCount: z.number().int().nonnegative(),
+});
+export type OverLimitItem = z.infer<typeof OverLimitItemSchema>;
+
+/** `GET /budget/over-limit`, newest cycle first, oldest week first within a cycle. */
+export const OverLimitResponseSchema = okOrError(z.object({ items: z.array(OverLimitItemSchema) }));
+export type OverLimitResponse = z.infer<typeof OverLimitResponseSchema>;
 
 /** Summary of one closed week. `penaltyVnd` is the over-limit deduction; `faultPenaltyVnd` is the rules penalty. */
 export const WeekSummarySchema = z.object({
