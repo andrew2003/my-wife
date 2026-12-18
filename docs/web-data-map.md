@@ -592,6 +592,7 @@ Regions in order: heading "Budget" with "Open budget sheet" and the six-tab trac
 | --- | --- | --- | --- | --- |
 | Tab URL | navigation `/budget?tab=penalties` (Q-AC tab keys); the overview penalty tile opens it | none | web | OK |
 | Tile "Waiting for your answer" "1", "faults awaiting a reason", colours by count | `GET /api/faults/summary` | `FaultSummaryResponseSchema` `counts.pending_reason` | rules | OK (#1194, ADR 0100) |
+| The local day of the running week (week labels, "this week" marks) | `GET /api/faults/summary` | `FaultSummaryResponseSchema` `today` (`YYYY-MM-DD`, user time zone, follows the demo clock) | rules | OK (#1219, ADR 0113) |
 | Tile "Fault points this week" "1 point" | same | `weekCountedPoints` | rules | OK (gap B-90 closed by #1214, ADR 0112): `weekCountedPoints` counts the recorded and kept final faults of the running week, so the seed reads 1; the web may not add points |
 | Tile note "1 faults under review, not counted for now" | same | `weekUnderReviewCount` | rules | OK |
 | Tile "Unpaid penalty" "50.000 ₫", "week 02 – 08/11, due 30/11" | `GET /api/penalties` | `ListPenaltiesResponseSchema` `penalties[]`: earliest `due` entry (Q-AD) `amountVnd`, `dueDate`, `weekFirstDay` (week end = first day + 6) | rules | OK (#1196) |

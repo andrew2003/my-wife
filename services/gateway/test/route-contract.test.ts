@@ -1191,6 +1191,7 @@ const WEB_ROUTES: WebRoute[] = [
     counts: { pending_reason: 1, recorded: 1, under_review: 1, final: 6 },
     total: 9,
     weekFirstDay: "2026-12-14",
+    today: "2026-12-16",
     weekCountedPoints: 1,
     weekUnderReviewCount: 1,
     tierReached: null,
