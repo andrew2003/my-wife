@@ -34,6 +34,11 @@ export type PenaltySettings = {
   wantDeductionOrder?: readonly string[];
   /** `penalty.withdrawal_extra_percent`. */
   withdrawalExtraPercent?: number;
+  /**
+   * `penalty.payment_grace_days`: how long after a raise a transfer that only covers the
+   * amount owed before it still settles the entry.
+   */
+  paymentGraceDays?: number;
 };
 
 export const DEFAULT_PENALTY_SETTINGS: PenaltySettings = {
@@ -41,6 +46,7 @@ export const DEFAULT_PENALTY_SETTINGS: PenaltySettings = {
   overspendPercent: SETTINGS["penalty.overspend_percent"].default,
   wantDeductionOrder: SETTINGS["penalty.want_deduction_order"].default,
   withdrawalExtraPercent: SETTINGS["penalty.withdrawal_extra_percent"].default,
+  paymentGraceDays: SETTINGS["penalty.payment_grace_days"].default,
 };
 
 export type OverspendPenalty = {
@@ -385,15 +391,17 @@ export function normalizeMemo(memo: string): string {
 
 /**
  * Pure: the amount a transfer of `paidVnd` sent at `sentAt` settles, or undefined when it does
- * not cover the entry. A transfer sent before a raise only had to cover the amount owed then.
+ * not cover the entry. A transfer sent before a raise, or within `graceMs` after it (the user
+ * may have read the old amount), only had to cover the amount owed before that raise.
  */
 export function settledAmountVnd(
   entry: Pick<PenaltyLedgerEntry, "amountVnd" | "raises">,
   paidVnd: number,
   sentAt: string,
+  graceMs = 0,
 ): number | undefined {
   if (paidVnd >= entry.amountVnd) return entry.amountVnd;
-  const next = entry.raises?.find((r) => Date.parse(sentAt) < Date.parse(r.at));
+  const next = entry.raises?.find((r) => Date.parse(sentAt) < Date.parse(r.at) + graceMs);
   return next && paidVnd >= next.fromVnd ? next.fromVnd : undefined;
 }
 
@@ -406,7 +414,11 @@ export type MonitoringInput = {
   factAt?: string;
 };
 
-export type PaymentResult = { status: "paid"; duplicate: false } | { status: "ignored" };
+export type PaymentResult =
+  | { status: "paid"; duplicate: false }
+  /** A transfer named an unpaid entry but did not cover it; the user was told the amount owed. */
+  | { status: "underpaid"; owedVnd: number }
+  | { status: "ignored" };
 
 export type OverspendResult =
   | { status: "none"; warnOnly: boolean; amountVnd: 0; duplicate: false }
@@ -681,8 +693,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
      */
     async onReceiptParsed(event: EventEnvelope, now: Date): Promise<PaymentResult> {
       const { userId } = event;
-      const { result, penaltyId } = await oneAtATime(userId, () => pay(event, now));
+      const { result, penaltyId, underpaid } = await oneAtATime(userId, () => pay(event, now));
       if (penaltyId) await emitPaid(userId, penaltyId, now);
+      if (underpaid) await emitStillOwed(userId, underpaid.entry, underpaid.receiptId, now);
       return result;
     },
 
@@ -748,15 +761,54 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     },
   };
 
+  /**
+   * Tells the user the amount still owed on a raised entry a transfer did not cover: the payment
+   * request again with the current amount. One event per receipt; a failed publish is retried
+   * by the next delivery of the receipt.
+   */
+  async function emitStillOwed(
+    userId: string,
+    e: PenaltyLedgerEntry,
+    receiptId: string,
+    now: Date,
+  ): Promise<void> {
+    try {
+      await deps.publish?.({
+        id: `penalty-owed-${e.id}-${receiptId}`,
+        type: "penalty.issued",
+        userId,
+        schemaVersion: EVENT_SCHEMA_VERSION,
+        occurredAt: now.toISOString(),
+        payload: {
+          penaltyId: e.id,
+          source: e.source,
+          amountVnd: e.amountVnd,
+          transferCode: e.transferCode,
+          dueDate: e.dueDate,
+        } satisfies EventPayload<"penalty.issued">,
+      } as EventEnvelope);
+    } catch (err) {
+      deps.onPublishError?.(err);
+    }
+  }
+
   async function pay(
     event: EventEnvelope,
     now: Date,
-  ): Promise<{ result: PaymentResult; penaltyId?: string }> {
+  ): Promise<{
+    result: PaymentResult;
+    penaltyId?: string;
+    underpaid?: { entry: PenaltyLedgerEntry; receiptId: string };
+  }> {
     const { userId } = event;
+    const settings = await readSettings(userId);
+    const graceMs =
+      (settings.paymentGraceDays ?? DEFAULT_PENALTY_SETTINGS.paymentGraceDays ?? 0) * DAY_MS;
     const p = event.payload as EventPayload<"receipt.parsed">;
     const memo = normalizeMemo(p.memo);
     let match: PenaltyLedgerEntry | undefined;
     let owedVnd = 0;
+    let short: PenaltyLedgerEntry | undefined;
     if (
       p.direction === "in" &&
       memo !== "" &&
@@ -765,17 +817,17 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       let best = 0;
       for (const e of await deps.store.list(userId)) {
         const code = normalizeMemo(e.transferCode);
-        const settles = settledAmountVnd(e, p.amountVnd, p.occurredAt);
-        if (
-          e.status === "due" &&
-          code !== "" &&
-          settles !== undefined &&
-          memo.includes(code) &&
-          code.length > best
-        ) {
+        const settles = settledAmountVnd(e, p.amountVnd, p.occurredAt, graceMs);
+        if (e.status !== "due" || code === "" || !memo.includes(code) || code.length <= best)
+          continue;
+        best = code.length;
+        if (settles !== undefined) {
           match = e;
           owedVnd = settles;
-          best = code.length;
+          short = undefined;
+        } else {
+          match = undefined;
+          short = e;
         }
       }
     }
@@ -784,6 +836,11 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       const paid = (await deps.store.list(userId)).find(
         (e) => e.paymentTransactionId === p.receiptId && e.status === "paid",
       );
+      if (!paid && short?.raises?.length)
+        return {
+          result: { status: "underpaid", owedVnd: short.amountVnd },
+          underpaid: { entry: short, receiptId: p.receiptId },
+        };
       return { result: { status: "ignored" }, penaltyId: paid?.id };
     }
     const audit: PenaltyAuditRecord = {
