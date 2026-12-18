@@ -52,6 +52,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `ingest.hold_match_window_hours` | 72 | user | ingest (pair an FX authorization with its debit) |
 | `ingest.llm_confidence_floor` | 0.7 | user | ingest |
 | `ingest.test_read_timeout_minutes` | 30 | user | ingest (test-transaction check) |
+| `ingest.mail_retention_days` | 90 | user | ingest (stored mail text is deleted after this many days) |
 
 ## Rules, penalties and trial
 
