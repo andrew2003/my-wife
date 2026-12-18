@@ -63,6 +63,7 @@ import {
   AnswerQuestionResponseSchema,
   InboxResponseSchema,
   ListCustomCommandsResponseSchema,
+  FaultSummaryResponseSchema,
   ListFaultsResponseSchema,
   ListSystemCommandsResponseSchema,
   ListPenaltiesResponseSchema,
@@ -973,7 +974,20 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/contracts/sign", "rules"),
   r("GET", "/api/faults", "rules", ListFaultsResponseSchema, { faults: [] }),
   r("POST", "/api/faults/:id/answer", "rules"),
-  r("GET", "/api/faults/summary", "rules"),
+  r("GET", "/api/faults?status=final&week=2026-12-14", "rules", ListFaultsResponseSchema, {
+    faults: [],
+  }),
+  r("GET", "/api/faults/summary", "rules", FaultSummaryResponseSchema, {
+    counts: { pending_reason: 1, recorded: 1, under_review: 1, final: 6 },
+    total: 9,
+    weekFirstDay: "2026-12-14",
+    weekCountedPoints: 1,
+    weekUnderReviewCount: 1,
+    tierReached: null,
+    scaleMax: 20,
+    cleanWeekStreak: 0,
+    reasonQuotaLeft: { camera_off: 3 },
+  }),
   r("GET", "/api/faults/evidence-catalogue", "rules"),
   r("GET", "/api/penalties", "rules", ListPenaltiesResponseSchema, {
     penalties: [],
@@ -1097,7 +1111,6 @@ const WEB_ROUTES: WebRoute[] = [
  * that starts to exist fails the test until it is removed here, so this table only shrinks.
  */
 const KNOWN_GAPS: Record<string, string> = {
-  "GET /api/faults/summary": "B-14 rules: fault summary and counts per state",
   "GET /api/faults/evidence-catalogue": "B-22 rules: evidence catalogue per fault type",
   "GET /api/penalties/weeks": "B-82 rules: weekly penalty list",
   "GET /api/rewards": "B-23 rules: reward progress route",
@@ -1298,6 +1311,21 @@ describe("web route contract (docs/web-data-map.md)", () => {
       why,
       `${name} now exists (gap ${gap}); remove it from KNOWN_GAPS so the list shrinks`,
     ).toBeDefined();
+  });
+
+  it("forwards the fault filters to rules", async () => {
+    const route = WEB_ROUTES.find((candidate) => candidate.path.startsWith("/api/faults?"))!;
+    const { app, calls } = build(route.fixture);
+    await app.inject({
+      method: "GET",
+      url: route.path,
+      headers: { cookie: "mw_session=good" },
+    });
+    await app.close();
+    const url = new URL(calls[0]!.url);
+    expect(url.pathname).toBe("/faults");
+    expect(url.searchParams.get("status")).toBe("final");
+    expect(url.searchParams.get("week")).toBe("2026-12-14");
   });
 
   it("lists every route and path named in docs/web-data-map.md", () => {
