@@ -303,6 +303,15 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     const ref = payload.bankTransactionRef;
     if (record.anomalies.some((a) => a.bookAs && a.receipt.bankTransactionRef === ref)) return;
     if (record.cycle.state === "awaiting_funds") {
+      if (payload.direction === "in") {
+        // Money returned for a purchase of this cycle that has a question and no booking yet.
+        const hint = payload.bankAccountHint.trim().toUpperCase();
+        const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
+        if (account && payload.amountVnd > 0) {
+          await bookAsRefund(event, record, toLeg(payload, account.id));
+        }
+        return;
+      }
       await holdSendingLeg(userId, record, payload);
       return;
     }
