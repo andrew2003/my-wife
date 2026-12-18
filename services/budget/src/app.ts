@@ -708,7 +708,12 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     const data = buildOverview(record, now(), roundingFrom(settings), timeZoneFrom(settings));
     data.anomalies.push(...balanceCheck.gapAnomalies(userId, record));
     if (deps.readReceiptState) {
-      data.anomalies = await withConfirmationRows(record, data.anomalies, deps.readReceiptState);
+      data.anomalies = await withConfirmationRows(
+        record,
+        data.anomalies,
+        deps.readReceiptState,
+        deps.isReceiptRejected,
+      );
     }
     return { ok: true, data };
   });
