@@ -86,14 +86,15 @@ export function buildBudgetSheet(
         const base = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
         return row(c.id, [
           cell("name", c.name, true),
-          cell("shortCode", c.shortCode),
-          cell("priority", c.priority),
-          cell("kind", c.kind),
+          cell("shortCode", c.shortCode, amountEditable),
+          cell("priority", c.priority, amountEditable),
+          cell("kind", c.kind, amountEditable),
           cell("cycleLimitVnd", c.cycleLimitVnd, amountEditable),
           cell(
             "weeklyLimitVnd",
             effectiveWeeklyLimit(base, c.id, weekIndex, record.limitAdjustments),
           ),
+          cell("bankAccountId", c.bankAccountId, amountEditable),
           cell("account", accountName(c.bankAccountId)),
         ]);
       }),

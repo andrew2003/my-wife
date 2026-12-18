@@ -92,6 +92,7 @@ export interface AuditRecord {
     | "last_week_excess_settled"
     | "plan_cell_edited"
     | "cycle_plan_edited"
+    | "category_plan_edited"
     | "transaction_reclassified"
     | "transaction_allocated_by_deadline"
     | "reversal_linked"
@@ -208,7 +209,13 @@ export type PlanEdit =
   | { kind: "category_name"; categoryId: string; name: string }
   | { kind: "planned_item_amount"; itemId: string; amountVnd: number }
   /** The whole cycle plan (total, split mode, week limits) after a sheet write (B-26). */
-  | { kind: "cycle_plan"; plan: CyclePlan };
+  | { kind: "cycle_plan"; plan: CyclePlan }
+  /** The whole category list after a sheet write (code, priority, kind, account, add, delete, spread). */
+  | {
+      kind: "categories_changed";
+      categories: SampleBudgetRecord["categories"];
+      change: Record<string, string | number>;
+    };
 
 export interface PreviousCycleRef {
   id: string;
@@ -767,6 +774,16 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         },
       });
       r.plan = { ...edit.plan, weekLimitsVnd: [...edit.plan.weekLimitsVnd] };
+      return "applied" as const;
+    }
+    if (edit.kind === "categories_changed") {
+      r.audit.push({
+        at: at.toISOString(),
+        userId,
+        action: "category_plan_edited",
+        detail: edit.change,
+      });
+      r.categories = edit.categories.map((c) => ({ ...c }));
       return "applied" as const;
     }
     if (edit.kind === "planned_item_amount") {
