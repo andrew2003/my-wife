@@ -371,6 +371,8 @@ export type MonitoringInput = {
   amountVnd: number;
   transferCode: string;
   detail: Record<string, unknown>;
+  /** When the fact behind the penalty happened (ISO); trial status and contract follow it. */
+  factAt?: string;
 };
 
 export type PaymentResult = { status: "paid"; duplicate: false } | { status: "ignored" };
@@ -764,6 +766,12 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     return entry.sourceKey;
   }
 
+  /** Time of the fact, never later than processing: a clock that is ahead must not win. */
+  function factTime(occurredAt: string | undefined, now: Date): Date {
+    const t = occurredAt === undefined ? NaN : Date.parse(occurredAt);
+    return Number.isNaN(t) || t > now.getTime() ? now : new Date(t);
+  }
+
   async function bookOverspend(
     sourceKey: string,
     event: EventEnvelope,
@@ -788,9 +796,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       return { status: "none", warnOnly: result.warnOnly, amountVnd: 0, duplicate: false };
     }
 
+    const at = factTime(event.occurredAt, now);
     const trial = await deps.trialStore.find(userId);
-    const inTrial =
-      trial !== undefined && trial.state === "active" && now.getTime() < Date.parse(trial.endsAt);
+    const inTrial = trial !== undefined && at.getTime() < Date.parse(trial.endsAt);
     const id = newId();
     const entry: PenaltyLedgerEntry = {
       id,
@@ -804,6 +812,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       issuedAt: now.toISOString(),
       contractId:
         (await deps.contractStore?.findSigned(userId, p.cycleId))?.id ??
+        (await deps.contractIdAt?.(userId, at)) ??
         (await deps.currentContractId?.(userId, now)) ??
         null,
     };
@@ -852,9 +861,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         duplicate: true,
       };
     }
+    const at = factTime(input.factAt, now);
     const trial = await deps.trialStore.find(userId);
-    const inTrial =
-      trial !== undefined && trial.state === "active" && now.getTime() < Date.parse(trial.endsAt);
+    const inTrial = trial !== undefined && at.getTime() < Date.parse(trial.endsAt);
     const id = newId();
     const entry: PenaltyLedgerEntry = {
       id,
@@ -866,14 +875,22 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       sourceKey: input.sourceKey,
       auditRefs: [],
       issuedAt: now.toISOString(),
-      contractId: (await deps.currentContractId?.(userId, now)) ?? null,
+      contractId:
+        (await deps.contractIdAt?.(userId, at)) ??
+        (await deps.currentContractId?.(userId, now)) ??
+        null,
     };
     const audit: PenaltyAuditRecord = {
       id: newId(),
       penaltyId: id,
       action: "penalty.created",
       at: now.toISOString(),
-      detail: { ...input.detail, sourceKey: input.sourceKey, status: entry.status },
+      detail: {
+        ...input.detail,
+        factAt: at.toISOString(),
+        sourceKey: input.sourceKey,
+        status: entry.status,
+      },
     };
     entry.auditRefs.push(audit.id);
     const inserted = await deps.store.insertOnce(userId, entry, audit);

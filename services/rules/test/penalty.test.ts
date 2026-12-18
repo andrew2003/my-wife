@@ -113,12 +113,17 @@ describe("computeOverspendPenalty (table)", () => {
   });
 });
 
-function overspend(priority: string, excessVnd = 50_000, id = "evt-1"): EventEnvelope {
+function overspend(
+  priority: string,
+  excessVnd = 50_000,
+  id = "evt-1",
+  occurredAt = T0.toISOString(),
+): EventEnvelope {
   return {
     id,
     type: "overspend.detected",
     userId: USER,
-    occurredAt: T0.toISOString(),
+    occurredAt,
     schemaVersion: 1,
     payload: {
       cycleId: CYCLE,
@@ -224,7 +229,8 @@ describe("onOverspendDetected", () => {
   it("trial over (ended or settled): issued as due", async () => {
     for (const state of ["ended", "settled"] as const) {
       const { events, store, service } = setup({ trial: trialRecord({ state }) });
-      await service.onOverspendDetected(overspend("want"), T0);
+      const after = new Date(T0.getTime() + 5 * WEEK).toISOString();
+      await service.onOverspendDetected(overspend("want", 50_000, "evt-1", after), new Date(after));
       expect(events.map((e) => e.type)).toEqual(["penalty.issued"]);
       expect(store.list(USER)[0]).toMatchObject({ status: "due" });
     }
@@ -232,7 +238,11 @@ describe("onOverspendDetected", () => {
 
   it("active trial whose end time has passed counts as over", async () => {
     const { events, service } = setup({ trial: trialRecord() });
-    await service.onOverspendDetected(overspend("want"), new Date(T0.getTime() + 4 * WEEK));
+    const after = new Date(T0.getTime() + 4 * WEEK);
+    await service.onOverspendDetected(
+      overspend("want", 50_000, "evt-1", after.toISOString()),
+      after,
+    );
     expect(events.map((e) => e.type)).toEqual(["penalty.issued"]);
   });
 
