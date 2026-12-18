@@ -15,7 +15,7 @@ import {
   type ReasonTicketStateSchema,
 } from "@my-wife/contracts";
 import type { SupervisionStore } from "./tapering";
-import type { FocusSessionStatus, SessionOutcome } from "./readers";
+import type { AccountStanding, FocusSessionStatus, SessionOutcome } from "./readers";
 import { decideReasonOutcome, localWeekStart } from "./reason-quota";
 
 type Profile = (typeof MonitoringProfileSchema)["_output"];
@@ -281,6 +281,11 @@ export interface MonitorDeps {
   readFocusSession?: (userId: string, sessionId: string) => Promise<FocusSessionStatus>;
   /** Monitored blocks whose start has passed and that are still worth checking; none until schedule is wired. */
   listMonitoredBlocks: (now: Date) => Promise<readonly MonitoredBlock[]>;
+  /**
+   * The account standing of a user. Only an `active` account with a signed commitment is judged for
+   * a late start; absent where `monitor` runs alone. Throws when it cannot be read.
+   */
+  readAccountStanding?: (userId: string) => Promise<AccountStanding>;
   /** The faults of one focus session from rules; throws when rules cannot be asked. */
   readSessionFaults?: (
     userId: string,
@@ -850,6 +855,11 @@ export async function runLateStartCheck(
   for (const b of await deps.listMonitoredBlocks(now)) {
     try {
       if (b.dayOff || b.leaveGranted) continue;
+      if (deps.readAccountStanding) {
+        // Setup creates monitored rows before the commitment is signed: those are not judged.
+        const standing = await deps.readAccountStanding(b.userId);
+        if (standing.state !== "active" || !standing.commitmentSigned) continue;
+      }
       const signalRef = `late_start-${b.blockId}`;
       if (deps.state.tickets.hasRef(signalRef)) continue;
       const answer = (await deps.readSettings(b.userId))["monitor.late_start_grace_minutes"];

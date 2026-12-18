@@ -97,3 +97,110 @@ export function createSessionFaultsReader(rulesUrl: ServiceUrl, fetchFn: typeof 
     return body.data.faults;
   };
 }
+
+/** What the late-start check needs to know about an account before it judges a block. */
+export interface AccountStanding {
+  /** The identity account state (`onboarding`, `active`, ...). */
+  state: string;
+  /** The open cycle holds a signed commitment. */
+  commitmentSigned: boolean;
+}
+
+/**
+ * The standing of an account: its state from identity (`GET /onboarding/progress`) and whether the
+ * open cycle has a signed contract from rules (`GET /contracts/status`). Throws when either has no
+ * answer, so a fault is never judged on a guess.
+ */
+export function createAccountStandingReader(
+  identityUrl: ServiceUrl,
+  rulesUrl: ServiceUrl,
+  fetchFn: typeof fetch = fetch,
+) {
+  return async (userId: string): Promise<AccountStanding> => {
+    const progress = await ask<{ state?: string }>(
+      fetchFn,
+      `${urlOf(identityUrl)}/onboarding/progress`,
+      userId,
+    );
+    const state = progress.body.data?.state;
+    if (!progress.body.ok || !state)
+      throw new Error(`account state unavailable: ${progress.status}`);
+    const contract = await ask<{ contractId?: string | null } | null>(
+      fetchFn,
+      `${urlOf(rulesUrl)}/contracts/status`,
+      userId,
+    );
+    if (!contract.body.ok || contract.body.data === undefined) {
+      throw new Error(`contract status unavailable: ${contract.status}`);
+    }
+    return { state, commitmentSigned: Boolean(contract.body.data?.contractId) };
+  };
+}
+
+type DayBlockReply = {
+  date?: string;
+  dayOff?: boolean;
+  blocks?: {
+    id: string;
+    monitored: boolean;
+    occurrence: { state: string; startsAt: string; endsAt: string };
+  }[];
+};
+
+/** The local calendar day (`YYYY-MM-DD`) of an instant in a time zone. */
+function localDay(now: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+/**
+ * Monitored blocks that have started and not ended, for each user, read from the timetable of
+ * schedule (`GET /timetable-rows/day/:date`) for the user's local day. The block id carries the
+ * date because one timetable row repeats every week. Throws when schedule has no answer.
+ */
+export function createMonitoredBlocksReader(opts: {
+  scheduleUrl: ServiceUrl;
+  /** The users to check; the caller owns where they come from. */
+  listUserIds: () => Promise<readonly string[]>;
+  readSettings: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
+  fetchFn?: typeof fetch;
+}) {
+  return async (now: Date) => {
+    const out: {
+      blockId: string;
+      userId: string;
+      startsAt: string;
+      endsAt: string;
+      dayOff: boolean;
+      leaveGranted: boolean;
+    }[] = [];
+    for (const userId of await opts.listUserIds()) {
+      const zone = (await opts.readSettings(userId))["calendar.time_zone"];
+      const date = localDay(now, typeof zone === "string" && zone ? zone : "Asia/Ho_Chi_Minh");
+      const { status, body } = await ask<DayBlockReply>(
+        opts.fetchFn ?? fetch,
+        `${urlOf(opts.scheduleUrl)}/timetable-rows/day/${date}`,
+        userId,
+      );
+      if (!body.ok || !body.data?.blocks) throw new Error(`timetable unavailable: ${status}`);
+      for (const b of body.data.blocks) {
+        const { startsAt, endsAt, state } = b.occurrence;
+        if (!b.monitored || Date.parse(startsAt) > now.getTime()) continue;
+        if (Date.parse(endsAt) <= now.getTime()) continue;
+        out.push({
+          blockId: `${b.id}:${date}`,
+          userId,
+          startsAt,
+          endsAt,
+          dayOff: body.data.dayOff === true,
+          leaveGranted: state === "leave_granted",
+        });
+      }
+    }
+    return out;
+  };
+}

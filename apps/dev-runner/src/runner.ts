@@ -24,6 +24,7 @@ import {
 import {
   createApp as monitor,
   createFocusSessionReader,
+  createAccountStandingReader,
   createSessionFaultsReader,
   createSessionOutcomeReader,
   createSettingsReader as createMonitorSettingsReader,
@@ -407,6 +408,12 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
             opts.monitor?.readSessionOutcome ?? createSessionOutcomeReader(() => urls.schedule),
           readSessionFaults:
             opts.monitor?.readSessionFaults ?? createSessionFaultsReader(() => urls.rules),
+          readAccountStanding:
+            opts.monitor?.readAccountStanding ??
+            createAccountStandingReader(
+              () => urls.identity,
+              () => urls.rules,
+            ),
           publish: publishVia(opts.monitor?.publish),
         };
         deps = withPublish;
