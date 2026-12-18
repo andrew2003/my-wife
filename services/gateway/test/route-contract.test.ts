@@ -17,6 +17,11 @@ import {
   ActionItemsResponseSchema,
   AppleConnectRequestSchema,
   AppleConnectResponseSchema,
+  BankAccountListResponseSchema,
+  BankAccountResponseSchema,
+  CreateBankAccountRequestSchema,
+  DeleteBankAccountResponseSchema,
+  UpdateBankAccountRequestSchema,
   AnswerUnknownExpenseRequestSchema,
   AnswerUnknownExpenseResponseSchema,
   BankSenderMapResponseSchema,
@@ -261,6 +266,23 @@ const r = (
   schema?: Schema,
   fixture?: unknown,
 ): WebRoute => ({ method, path, owner, schema, fixture });
+
+const BANK_ACCOUNT_EDIT = {
+  kind: "spending",
+  name: "Daily",
+  code: "CT",
+  bankBin: "970400",
+  holderName: "NGUYEN VAN A",
+  mailSender: "alerts@bank.example",
+  mailSubjectKeyword: "Balance",
+};
+const BANK_ACCOUNT_REQUEST = { ...BANK_ACCOUNT_EDIT, accountNumber: "9990000101" };
+const BANK_ACCOUNT = {
+  ...BANK_ACCOUNT_EDIT,
+  id: "acc-1",
+  accountNumberMasked: "******0101",
+  emailNotificationsConfirmed: false,
+};
 
 const BANK_MAIL_SETTING = {
   bankAccountId: "acc-1",
@@ -590,6 +612,28 @@ const WEB_ROUTES: WebRoute[] = [
     errors: [{ status: 422, error: { code: "invalid_credentials", message: "refused" } }],
   },
   // budget
+  r("GET", "/api/budget/accounts", "budget", BankAccountListResponseSchema, {
+    accounts: [BANK_ACCOUNT],
+  }),
+  {
+    ...r("POST", "/api/budget/accounts", "budget", BankAccountResponseSchema, {
+      account: BANK_ACCOUNT,
+    }),
+    request: { schema: CreateBankAccountRequestSchema, body: BANK_ACCOUNT_REQUEST },
+    errors: [
+      { status: 400, error: { code: "budget.account_invalid", details: { field: "code" } } },
+    ],
+  },
+  {
+    ...r("PUT", "/api/budget/accounts/:id", "budget", BankAccountResponseSchema, {
+      account: BANK_ACCOUNT,
+    }),
+    request: { schema: UpdateBankAccountRequestSchema, body: BANK_ACCOUNT_EDIT },
+    errors: [{ status: 404, error: { code: "budget.account_not_found" } }],
+  },
+  r("DELETE", "/api/budget/accounts/:id", "budget", DeleteBankAccountResponseSchema, {
+    accountId: "acc-1",
+  }),
   r("GET", "/api/budget/overview", "budget", BudgetOverviewResponseSchema, {
     cycle: {
       id: "c1",
