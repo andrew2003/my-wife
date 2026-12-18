@@ -1,9 +1,15 @@
 /** HTTP routes of the bank accounts (ADR 0076). The request body is never logged or echoed. */
-import { CreateBankAccountRequestSchema, UpdateBankAccountRequestSchema } from "@my-wife/contracts";
+import {
+  CreateBankAccountRequestSchema,
+  UpdateBankAccountRequestSchema,
+  type BankAccount,
+  type BankAccountView,
+} from "@my-wife/contracts";
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AccountChangeError, AccountChangeResult } from "./account-changes";
 import { toPublicAccount } from "./bank-accounts";
-import type { SampleBudgetStore } from "./onboarding";
+import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { issueFundingCode } from "./transfer-codes";
 
 export interface AccountRouteDeps {
   store: SampleBudgetStore;
@@ -29,6 +35,23 @@ const refuse = (reply: FastifyReply, error: AccountChangeError, field?: string) 
     error: { code: `budget.${error}`, ...(field ? { details: { field } } : {}) },
   });
 
+/**
+ * Pure: the account as the routes answer it, with the funding code of the draft cycle (the current
+ * one, or else the drafted next one). Without a draft cycle no code can be issued.
+ */
+function toAccountView(
+  account: BankAccount,
+  record: SampleBudgetRecord | undefined,
+): BankAccountView {
+  const cycle = record?.cycle.state === "draft" ? record.cycle : record?.nextDraft?.cycle;
+  const view = toPublicAccount(account);
+  if (!cycle) return view;
+  return {
+    ...view,
+    fundingCode: issueFundingCode({ cycleSequence: cycle.sequence, accountCode: account.code }),
+  };
+}
+
 export function registerAccountRoutes(app: FastifyInstance, deps: AccountRouteDeps): void {
   const userOf = (req: FastifyRequest): string | undefined => {
     const userId = req.headers["x-user-id"];
@@ -36,10 +59,16 @@ export function registerAccountRoutes(app: FastifyInstance, deps: AccountRouteDe
   };
   const unauthorized = (reply: FastifyReply) =>
     reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
-  const answer = (reply: FastifyReply, result: AccountChangeResult, status = 200) =>
-    result.ok
-      ? reply.code(status).send({ ok: true, data: { account: toPublicAccount(result.account) } })
-      : refuse(reply, result.error, result.field);
+  const answer = async (
+    reply: FastifyReply,
+    userId: string,
+    result: AccountChangeResult,
+    status = 200,
+  ) => {
+    if (!result.ok) return refuse(reply, result.error, result.field);
+    const account = toAccountView(result.account, await deps.store.find(userId));
+    return reply.code(status).send({ ok: true, data: { account } });
+  };
   // The message of a body parse error quotes the body, so it is neither logged nor returned.
   const errorHandler = (err: FastifyError, req: FastifyRequest, reply: FastifyReply) => {
     if (err.statusCode && err.statusCode < 500) return refuse(reply, "account_invalid");
@@ -51,7 +80,8 @@ export function registerAccountRoutes(app: FastifyInstance, deps: AccountRouteDe
     const userId = userOf(req);
     if (!userId) return unauthorized(reply);
     const record = await deps.store.find(userId);
-    return { ok: true, data: { accounts: (record?.accounts ?? []).map(toPublicAccount) } };
+    const accounts = (record?.accounts ?? []).map((a) => toAccountView(a, record));
+    return { ok: true, data: { accounts } };
   });
 
   app.post("/budget/accounts", { errorHandler }, async (req, reply) => {
@@ -62,7 +92,7 @@ export function registerAccountRoutes(app: FastifyInstance, deps: AccountRouteDe
       return refuse(reply, "account_invalid", body.error.issues[0]?.path[0]?.toString());
     }
     const input = { ...body.data, id: deps.newId() };
-    return answer(reply, await deps.store.addAccount(userId, input, deps.now()), 201);
+    return answer(reply, userId, await deps.store.addAccount(userId, input, deps.now()), 201);
   });
 
   app.put("/budget/accounts/:id", { errorHandler }, async (req, reply) => {
@@ -73,7 +103,8 @@ export function registerAccountRoutes(app: FastifyInstance, deps: AccountRouteDe
       return refuse(reply, "account_invalid", body.error.issues[0]?.path[0]?.toString());
     }
     const { id } = req.params as { id: string };
-    return answer(reply, await deps.store.updateAccount(userId, id, body.data, deps.now()));
+    const result = await deps.store.updateAccount(userId, id, body.data, deps.now());
+    return answer(reply, userId, result);
   });
 
   app.delete("/budget/accounts/:id", async (req, reply) => {
