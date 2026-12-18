@@ -13,11 +13,13 @@ import {
   type Overview,
   type PenaltiesResult,
 } from "../lib/budget-overview";
+import { historyTabUrl, parseHistoryMode, type HistoryMode } from "../lib/budget-history";
 import { budgetTabUrl, parseTxRange, type TxRange } from "../lib/budget-transactions";
 import { clearRemarkFacts, publishRemarkFacts } from "../lib/companion-facts";
-import { translate, type Locale } from "../lib/i18n";
+import type { Locale } from "../lib/i18n";
 import type { Mode } from "../lib/theme";
 import { AnomalyListScreen } from "./anomaly-list-screen";
+import { BudgetHistoryScreen } from "./budget-history-screen";
 import { BudgetOverviewView, type OverviewStatus } from "./budget-overview-view";
 import { DebtsScreen } from "./debts-screen";
 import { FaultLedgerScreen } from "./fault-ledger-screen";
@@ -28,15 +30,18 @@ export function BudgetOverviewScreen({
   locale,
   initialTab,
   initialRange,
+  initialHistoryMode,
   mode,
 }: {
   locale: Locale;
   initialTab?: string;
   initialRange?: string;
+  initialHistoryMode?: string;
   mode?: Mode;
 }) {
   const [tab, setTab] = useState<BudgetTab>(parseBudgetTab(initialTab));
   const [range, setRange] = useState<TxRange>(parseTxRange(initialRange));
+  const [historyMode, setHistoryMode] = useState<HistoryMode>(parseHistoryMode(initialHistoryMode));
   const [status, setStatus] = useState<OverviewStatus>("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [penalties, setPenalties] = useState<PenaltiesResult>({ status: "loading" });
@@ -63,6 +68,7 @@ export function BudgetOverviewScreen({
   // A navigation to another `?tab=` keeps this component, so the tab and range follow it.
   useEffect(() => setTab(parseBudgetTab(initialTab)), [initialTab]);
   useEffect(() => setRange(parseTxRange(initialRange)), [initialRange]);
+  useEffect(() => setHistoryMode(parseHistoryMode(initialHistoryMode)), [initialHistoryMode]);
 
   // The companion remark of this screen states the week share and the open unknown expenses.
   useEffect(() => {
@@ -74,7 +80,7 @@ export function BudgetOverviewScreen({
   const show = (nextTab: BudgetTab, nextRange: TxRange) => {
     setTab(nextTab);
     setRange(nextRange);
-    window.history.replaceState(null, "", budgetTabUrl(nextTab, nextRange));
+    window.history.replaceState(null, "", budgetTabUrl(nextTab, nextRange, historyMode));
   };
 
   const onPick = async (anomalyId: string, categoryId: string) => {
@@ -92,13 +98,6 @@ export function BudgetOverviewScreen({
     setPendingId(null);
   };
 
-  const comingSoon = (tabKey: "history") => (
-    <section className="budget-card">
-      <h2>{translate(locale, `budget.overview.tabs.${tabKey}`)}</h2>
-      <p className="budget-note">{translate(locale, `budget.overview.${tabKey}.coming_soon`)}</p>
-    </section>
-  );
-
   return (
     <BudgetOverviewView
       locale={locale}
@@ -113,7 +112,16 @@ export function BudgetOverviewScreen({
       pendingId={pendingId}
       errorKey={errorKey}
       panels={{
-        history: comingSoon("history"),
+        history: (
+          <BudgetHistoryScreen
+            locale={locale}
+            mode={historyMode}
+            onMode={(next) => {
+              setHistoryMode(next);
+              window.history.replaceState(null, "", historyTabUrl(next));
+            }}
+          />
+        ),
         unusual: <AnomalyListScreen locale={locale} />,
         penalties: (
           <>

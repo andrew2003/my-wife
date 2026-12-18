@@ -513,3 +513,121 @@
     max-width: 100%;
   }
 }
+
+/* History tab */
+.budget-history {
+  gap: 12px;
+}
+.budget-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.budget-history .budget-primary {
+  padding: 0 18px;
+}
+.budget-history .budget-primary:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+.budget-history-link {
+  color: var(--mw-color-primary);
+  font-weight: 600;
+}
+.budget-list-history {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: scroll;
+  padding-right: 8px;
+}
+.budget-history-row {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 18px;
+  background: var(--budget-row);
+}
+.budget-history-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.budget-history-text {
+  display: flex;
+  flex: 1 1 200px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.budget-history-name {
+  font-size: 15px;
+  font-weight: 700;
+}
+.budget-history-sub {
+  color: var(--mw-color-muted);
+  font-size: 12px;
+}
+.budget-history-figure {
+  display: flex;
+  min-width: 100px;
+  flex-direction: column;
+  gap: 2px;
+}
+.budget-history-label {
+  color: var(--mw-color-muted);
+  font-size: 11px;
+}
+.budget-history-value {
+  font-size: 14px;
+  font-weight: 700;
+}
+.budget-history-left {
+  color: var(--mw-color-ok-ink);
+}
+.budget-history-left-late {
+  color: var(--mw-late-ink);
+}
+.budget-history-exported {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mw-touch-min);
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.budget-history-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 8px;
+}
+.budget-history-tile {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--mw-color-soft);
+}
+.budget-history-tile-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.budget-history-tile-name {
+  font-weight: 600;
+}
+.budget-history-tile .budget-track {
+  height: 6px;
+}
