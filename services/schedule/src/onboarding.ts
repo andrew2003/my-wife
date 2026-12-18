@@ -35,6 +35,7 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
         ...row,
         name: LOCALES[deps.locale][`timetable.template.${nameKey}`]!,
       })),
+      today,
     );
   };
 }
