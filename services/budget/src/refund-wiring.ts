@@ -233,8 +233,12 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     const cycleId = record.cycle.id;
     const sameCycle = original.cycleId === cycleId;
     const running = record.cycle.state === "running";
-    // Outside `running` only an unknown purchase of this cycle can still be restored.
-    if (!running && (!sameCycle || original.transactionType !== "unknown")) return false;
+    // A `closing` cycle is not closed yet, so a return of any of its charges is netted against it
+    // (spec 10 section 3). Once closed, only an unknown purchase of this cycle can be restored.
+    const closing = record.cycle.state === "closing";
+    if (!running && (!sameCycle || (!closing && original.transactionType !== "unknown"))) {
+      return false;
+    }
 
     const split = splitRefund({
       originalVnd: original.amountVnd,

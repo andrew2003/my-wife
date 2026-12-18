@@ -7,6 +7,7 @@ import {
 } from "@my-wife/contracts";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { contingencyBalanceOf, CONTINGENCY_SHORT_CODE } from "./exceptions";
+import { hasOpenUnknownExpense } from "./deadline-allocation";
 import { getCategoryBalances } from "./transactions";
 import { settleLastWeekExcess, type PenaltyDebt, type SettleExcess } from "./overspend";
 
@@ -113,7 +114,13 @@ export function surplusSettings(settings: Settings) {
 
 export type CloseCycleResult =
   | { ok: true; data: SurplusAllocation }
-  | { ok: false; error: { code: "budget.cycle_not_found" | "budget.cycle_not_closing" } };
+  | {
+      ok: false;
+      error: {
+        code:
+          "budget.cycle_not_found" | "budget.cycle_not_closing" | "budget.cycle_has_open_unknown";
+      };
+    };
 
 export interface CycleCloserDeps {
   store: SampleBudgetStore;
@@ -186,6 +193,10 @@ export function createCycleCloser(deps: CycleCloserDeps) {
     }
     if (record.cycle.state !== "closing") {
       return { ok: false, error: { code: "budget.cycle_not_closing" } };
+    }
+    // Spec 10 section 3: no open unknown transactions before `closed`.
+    if (hasOpenUnknownExpense(record)) {
+      return { ok: false, error: { code: "budget.cycle_has_open_unknown" } };
     }
     const cfg = surplusSettings((await deps.readSettings?.(userId)) ?? {});
     // Computed inside the atomic close, so spending booked meanwhile is not allocated.
