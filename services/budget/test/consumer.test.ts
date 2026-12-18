@@ -119,6 +119,55 @@ describe("settings reader", () => {
   });
 });
 
+describe("settings reader, strict", () => {
+  it.each([
+    { name: "http error", fetchFn: async () => ({ ok: false }) as Response },
+    { name: "network failure", fetchFn: async () => Promise.reject(new Error("down")) },
+    { name: "bad body", fetchFn: async () => ({ ok: true, json: async () => ({}) }) as Response },
+  ])("throws on $name so the caller can retry", async ({ fetchFn }) => {
+    const read = createSettingsReader({
+      identityUrl: "http://id",
+      fetchFn: fetchFn as never,
+      strict: true,
+    });
+    await expect(read("u1")).rejects.toThrow();
+  });
+});
+
+describe("event consumer retry", () => {
+  const msg = (e: unknown) => ({ string: () => JSON.stringify(e) });
+  it("retries a failing handler after the configured delays", async () => {
+    const e = {
+      id: "e1",
+      type: "onboarding.step_completed",
+      occurredAt: "2026-03-02T09:00:00Z",
+      userId: "u1",
+      schemaVersion: 1,
+      payload: { step: "qa_templates", skipped: false },
+    };
+    let calls = 0;
+    const sleeps: number[] = [];
+    await runEventConsumer({
+      prefix: "wt1",
+      type: "onboarding.step_completed",
+      log: { warn: vi.fn(), error: vi.fn() },
+      retryDelaysMs: [10, 20],
+      sleep: async (ms) => void sleeps.push(ms),
+      nats: {
+        subscribe: () =>
+          (async function* () {
+            yield msg(e);
+          })(),
+      },
+      handler: async () => {
+        if (++calls < 3) throw new Error("identity down");
+      },
+    });
+    expect(calls).toBe(3);
+    expect(sleeps).toEqual([10, 20]);
+  });
+});
+
 describe("receipt consumer", () => {
   it("subscribes to receipt.parsed in the budget queue group and drops other types", async () => {
     const subscribed: { subject: string; queue: string }[] = [];
