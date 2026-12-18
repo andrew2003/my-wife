@@ -506,7 +506,11 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
       // Category names are user data (already localized at creation), used as labels.
       options: offered(record, a).map((c) => ({ value: c.id, labelKey: c.name })),
       expiresAt: a.expiresAt,
-      params: { amountVnd: a.receipt.amountVnd, anomalyId: a.id },
+      params: {
+        amountVnd: a.receipt.amountVnd,
+        occurredAt: a.receipt.occurredAt,
+        anomalyId: a.id,
+      },
     };
     await deps.publish({
       id: `anomaly-opened-${a.id}`,

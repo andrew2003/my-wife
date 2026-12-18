@@ -1,6 +1,7 @@
 import { QuestionStateSchema, SERVICE_NAMES } from "@my-wife/contracts";
 import type { ExpressionSettings } from "../lib/expressions";
 import { canAnswer, inboxStickerKey, isRead, type InboxFilter, type InboxItem } from "../lib/inbox";
+import { formatVnd } from "../lib/money-input";
 import { translate, type Locale } from "../lib/i18n";
 import { Mascot } from "./mascot";
 import { Button, EmptyState, ErrorState, Skeleton } from "./ui";
@@ -22,12 +23,13 @@ export interface InboxViewProps {
   expressions: ExpressionSettings;
   artAvailable: boolean;
   /** Values sent from this screen, by question id, so a sent answer shows at once. */
-  answers?: Record<string, string>;
   onFilter: (filter: InboxFilter) => void;
   onRefresh: () => void;
   onMarkRead: (itemId: string) => void;
   onAnswer: (questionId: string, value: string) => void;
 }
+
+const LOCALE_KEY_SHAPE = /^[a-z0-9_]+(\.[a-z0-9_]+)+$/;
 
 /** Presentational inbox: messages with read state and question buttons. */
 export function InboxView(props: InboxViewProps) {
@@ -39,8 +41,22 @@ export function InboxView(props: InboxViewProps) {
     new Intl.DateTimeFormat(tag, { dateStyle: "medium", timeStyle: "short", timeZone }).format(
       new Date(iso),
     );
+  // Money and instants in a message are shown as `{amount}` and `{time}` in the user's zone.
+  const readable = (raw: Record<string, unknown>): Record<string, string | number> => {
+    const out = { ...raw } as Record<string, string | number>;
+    if (typeof raw.amountVnd === "number") out.amount = formatVnd(raw.amountVnd);
+    if (typeof raw.occurredAt === "string" && !Number.isNaN(Date.parse(raw.occurredAt))) {
+      out.time = new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone,
+      }).format(new Date(raw.occurredAt));
+    }
+    return out;
+  };
   const body = (item: InboxItem) => {
-    const text = translate(locale, item.messageKey, item.params as Record<string, string | number>);
+    const text = translate(locale, item.messageKey, readable(item.params));
     return text === item.messageKey ? t("inbox.message_unavailable") : text;
   };
 
@@ -80,8 +96,12 @@ export function InboxView(props: InboxViewProps) {
     </div>
   );
 
-  const label = (labelKey: string, value: string) =>
-    translate(locale, labelKey) === labelKey ? value : t(labelKey);
+  // A label is a locale key, or plain user text such as a category name (budget sends the
+  // name); an unknown locale key shows the value instead of raw key text.
+  const label = (labelKey: string, value: string) => {
+    if (translate(locale, labelKey) !== labelKey) return t(labelKey);
+    return LOCALE_KEY_SHAPE.test(labelKey) || labelKey === "" ? value : labelKey;
+  };
   const art = (
     <Mascot
       artKey="chibi-greet"
@@ -129,7 +149,6 @@ export function InboxView(props: InboxViewProps) {
         {items.map((item) => {
           const read = isRead(item, readIds);
           const q = item.question;
-          const sent = q ? props.answers?.[q.id] : undefined;
           return (
             <li key={item.id} className="inbox-message" data-read={read}>
               <div className="inbox-sticker">
@@ -151,16 +170,6 @@ export function InboxView(props: InboxViewProps) {
                 {q ? (
                   <div>
                     <p>{t(`inbox.question.${q.state}`)}</p>
-                    {sent !== undefined ? (
-                      <p>
-                        {t("inbox.your_answer", {
-                          value: label(
-                            q.options.find((o) => o.value === sent)?.labelKey ?? "",
-                            sent,
-                          ),
-                        })}
-                      </p>
-                    ) : null}
                     {canAnswer(item, now) ? (
                       <div className="inbox-actions">
                         {q.options.map((o) => (

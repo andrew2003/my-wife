@@ -339,7 +339,15 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           discordBaseUrl: opts.notify?.discordBaseUrl,
           locale: config.uiLanguage,
         });
-        deps = { ...deps, ...channels, push, actionItems, now: opts.schedule?.now } as ServiceDeps;
+        // `publish` lets a web answer reach the owning service (`notify.reply_received`).
+        deps = {
+          ...deps,
+          ...channels,
+          push,
+          actionItems,
+          publish: deliver,
+          now: opts.notify?.now ?? opts.schedule?.now,
+        } as ServiceDeps;
       }
       if (name === "identity") {
         const own = opts.identity?.publish;

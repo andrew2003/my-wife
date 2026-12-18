@@ -42,6 +42,7 @@ import {
   DebtListResponseSchema,
   DebtResponseSchema,
   GetSettingsResponseSchema,
+  AnswerQuestionResponseSchema,
   InboxResponseSchema,
   ListCustomCommandsResponseSchema,
   ListFaultsResponseSchema,
@@ -475,7 +476,10 @@ const WEB_ROUTES: WebRoute[] = [
     ],
   }),
   r("GET", "/api/notify/inbox", "notify", InboxResponseSchema, { items: [], nextCursor: null }),
-  r("POST", "/api/notify/questions/answer", "notify"),
+  r("POST", "/api/notify/questions/answer", "notify", AnswerQuestionResponseSchema, {
+    state: "answered",
+    accepted: true,
+  }),
   r("GET", "/api/notify/commands/suggest", "notify"),
   r("GET", "/api/notify/channels/telegram", "notify", TelegramChannelStatusResponseSchema, {
     connected: false,
@@ -913,7 +917,6 @@ const WEB_ROUTES: WebRoute[] = [
  * that starts to exist fails the test until it is removed here, so this table only shrinks.
  */
 const KNOWN_GAPS: Record<string, string> = {
-  "POST /api/notify/questions/answer": "B-33 notify: answer a quick reply",
   "GET /api/rewards": "B-23 rules: reward progress route",
 };
 
