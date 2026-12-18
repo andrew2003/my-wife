@@ -196,6 +196,7 @@ describe("reads", () => {
       timeZone: "Asia/Ho_Chi_Minh",
       supervision: "no_camera",
       workMinutes: 30,
+      breakMinutes: 5,
     });
     const res = await loadFocusBlock(null, new Date(NOW), settings, f);
     expect(res.status).toBe("ready");
