@@ -10,6 +10,8 @@ export type WeeklyPenaltyRowsInput = {
   audits: readonly PenaltyAuditRecord[];
   debts: readonly PenaltyDebtRecord[];
   faults: readonly FaultLedgerEntry[];
+  /** Category names by id (ADR 0112); an id missing here is named null. */
+  categoryNames?: Readonly<Record<string, string>>;
 };
 
 /**
@@ -67,7 +69,11 @@ export function buildWeeklyPenaltyRows(input: WeeklyPenaltyRowsInput): WeeklyPen
         penaltyId: entry?.id ?? null,
         transferCode: entry?.transferCode ?? null,
         dueDate: entry?.dueDate ?? null,
-        deductions: [...sums].map(([categoryId, amountVnd]) => ({ categoryId, amountVnd })),
+        deductions: [...sums].map(([categoryId, amountVnd]) => ({
+          categoryId,
+          categoryName: input.categoryNames?.[categoryId] ?? null,
+          amountVnd,
+        })),
         paidAt: paid ? (paidAtById.get(entry.id) ?? null) : null,
         matchedReceiptId: paid ? (entry.paymentTransactionId ?? null) : null,
       };

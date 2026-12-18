@@ -14,7 +14,13 @@ type OverviewData = {
   cycle: { id: string; sequence: number };
   bankAccounts: { code: string; kind: string; accountNumberMasked: string }[];
   categories: {
-    category: { id: string; shortCode: string; priority: string; wantOrder: number | null };
+    category: {
+      id: string;
+      name?: string;
+      shortCode: string;
+      priority: string;
+      wantOrder: number | null;
+    };
     remainingVnd: number;
   }[];
 };
@@ -37,7 +43,13 @@ export class CycleNotFoundError extends Error {
 
 export type BudgetReaders = Required<
   Pick<PenaltyServiceDeps, "resolveTransferCode" | "readWantList" | "isPenaltySavingsAccount">
->;
+> & {
+  /** Names by category id across the running cycle and the earlier ones; unknown ids are left out. */
+  readCategoryNames: (
+    userId: string,
+    categoryIds: readonly string[],
+  ) => Promise<Record<string, string>>;
+};
 
 export function createBudgetReaders(opts: {
   budgetUrl: () => string;
@@ -90,7 +102,49 @@ export function createBudgetReaders(opts: {
       })),
     };
   }
+  async function getJson<T>(userId: string, path: string): Promise<T | null> {
+    const res = await fetchWithPolicy(
+      `${opts.budgetUrl()}${path}`,
+      { headers: { "x-user-id": userId } },
+      { idempotent: true, fetchFn: opts.fetchFn },
+    );
+    const body = (res.ok ? await res.json().catch(() => null) : null) as {
+      ok?: boolean;
+      data?: T;
+    } | null;
+    return body?.ok && body.data ? body.data : null;
+  }
   return {
+    readCategoryNames: async (userId, categoryIds) => {
+      const names: Record<string, string> = {};
+      const missing = () => categoryIds.filter((id) => !(id in names));
+      const take = (cats: { category: { id: string; name?: string } }[]) => {
+        for (const c of cats) {
+          if (c.category.name && categoryIds.includes(c.category.id)) {
+            names[c.category.id] = c.category.name;
+          }
+        }
+      };
+      if (categoryIds.length === 0) return names;
+      const current = await overview(userId);
+      take(current.categories);
+      // Category ids are per cycle: look through earlier cycles, newest first, until all are named.
+      if (missing().length > 0) {
+        const history = await getJson<{ items: { cycleId: string }[] }>(
+          userId,
+          "/budget/history/cycles?page=1&pageSize=100",
+        );
+        for (const item of history?.items ?? []) {
+          if (missing().length === 0) break;
+          if (item.cycleId === current.cycle.id) continue;
+          const cycle = await getJson<{
+            categories: { category: { id: string; name?: string } }[];
+          }>(userId, `/budget/cycles/${encodeURIComponent(item.cycleId)}`);
+          take(cycle?.categories ?? []);
+        }
+      }
+      return names;
+    },
     resolveTransferCode: async (userId, ref) => {
       const data = await ofCycle(userId, ref.cycleId);
       const found = data.categories.find((c) => c.category.id === ref.categoryId);

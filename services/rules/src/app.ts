@@ -28,6 +28,7 @@ import {
 } from "./evidence";
 import {
   countsTowardWeek,
+  countsTowardWeekPoints,
   createFaultService,
   DEFAULT_FAULT_SETTINGS,
   faultPageKey,
@@ -127,6 +128,11 @@ export type RulesDeps = ServiceDeps & {
   penaltyDebtStore?: PenaltyDebtStore;
   /** The user's `want` categories with unspent limit (budget); no allocation when absent. */
   readWantList?: PenaltyServiceDeps["readWantList"];
+  /** Names of the user's categories of any cycle, by id (budget); names are null when absent. */
+  readCategoryNames?: (
+    userId: string,
+    categoryIds: readonly string[],
+  ) => Promise<Record<string, string>>;
   /** Weekly computations (one per user and week); in memory when absent. */
   weeklyPenaltyStore?: WeeklyPenaltyStore;
   /** Fault thresholds and weekly cap in force (identity `GET /settings`); registry defaults when absent. */
@@ -537,12 +543,18 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       penaltyDebtStore.list(userId),
       faultStore.list(userId),
     ]);
+    const ids = [...new Set(debts.flatMap((d) => d.deductions.map((x) => x.categoryId)))];
+    const categoryNames =
+      ids.length > 0 && deps.readCategoryNames
+        ? await deps.readCategoryNames(userId, ids).catch(() => ({}))
+        : {};
     const weeks = buildWeeklyPenaltyRows({
       records,
       penalties: entries,
       audits,
       debts,
       faults: faultList,
+      categoryNames,
     });
     const paidTotalVnd = entries
       .filter((p) => p.status === "paid")
@@ -657,7 +669,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       return at >= week.from.getTime() && at < week.to.getTime();
     });
     const weekCountedPoints = inWeek.reduce(
-      (sum, f) => sum + (countsTowardWeek(f) ? f.points : 0),
+      (sum, f) => sum + (countsTowardWeekPoints(f) ? f.points : 0),
       0,
     );
     const weekUnderReviewCount = inWeek.filter((f) => f.status === "under_review").length;

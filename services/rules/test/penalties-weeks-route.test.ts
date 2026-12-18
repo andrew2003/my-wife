@@ -82,6 +82,7 @@ type Setup = {
   paid?: { penaltyId: string; at: string; receiptId: string }[];
   deductions?: { penaltyId: string; deductions: { categoryId: string; amountVnd: number }[] }[];
   faults?: FaultLedgerEntry[];
+  names?: Record<string, string>;
   user?: string | null;
 };
 
@@ -130,6 +131,17 @@ async function call(s: Setup) {
     penaltyStore,
     penaltyDebtStore,
     faultStore,
+    ...(s.names
+      ? {
+          readCategoryNames: async (_u: string, ids: readonly string[]) =>
+            Object.fromEntries(
+              ids.flatMap((i) => {
+                const name = s.names?.[i];
+                return name ? [[i, name]] : [];
+              }),
+            ),
+        }
+      : {}),
     now: () => new Date("2026-12-10T00:00:00.000Z"),
   });
   const user = s.user === undefined ? USER : s.user;
@@ -177,6 +189,23 @@ const THREE_WEEKS: Setup = {
   ],
 };
 
+describe("GET /penalties/weeks deduction names", () => {
+  it("names each deduction, null when budget does not know the category", async () => {
+    const out = await data({ ...THREE_WEEKS, names: { [CAT_A]: "Entertainment" } });
+    expect(out.weeks[0]?.deductions).toEqual([
+      { categoryId: CAT_A, categoryName: "Entertainment", amountVnd: 60_000 },
+      { categoryId: CAT_B, categoryName: null, amountVnd: 40_000 },
+    ]);
+  });
+
+  it("answers null names when no name reader is wired", async () => {
+    const out = await data(THREE_WEEKS);
+    expect(out.weeks[2]?.deductions).toEqual([
+      { categoryId: CAT_A, categoryName: null, amountVnd: 50_000 },
+    ]);
+  });
+});
+
 describe("GET /penalties/weeks", () => {
   it("returns one row per closed week, newest week first, including the week with no penalty", async () => {
     const out = await data(THREE_WEEKS);
@@ -190,8 +219,8 @@ describe("GET /penalties/weeks", () => {
       transferCode: "MW-PH-C3W3-GT",
       dueDate: "2026-12-10T00:00:00.000Z",
       deductions: [
-        { categoryId: CAT_A, amountVnd: 60_000 },
-        { categoryId: CAT_B, amountVnd: 40_000 },
+        { categoryId: CAT_A, categoryName: null, amountVnd: 60_000 },
+        { categoryId: CAT_B, categoryName: null, amountVnd: 40_000 },
       ],
       paidAt: null,
       matchedReceiptId: null,

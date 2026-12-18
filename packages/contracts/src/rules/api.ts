@@ -216,7 +216,14 @@ export const WeeklyPenaltyRowSchema = z.object({
   penaltyId: IdSchema.nullable(),
   transferCode: z.string().min(1).nullable(),
   dueDate: IsoDateTimeSchema.nullable(),
-  deductions: z.array(z.object({ categoryId: IdSchema, amountVnd: NonNegativeVndSchema })),
+  deductions: z.array(
+    z.object({
+      categoryId: IdSchema,
+      /** The category name, null when budget no longer knows the category (ADR 0112). */
+      categoryName: z.string().min(1).nullable(),
+      amountVnd: NonNegativeVndSchema,
+    }),
+  ),
   paidAt: IsoDateTimeSchema.nullable(),
   matchedReceiptId: IdSchema.nullable(),
 });

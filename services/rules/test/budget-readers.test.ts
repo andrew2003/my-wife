@@ -190,3 +190,64 @@ describe("a cycle that is not the one in force", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("readCategoryNames", () => {
+  const named = (id: string, name: string) => ({
+    category: { id, name, shortCode: "x", priority: "want", wantOrder: 1 },
+    cycleRemainingVnd: 0,
+  });
+  function named_readers(pageItems: { cycleId: string }[], cycles: Record<string, unknown>) {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      urls.push(url);
+      if (url.endsWith("/budget/overview")) {
+        return Response.json({
+          ok: true,
+          data: {
+            cycle: { id: "now", sequence: 3 },
+            bankAccounts: [],
+            categories: [
+              {
+                category: { id: "c-now", name: "Eating out", shortCode: "an", priority: "want" },
+                remainingVnd: 0,
+              },
+            ],
+          },
+        });
+      }
+      if (url.includes("/budget/history/cycles")) {
+        return Response.json({
+          ok: true,
+          data: { items: pageItems, page: 1, pageSize: 100, total: pageItems.length },
+        });
+      }
+      const id = url.split("/budget/cycles/")[1] ?? "";
+      return cycles[id]
+        ? Response.json({ ok: true, data: cycles[id] })
+        : Response.json({ ok: false, error: { code: "budget.cycle_not_found" } }, { status: 404 });
+    }) as never;
+    return { urls, ...createBudgetReaders({ budgetUrl: () => "http://budget:4002", fetchFn }) };
+  }
+
+  it("names categories of the running cycle from the overview alone", async () => {
+    const r = named_readers([], {});
+    expect(await r.readCategoryNames("u1", ["c-now"])).toEqual({ "c-now": "Eating out" });
+    expect(r.urls.some((u) => u.includes("history"))).toBe(false);
+  });
+
+  it("finds a category of an earlier cycle through the cycle history and leaves unknown ids out", async () => {
+    const r = named_readers([{ cycleId: "old" }], {
+      old: { cycle: { id: "old", sequence: 2 }, categories: [named("c-old", "Entertainment")] },
+    });
+    expect(await r.readCategoryNames("u1", ["c-now", "c-old", "c-ghost"])).toEqual({
+      "c-now": "Eating out",
+      "c-old": "Entertainment",
+    });
+  });
+
+  it("asks budget nothing for no ids", async () => {
+    const r = named_readers([], {});
+    expect(await r.readCategoryNames("u1", [])).toEqual({});
+    expect(r.urls).toEqual([]);
+  });
+});
