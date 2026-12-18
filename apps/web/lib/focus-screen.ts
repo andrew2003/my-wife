@@ -1,0 +1,403 @@
+import {
+  FinishEarlyResponseSchema,
+  GetSettingsResponseSchema,
+  SessionSummaryResponseSchema,
+  SETTINGS,
+  StartSessionResponseSchema,
+  StopSessionRequestSchema,
+  StopSessionResponseSchema,
+  type ReasonKindSchema,
+} from "@my-wife/contracts";
+import type { z } from "zod";
+import { systemClock, type Clock } from "./countdown";
+import { localDayAndTime } from "./dashboard";
+import { toFocusSession, type FocusSession } from "./focus-session";
+import { translate, type Locale } from "./i18n";
+import { loadDay, safeZone, type DayBlock } from "./schedule-screen";
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+type ReasonKind = z.infer<typeof ReasonKindSchema>;
+
+/** The four reasons the artboard draws, in its order; "urgent phone call" is `interruption`. */
+export const URGENT_REASONS: readonly ReasonKind[] = ["restroom", "interruption", "water", "other"];
+
+export type FocusState = "idle" | "focusing" | "paused" | "break" | "ended" | "away";
+export type ActionId = "start" | "pause" | "resume" | "finish" | "leave" | "restart";
+
+/** Which of the six states the artboard draws the screen is in. */
+export function focusState(input: {
+  session: FocusSession | null;
+  away: boolean;
+  /** The block's session is already over and no session can be read (404): "Ended", not idle. */
+  blockEnded?: boolean;
+}): FocusState {
+  const { session, away } = input;
+  if (!session) return input.blockEnded ? "ended" : "idle";
+  if (session.phase === "done") return "ended";
+  if (away) return "away";
+  if (session.pause !== null) return "paused";
+  return session.phase === "break" ? "break" : "focusing";
+}
+
+/**
+ * While the urgent prompt is open the canvas stops the clock and the ring where they were. The
+ * server clock goes on; the screen only holds its picture until the prompt closes.
+ */
+export function frozenRemaining(
+  held: number | null,
+  away: boolean,
+  remaining: number,
+): number | null {
+  if (!away) return null;
+  return held ?? remaining;
+}
+
+export interface StateView {
+  /** Locale keys of the state chip, the clock note and the camera chip and note. */
+  chip: string;
+  note: string;
+  actions: ActionId[];
+  /** Tone of the state chip. */
+  tone: "neutral" | "success" | "warning" | "danger" | "primary";
+}
+
+/** The table of `docs/web-data-map.md`, "Focus session": chip, clock note and actions. */
+export function stateView(state: FocusState, startAllowed: boolean): StateView {
+  const start = startAllowed;
+  switch (state) {
+    case "idle":
+      return {
+        chip: "focus.state.idle",
+        note: "focus.note.idle",
+        actions: start ? ["start"] : [],
+        tone: "neutral",
+      };
+    case "focusing":
+      return {
+        chip: "focus.state.focusing",
+        note: "focus.note.running",
+        actions: ["pause", "finish", "leave"],
+        tone: "success",
+      };
+    case "paused":
+    case "break":
+      return {
+        chip: state === "paused" ? "focus.state.paused" : "focus.state.break",
+        note: "focus.note.running",
+        actions: ["resume", "leave"],
+        tone: "warning",
+      };
+    case "ended":
+      return {
+        chip: "focus.state.ended",
+        note: "focus.note.ended",
+        actions: start ? ["restart"] : [],
+        tone: "primary",
+      };
+    case "away":
+      return {
+        chip: "focus.state.away",
+        note: "focus.note.running",
+        actions: ["pause", "finish", "leave"],
+        tone: "danger",
+      };
+  }
+}
+
+export interface CameraView {
+  chip: string;
+  note: string;
+  tone: "neutral" | "success" | "danger";
+}
+
+/**
+ * The camera chip and the frame note. They follow what the camera measures (`presence`), not the
+ * state of the session: a running camera whose model has not measured anything yet reads "Not on".
+ */
+export function cameraView(input: {
+  state: FocusState;
+  reduced: boolean;
+  live: boolean;
+  presence: "unknown" | "yes" | "no";
+}): CameraView {
+  const off: CameraView = {
+    chip: "focus.camera.off",
+    note: "focus.camera.note.idle",
+    tone: "neutral",
+  };
+  if (input.reduced) return { ...off, note: "focus.block.reduced" };
+  if (input.state === "ended" || input.state === "paused" || input.state === "break") {
+    return { chip: "focus.camera.paused", note: "focus.camera.note.paused", tone: "neutral" };
+  }
+  if (!input.live || input.presence === "unknown") return off;
+  return input.presence === "yes"
+    ? { chip: "focus.camera.sees", note: "focus.camera.note.sees", tone: "success" }
+    : { chip: "focus.camera.none", note: "focus.camera.note.none", tone: "danger" };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The block shown in the left card
+// ---------------------------------------------------------------------------------------------
+
+export interface FocusBlock {
+  title: string;
+  /** "09:00 – 10:30" in the user's zone. */
+  range: string;
+  /** Plan task id, the key of sessions and of finish early. */
+  taskId: string;
+  monitored: boolean;
+  pomodoroIndex: number;
+  pomodoroCount: number;
+  /** The occurrence is done, finished early or missed: its session is over. */
+  ended: boolean;
+}
+
+export interface PickedBlock {
+  block: DayBlock;
+  /** The named block already ended: Start is hidden and the screen reads "Ended". */
+  ended: boolean;
+  /** False when the block shown is only the next one: Start is hidden (Q-0029). */
+  startAllowed: boolean;
+}
+
+/**
+ * The block the screen follows. A link names a task. Without one it is the monitored block that is
+ * running now, else the next monitored block of the day, with Start hidden.
+ */
+export function pickBlock(blocks: readonly DayBlock[], taskId: string | null): PickedBlock | null {
+  if (taskId) {
+    const named = blocks.find((b) => b.occurrence.id === taskId);
+    if (named) {
+      const st = named.occurrence.state;
+      const ended = st === "done" || st === "finished_early" || st === "missed";
+      const open = st === "in_progress" || st === "upcoming";
+      return { block: named, startAllowed: open, ended };
+    }
+  }
+  const monitored = blocks
+    .filter((b) => b.monitored && b.occurrence.id !== null)
+    .sort((a, b) => a.start.localeCompare(b.start));
+  const now = monitored.find((b) => b.occurrence.state === "in_progress");
+  if (now) return { block: now, startAllowed: true, ended: false };
+  const next = monitored.find((b) => b.occurrence.state === "upcoming");
+  return next ? { block: next, startAllowed: false, ended: false } : null;
+}
+
+export interface FocusSettings {
+  timeZone: string;
+  /** `monitor.supervision_level`; only `full` uses the camera. */
+  supervision: string;
+  /** `schedule.pomodoro_work_minutes`. */
+  workMinutes: number;
+  /** `schedule.pomodoro_break_minutes`, named by the log line of a finished pomodoro. */
+  breakMinutes: number;
+}
+
+/** The three settings of the screen, each with its registry default when unreadable. */
+export async function loadFocusSettings(doFetch: FetchLike = fetch): Promise<FocusSettings> {
+  const fallback: FocusSettings = {
+    timeZone: SETTINGS["calendar.time_zone"].default,
+    supervision: SETTINGS["monitor.supervision_level"].default,
+    workMinutes: SETTINGS["schedule.pomodoro_work_minutes"].default,
+    breakMinutes: SETTINGS["schedule.pomodoro_break_minutes"].default,
+  };
+  try {
+    const res = await doFetch("/api/settings", { cache: "no-store" });
+    const parsed = GetSettingsResponseSchema.safeParse(await res.json());
+    if (!res.ok || !parsed.success || !parsed.data.ok) return fallback;
+    const v = parsed.data.data.values;
+    const zone = v["calendar.time_zone"];
+    const level = v["monitor.supervision_level"];
+    const minutes = v["schedule.pomodoro_work_minutes"];
+    const rest = v["schedule.pomodoro_break_minutes"];
+    return {
+      timeZone: typeof zone === "string" ? safeZone(zone) : fallback.timeZone,
+      supervision: typeof level === "string" ? level : fallback.supervision,
+      workMinutes: typeof minutes === "number" && minutes > 0 ? minutes : fallback.workMinutes,
+      breakMinutes: typeof rest === "number" && rest > 0 ? rest : fallback.breakMinutes,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export type BlockResult =
+  | { status: "ready"; block: FocusBlock; startAllowed: boolean }
+  | { status: "empty" }
+  | { status: "error" };
+
+/** Reads today's blocks (the date in the user's zone) and picks the one to show. */
+export async function loadFocusBlock(
+  wantedTaskId: string | null,
+  now: Date,
+  settings: FocusSettings,
+  doFetch: FetchLike = fetch,
+): Promise<BlockResult> {
+  const day = await loadDay(localDayAndTime(now, settings.timeZone).day, doFetch);
+  if (day.status !== "ready") return { status: "error" };
+  const picked = pickBlock(day.data.blocks, wantedTaskId);
+  const taskId = picked?.block.occurrence.id;
+  if (!picked || !taskId) return { status: "empty" };
+  const { block } = picked;
+  return {
+    status: "ready",
+    startAllowed: picked.startAllowed,
+    block: {
+      title: block.name,
+      range: `${block.start} – ${block.end}`,
+      taskId,
+      monitored: block.monitored,
+      pomodoroIndex: block.occurrence.pomodoroIndex ?? 1,
+      pomodoroCount: block.occurrence.pomodoroCount ?? 1,
+      ended: picked.ended,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Summary and log
+// ---------------------------------------------------------------------------------------------
+
+type Summary = Extract<z.infer<typeof SessionSummaryResponseSchema>, { ok: true }>["data"];
+export type SummaryEntry = Summary["log"][number];
+
+/** Distractions, fault points and the log of a session; null when the route cannot answer. */
+export async function loadSummary(
+  sessionId: string,
+  doFetch: FetchLike = fetch,
+): Promise<Summary | null> {
+  try {
+    const res = await doFetch(`/api/monitor/sessions/${encodeURIComponent(sessionId)}/summary`, {
+      cache: "no-store",
+    });
+    const parsed = SessionSummaryResponseSchema.safeParse(await res.json());
+    return res.ok && parsed.success && parsed.data.ok ? parsed.data.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export type LogTone = "good" | "warn" | "bad" | "info";
+export interface LogLine {
+  time: string;
+  text: string;
+  tone: LogTone;
+}
+
+const TONES: Partial<Record<SummaryEntry["kind"], LogTone>> = {
+  session_started: "good",
+  pomodoro_finished: "good",
+  all_pomodoros_finished: "good",
+  finished_early: "good",
+  distraction: "warn",
+  reason_given: "warn",
+  nudge: "warn",
+  stopped_with_reason: "warn",
+  silence: "bad",
+};
+
+/** "HH:MM:SS" of an instant in the user's zone. */
+function clockTime(iso: string, zone: string): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: safeZone(zone),
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(iso));
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+  return `${get("hour")}:${get("minute")}:${get("second")}`;
+}
+
+/** One log row: local time, the text of the locale key, and the points of the entry. */
+export function logLine(
+  entry: SummaryEntry,
+  locale: Locale,
+  zone: string,
+  breakMinutes: number = SETTINGS["schedule.pomodoro_break_minutes"].default,
+): LogLine {
+  const params: Record<string, string | number> = { ...entry.params, minutes: breakMinutes };
+  if (typeof params.reasonKind === "string") {
+    params.reasonKind = translate(locale, `focus.reason.${params.reasonKind}`);
+  }
+  let key = entry.messageKey;
+  // A pause of the work clock is the only break the log names as a pause.
+  if (entry.params.breakKind === "schedule") {
+    if (entry.kind === "break_started") key = "focus.log.paused";
+    if (entry.kind === "break_ended") key = "focus.log.resumed";
+  }
+  // A reason or a silence names its points in the sentence itself.
+  if (entry.faultPoints !== undefined) {
+    params.points = entry.faultPoints;
+    key += entry.faultPoints === 1 ? "_one" : "_other";
+  }
+  return {
+    time: clockTime(entry.at, zone),
+    text: translate(locale, key, params),
+    tone: TONES[entry.kind] ?? "info",
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------------------------
+
+export type StartResult =
+  { ok: true; session: FocusSession } | { ok: false; messageKey: "focus.action_failed" };
+
+/** Starts the work clock of a task; `monitor` opens its session from the event (ADR 0087). */
+export async function startSession(
+  taskId: string,
+  doFetch: FetchLike = fetch,
+  clock: Clock = systemClock,
+): Promise<StartResult> {
+  const failed = { ok: false, messageKey: "focus.action_failed" } as const;
+  try {
+    const before = clock.now();
+    const res = await doFetch("/api/sessions/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ taskId }),
+    });
+    const parsed = StartSessionResponseSchema.safeParse(await res.json());
+    if (!res.ok || !parsed.success || !parsed.data.ok) return failed;
+    return { ok: true, session: toFocusSession(parsed.data.data.session, before, clock.now()) };
+  } catch {
+    return failed;
+  }
+}
+
+/** "Ask for leave": stops the session and keeps the reason (Q-0029); not a leave request. */
+export async function stopWithReason(
+  sessionId: string,
+  reason: ReasonKind,
+  doFetch: FetchLike = fetch,
+): Promise<boolean> {
+  try {
+    const res = await doFetch(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(StopSessionRequestSchema.parse({ reason })),
+    });
+    const parsed = StopSessionResponseSchema.safeParse(await res.json());
+    return res.ok && parsed.success && parsed.data.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** "Finished early"; monitoring ends from the `session.ended` event (ADR 0087). */
+export async function finishEarlyTask(
+  taskId: string,
+  doFetch: FetchLike = fetch,
+): Promise<boolean> {
+  try {
+    const res = await doFetch(`/api/tasks/${encodeURIComponent(taskId)}/finish-early`, {
+      method: "POST",
+    });
+    const parsed = FinishEarlyResponseSchema.safeParse(await res.json());
+    return res.ok && parsed.success && parsed.data.ok;
+  } catch {
+    return false;
+  }
+}

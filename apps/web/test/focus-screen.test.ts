@@ -1,0 +1,695 @@
+import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import {
+  GiveReasonRequestSchema,
+  SessionSummaryResponseSchema,
+  StartSessionRequestSchema,
+  StopSessionRequestSchema,
+  TicketSignalSchema,
+} from "@my-wife/contracts";
+import en from "../locales/en.json";
+import vi_ from "../locales/vi.json";
+import {
+  cameraView,
+  finishEarlyTask,
+  focusState,
+  frozenRemaining,
+  loadFocusBlock,
+  loadFocusSettings,
+  loadSummary,
+  logLine,
+  pickBlock,
+  stateView,
+  startSession,
+  stopWithReason,
+  type FocusBlock,
+} from "../lib/focus-screen";
+import { hasOwnHeader } from "../lib/nav";
+import { FocusSessionView } from "../components/focus-session-view";
+import type { FocusSession } from "../lib/focus-session";
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const TASK = "0190a0a0-0000-7000-8000-000000000002";
+const SID = "0190a0a0-0000-7000-8000-000000000001";
+const NOW = Date.parse("2026-11-28T02:35:00.000Z");
+
+const block = (over: Record<string, unknown> = {}, occ: Record<string, unknown> = {}) => ({
+  id: "row",
+  start: "09:00",
+  end: "10:30",
+  name: "Deep work block",
+  type: "task",
+  displayType: "work",
+  monitored: true,
+  repeatDays: [],
+  locked: false,
+  pendingChange: null,
+  occurrence: {
+    id: TASK,
+    state: "in_progress",
+    startsAt: "2026-11-28T02:00:00.000Z",
+    endsAt: "2026-11-28T03:30:00.000Z",
+    minutesLate: null,
+    routine: null,
+    pomodoroIndex: 1,
+    pomodoroCount: 3,
+    ...occ,
+  },
+  ...over,
+});
+const dayBody = (blocks: unknown[]) => ({
+  ok: true,
+  data: { date: "2026-11-28", dayOff: false, blocks },
+});
+
+const SESSION: FocusSession = {
+  id: SID,
+  taskId: TASK,
+  startedAtMs: NOW,
+  endsAtMs: NOW + 25 * 60_000,
+  remainingSeconds: 25 * 60,
+  pause: null,
+  durationMinutes: 25,
+  phase: "work",
+  breakMinutes: 5,
+  pomodoroIndex: 1,
+  pomodoroCount: 3,
+  serverOffsetMs: 0,
+};
+
+describe("state of the screen", () => {
+  it("derives the six states the artboard draws", () => {
+    const s = (over: Partial<FocusSession> | null, extra = {}) =>
+      focusState({
+        session: over === null ? null : { ...SESSION, ...over },
+        away: false,
+        ...extra,
+      });
+    expect(s(null)).toBe("idle");
+    expect(s({})).toBe("focusing");
+    expect(s({ pause: { endsAtMs: NOW + 1 } })).toBe("paused");
+    expect(s({ phase: "break" })).toBe("break");
+    expect(s({ phase: "done" })).toBe("ended");
+    expect(s({}, { away: true })).toBe("away");
+    expect(s(null, { away: true })).toBe("idle");
+    expect(s(null, { blockEnded: true })).toBe("ended");
+    expect(s({}, { blockEnded: true })).toBe("focusing");
+    expect(s({ phase: "done" }, { away: true })).toBe("ended");
+  });
+
+  it("chip, clock note and actions follow the table of the data map", () => {
+    expect(stateView("idle", true)).toMatchObject({
+      chip: "focus.state.idle",
+      note: "focus.note.idle",
+      actions: ["start"],
+    });
+    expect(stateView("focusing", true).actions).toEqual(["pause", "finish", "leave"]);
+    expect(stateView("focusing", true)).toMatchObject({
+      note: "focus.note.running",
+    });
+    expect(stateView("paused", true).actions).toEqual(["resume", "leave"]);
+    expect(stateView("break", true).actions).toEqual(["resume", "leave"]);
+    expect(stateView("break", true).chip).toBe("focus.state.break");
+    expect(stateView("ended", true)).toMatchObject({
+      actions: ["restart"],
+      note: "focus.note.ended",
+    });
+    expect(stateView("away", true)).toMatchObject({
+      actions: ["pause", "finish", "leave"],
+    });
+  });
+
+  it("the camera chip follows what the camera measures, not the state", () => {
+    const cam = (over: object) =>
+      cameraView({ state: "focusing", reduced: false, live: true, presence: "yes", ...over });
+    expect(cam({})).toMatchObject({ chip: "focus.camera.sees", tone: "success" });
+    expect(cam({ presence: "no" })).toMatchObject({
+      chip: "focus.camera.none",
+      note: "focus.camera.note.none",
+    });
+    expect(cam({ state: "away", presence: "yes" }).chip).toBe("focus.camera.sees");
+    expect(cam({ presence: "unknown" }).chip).toBe("focus.camera.off");
+    expect(cam({ live: false }).chip).toBe("focus.camera.off");
+    expect(cam({ state: "idle", live: false }).chip).toBe("focus.camera.off");
+    expect(cam({ state: "paused" }).chip).toBe("focus.camera.paused");
+    expect(cam({ state: "ended" }).chip).toBe("focus.camera.paused");
+    expect(cam({ reduced: true })).toMatchObject({
+      chip: "focus.camera.off",
+      note: "focus.block.reduced",
+    });
+  });
+
+  it("hides Start and Start a new session when the block cannot be started", () => {
+    expect(stateView("idle", false).actions).toEqual([]);
+    expect(stateView("ended", false).actions).toEqual([]);
+  });
+});
+
+describe("picking the block", () => {
+  const rows = [
+    block({ name: "Done block" }, { id: "a", state: "done" }),
+    block({ name: "Now" }, { id: "b", state: "in_progress" }),
+    block({ name: "Later" }, { id: "c", state: "upcoming" }),
+    block({ name: "Free", monitored: false }, { id: "d", state: "in_progress" }),
+  ] as never[];
+  it("takes the block of the task the link names", () => {
+    expect(pickBlock(rows, "c")).toMatchObject({ startAllowed: true, block: { name: "Later" } });
+  });
+  it("marks a named block whose session already ended", () => {
+    for (const state of ["done", "finished_early", "missed"]) {
+      const r = [block({ name: "Over" }, { id: "z", state })] as never[];
+      expect(pickBlock(r, "z")).toMatchObject({ startAllowed: false, ended: true });
+    }
+    expect(pickBlock(rows, "c")).toMatchObject({ ended: false });
+  });
+  it("takes the monitored block that is current", () => {
+    expect(pickBlock(rows, null)).toMatchObject({ startAllowed: true, block: { name: "Now" } });
+  });
+  it("shows the next block with Start hidden when none is current (Q-0029)", () => {
+    const later = rows.filter((r) => (r as unknown as { name: string }).name !== "Now");
+    expect(pickBlock(later, null)).toMatchObject({
+      startAllowed: false,
+      block: { name: "Later" },
+    });
+  });
+  it("is null with no monitored block left", () => {
+    expect(pickBlock([rows[0]!, rows[3]!], null)).toBeNull();
+    expect(pickBlock([], null)).toBeNull();
+  });
+});
+
+describe("reads", () => {
+  it("reads the day in the user's zone and the settings in one call each", async () => {
+    const calls: string[] = [];
+    const f = vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url === "/api/settings") {
+        return json(200, {
+          ok: true,
+          data: {
+            values: {
+              "calendar.time_zone": "Asia/Ho_Chi_Minh",
+              "monitor.supervision_level": "no_camera",
+              "schedule.pomodoro_work_minutes": 30,
+            },
+          },
+        });
+      }
+      return json(200, dayBody([block()]));
+    });
+    const settings = await loadFocusSettings(f);
+    expect(settings).toEqual({
+      timeZone: "Asia/Ho_Chi_Minh",
+      supervision: "no_camera",
+      workMinutes: 30,
+      breakMinutes: 5,
+    });
+    const res = await loadFocusBlock(null, new Date(NOW), settings, f);
+    expect(res.status).toBe("ready");
+    expect(calls).toContain("/api/timetable-rows/day/2026-11-28");
+  });
+  it("falls back to the registry defaults when settings cannot be read", async () => {
+    const f = vi.fn(async () => json(500, {}));
+    expect(await loadFocusSettings(f)).toEqual({
+      timeZone: "Asia/Ho_Chi_Minh",
+      supervision: "full",
+      workMinutes: 25,
+      breakMinutes: 5,
+    });
+  });
+  it("reports a block whose session ended as ended, without Start", async () => {
+    const s = { timeZone: "UTC", supervision: "full", workMinutes: 25, breakMinutes: 5 };
+    const f = vi.fn(async () =>
+      json(200, dayBody([block({}, { id: TASK, state: "finished_early" })])),
+    );
+    expect(await loadFocusBlock(TASK, new Date(NOW), s, f)).toMatchObject({
+      status: "ready",
+      startAllowed: false,
+      block: { ended: true },
+    });
+  });
+  it("is an error when the day cannot be read and empty when no block fits", async () => {
+    const s = { timeZone: "UTC", supervision: "full", workMinutes: 25, breakMinutes: 5 };
+    const bad = vi.fn(async () => json(500, {}));
+    expect((await loadFocusBlock(null, new Date(NOW), s, bad)).status).toBe("error");
+    const none = vi.fn(async () => json(200, dayBody([])));
+    expect((await loadFocusBlock(null, new Date(NOW), s, none)).status).toBe("empty");
+  });
+  it("reads the summary and refuses an unavailable one", async () => {
+    const body = {
+      ok: true,
+      data: {
+        sessionId: SID,
+        distractionCount: 2,
+        faultPoints: 3,
+        log: [
+          {
+            at: "2026-11-28T02:00:00.000Z",
+            kind: "session_started",
+            messageKey: "monitor.log.session_started",
+            params: {},
+          },
+        ],
+      },
+    };
+    expect(SessionSummaryResponseSchema.safeParse(body).success).toBe(true);
+    const ok = await loadSummary(
+      SID,
+      vi.fn(async () => json(200, body)),
+    );
+    expect(ok).toMatchObject({ distractionCount: 2, faultPoints: 3 });
+    const f = vi.fn(async (_url: string) =>
+      json(503, { ok: false, error: { code: "monitor.summary_unavailable", message: "x" } }),
+    );
+    expect(await loadSummary(SID, f)).toBeNull();
+    expect(f.mock.calls[0]![0]).toBe(`/api/monitor/sessions/${SID}/summary`);
+  });
+});
+
+describe("actions", () => {
+  const view = (over: Record<string, unknown> = {}) => ({
+    ok: true,
+    data: {
+      session: {
+        id: SID,
+        taskId: TASK,
+        startedAt: new Date(NOW).toISOString(),
+        durationMinutes: 25,
+        endedAt: null,
+        plannedEndAt: new Date(NOW + 25 * 60_000).toISOString(),
+        serverNow: new Date(NOW).toISOString(),
+        remainingSeconds: 1500,
+        pause: null,
+        phase: "work",
+        monitoringPaused: false,
+        break: null,
+        pomodoroIndex: 1,
+        pomodoroCount: 3,
+        ...over,
+      },
+    },
+  });
+  it("starts the work clock with the task id only; monitor follows from the event", async () => {
+    const f = vi.fn(async () => json(200, view()));
+    const res = await startSession(TASK, f, { now: () => NOW });
+    expect(res).toMatchObject({ ok: true, session: { id: SID, pomodoroCount: 3 } });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/sessions/start");
+    expect(init.method).toBe("POST");
+    expect(StartSessionRequestSchema.parse(JSON.parse(init.body as string))).toEqual({
+      taskId: TASK,
+    });
+  });
+  it("reports a refused start with the generic line", async () => {
+    const f = vi.fn(async () =>
+      json(409, { ok: false, error: { code: "schedule.session_already_active", message: "x" } }),
+    );
+    expect(await startSession(TASK, f, { now: () => NOW })).toEqual({
+      ok: false,
+      messageKey: "focus.action_failed",
+    });
+  });
+  it("stops a session with a reason from the contract", async () => {
+    const f = vi.fn(async () => json(200, view({ endedAt: new Date(NOW).toISOString() })));
+    expect(await stopWithReason(SID, "other", f)).toBe(true);
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`/api/sessions/${SID}/stop`);
+    expect(StopSessionRequestSchema.parse(JSON.parse(init.body as string))).toEqual({
+      reason: "other",
+    });
+    expect(
+      await stopWithReason(
+        SID,
+        "other",
+        vi.fn(async () => json(500, {})),
+      ),
+    ).toBe(false);
+  });
+  it("finishes early through the task route", async () => {
+    const body = {
+      ok: true,
+      data: {
+        task: {
+          id: TASK,
+          title: "Deep work block",
+          day: "2026-11-28",
+          window: null,
+          estimatedMinutes: 75,
+          energyLevel: null,
+          definitionOfDone: null,
+          monitoringProfile: "camera",
+          kind: "desk",
+          state: "done",
+          carriedCount: 0,
+          parentRecurrenceId: null,
+        },
+        session: null,
+      },
+    };
+    const f = vi.fn(async () => json(200, body));
+    expect(await finishEarlyTask(TASK, f)).toBe(true);
+    expect((f.mock.calls[0] as unknown as [string])[0]).toBe(`/api/tasks/${TASK}/finish-early`);
+    expect(
+      await finishEarlyTask(
+        TASK,
+        vi.fn(async () => json(409, {})),
+      ),
+    ).toBe(false);
+  });
+  it("finish early sends no content type without a body, which a server rejects", async () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) =>
+      json(200, {
+        ok: true,
+        data: {
+          task: {
+            id: TASK,
+            title: "Deep work block",
+            day: "2026-11-28",
+            window: null,
+            estimatedMinutes: 75,
+            energyLevel: null,
+            definitionOfDone: null,
+            monitoringProfile: "camera",
+            kind: "desk",
+            state: "done",
+            carriedCount: 0,
+            parentRecurrenceId: null,
+          },
+          session: null,
+        },
+      }),
+    );
+    await finishEarlyTask(TASK, f);
+    const init = f.mock.calls[0]![1];
+    expect(init?.body).toBeUndefined();
+    expect(new Headers(init?.headers).has("content-type")).toBe(false);
+  });
+  it("sends only the four drawn reason kinds, with no text", () => {
+    for (const kind of ["restroom", "interruption", "water", "other"]) {
+      expect(GiveReasonRequestSchema.safeParse({ ticketId: SID, kind }).success).toBe(true);
+    }
+  });
+});
+
+describe("session log lines", () => {
+  const entry = (kind: string, params = {}, faultPoints?: number) => ({
+    at: "2026-11-28T02:05:09.000Z",
+    kind,
+    messageKey: `monitor.log.${kind}`,
+    params,
+    ...(faultPoints === undefined ? {} : { faultPoints }),
+  });
+  it("shows the local time and the text of the locale key", () => {
+    const line = logLine(
+      entry("pomodoro_finished", { pomodoroIndex: 1, pomodoroCount: 3 }) as never,
+      "en",
+      "Asia/Ho_Chi_Minh",
+    );
+    expect(line.time).toBe("09:05:09");
+    expect(line.text).toBe("Finished pomodoro 1/3. Take a 5-minute break, then press Resume.");
+    expect(line.tone).toBe("good");
+  });
+  it("names the points of a reason or a silence entry in the sentence", () => {
+    const reason = logLine(
+      entry("reason_given", { reasonKind: "restroom" }, 1) as never,
+      "en",
+      "UTC",
+    );
+    expect(reason.text).toBe(
+      "You answered “Bathroom”: 1 fault point recorded (with a reason, counted lighter).",
+    );
+    expect(reason.tone).toBe("warn");
+    const silence = logLine(entry("silence", {}, 2) as never, "en", "UTC");
+    expect(silence.text).toBe("No answer in time: 2 fault points recorded (silent).");
+    expect(silence.tone).toBe("bad");
+    expect(logLine(entry("silence", {}, 2) as never, "vi", "UTC").text).toContain("2 điểm lỗi");
+  });
+  it("a pause of the work clock reads as a pause, other breaks stay breaks", () => {
+    const paused = logLine(entry("break_started", { breakKind: "schedule" }) as never, "en", "UTC");
+    expect(paused.text).toBe("Paused. Paused time does not count towards the pomodoro.");
+    const back = logLine(entry("break_ended", { breakKind: "schedule" }) as never, "en", "UTC");
+    expect(back.text).toBe("Session resumed.");
+    expect(
+      logLine(entry("break_started", { breakKind: "manual" }) as never, "en", "UTC").text,
+    ).toBe("A break started.");
+  });
+  it("every log key the monitor writes has text in both languages", () => {
+    const keys = readFileSync(
+      new URL("../../../services/monitor/src/locales/en.json", import.meta.url),
+      "utf8",
+    );
+    for (const k of Object.keys(JSON.parse(keys)).filter((k) => k.startsWith("monitor.log."))) {
+      expect(en).toHaveProperty([k]);
+      expect(vi_).toHaveProperty([k]);
+    }
+  });
+});
+
+const baseBlock: FocusBlock = {
+  title: "Deep work block",
+  range: "09:00 – 10:30",
+  taskId: TASK,
+  monitored: true,
+  pomodoroIndex: 1,
+  pomodoroCount: 3,
+  ended: false,
+};
+const props = (over: Record<string, unknown> = {}) => ({
+  locale: "en" as const,
+  state: "idle" as const,
+  startAllowed: true,
+  block: baseBlock,
+  reducedMonitoring: false,
+  clockText: "25:00",
+  fraction: 1,
+  workMinutes: 25,
+  pomodoroPercent: 0,
+  pomodoroText: "1 / 3",
+  distractions: 0,
+  faultPoints: 0,
+  summaryFailed: false,
+  log: [],
+  urgent: null,
+  leaveOpen: false,
+  leaveReason: "",
+  notice: null,
+  connection: "stable" as const,
+  presence: "unknown" as const,
+  tabOpen: "unknown" as const,
+  switches: { pip: true, sound: true, fullscreen: false },
+  camera: null,
+  onAction: () => {},
+  onLeaveReason: () => {},
+  onSendLeave: () => {},
+  onCancelLeave: () => {},
+  onReason: () => {},
+  onSwitch: () => {},
+  ...over,
+});
+const render = (over: Record<string, unknown> = {}) =>
+  renderToStaticMarkup(createElement(FocusSessionView, props(over) as never));
+
+describe("FocusSessionView", () => {
+  it("draws the three regions in artboard order with its own header", () => {
+    const html = render();
+    const at = (s: string) => html.indexOf(s);
+    expect(html).toContain('href="/schedule"');
+    expect(html).toContain(en["focus.title"]);
+    expect(at(en["focus.block.label"])).toBeLessThan(at('role="timer"'));
+    expect(at('role="timer"')).toBeLessThan(at(en["focus.camera.title"]));
+    expect(html).toContain("Deep work block");
+    expect(html).toContain("09:00 – 10:30");
+    expect(html).toContain(en["focus.block.monitored"]);
+    expect(html).toContain("1 / 3");
+    expect(html).toContain("25:00");
+    expect(html).toContain("Each pomodoro is 25 minutes");
+    expect(html).toContain(en["focus.log.empty"]);
+    expect(html).toContain('href="/budget?tab=penalties"');
+    expect(html).toContain(en["focus.privacy"]);
+  });
+  it("reads Ended with no Start and an ended log note for a block whose session is over", () => {
+    const html = render({ state: "ended", startAllowed: false });
+    expect(html).toContain(en["focus.state.ended"]);
+    expect(html).toContain(en["focus.log.empty_ended"]);
+    expect(html).not.toContain(en["focus.log.empty"]);
+    expect(html).not.toContain(`>${en["focus.action.start"]}<`);
+  });
+  it("renders the idle state with Start, the three switches and no prototype buttons", () => {
+    const html = render();
+    expect(html).toContain(`>${en["focus.action.start"]}<`);
+    expect(html).toContain(en["focus.state.idle"]);
+    expect(html.match(/role="switch"/g)).toHaveLength(3);
+    expect(html).not.toMatch(/Prototype|Bản mẫu/);
+    expect(html).toContain(en["focus.signal.not_measured"]);
+    expect(html).toContain(en["focus.signal.stable"]);
+    expect(html).toContain(en["focus.signal.noted_only"]);
+  });
+  it("hides Start when the block cannot be started", () => {
+    expect(render({ startAllowed: false })).not.toContain(`>${en["focus.action.start"]}<`);
+  });
+  it("renders every state in both languages", () => {
+    for (const state of ["idle", "focusing", "paused", "break", "ended", "away"]) {
+      for (const [locale, cat] of [
+        ["en", en],
+        ["vi", vi_],
+      ] as const) {
+        const html = render({ state, locale });
+        const text = cat[`focus.state.${state}` as keyof typeof en];
+        expect(html).toContain(text.replaceAll("'", "&#x27;"));
+      }
+    }
+  });
+  it("shows the leave form with Send disabled while the reason is empty", () => {
+    const html = render({ state: "focusing", leaveOpen: true });
+    expect(html).toContain(en["focus.leave.label"]);
+    // The canvas button is drawn like any other and does nothing while the field is empty.
+    expect(html).toMatch(
+      /<button[^>]*aria-disabled="true"[^>]*>[^<]*Send reason and stop the session/,
+    );
+    expect(html).not.toMatch(/<button[^>]*[ ]disabled[^>]*>[^<]*Send reason and stop the session/);
+    const filled = render({ state: "focusing", leaveOpen: true, leaveReason: "meeting" });
+    expect(filled).not.toMatch(/aria-disabled[^>]*>[^<]*Send reason and stop the session/);
+  });
+  it("urgent prompt: heading by signal, countdown, four reason chips, no text field", () => {
+    const html = render({
+      state: "away",
+      urgent: { ticketId: "t", signal: "no_face", secondsLeft: 45 },
+    });
+    expect(html).toContain('role="alertdialog"');
+    expect(html).toContain(en["focus.urgent.heading.no_face"]);
+    expect(html).toContain("45");
+    for (const k of ["restroom", "interruption", "water", "other"]) {
+      expect(html).toContain(en[`focus.reason.${k}` as keyof typeof en]);
+    }
+    expect(html).not.toContain(en["focus.reason.urgent_task"]);
+    expect(html).not.toContain("<textarea");
+    expect(render({ state: "focusing" })).not.toContain("alertdialog");
+  });
+  it("the session log scrolls in its own area, newest first", () => {
+    const html = render({
+      state: "focusing",
+      log: [
+        { time: "09:10:00", text: "second", tone: "info" },
+        { time: "09:00:00", text: "first", tone: "good" },
+      ],
+    });
+    expect(html).toContain('class="mw-scroll');
+    expect(html.indexOf("second")).toBeLessThan(html.indexOf("first"));
+    expect(html).not.toContain(en["focus.log.empty"]);
+  });
+  it("the camera card reads presence: a face in view with a tab_away ticket says so", () => {
+    const html = render({
+      state: "away",
+      cameraLive: true,
+      presence: "yes",
+      urgent: { ticketId: "t", signal: "tab_away", secondsLeft: 30 },
+    });
+    expect(html).toContain(en["focus.camera.sees"]);
+    expect(html).not.toContain(en["focus.camera.none"]);
+    const gone = render({ state: "focusing", cameraLive: true, presence: "no" });
+    expect(gone).toContain(en["focus.camera.none"]);
+  });
+  it("error and empty draw the centre card only; empty links back to the schedule", () => {
+    const error = render({ status: "error", block: null });
+    expect(error).toContain('role="alert"');
+    expect(error).not.toContain("mw-skeleton");
+    expect(error).not.toContain(en["focus.camera.title"]);
+    const empty = render({ status: "empty", block: null });
+    expect(empty).toContain(en["focus.empty"]);
+    expect(empty.match(/href="\/schedule"/g)).toHaveLength(2);
+    expect(render({ status: "loading", block: null })).toContain("mw-skeleton");
+  });
+  it("the leave buttons share one row", () => {
+    const html = render({ state: "focusing", leaveOpen: true });
+    expect(html.match(/class="focus-leave-actions"/g)).toHaveLength(1);
+  });
+  it("a failed summary shows the error line, never a number", () => {
+    const html = render({ summaryFailed: true });
+    expect(html).toContain(en["focus.summary_unavailable"]);
+  });
+  it("reduced monitoring adds the note line and the camera reads as not on", () => {
+    const html = render({ state: "focusing", reducedMonitoring: true });
+    expect(html).toContain(en["focus.block.reduced"]);
+    expect(html).toContain(en["focus.camera.off"]);
+  });
+  it("a refused action shows one alert line under the buttons", () => {
+    expect(render({ notice: "focus.pause_refused" })).toContain(en["focus.pause_refused"]);
+  });
+  it("never renders a video or an image outside the camera slot", () => {
+    expect(render()).not.toMatch(/<img|<canvas/);
+  });
+});
+
+describe("camera frame (Q-0031, option A)", () => {
+  it("never shows video: the icon and the caption stay while the camera runs", () => {
+    for (const state of ["focusing", "paused", "away"] as const) {
+      const html = render({ state, cameraLive: true, presence: state === "away" ? "no" : "yes" });
+      expect(html).toContain('class="focus-frame-note"');
+      expect(html).toContain('viewBox="0 0 24 24"');
+    }
+    expect(render({ state: "paused", cameraLive: true })).toContain(en["focus.camera.note.paused"]);
+  });
+  it("the on-device video element is not visible", () => {
+    const css = readFileSync(new URL("../app/focus.css", import.meta.url), "utf8");
+    const rule = css.match(/\.focus-video \{[^}]*\}/)?.[0] ?? "";
+    expect(rule).toContain("opacity: 0");
+    expect(rule).toContain("pointer-events: none");
+    const src = readFileSync(new URL("../components/camera-monitor.tsx", import.meta.url), "utf8");
+    expect(src).not.toContain('hidden={!embedded || state !== "running"}');
+  });
+});
+
+describe("frozenRemaining", () => {
+  it("holds the value from the moment the urgent prompt opens until it closes", () => {
+    expect(frozenRemaining(null, false, 600)).toBeNull();
+    expect(frozenRemaining(null, true, 600)).toBe(600);
+    expect(frozenRemaining(600, true, 590)).toBe(600);
+    expect(frozenRemaining(600, false, 570)).toBeNull();
+  });
+});
+
+describe("focus.css against the canvas", () => {
+  const css = readFileSync(new URL("../app/focus.css", import.meta.url), "utf8");
+  it("keeps the canvas column bases and the 56 px clock at every width", () => {
+    expect(css).not.toMatch(/flex-basis:\s*378px/);
+    expect(css).not.toMatch(/\.focus-time \{\s*font-size:\s*38px/);
+  });
+  it("the back link never wraps or shrinks", () => {
+    expect(css.match(/\.focus-back \{[^}]*\}/)?.[0]).toMatch(/flex-shrink:\s*0/);
+    expect(css.match(/\.focus-back \{[^}]*\}/)?.[0]).toMatch(/white-space:\s*nowrap/);
+  });
+});
+
+describe("locale files", () => {
+  it("both define every focus key and a heading and chip per signal", () => {
+    const focusKeys = Object.keys(en).filter((k) => k.startsWith("focus."));
+    for (const k of focusKeys) expect(vi_).toHaveProperty([k]);
+    for (const signal of TicketSignalSchema.options) {
+      for (const cat of [en, vi_]) {
+        expect(cat).toHaveProperty([`focus.urgent.heading.${signal}`]);
+        expect(cat).toHaveProperty([`focus.away.${signal}`]);
+      }
+    }
+  });
+});
+
+describe("own header", () => {
+  it("the focus screen replaces the top bar; other screens keep it", () => {
+    expect(hasOwnHeader("/schedule/focus")).toBe(true);
+    expect(hasOwnHeader("/monitor")).toBe(true);
+    expect(hasOwnHeader("/schedule")).toBe(false);
+    expect(hasOwnHeader("/schedule/focused")).toBe(false);
+  });
+});
+
+describe("video never leaves the device", () => {
+  it("the camera sender stays the frame-guarded JSON sender in the embedded screen", () => {
+    const src = readFileSync(new URL("../components/camera-monitor.tsx", import.meta.url), "utf8");
+    expect(src).toContain("createFrameGuardedFetch");
+    expect(src).not.toMatch(/MediaRecorder|toDataURL|toBlob|captureStream|FormData/);
+  });
+});

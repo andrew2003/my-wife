@@ -16,6 +16,7 @@ describe("which screens get the panel", () => {
   it("skips the dashboard and the focus session only", () => {
     expect(showsCompanion("/")).toBe(false);
     expect(showsCompanion("/monitor")).toBe(false);
+    expect(showsCompanion("/schedule/focus")).toBe(false);
     for (const p of ["/budget", "/schedule", "/schedule/today", "/settings/models", "/inbox"]) {
       expect(showsCompanion(p), p).toBe(true);
     }

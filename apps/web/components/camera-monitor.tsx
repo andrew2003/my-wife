@@ -49,8 +49,21 @@ export function CameraMonitor(props: {
   paused?: boolean;
   /** Filtered events found on this device (never pixels), for counts on the screen. */
   onEvents?: (events: DetectedEvent[]) => void;
+  /**
+   * The focus screen draws the frame and the status itself: the camera starts on mount, the video
+   * is shown when it runs, and the state is reported through `onState` and `onHeartbeat`.
+   */
+  embedded?: boolean;
+  onState?: (state: {
+    running: boolean;
+    modelReady: boolean;
+    presence: "present" | "away";
+  }) => void;
+  /** Whether the last heartbeat reached the server. */
+  onHeartbeat?: (ok: boolean) => void;
 }) {
   const { locale, sessionId, forcedDelegate, heartbeatEverySeconds, onEvents } = props;
+  const { embedded, onState, onHeartbeat } = props;
   const video = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<"idle" | "running" | "denied">("idle");
   const [delegate, setDelegate] = useState<Delegate | null>(null);
@@ -61,6 +74,18 @@ export function CameraMonitor(props: {
   const release = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
   const starting = useRef(false);
+
+  useEffect(() => {
+    onState?.({
+      running: state === "running",
+      modelReady: delegate !== null && !unavailable,
+      presence,
+    });
+  }, [state, delegate, unavailable, presence]);
+
+  useEffect(() => {
+    if (embedded) void startOnce(starting, start);
+  }, [embedded]);
 
   useEffect(() => {
     mounted.current = true;
@@ -110,7 +135,19 @@ export function CameraMonitor(props: {
           interrupt: (atMs) => analyzer.interrupt?.(atMs) ?? [],
         },
         isPaused: () => paused.current,
-        send: httpHeartbeatSender(createFrameGuardedFetch()),
+        send: (() => {
+          const sender = httpHeartbeatSender(createFrameGuardedFetch());
+          return async (body: string) => {
+            try {
+              const res = await sender(body);
+              onHeartbeat?.((res as Response | undefined)?.ok ?? false);
+              return res;
+            } catch (error) {
+              onHeartbeat?.(false);
+              throw error;
+            }
+          };
+        })(),
         onVisibility: documentVisibility,
       });
       release.current = () => {
@@ -138,14 +175,23 @@ export function CameraMonitor(props: {
   }
 
   return (
-    <section>
-      <video ref={video} muted playsInline hidden />
-      {state === "idle" && (
+    <section
+      className={embedded ? "focus-camera-slot" : undefined}
+      data-delegate={delegate ?? undefined}
+    >
+      <video
+        ref={video}
+        muted
+        playsInline
+        hidden={!embedded}
+        className={embedded ? "focus-video" : undefined}
+      />
+      {state === "idle" && !embedded && (
         <button type="button" onClick={() => void startOnce(starting, start)}>
           {translate(locale, "monitor.start")}
         </button>
       )}
-      {state === "running" && (
+      {state === "running" && !embedded && (
         <MonitorStatus
           locale={locale}
           delegate={delegate}

@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { areaForRoute, NAV_TABS } from "../lib/nav";
+import { areaForRoute, hasOwnHeader, NAV_TABS } from "../lib/nav";
 import { translate, type Locale } from "../lib/i18n";
 import type { CurrentUser } from "../lib/session";
 import type { Mode, Skin } from "../lib/theme";
@@ -26,6 +26,8 @@ export function TopBar({
 }) {
   const pathname = usePathname();
   const active = pathname ? areaForRoute(pathname) : null;
+  // The focus session draws its own header with a back link.
+  if (pathname && hasOwnHeader(pathname)) return null;
   return (
     <header className="mw-topbar">
       <a className="mw-brand" href="/" aria-label={translate(locale, "topbar.home_label")}>

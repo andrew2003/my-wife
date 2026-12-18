@@ -1,5 +1,4 @@
 import { HeartbeatRequestSchema, SessionViewSchema } from "@my-wife/contracts";
-import { text } from "../support/locale";
 import { expect, test } from "../support/signed-in";
 
 const SESSION_ID = "0190a0a0-0000-7000-8000-000000000001";
@@ -53,9 +52,9 @@ test("fake camera: heartbeats only, CPU delegate, no frame leaves the page", asy
     await route.continue();
   });
 
-  await page.goto(`/monitor?sessionId=${SESSION_ID}`);
-  await page.getByRole("button", { name: text("monitor.start") }).click();
-  await expect(page.getByTestId("monitor-status")).toContainText("CPU");
+  // The camera starts on its own once the screen shows a running session.
+  await page.goto(`/schedule/focus?sessionId=${SESSION_ID}`);
+  await expect(page.locator('[data-delegate="CPU"]')).toBeAttached();
   await expect.poll(() => heartbeats.length, { timeout: 30_000 }).toBeGreaterThan(0);
 
   for (const body of heartbeats) {
