@@ -74,10 +74,7 @@ async function call(opts: {
 }
 
 // The running UTC week starts on Monday 2026-12-14.
-const TWO_WEEKS = [
-  week("2026-11-30", { cleanWeeks: 1 }),
-  week("2026-12-07", { cleanWeeks: 2 }),
-];
+const TWO_WEEKS = [week("2026-11-30", { cleanWeeks: 1 }), week("2026-12-07", { cleanWeeks: 2 })];
 
 describe("GET /rewards streak", () => {
   const cases = [
