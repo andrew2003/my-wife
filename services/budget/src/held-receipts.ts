@@ -20,6 +20,11 @@ export interface HeldReceipt {
    * Facts of an unknown receipt may be an undecided or rejected model read.
    */
   confirmed?: true;
+  /**
+   * Short code of the category the receipt belongs to when its memo holds no transfer code. Only
+   * the demo seed sets it (B-93); a transfer code in the memo wins over it.
+   */
+  shortCodeHint?: string;
 }
 
 /**
@@ -42,6 +47,7 @@ export function heldReceiptOf(
   receiptId: string,
   at: Date,
   facts?: UnknownReceipt,
+  shortCodeHint?: string,
 ): HeldReceipt {
   return {
     receiptId,
@@ -49,6 +55,7 @@ export function heldReceiptOf(
     cycleState: record.cycle.state,
     heldAt: at.toISOString(),
     ...(facts ? { facts } : {}),
+    ...(shortCodeHint ? { shortCodeHint } : {}),
   };
 }
 

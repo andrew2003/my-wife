@@ -9,7 +9,13 @@ import {
   type EventEnvelope,
 } from "@my-wife/contracts";
 import { buildFundRequests, createApp, MemorySampleBudgetStore } from "../src/index";
-import { demoBalanceSnapshots, demoHistoryWeekFaults, seedDemoBudget } from "../src/demo-seed";
+import {
+  DEMO_TEMPLATE_RECEIPT_ID,
+  demoBalanceSnapshots,
+  demoHistoryWeekFaults,
+  seedDemoBudget,
+} from "../src/demo-seed";
+import { withConfirmationRows } from "../src/confirmation-anomalies";
 import { buildOverview } from "../src/overview";
 import { validatePlan } from "../src/plan-checks";
 import { MemoryWeeklyMenuStore } from "../src/weekly-menu";
@@ -758,5 +764,48 @@ describe("seedDemoBudget unusual transactions (MW-493)", () => {
     await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale: "en" });
     expect(store.get(USER)!.heldReceipts?.length).toBe(before);
     expect(before).toBe(1);
+  });
+});
+
+describe("demo template receipt short code (B-93)", () => {
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  it("holds the template receipt with the Eating out short code and the plain memo", async () => {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale: "en" });
+    const held = (await store.find(USER))!.heldReceipts!.find(
+      (h) => h.receiptId === DEMO_TEMPLATE_RECEIPT_ID,
+    )!;
+    expect(held.shortCodeHint).toBe("AN");
+    expect(held.facts!.memo).toBe("Coffee with a friend");
+  });
+
+  it("reads the hint when the memo holds no transfer code, and prefers the memo code", async () => {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale: "en" });
+    const record = (await store.find(USER))!;
+    const read = async () => ({
+      state: "needs_confirmation" as const,
+      facts: {
+        direction: "out" as const,
+        amountVnd: 120_000,
+        occurredAt: CANVAS_NOW.toISOString(),
+        memo: "Coffee with a friend",
+      },
+    });
+    const rows = await withConfirmationRows(record, [], read as never);
+    expect(rows).toEqual([]);
+    const withAnomaly = await withConfirmationRows(
+      record,
+      [
+        {
+          id: "a",
+          kind: "unknown_receipt",
+          subjectRef: `receipt:${DEMO_TEMPLATE_RECEIPT_ID}`,
+        } as never,
+      ],
+      read as never,
+    );
+    expect(withAnomaly[0]!.receipt!.shortCode).toBe("AN");
   });
 });

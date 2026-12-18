@@ -53,6 +53,11 @@ export async function withConfirmationRows(
   const candidates = new Set<string>();
   for (const a of record.anomalies) if (a.state === "open") candidates.add(a.receiptId);
   for (const h of unbookedHeldReceipts(record)) if (!h.confirmed) candidates.add(h.receiptId);
+  const hints = new Map(
+    (record.heldReceipts ?? []).flatMap((h) =>
+      h.shortCodeHint ? [[h.receiptId, h.shortCodeHint]] : [],
+    ),
+  );
   const waiting = new Map<string, ReceiptAwaitingConfirmation>();
   await Promise.all(
     [...candidates].map(async (receiptId) => {
@@ -66,7 +71,7 @@ export async function withConfirmationRows(
           amountVnd: read.facts.amountVnd,
           occurredAt: read.facts.occurredAt,
           memo: read.facts.memo,
-          shortCode: shortCodeInMemo(record, read.facts.memo),
+          shortCode: shortCodeInMemo(record, read.facts.memo) ?? hints.get(receiptId) ?? null,
         });
       } catch {
         // Left as it was.

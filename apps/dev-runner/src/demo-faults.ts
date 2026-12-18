@@ -91,9 +91,9 @@ interface FaultSpec {
 }
 
 /**
- * The 13 faults of the tab, one fault per violation (Q-0034 BB, answer A): three of the running
+ * The 14 faults of the tab, one fault per violation (Q-0034 BB, answer A): three of the running
  * week (one in each open state), three of week 02 - 08/11, six of week 19 - 25/10 (four tab-away
- * and two late-sleep, six points in all) and one system fault of week 12 - 18/10 that was waived.
+ * and two late-sleep, six points in all) one system fault of week 12 - 18/10 that was waived and one kept fault of week 28/09 - 04/10.
  */
 const FAULTS: readonly FaultSpec[] = [
   // The running week: awaiting a reason, under review and recorded, newest first.
@@ -172,6 +172,15 @@ const FAULTS: readonly FaultSpec[] = [
     type: "bedtime_missed",
     state: "final",
   })),
+  // Week 28/09 - 04/10: one tab-away fault kept at one point, the week of the oldest row (B-91).
+  {
+    weeksBack: 8,
+    day: 2,
+    at: "10:30",
+    block: { title: TEXT.deepWork, expected: "10:30", actual: "10:35" },
+    type: "tab_away",
+    state: "final",
+  },
   // Week 12 - 18/10: a heartbeat gap during an outage, waived by the system.
   {
     weeksBack: 6,
