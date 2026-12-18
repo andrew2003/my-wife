@@ -24,6 +24,7 @@ import {
   type EvidenceReader,
   type EvidenceSettings,
   type EvidenceStore,
+  buildEvidenceCatalogue,
 } from "./evidence";
 import {
   countsTowardWeek,
@@ -570,6 +571,15 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     );
     return { from, to, firstDay: day.format(from), priorFirstDay: day.format(prior) };
   }
+
+  // The evidence catalogue: static, built from the same table the review uses.
+  app.get("/faults/evidence-catalogue", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    return { ok: true, data: { rows: buildEvidenceCatalogue() } };
+  });
 
   // Counts over every fault of the user and the running week's figures. Computed by code from
   // the ledger; the web never adds points.
