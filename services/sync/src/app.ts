@@ -4,6 +4,7 @@ import {
   SheetExportKindSchema,
   SheetExportRequestSchema,
   type CalendarSetupReturnReason,
+  type ConsentKind,
 } from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import type { Writable } from "node:stream";
@@ -74,6 +75,9 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
     logStream: deps.logStream,
   });
 
+  /** Per-provider cleanups run by the `consent.revoked` entry below. */
+  const revokers: Partial<Record<ConsentKind, (userId: string) => Promise<void>>> = {};
+
   const msg = (code: string) =>
     CATALOGS[config.uiLanguage][`sync.error.${code}`] ?? CATALOGS.en[`sync.error.${code}`] ?? code;
 
@@ -91,6 +95,11 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
     // The gateway sets x-user-id. Responses never carry token material.
     const userOf = (h: unknown) => (typeof h === "string" && h ? h : "local");
     const fail = (code: string) => ({ ok: false as const, error: { code, message: msg(code) } });
+    // Google consent revoked: tokens dropped, no more writes, and Google leaves the choice.
+    revokers.google_sync = async (userId) => {
+      await auth.revokeConsent(userId);
+      await deps.chosenProviders?.remove(userId, "google");
+    };
 
     app.post("/sync/link/start", async (req, reply) => {
       const target = (req.body as { target?: unknown } | null)?.target;
@@ -166,13 +175,6 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
         return back(e instanceof SyncAuthError ? e.code : "link_failed");
       }
     });
-
-    // Internal entry for the `consent.revoked` event.
-    app.post("/events/consent-revoked", async (req) => {
-      const b = (req.body ?? {}) as { userId?: unknown };
-      if (typeof b.userId === "string") await auth.revokeConsent(b.userId);
-      return { ok: true, data: {} };
-    });
   }
 
   if (deps.appleSetup) {
@@ -185,6 +187,11 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
     } as const;
     const text = sheetLabels(config.uiLanguage);
     const fail = (code: string) => ({ ok: false as const, error: { code, message: msg(code) } });
+    // Apple consent revoked: the stored credentials go and Apple leaves the choice.
+    revokers.apple_calendar_sync = async (userId) => {
+      await setup.credentials.delete(userId);
+      await deps.chosenProviders?.remove(userId, "apple");
+    };
 
     app.post("/sync/link/apple", async (req, reply) => {
       const user = req.headers["x-user-id"];
@@ -301,5 +308,17 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       return { ok: true, data: { items: await coordinator.openActionItems(user) } };
     });
   }
+
+  // Internal entry for the `consent.revoked` event: it removes only the link and the stored
+  // credentials of the provider whose consent was revoked. A body without `kind` means the
+  // Google consent, as before.
+  app.post("/events/consent-revoked", async (req) => {
+    const b = (req.body ?? {}) as { userId?: unknown; kind?: unknown };
+    if (typeof b.userId === "string") {
+      const kind = b.kind === undefined ? "google_sync" : b.kind;
+      await revokers[kind as ConsentKind]?.(b.userId);
+    }
+    return { ok: true, data: {} };
+  });
   return app;
 }
