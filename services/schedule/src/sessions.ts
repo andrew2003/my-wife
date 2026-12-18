@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { EventEnvelope } from "@my-wife/contracts";
+import type { EventEnvelope, StopSessionRequest } from "@my-wife/contracts";
 import { completeTask, startTask, type PlanDeps, type PlanTask } from "./plan";
 import {
   planBreak,
@@ -8,6 +8,8 @@ import {
   type BreakPlan,
   type PomodoroSettings,
 } from "./pomodoro";
+
+type ReasonKind = NonNullable<StopSessionRequest["reason"]>;
 
 const MINUTE_MS = 60_000;
 
@@ -31,6 +33,8 @@ export interface WorkSession {
   /** Place of this pomodoro in its block, fixed at start from the block length and user settings. */
   pomodoroIndex?: number;
   pomodoroCount?: number;
+  /** Why the user stopped early (Q-0029); unset on a natural end and on a stop with no reason. */
+  stopReason?: ReasonKind;
   /** User pauses of the work clock, oldest first. */
   pauses?: SessionPause[];
 }
@@ -103,6 +107,7 @@ export interface SessionView {
   /** 1-based place of this pomodoro in its block, and how many the block holds. */
   pomodoroIndex: number;
   pomodoroCount: number;
+  stopReason: ReasonKind | null;
   /** Server time of this response; clients use it to correct their own clock offset. */
   serverNow: string;
 }
@@ -156,6 +161,7 @@ export function viewSession(s: WorkSession, now: Date): SessionView {
     serverNow: now.toISOString(),
     pomodoroIndex: s.pomodoroIndex ?? 1,
     pomodoroCount: s.pomodoroCount ?? 1,
+    stopReason: s.stopReason ?? null,
     remainingSeconds: s.endedAt ? 0 : Math.max(0, Math.ceil((breakStartMs - clockMs) / 1000)),
   };
 }
@@ -251,6 +257,7 @@ export async function stopSession(
   deps: SessionDeps,
   userId: string,
   id: string,
+  reason?: ReasonKind,
 ): Promise<{ ok: true; session: WorkSession } | { ok: false; error: "not_found" }> {
   const s = deps.sessions.get(userId, id);
   if (!s) return { ok: false, error: "not_found" };
@@ -259,6 +266,7 @@ export async function stopSession(
     const pause = runningPause(s, nowMs);
     if (pause) pause.endedAt = new Date(nowMs).toISOString();
     s.endedAt = new Date(Math.min(nowMs, plannedEndMs(s, nowMs))).toISOString();
+    if (reason) s.stopReason = reason;
   }
   await announceEnd(deps, s);
   return { ok: true, session: s };
