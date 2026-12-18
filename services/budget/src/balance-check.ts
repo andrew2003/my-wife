@@ -203,7 +203,7 @@ export class MemoryBalanceSnapshotStore implements BalanceSnapshotStore {
 }
 
 /**
- * Pure: the one category offered for a gap of an account (ADR 0108): the variable category of the
+ * Pure: the one category offered for a gap of an account (ADR 0109): the variable category of the
  * account with the most spending booked in the cycle, the first one when nothing was spent, else
  * any variable category. The bank fees category is answered on its own and never suggested. Null
  * when the cycle has no variable category.
@@ -227,7 +227,7 @@ export function suggestGapCategory(
   return best?.id ?? null;
 }
 
-/** An outflow gap of the last checked period that no receipt explains yet (ADR 0108). */
+/** An outflow gap of the last checked period that no receipt explains yet (ADR 0109). */
 interface OpenGap {
   userId: string;
   id: string;
@@ -267,7 +267,7 @@ export interface BalanceInput {
  * ledger with the account and emits `balance.discrepancy_found` when the gap is above
  * `budget.balance_tolerance_vnd`. The first snapshot of an account is only a baseline. A
  * snapshot not newer than the stored one is ignored, so a repeat emits once. A gap of money that
- * left the account also opens a `missing_receipt` anomaly (ADR 0108); the penalty savings rule
+ * left the account also opens a `missing_receipt` anomaly (ADR 0109); the penalty savings rule
  * is a follow-up.
  */
 export function createBalanceCheck(deps: BalanceCheckDeps) {

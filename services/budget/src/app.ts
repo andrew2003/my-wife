@@ -551,7 +551,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     return { ok: true, data: await balanceCheck.run(userId, [parsed.data], now()) };
   });
 
-  // Web answer to a missing receipt found by the balance check (ADR 0108).
+  // Web answer to a missing receipt found by the balance check (ADR 0109).
   const GAP_ERRORS = {
     not_found: [404, "budget.anomaly_not_found"],
     category_not_offered: [400, "budget.category_not_offered"],
