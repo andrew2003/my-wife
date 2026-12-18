@@ -4,6 +4,7 @@ import { buildFundRequests } from "./approval";
 import { createDebtOpener, type DebtRecord } from "./debts";
 import {
   createOnboardingHandler,
+  type SampleAccountTemplate,
   type SampleBudgetRecord,
   type SampleBudgetStore,
 } from "./onboarding";
@@ -60,6 +61,57 @@ const MINUTE_MS = 60_000;
 /** The demo user keeps the default zone, Asia/Ho_Chi_Minh, which has no daylight saving. */
 const ZONE_OFFSET_MS = 7 * 60 * MINUTE_MS;
 
+const DEMO_SPENDING_ACCOUNT_CODE = "CT";
+const DEMO_BILLS_ACCOUNT_CODE = "HD";
+
+/**
+ * The made-up accounts of the `BudgetSheet` artboard: spending `CT`, bills `HD` and penalty
+ * savings `TP`, and no savings account. Names are stored content, like the dish names above. The
+ * test BIN of the sample accounts has no bank name, so the sheet shows the account name alone.
+ */
+const DEMO_ACCOUNTS: Record<"vi" | "en", readonly SampleAccountTemplate[]> = {
+  vi: [
+    {
+      kind: "spending",
+      code: DEMO_SPENDING_ACCOUNT_CODE,
+      name: "Tài khoản chi tiêu",
+      accountNumber: "9990000101",
+    },
+    {
+      kind: "spending",
+      code: DEMO_BILLS_ACCOUNT_CODE,
+      name: "Tài khoản hoá đơn",
+      accountNumber: "9990000104",
+    },
+    {
+      kind: "penalty_savings",
+      code: "TP",
+      name: "Tài khoản tiết kiệm tiền phạt",
+      accountNumber: "9990000103",
+    },
+  ],
+  en: [
+    {
+      kind: "spending",
+      code: DEMO_SPENDING_ACCOUNT_CODE,
+      name: "Spending account",
+      accountNumber: "9990000101",
+    },
+    {
+      kind: "spending",
+      code: DEMO_BILLS_ACCOUNT_CODE,
+      name: "Bills account",
+      accountNumber: "9990000104",
+    },
+    {
+      kind: "penalty_savings",
+      code: "TP",
+      name: "Penalty savings account",
+      accountNumber: "9990000103",
+    },
+  ],
+};
+
 type DemoCategory = SampleCategoryTemplate & { name: Record<"vi" | "en", string> };
 
 const demoCategory = (
@@ -89,7 +141,18 @@ const demoCategory = (
 export const DEMO_BUDGET_TEMPLATE: readonly DemoCategory[] = [
   demoCategory("food", "AU", "need", null, 3200, "Ăn uống", "Food"),
   demoCategory("transport", "DL", "need", null, 1200, "Đi lại", "Transport"),
-  demoCategory("fixed_bills", "NH", "need", null, 2400, "Nhà cửa, hoá đơn", "Housing and bills"),
+  {
+    ...demoCategory(
+      "fixed_bills",
+      "NH",
+      "need",
+      null,
+      2400,
+      "Nhà cửa, hoá đơn",
+      "Housing and bills",
+    ),
+    accountCode: DEMO_BILLS_ACCOUNT_CODE,
+  },
   demoCategory("eating_out", "AN", "want", 1, 1600, "Ăn ngoài, cà phê", "Eating out and coffee"),
   demoCategory("entertainment", "GT", "want", 2, 1600, "Giải trí", "Entertainment"),
 ];
@@ -127,7 +190,6 @@ const DEMO_SPENDING: (DemoMoment & {
 
 /** The artboard shows the fourth cycle, funded into the spending account `CT`. */
 const DEMO_CYCLE_SEQUENCE = 4;
-const DEMO_SPENDING_ACCOUNT_CODE = "CT";
 /** When the funding arrived; the cycle of the artboard starts at this moment. */
 const DEMO_FUNDING: DemoMoment = { day: 0, hour: 7, minute: 5 };
 
@@ -329,7 +391,7 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
     publish,
     readSettings: deps.readSettings,
     template: DEMO_BUDGET_TEMPLATE,
-    sampleAccounts: true,
+    sampleAccounts: DEMO_ACCOUNTS[deps.locale],
     sequence: DEMO_CYCLE_SEQUENCE,
   })({
     id: `demo-seed-${userId}`,
@@ -350,8 +412,6 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
       await store.applyPlanEdit(userId, edit, at);
     }
   }
-  const spending = draft.accounts.find((a) => a.kind === "spending")!;
-  await store.setAccountCode(userId, spending.id, DEMO_SPENDING_ACCOUNT_CODE, at);
   const commitmentId = `demo-commitment-${cycle.id}`;
   if ((await store.approveDraft(userId, cycle.id, commitmentId, at)) !== "ok") return "exists";
   await store.markFundsAnnounced(userId);

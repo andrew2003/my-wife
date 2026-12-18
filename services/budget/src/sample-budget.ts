@@ -25,6 +25,8 @@ export interface SampleCategoryTemplate {
   wantOrder: number | null;
   /** Share of the total in basis points. */
   ratioBp: number;
+  /** Code of the account that manages the category, when the template names one (demo only). */
+  accountCode?: string;
 }
 
 /**
