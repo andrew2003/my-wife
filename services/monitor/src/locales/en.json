@@ -26,5 +26,10 @@
   "monitor.log.nudge.looking_away": "A nudge: eyes drifted away.",
   "monitor.log.nudge.head_down": "A nudge: head down.",
   "monitor.log.nudge.yawn": "A nudge: a yawn.",
-  "monitor.log.nudge.drowsy": "A nudge: drowsiness."
+  "monitor.log.nudge.drowsy": "A nudge: drowsiness.",
+  "monitor.log.silence": "No reason came in time: counted as silence.",
+  "monitor.log.pomodoro_finished": "Pomodoro {pomodoroIndex} of {pomodoroCount} finished.",
+  "monitor.log.all_pomodoros_finished": "All {pomodoroCount} pomodoros finished.",
+  "monitor.log.finished_early": "You finished early.",
+  "monitor.log.stopped_with_reason": "You stopped the session ({reasonKind})."
 }

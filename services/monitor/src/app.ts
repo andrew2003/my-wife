@@ -64,6 +64,7 @@ export type MonitorServiceDeps = ServiceDeps & {
   readFocusSession?: MonitorDeps["readFocusSession"];
   /** Faults of one focus session from rules (`GET /faults?sessionId=`); the summary is unavailable without it. */
   readSessionFaults?: MonitorDeps["readSessionFaults"];
+  readSessionOutcome?: MonitorDeps["readSessionOutcome"];
   /** Storage ports; in memory until the Drizzle stores land. */
   state?: Partial<MonitorState>;
   /** Monitored blocks that have started, with their day-off and leave facts; none until schedule is wired. */
@@ -124,6 +125,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     listOutages: deps.listOutages ?? (async () => []),
     readFocusSession: deps.readFocusSession,
     readSessionFaults: deps.readSessionFaults,
+    readSessionOutcome: deps.readSessionOutcome,
     listMonitoredBlocks: deps.listMonitoredBlocks ?? (async () => []),
     sendUrgent:
       deps.sendUrgent ??

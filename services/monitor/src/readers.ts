@@ -39,6 +39,32 @@ export function createSettingsReader(identityUrl: ServiceUrl, fetchFn: typeof fe
   };
 }
 
+/** How a focus session ended, as `schedule` reports it (ADR 0095). */
+export interface SessionOutcome {
+  endedAt: string | null;
+  plannedEndAt: string;
+  pomodoroIndex: number;
+  pomodoroCount: number;
+  stopReason: string | null;
+}
+
+/** The end of a focus session from schedule (`GET /sessions/:id`); throws when there is no answer. */
+export function createSessionOutcomeReader(scheduleUrl: ServiceUrl, fetchFn: typeof fetch = fetch) {
+  return async (userId: string, sessionId: string): Promise<SessionOutcome> => {
+    const url = `${urlOf(scheduleUrl)}/sessions/${encodeURIComponent(sessionId)}`;
+    const { status, body } = await ask<{ session?: SessionOutcome }>(fetchFn, url, userId);
+    const s = body.data?.session;
+    if (!body.ok || !s) throw new Error(`session outcome unavailable: ${status}`);
+    return {
+      endedAt: s.endedAt,
+      plannedEndAt: s.plannedEndAt,
+      pomodoroIndex: s.pomodoroIndex,
+      pomodoroCount: s.pomodoroCount,
+      stopReason: s.stopReason ?? null,
+    };
+  };
+}
+
 type ScheduleSession = { endedAt: string | null; monitoringPaused: boolean; phase: string };
 
 /** The state of a focus session from schedule (`GET /sessions/:id`). */
@@ -57,9 +83,16 @@ export function createFocusSessionReader(scheduleUrl: ServiceUrl, fetchFn: typeo
 
 /** The faults of one focus session from rules (`GET /faults?sessionId=`). */
 export function createSessionFaultsReader(rulesUrl: ServiceUrl, fetchFn: typeof fetch = fetch) {
-  return async (userId: string, sessionId: string): Promise<{ points: number }[]> => {
+  return async (
+    userId: string,
+    sessionId: string,
+  ): Promise<{ points: number; signalRef?: string }[]> => {
     const url = `${urlOf(rulesUrl)}/faults?sessionId=${encodeURIComponent(sessionId)}`;
-    const { status, body } = await ask<{ faults?: { points: number }[] }>(fetchFn, url, userId);
+    const { status, body } = await ask<{ faults?: { points: number; signalRef?: string }[] }>(
+      fetchFn,
+      url,
+      userId,
+    );
     if (!body.ok || !body.data?.faults) throw new Error(`faults unavailable: ${status}`);
     return body.data.faults;
   };

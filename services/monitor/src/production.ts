@@ -5,6 +5,7 @@ import { ensureStream, jetstreamName, subject } from "@my-wife/service-kit";
 import type { MonitorServiceDeps } from "./app";
 import {
   createFocusSessionReader,
+  createSessionOutcomeReader,
   createSessionFaultsReader,
   createSettingsReader,
 } from "./readers";
@@ -45,6 +46,10 @@ export function createProductionDeps(opts: {
       opts.fetchFn,
     ),
     readFocusSession: createFocusSessionReader(
+      env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`,
+      opts.fetchFn,
+    ),
+    readSessionOutcome: createSessionOutcomeReader(
       env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`,
       opts.fetchFn,
     ),

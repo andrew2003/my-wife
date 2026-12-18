@@ -26,5 +26,10 @@
   "monitor.log.nudge.looking_away": "Nhắc nhở: mắt nhìn đi nơi khác.",
   "monitor.log.nudge.head_down": "Nhắc nhở: cúi đầu.",
   "monitor.log.nudge.yawn": "Nhắc nhở: ngáp.",
-  "monitor.log.nudge.drowsy": "Nhắc nhở: buồn ngủ."
+  "monitor.log.nudge.drowsy": "Nhắc nhở: buồn ngủ.",
+  "monitor.log.silence": "Không có lý do kịp thời: tính là im lặng.",
+  "monitor.log.pomodoro_finished": "Hoàn thành pomodoro {pomodoroIndex}/{pomodoroCount}.",
+  "monitor.log.all_pomodoros_finished": "Hoàn thành cả {pomodoroCount} pomodoro.",
+  "monitor.log.finished_early": "Bạn đã kết thúc sớm.",
+  "monitor.log.stopped_with_reason": "Bạn đã dừng phiên ({reasonKind})."
 }
