@@ -41,6 +41,9 @@ import {
   BudgetHistoryExportResponseSchema,
   BudgetHistoryWeeksResponseSchema,
   BudgetOverviewResponseSchema,
+  BudgetSheetCellEditResponseSchema,
+  BudgetSheetResponseSchema,
+  PlanChecksResponseSchema,
   ConsentGrantResponseSchema,
   ConsentListResponseSchema,
   ConsentRequestSchema,
@@ -292,6 +295,29 @@ const r = (
   fixture?: unknown,
 ): WebRoute => ({ method, path, owner, schema, fixture });
 
+const SHEET_CYCLE = {
+  id: "c1",
+  state: "running",
+  firstDay: "2026-11-16",
+  lastDay: "2026-12-13",
+  weeks: 4,
+  weekIndex: 2,
+  totalVnd: 10_000_000,
+  weekSplit: "even",
+  weekLimitsVnd: [2_500_000, 2_500_000, 2_500_000, 2_500_000],
+};
+const SHEET_ROW = {
+  entityId: "cat-1",
+  cells: [
+    { field: "name", value: "Food", editable: true },
+    { field: "shortCode", value: "AU", editable: false },
+    { field: "priority", value: "need", editable: false },
+    { field: "kind", value: "variable", editable: false },
+    { field: "cycleLimitVnd", value: 3_000_000, editable: true },
+    { field: "bankAccountId", value: "acc-1", editable: false },
+    { field: "account", value: "Spending account", editable: false },
+  ],
+};
 const HISTORY_CATEGORY = {
   categoryId: "cat-1",
   name: "Food",
@@ -900,9 +926,29 @@ const WEB_ROUTES: WebRoute[] = [
   },
   r("GET", "/api/budget/over-limit", "budget"),
   r("GET", "/api/budget/sample-cycle", "budget"),
-  r("GET", "/api/budget/plan/checks", "budget"),
-  r("GET", "/api/budget/sheet", "budget"),
-  r("POST", "/api/budget/sheet/cells", "budget"),
+  r("GET", "/api/budget/plan/checks", "budget", PlanChecksResponseSchema, {
+    ok: false,
+    problems: [
+      {
+        code: "category_without_account",
+        messageKey: "budget.plan_check.category_without_account",
+        params: { name: "Food" },
+        link: { tab: "categories", entityId: "cat-1", field: "bankAccountId" },
+      },
+    ],
+  }),
+  r("GET", "/api/budget/sheet", "budget", BudgetSheetResponseSchema, {
+    cycle: SHEET_CYCLE,
+    readOnly: false,
+    fixedCostsNote: null,
+    tabs: { categories: [SHEET_ROW] },
+  }),
+  r("POST", "/api/budget/sheet/cells", "budget", BudgetSheetCellEditResponseSchema, {
+    status: "applied",
+    stored: 3_000_000,
+    capped: true,
+    requested: 4_000_000,
+  }),
   r("GET", "/api/budget/transfers", "budget"),
   r("POST", "/api/budget/cycles/next-draft", "budget"),
   r("POST", "/api/budget/balance-snapshots", "budget"),
