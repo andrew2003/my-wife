@@ -42,6 +42,7 @@ import { aiDemoOptions } from "./ai-options";
 import { seedDemoActionItems } from "./demo-action-items";
 import { createDemoBankMail } from "./demo-bank-mail";
 import { seedDemoData } from "./demo-data";
+import { seedDemoWantDeductionOrder } from "./demo-want-order";
 import { withDemoRewardCategory } from "./demo-faults";
 import { demoConfigEnv, startDemoFakes } from "./demo-fakes";
 import { prepareDemoLogin } from "./demo-login";
@@ -112,6 +113,12 @@ if (demoLogin) {
     publish: (event) => {
       if (event.type.startsWith("ask.")) seededAsks.push(event);
     },
+  });
+  await seedDemoWantDeductionOrder({
+    settings: store,
+    budget: budgetStore,
+    userId: DEMO_USER_ID,
+    now: now(),
   });
 }
 // Google connected with a recent sync, Apple not: what the Schedule chips show on the canvas.
