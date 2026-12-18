@@ -300,24 +300,6 @@ export async function processInbound(
 
   /** Unknown layout, or a learned parser that failed: the mail waits and the LLM may read it. */
   const routeToReading = async (): Promise<InboundOutcome> => {
-    // Saved first: an answer to the read request may arrive while it is still being published.
-    const outcome = await finish(
-      withSteps(
-        {
-          ...authed,
-          state: "needs_confirmation" as const,
-          fingerprint,
-          senderKey: entry.senderKey,
-          mail: { subject, body },
-        },
-        stepAt("authenticate", "pass", now),
-        stepAt("deduplicate_message", "pass", now),
-        stepAt("fingerprint", "unknown", now),
-        ...(deps.learning
-          ? [stepAt("read", mayBeTest ? READ_REQUESTED_UNANNOUNCED : "requested", now)]
-          : []),
-      ),
-    );
     // Held back for a possible test receipt: `budget` must not ask about it.
     if (!mayBeTest) {
       await emit("receipt.unknown", {
@@ -326,10 +308,30 @@ export async function processInbound(
         sender: entry.senderKey,
       });
     }
-    if (deps.learning) {
-      await emit("template.read_requested", { receiptId, templateFingerprint: fingerprint });
-    }
-    return outcome;
+    const record = withSteps(
+      {
+        ...authed,
+        state: "needs_confirmation" as const,
+        fingerprint,
+        senderKey: entry.senderKey,
+        mail: { subject, body },
+      },
+      stepAt("authenticate", "pass", now),
+      stepAt("deduplicate_message", "pass", now),
+      stepAt("fingerprint", "unknown", now),
+      ...(deps.learning
+        ? [stepAt("read", mayBeTest ? READ_REQUESTED_UNANNOUNCED : "requested", now)]
+        : []),
+    );
+    if (!deps.learning) return finish(record);
+    // Saved with the request it owes before the request is published: an answer of `ai` may
+    // arrive during the publish, and a failed publish stays owed for the outbox to retry.
+    await saveAndPublish(
+      deps,
+      record,
+      envelope("template.read_requested", { receiptId, templateFingerprint: fingerprint }),
+    );
+    return { state: record.state, receiptId, reason: record.rejectReason };
   };
   if (!template) return routeToReading();
 
