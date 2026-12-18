@@ -65,6 +65,7 @@ import {
   InboxResponseSchema,
   ListCustomCommandsResponseSchema,
   EvidenceCatalogueResponseSchema,
+  RewardsResponseSchema,
   FaultSummaryResponseSchema,
   ListFaultsResponseSchema,
   ListSystemCommandsResponseSchema,
@@ -1022,6 +1023,24 @@ const WEB_ROUTES: WebRoute[] = [
     cleanWeekStreak: 0,
     reasonQuotaLeft: { camera_off: 3 },
   }),
+  r("GET", "/api/rewards", "rules", RewardsResponseSchema, {
+    streakDays: 17,
+    wholeWeeks: 2,
+    runningWeekCleanDays: 3,
+    runningWeekFirstDay: "2026-12-14",
+    nextUnlockDays: 28,
+    amountVnd: 200000,
+    categoryId: null,
+    unlocked: [
+      {
+        weekId: "2026-W47",
+        unlockedAt: "2026-11-23T00:05:00.000Z",
+        streakDays: 28,
+        amountVnd: 200000,
+        categoryId: null,
+      },
+    ],
+  }),
   r("GET", "/api/penalties", "rules", ListPenaltiesResponseSchema, {
     penalties: [],
     suspendedTotalVnd: 0,
@@ -1145,7 +1164,6 @@ const WEB_ROUTES: WebRoute[] = [
  */
 const KNOWN_GAPS: Record<string, string> = {
   "GET /api/penalties/weeks": "B-82 rules: weekly penalty list",
-  "GET /api/rewards": "B-23 rules: reward progress route",
 };
 
 const keyOf = (route: Pick<WebRoute, "method" | "path">) => `${route.method} ${route.path}`;
