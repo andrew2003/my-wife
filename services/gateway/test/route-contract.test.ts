@@ -15,6 +15,14 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
   ActionItemsResponseSchema,
+  ActiveSessionResponseSchema,
+  GetSessionResponseSchema,
+  GiveReasonResponseSchema,
+  HeartbeatResponseSchema,
+  MonitorBreakResponseSchema,
+  MonitorEndSessionResponseSchema,
+  MonitorStartSessionResponseSchema,
+  StopSessionResponseSchema,
   AppleConnectRequestSchema,
   AppleConnectResponseSchema,
   BankAccountListResponseSchema,
@@ -584,11 +592,28 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/ingest/receipts/:id", "ingest"),
   r("POST", "/api/ingest/receipts/:id/confirm-template", "ingest"),
   // monitor
-  r("POST", "/api/monitor/sessions/start", "monitor"),
-  r("POST", "/api/monitor/sessions/:id/end", "monitor"),
-  r("POST", "/api/monitor/breaks/start", "monitor"),
-  r("POST", "/api/monitor/heartbeat", "monitor"),
-  r("POST", "/api/monitor/reasons", "monitor"),
+  r("POST", "/api/monitor/sessions/start", "monitor", MonitorStartSessionResponseSchema, {
+    sessionId: "ms1",
+    startedAt: "2026-11-28T02:00:00.000Z",
+  }),
+  r("POST", "/api/monitor/sessions/:id/end", "monitor", MonitorEndSessionResponseSchema, {
+    sessionId: "ms1",
+    endedAt: "2026-11-28T02:25:00.000Z",
+  }),
+  r("POST", "/api/monitor/breaks/start", "monitor", MonitorBreakResponseSchema, {
+    breakId: "b1",
+    allowedUntil: "2026-11-28T02:10:00.000Z",
+  }),
+  r("POST", "/api/monitor/breaks/end", "monitor", MonitorBreakResponseSchema, {
+    breakId: "b1",
+    allowedUntil: "2026-11-28T02:10:00.000Z",
+  }),
+  r("POST", "/api/monitor/heartbeat", "monitor", HeartbeatResponseSchema, { nudges: [] }),
+  r("POST", "/api/monitor/reasons", "monitor", GiveReasonResponseSchema, {
+    ticketId: "tk1",
+    state: "answered",
+    scoredAs: "honest",
+  }),
   r("GET", "/api/monitor/tickets/open", "monitor", OpenReasonTicketResponseSchema, {
     ticket: null,
   }),
@@ -839,9 +864,9 @@ const WEB_ROUTES: WebRoute[] = [
     },
     task,
   }),
-  r("GET", "/api/sessions/active", "schedule"),
-  r("GET", "/api/sessions/:id", "schedule"),
-  r("POST", "/api/sessions/:id/stop", "schedule"),
+  r("GET", "/api/sessions/active", "schedule", ActiveSessionResponseSchema, pausedSession),
+  r("GET", "/api/sessions/:id", "schedule", GetSessionResponseSchema, pausedSession),
+  r("POST", "/api/sessions/:id/stop", "schedule", StopSessionResponseSchema, pausedSession),
   r("POST", "/api/sessions/:id/pause", "schedule", PauseSessionResponseSchema, pausedSession),
   r("POST", "/api/sessions/:id/resume", "schedule", ResumeSessionResponseSchema, pausedSession),
   r("GET", "/api/wake/today", "schedule"),

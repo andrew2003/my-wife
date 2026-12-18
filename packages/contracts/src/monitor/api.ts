@@ -5,6 +5,7 @@ import {
   MonitoringProfileSchema,
   MonitorErrorCodeSchema,
   ReasonKindSchema,
+  ReasonTicketStateSchema,
   SignalSchema,
 } from "./enums";
 
@@ -68,5 +69,41 @@ export const OpenReasonTicketResponseSchema = okOrError(
         signal: TicketSignalSchema.optional(),
       })
       .nullable(),
+  }),
+);
+
+/** `POST /sessions/:id/end` (no body); refusal 404 `monitor.session_not_found`. */
+export const MonitorEndSessionResponseSchema = okOrError(
+  z.object({ sessionId: IdSchema, endedAt: IsoDateTimeSchema.nullable() }),
+);
+
+/**
+ * `POST /breaks/start` and `POST /breaks/end` (body `StartBreakRequestSchema`). Refusals: 404
+ * `session.not_found`, 409 with a break code such as `break.quota_exceeded`.
+ */
+export const MonitorBreakResponseSchema = okOrError(
+  z.object({ breakId: IdSchema, allowedUntil: IsoDateTimeSchema }),
+);
+
+/**
+ * `POST /heartbeat`: the soft-signal nudges to show, each with a locale key. Refusals: 404
+ * `monitor.session_not_found`, 409 `monitor.session_ended`.
+ */
+export const HeartbeatResponseSchema = okOrError(
+  z.object({
+    nudges: z.array(z.object({ signal: SignalSchema, messageKey: z.string().min(1) })),
+  }),
+);
+
+/**
+ * `POST /reasons`: how the ticket was answered. `scoredAs` is `silence` when the user is over the
+ * reason quota, and then `messageKey` explains it. Refusals: 404 `ticket.not_found`, 409.
+ */
+export const GiveReasonResponseSchema = okOrError(
+  z.object({
+    ticketId: IdSchema,
+    state: ReasonTicketStateSchema,
+    scoredAs: z.enum(["honest", "silence"]).optional(),
+    messageKey: z.string().min(1).optional(),
   }),
 );
