@@ -109,3 +109,21 @@ describe("InMemoryFaultStore.listPage", () => {
     expect(rest.next).toBeNull();
   });
 });
+
+describe("GET /faults?sessionId=", () => {
+  it("lists only the faults of that session", async () => {
+    const store = new InMemoryFaultStore();
+    const S = "22222222-2222-4222-8222-222222222222";
+    store.insertOnce(USER, { ...fault(1, "2026-11-01T01:00:00.000Z"), sessionId: S }, {
+      id: "a1",
+    } as never);
+    store.insertOnce(USER, { ...fault(2, "2026-11-02T01:00:00.000Z"), sessionId: null }, {
+      id: "a2",
+    } as never);
+    store.insertOnce(USER, fault(3, "2026-11-03T01:00:00.000Z"), { id: "a3" } as never);
+    const app = createApp(config, { faultStore: store });
+    const res = await get(app, `/faults?sessionId=${S}`);
+    const body = ListFaultsResponseSchema.parse(res.json());
+    expect(body.ok && body.data.faults.map((f) => f.signalRef)).toEqual(["sig-1"]);
+  });
+});

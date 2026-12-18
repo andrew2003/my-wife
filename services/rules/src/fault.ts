@@ -801,6 +801,7 @@ export function createFaultService(deps: FaultServiceDeps) {
           faultDeadline,
           waiver: !waived ? null : incident ? "admin_incident" : "heartbeat_gap_outage",
           systemCause: !waived ? null : incident ? `incident:${incident.id}` : "overlaps_outage",
+          ...(p.sessionId !== undefined ? { sessionId: p.sessionId } : {}),
           honestReason: reason === "honest",
           // Without a reader there is nothing of the user's to keep.
           ...(deps.readSettings ? { settings } : {}),

@@ -159,6 +159,12 @@ function setup(opts: { settings?: FaultSettings; failPublish?: boolean } = {}) {
 }
 
 describe("onFaultDetected", () => {
+  it("keeps the focus session of the signal on the entry", async () => {
+    const { svc, store } = setup();
+    await svc.onFaultDetected(env(detected({ sessionId: "sess-1" })), T0);
+    expect(store.list(USER)[0]?.sessionId).toBe("sess-1");
+  });
+
   it("opens a silent fault as pending_reason: ledger entry, audit record and fault.opened", async () => {
     const { svc, store, events } = setup();
     const r = await svc.onFaultDetected(env(detected()), T0);
