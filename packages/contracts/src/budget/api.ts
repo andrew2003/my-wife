@@ -164,10 +164,7 @@ export const CreateBankAccountRequestSchema = z.object({
   code: requiredText(20),
   bankBin: BankAccountSchema.shape.bankBin,
   /** The full number. Six digits or more, so the masked view never shows all of it. */
-  accountNumber: z
-    .string()
-    .trim()
-    .regex(/^\d{6,19}$/),
+  accountNumber: z.string().trim().regex(/^\d{6,19}$/),
   holderName: requiredText(100),
   mailSender: requiredText(254),
   mailSubjectKeyword: requiredText(200),
@@ -297,7 +294,7 @@ export const HistoryCategorySchema = z.object({
 export type HistoryCategory = z.infer<typeof HistoryCategorySchema>;
 
 /**
- * One row of the over-limit list (ADR 0104): the excess of a closed week of the running cycle or an
+ * One row of the over-limit list (ADR 0105): the excess of a closed week of the running cycle or an
  * earlier one, with the deduction it caused. Integer VND. `deductedFromWeekIndex` and
  * `deductedFromWeekFirstDay` are null when nothing was deducted or the excess became penalty debt.
  */

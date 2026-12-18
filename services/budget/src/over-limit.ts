@@ -111,11 +111,23 @@ export function buildOverLimitRead(
   record: SampleBudgetRecord,
   timeZone?: string,
 ): OverLimitReadItem[] {
+  // A deduction carries no cycle id. One into week `w` of a category the running cycle also
+  // overspent in week `w - 1` is the running cycle's, so an earlier cycle never reads it.
+  const runningOwns = (a: LimitAdjustment) =>
+    record.overspends.some(
+      (o) =>
+        o.cycleId === record.cycle.id &&
+        o.categoryId === a.categoryId &&
+        o.weekIndex === a.weekIndex - 1,
+    );
   const views: SampleBudgetRecord[] = [
     record,
-    ...[...(record.pastCycles ?? [])]
-      .reverse()
-      .map((past) => ({ ...record, plan: undefined, ...past })),
+    ...[...(record.pastCycles ?? [])].reverse().map((past) => ({
+      ...record,
+      plan: undefined,
+      ...past,
+      limitAdjustments: record.limitAdjustments.filter((a) => !runningOwns(a)),
+    })),
   ];
   return views.flatMap((view) =>
     buildOverLimitList(view).map((item): OverLimitReadItem => {

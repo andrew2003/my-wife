@@ -358,6 +358,31 @@ describe("the over-limit read with past cycles (ADR 0104)", () => {
     });
   });
 
+  it("never reads a running-cycle deduction of the same category and week", async () => {
+    const { s, record } = await withPastExcess();
+    // Week 1 of the running cycle was over too and cut its own week 2.
+    record.overspends.push({
+      id: "os-new",
+      cycleId: "c-next",
+      weekIndex: 1,
+      categoryId: s.category.id,
+      priority: "want",
+      weeklyLimitVnd: 100_000,
+      spentVnd: 130_000,
+      excessVnd: 30_000,
+      announced: true,
+    });
+    record.limitAdjustments = [{ categoryId: s.category.id, weekIndex: 2, deductionVnd: 30_000 }];
+    const [running, past] = buildOverLimitRead(record);
+    expect(running).toMatchObject({ cycleId: "c-next", deductionVnd: 30_000 });
+    expect(past).toMatchObject({
+      excessVnd: 50_000,
+      deductionVnd: 0,
+      deductedFromWeekIndex: null,
+      deductedFromWeekFirstDay: null,
+    });
+  });
+
   it("lists the running cycle after the earlier ones, newest cycle first", async () => {
     const { s, record } = await withPastExcess();
     record.overspends.push({
