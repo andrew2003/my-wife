@@ -72,6 +72,7 @@ import {
   SessionResponseSchema,
   LastSheetExportResponseSchema,
   SheetExportResponseSchema,
+  SheetPeriodExportsResponseSchema,
   StartLinkRequestSchema,
   StartLinkResponseSchema,
   CalendarStatusResponseSchema,
@@ -252,6 +253,14 @@ const review = {
 const sheetExport = {
   kind: "timetable",
   url: "https://docs.google.com/spreadsheets/d/s1",
+  exportedAt: "2026-12-16T03:00:00.000Z",
+};
+
+const sheetPeriodExport = {
+  mode: "cycle",
+  cycleId: "c1",
+  weekIndex: null,
+  url: "https://docs.google.com/spreadsheets/d/p1",
   exportedAt: "2026-12-16T03:00:00.000Z",
 };
 
@@ -644,6 +653,12 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/sync/calendar/now", "sync"),
   r("POST", "/api/sync/export", "sync", SheetExportResponseSchema, { export: sheetExport }),
   r("GET", "/api/sync/export", "sync", LastSheetExportResponseSchema, { export: null }),
+  r("POST", "/api/sync/export/periods", "sync", SheetPeriodExportsResponseSchema, {
+    periods: [sheetPeriodExport],
+  }),
+  r("GET", "/api/sync/export/periods", "sync", SheetPeriodExportsResponseSchema, {
+    periods: [sheetPeriodExport],
+  }),
   {
     ...r("POST", "/api/sync/link/start", "sync", StartLinkResponseSchema, {
       authorizationUrl: "https://accounts.example.com/auth",

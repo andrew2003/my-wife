@@ -122,3 +122,41 @@ export const SheetExportResponseSchema = okOrError(z.object({ export: SheetExpor
 export const LastSheetExportResponseSchema = okOrError(
   z.object({ export: SheetExportSchema.nullable() }),
 );
+
+/** The two ways the budget history is listed; one period is one closed cycle or one closed week. */
+export const SheetPeriodModeSchema = z.enum(["cycle", "week"]);
+export type SheetPeriodMode = z.infer<typeof SheetPeriodModeSchema>;
+/**
+ * Export of budget history periods (ADR 0097). `cycleId` absent means every listed period of
+ * the mode ("export all"); a week needs its `cycleId` and `weekIndex`.
+ */
+export const SheetPeriodExportRequestSchema = z
+  .object({
+    mode: SheetPeriodModeSchema,
+    cycleId: z.string().min(1).optional(),
+    weekIndex: z.number().int().min(1).optional(),
+  })
+  .refine(
+    (r) =>
+      r.mode === "cycle"
+        ? r.weekIndex === undefined
+        : r.weekIndex === undefined || r.cycleId !== undefined,
+    { message: "a cycle takes no weekIndex; a week index needs its cycleId" },
+  )
+  .refine((r) => r.mode === "cycle" || r.cycleId === undefined || r.weekIndex !== undefined, {
+    message: "one week needs its weekIndex",
+  });
+export type SheetPeriodExportRequest = z.infer<typeof SheetPeriodExportRequestSchema>;
+/** One exported period and its own spreadsheet. `weekIndex` is null for a cycle. */
+export const SheetPeriodExportSchema = z.object({
+  mode: SheetPeriodModeSchema,
+  cycleId: z.string().min(1),
+  weekIndex: z.number().int().min(1).nullable(),
+  url: z.string().url(),
+  exportedAt: IsoDateTimeSchema,
+});
+export type SheetPeriodExport = z.infer<typeof SheetPeriodExportSchema>;
+/** Answer of the export (the periods just written) and of the state read (every exported period). */
+export const SheetPeriodExportsResponseSchema = okOrError(
+  z.object({ periods: z.array(SheetPeriodExportSchema) }),
+);
