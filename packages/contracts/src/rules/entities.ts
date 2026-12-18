@@ -24,6 +24,8 @@ export const FaultEntrySchema = z.object({
   faultDeadline: IsoDateTimeSchema,
   waiver: WaiverCauseSchema.nullable(),
   systemCause: z.string().nullable(),
+  /** The focus session the fault came from; null or absent for a fault with no session. */
+  sessionId: IdSchema.nullable().optional(),
 });
 export type FaultEntry = z.infer<typeof FaultEntrySchema>;
 

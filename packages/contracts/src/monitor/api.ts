@@ -107,3 +107,35 @@ export const GiveReasonResponseSchema = okOrError(
     messageKey: z.string().min(1).optional(),
   }),
 );
+
+/** What a session log entry is about; the message is always a locale key with parameters. */
+export const SessionLogKindSchema = z.enum([
+  "session_started",
+  "session_ended",
+  "distraction",
+  "reason_given",
+  "nudge",
+  "break_started",
+  "break_ended",
+]);
+
+/**
+ * `GET /sessions/:id/summary`: the distraction count (hard-signal tickets of the session), the
+ * fault points of the session (read from rules by session id) and the session log, oldest first,
+ * one entry per event. Refusal: 404 `monitor.session_not_found`.
+ */
+export const SessionSummaryResponseSchema = okOrError(
+  z.object({
+    sessionId: IdSchema,
+    distractionCount: z.number().int().nonnegative(),
+    faultPoints: z.number().int().nonnegative(),
+    log: z.array(
+      z.object({
+        at: IsoDateTimeSchema,
+        kind: SessionLogKindSchema,
+        messageKey: z.string().min(1),
+        params: z.record(z.string(), z.union([z.string(), z.number()])),
+      }),
+    ),
+  }),
+);
