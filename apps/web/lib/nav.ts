@@ -74,7 +74,7 @@ export const NAV_AREAS: readonly NavArea[] = [
       { href: "/budget", labelKey: "nav.budget" },
       { href: "/budget/sheet", labelKey: "nav.budget_sheet" },
       { href: "/cycle-close", labelKey: "nav.cycle_close" },
-      { href: "/anomalies", labelKey: "nav.anomalies" },
+      { href: "/budget?tab=unusual", labelKey: "nav.anomalies" },
       { href: "/budget?tab=penalties", labelKey: "nav.penalties" },
       { href: "/contract", labelKey: "nav.contract" },
     ],

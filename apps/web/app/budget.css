@@ -1083,3 +1083,67 @@
     border-radius: 20px;
   }
 }
+
+/* Unusual transactions tab (MW-277) */
+.budget-unusual {
+  flex: none;
+  gap: 12px;
+}
+.budget-unusual-intro {
+  margin: 0;
+  color: var(--mw-color-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.budget-list-unusual {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: scroll;
+  padding-right: 8px;
+}
+.budget-unusual-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--mw-late-ink);
+  border-radius: 18px;
+  background: var(--mw-late-bg);
+}
+.budget-unusual-row[data-handled="true"] {
+  border-color: transparent;
+  background: var(--mw-color-ok-bg);
+}
+.budget-unusual-text {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.budget-unusual-kind {
+  color: var(--mw-late-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.budget-unusual-row[data-handled="true"] .budget-unusual-kind {
+  color: var(--mw-color-ok-ink);
+}
+.budget-unusual-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.budget-unusual-sub {
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.budget-unusual-amount {
+  font-size: 15px;
+  font-weight: 700;
+}
+.budget-unusual-error {
+  flex: 1 1 100%;
+}

@@ -239,9 +239,10 @@ export async function loadActionItems(doFetch: FetchLike = fetch): Promise<Loada
   }
 }
 
-/** The old faults and penalties pages are one tab of the budget now (MW-278). */
+/** The old faults, penalties and anomaly pages are tabs of the budget now (MW-278, MW-277). */
 export function homeLink(link: string): string {
   const path = link.split(/[?#]/)[0] ?? "";
+  if (path === "/anomalies") return "/budget?tab=unusual";
   return path === "/penalties" || path === "/faults" ? "/budget?tab=penalties" : link;
 }
 

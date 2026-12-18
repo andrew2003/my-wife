@@ -147,6 +147,6 @@ describe("locale and nav", () => {
     const keys = Object.keys(en).filter((k) => /^(receipt|anomalies)\./.test(k));
     expect(keys.length).toBeGreaterThan(10);
     for (const k of keys) expect(vi).toHaveProperty([k]);
-    expect(NAV_ITEMS.some((i) => i.href === "/anomalies")).toBe(true);
+    expect(NAV_ITEMS.some((i) => i.href === "/budget?tab=unusual")).toBe(true);
   });
 });
