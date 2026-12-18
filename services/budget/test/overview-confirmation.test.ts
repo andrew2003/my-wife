@@ -153,3 +153,33 @@ describe("receipts waiting for template confirmation in the overview", () => {
     expect(anomalies[0]).toMatchObject({ kind: "unknown_receipt" });
   });
 });
+
+describe("a rejected held receipt in the overview", () => {
+  const cases: [string, (() => Promise<boolean>) | undefined, number][] = [
+    ["rejected by the user", async () => true, 0],
+    ["not rejected (ingest has no facts)", async () => false, 1],
+    ["rejection cannot be told", async () => Promise.reject(new Error("down")), 1],
+    ["no rejection check wired", undefined, 1],
+  ];
+  it.each(cases)("%s: %i unknown_receipt rows remain", async (_name, isReceiptRejected, rows) => {
+    const { store, record } = await onboarded();
+    record.heldReceipts = [
+      {
+        receiptId: "r1",
+        cycleId: record.cycle.id,
+        cycleState: record.cycle.state,
+        heldAt: NOW.toISOString(),
+      },
+    ];
+    const app = await createApp(config, {
+      store,
+      now: () => NOW,
+      readReceiptState: async () => undefined,
+      ...(isReceiptRejected ? { isReceiptRejected } : {}),
+    });
+    const res = await app.inject({ method: "GET", url: "/budget/overview", headers });
+    const parsed = BudgetOverviewResponseSchema.parse(res.json());
+    if (!parsed.ok) throw new Error("expected ok");
+    expect(parsed.data.anomalies.filter((a) => a.kind === "unknown_receipt")).toHaveLength(rows);
+  });
+});

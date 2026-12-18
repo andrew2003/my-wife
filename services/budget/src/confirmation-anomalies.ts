@@ -49,6 +49,7 @@ export async function withConfirmationRows(
   record: SampleBudgetRecord,
   anomalies: AnomalyView[],
   readState: ReceiptStateReader,
+  isRejected?: (userId: string, receiptId: string) => Promise<boolean>,
 ): Promise<AnomalyView[]> {
   const candidates = new Set<string>();
   for (const a of record.anomalies) if (a.state === "open") candidates.add(a.receiptId);
@@ -59,10 +60,16 @@ export async function withConfirmationRows(
     ),
   );
   const waiting = new Map<string, ReceiptAwaitingConfirmation>();
+  // Held receipts the user rejected: they are never booked, so their row is gone for good.
+  const rejected = new Set<string>();
   await Promise.all(
     [...candidates].map(async (receiptId) => {
       try {
         const read = await readState(record.userId, receiptId);
+        if (!read && isRejected && (await isRejected(record.userId, receiptId))) {
+          rejected.add(receiptId);
+          return;
+        }
         if (read?.state !== "needs_confirmation") return;
         waiting.set(receiptId, {
           receiptId,
@@ -78,6 +85,15 @@ export async function withConfirmationRows(
       }
     }),
   );
+  if (rejected.size > 0) {
+    const open = new Set(
+      record.anomalies.filter((a) => a.state === "open").map((a) => a.receiptId),
+    );
+    anomalies = anomalies.filter((a) => {
+      const id = a.subjectRef.replace(/^receipt:/, "");
+      return !(a.id === `held-${id}` && rejected.has(id) && !open.has(id));
+    });
+  }
   if (waiting.size === 0) return anomalies;
   const out: AnomalyView[] = [];
   const done = new Set<string>();
