@@ -136,6 +136,13 @@ const monitoringOf = (r: Monitoring): Monitoring => ({
   repeatDays: r.repeatDays,
 });
 
+const sameMonitoring = (a: Monitoring, b: Monitoring) =>
+  a.start === b.start &&
+  a.end === b.end &&
+  a.monitored === b.monitored &&
+  a.repeatDays.length === b.repeatDays.length &&
+  a.repeatDays.every((d) => b.repeatDays.includes(d));
+
 /** The row as it is on `date`: a pending change counts from its effective date. */
 function viewOn(row: TimetableRow, date: string): TimetableRow | null {
   const p = row.pendingChange;
@@ -264,6 +271,8 @@ export function createTimetableRows(): TimetableRows {
           effectiveFrom: ctx.effectiveFrom,
           effectiveDate: ctx.effectiveDate,
         };
+      } else if (row.pendingChange && sameMonitoring(row, input)) {
+        // Opened and locked without touching times, monitoring or days: the pending change stays.
       } else {
         Object.assign(row, monitoringOf(input), { pendingChange: null });
       }

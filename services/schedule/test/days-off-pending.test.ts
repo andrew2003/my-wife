@@ -125,12 +125,28 @@ describe("pending lowering of a monitored block", () => {
     expect(saved.monitored).toBe(true);
   });
 
-  it("a later save replaces the pending change; saving the current state clears it", async () => {
+  it("a later save with a different change replaces the pending change", async () => {
     const { create, edit } = await setup();
     const created = await create();
     await edit(created.id, row({ monitored: false }));
+    const again = (await edit(created.id, row({ end: "10:00" }))).json().data.row;
+    expect(again.pendingChange).toMatchObject({ monitored: true, end: "10:00" });
+  });
+
+  it.each([
+    ["a pending loosening", { monitored: false }, false],
+    ["a pending removal", {}, true],
+  ])("keeps %s when the row is opened and locked unchanged", async (_n, over, removal) => {
+    const { call, create, edit } = await setup();
+    const created = await create();
+    if (removal) await call("POST", `/timetable-rows/${created.id}/open`);
+    const first = removal
+      ? (await call("DELETE", `/timetable-rows/${created.id}`)).json().data.row
+      : (await edit(created.id, row(over))).json().data.row;
+    const pending = first.pendingChange;
+    expect(pending).not.toBeNull();
     const again = (await edit(created.id, row())).json().data.row;
-    expect(again.pendingChange).toBeNull();
+    expect(again.pendingChange).toEqual(pending);
   });
 
   it("loosening a row that is not monitored applies at once", async () => {
