@@ -7,5 +7,12 @@
   "rules.reason_required": "Write a reason before sending.",
   "rules.evidence_missing": "Attach at least one file for the chosen kind of evidence.",
   "rules.fault_final": "This fault is final and takes no more reasons or evidence.",
-  "rules.fault_not_found": "This fault was not found."
+  "rules.fault_not_found": "This fault was not found.",
+  "rules.evidence_rule.late_start": "The time on the evidence covers the late period; a connected calendar is compared too.",
+  "rules.evidence_rule.no_face": "The time matches the period with no face.",
+  "rules.evidence_rule.camera_off": "The server log is checked first; a platform fault is waived without evidence.",
+  "rules.evidence_rule.tab_away": "The time falls inside the period away and the content is the work of that block.",
+  "rules.evidence_rule.wake_late": "The capture time stored in the original file is compared with wake time plus grace; a re-sent copy without capture time is not accepted.",
+  "rules.evidence_rule.bedtime_missed": "The time matches the period the web was active after bedtime.",
+  "rules.evidence_rule.abandoned_habit": "The time on the evidence falls inside the check-in window plus grace."
 }

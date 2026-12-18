@@ -93,6 +93,32 @@ export const FaultSummarySchema = z.object({
 export type FaultSummary = z.infer<typeof FaultSummarySchema>;
 export const FaultSummaryResponseSchema = okOrError(FaultSummarySchema);
 
+/**
+ * `GET /faults/evidence-catalogue`: one row per fault type that takes evidence, plus a row for an
+ * abandoned committed habit. The matching rule is a locale key, never text. The accepted kinds
+ * come from the same table the review uses, so the catalogue cannot drift from the rules.
+ */
+export const EvidenceCatalogueKeySchema = z.enum([
+  "late_start",
+  "no_face",
+  "camera_off",
+  "tab_away",
+  "wake_late",
+  "bedtime_missed",
+  "abandoned_habit",
+]);
+export const EvidenceCatalogueRowSchema = z.object({
+  key: EvidenceCatalogueKeySchema,
+  faultType: FaultTypeSchema,
+  kinds: z.array(EvidenceKindSchema).min(1),
+  /** Locale key of the matching rule, `rules.evidence_rule.<key>`. */
+  ruleKey: z.string().min(1),
+});
+export type EvidenceCatalogueRow = z.infer<typeof EvidenceCatalogueRowSchema>;
+export const EvidenceCatalogueResponseSchema = okOrError(
+  z.object({ rows: z.array(EvidenceCatalogueRowSchema) }),
+);
+
 export const ListPenaltiesResponseSchema = okOrError(
   z.object({ penalties: z.array(PenaltyLedgerEntrySchema), suspendedTotalVnd: z.number().int() }),
 );

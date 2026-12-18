@@ -7,5 +7,12 @@
   "rules.reason_required": "Hãy nhập lý do trước khi gửi.",
   "rules.evidence_missing": "Hãy đính kèm ít nhất một tệp cho loại minh chứng đã chọn.",
   "rules.fault_final": "Lỗi này đã chốt, không nhận thêm lý do hay minh chứng.",
-  "rules.fault_not_found": "Không tìm thấy lỗi này."
+  "rules.fault_not_found": "Không tìm thấy lỗi này.",
+  "rules.evidence_rule.late_start": "Thời gian trên minh chứng phải bao phủ khoảng đến muộn; lịch đã kết nối cũng được đối chiếu.",
+  "rules.evidence_rule.no_face": "Thời gian khớp với khoảng không thấy mặt.",
+  "rules.evidence_rule.camera_off": "Nhật ký máy chủ được kiểm tra trước; lỗi do nền tảng được miễn mà không cần minh chứng.",
+  "rules.evidence_rule.tab_away": "Thời gian nằm trong khoảng rời tab và nội dung là việc của khối đó.",
+  "rules.evidence_rule.wake_late": "Thời điểm chụp lưu trong tệp gốc được so với giờ dậy cộng thời gian châm chước; bản gửi lại không có thời điểm chụp thì không được nhận.",
+  "rules.evidence_rule.bedtime_missed": "Thời gian khớp với khoảng web còn hoạt động sau giờ đi ngủ.",
+  "rules.evidence_rule.abandoned_habit": "Thời gian trên minh chứng nằm trong cửa sổ điểm danh cộng thời gian châm chước."
 }

@@ -1,5 +1,11 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
-import { SETTINGS, type EvidenceKind, type FaultOutcome, type FaultType } from "@my-wife/contracts";
+import {
+  SETTINGS,
+  type EvidenceCatalogueRow,
+  type EvidenceKind,
+  type FaultOutcome,
+  type FaultType,
+} from "@my-wife/contracts";
 import {
   DEFAULT_FAULT_SETTINGS,
   scoreFault,
@@ -41,6 +47,27 @@ export const ACCEPTED_EVIDENCE_KINDS: Record<FaultType, readonly EvidenceKind[]>
   routine_missed: ["proof_of_time", "message", "ticket", "medical_note", "document"],
   bedtime_missed: ["night_schedule", "message"],
 };
+
+/** Catalogue row order: the six fault types of the canvas, then the abandoned committed habit. */
+const CATALOGUE_ORDER: readonly { key: EvidenceCatalogueRow["key"]; faultType: FaultType }[] = [
+  { key: "late_start", faultType: "late_start" },
+  { key: "no_face", faultType: "no_face" },
+  { key: "camera_off", faultType: "camera_off" },
+  { key: "tab_away", faultType: "tab_away" },
+  { key: "wake_late", faultType: "wake_late" },
+  { key: "bedtime_missed", faultType: "bedtime_missed" },
+  { key: "abandoned_habit", faultType: "routine_missed" },
+];
+
+/** Pure: the evidence catalogue shown on the faults tab (`GET /faults/evidence-catalogue`). */
+export function buildEvidenceCatalogue(): EvidenceCatalogueRow[] {
+  return CATALOGUE_ORDER.map(({ key, faultType }) => ({
+    key,
+    faultType,
+    kinds: [...ACCEPTED_EVIDENCE_KINDS[faultType]],
+    ruleKey: `rules.evidence_rule.${key}`,
+  }));
+}
 
 // ---- reviewEvidence (pure) ----
 

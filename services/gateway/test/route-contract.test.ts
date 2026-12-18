@@ -63,6 +63,7 @@ import {
   AnswerQuestionResponseSchema,
   InboxResponseSchema,
   ListCustomCommandsResponseSchema,
+  EvidenceCatalogueResponseSchema,
   FaultSummaryResponseSchema,
   ListFaultsResponseSchema,
   ListSystemCommandsResponseSchema,
@@ -977,6 +978,16 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/faults?status=final&week=2026-12-14", "rules", ListFaultsResponseSchema, {
     faults: [],
   }),
+  r("GET", "/api/faults/evidence-catalogue", "rules", EvidenceCatalogueResponseSchema, {
+    rows: [
+      {
+        key: "abandoned_habit",
+        faultType: "routine_missed",
+        kinds: ["proof_of_time"],
+        ruleKey: "rules.evidence_rule.abandoned_habit",
+      },
+    ],
+  }),
   r("GET", "/api/faults/summary", "rules", FaultSummaryResponseSchema, {
     counts: { pending_reason: 1, recorded: 1, under_review: 1, final: 6 },
     total: 9,
@@ -988,7 +999,6 @@ const WEB_ROUTES: WebRoute[] = [
     cleanWeekStreak: 0,
     reasonQuotaLeft: { camera_off: 3 },
   }),
-  r("GET", "/api/faults/evidence-catalogue", "rules"),
   r("GET", "/api/penalties", "rules", ListPenaltiesResponseSchema, {
     penalties: [],
     suspendedTotalVnd: 0,
@@ -1111,7 +1121,6 @@ const WEB_ROUTES: WebRoute[] = [
  * that starts to exist fails the test until it is removed here, so this table only shrinks.
  */
 const KNOWN_GAPS: Record<string, string> = {
-  "GET /api/faults/evidence-catalogue": "B-22 rules: evidence catalogue per fault type",
   "GET /api/penalties/weeks": "B-82 rules: weekly penalty list",
   "GET /api/rewards": "B-23 rules: reward progress route",
 };
