@@ -145,10 +145,12 @@ export async function loadFaultList(
 export interface PenaltiesData {
   summary: FaultSummary;
   faults: FaultEntry[];
-  /** Null when `GET /api/penalties/weeks` or `GET /api/penalties` failed: the card shows "Try again". */
+  /** Null when `GET /api/penalties/weeks` failed: the card shows "Try again". */
   weeks: WeeklyPenalties | null;
   /** The earliest open penalty, or null when none is due. */
   due: PenaltyLedgerEntry | null;
+  /** True when `GET /api/penalties` failed: the unpaid tile shows an error, not "no due penalty". */
+  dueFailed: boolean;
   /** Null when its route failed: the card shows "Try again". */
   overLimit: OverLimitItem[] | null;
   catalogue: EvidenceCatalogueRow[] | null;
@@ -252,8 +254,9 @@ export async function loadPenaltiesScreen(
     data: {
       summary,
       faults: list.faults,
-      weeks: weeks && ledger ? weeks : null,
+      weeks,
       due: ledger ? earliestDue(ledger.penalties) : null,
+      dueFailed: !ledger,
       overLimit: overLimit ? overLimit.items : null,
       catalogue: catalogue ? catalogue.rows : null,
       contract: contract.ok ? contract.data : null,
@@ -309,8 +312,9 @@ export function filterCount(summary: FaultSummary, filter: FaultFilter): number 
 export interface Tiles {
   waiting: { count: number; late: boolean };
   points: { value: Text; note: Text };
-  unpaid: { value: string; note: Text | null };
-  fund: { value: string };
+  /** Null values mean the route failed: the tile shows an error line. */
+  unpaid: { value: string | null; note: Text | null };
+  fund: { value: string | null };
 }
 
 /** The four summary tiles; points are never added here, the summary carries them. */
@@ -319,6 +323,7 @@ export function tiles(
   due: PenaltyLedgerEntry | null,
   weeks: WeeklyPenalties | null,
   zone: string,
+  dueFailed = false,
 ): Tiles {
   const count = summary.counts.pending_reason;
   const row = due?.weekFirstDay ? weeks?.weeks.find((w) => w.firstDay === due.weekFirstDay) : null;
@@ -333,7 +338,7 @@ export function tiles(
       },
     },
     unpaid: {
-      value: formatVnd(due?.amountVnd ?? 0),
+      value: dueFailed ? null : formatVnd(due?.amountVnd ?? 0),
       note:
         due && first
           ? {
@@ -345,7 +350,7 @@ export function tiles(
             }
           : null,
     },
-    fund: { value: formatVnd(weeks?.paidTotalVnd ?? 0) },
+    fund: { value: weeks ? formatVnd(weeks.paidTotalVnd) : null },
   };
 }
 

@@ -95,6 +95,7 @@ interface Shared {
 function SectionRetry({ t, onRetry }: { t: T; onRetry: () => void }) {
   return (
     <p className="budget-note">
+      {t(`${P}.section_error`)}{" "}
       <button type="button" className="budget-link" onClick={onRetry}>
         {t(`${P}.retry`)}
       </button>
@@ -103,7 +104,7 @@ function SectionRetry({ t, onRetry }: { t: T; onRetry: () => void }) {
 }
 
 function Tiles({ data, text, t }: Shared) {
-  const m = tiles(data.summary, data.due, data.weeks, data.zone);
+  const m = tiles(data.summary, data.due, data.weeks, data.zone, data.dueFailed);
   return (
     <div className="budget-pen-tiles">
       <section
@@ -120,12 +121,20 @@ function Tiles({ data, text, t }: Shared) {
       </section>
       <section className="budget-pen-tile budget-pen-late">
         <span className="budget-pen-tile-label">{t(`${P}.tiles.unpaid.label`)}</span>
-        <span className="budget-pen-tile-value">{m.unpaid.value}</span>
+        {m.unpaid.value === null ? (
+          <span className="budget-pen-tile-note">{t(`${P}.section_error`)}</span>
+        ) : (
+          <span className="budget-pen-tile-value">{m.unpaid.value}</span>
+        )}
         <span className="budget-pen-tile-note">{m.unpaid.note ? text(m.unpaid.note) : null}</span>
       </section>
       <section className="budget-pen-tile budget-box">
         <span className="budget-pen-tile-label">{t(`${P}.tiles.fund.label`)}</span>
-        <span className="budget-pen-tile-value">{m.fund.value}</span>
+        {m.fund.value === null ? (
+          <span className="budget-pen-tile-note">{t(`${P}.section_error`)}</span>
+        ) : (
+          <span className="budget-pen-tile-value">{m.fund.value}</span>
+        )}
         <span className="budget-pen-tile-note">{t(`${P}.tiles.fund.note`)}</span>
       </section>
     </div>
@@ -480,7 +489,7 @@ function RewardCard({ data, t, text, onRetry }: Shared & { onRetry: () => void }
       {reward.unlocked.map((row) => (
         <div key={row.key} className="budget-pen-reward-row">
           <span>{text(row.text)}</span>
-          <strong>{row.amount}</strong>
+          <strong className="budget-pen-reward-amount">{row.amount}</strong>
         </div>
       ))}
     </section>

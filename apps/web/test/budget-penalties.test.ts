@@ -269,6 +269,7 @@ const data: PenaltiesData = {
   catalogue,
   contract,
   contractFailed: false,
+  dueFailed: false,
   rewards,
   currentRules: {
     thresholds: [{ points: 6, amountVnd: 20_000 }],
@@ -333,7 +334,7 @@ describe("fault cards (acceptance 1)", () => {
       "Reduced to 1 point: honest reason, no evidence.",
     );
     expect(line({ outcome: "waived_system", points: 0 })).toBe(
-      "Cancelled: system fault, waived automatically.",
+      "Cancelled: a system fault, waived automatically.",
     );
     expect(
       words("en", faultCard({ ...finalKept, outcome: "waived_system", points: 3 }, ctx).points),
@@ -678,6 +679,14 @@ describe("loading (acceptance 4)", () => {
     ]);
   });
 
+  it("tells a failed weeks route from a failed ledger route", async () => {
+    const q = { status: "all", week: null } as const;
+    const w = await loadPenaltiesScreen(q, serve([], ["/api/penalties/weeks"]));
+    const l = await loadPenaltiesScreen(q, serve([], ["/api/penalties"]));
+    expect(w.status === "ready" && [w.data.weeks, w.data.dueFailed]).toEqual([null, false]);
+    expect(l.status === "ready" && [l.data.weeks !== null, l.data.dueFailed]).toEqual([true, true]);
+  });
+
   it("errors only when the fault list or summary fails, keeps the other sections, is empty with nothing", async () => {
     const partial = await loadPenaltiesScreen(
       { status: "all", week: null },
@@ -756,7 +765,7 @@ describe("the view (acceptance 2)", () => {
     expect(out).toContain("Fault list, scroll to see more");
     expect(out).toContain("Penalties by week, scroll to see more");
     expect(out).toContain("Times over a limit, scroll to see more");
-    expect(out).toContain("Evidence table by fault type, scroll to see more");
+    expect(out).toContain("Evidence by fault type, scroll to see more");
     expect(out).toContain("All · 14");
     expect(out).toContain("Final · 11");
     expect(out).not.toMatch(/appeal|waiver|Prototype/i);
@@ -768,7 +777,7 @@ describe("the view (acceptance 2)", () => {
     const open = html({ openId: ID(2), drafts: { [ID(2)]: emptyDraft() } });
     expect(open).toContain("Your reason");
     expect(open).toContain("Evidence type");
-    expect(open).toContain("No evidence");
+    expect(open).toContain("Send no evidence");
     expect(open).toContain('role="status"');
     expect(open).toContain("Enter a reason first.");
     expect(open).toMatch(/aria-disabled="true"[^>]*>Send</);
@@ -790,7 +799,7 @@ describe("the view (acceptance 2)", () => {
         },
       },
     });
-    expect(ready).toContain("Attach a photo or file (JPG, PNG, PDF, at most 10 MB)");
+    expect(ready).toContain("Attach images or files (JPG, PNG, PDF, at most 10 MB)");
     expect(ready).toContain("Not valid: only JPG, PNG or PDF");
     expect(ready).toContain(">Remove<");
     const sendable = html({
@@ -809,6 +818,44 @@ describe("the view (acceptance 2)", () => {
     expect(err).toContain(en["budget.penalties.error"]);
     expect(err).toContain(en["budget.penalties.retry"]);
     expect(html({ data: { ...data, faults: [] } })).toContain("No faults in this state.");
+  });
+
+  it("uses the canvas wording in English", () => {
+    const k = (x: string) => en[`budget.penalties.${x}` as keyof typeof en];
+    expect(k("form.reason_placeholder")).toBe("Example: an unexpected meeting that day");
+    expect(k("form.evidence_heading")).toBe(
+      "Evidence (optional; with evidence the fault goes to review)",
+    );
+    expect(k("form.kind_none")).toBe("Send no evidence");
+    expect(k("hint.need_file")).toContain("“Send no evidence”");
+    expect(k("form.file_label")).toBe("Attach images or files (JPG, PNG, PDF, at most {mb} MB)");
+    expect(k("kind.work_app")).toBe(
+      "Screenshot of the work application that was open, with the time",
+    );
+    expect(k("kind.original_photo")).toBe(
+      "The original photo taken before the deadline but sent late",
+    );
+    expect(k("kind.medical_note")).toBe("A medical note (PDF)");
+    expect(k("kind.ticket")).toBe("An early train, bus or flight ticket (image or PDF)");
+    expect(k("kind.night_schedule")).toBe("Screenshot of a night work schedule with the time");
+    expect(k("evidence_rule.tab_away")).toMatch(/^The time on the image must fall/);
+    expect(k("status.final.waived_system")).toBe(
+      "Cancelled: a system fault, waived automatically.",
+    );
+    expect(k("catalogue.list_label")).toBe("Evidence by fault type, scroll to see more");
+  });
+
+  it("shows an error in a tile whose route failed, never 0 ₫", () => {
+    const m = tiles(summary, null, null, ZONE, true);
+    expect(m.unpaid.value).toBeNull();
+    expect(m.fund.value).toBeNull();
+    expect(tiles(summary, null, weeks, ZONE).unpaid.value).toBe("0 ₫");
+    const out = html({ data: { ...data, weeks: null, due: null, dueFailed: true } });
+    expect(out).not.toContain('budget-pen-tile-value">0 ₫');
+    expect(out).not.toContain('budget-pen-tile-value">100.000 ₫');
+    expect(
+      out.match(new RegExp(en["budget.penalties.section_error"]!, "g"))?.length,
+    ).toBeGreaterThanOrEqual(3);
   });
 
   it("keeps a card with a Try again line when its route failed alone", () => {

@@ -1639,6 +1639,7 @@
   "budget.penalties.empty": "Chưa có lỗi hay khoản phạt nào.",
   "budget.penalties.error": "Không tải được lỗi và khoản phạt.",
   "budget.penalties.retry": "Thử lại",
+  "budget.penalties.section_error": "Chưa tải được mục này.",
   "budget.penalties.tiles.waiting.label": "Chờ anh trả lời",
   "budget.penalties.tiles.waiting.note": "lỗi đang chờ lý do",
   "budget.penalties.tiles.points.label": "Điểm lỗi tuần này",

@@ -1,3 +1,14 @@
+/* The reward card gold: the tokens give the opaque light values, dark mode keeps the translucent gold. */
+[data-mode="dark"] {
+  --mw-gold-bg: color-mix(in srgb, var(--mw-color-gold) 16%, transparent);
+  --mw-gold-ink: var(--mw-color-warning);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]) {
+    --mw-gold-bg: color-mix(in srgb, var(--mw-color-gold) 16%, transparent);
+    --mw-gold-ink: var(--mw-color-warning);
+  }
+}
 /* Budget, the `Budget` artboard. Colours come from the design tokens (tints are mixes of them),
    so every skin and mode follows. Every flex or grid child may shrink so 390 px never scrolls
    sideways. */
@@ -215,6 +226,11 @@
   font-weight: 700;
 }
 .budget-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   min-height: var(--mw-touch-min);
@@ -1024,8 +1040,8 @@
   padding: 22px;
   border: 1px solid color-mix(in srgb, var(--mw-color-gold) 55%, transparent);
   border-radius: 26px;
-  background: var(--budget-gold-bg);
-  color: var(--mw-color-warning);
+  background: var(--mw-gold-bg);
+  color: var(--mw-gold-ink);
 }
 .budget-pen-reward h2 {
   margin: 0;
@@ -1056,6 +1072,9 @@
   background: var(--mw-color-surface);
   color: var(--mw-color-text);
   font-size: 14px;
+}
+.budget-pen-reward-amount {
+  white-space: nowrap;
 }
 @media (max-width: 900px) {
   .budget-pen-card,
