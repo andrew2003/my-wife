@@ -1,9 +1,40 @@
-import type { SheetExport, SheetExportKind, WeeklyReview } from "@my-wife/contracts";
+import type {
+  SheetExport,
+  SheetExportKind,
+  SheetPeriodExport,
+  SheetPeriodExportRequest,
+  WeeklyReview,
+} from "@my-wife/contracts";
 import type { ExportDay } from "./export-sources";
 import { ExportSourceError } from "./export-sources";
 import type { SheetsClient } from "./sheet-sync";
 
-export type ExportWeek = {
+/** A category of one period as the budget service reports it (issue #1163). */
+export type ExportPeriodCategory = {
+  categoryId: string;
+  name: string;
+  priority?: string;
+  limitVnd: number;
+  spentVnd: number;
+};
+
+/** A transaction of one period. `memo` is untrusted text. */
+export type ExportPeriodTransaction = {
+  id?: string;
+  occurredAt: string;
+  amountVnd: number;
+  direction: string;
+  memo?: string | null;
+  categoryId?: string | null;
+};
+
+/** Present when the budget service gives the detail of a period; absent means none. */
+export type ExportPeriodDetail = {
+  categories?: ExportPeriodCategory[];
+  transactions?: ExportPeriodTransaction[];
+};
+
+export type ExportWeek = ExportPeriodDetail & {
   cycleId: string;
   weekIndex: number;
   firstDay: string;
@@ -13,7 +44,7 @@ export type ExportWeek = {
   penaltyVnd: number;
 };
 
-export type ExportCycle = {
+export type ExportCycle = ExportPeriodDetail & {
   cycleId: string;
   sequence: number;
   firstDay: string;
@@ -54,6 +85,28 @@ export interface SheetExportStore {
   put(userId: string, kind: SheetExportKind, record: ExportRecord): Promise<void>;
 }
 
+/** Mapping `user + period -> spreadsheet ref`: one spreadsheet per exported period. */
+export interface PeriodExportStore {
+  get(userId: string, key: string): Promise<ExportRecord | undefined>;
+  put(userId: string, key: string, record: ExportRecord): Promise<void>;
+  list(userId: string): Promise<Array<{ key: string; record: ExportRecord }>>;
+}
+
+export class InMemoryPeriodExportStore implements PeriodExportStore {
+  private rows = new Map<string, Map<string, ExportRecord>>();
+  async get(userId: string, key: string) {
+    return this.rows.get(userId)?.get(key);
+  }
+  async put(userId: string, key: string, record: ExportRecord) {
+    const mine = this.rows.get(userId) ?? new Map<string, ExportRecord>();
+    mine.set(key, { ...record });
+    this.rows.set(userId, mine);
+  }
+  async list(userId: string) {
+    return [...(this.rows.get(userId) ?? [])].map(([key, record]) => ({ key, record }));
+  }
+}
+
 export class InMemorySheetExportStore implements SheetExportStore {
   private rows = new Map<string, ExportRecord>();
   async get(userId: string, kind: SheetExportKind) {
@@ -68,6 +121,8 @@ export type SheetExportDeps = {
   /** Only create and write exist on this port: an export is never read back. */
   client: SheetsClient;
   store: SheetExportStore;
+  /** State of the per-period exports; in memory when absent. */
+  periodStore?: PeriodExportStore;
   /** Null when the link is unusable: no Google call is made. */
   accessToken(userId: string): Promise<string | null>;
   folderId(userId: string): Promise<string | undefined>;
@@ -78,6 +133,13 @@ export type SheetExportDeps = {
   labels(key: string): string;
   now(): Date;
 };
+
+export type PeriodExportResult =
+  | { ok: true; periods: SheetPeriodExport[] }
+  | {
+      ok: false;
+      reason: "not_linked" | "source_unavailable" | "export_failed" | "period_not_found";
+    };
 
 export type ExportResult =
   | { ok: true; export: SheetExport }
@@ -98,7 +160,44 @@ const view = (kind: SheetExportKind, r: ExportRecord): SheetExport => ({
 export class SheetExportService {
   private readonly running = new Map<string, Promise<ExportResult>>();
 
-  constructor(private readonly deps: SheetExportDeps) {}
+  private readonly periodStore: PeriodExportStore;
+
+  constructor(private readonly deps: SheetExportDeps) {
+    this.periodStore = deps.periodStore ?? new InMemoryPeriodExportStore();
+  }
+
+  /**
+   * Exports one closed period, or every listed period of a mode when no `cycleId` is given.
+   * Each period has its own spreadsheet; a later export overwrites its tabs.
+   */
+  exportPeriods(userId: string, request: SheetPeriodExportRequest): Promise<PeriodExportResult> {
+    const key = `${userId}:periods`;
+    const previous = this.running.get(key) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(() => this.runPeriods(userId, request));
+    this.running.set(key, next as Promise<ExportResult>);
+    const done = () => {
+      if (this.running.get(key) === (next as Promise<unknown>)) this.running.delete(key);
+    };
+    void next.then(done, done);
+    return next;
+  }
+
+  /** Every exported period with its link; a period never exported is absent. */
+  async exportedPeriods(userId: string): Promise<SheetPeriodExport[]> {
+    const out: SheetPeriodExport[] = [];
+    for (const { key, record } of await this.periodStore.list(userId)) {
+      if (!record.exportedAt) continue;
+      const [mode, cycleId, week] = key.split("|") as ["cycle" | "week", string, string?];
+      out.push({
+        mode,
+        cycleId: cycleId!,
+        weekIndex: week === undefined ? null : Number(week),
+        url: linkOf(record.ref),
+        exportedAt: record.exportedAt,
+      });
+    }
+    return out;
+  }
 
   /** Exports of one user and kind run one after another, so only one spreadsheet is created. */
   export(userId: string, kind: SheetExportKind): Promise<ExportResult> {
@@ -163,6 +262,145 @@ export class SheetExportService {
       // The Google error may carry request details; it is never passed on or logged.
       return { ok: false, reason: "export_failed" };
     }
+  }
+
+  private async runPeriods(
+    userId: string,
+    request: SheetPeriodExportRequest,
+  ): Promise<PeriodExportResult> {
+    let token: string | null;
+    try {
+      token = await this.deps.accessToken(userId);
+      if (!token) return { ok: false, reason: "not_linked" };
+    } catch {
+      return { ok: false, reason: "export_failed" };
+    }
+    let history: ExportHistory;
+    try {
+      history = await this.deps.history(userId);
+    } catch (e) {
+      if (e instanceof ExportSourceError) return { ok: false, reason: "source_unavailable" };
+      throw e;
+    }
+    type Period = {
+      key: string;
+      mode: "cycle" | "week";
+      cycleId: string;
+      weekIndex: number | null;
+      row: ExportCycle | ExportWeek;
+    };
+    const all: Period[] =
+      request.mode === "cycle"
+        ? history.cycles.map((c) => ({
+            key: `cycle|${c.cycleId}`,
+            mode: "cycle",
+            cycleId: c.cycleId,
+            weekIndex: null,
+            row: c,
+          }))
+        : history.weeks.map((w) => ({
+            key: `week|${w.cycleId}|${w.weekIndex}`,
+            mode: "week",
+            cycleId: w.cycleId,
+            weekIndex: w.weekIndex,
+            row: w,
+          }));
+    const chosen = all.filter(
+      (p) =>
+        request.cycleId === undefined ||
+        (p.cycleId === request.cycleId &&
+          (request.mode === "cycle" || p.weekIndex === request.weekIndex)),
+    );
+    if (request.cycleId !== undefined && chosen.length === 0) {
+      return { ok: false, reason: "period_not_found" };
+    }
+    const periods: SheetPeriodExport[] = [];
+    try {
+      for (const p of chosen) {
+        const at = this.deps.now().toISOString();
+        const tabs = this.periodTabs(p.row, p.mode);
+        let ref = (await this.periodStore.get(userId, p.key))?.ref;
+        if (!ref) {
+          ref = await this.deps.client.createSpreadsheet(token, {
+            title: this.deps.labels("sync.export.period"),
+            tabs: Object.keys(tabs),
+            folderId: await this.deps.folderId(userId),
+          });
+          await this.periodStore.put(userId, p.key, { ref, exportedAt: "" });
+        }
+        for (const [name, rows] of Object.entries(tabs)) {
+          await this.deps.client.writeTab(token, ref, name, rows);
+        }
+        await this.periodStore.put(userId, p.key, { ref, exportedAt: at });
+        periods.push({
+          mode: p.mode,
+          cycleId: p.cycleId,
+          weekIndex: p.weekIndex,
+          url: linkOf(ref),
+          exportedAt: at,
+        });
+      }
+    } catch {
+      // The Google error may carry request details; it is never passed on or logged.
+      return { ok: false, reason: "export_failed" };
+    }
+    return { ok: true, periods };
+  }
+
+  /** Summary, categories and transactions of one period. */
+  private periodTabs(row: ExportCycle | ExportWeek, mode: "cycle" | "week") {
+    const l = this.deps.labels;
+    const col = (c: string) => l(`sync.export.col.${c}`);
+    const kv = (key: string, value: string | number) => [col(key), String(value)];
+    const money = (["plannedVnd", "spentVnd", "overLimitVnd", "penaltyVnd"] as const).map((m) =>
+      kv(m, row[m]),
+    );
+    const summary =
+      mode === "cycle"
+        ? (() => {
+            const c = row as ExportCycle;
+            return [
+              kv("cycleId", c.cycleId),
+              kv("sequence", c.sequence),
+              kv("firstDay", c.firstDay),
+              kv("state", c.state),
+              kv("weeksClosed", c.weeksClosed),
+              kv("weeks", c.weeks),
+              ...money,
+            ];
+          })()
+        : (() => {
+            const w = row as ExportWeek;
+            return [
+              kv("cycleId", w.cycleId),
+              kv("weekIndex", w.weekIndex),
+              kv("firstDay", w.firstDay),
+              ...money,
+            ];
+          })();
+    const names = new Map((row.categories ?? []).map((c) => [c.categoryId, c.name]));
+    return {
+      [l("sync.export.tab_summary")]: summary,
+      [l("sync.export.tab_categories")]: [
+        ["name", "priority", "limitVnd", "spentVnd"].map(col),
+        ...(row.categories ?? []).map((c) => [
+          c.name,
+          c.priority ?? "",
+          String(c.limitVnd),
+          String(c.spentVnd),
+        ]),
+      ],
+      [l("sync.export.tab_transactions")]: [
+        ["occurredAt", "direction", "amountVnd", "memo", "category"].map(col),
+        ...(row.transactions ?? []).map((t) => [
+          t.occurredAt,
+          t.direction,
+          String(t.amountVnd),
+          t.memo ?? "",
+          (t.categoryId && names.get(t.categoryId)) || "",
+        ]),
+      ],
+    };
   }
 
   private async timetableTabs(userId: string) {

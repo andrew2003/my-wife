@@ -79,5 +79,18 @@
   "sync.error.invalid_credentials": "Apple từ chối Apple ID hoặc mật khẩu dành riêng cho ứng dụng này.",
   "sync.error.apple_unavailable": "Hiện không kết nối được tới Apple Calendar. Vui lòng thử lại.",
   "sync.calendar.name": "My Wife",
-  "sync.calendar.test_event_title": "Sự kiện thử của My Wife"
+  "sync.calendar.test_event_title": "Sự kiện thử của My Wife",
+  "sync.export.period": "Xuất kỳ ngân sách",
+  "sync.export.tab_summary": "Tóm tắt",
+  "sync.export.tab_categories": "Hạng mục",
+  "sync.export.tab_transactions": "Giao dịch",
+  "sync.export.col.name": "Tên",
+  "sync.export.col.priority": "Mức ưu tiên",
+  "sync.export.col.limitVnd": "Hạn mức (VND)",
+  "sync.export.col.occurredAt": "Thời điểm",
+  "sync.export.col.direction": "Hướng",
+  "sync.export.col.amountVnd": "Số tiền (VND)",
+  "sync.export.col.memo": "Ghi chú",
+  "sync.export.col.category": "Hạng mục",
+  "sync.error.period_not_found": "Kỳ này không có trong lịch sử."
 }

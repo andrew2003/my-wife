@@ -79,5 +79,18 @@
   "sync.error.invalid_credentials": "Apple refused this Apple ID or app-specific password.",
   "sync.error.apple_unavailable": "Apple Calendar cannot be reached right now. Please try again.",
   "sync.calendar.name": "My Wife",
-  "sync.calendar.test_event_title": "My Wife test event"
+  "sync.calendar.test_event_title": "My Wife test event",
+  "sync.export.period": "Budget period export",
+  "sync.export.tab_summary": "Summary",
+  "sync.export.tab_categories": "Categories",
+  "sync.export.tab_transactions": "Transactions",
+  "sync.export.col.name": "Name",
+  "sync.export.col.priority": "Priority",
+  "sync.export.col.limitVnd": "Limit (VND)",
+  "sync.export.col.occurredAt": "Time",
+  "sync.export.col.direction": "Direction",
+  "sync.export.col.amountVnd": "Amount (VND)",
+  "sync.export.col.memo": "Memo",
+  "sync.export.col.category": "Category",
+  "sync.error.period_not_found": "This period is not in the history."
 }

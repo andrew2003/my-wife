@@ -3,6 +3,7 @@ import {
   AppleConnectRequestSchema,
   SheetExportKindSchema,
   SheetExportRequestSchema,
+  SheetPeriodExportRequestSchema,
   type CalendarSetupReturnReason,
   type ConsentKind,
 } from "@my-wife/contracts";
@@ -224,7 +225,12 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       ok: false as const,
       error: { code, message: msg(code) },
     });
-    const statusOf = { not_linked: 409, source_unavailable: 502, export_failed: 502 } as const;
+    const statusOf = {
+      not_linked: 409,
+      source_unavailable: 502,
+      export_failed: 502,
+      period_not_found: 404,
+    } as const;
 
     // On-demand one-way export; the result is never read back (spec 41 section 2).
     app.post("/sync/export", async (req, reply) => {
@@ -237,6 +243,27 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       const r = await exporter.export(user, body.data.kind);
       if (!r.ok) return reply.code(statusOf[r.reason]).send(error(r.reason));
       return { ok: true, data: { export: r.export } };
+    });
+
+    // One closed cycle or week, or every listed period of a mode (ADR 0097).
+    app.post("/sync/export/periods", async (req, reply) => {
+      const user = req.headers["x-user-id"];
+      if (typeof user !== "string" || user === "") {
+        return reply.code(401).send(error("unauthorized"));
+      }
+      const body = SheetPeriodExportRequestSchema.safeParse(req.body);
+      if (!body.success) return reply.code(400).send(error("bad_request"));
+      const r = await exporter.exportPeriods(user, body.data);
+      if (!r.ok) return reply.code(statusOf[r.reason]).send(error(r.reason));
+      return { ok: true, data: { periods: r.periods } };
+    });
+
+    app.get("/sync/export/periods", async (req, reply) => {
+      const user = req.headers["x-user-id"];
+      if (typeof user !== "string" || user === "") {
+        return reply.code(401).send(error("unauthorized"));
+      }
+      return { ok: true, data: { periods: await exporter.exportedPeriods(user) } };
     });
 
     app.get("/sync/export", async (req, reply) => {
