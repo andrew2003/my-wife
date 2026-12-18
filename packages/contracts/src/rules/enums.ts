@@ -17,6 +17,24 @@ export const FaultTypeSchema = z.enum([
 ]);
 export type FaultType = z.infer<typeof FaultTypeSchema>;
 
+/** Kinds of evidence a fault may be answered with; each fault type accepts some (spec 12). */
+export const EvidenceKindSchema = z.enum([
+  "calendar",
+  "message",
+  "workplace_letter",
+  "call_log",
+  "document",
+  "device_error",
+  "outage_notice",
+  "work_app",
+  "original_photo",
+  "medical_note",
+  "ticket",
+  "proof_of_time",
+  "night_schedule",
+]);
+export type EvidenceKind = z.infer<typeof EvidenceKindSchema>;
+
 export const FaultReasonKindSchema = z.enum(["none", "honest", "quota_exceeded"]);
 /** Four states of one fault card (docs/spec/12-rules.md, "Fault life cycle"). */
 export const FaultStatusSchema = z.enum(["pending_reason", "recorded", "under_review", "final"]);

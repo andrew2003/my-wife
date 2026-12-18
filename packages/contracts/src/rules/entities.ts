@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IdSchema, IsoDateTimeSchema, NonNegativeVndSchema, PrioritySchema } from "../common";
 import {
+  EvidenceKindSchema,
   FaultOutcomeSchema,
   FaultStatusSchema,
   FaultTypeSchema,
@@ -8,6 +9,9 @@ import {
   PenaltyStatusSchema,
   WaiverCauseSchema,
 } from "./enums";
+
+/** Longest typed reason, in characters. */
+export const REASON_TEXT_MAX = 2000;
 
 const LocalDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -44,6 +48,14 @@ export const FaultEntrySchema = z.object({
   block: FaultBlockFactsSchema.nullable().optional(),
   /** First local day (`YYYY-MM-DD`) of the user's week the fault falls in; absent on old entries. */
   weekFirstDay: LocalDaySchema.nullable().optional(),
+  /** The reason the user typed; null until one is given. Shown as text only. */
+  reasonText: z.string().max(REASON_TEXT_MAX).nullable().optional(),
+  /** The kind of evidence the user chose; null when none was sent. */
+  evidenceKind: EvidenceKindSchema.nullable().optional(),
+  /** The number of evidence files stored for the fault. */
+  evidenceCount: z.number().int().nonnegative().optional(),
+  /** The points the fault gets if the user stays silent (set by code, never by the web). */
+  silentPoints: z.number().int().nonnegative().optional(),
 });
 export type FaultEntry = z.infer<typeof FaultEntrySchema>;
 

@@ -4,6 +4,7 @@ import {
   SETTINGS,
   type EventEnvelope,
   type EventPayload,
+  type EvidenceKind,
   type FaultEntry,
   type FaultOutcome,
   type FaultType,
@@ -165,10 +166,20 @@ export type FaultLedgerEntry = FaultEntry & {
 /** The entry as the contract shows it, without the internal bookkeeping. */
 export function toPublicFault({
   honestReason: _honest,
-  settings: _settings,
+  settings,
   ...fault
 }: FaultLedgerEntry): FaultEntry {
-  return fault;
+  return {
+    ...fault,
+    reasonText: fault.reasonText ?? null,
+    evidenceKind: fault.evidenceKind ?? null,
+    evidenceCount: fault.evidenceCount ?? 0,
+    // Set by code from the weight and the settings kept with the fault, never by the web.
+    silentPoints: scoreFault(
+      { type: fault.type, reason: "none", weight: fault.weightSnapshot },
+      settings ?? DEFAULT_FAULT_SETTINGS,
+    ).points,
+  };
 }
 
 /** A `reason.given` kept by signal, so one that arrives before its fault is not lost. */
@@ -183,7 +194,15 @@ export type HeldReason = {
 export type FaultPatch = Partial<
   Pick<
     FaultLedgerEntry,
-    "waiver" | "systemCause" | "points" | "outcome" | "reasonRef" | "honestReason"
+    | "waiver"
+    | "systemCause"
+    | "points"
+    | "outcome"
+    | "reasonRef"
+    | "honestReason"
+    | "reasonText"
+    | "evidenceKind"
+    | "evidenceCount"
   >
 >;
 
@@ -399,6 +418,10 @@ export type AnswerInput = {
   reasonRef: string | null;
   /** Valid evidence files sent with the answer (the upload checks format and size). */
   evidenceCount: number;
+  /** The reason as typed (the typed answer); it replaces a monitor ticket as the reason. */
+  reasonText?: string;
+  /** The kind of evidence the user chose; null or absent when none was sent. */
+  evidenceKind?: EvidenceKind | null;
 };
 
 export type FaultActionError =
@@ -891,7 +914,13 @@ export function createFaultService(deps: FaultServiceDeps) {
         if (f.status === "final" || (isOpen(f) && pastDeadline(f, now))) {
           return { ok: false, error: "rules.fault_final" };
         }
-        const reasonRef = input.reasonRef ?? f.reasonRef;
+        const reasonText = input.reasonText?.trim();
+        if (reasonText === "") return { ok: false, error: "rules.reason_required" };
+        // A typed reason is its own record: the fault keeps the text and a fresh reference.
+        const reasonRef =
+          reasonText !== undefined
+            ? (input.reasonRef ?? newId())
+            : (input.reasonRef ?? f.reasonRef);
         if (!reasonRef) return { ok: false, error: "rules.reason_required" };
         if (f.status === "under_review") return { ok: true, fault: f };
         const settings = await settingsFor(userId, f);
@@ -915,10 +944,24 @@ export function createFaultService(deps: FaultServiceDeps) {
             from: f.status,
             reasonRef,
             evidenceCount: input.evidenceCount,
+            ...(reasonText !== undefined
+              ? { reasonText, evidenceKind: input.evidenceKind ?? null }
+              : {}),
             honest,
             points,
           }),
-          { reasonRef, honestReason: honest, points },
+          {
+            reasonRef,
+            honestReason: honest,
+            points,
+            ...(reasonText !== undefined
+              ? {
+                  reasonText,
+                  evidenceKind: input.evidenceKind ?? null,
+                  evidenceCount: input.evidenceCount,
+                }
+              : {}),
+          },
         );
         if (!moved) return { ok: false, error: "rules.fault_final" };
         changed = moved;
