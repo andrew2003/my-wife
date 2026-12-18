@@ -111,4 +111,34 @@ describe.skipIf(!url)("question store (PostgreSQL)", () => {
     expect(await count("app.job", "sweep")).toBe(1);
     await a.handle.close();
   });
+
+  it("expires a due question when the service connects as a non-superuser", async () => {
+    const admin = createDb(url!);
+    await admin.db.execute(sql.raw("DROP ROLE IF EXISTS notify_rls_probe"));
+    await admin.db.execute(
+      sql.raw("CREATE ROLE notify_rls_probe LOGIN PASSWORD 'probe' NOSUPERUSER NOBYPASSRLS"),
+    );
+    await admin.db.execute(sql.raw("GRANT notify_app TO notify_rls_probe"));
+    await admin.db.execute(sql.raw("GRANT USAGE ON SCHEMA notify TO notify_rls_probe"));
+    const probeUrl = new URL(url!);
+    probeUrl.username = "notify_rls_probe";
+    probeUrl.password = "probe";
+    const handle = createDb(probeUrl.toString());
+    const events: PublishedEvent[] = [];
+    const service = new QuestionService({
+      store: createDrizzleQuestionStore(handle.db),
+      clock,
+      defaultLocale: "en",
+      publish: async (e) => void events.push(e),
+      deliver: async () => {},
+    });
+    await service.handleEvent(ask("p5", "2026-11-03T00:00:00.000Z"));
+    expect(await service.expireDue()).toBe(1);
+    expect(events.map((e) => e.name)).toEqual(["notify.question_expired"]);
+    await handle.close();
+    await admin.db.execute(sql.raw("REVOKE ALL ON SCHEMA notify FROM notify_rls_probe"));
+    await admin.db.execute(sql.raw("DROP OWNED BY notify_rls_probe"));
+    await admin.db.execute(sql.raw("DROP ROLE notify_rls_probe"));
+    await admin.close();
+  });
 });

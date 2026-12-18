@@ -91,10 +91,9 @@ export function createDrizzleQuestionStore(db: NodePgDatabase): QuestionStore {
       return rows.length > 0;
     },
     async listByState(states) {
-      const rows = await db
-        .select()
-        .from(questionTable)
-        .where(inArray(questionTable.state, states));
+      const rows = await asSweep((tx) =>
+        tx.select().from(questionTable).where(inArray(questionTable.state, states)),
+      );
       return rows.map(fromRow);
     },
   };
