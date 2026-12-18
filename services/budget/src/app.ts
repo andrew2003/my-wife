@@ -5,6 +5,7 @@ import {
   AnswerUnknownExpenseRequestSchema,
   ApprovePlanRequestSchema,
   CellEditRequestSchema,
+  CycleWriteRequestSchema,
   SubmitBalanceSnapshotRequestSchema,
   type EventEnvelope,
   type SettingKey,
@@ -56,6 +57,7 @@ import {
   isBudgetSheetTab,
   type BudgetSheetTab,
 } from "./budget-sheet";
+import { applyCycleWrite, buildCycleSection, planIsLocked, planOf } from "./cycle-sheet";
 import { buildOverview, roundingFrom } from "./overview";
 import { buildCycleRead } from "./cycle-read";
 import { buildHistory, buildHistoryExport, paginate, parsePaging, type History } from "./history";
@@ -796,6 +798,48 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         tab as BudgetSheetTab | undefined,
         timeZoneFrom(settings),
       ),
+    };
+  });
+  // Cycle plan writes (B-26): total, split mode, week limits, move the rest. The cap is decided here.
+  app.post("/budget/sheet/cycle", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const parsed = CycleWriteRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const record = await store.find(userId);
+    if (!record) {
+      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+    }
+    if (planIsLocked(record)) {
+      return reply.code(409).send({ ok: false, error: { code: "budget.plan_locked" } });
+    }
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const rounding = roundingFrom(settings);
+    const result = applyCycleWrite(planOf(record, rounding), rounding, parsed.data);
+    if (!result.ok) {
+      const status = result.error === "budget.week_not_found" ? 404 : 409;
+      return reply.code(status).send({ ok: false, error: { code: result.error } });
+    }
+    const at = now();
+    if (
+      (await store.applyPlanEdit(userId, { kind: "cycle_plan", plan: result.plan }, at)) !==
+      "applied"
+    ) {
+      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+    }
+    const saved = (await store.find(userId)) ?? record;
+    return {
+      ok: true,
+      data: {
+        stored: result.stored,
+        capped: result.capped,
+        requested: result.requested,
+        cycle: buildCycleSection(saved, at, rounding, timeZoneFrom(settings)),
+      },
     };
   });
   app.post("/budget/sheet/cells", async (req, reply) => {

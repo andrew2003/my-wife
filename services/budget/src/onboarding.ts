@@ -91,6 +91,7 @@ export interface AuditRecord {
     | "cycle_closed"
     | "last_week_excess_settled"
     | "plan_cell_edited"
+    | "cycle_plan_edited"
     | "transaction_reclassified"
     | "transaction_allocated_by_deadline"
     | "reversal_linked"
@@ -205,7 +206,9 @@ export interface NextCycleDraft {
 export type PlanEdit =
   | { kind: "category_limit"; categoryId: string; limitVnd: number }
   | { kind: "category_name"; categoryId: string; name: string }
-  | { kind: "planned_item_amount"; itemId: string; amountVnd: number };
+  | { kind: "planned_item_amount"; itemId: string; amountVnd: number }
+  /** The whole cycle plan (total, split mode, week limits) after a sheet write (B-26). */
+  | { kind: "cycle_plan"; plan: CyclePlan };
 
 export interface PreviousCycleRef {
   id: string;
@@ -749,6 +752,23 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (!r) return "not_found" as const;
     const audit = (detail: Record<string, string | number>) =>
       r.audit.push({ at: at.toISOString(), userId, action: "plan_cell_edited", detail });
+    if (edit.kind === "cycle_plan") {
+      r.audit.push({
+        at: at.toISOString(),
+        userId,
+        action: "cycle_plan_edited",
+        detail: {
+          fromTotalVnd: r.plan?.totalVnd ?? 0,
+          toTotalVnd: edit.plan.totalVnd,
+          fromWeekSplit: r.plan?.weekSplit ?? "even",
+          toWeekSplit: edit.plan.weekSplit,
+          fromWeekLimitsVnd: (r.plan?.weekLimitsVnd ?? []).join(","),
+          toWeekLimitsVnd: edit.plan.weekLimitsVnd.join(","),
+        },
+      });
+      r.plan = { ...edit.plan, weekLimitsVnd: [...edit.plan.weekLimitsVnd] };
+      return "applied" as const;
+    }
     if (edit.kind === "planned_item_amount") {
       const item = r.plannedItems.find((i) => i.id === edit.itemId);
       if (!item) return "not_found" as const;
