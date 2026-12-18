@@ -15,3 +15,14 @@ CREATE INDEX "question_state_expires_idx" ON "notify"."question" ("state", "expi
 CREATE INDEX "question_user_idx" ON "notify"."question" ("user_id");
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON "notify"."question" TO notify_app;
+
+-- Row-level security like the other tables (spec 40 section 5): every statement runs as
+-- notify_app with app.user_id set. The expiry sweep and the lookup by question id have no user
+-- yet, so under app.job = 'sweep' they may only read; every change is made under the owner's id.
+ALTER TABLE "notify"."question" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "notify"."question" FORCE ROW LEVEL SECURITY;
+CREATE POLICY user_isolation ON "notify"."question"
+  USING ("user_id" = current_setting('app.user_id', true))
+  WITH CHECK ("user_id" = current_setting('app.user_id', true));
+CREATE POLICY job_lookup ON "notify"."question" FOR SELECT
+  USING (current_setting('app.job', true) = 'sweep');

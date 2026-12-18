@@ -105,11 +105,13 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     defaultLocale: config.uiLanguage,
     publish: async (event) => {
       if (!deps.publish) return;
+      const userId = event.userId ?? event.context?.userId;
+      if (!userId) throw new Error(`${event.name} has no owner to publish for`);
       await deps.publish({
         id: randomUUID(),
         type: event.name,
         occurredAt: (deps.now ?? (() => new Date()))().toISOString(),
-        userId: (event.userId ?? event.context?.userId)!,
+        userId,
         schemaVersion: EVENT_SCHEMA_VERSION,
         payload: event.payload,
       } as EventEnvelope);

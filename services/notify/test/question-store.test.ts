@@ -93,4 +93,22 @@ describe.skipIf(!url)("question store (PostgreSQL)", () => {
     await a.handle.close();
     await b.handle.close();
   });
+
+  it("hides questions from the app role unless a user or the sweep job is set", async () => {
+    const a = start();
+    await a.service.handleEvent(ask("p4", "2026-12-05T00:00:00.000Z"));
+    const count = (setting: string, value: string) =>
+      a.handle.db.transaction(async (tx) => {
+        await tx.execute(sql.raw("SET LOCAL ROLE notify_app"));
+        await tx.execute(sql`SELECT set_config(${setting}, ${value}, true)`);
+        const r = await tx.execute<{ n: string }>(
+          sql.raw("SELECT count(*) AS n FROM notify.question WHERE id = 'p4'"),
+        );
+        return Number(r.rows[0]!.n);
+      });
+    expect(await count("app.user_id", "u2")).toBe(0);
+    expect(await count("app.user_id", "u1")).toBe(1);
+    expect(await count("app.job", "sweep")).toBe(1);
+    await a.handle.close();
+  });
 });

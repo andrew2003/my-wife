@@ -1,5 +1,9 @@
-/** PostgreSQL store of `notify.question`; state changes are single compare-and-set updates. */
-import { and, eq, inArray } from "drizzle-orm";
+/**
+ * PostgreSQL store of `notify.question`; state changes are single compare-and-set updates. Every
+ * statement runs as the non-bypassing `notify_app` role. Writes are scoped to the owner
+ * (`app.user_id`); reads without a user (the expiry sweep, lookup by id) run under `app.job`.
+ */
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { jsonb, text, timestamp } from "drizzle-orm/pg-core";
 import type { Question, QuestionState } from "@my-wife/contracts";
@@ -30,35 +34,60 @@ const fromRow = (row: typeof questionTable.$inferSelect): StoredQuestion => ({
   ...(row.subjectRef === null ? {} : { subjectRef: row.subjectRef }),
 });
 
+type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
+
 export function createDrizzleQuestionStore(db: NodePgDatabase): QuestionStore {
+  const scoped = <T>(setting: string, value: string, fn: (tx: Tx) => Promise<T>) =>
+    db.transaction(async (tx) => {
+      await tx.execute(sql.raw("SET LOCAL ROLE notify_app"));
+      await tx.execute(sql`SELECT set_config(${setting}, ${value}, true)`);
+      return fn(tx);
+    });
+  const asUser = <T>(userId: string, fn: (tx: Tx) => Promise<T>) =>
+    scoped("app.user_id", userId, fn);
+  const asSweep = <T>(fn: (tx: Tx) => Promise<T>) => scoped("app.job", "sweep", fn);
+
   return {
     async create({ userId, question, subjectRef }) {
-      const rows = await db
-        .insert(questionTable)
-        .values({
-          id: question.id,
-          userId,
-          sourceService: question.sourceService,
-          kind: question.kind,
-          options: question.options,
-          expiresAt: new Date(question.expiresAt),
-          state: question.state,
-          subjectRef: subjectRef ?? null,
-        })
-        .onConflictDoNothing()
-        .returning({ id: questionTable.id });
+      const rows = await asUser(userId, (tx) =>
+        tx
+          .insert(questionTable)
+          .values({
+            id: question.id,
+            userId,
+            sourceService: question.sourceService,
+            kind: question.kind,
+            options: question.options,
+            expiresAt: new Date(question.expiresAt),
+            state: question.state,
+            subjectRef: subjectRef ?? null,
+          })
+          .onConflictDoNothing()
+          .returning({ id: questionTable.id }),
+      );
       return rows.length > 0;
     },
     async get(questionId) {
-      const [row] = await db.select().from(questionTable).where(eq(questionTable.id, questionId));
+      const [row] = await asSweep((tx) =>
+        tx.select().from(questionTable).where(eq(questionTable.id, questionId)),
+      );
       return row && fromRow(row);
     },
     async transition(questionId, from, to) {
-      const rows = await db
-        .update(questionTable)
-        .set({ state: to })
-        .where(and(eq(questionTable.id, questionId), inArray(questionTable.state, from)))
-        .returning({ id: questionTable.id });
+      const [owner] = await asSweep((tx) =>
+        tx
+          .select({ userId: questionTable.userId })
+          .from(questionTable)
+          .where(eq(questionTable.id, questionId)),
+      );
+      if (!owner) return false;
+      const rows = await asUser(owner.userId, (tx) =>
+        tx
+          .update(questionTable)
+          .set({ state: to })
+          .where(and(eq(questionTable.id, questionId), inArray(questionTable.state, from)))
+          .returning({ id: questionTable.id }),
+      );
       return rows.length > 0;
     },
     async listByState(states) {
