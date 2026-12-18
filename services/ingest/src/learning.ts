@@ -293,15 +293,41 @@ function emitter(deps: PipelineDeps, userId: string, now: Date) {
     deps.publish(envelope(deps, userId, now, type, payload));
 }
 
+/**
+ * One change at a time per template: the read of its latest state and the save of the next one
+ * must not interleave with another mail of the same layout. `ingest` runs as a single process.
+ */
+function withTemplateLock<T>(
+  userId: string,
+  senderKey: string,
+  fingerprint: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  return withRefLock(userId, `template\u0000${senderKey}\u0000${fingerprint}`, work);
+}
+
 /** A parser read that passed verification. Promotes a learning template at the Nth match. */
-export async function recordMatch(
+export function recordMatch(
   deps: PipelineDeps,
   tpl: LearnedTemplate,
   settings: LearningSettings,
   now: Date,
 ): Promise<void> {
+  return withTemplateLock(tpl.userId, tpl.senderKey, tpl.fingerprint, () =>
+    applyMatch(deps, tpl, settings, now),
+  );
+}
+
+async function applyMatch(
+  deps: PipelineDeps,
+  seen: LearnedTemplate,
+  settings: LearningSettings,
+  now: Date,
+): Promise<void> {
   const learning = deps.learning;
   if (!learning) return;
+  const tpl =
+    (await learning.templates.find(seen.userId, seen.senderKey, seen.fingerprint)) ?? seen;
   const next: LearnedTemplate = { ...tpl, failureCount: 0 };
   let promoted = false;
   if (tpl.state === "learning") {
@@ -324,14 +350,27 @@ export async function recordMatch(
 }
 
 /** A parser read that failed. Resets a learning counter; demotes a trusted template. */
-export async function recordFailure(
+export function recordFailure(
   deps: PipelineDeps,
   tpl: LearnedTemplate,
   settings: LearningSettings,
   now: Date,
 ): Promise<void> {
+  return withTemplateLock(tpl.userId, tpl.senderKey, tpl.fingerprint, () =>
+    applyFailure(deps, tpl, settings, now),
+  );
+}
+
+async function applyFailure(
+  deps: PipelineDeps,
+  seen: LearnedTemplate,
+  settings: LearningSettings,
+  now: Date,
+): Promise<void> {
   const learning = deps.learning;
   if (!learning) return;
+  const tpl =
+    (await learning.templates.find(seen.userId, seen.senderKey, seen.fingerprint)) ?? seen;
   const next: LearnedTemplate = { ...tpl, matchCount: 0 };
   let demoted = false;
   if (tpl.state === "trusted") {
@@ -632,32 +671,34 @@ async function confirmRead(
   assertTransition(record.state, "parsed");
 
   if (record.senderKey && record.fingerprint) {
-    const existing = await deps.learning.templates.find(
-      userId,
-      record.senderKey,
-      record.fingerprint,
-    );
-    const tpl: LearnedTemplate = existing
-      ? {
-          ...existing,
-          parserData: read.parserData,
-          matchCount: 0,
-          failureCount: 0,
-          state: "learning",
-        }
-      : {
-          id: deps.newId(),
-          userId,
-          senderKey: record.senderKey,
-          fingerprint: record.fingerprint,
-          state: "learning",
-          version: 1,
-          parserData: read.parserData,
-          matchCount: 0,
-          failureCount: 0,
-          history: [],
-        };
-    await deps.learning.templates.save(tpl);
+    const learning = deps.learning;
+    const { senderKey, fingerprint } = record;
+    // Two receipts of one new layout confirmed together must share one template row.
+    const tpl = await withTemplateLock(userId, senderKey, fingerprint, async () => {
+      const existing = await learning.templates.find(userId, senderKey, fingerprint);
+      const next: LearnedTemplate = existing
+        ? {
+            ...existing,
+            parserData: read.parserData,
+            matchCount: 0,
+            failureCount: 0,
+            state: "learning",
+          }
+        : {
+            id: deps.newId(),
+            userId,
+            senderKey,
+            fingerprint,
+            state: "learning",
+            version: 1,
+            parserData: read.parserData,
+            matchCount: 0,
+            failureCount: 0,
+            history: [],
+          };
+      await learning.templates.save(next);
+      return next;
+    });
     await finishConfirmed(deps, record, tpl, now);
   } else {
     return { ok: false, code: "no_verified_read" };
