@@ -12,6 +12,8 @@ import { isForeignCardReceipt } from "./foreign-card";
 import { createDeadlineAllocation } from "./deadline-allocation";
 import { heldReceiptOf } from "./held-receipts";
 import { reversedVnd } from "./reversals";
+import { isInternalTransferPair, parseInternalTransferMemo } from "./refunds";
+import { matchWindowFromSettings } from "./refund-wiring";
 import {
   announceLateOverspends,
   endedCycleFor,
@@ -552,6 +554,53 @@ export function createUnknownDeadlineSweep(deps: {
  * one of the offered categories; it books the transaction and resolves the anomaly atomically, once. A failed
  * publish is retried by the next delivery of the same event.
  */
+/** Cycle funding memo, `MW-F-C<sequence>-<accountCode>` (spec 10 section 4). */
+const FUNDING_MEMO = /\bMW-F-C\d+-[A-Za-z0-9]+\b/i;
+
+/**
+ * Pure: whether an outgoing leg only moves the user's own money, so it is never category spend.
+ * It is when its memo carries a funding code or names two declared own accounts, or when a held
+ * incoming leg or funding of another own account pairs with it (same amount, inside the window).
+ * Memo text is matched as data against fixed patterns.
+ */
+export function isOwnAccountOutLeg(
+  record: SampleBudgetRecord,
+  receipt: UnknownReceipt,
+  windowMinutes: number,
+): boolean {
+  if (FUNDING_MEMO.test(receipt.memo)) return true;
+  const codes = new Set(record.accounts.map((a) => a.code.toUpperCase()));
+  const named = parseInternalTransferMemo(receipt.memo);
+  if (named && named.from !== named.to && codes.has(named.from) && codes.has(named.to)) return true;
+  const hint = receipt.bankAccountHint.trim().toUpperCase();
+  const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
+  if (!account) return false;
+  const ownIds = record.accounts.map((a) => a.id);
+  const out = {
+    accountId: account.id,
+    direction: "out" as const,
+    amountVnd: receipt.amountVnd,
+    occurredAt: receipt.occurredAt,
+  };
+  const incoming = [
+    ...record.pendingLegs.filter((l) => l.direction === "in"),
+    ...record.fundings.map((f) => ({ ...f, direction: "in" as const })),
+  ];
+  return incoming.some((i) =>
+    isInternalTransferPair(
+      out,
+      {
+        accountId: i.bankAccountId,
+        direction: "in",
+        amountVnd: i.amountVnd,
+        occurredAt: i.occurredAt,
+      },
+      ownIds,
+      windowMinutes,
+    ),
+  );
+}
+
 export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
   const offered = (record: SampleBudgetRecord, a: AnomalyRecord) =>
     offeredCategories(cycleViewOf(record, a).categories);
@@ -606,6 +655,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
     const record = await deps.store.find(event.userId);
     if (!record || record.testReceiptIds?.includes(payload.receiptId)) return;
     const running = record.cycle.state === "running";
+    // One bank reference opens at most one question, whichever receipt carries it.
     let anomaly = record.anomalies.find((a) => a.receiptId === payload.receiptId);
     if (!anomaly) {
       // Kept without reading its facts: no cycle can take it.
@@ -628,6 +678,10 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
       // Booked before this delivery (another mail, or a confirmed read): nothing to ask.
       const ref = receipt.bankTransactionRef;
       if (record.transactions.some((t) => t.bankTransactionRef === ref)) return;
+      if (record.anomalies.some((a) => a.receipt.bankTransactionRef === ref)) return;
+      // An own-account or funding leg is not spend: no category question, nothing booked.
+      const settings = (await deps.readSettings?.(event.userId)) ?? {};
+      if (isOwnAccountOutLeg(record, receipt, matchWindowFromSettings(settings))) return;
       const opened = await open(event.userId, record, payload.receiptId, receipt);
       if (!opened) return;
       anomaly = opened;
