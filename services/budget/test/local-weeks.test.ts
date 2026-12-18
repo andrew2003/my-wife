@@ -8,7 +8,7 @@ import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboard
 import { createTransactionReclassifier } from "../src/over-limit";
 import { buildOverview } from "../src/overview";
 import { createDueWeekCloses, createWeekClosedHandler } from "../src/overspend";
-import { createApp } from "../src/index";
+import { createApp, createSettingsReader } from "../src/index";
 import { loadConfig } from "@my-wife/config";
 import { createTransactionHandler } from "../src/transactions";
 
@@ -375,5 +375,63 @@ describe("a time zone change does not move a closed week", () => {
       readSettings: s.readSettings,
     })(s.now());
     expect(s.store.get("u1")!.overspends).toMatchObject([{ weekIndex: 1, excessVnd: 50_000 }]);
+  });
+});
+
+describe("a time zone change keeps the closing instant of the running week", () => {
+  // Week 1 runs in Vietnam and ends at 2026-03-08T17:00Z. The user moves to New York during it;
+  // there the week would end at 2026-03-09T04:00Z.
+  const OLD_END = "2026-03-08T17:00:00.000Z";
+  const SWITCH = { fromZone: HCM, toZone: NEW_YORK, switchesAt: OLD_END };
+  const settingsAfterChange = async () => ({
+    "calendar.time_zone": NEW_YORK,
+    "internal.time_zone_switch": SWITCH,
+  });
+
+  it("closes the week at the instant it already had", async () => {
+    const s = await seeded(HCM);
+    // Booked in the gap between the old and the new end: week 2 by the old zone.
+    await s.book("GT", 150_000, "2026-03-08T20:00:00.000Z");
+    s.setNow("2026-03-09T00:00:30.000Z");
+    await createWeekClosedHandler({
+      store: s.store,
+      now: s.now,
+      publish: s.publish,
+      readSettings: settingsAfterChange as never,
+    })(weekClosed(1, FIRST_DAY));
+    expect(s.store.get("u1")!.closedWeeks).toMatchObject([{ weekIndex: 1, endsAt: OLD_END }]);
+    expect(s.store.get("u1")!.overspends).toEqual([]);
+  });
+
+  it("keeps the instant when the close is handled after the switch-over", async () => {
+    const s = await seeded(HCM);
+    s.setNow("2026-03-09T05:00:00.000Z");
+    await createWeekClosedHandler({
+      store: s.store,
+      now: s.now,
+      publish: s.publish,
+      readSettings: settingsAfterChange as never,
+    })(weekClosed(1, FIRST_DAY));
+    expect(s.store.get("u1")!.closedWeeks).toMatchObject([{ weekIndex: 1, endsAt: OLD_END }]);
+  });
+
+  it("the settings reader uses the old zone until the switch-over", async () => {
+    const values = { "calendar.time_zone": NEW_YORK };
+    const fetchFn = async (url: string) =>
+      ({
+        ok: true,
+        json: async () =>
+          url.endsWith("/settings")
+            ? { ok: true, data: { values } }
+            : { ok: true, data: { switch: { ...SWITCH, changedAt: "x", nextWeekClosesAt: "y" } } },
+      }) as Response;
+    const at = (iso: string) =>
+      createSettingsReader({
+        identityUrl: "http://id",
+        fetchFn: fetchFn as never,
+        now: () => new Date(iso),
+      })("u1");
+    expect(await at("2026-03-08T16:59:59.999Z")).toMatchObject({ "calendar.time_zone": HCM });
+    expect(await at(OLD_END)).toMatchObject({ "calendar.time_zone": NEW_YORK });
   });
 });

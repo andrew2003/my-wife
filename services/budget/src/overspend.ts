@@ -5,7 +5,7 @@ import {
   type SettingKey,
 } from "@my-wife/contracts";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
-import { localDayEnd, weekNumberIn } from "./cycle-week";
+import { weekEndsAt, weekNumberIn } from "./cycle-week";
 import { deductionOf } from "./deduction";
 import { weeklyLimitsForRecord } from "./cycle-plan";
 import { writeOffOverdueReceivables } from "./debts";
@@ -385,8 +385,7 @@ function createWeekCloser(deps: WeekClosedDeps) {
       record.closedWeeks.find((w) => w.cycleId === record.cycle.id && w.weekIndex === weekIndex)
         ?.endsAt ??
       (await deps.store.listDeferredWeekCloses()).find((d) => d.event.id === event.id)?.endsAt;
-    const endsAt =
-      fixed ?? new Date(localDayEnd(lastDay, timeZoneFrom(settings)).getTime() + 1).toISOString();
+    const endsAt = fixed ?? weekEndsAt(lastDay, timeZoneFrom(settings), settings);
     return { payload, record, weekIndex, settings, endsAt };
   };
 
