@@ -318,7 +318,12 @@ export function createTimetableRows(): TimetableRows {
       // A slot freed by a delete may be filled again; on the days before, the deleted row wins.
       const removed: TimetableRow[] = [];
       for (const { row, removedFrom } of removedByUser.get(userId) ?? [])
-        if (date < removedFrom && (createdOn.get(row.id) ?? "") <= date && onDay(row) && !removed.some((o) => intersects(o, row)))
+        if (
+          date < removedFrom &&
+          (createdOn.get(row.id) ?? "") <= date &&
+          onDay(row) &&
+          !removed.some((o) => intersects(o, row))
+        )
           removed.push(row);
       const live = rowsOf(userId)
         .filter((r) => (createdOn.get(r.id) ?? "") <= date)
