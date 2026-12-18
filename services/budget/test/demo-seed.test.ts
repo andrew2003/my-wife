@@ -9,7 +9,7 @@ import {
   type EventEnvelope,
 } from "@my-wife/contracts";
 import { buildFundRequests, createApp, MemorySampleBudgetStore } from "../src/index";
-import { demoHistoryWeekFaults, seedDemoBudget } from "../src/demo-seed";
+import { demoBalanceSnapshots, demoHistoryWeekFaults, seedDemoBudget } from "../src/demo-seed";
 import { buildOverview } from "../src/overview";
 import { validatePlan } from "../src/plan-checks";
 import { MemoryWeeklyMenuStore } from "../src/weekly-menu";
@@ -250,7 +250,13 @@ describe("overview demo data of the Budget artboard", () => {
 
   it("has one open unknown expense that is offered all five categories", async () => {
     const { store, data } = await canvas("en");
-    expect(data.anomalies).toHaveLength(1);
+    // Without ingest the receipt waiting for confirmation is a bare held row (MW-493): no expense.
+    const withExpense = data.anomalies.filter((a) => a.expense);
+    expect(withExpense).toHaveLength(1);
+    expect(data.anomalies.map((a) => a.id)).toEqual([
+      withExpense[0]!.id,
+      "held-demo-template-receipt",
+    ]);
     expect(data.anomalies[0]!.expense).toEqual({
       amountVnd: 40_000,
       occurredAt: "2026-11-28T01:02:00.000Z",
@@ -667,5 +673,90 @@ describe("demo data of the budget sheet", () => {
     expect(byCode).toEqual({ CT: 7_600_000, HD: 2_400_000 });
     expect(sum(required.map((r) => r.requiredVnd))).toBe(10_000_000);
     expect(record.fundings.map((f) => f.amountVnd).sort()).toEqual([2_400_000, 7_600_000]);
+  });
+});
+
+describe("seedDemoBudget unusual transactions (MW-493)", () => {
+  /** Saturday 2026-11-28 09:35 in Asia/Ho_Chi_Minh, the clock of the canvas. */
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  async function canvasApp() {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale: "en" });
+    const record = store.get(USER)!;
+    // Stands in for ingest: it answers with the state of every held receipt of the seed.
+    const readReceiptState = async (_userId: string, receiptId: string) => {
+      const held = record.heldReceipts?.find((h) => h.receiptId === receiptId);
+      return held?.facts ? { state: "needs_confirmation" as const, facts: held.facts } : undefined;
+    };
+    const app = await createApp(config, { store, now: () => CANVAS_NOW, readReceiptState });
+    for (const snapshot of demoBalanceSnapshots(record, CANVAS_NOW)) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/budget/balance-snapshots",
+        headers,
+        payload: snapshot,
+      });
+      expect(res.statusCode).toBe(200);
+    }
+    const res = await app.inject({ method: "GET", url: "/budget/overview", headers });
+    const parsed = BudgetOverviewResponseSchema.parse(res.json());
+    if (!parsed.ok) throw new Error("expected ok");
+    return { store, record, overview: parsed.data };
+  }
+
+  it("lists the open unknown expense, the template confirmation and the balance mismatch in order", async () => {
+    const { overview } = await canvasApp();
+    expect(overview.anomalies.map((a) => a.kind)).toEqual([
+      "unknown_receipt",
+      "needs_confirmation",
+      "missing_receipt",
+    ]);
+  });
+
+  it("matches the data map: 40.000 unknown, 120.000 coffee read on 26/11 15:02, 25.000 gap", async () => {
+    const { overview, record } = await canvasApp();
+    const [unknown, template, mismatch] = overview.anomalies;
+    expect(unknown!.expense).toMatchObject({
+      amountVnd: 40_000,
+      occurredAt: "2026-11-28T01:02:00.000Z",
+    });
+    expect(template!.receipt).toMatchObject({
+      direction: "out",
+      amountVnd: 120_000,
+      memo: "Coffee with a friend",
+      occurredAt: "2026-11-26T08:02:00.000Z",
+    });
+    const spending = record.accounts.find((a) => a.code === "CT")!;
+    expect(mismatch!.missingReceipt).toMatchObject({ bankAccountId: spending.id, gapVnd: 25_000 });
+    expect(mismatch!.missingReceipt!.suggestedCategoryId).toBe(
+      record.categories.find((c) => c.shortCode === "AU")!.id,
+    );
+  });
+
+  it("books nothing for the unconfirmed coffee: totals and the booked coffee row stay", async () => {
+    const { overview, record } = await canvasApp();
+    const coffee = record.transactions.filter(
+      (t) => t.cycleId === record.cycle.id && t.memo === "Coffee with a friend",
+    );
+    expect(coffee).toHaveLength(1);
+    const booked = record.transactions.filter(
+      (t) => t.cycleId === record.cycle.id && t.direction === "out",
+    );
+    expect(booked).toHaveLength(6);
+    expect(booked.reduce((s, t) => s + t.amountVnd, 0)).toBe(880_000);
+    expect(overview.transactions.filter((t) => t.amountVnd === 120_000)).toHaveLength(1);
+    // Neither the confirmation nor the gap booked anything.
+    expect(record.transactions.some((t) => t.bankTransactionRef.startsWith("balance-gap"))).toBe(
+      false,
+    );
+  });
+
+  it("is idempotent: a second seed adds no held receipt", async () => {
+    const { store, record } = await canvasApp();
+    const before = record.heldReceipts?.length;
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale: "en" });
+    expect(store.get(USER)!.heldReceipts?.length).toBe(before);
+    expect(before).toBe(1);
   });
 });

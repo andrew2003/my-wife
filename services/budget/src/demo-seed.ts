@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { buildFundRequests } from "./approval";
+import { evaluateBalance, type BalanceInput } from "./balance-check";
 import { deductionOf } from "./deduction";
 import { createDebtOpener, type DebtRecord } from "./debts";
+import { heldReceiptOf } from "./held-receipts";
 import {
   createOnboardingHandler,
   type SampleAccountTemplate,
@@ -202,6 +204,30 @@ const DEMO_UNKNOWN: DemoMoment & { amountVnd: number } = {
   minute: 2,
   amountVnd: 40_000,
 };
+
+/**
+ * The receipt of a new bank email layout that waits for the user's confirmation (MW-493, decision
+ * AS-A): a second receipt for the 26/11 coffee, same data, another bank reference. It is held and
+ * never booked, so the booked coffee row of the overview stays. Ingest holds its own copy.
+ */
+export const DEMO_TEMPLATE_RECEIPT_ID = "demo-template-receipt";
+export const DEMO_TEMPLATE_RECEIPT: DemoMoment & {
+  amountVnd: number;
+  memo: Record<"vi" | "en", string>;
+} = {
+  day: 10,
+  hour: 15,
+  minute: 2,
+  amountVnd: 120_000,
+  memo: { vi: "Cà phê với bạn", en: "Coffee with a friend" },
+};
+
+/**
+ * The weekly balance check of the spending account (made-up number): the balance of Monday
+ * midnight and the balance now, which is `DEMO_BALANCE_GAP_VND` lower than the ledger explains.
+ */
+const DEMO_PREVIOUS_BALANCE_VND = 3_000_000;
+const DEMO_BALANCE_GAP_VND = 25_000;
 
 /** The two debts of the artboard (due 5 December and 30 November), with no funding category. */
 const DEMO_DEBTS: (Pick<DebtRecord, "kind" | "person" | "amountVnd" | "settledVnd"> & {
@@ -427,6 +453,40 @@ function buildDemoHistory(
   return { pastCycles, closedWeeks, transactions, overspends, limitAdjustments };
 }
 
+/**
+ * Pure: the two balances of the spending account to submit to the weekly balance check, oldest
+ * first (MW-493). The first is the baseline of Monday midnight; the second, taken at `now`, is
+ * `DEMO_BALANCE_GAP_VND` lower than the ledger explains, which is above the tolerance, so the
+ * check opens a missing receipt row. The unknown expense counts as explained, as the check does.
+ */
+export function demoBalanceSnapshots(record: SampleBudgetRecord, now: Date): BalanceInput[] {
+  const account = record.accounts.find((a) => a.code === DEMO_SPENDING_ACCOUNT_CODE)!;
+  const previous = {
+    balanceVnd: DEMO_PREVIOUS_BALANCE_VND,
+    takenAt: new Date(weekMonday(now) - ZONE_OFFSET_MS).toISOString(),
+  };
+  const { expectedVnd } = evaluateBalance({
+    bankAccountId: account.id,
+    previous,
+    actual: { balanceVnd: 0, takenAt: now.toISOString() },
+    transactions: [
+      ...record.transactions,
+      ...record.anomalies.map((a) => ({ ...a.receipt, bankAccountId: account.id })),
+    ],
+    fundings: record.fundings,
+    toleranceVnd: 0,
+  });
+  return [
+    { bankAccountId: account.id, source: "user", ...previous },
+    {
+      bankAccountId: account.id,
+      source: "user",
+      balanceVnd: expectedVnd - DEMO_BALANCE_GAP_VND,
+      takenAt: now.toISOString(),
+    },
+  ];
+}
+
 /** The instant of a moment as drawn, whatever the clock says. */
 function wallClock(moment: DemoMoment, firstMonday: number): Date {
   const day = firstMonday + moment.day * DAY_MS;
@@ -589,6 +649,24 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
       sender: "demo",
     },
   } as EventEnvelope);
+
+  // The receipt of a new layout waiting for confirmation: held with its facts, never booked.
+  const templateAt = instantOf(DEMO_TEMPLATE_RECEIPT, firstMonday, now);
+  const held = await store.find(userId);
+  if (!held) return "exists";
+  await store.holdReceipt(
+    userId,
+    heldReceiptOf(held, DEMO_TEMPLATE_RECEIPT_ID, templateAt, {
+      bankTransactionRef: `demo-template-${cycle.id}`,
+      bankAccountHint: DEMO_SPENDING_ACCOUNT_CODE,
+      direction: "out",
+      amountVnd: DEMO_TEMPLATE_RECEIPT.amountVnd,
+      occurredAt: templateAt.toISOString(),
+      memo: DEMO_TEMPLATE_RECEIPT.memo[deps.locale],
+      counterparty: null,
+    }),
+    templateAt,
+  );
 
   // Closed history: week 1 of this cycle and the three cycles before it (ADR 0098).
   const withCategories = await store.find(userId);

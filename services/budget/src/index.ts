@@ -8,7 +8,14 @@ export {
   type TransferRequest,
 } from "./approval";
 export { SAMPLE_ACCOUNT_NUMBERS } from "./bank-accounts";
-export { DEMO_BUDGET_TEMPLATE, seedDemoBudget, type DemoSeedDeps } from "./demo-seed";
+export {
+  DEMO_BUDGET_TEMPLATE,
+  DEMO_TEMPLATE_RECEIPT,
+  DEMO_TEMPLATE_RECEIPT_ID,
+  demoBalanceSnapshots,
+  seedDemoBudget,
+  type DemoSeedDeps,
+} from "./demo-seed";
 export { createFundingHandler, matchFunding, type FundingReceipt } from "./funding";
 export { createApp, SERVICE_NAME, type BudgetDeps } from "./app";
 export { createSettingsReader } from "./consumer";
@@ -114,3 +121,4 @@ export {
   type WeekLimitsInput,
   type WeekSplit,
 } from "./cycle-plan";
+export { createReceiptStateReader } from "./receipt-reader";

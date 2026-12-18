@@ -48,6 +48,7 @@ import { prepareDemoLogin } from "./demo-login";
 import { DEMO_BANK_MAIL_USER_ID, publishConnectionsSetup } from "./demo-onboarding";
 import { seedDemoSetupServices } from "./demo-setup";
 import { DEMO_USER_ID } from "./demo-state";
+import { submitDemoBalanceSnapshots } from "./demo-unusual";
 import { seedE2eSession } from "./e2e-session";
 import { startAll, type Runner } from "./runner";
 
@@ -238,6 +239,16 @@ const cycleCloseTimer = setInterval(() => {
     );
 }, 60_000);
 if (demoLogin) {
+  // The gap of the balance check lives in the budget service, so it is submitted once it runs.
+  const record = await budgetStore.find(DEMO_USER_ID);
+  if (record) {
+    await submitDemoBalanceSnapshots({
+      budgetUrl: runner.urls.budget,
+      userId: DEMO_USER_ID,
+      record,
+      now: now(),
+    });
+  }
   await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
   await publishConnectionsSetup(runner, now());
 }
