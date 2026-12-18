@@ -30,7 +30,7 @@ import {
   type AccountInput,
 } from "./account-changes";
 import { isGapSpend, type TransactionRecord } from "./transactions";
-import { applyDeadlineAllocation, canBeAllocated } from "./deadline-allocation";
+import { applyDeadlineAllocation, awaitsCategory, canBeAllocated } from "./deadline-allocation";
 import { linkReversals, netHeldReversals, reevaluateReversals } from "./reversals";
 import { acceptsSettlement, unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
@@ -1428,9 +1428,9 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (!r.categories.some((c) => c.id === categoryId)) {
       return { status: "category_not_found" as const };
     }
-    // A foreign card payment is booked with no category; assigning the first one is not a
-    // correction, so it is also allowed while the cycle is closing.
-    const first = txn.categoryId === null && txn.transactionType === "foreign_card";
+    // A foreign card payment or cash withdrawal is booked with no category; assigning the first
+    // one is not a correction, so it is also allowed while the cycle is closing.
+    const first = awaitsCategory(txn);
     const stateAllows = first ? acceptsSettlement(r.cycle.state) : r.cycle.state === "running";
     if (
       !stateAllows ||

@@ -13,6 +13,7 @@ import { createBalanceCheck, MemoryBalanceSnapshotStore } from "./balance-check"
 import { createServiceApp, type ServiceAppOptions, type ServiceDeps } from "@my-wife/service-kit";
 import { registerAccountRoutes } from "./account-routes";
 import { createReceiptHandler, createTestReadHandler } from "./accounts";
+import { createCategoryQuestionReplyHandler } from "./category-question";
 import { createBankEventHandler } from "./bank-event-wiring";
 import { createDueCycleCloses } from "./cycle-close-job";
 import { createForeignCardHandler } from "./foreign-card";
@@ -271,7 +272,9 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     return { ok: true, data: await unknownDeadline.run(userId, now()) };
   });
   app.decorate("onReceiptUnknown", unknownSpend.onReceiptUnknown);
-  app.decorate("onReplyReceived", unknownSpend.onReplyReceived);
+  app.decorate("onReplyReceived", async (event: EventEnvelope) => {
+    if (!(await categoryReply(event))) await unknownSpend.onReplyReceived(event);
+  });
   // Web answer to an open unknown expense (ADR 0062): the same booking as the chat reply.
   const ANSWER_ERRORS = {
     not_found: [404, "budget.anomaly_not_found"],
@@ -720,6 +723,10 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     store,
     now,
     readSettings: deps.readSettings,
+  });
+  const categoryReply = createCategoryQuestionReplyHandler({
+    store,
+    reclassify: reclassifyTransaction,
   });
   app.post("/budget/transactions/:id/category", async (req, reply) => {
     const userId = req.headers["x-user-id"];

@@ -1,5 +1,6 @@
 /** Foreign card payments (spec 10 section 5, `foreign_card`). Integer VND only. */
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
+import { askForCategory } from "./category-question";
 import { cardDeadlineHoursFromSettings } from "./deadline-allocation";
 import type { SampleBudgetStore } from "./onboarding";
 import { isGapSpend, type TransactionRecord } from "./transactions";
@@ -67,6 +68,8 @@ export function createForeignCardHandler(deps: ForeignCardDeps) {
         memo: txn.memo,
       },
     } as EventEnvelope);
+    // The user is asked before the deadline books it; owed again if this publish fails.
+    await askForCategory(deps, userId, txn);
     await deps.store.markTransactionAnnounced(userId, txn.id);
   };
 
