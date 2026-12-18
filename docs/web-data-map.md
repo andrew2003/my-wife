@@ -218,7 +218,7 @@ Artboard: `Dashboard`. Three columns at 1440 px (left: "Your day" card with the 
 | Today's date and "Now HH:MM" | browser clock in `calendar.time_zone` | `GET /api/settings` key `calendar.time_zone` (`GetSettingsResponseSchema`) | identity | LOCAL, OK |
 | Wheel rows, one per block of today in order: time (`start`), title (`name`) | `GET /api/timetable-rows/day/:date` | `DayTimetableResponseSchema` `blocks[].start`, `name` | schedule | OK (B-41, B-08 and B-37 closed for Home) |
 | Wheel row state chip: Done, Not done, In progress, Upcoming | same | `blocks[].occurrence.state` (`done`, `missed`, `in_progress`, `upcoming`) | schedule | OK; `finished_early`, `leave_requested`, `leave_granted` use the schedule screen chips (Q-AA) |
-| Wheel row sub-line: "N minutes late" | same | `occurrence.minutesLate` (shown when not null and above 0 on a row not done) | schedule | OK |
+| Wheel row sub-line: "N minutes late" | same | `occurrence.minutesLate` (shown when not null and above 0 on a row not done; null for a current block with no recorded start) | schedule | OK |
 | Wheel row sub-line: "09:00 – 10:30 · focus monitoring" | same | `start`, `end`, `monitored` | schedule | DERIVED |
 | Wheel row sub-line: "60 minutes" (unmonitored task) | same | `occurrence.endsAt` minus `startsAt` | schedule | DERIVED |
 | Wheel row sub-line: "Routine · on time", "Routine · reminder" | same | `type` `routine_block`, `occurrence.routine.checkinKind`, `minutesLate` 0 | schedule | DERIVED |

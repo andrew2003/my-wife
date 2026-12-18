@@ -62,6 +62,11 @@ export interface DemoScheduleDeps {
   locale: "vi" | "en";
   /** Id of the open week; the closed weeks before it derive theirs from it. */
   weekId: string;
+  /**
+   * Seed a running session on today's deep work block. Off by default: the canvas shows the
+   * block current, with no session yet.
+   */
+  runningSession?: boolean;
 }
 
 type RowKey = "wake" | "review" | "deepWork" | "lunch" | "study" | "bed";
@@ -179,6 +184,8 @@ const THURSDAY_LATE_MINUTES = 12;
 /** Minutes after its start that the abandoned review task was begun on the open day. */
 const REVIEW_LATE_MINUTES = 20;
 const LATE_FAULT_POINTS = 1;
+/** Pomodoros the canvas shows for today's deep work block ("1 / 3"). */
+const DEEP_WORK_POMODOROS = 3;
 /** The Thursday of the earlier weeks that the canvas month draws late, in days before the open week. */
 const EARLIER_LATE_DAYS_BEFORE = 11;
 
@@ -220,6 +227,7 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
   };
   const iso = (ms: number) => new Date(ms).toISOString();
   const nowMs = deps.now().getTime();
+  const work = SETTINGS["schedule.pomodoro_work_minutes"].default;
   const rowOf = Object.fromEntries(ROWS.map((r) => [r.key, r])) as Record<RowKey, RowSpec>;
 
   // The demo sheet stands for an account that already has history: its rows count as created
@@ -271,6 +279,7 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
     startMs: number,
     durationMinutes: number,
     endMs: number | null,
+    place?: { index: number; count: number },
   ) => {
     const session: WorkSession = {
       id: `${task.id}-session`,
@@ -281,6 +290,7 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
       endedAt: endMs === null ? null : iso(endMs),
       endAnnounced: endMs !== null,
       pomodoroBreak: { kind: "break", minutes: 0 },
+      ...(place ? { pomodoroIndex: place.index, pomodoroCount: place.count } : {}),
     };
     stores.sessions.add(session);
   };
@@ -351,8 +361,15 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
         const begin = startMs + REVIEW_LATE_MINUTES * MINUTE_MS;
         addSession(task, begin, minutes, begin);
       } else if (today && row.key === "deepWork" && startMs <= nowMs) {
-        const task = addTask(date, title, "in_progress", row, minutes);
-        addSession(task, startMs, minutes, null);
+        // The block is sized in whole pomodoros of the user's work length, so the focus bar
+        // reads "1 / 3"; a running session lasts one pomodoro, never the whole block.
+        const sized = DEEP_WORK_POMODOROS * work;
+        if (deps.runningSession) {
+          const task = addTask(date, title, "in_progress", row, sized);
+          addSession(task, startMs, work, null, { index: 1, count: DEEP_WORK_POMODOROS });
+        } else {
+          addTask(date, title, "planned", row, sized);
+        }
       } else {
         addTask(date, title, "planned", row, minutes);
       }
