@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BANK_MAIL_TEST_MEMO_MAX,
   BankMailSettingResponseSchema,
   BankMailSettingSchema,
   SaveBankMailSettingRequestSchema,
@@ -48,5 +49,23 @@ describe("bank-mail settings contract (ADR 0079)", () => {
     expect(BankMailSettingSchema.parse(setting)).toEqual(setting);
     expect(BankMailSettingSchema.safeParse({ ...read, dkimVerified: false }).success).toBe(false);
     expect(BankMailSettingSchema.safeParse({ ...read, testReadAt: "today" }).success).toBe(false);
+  });
+
+  it("carries the bounded memo of the test mail (ADR 0088)", () => {
+    const setting = {
+      bankAccountId: "acc-1",
+      bankBin: "970400",
+      senderKey: "bank",
+      senderAddress: "a@bank.test",
+      bankAccountHint: "1234",
+      expectMail: true,
+      testState: "read",
+    };
+    const parse = (testReadMemo: unknown) =>
+      BankMailSettingSchema.safeParse({ ...setting, testReadMemo });
+    expect(parse("MW AU").data).toMatchObject({ testReadMemo: "MW AU" });
+    expect(parse("x".repeat(BANK_MAIL_TEST_MEMO_MAX)).success).toBe(true);
+    expect(parse("x".repeat(BANK_MAIL_TEST_MEMO_MAX + 1)).success).toBe(false);
+    expect(parse("").success).toBe(false);
   });
 });

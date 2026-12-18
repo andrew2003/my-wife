@@ -465,6 +465,7 @@ export async function handleTemplateReadResult(
           userId: record.userId,
           senderKey: record.senderKey,
           accountTail: verdict.read.fields.bankAccountHint,
+          memo: verdict.read.fields.memo,
           receivedAt: new Date(record.receivedAt),
           readAt: now,
         },
