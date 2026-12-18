@@ -129,7 +129,7 @@ export interface PenaltiesData {
   categoryNames: Record<string, string>;
   wantOrder: string[];
   zone: string;
-  /** The local day of the newest fault: the service clock may be simulated, the browser's is not. */
+  /** The server's local day (summary.today): the service clock may be simulated, the browser's is not. */
   today: string;
   maxFileMb: number;
 }
@@ -160,7 +160,6 @@ export async function loadPenaltiesScreen(
     rewards,
     overview,
     settings,
-    newest,
   ] = await Promise.all([
     readData(doFetch, "/api/faults/summary", FaultSummaryResponseSchema),
     loadFaultList(query, doFetch),
@@ -172,7 +171,6 @@ export async function loadPenaltiesScreen(
     readData(doFetch, "/api/rewards", RewardsResponseSchema),
     readData(doFetch, "/api/budget/overview", BudgetOverviewResponseSchema),
     readData(doFetch, "/api/settings", GetSettingsResponseSchema),
-    readData(doFetch, "/api/faults?limit=1", ListFaultsResponseSchema),
   ]);
   if (!summary || !list.ok || !weeks || !ledger || !overLimit || !catalogue)
     return { status: "error" };
@@ -200,10 +198,7 @@ export async function loadPenaltiesScreen(
         ? order.filter((x): x is string => typeof x === "string")
         : [],
       zone,
-      today: localDayAndTime(
-        newest?.faults[0] ? new Date(newest.faults[0].occurredAt) : new Date(0),
-        zone,
-      ).day,
+      today: summary.today,
       maxFileMb:
         typeof maxFile === "number" && maxFile > 0
           ? maxFile

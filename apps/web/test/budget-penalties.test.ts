@@ -117,6 +117,7 @@ const finalKept = fault({
 const summary: FaultSummary = {
   counts: { pending_reason: 1, recorded: 1, under_review: 1, final: 11 },
   total: 14,
+  today: "2026-11-28",
   weekFirstDay: "2026-11-23",
   weekCountedPoints: 1,
   weekUnderReviewCount: 1,
@@ -270,7 +271,7 @@ const data: PenaltiesData = {
   categoryNames: { [ID(20)]: "Entertainment" },
   wantOrder: [ID(21), ID(20)].filter((id) => id === ID(20)),
   zone: ZONE,
-  today: "2026-11-28",
+  today: summary.today,
   maxFileMb: 10,
 };
 
@@ -278,7 +279,7 @@ const t = (locale: "vi" | "en") => (key: string, params?: Record<string, string 
   translate(locale, key, params);
 const words = (locale: "vi" | "en", text: Parameters<typeof renderText>[1]) =>
   renderText(t(locale), text);
-const ctx = { zone: ZONE, summary, today: "2026-11-28" };
+const ctx = { zone: ZONE, summary, today: summary.today };
 
 describe("fault cards (acceptance 1)", () => {
   it("an awaiting fault shows the silent points, a late border flag and the answer action", () => {
@@ -617,6 +618,16 @@ describe("loading (acceptance 4)", () => {
       expect(res.data.maxFileMb).toBe(5);
       expect(res.data.due?.amountVnd).toBe(50_000);
     }
+  });
+
+  it("takes today from the summary, even when the newest fault is from an earlier day", async () => {
+    const old = { ...awaiting, occurredAt: "2026-11-10T03:00:00.000Z" };
+    const doFetch = async (url: string) => {
+      const path = url.split("?")[0]!;
+      return path === "/api/faults" ? ok({ faults: [old], nextCursor: null }) : serve([])(url);
+    };
+    const res = await loadPenaltiesScreen({ status: "all", week: null }, doFetch);
+    expect(res.status === "ready" && res.data.today).toBe(summary.today);
   });
 
   it("filters the list by state and week and follows the cursor", async () => {
