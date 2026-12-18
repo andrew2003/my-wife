@@ -58,6 +58,9 @@ export function promoteNextDraft(
   record.publishedPlanWeeks = [];
   record.fundsAnnounced = false;
   record.openedAnnounced = false;
+  if (!nextDraft.announced) {
+    record.unpublishedDraft = { cycleId, sequence: nextDraft.cycle.sequence };
+  }
   delete record.nextDraft;
   audit("cycle_became_current", {
     cycleId,

@@ -45,6 +45,7 @@ type Write =
   | "markFundsAnnounced"
   | "createNextDraft"
   | "markNextDraftAnnounced"
+  | "clearUnpublishedDraft"
   | "recordFunding"
   | "openIfFunded"
   | "markOpenedAnnounced"
@@ -163,6 +164,7 @@ export function createPersistentBudgetStore(repository: LedgerRepository): Sampl
     markFundsAnnounced: write("markFundsAnnounced"),
     createNextDraft: write("createNextDraft"),
     markNextDraftAnnounced: write("markNextDraftAnnounced"),
+    clearUnpublishedDraft: write("clearUnpublishedDraft"),
     recordFunding: write("recordFunding"),
     openIfFunded: write("openIfFunded"),
     markOpenedAnnounced: write("markOpenedAnnounced"),

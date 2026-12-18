@@ -171,6 +171,11 @@ export interface SampleBudgetRecord {
    * stays `draft` until the current cycle is `closed`.
    */
   nextDraft?: NextCycleDraft;
+  /**
+   * `cycle.draft_created` of a next draft that became the current cycle before its publish
+   * succeeded. Kept so the announcement is still owed, once, after promotion.
+   */
+  unpublishedDraft?: { cycleId: string; sequence: number };
   /** Unlock condition of the penalty savings account; defaults to the end of the first cycle after the trial. */
   penaltySavingsUnlock?: PenaltySavingsUnlock;
   /**
@@ -279,6 +284,8 @@ export interface SampleBudgetStore {
   /** Releases the claim after a failed publish so the next delivery retries. */
   releaseAnnouncementClaim(userId: string): Promise<void>;
   markAnnounced(userId: string): Promise<void>;
+  /** Clears the owed announcement of a promoted draft once it was published. */
+  clearUnpublishedDraft(userId: string, cycleId: string): Promise<void>;
   /** Changes an account code (normalized upper case) with an audit record. */
   setAccountCode(
     userId: string,
@@ -784,6 +791,11 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       detail: { cycleId: draft.cycle.id, sequence: draft.cycle.sequence },
     });
     return draft;
+  }
+
+  async clearUnpublishedDraft(userId: string, cycleId: string) {
+    const r = this.records.get(userId);
+    if (r?.unpublishedDraft?.cycleId === cycleId) delete r.unpublishedDraft;
   }
 
   async markNextDraftAnnounced(userId: string) {

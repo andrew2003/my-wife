@@ -62,6 +62,20 @@ export function createNextCycleDrafter(deps: NextCycleDeps) {
     if (!record) return { ok: false, error: { code: "budget.cycle_not_found" } };
     const at = deps.now();
 
+    // A draft approved before its announcement went out is still announced, once.
+    const owed = record.unpublishedDraft;
+    if (owed) {
+      await deps.publish({
+        id: `draft-created-${owed.cycleId}`,
+        type: "cycle.draft_created",
+        occurredAt: at.toISOString(),
+        userId: input.userId,
+        schemaVersion: 1,
+        payload: { cycleId: owed.cycleId, sequence: owed.sequence },
+      } as EventEnvelope);
+      await deps.store.clearUnpublishedDraft(input.userId, owed.cycleId);
+    }
+
     let next = record.nextDraft;
     if (!next) {
       const settings = (await deps.readSettings?.(input.userId)) ?? {};
