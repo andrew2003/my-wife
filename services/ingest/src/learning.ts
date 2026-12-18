@@ -1,5 +1,6 @@
 import { aiEvents, SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import { publishOwed, saveAndPublish } from "./outbox";
+import { IdentityUnavailableError } from "./identity-client";
 import { answerTestCheck } from "./test-check";
 import { assertTransition } from "./receipt-state";
 import { withRefLock } from "./ref-lock";
@@ -504,6 +505,7 @@ export async function handleTemplateReadMessage(
   deps: PipelineDeps,
   message: unknown,
   now: Date,
+  onDeferred?: (info: { receiptId: string }) => void,
 ): Promise<void> {
   const { name, payload } = (message ?? {}) as { name?: unknown; payload?: unknown };
   if (name !== "ai.template_read_result") return;
@@ -511,11 +513,45 @@ export async function handleTemplateReadMessage(
   if (!parsed.success) return;
   const record = await deps.store.findById(parsed.data.receiptId);
   if (!record) return;
-  await handleTemplateReadResult(
-    deps,
-    { type: name, userId: record.userId, payload: parsed.data } as EventEnvelope,
-    now,
-  );
+  try {
+    await handleTemplateReadResult(
+      deps,
+      { type: name, userId: record.userId, payload: parsed.data } as EventEnvelope,
+      now,
+    );
+  } catch (err) {
+    if (!(err instanceof IdentityUnavailableError)) throw err;
+    await deferTemplateRead(deps, record, now);
+    // The receipt id only: the mail and the model's fields are never logged.
+    onDeferred?.({ receiptId: record.id });
+  }
+}
+
+/**
+ * The user's settings could not be read, so the model's answer cannot be checked yet. It is
+ * not kept: the read is requested again through the event outbox, which is retried until it is
+ * published, and the answer is handled once identity answers. No new mail is needed.
+ */
+async function deferTemplateRead(
+  deps: PipelineDeps,
+  record: ReceiptRecord,
+  now: Date,
+): Promise<void> {
+  if (record.state !== "needs_confirmation" || !record.mail || record.llmRead) return;
+  if (record.pendingEvent) return;
+  const owing = {
+    ...record,
+    pendingEvent: envelope(deps, record.userId, now, "template.read_requested", {
+      receiptId: record.id,
+      templateFingerprint: record.fingerprint ?? "unknown",
+    }),
+  };
+  await deps.store.save(owing);
+  try {
+    await publishOwed(deps, owing);
+  } catch {
+    // Stays owed; the periodic retry publishes it.
+  }
 }
 
 export type ConfirmResult =
