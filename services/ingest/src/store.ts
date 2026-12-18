@@ -105,6 +105,13 @@ export interface IngestStore {
   saveRawMail(mail: RawMail): Promise<void>;
   /** The archived mail of a receipt of this user; it outlives `ReceiptRecord.mail`. */
   findRawMail(userId: string, receiptId: string): Promise<RawMail | null>;
+  /** Users who have archived mail, for the retention cleanup. */
+  listMailOwners(): Promise<string[]>;
+  /**
+   * Deletes the archived subject and body of this user's mail received before `cutoff`; the
+   * receipts stay. Returns how many mails were deleted.
+   */
+  deleteMailReceivedBefore(userId: string, cutoff: Date): Promise<number>;
 }
 
 export class MemoryIngestStore implements IngestStore {
@@ -118,6 +125,26 @@ export class MemoryIngestStore implements IngestStore {
   async findRawMail(userId: string, receiptId: string) {
     const mail = this.rawMails.get(receiptId);
     return mail && mail.userId === userId ? { ...mail } : null;
+  }
+
+  async listMailOwners() {
+    return [...new Set([...this.rawMails.values()].map((m) => m.userId))];
+  }
+
+  async deleteMailReceivedBefore(userId: string, cutoff: Date) {
+    const expired = [...this.rawMails.values()].filter(
+      (m) => m.userId === userId && Date.parse(m.receivedAt) < cutoff.getTime(),
+    );
+    for (const { receiptId } of expired) {
+      this.rawMails.delete(receiptId);
+      const at = this.records.findIndex((r) => r.id === receiptId);
+      const record = this.records[at];
+      if (record?.mail) {
+        const { mail: _deleted, ...rest } = record;
+        this.records[at] = rest;
+      }
+    }
+    return expired.length;
   }
 
   async findByMessageId(userId: string, messageId: string) {

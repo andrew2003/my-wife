@@ -8,6 +8,7 @@ import type { ForwardingStore } from "./forwarding";
 import type { ForwardingAddressStore } from "./forwarding-address";
 import { createIdentityClient, type IdentityFetch } from "./identity-client";
 import { MemoryTemplateStore, type TemplateStore } from "./learning";
+import type { RetentionDeps } from "./retention";
 import type { IngestStore } from "./store";
 
 export type RuntimeOptions = {
@@ -31,6 +32,14 @@ export type RuntimeOptions = {
   verifyDkim?: DkimVerifier;
   now?: () => Date;
 };
+
+/** The cleanup job's dependencies; the caller schedules it (`startMailRetention`). */
+export function createRetentionDeps(
+  options: Pick<RuntimeOptions, "identityUrl" | "fetch" | "store">,
+): RetentionDeps {
+  const identity = createIdentityClient(options);
+  return { store: options.store, userRetentionDays: (id) => identity.mailRetentionDays(id) };
+}
 
 export function createRuntimeDeps(options: RuntimeOptions): IngestDeps {
   const identity = createIdentityClient(options);

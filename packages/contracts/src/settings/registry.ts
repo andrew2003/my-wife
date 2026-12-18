@@ -106,6 +106,8 @@ export const SETTINGS = {
   "ingest.hold_match_window_hours": def(posInt, 72, "ingest"),
   "ingest.llm_confidence_floor": def(z.number().min(0).max(1), 0.7, "ingest"),
   "ingest.test_read_timeout_minutes": def(posInt, 30, "ingest"),
+  /** Days after which the stored subject and body of a bank mail are deleted (ADR 0096). */
+  "ingest.mail_retention_days": def(posInt, 90, "ingest"),
 
   // Rules, penalties and trial
   "penalty.overspend_percent": def(PercentSchema, 100, "rules"),

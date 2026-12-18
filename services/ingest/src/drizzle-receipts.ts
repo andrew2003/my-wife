@@ -3,7 +3,7 @@
  * runs as `ingest_app` scoped to one user. Two lookups have no user: by receipt id, which may
  * read only that row, and the unpublished events, which may read only rows that owe one. Mail text is stored sealed and is never logged.
  */
-import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { EventEnvelope } from "@my-wife/contracts";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { createDb } from "@my-wife/service-kit";
@@ -243,6 +243,27 @@ export function createDrizzleReceiptStore(db: NodePgDatabase, ring?: Keyring): I
           );
       });
     },
+    async listMailOwners() {
+      const rows = await within("app.mail_retention", "sweep", (tx) =>
+        tx.selectDistinct({ userId: rawEmail.userId }).from(rawEmail),
+      );
+      return rows.map((r) => r.userId);
+    },
+    deleteMailReceivedBefore: (userId, cutoff) =>
+      asUser(userId, async (tx) => {
+        const gone = await tx
+          .delete(rawEmail)
+          .where(and(eq(rawEmail.userId, userId), lt(rawEmail.receivedAt, cutoff)))
+          .returning({ receiptId: rawEmail.receiptId });
+        const ids = gone.map((g) => g.receiptId);
+        if (ids.length > 0) {
+          await tx
+            .update(receipt)
+            .set({ mailKept: false })
+            .where(and(eq(receipt.userId, userId), inArray(receipt.id, ids)));
+        }
+        return ids.length;
+      }),
     saveRawMail: (mail) => asUser(mail.userId, (tx) => writeMail(tx, mail)),
     findRawMail: (userId, receiptId) => asUser(userId, (tx) => readMail(tx, userId, receiptId)),
   };

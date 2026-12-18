@@ -6,6 +6,7 @@ import { createDb } from "@my-wife/service-kit";
 import { createMailauthVerifier } from "../src/dkim";
 import { openIngestStores } from "../src/drizzle-receipts";
 import { processInbound, type PipelineDeps } from "../src/pipeline";
+import { purgeExpiredMail } from "../src/retention";
 import { parseKeyring } from "../src/sealed";
 import type { ReceiptRecord } from "../src/store";
 import { BASIC_BANK_TEMPLATE, fingerprintTemplate } from "../src/templates";
@@ -329,5 +330,43 @@ describe.skipIf(!url)("receipts and raw mail (PostgreSQL)", () => {
     expect(await keyless.receipts.findById("rp-none")).toBeNull();
     await expect(keyless.receipts.findRawMail(USER, "rp-enc")).rejects.toThrow();
     await keyless.close();
+  });
+});
+
+describe.skipIf(!url)("mail retention (PostgreSQL)", () => {
+  it("deletes expired mail text, keeps the receipt and the newer mail", async () => {
+    const stores = await openIngestStores(url!, ring);
+    const store = stores.receipts;
+    const OLD = "rr-old";
+    const NEW = "rr-new";
+    const day = 86_400_000;
+    for (const [id, age] of [
+      [OLD, 100],
+      [NEW, 10],
+    ] as const) {
+      const receivedAt = new Date(NOW.getTime() - age * day).toISOString();
+      await store.save(
+        record({
+          id,
+          userId: "rr-user",
+          state: "parsed",
+          receivedAt,
+          bankTransactionRef: `RR-${id}`,
+          mail: { subject: "Debit", body: "Paid 1 VND" },
+        }),
+      );
+    }
+    expect(await store.listMailOwners()).toContain("rr-user");
+    expect(await purgeExpiredMail({ store }, NOW)).toMatchObject({ failed: 0 });
+    expect(await store.findRawMail("rr-user", OLD)).toBeNull();
+    expect(await store.findRawMail("rr-user", NEW)).not.toBeNull();
+    const kept = await store.findById(OLD);
+    expect(kept).toMatchObject({ state: "parsed", bankTransactionRef: `RR-${OLD}` });
+    expect(kept?.mail).toBeUndefined();
+    await stores.close();
+    const handle = createDb(url!);
+    await handle.db.execute(sql.raw("DELETE FROM ingest.raw_email WHERE user_id = 'rr-user'"));
+    await handle.db.execute(sql.raw("DELETE FROM ingest.receipt WHERE user_id = 'rr-user'"));
+    await handle.close();
   });
 });

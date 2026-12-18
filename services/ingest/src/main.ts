@@ -6,11 +6,15 @@ import { openIngestStores } from "./drizzle-receipts";
 import { mailDomainOf } from "./forwarding-address";
 import { handleTemplateReadMessage } from "./learning";
 import { startOwedRetry } from "./outbox";
-import { createRuntimeDeps } from "./runtime";
+import { startMailRetention } from "./retention";
+import { createRetentionDeps, createRuntimeDeps } from "./runtime";
 import { parseKeyring } from "./sealed";
 
 /** How often events owed after a failed publish are sent again; a technical tick, not a user rule. */
 const OWED_EVENT_TICK_MS = 60_000;
+
+/** How often the stored-mail cleanup runs; a technical tick, the retention is a user setting. */
+const MAIL_RETENTION_TICK_MS = 6 * 60 * 60_000;
 
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
@@ -67,6 +71,16 @@ const stopOwedRetry = startOwedRetry(ingest, OWED_EVENT_TICK_MS, (err) =>
   // The name only: the error may carry the event.
   app.log.error({ errorName: (err as Error).name }, "event retry failed"),
 );
+const stopMailRetention = startMailRetention(
+  createRetentionDeps({
+    identityUrl: process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
+    store: stores.receipts,
+  }),
+  MAIL_RETENTION_TICK_MS,
+  ingest.now,
+  // The name only: the error may carry mail content.
+  (err) => app.log.error({ errorName: (err as Error).name }, "mail retention failed"),
+);
 if (!secret) app.log.warn("INGEST_WEBHOOK_SECRET is not set: the inbound webhook refuses all mail");
 if (!ring) app.log.warn("SECRETS_MASTER_KEY is not set: inbound mail is answered with 503");
 if (!mailDomain) app.log.warn("DOMAIN is not set: users have no forwarding address");
@@ -75,6 +89,7 @@ await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     stopOwedRetry();
+    stopMailRetention();
     void app
       .close()
       .then(() => nats.drain())
