@@ -12,6 +12,7 @@ import {
   createBudgetReaders,
   createUserSettingsReaders,
   InMemoryPenaltyStore,
+  InMemoryWeeklyPenaltyStore,
 } from "@my-wife/rules";
 import {
   createMemoryLedgerStore,
@@ -77,6 +78,7 @@ if (demoNow && Number.isNaN(demoNow.getTime()))
 const now = () => demoNow ?? new Date();
 const receiptStore = new MemoryIngestStore();
 const penaltyStore = new InMemoryPenaltyStore();
+const weeklyPenaltyStore = new InMemoryWeeklyPenaltyStore();
 // The seed runs before the services listen, so its ask events wait until the runner is up.
 const seededAsks: EventEnvelope[] = [];
 if (demoLogin) {
@@ -89,6 +91,7 @@ if (demoLogin) {
     schedule: scheduleStores,
     receipts: receiptStore,
     penalties: penaltyStore,
+    weeklyPenalties: weeklyPenaltyStore,
     publish: (event) => {
       if (event.type.startsWith("ask.")) seededAsks.push(event);
     },
@@ -148,6 +151,7 @@ const runner: Runner = await startAll(config, {
   },
   rules: {
     penaltyStore,
+    weeklyPenaltyStore,
     // As in the deployed rules service: the user's settings come from identity and the payment
     // code, want list and penalty account from budget. Both URLs are read per request.
     ...createUserSettingsReaders({ identityUrl: () => runner.urls.identity }),

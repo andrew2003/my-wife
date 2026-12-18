@@ -12,6 +12,8 @@ export { DEMO_BUDGET_TEMPLATE, seedDemoBudget, type DemoSeedDeps } from "./demo-
 export { createFundingHandler, matchFunding, type FundingReceipt } from "./funding";
 export { createApp, SERVICE_NAME, type BudgetDeps } from "./app";
 export { createSettingsReader } from "./consumer";
+export { createWeekFaultReader, type WeekFault } from "./rules-reader";
+export { demoHistoryWeekFaults } from "./demo-seed";
 export { startUnknownDeadlineScheduler } from "./unknown-deadline-scheduler";
 export {
   createOnboardingHandler,

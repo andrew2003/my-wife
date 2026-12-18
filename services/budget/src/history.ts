@@ -1,38 +1,31 @@
+import { SETTINGS } from "@my-wife/contracts";
+import type {
+  CycleSummary as ContractCycleSummary,
+  HistoryCategory,
+  HistoryTransaction,
+  WeekSummary as ContractWeekSummary,
+} from "@my-wife/contracts";
 import { buildOverLimitList } from "./over-limit";
 import type { SampleBudgetRecord } from "./onboarding";
 import { weekRows } from "./overspend";
+import { weekNumberIn } from "./cycle-week";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
 
-/** Summary of one closed week (spec 10 section 2, history). Integer VND. */
-export interface WeekSummary {
-  cycleId: string;
-  weekIndex: number;
-  firstDay: string;
-  /** Sum of the effective weekly limits of the variable categories that can overspend. */
-  plannedVnd: number;
-  /** Net spending of those categories (refunds restore their category). */
-  spentVnd: number;
-  /** Sum of the excess over the limits. */
-  overLimitVnd: number;
-  /** Amount taken from later limits or kept as penalty debt because of the excess. */
-  penaltyVnd: number;
+export type WeekSummary = ContractWeekSummary;
+export type CycleSummary = ContractCycleSummary;
+
+/** Facts of `rules` and settings the summaries need; all optional so a missing one reads as none. */
+export interface HistoryFacts {
+  /** Fault points and the issued fault-tier penalty of a week, keyed by its first day. */
+  weekFaults?: ReadonlyMap<string, { points: number; penaltyVnd: number }>;
+  /** `trial.weeks`; the registry default when absent. */
+  trialWeeks?: number;
 }
 
-/** Summary of one cycle: the sum of its closed weeks. */
-export interface CycleSummary {
-  cycleId: string;
-  sequence: number;
-  firstDay: string;
-  state: string;
-  weeksClosed: number;
-  weeks: number;
-  plannedVnd: number;
-  spentVnd: number;
-  overLimitVnd: number;
-  penaltyVnd: number;
-}
+/** A closed period with the transactions booked to its categories (the sync export, ADR 0098). */
+export type WithTransactions<T> = T & { transactions: HistoryTransaction[] };
 
 export interface History {
   /** Newest week first. */
@@ -50,7 +43,8 @@ const addDays = (day: string, days: number) =>
 function weekSummaries(
   record: SampleBudgetRecord,
   roundingVnd: number,
-  timeZone?: string,
+  timeZone: string | undefined,
+  faults: NonNullable<HistoryFacts["weekFaults"]>,
 ): WeekSummary[] {
   const { cycle } = record;
   const closed = [
@@ -63,29 +57,72 @@ function weekSummaries(
       (r) => r.kind === "variable" && r.priority !== "fund",
     );
     const items = overLimit.filter((i) => i.weekIndex === weekIndex);
+    const fault = faults.get(firstDay);
+    // Plan order: the order of the cycle's categories.
+    const categories = record.categories.flatMap((c): HistoryCategory[] => {
+      const row = rows.find((r) => r.categoryId === c.id);
+      // A category with no limit and no spending has nothing to show.
+      return row && (row.weeklyLimitVnd > 0 || row.spentVnd > 0)
+        ? [
+            {
+              categoryId: c.id,
+              name: c.name,
+              priority: c.priority,
+              limitVnd: row.weeklyLimitVnd,
+              spentVnd: row.spentVnd,
+            },
+          ]
+        : [];
+    });
     return {
       cycleId: cycle.id,
+      cycleSequence: cycle.sequence,
       weekIndex,
       firstDay,
       plannedVnd: sum(rows.map((r) => r.weeklyLimitVnd)),
       spentVnd: sum(rows.map((r) => r.spentVnd)),
       overLimitVnd: sum(items.map((i) => i.excessVnd)),
       penaltyVnd: sum(items.map((i) => i.deductionVnd)),
+      faultPoints: fault?.points ?? 0,
+      faultPenaltyVnd: fault?.penaltyVnd ?? 0,
+      categories,
     };
   });
 }
 
+/** Pure: the per-category figures of several weeks added up, in the order of the first week. */
+function addCategories(weeks: readonly WeekSummary[]): HistoryCategory[] {
+  const byId = new Map<string, HistoryCategory>();
+  for (const category of weeks.flatMap((w) => w.categories)) {
+    const seen = byId.get(category.categoryId);
+    byId.set(
+      category.categoryId,
+      seen
+        ? {
+            ...seen,
+            limitVnd: seen.limitVnd + category.limitVnd,
+            spentVnd: seen.spentVnd + category.spentVnd,
+          }
+        : { ...category },
+    );
+  }
+  return [...byId.values()];
+}
+
 /**
  * Pure: the summaries of every closed week and of every cycle held in the record, newest first.
- * Only closed weeks count, so a week in progress never shows a partial summary. An earlier cycle
+ * Only closed weeks count, so a week in progress never shows a partial summary, and only a
+ * closed cycle has a cycle summary. An earlier cycle
  * is read with its own categories and plan, so its figures never mix with a later one.
- * Penalties are the limit deductions and penalty debt the excess caused; the penalty ledger
- * itself belongs to `rules`.
+ * `penaltyVnd` is the limit deduction and penalty debt the excess caused; the fault points and
+ * the fault-tier penalty (`faultPenaltyVnd`) are facts of `rules`, given in `facts`, and are
+ * never added to it. A week without a fact has no fault points and counts as clean.
  */
 export function buildHistory(
   record: SampleBudgetRecord,
   roundingVnd: number,
   timeZone?: string,
+  facts: HistoryFacts = {},
 ): History {
   const views: SampleBudgetRecord[] = [
     record,
@@ -93,27 +130,91 @@ export function buildHistory(
       .reverse()
       .map((past) => ({ ...record, plan: undefined, ...past })),
   ];
+  const faults = facts.weekFaults ?? new Map();
+  const trialWeeks = facts.trialWeeks ?? SETTINGS["trial.weeks"].default;
+  const firstCycleDay = views.map((v) => v.cycle.firstDay).sort()[0] ?? record.cycle.firstDay;
+  const trialEnd = addDays(firstCycleDay, trialWeeks * WEEK_DAYS);
   const weeks: WeekSummary[] = [];
   const cycles: CycleSummary[] = [];
   for (const view of views) {
     const { cycle } = view;
-    const own = weekSummaries(view, roundingVnd, timeZone);
+    const own = weekSummaries(view, roundingVnd, timeZone, faults);
     if (own.length === 0) continue;
     weeks.push(...[...own].reverse());
+    // A cycle is a history row once it is closed; its closed weeks are listed meanwhile.
+    if (cycle.state !== "closed") continue;
     cycles.push({
       cycleId: cycle.id,
       sequence: cycle.sequence,
       firstDay: cycle.firstDay,
+      lastDay: addDays(cycle.firstDay, cycle.weeks * WEEK_DAYS - 1),
       state: cycle.state,
+      trial: cycle.firstDay < trialEnd,
       weeksClosed: own.length,
+      cleanWeeks: own.filter((w) => w.faultPoints === 0).length,
       weeks: cycle.weeks,
       plannedVnd: sum(own.map((w) => w.plannedVnd)),
       spentVnd: sum(own.map((w) => w.spentVnd)),
       overLimitVnd: sum(own.map((w) => w.overLimitVnd)),
       penaltyVnd: sum(own.map((w) => w.penaltyVnd)),
+      faultPoints: sum(own.map((w) => w.faultPoints)),
+      faultPenaltyVnd: sum(own.map((w) => w.faultPenaltyVnd)),
+      categories: addCategories(own),
     });
   }
   return { weeks, cycles };
+}
+
+/**
+ * Pure: the history with, for each week and cycle, the transactions booked to its categories in
+ * its closed weeks, oldest first. A cycle is read with its own categories, as in `buildHistory`.
+ */
+export function buildHistoryExport(
+  record: SampleBudgetRecord,
+  roundingVnd: number,
+  timeZone?: string,
+  facts: HistoryFacts = {},
+): { weeks: WithTransactions<WeekSummary>[]; cycles: WithTransactions<CycleSummary>[] } {
+  const history = buildHistory(record, roundingVnd, timeZone, facts);
+  const cycleOf = (cycleId: string): SampleBudgetRecord =>
+    cycleId === record.cycle.id
+      ? record
+      : (() => {
+          const past = (record.pastCycles ?? []).find((p) => p.cycle.id === cycleId)!;
+          return { ...record, plan: undefined, ...past };
+        })();
+  const listed = (week: WeekSummary): HistoryTransaction[] => {
+    const view = cycleOf(week.cycleId);
+    const ids = new Set(week.categories.map((c) => c.categoryId));
+    return record.transactions
+      .filter(
+        (t) =>
+          t.cycleId === week.cycleId &&
+          t.categoryId !== null &&
+          ids.has(t.categoryId) &&
+          weekNumberIn(view, new Date(t.occurredAt), timeZone) === week.weekIndex,
+      )
+      .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+      .map((t) => ({
+        id: t.id,
+        occurredAt: t.occurredAt,
+        amountVnd: t.amountVnd,
+        direction: t.direction,
+        memo: t.memo,
+        categoryId: t.categoryId,
+      }));
+  };
+  const byWeek = history.weeks.map((w) => ({ ...w, transactions: listed(w) }));
+  return {
+    weeks: byWeek,
+    cycles: history.cycles.map((c) => ({
+      ...c,
+      transactions: byWeek
+        .filter((w) => w.cycleId === c.cycleId)
+        .flatMap((w) => w.transactions)
+        .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)),
+    })),
+  };
 }
 
 export interface Page<T> {

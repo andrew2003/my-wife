@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import { BudgetOverviewResponseSchema, type EventEnvelope } from "@my-wife/contracts";
+import {
+  BudgetHistoryCyclesResponseSchema,
+  BudgetHistoryExportResponseSchema,
+  BudgetHistoryWeeksResponseSchema,
+  BudgetOverviewResponseSchema,
+  type EventEnvelope,
+} from "@my-wife/contracts";
 import { buildFundRequests, createApp, MemorySampleBudgetStore } from "../src/index";
-import { seedDemoBudget } from "../src/demo-seed";
+import { demoHistoryWeekFaults, seedDemoBudget } from "../src/demo-seed";
 import { buildOverview } from "../src/overview";
 import { MemoryWeeklyMenuStore } from "../src/weekly-menu";
 
@@ -311,5 +317,152 @@ describe("seedDemoBudget with a store whose find() returns a copy (MW-402)", () 
     const funding = record.fundings.find((f) => f.bankAccountId === spending.id)!;
     expect(funding.fundingCode).toBe("MW-F-C04-CT");
     expect(funding.memo).toBe("MW-F-C04-CT");
+  });
+});
+
+describe("demo history of the Budget artboard (#1163)", () => {
+  /** Saturday 2026-11-28 09:35 in Asia/Ho_Chi_Minh. */
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  async function history() {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale: "en" });
+    const faults = demoHistoryWeekFaults(CANVAS_NOW);
+    const app = await createApp(config, {
+      store,
+      now: () => CANVAS_NOW,
+      readWeekFaults: async () => faults,
+    });
+    const read = async (kind: "weeks" | "cycles") =>
+      (await app.inject({ method: "GET", url: `/budget/history/${kind}`, headers })).json();
+    return { store, app, weeks: await read("weeks"), cycles: await read("cycles") };
+  }
+
+  it("holds cycles 3, 2 and 1, newest first, as the artboard lists them", async () => {
+    const { cycles } = await history();
+    expect(BudgetHistoryCyclesResponseSchema.safeParse(cycles).success).toBe(true);
+    expect(
+      cycles.data.items.map((c: Record<string, unknown>) => [
+        c.sequence,
+        c.firstDay,
+        c.lastDay,
+        c.trial,
+        c.plannedVnd,
+        c.spentVnd,
+        c.faultPenaltyVnd,
+        c.cleanWeeks,
+      ]),
+    ).toEqual([
+      [3, "2026-10-19", "2026-11-15", false, 10_000_000, 9_240_000, 150_000, 2],
+      [2, "2026-09-21", "2026-10-18", false, 10_000_000, 9_810_000, 0, 3],
+      [1, "2026-08-24", "2026-09-20", true, 9_000_000, 8_650_000, 0, 4],
+    ]);
+    expect(cycles.data.total).toBe(3);
+  });
+
+  it("holds week 1 of cycle 4 and the four weeks of cycle 3, newest first", async () => {
+    const { weeks } = await history();
+    expect(BudgetHistoryWeeksResponseSchema.safeParse(weeks).success).toBe(true);
+    expect(
+      weeks.data.items
+        .slice(0, 5)
+        .map((w: Record<string, unknown>) => [
+          w.cycleSequence,
+          w.weekIndex,
+          w.firstDay,
+          w.plannedVnd,
+          w.spentVnd,
+          w.faultPoints,
+          w.faultPenaltyVnd,
+          w.penaltyVnd,
+        ]),
+    ).toEqual([
+      [4, 1, "2026-11-16", 2_500_000, 660_000, 0, 0, 0],
+      [3, 4, "2026-11-09", 2_500_000, 2_380_000, 0, 0, 0],
+      [3, 3, "2026-11-02", 2_500_000, 2_410_000, 4, 50_000, 0],
+      [3, 2, "2026-10-26", 2_500_000, 2_150_000, 0, 0, 0],
+      [3, 1, "2026-10-19", 2_500_000, 2_300_000, 6, 100_000, 0],
+    ]);
+    expect(weeks.data.total).toBe(13);
+  });
+
+  it("lists every category of a week with its limit and spending, in plan order", async () => {
+    const { weeks } = await history();
+    const week = weeks.data.items[0];
+    expect(week.categories.map((c: { name: string }) => c.name)).toEqual([
+      "Food",
+      "Transport",
+      "Housing and bills",
+      "Eating out and coffee",
+      "Entertainment",
+    ]);
+    expect(week.categories.map((c: { limitVnd: number }) => c.limitVnd)).toEqual([
+      800_000, 300_000, 600_000, 400_000, 400_000,
+    ]);
+  });
+
+  it("never exceeds a limit, so the seeded weeks have no over-limit deduction", async () => {
+    const { weeks, cycles } = await history();
+    for (const item of [...weeks.data.items, ...cycles.data.items]) {
+      expect(item.overLimitVnd).toBe(0);
+    }
+  });
+
+  it("leaves the current cycle overview as it is", async () => {
+    const { app } = await history();
+    const res = await app.inject({ method: "GET", url: "/budget/overview", headers });
+    const { data } = BudgetOverviewResponseSchema.parse(res.json()) as {
+      data: {
+        cycleSpentVnd: number;
+        weekSpentVnd: number;
+        weekIndex: number;
+        cycle: { sequence: number };
+      };
+    };
+    expect([data.cycle.sequence, data.weekIndex, data.cycleSpentVnd, data.weekSpentVnd]).toEqual([
+      4, 2, 920_000, 260_000,
+    ]);
+  });
+
+  it("writes an audit record and is not seeded twice", async () => {
+    const { store } = await history();
+    expect(store.get(USER)!.audit.filter((a) => a.action === "history_seeded")).toHaveLength(1);
+    expect(store.get(USER)!.pastCycles).toHaveLength(3);
+  });
+
+  it("keeps the rows of replaced earlier cycles out of the overview", async () => {
+    const { app } = await history();
+    const res = await app.inject({ method: "GET", url: "/budget/overview", headers });
+    const { data } = BudgetOverviewResponseSchema.parse(res.json()) as {
+      data: { cycle: { id: string }; transactions: { cycleId: string }[] };
+    };
+    expect(data.transactions.length).toBeGreaterThan(0);
+    expect(new Set(data.transactions.map((t) => t.cycleId))).toEqual(new Set([data.cycle.id]));
+  });
+
+  it("lists each period's transactions in the export, adding up to its spending", async () => {
+    const { app } = await history();
+    const res = await app.inject({ method: "GET", url: "/budget/history/export", headers });
+    const { data } = BudgetHistoryExportResponseSchema.parse(res.json()) as {
+      data: {
+        weeks: {
+          cycleSequence: number;
+          weekIndex: number;
+          spentVnd: number;
+          transactions: { amountVnd: number; direction: string }[];
+        }[];
+        cycles: { sequence: number; spentVnd: number; transactions: { amountVnd: number }[] }[];
+      };
+    };
+    const sum = (rows: { amountVnd: number }[]) => rows.reduce((a, t) => a + t.amountVnd, 0);
+    for (const w of data.weeks) {
+      expect(w.transactions.every((t) => t.direction === "out")).toBe(true);
+      expect([w.cycleSequence, w.weekIndex, sum(w.transactions)]).toEqual([
+        w.cycleSequence,
+        w.weekIndex,
+        w.spentVnd,
+      ]);
+    }
+    for (const c of data.cycles) expect(sum(c.transactions)).toBe(c.spentVnd);
   });
 });

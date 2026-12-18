@@ -100,8 +100,16 @@ export interface AuditRecord {
     | "next_cycle_draft_created"
     | "cycle_became_current"
     | "first_day_moved"
-    | "debt_category_moved";
+    | "debt_category_moved"
+    | "history_seeded";
   detail: Record<string, string | number>;
+}
+
+/** Closed history handed to `seedPastCycles` (demo data). */
+export interface SeededHistory {
+  pastCycles: PastCycle[];
+  closedWeeks: SampleBudgetRecord["closedWeeks"];
+  transactions: TransactionRecord[];
 }
 
 export interface SampleBudgetRecord {
@@ -589,6 +597,13 @@ export interface SampleBudgetStore {
   releaseExceptionClaims(userId: string, cycleId: string, weekIndex: number): Promise<void>;
   /** Like `markOverspendAnnounced`, for the funded amount of an exception. */
   markExceptionAnnounced(userId: string, claimId: string, fundedVnd?: number): Promise<void>;
+  /**
+   * Demo data only: adds closed earlier cycles with their booked spending and closed weeks, and
+   * marks more weeks of the current cycle closed, with one audit record. Nothing is replaced; a
+   * second call with the same cycle ids changes nothing. Real cycles reach `pastCycles` through
+   * the next-cycle promotion (`promote-cycle.ts`).
+   */
+  seedPastCycles(userId: string, history: SeededHistory, at: Date): Promise<"seeded" | "not_found">;
   /** Stores a new debt with an audit record. */
   openDebt(userId: string, debt: DebtRecord, at: Date): Promise<"opened" | "not_found">;
   markDebtOpenedAnnounced(userId: string, debtId: string): Promise<void>;
@@ -1618,6 +1633,29 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     const c = this.records.get(userId)?.exceptionClaims.find((x) => x.id === claimId);
     if (c && (fundedVnd === undefined || c.fundedVnd === fundedVnd)) c.announced = true;
     this.held.exceptions.delete(claimId);
+  }
+
+  async seedPastCycles(userId: string, history: SeededHistory, at: Date) {
+    const r = this.records.get(userId);
+    if (!r) return "not_found" as const;
+    const known = new Set((r.pastCycles ?? []).map((p) => p.cycle.id));
+    const fresh = history.pastCycles.filter((p) => !known.has(p.cycle.id));
+    // Earlier cycles come first: `pastCycles` is oldest first.
+    r.pastCycles = [...fresh.map((p) => structuredClone(p)), ...(r.pastCycles ?? [])];
+    const freshIds = new Set(fresh.map((p) => p.cycle.id));
+    const seenWeek = (w: { cycleId: string; weekIndex: number }) =>
+      r.closedWeeks.some((c) => c.cycleId === w.cycleId && c.weekIndex === w.weekIndex);
+    for (const week of history.closedWeeks) if (!seenWeek(week)) r.closedWeeks.push({ ...week });
+    for (const t of history.transactions) {
+      if (freshIds.has(t.cycleId)) r.transactions.push({ ...t });
+    }
+    r.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "history_seeded",
+      detail: { cycles: fresh.length, weeks: history.closedWeeks.length },
+    });
+    return "seeded" as const;
   }
 
   async openDebt(userId: string, debt: DebtRecord, at: Date) {
