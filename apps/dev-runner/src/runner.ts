@@ -24,6 +24,7 @@ import {
 import {
   createApp as monitor,
   createFocusSessionReader,
+  createSessionFaultsReader,
   createSettingsReader as createMonitorSettingsReader,
   type MonitorJobs,
   type MonitorServiceDeps,
@@ -401,6 +402,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
             opts.monitor?.readSettings ?? createMonitorSettingsReader(() => urls.identity),
           readFocusSession:
             opts.monitor?.readFocusSession ?? createFocusSessionReader(() => urls.schedule),
+          readSessionFaults:
+            opts.monitor?.readSessionFaults ?? createSessionFaultsReader(() => urls.rules),
           publish: publishVia(opts.monitor?.publish),
         };
         deps = withPublish;

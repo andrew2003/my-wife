@@ -3,7 +3,11 @@ import { servicePort } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { ensureStream, jetstreamName, subject } from "@my-wife/service-kit";
 import type { MonitorServiceDeps } from "./app";
-import { createFocusSessionReader, createSettingsReader } from "./readers";
+import {
+  createFocusSessionReader,
+  createSessionFaultsReader,
+  createSettingsReader,
+} from "./readers";
 
 type NatsConnection = Parameters<typeof ensureStream>[0];
 
@@ -42,6 +46,10 @@ export function createProductionDeps(opts: {
     ),
     readFocusSession: createFocusSessionReader(
       env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`,
+      opts.fetchFn,
+    ),
+    readSessionFaults: createSessionFaultsReader(
+      env.RULES_URL ?? `http://localhost:${servicePort("rules")}`,
       opts.fetchFn,
     ),
   };

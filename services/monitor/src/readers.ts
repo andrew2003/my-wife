@@ -54,3 +54,13 @@ export function createFocusSessionReader(scheduleUrl: ServiceUrl, fetchFn: typeo
     return s.monitoringPaused || s.phase !== "work" ? "paused" : "running";
   };
 }
+
+/** The faults of one focus session from rules (`GET /faults?sessionId=`). */
+export function createSessionFaultsReader(rulesUrl: ServiceUrl, fetchFn: typeof fetch = fetch) {
+  return async (userId: string, sessionId: string): Promise<{ points: number }[]> => {
+    const url = `${urlOf(rulesUrl)}/faults?sessionId=${encodeURIComponent(sessionId)}`;
+    const { status, body } = await ask<{ faults?: { points: number }[] }>(fetchFn, url, userId);
+    if (!body.ok || !body.data?.faults) throw new Error(`faults unavailable: ${status}`);
+    return body.data.faults;
+  };
+}

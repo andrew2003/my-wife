@@ -279,6 +279,8 @@ export interface MonitorDeps {
   readFocusSession?: (userId: string, sessionId: string) => Promise<FocusSessionStatus>;
   /** Monitored blocks whose start has passed and that are still worth checking; none until schedule is wired. */
   listMonitoredBlocks: (now: Date) => Promise<readonly MonitoredBlock[]>;
+  /** The faults of one focus session from rules; throws when rules cannot be asked. */
+  readSessionFaults?: (userId: string, sessionId: string) => Promise<readonly { points: number }[]>;
 }
 
 /**
@@ -647,6 +649,8 @@ async function publishFaultDetected(deps: MonitorDeps, t: ReasonTicket, now: Dat
       reasonRef: null,
       reasonKind: null,
       overlapsOutage: await overlapsOutage(deps, t, now),
+      // A late-start ticket belongs to a block, not to a session.
+      ...(t.signal === "late_start" ? {} : { sessionId: t.sessionId }),
     }),
   );
 }

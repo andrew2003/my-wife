@@ -12,5 +12,19 @@
   "monitor.urgent.late_start": "Bạn chưa bắt đầu phiên tập trung cho khối việc sau {minutes} phút kể từ lúc khối bắt đầu. Hãy bắt đầu ngay và cho mình biết có chuyện gì nhé.",
   "monitor.urgent.camera_off": "Camera của bạn đang tắt hoặc bị che. Cho mình biết có chuyện gì nhé.",
   "monitor.urgent.no_face": "Mình không thấy khuôn mặt bạn trong {seconds} giây. Cho mình biết có chuyện gì nhé.",
-  "monitor.urgent.tab_away": "Bạn đã rời cửa sổ tập trung từ {seconds} giây trở lên. Cho mình biết có chuyện gì nhé."
+  "monitor.urgent.tab_away": "Bạn đã rời cửa sổ tập trung từ {seconds} giây trở lên. Cho mình biết có chuyện gì nhé.",
+  "monitor.log.session_started": "Phiên tập trung bắt đầu.",
+  "monitor.log.session_ended": "Phiên tập trung kết thúc.",
+  "monitor.log.reason_given": "Bạn đã nêu lý do ({reasonKind}).",
+  "monitor.log.break_started": "Bắt đầu nghỉ giải lao.",
+  "monitor.log.break_ended": "Kết thúc nghỉ giải lao.",
+  "monitor.log.distraction.heartbeat_lost": "Mất tín hiệu cửa sổ tập trung.",
+  "monitor.log.distraction.late_start": "Bắt đầu khối muộn.",
+  "monitor.log.distraction.camera_off": "Camera tắt hoặc bị che.",
+  "monitor.log.distraction.no_face": "Không thấy mặt bạn.",
+  "monitor.log.distraction.tab_away": "Bạn rời cửa sổ tập trung.",
+  "monitor.log.nudge.looking_away": "Nhắc nhở: mắt nhìn đi nơi khác.",
+  "monitor.log.nudge.head_down": "Nhắc nhở: cúi đầu.",
+  "monitor.log.nudge.yawn": "Nhắc nhở: ngáp.",
+  "monitor.log.nudge.drowsy": "Nhắc nhở: buồn ngủ."
 }
