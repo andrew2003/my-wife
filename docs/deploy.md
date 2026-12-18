@@ -37,14 +37,16 @@ openssl rand -base64 32
 Keep it the same across deploys and keep a copy outside this machine: data sealed with a lost or
 replaced key cannot be read again. To rotate it, export the new key with a new `SECRETS_KEY_ID`
 and the old one in `SECRETS_PREVIOUS_KEYS` (`id:base64`, the default id is `k1`); keep both set
-for every later deploy. `ingest` answers mail with 503 while the key is missing, so the mail
+for every later deploy. The script reads `SECRETS_KEY_ID` and `SECRETS_PREVIOUS_KEYS` from the setup file too.
+`identity`, `ai`, `ingest`, `notify` and `rules` receive all three. `ingest` answers mail with 503 while the key is missing, so the mail
 worker delivers it again later.
 
 ## Google sign-in
 
 `identity` reads `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WEB_URL` and `ADMIN_EMAIL`.
-Export the two Google values before running the script; it does not read them from the setup
-file. The demo derives `WEB_URL` from the public hostname. Register
+The script reads them from the setup file as `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`
+and passes them on under the names the services read; exported `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET` win over the file. The demo derives `WEB_URL` from the public hostname. Register
 `<WEB_URL>/api/auth/google/callback` as a redirect URI of the OAuth client.
 
 ## Inbound bank mail

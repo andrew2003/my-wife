@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const script = join(root, "scripts", "deploy-demo.sh");
@@ -98,5 +100,51 @@ test("compose config has cloudflared, 256 MB service limits and loopback-only po
     for (const port of cfg.services[name].ports ?? []) {
       assert.equal(port.host_ip, "127.0.0.1", `${name} must bind to loopback`);
     }
+  }
+});
+
+test("the deploy reads the Google client values from the setup file and hands them to identity", () => {
+  const dir = mkdtempSync(join(tmpdir(), "deploy-"));
+  const file = join(dir, "intake.env");
+  writeFileSync(
+    file,
+    "GOOGLE_OAUTH_CLIENT_ID=gid-123\nGOOGLE_OAUTH_CLIENT_SECRET=gsecret-SECRET-456\n",
+  );
+  try {
+    const r = spawnSync(
+      "bash",
+      [
+        "-c",
+        `source <(sed -n '/^# BEGIN-LOAD/,/^# END-LOAD/p' "${script}"); echo "$GOOGLE_CLIENT_ID|$GOOGLE_CLIENT_SECRET"`,
+      ],
+      { env: baseEnv({ INTAKE_FILE: file, ROOT: root, ...complete }), encoding: "utf8" },
+    );
+    assert.equal(r.stdout.trim(), "gid-123|gsecret-SECRET-456", r.stderr);
+    const check = run({ ...complete, INTAKE_FILE: file });
+    assert.doesNotMatch(check.stdout + check.stderr, /gsecret/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("an exported GOOGLE_CLIENT_ID wins over the setup file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "deploy-"));
+  const file = join(dir, "intake.env");
+  writeFileSync(file, "GOOGLE_OAUTH_CLIENT_ID=from-file\n");
+  try {
+    const r = spawnSync(
+      "bash",
+      [
+        "-c",
+        `source <(sed -n '/^# BEGIN-LOAD/,/^# END-LOAD/p' "${script}"); echo "$GOOGLE_CLIENT_ID"`,
+      ],
+      {
+        env: baseEnv({ INTAKE_FILE: file, GOOGLE_CLIENT_ID: "exported", ...complete }),
+        encoding: "utf8",
+      },
+    );
+    assert.equal(r.stdout.trim(), "exported");
+  } finally {
+    rmSync(dir, { recursive: true });
   }
 });

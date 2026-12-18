@@ -15,8 +15,9 @@ CHECK_ONLY=0
 if [[ "${1:-}" == "--check" ]]; then CHECK_ONLY=1; fi
 
 REQUIRED=(DOMAIN CLOUDFLARE_TUNNEL_TOKEN SESSION_SECRET APP_ENCRYPTION_KEY SECRETS_MASTER_KEY ADMIN_EMAIL)
-KNOWN=(DEPLOY_TARGET APP_SUBDOMAIN UI_LANGUAGE LOGIN_METHOD "${REQUIRED[@]}")
+KNOWN=(DEPLOY_TARGET APP_SUBDOMAIN UI_LANGUAGE LOGIN_METHOD SECRETS_KEY_ID SECRETS_PREVIOUS_KEYS "${REQUIRED[@]}")
 
+# BEGIN-LOAD
 # Fill names that are not already set from the intake file.
 if [[ -f "$INTAKE_FILE" ]]; then
   for name in "${KNOWN[@]}"; do
@@ -25,7 +26,17 @@ if [[ -f "$INTAKE_FILE" ]]; then
       if [[ -n "$value" ]]; then export "$name=$value"; fi
     fi
   done
+  # The intake names the Google client values GOOGLE_OAUTH_*; the services read GOOGLE_*.
+  for pair in GOOGLE_CLIENT_ID:GOOGLE_OAUTH_CLIENT_ID GOOGLE_CLIENT_SECRET:GOOGLE_OAUTH_CLIENT_SECRET; do
+    name="${pair%%:*}"
+    source_name="${pair##*:}"
+    if [[ -z "${!name:-}" ]]; then
+      value="$(grep -E "^${source_name}=" "$INTAKE_FILE" | tail -n1 | cut -d= -f2- || true)"
+      if [[ -n "$value" ]]; then export "$name=$value"; fi
+    fi
+  done
 fi
+# END-LOAD
 
 TARGET="${DEPLOY_TARGET:-none}"
 case "$TARGET" in

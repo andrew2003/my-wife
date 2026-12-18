@@ -54,10 +54,10 @@ test("identity receives the Google sign-in settings", () => {
   assert.equal(env.WEB_URL, "https://web.example.test");
 });
 
-test("only identity receives the Google client secret", () => {
+test("only identity and sync (calendar link, ADR 0067) receive the Google client secret", () => {
   const services = config(BASE, signIn);
   for (const [name, service] of Object.entries(services)) {
-    if (name === "identity") continue;
+    if (name === "identity" || name === "sync") continue;
     assert.equal(service.environment?.GOOGLE_CLIENT_SECRET, undefined, name);
   }
 });
@@ -123,4 +123,18 @@ test("budget and schedule reach identity, and schedule reaches notify, by compos
   assert.equal(services.budget.environment.IDENTITY_URL, url("identity"));
   assert.equal(services.schedule.environment.IDENTITY_URL, url("identity"));
   assert.equal(services.schedule.environment.NOTIFY_URL, url("notify"));
+});
+
+test("every service that seals user secrets receives the master key and its rotation values", () => {
+  const services = config(BASE, {
+    SECRETS_MASTER_KEY: "dummy-master-key",
+    SECRETS_KEY_ID: "k2",
+    SECRETS_PREVIOUS_KEYS: "k1:dummy-old",
+  });
+  for (const name of ["identity", "ai", "ingest", "notify", "rules"]) {
+    const env = services[name].environment;
+    assert.equal(env.SECRETS_MASTER_KEY, "dummy-master-key", name);
+    assert.equal(env.SECRETS_KEY_ID, "k2", name);
+    assert.equal(env.SECRETS_PREVIOUS_KEYS, "k1:dummy-old", name);
+  }
 });
