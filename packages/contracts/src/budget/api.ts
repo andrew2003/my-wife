@@ -19,7 +19,13 @@ import {
   WeeklyLimitSchema,
 } from "./entities";
 import { CellValueSchema } from "../sync/api";
-import { AnomalyKindSchema, BankAccountKindSchema, LearnScopeSchema, SurplusTargetSchema } from "./enums";
+import {
+  AnomalyKindSchema,
+  BankAccountKindSchema,
+  CycleStateSchema,
+  LearnScopeSchema,
+  SurplusTargetSchema,
+} from "./enums";
 
 export const CreateCycleDraftRequestSchema = z.object({
   weeks: z.number().int().positive().optional(),
@@ -276,6 +282,75 @@ export const BudgetOverviewResponseSchema = okOrError(
   }),
 );
 export type BudgetOverviewResponse = z.infer<typeof BudgetOverviewResponseSchema>;
+
+/** One category of a closed week or cycle: its limit and net spending, as they were at closing (ADR 0097). */
+export const HistoryCategorySchema = z.object({
+  categoryId: IdSchema,
+  name: z.string().min(1),
+  priority: PrioritySchema,
+  limitVnd: NonNegativeVndSchema,
+  spentVnd: NonNegativeVndSchema,
+});
+export type HistoryCategory = z.infer<typeof HistoryCategorySchema>;
+
+/** Summary of one closed week. `penaltyVnd` is the over-limit deduction; `faultPenaltyVnd` is the rules penalty. */
+export const WeekSummarySchema = z.object({
+  cycleId: IdSchema,
+  cycleSequence: z.number().int().positive(),
+  weekIndex: z.number().int().positive(),
+  firstDay: IsoDateSchema,
+  plannedVnd: NonNegativeVndSchema,
+  spentVnd: NonNegativeVndSchema,
+  overLimitVnd: NonNegativeVndSchema,
+  penaltyVnd: NonNegativeVndSchema,
+  faultPoints: z.number().int().nonnegative(),
+  faultPenaltyVnd: NonNegativeVndSchema,
+  categories: z.array(HistoryCategorySchema),
+});
+export type WeekSummary = z.infer<typeof WeekSummarySchema>;
+
+/** Summary of one cycle: the sum of its closed weeks. */
+export const CycleSummarySchema = z.object({
+  cycleId: IdSchema,
+  sequence: z.number().int().positive(),
+  firstDay: IsoDateSchema,
+  lastDay: IsoDateSchema,
+  state: CycleStateSchema,
+  trial: z.boolean(),
+  weeks: z.number().int().positive(),
+  weeksClosed: z.number().int().nonnegative(),
+  cleanWeeks: z.number().int().nonnegative(),
+  plannedVnd: NonNegativeVndSchema,
+  spentVnd: NonNegativeVndSchema,
+  overLimitVnd: NonNegativeVndSchema,
+  penaltyVnd: NonNegativeVndSchema,
+  faultPoints: z.number().int().nonnegative(),
+  faultPenaltyVnd: NonNegativeVndSchema,
+  categories: z.array(HistoryCategorySchema),
+});
+export type CycleSummary = z.infer<typeof CycleSummarySchema>;
+
+const pagedOf = <T extends z.ZodTypeAny>(item: T) =>
+  okOrError(
+    z.object({
+      items: z.array(item),
+      page: z.number().int().positive(),
+      pageSize: z.number().int().positive(),
+      total: z.number().int().nonnegative(),
+    }),
+  );
+
+/** `GET /budget/history/weeks`, newest week first, paged (ADR 0097). */
+export const BudgetHistoryWeeksResponseSchema = pagedOf(WeekSummarySchema);
+export type BudgetHistoryWeeksResponse = z.infer<typeof BudgetHistoryWeeksResponseSchema>;
+/** `GET /budget/history/cycles`, newest cycle first, paged (ADR 0097). */
+export const BudgetHistoryCyclesResponseSchema = pagedOf(CycleSummarySchema);
+export type BudgetHistoryCyclesResponse = z.infer<typeof BudgetHistoryCyclesResponseSchema>;
+/** `GET /budget/history/export`: the whole history without paging, for the sync export (ADR 0097). */
+export const BudgetHistoryExportResponseSchema = okOrError(
+  z.object({ weeks: z.array(WeekSummarySchema), cycles: z.array(CycleSummarySchema) }),
+);
+export type BudgetHistoryExportResponse = z.infer<typeof BudgetHistoryExportResponseSchema>;
 
 /** A row of the accounts tab of `GET /budget/sheet` (ADR 0080). */
 export const BudgetSheetAccountRowSchema = z.object({
