@@ -130,7 +130,7 @@ describe("unusualRows", () => {
 
   it("names the account of the balance mismatch and offers the suggested category and Bank fee", () => {
     const [, , gap] = rows();
-    expect(gap!.title.params).toEqual({ account: "Spending account" });
+    expect(gap!.title.params).toEqual({ account: "spending account" });
     expect(gap!.actions.map((a) => [a.command, a.primary])).toEqual([
       [{ kind: "gap_category", categoryId: "au" }, true],
       [{ kind: "bank_fee" }, false],
@@ -347,5 +347,29 @@ describe("locale keys", () => {
     expect(keys(vi)).toEqual(keys(en));
     expect(keys(en).length).toBeGreaterThan(30);
     expect(translate("en", "budget.unusual.title")).toBe("Unusual transactions");
+  });
+});
+
+describe("canvas wording", () => {
+  const t = (l: Record<string, string>, key: string, account = "") =>
+    (l[key] ?? "").replace("{account}", account);
+  it("reads the balance title as the canvas does in vi and en", () => {
+    expect(t(vi, "budget.unusual.title.balance", "tài khoản chi tiêu")).toBe(
+      "Số dư tài khoản chi tiêu thấp hơn em tính",
+    );
+    expect(t(en, "budget.unusual.title.balance", "spending account")).toBe(
+      "The spending account balance is lower than I calculated",
+    );
+  });
+  it("uses the canvas English sentences", () => {
+    expect(en["budget.unusual.sub.balance"]).toBe(
+      "Weekly balance check: one receipt is missing. Tell me which category this amount belongs to.",
+    );
+    expect(en["budget.unusual.sub.template"]).toContain(
+      "Please confirm whether I read it correctly.",
+    );
+    expect(en["budget.unusual.sub.template_no_code"]).toContain(
+      "Please confirm whether I read it correctly.",
+    );
   });
 });

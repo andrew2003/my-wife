@@ -1853,7 +1853,7 @@
   "budget.unusual.title.unknown_today": "Khoản chi {time} hôm nay không có mã chuyển khoản",
   "budget.unusual.title.unknown_day": "Khoản chi {time} ngày {date} không có mã chuyển khoản",
   "budget.unusual.title.template.new_layout": "Ngân hàng đổi mẫu email, em đọc lần đầu",
-  "budget.unusual.title.balance": "Số dư tài khoản {account} thấp hơn em tính",
+  "budget.unusual.title.balance": "Số dư {account} thấp hơn em tính",
   "budget.unusual.sub.unknown": "Em không biết xếp vào hạng mục nào.",
   "budget.unusual.sub.template": "Em đọc ra: {memo}, {time} ngày {date}, mã {code}. Anh xác nhận giúp em đọc đúng chưa.",
   "budget.unusual.sub.template_no_code": "Em đọc ra: {memo}, {time} ngày {date}. Anh xác nhận giúp em đọc đúng chưa.",

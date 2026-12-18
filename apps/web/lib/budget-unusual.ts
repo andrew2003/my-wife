@@ -116,7 +116,9 @@ function templateRow(a: Anomaly, zone: string): UnusualRow | null {
 function balanceRow(a: Anomaly, facts: Facts): UnusualRow | null {
   const gap = a.missingReceipt;
   if (!gap) return null;
-  const account = facts.bankAccounts.find((b) => b.id === gap.bankAccountId)?.name ?? "";
+  const rawAccount = facts.bankAccounts.find((b) => b.id === gap.bankAccountId)?.name ?? "";
+  // The sentence puts the account name mid-phrase, so its first letter reads in lower case.
+  const account = rawAccount.charAt(0).toLowerCase() + rawAccount.slice(1);
   const suggested = gap.suggestedCategoryId ? categoryName(facts, gap.suggestedCategoryId) : null;
   const actions: RowAction[] = [];
   if (gap.suggestedCategoryId && suggested !== null)

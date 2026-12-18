@@ -1144,6 +1144,9 @@
   font-size: 15px;
   font-weight: 700;
 }
+.budget-unusual .budget-choice {
+  color: var(--mw-color-primary);
+}
 .budget-unusual-error {
   flex: 1 1 100%;
 }
