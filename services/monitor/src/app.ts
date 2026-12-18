@@ -69,6 +69,8 @@ export type MonitorServiceDeps = ServiceDeps & {
   state?: Partial<MonitorState>;
   /** Monitored blocks that have started, with their day-off and leave facts; none until schedule is wired. */
   listMonitoredBlocks?: (now: Date) => Promise<readonly MonitoredBlock[]>;
+  /** Account state and commitment, so onboarding or unsigned accounts get no `late_start`. */
+  readAccountStanding?: MonitorDeps["readAccountStanding"];
 };
 
 declare module "fastify" {
@@ -127,6 +129,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     readSessionFaults: deps.readSessionFaults,
     readSessionOutcome: deps.readSessionOutcome,
     listMonitoredBlocks: deps.listMonitoredBlocks ?? (async () => []),
+    readAccountStanding: deps.readAccountStanding,
     sendUrgent:
       deps.sendUrgent ??
       (async () => {
