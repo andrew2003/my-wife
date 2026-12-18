@@ -100,6 +100,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   });
   const inbox = deps.inbox ?? new InMemoryInbox();
   const questionStore = deps.questionStore ?? new InMemoryQuestionStore();
+  const chatBots = [deps.telegramBots, deps.discordBots].filter((b) => b !== undefined);
   const questions = new QuestionService({
     store: questionStore,
     clock: { now: deps.now ?? (() => new Date()) },
@@ -117,12 +118,29 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         payload: event.payload,
       } as EventEnvelope);
     },
-    deliver: async (userId, message) => {
+    deliver: async (userId, message, question) => {
       await inbox.add(userId, { message, pendingDigest: false });
-      // Thrown so the question is marked inbox only until a chat channel is wired.
-      throw new Error("no chat channel is configured");
+      for (const bots of chatBots) {
+        if (await bots.deliver(userId, message, question)) return;
+      }
+      // Thrown so the question is marked inbox only: no linked chat, or no chat channel wired.
+      throw new Error("no linked chat channel");
     },
   });
+  // A tap on a button of a linked chat answers the question; the first reply wins.
+  for (const bots of chatBots) {
+    bots.onLinkedUpdate(async (userId, update) => {
+      const reply = await (await bots.channelFor(userId))?.parseReply(update);
+      if (reply?.kind !== "button") return;
+      // A reply from a chat identity other than the linked one is ignored.
+      if (reply.externalId !== (await bots.linkedChatId(userId))) return;
+      await questions.answer(userId, reply.questionId, reply.value, "chat", reply.sentAt, {
+        channel: bots === deps.discordBots ? "discord" : "telegram",
+        externalId: reply.externalId,
+        userId,
+      });
+    });
+  }
   app.decorate("onAsk", async (event: EventEnvelope) => questions.handleEvent(event));
   app.decorate("runQuestionExpiry", async () => questions.expireDue());
   app.decorate("onAnomalyResolved", async (event: EventEnvelope) =>
