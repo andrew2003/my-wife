@@ -1,5 +1,6 @@
 import { parseEvent, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
 import { subject } from "@my-wife/service-kit";
+import { applyTimeZoneSwitch } from "./cycle-week";
 
 export const ONBOARDING_SUBJECT = "onboarding.step_completed";
 export const RECEIPT_SUBJECT = "receipt.parsed";
@@ -75,19 +76,36 @@ export function runOnboardingConsumer(opts: Omit<Parameters<typeof runEventConsu
 export function createSettingsReader(opts: {
   identityUrl: string;
   fetchFn?: typeof fetch;
+  /** The clock at the edge; the zone in force depends on it. Defaults to the system clock. */
+  now?: () => Date;
 }): (userId: string) => Promise<Partial<Record<SettingKey, unknown>>> {
   const doFetch = opts.fetchFn ?? fetch;
+  const now = opts.now ?? (() => new Date());
+  const headers = (userId: string) => ({ headers: { "x-user-id": userId } });
+  /** The latest zone switch-over; any failure means none, as the zone itself is still read. */
+  const readSwitch = async (userId: string): Promise<unknown> => {
+    try {
+      const res = await doFetch(`${opts.identityUrl}/settings/time-zone-switch`, headers(userId));
+      if (!res.ok) return undefined;
+      const body = (await res.json()) as { ok?: boolean; data?: { switch?: unknown } };
+      return body.ok ? body.data?.switch : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   return async (userId) => {
     try {
-      const res = await doFetch(`${opts.identityUrl}/settings`, {
-        headers: { "x-user-id": userId },
-      });
+      const res = await doFetch(`${opts.identityUrl}/settings`, headers(userId));
       if (!res.ok) return {};
       const body = (await res.json()) as { ok?: boolean; data?: { values?: unknown } };
       const values = body.data?.values;
-      return body.ok && values && typeof values === "object"
-        ? (values as Partial<Record<SettingKey, unknown>>)
-        : {};
+      if (!body.ok || !values || typeof values !== "object") return {};
+      // A running week keeps its closing instant: the old zone applies until it has closed.
+      return applyTimeZoneSwitch(
+        values as Partial<Record<SettingKey, unknown>>,
+        await readSwitch(userId),
+        now(),
+      );
     } catch {
       return {};
     }

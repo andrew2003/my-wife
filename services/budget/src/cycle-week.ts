@@ -89,3 +89,55 @@ export function localDayEnd(day: string, timeZone: string = DEFAULT_ZONE): Date 
   }
   return new Date(low);
 }
+
+/** Key under which the budget settings reader carries identity's latest zone switch-over. */
+export const TIME_ZONE_SWITCH_SETTING = "internal.time_zone_switch";
+
+/** The latest time zone switch-over: the running week keeps the old zone until `switchesAt`. */
+export interface TimeZoneSwitch {
+  fromZone: string;
+  toZone: string;
+  /** The closing instant the running week already had, in the old zone. */
+  switchesAt: string;
+}
+
+/** Pure: a well-formed switch-over from untrusted input, or undefined. */
+export function timeZoneSwitchFrom(value: unknown): TimeZoneSwitch | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { fromZone, toZone, switchesAt } = value as Record<string, unknown>;
+  if (typeof fromZone !== "string" || typeof toZone !== "string") return undefined;
+  if (typeof switchesAt !== "string" || Number.isNaN(Date.parse(switchesAt))) return undefined;
+  return { fromZone, toZone, switchesAt };
+}
+
+/**
+ * Pure: the settings with `calendar.time_zone` set to the zone in force at `now`: the old zone
+ * until the running week has closed, the new one after. The switch-over is kept for `weekEndsAt`.
+ */
+export function applyTimeZoneSwitch<T extends Record<string, unknown>>(
+  values: T,
+  value: unknown,
+  now: Date,
+): T {
+  const found = timeZoneSwitchFrom(value);
+  if (!found) return values;
+  const zone = now.getTime() < Date.parse(found.switchesAt) ? found.fromZone : found.toZone;
+  return { ...values, "calendar.time_zone": zone, [TIME_ZONE_SWITCH_SETTING]: found };
+}
+
+/**
+ * Pure: the first instant after the week whose last local day is `lastDay`. A week that a zone
+ * change found running ends at the instant it already had; any other week ends in `timeZone`.
+ */
+export function weekEndsAt(
+  lastDay: string,
+  timeZone: string,
+  settings: Record<string, unknown>,
+): string {
+  const found = timeZoneSwitchFrom(settings[TIME_ZONE_SWITCH_SETTING]);
+  if (found) {
+    const oldEnd = localDayEnd(lastDay, found.fromZone).getTime() + 1;
+    if (oldEnd === Date.parse(found.switchesAt)) return new Date(oldEnd).toISOString();
+  }
+  return new Date(localDayEnd(lastDay, timeZone).getTime() + 1).toISOString();
+}
