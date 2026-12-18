@@ -629,3 +629,22 @@ export function mountMonitorJobs(runner: Runner, clock: JobClock, intervalMs: nu
 export function mountSleepJob(runner: Runner, clock: JobClock, intervalMs: number): number {
   return clock.scheduleEvery(intervalMs, () => runner.runSleepJob(clock.now()));
 }
+
+/**
+ * Runs the budget tick of the deployed service on the shared clock: owed events and deferred
+ * week closes are retried first, then the cycles whose end has passed are closed. A failure is
+ * reported and the next tick runs as usual.
+ */
+export function mountBudgetTick(
+  runner: Runner,
+  clock: JobClock,
+  intervalMs: number,
+  onError: (err: unknown) => void,
+): number {
+  return clock.scheduleEvery(intervalMs, () =>
+    runner
+      .runOwedEventRetryJob(clock.now())
+      .then(() => runner.runCycleCloseJob(clock.now()))
+      .catch(onError),
+  );
+}

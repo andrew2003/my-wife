@@ -51,7 +51,7 @@ import { seedDemoSetupServices } from "./demo-setup";
 import { DEMO_USER_ID } from "./demo-state";
 import { submitDemoBalanceSnapshots } from "./demo-unusual";
 import { seedE2eSession } from "./e2e-session";
-import { startAll, type Runner } from "./runner";
+import { mountBudgetTick, startAll, type Runner } from "./runner";
 
 const config = loadConfig({
   SESSION_SECRET: "dev-only-secret-dev-only-secret-0000",
@@ -235,16 +235,21 @@ const unknownDeadlines = process.env.DEV_RUNNER_NO_REDIS
           console.error(JSON.stringify({ msg, error: String((details as { err?: unknown }).err) })),
       },
     });
-// As the tick in budget's main.ts: a cycle whose end has passed is closed (spec 10 section 3).
-const cycleCloseTimer = setInterval(() => {
-  // As in budget's main.ts: owed events and deferred week closes first, then the cycle close.
-  runner
-    .runOwedEventRetryJob(now())
-    .then(() => runner.runCycleCloseJob(now()))
-    .catch((err: unknown) =>
-      console.error(JSON.stringify({ msg: "cycle close failed", error: String(err) })),
-    );
-}, 60_000);
+// As the tick in budget's main.ts: owed events and deferred week closes are retried first, then
+// a cycle whose end has passed is closed (spec 10 sections 3 and 8).
+let cycleCloseTimer: ReturnType<typeof setInterval> | undefined;
+mountBudgetTick(
+  runner,
+  {
+    now,
+    scheduleEvery: (intervalMs, job) => {
+      cycleCloseTimer = setInterval(() => void job(), intervalMs);
+      return 0;
+    },
+  },
+  60_000,
+  (err) => console.error(JSON.stringify({ msg: "cycle close failed", error: String(err) })),
+);
 if (demoLogin) {
   // The gap of the balance check lives in the budget service, so it is submitted once it runs.
   const record = await budgetStore.find(DEMO_USER_ID);
