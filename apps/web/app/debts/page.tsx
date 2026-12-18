@@ -1,15 +1,8 @@
-import { DebtsScreen } from "../../components/debts-screen";
-import { translate } from "../../lib/i18n";
-import { getRequestContext } from "../../lib/request-context";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function DebtsPage() {
-  const { locale } = await getRequestContext();
-  return (
-    <main>
-      <h1>{translate(locale, "debts.title")}</h1>
-      <DebtsScreen locale={locale} />
-    </main>
-  );
+/** The debts are edited in one place: the Debts tab of the budget. */
+export default function DebtsPage(): never {
+  return redirect("/budget?tab=debts");
 }

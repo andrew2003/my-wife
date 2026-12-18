@@ -417,6 +417,57 @@
   gap: 12px;
 }
 
+/* Debts tab */
+.budget-debts {
+  gap: 12px;
+}
+.budget-debt-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--mw-color-soft);
+}
+.budget-debt-form .budget-choices {
+  flex: none;
+}
+.budget-choice[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.budget-debt-fields {
+  display: grid;
+  align-self: stretch;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px;
+}
+.budget-debt-save-off {
+  border-style: dashed;
+  color: var(--mw-color-muted);
+  cursor: default;
+}
+.budget-list-debts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: scroll;
+  padding-right: 8px;
+}
+.budget-debt-row .budget-chip-ok,
+.budget-debt-row .budget-chip-late {
+  align-self: center;
+}
+.budget-debt-left {
+  min-width: 110px;
+  text-align: right;
+}
+.budget-debt-error {
+  flex: 1 1 100%;
+}
+
 @media (max-width: 900px) {
   .budget-tile,
   .budget-card {
