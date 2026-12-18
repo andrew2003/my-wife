@@ -27,6 +27,8 @@ export const monitorEvents = {
     overlapsOutage: z.boolean(),
     /** Per-routine weight (`routine.commit.<routine>`); wins over the global weight. */
     weight: z.number().int().nonnegative().optional(),
+    /** The focus session the signal came from, so rules can list faults by session. */
+    sessionId: IdSchema.optional(),
   }),
   "reason.given": z.object({
     ticketId: IdSchema,

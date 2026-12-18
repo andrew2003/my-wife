@@ -38,6 +38,7 @@ import {
   type MonitorDeps,
   type MonitorState,
 } from "./monitoring";
+import { summarizeSession } from "./session-summary";
 import { followScheduleSession } from "./schedule-sessions";
 import {
   answerTaper,
@@ -61,6 +62,8 @@ export type MonitorServiceDeps = ServiceDeps & {
   listOutages?: (userId: string) => Promise<readonly Outage[]>;
   /** Asks schedule whether a focus session still runs (`GET /sessions/:id` in production). */
   readFocusSession?: MonitorDeps["readFocusSession"];
+  /** Faults of one focus session from rules (`GET /faults?sessionId=`); the summary is unavailable without it. */
+  readSessionFaults?: MonitorDeps["readSessionFaults"];
   /** Storage ports; in memory until the Drizzle stores land. */
   state?: Partial<MonitorState>;
   /** Monitored blocks that have started, with their day-off and leave facts; none until schedule is wired. */
@@ -120,6 +123,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     locale: config.uiLanguage,
     listOutages: deps.listOutages ?? (async () => []),
     readFocusSession: deps.readFocusSession,
+    readSessionFaults: deps.readSessionFaults,
     listMonitoredBlocks: deps.listMonitoredBlocks ?? (async () => []),
     sendUrgent:
       deps.sendUrgent ??
@@ -192,6 +196,22 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     const s = await endMonitoring(monitor, userId, (req.params as { id: string }).id);
     if (!s) return fail(reply, 404, "monitor.session_not_found");
     return { ok: true, data: { sessionId: s.id, endedAt: s.endedAt } };
+  });
+
+  app.get("/sessions/:id/summary", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "monitor.unauthenticated");
+    const id = (req.params as { id: string }).id;
+    if (!monitor.state.sessions.get(userId, id))
+      return fail(reply, 404, "monitor.session_not_found");
+    try {
+      if (!monitor.readSessionFaults) throw new Error("rules is not wired");
+      const data = await summarizeSession(monitor, userId, id, monitor.readSessionFaults);
+      return data ? { ok: true, data } : fail(reply, 404, "monitor.session_not_found");
+    } catch (err) {
+      req.log.warn({ err }, "session summary unavailable");
+      return fail(reply, 503, "monitor.summary_unavailable");
+    }
   });
 
   app.get("/tickets/open", async (req, reply) => {

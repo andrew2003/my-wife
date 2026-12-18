@@ -92,6 +92,7 @@ describe("heartbeat gap check", () => {
       reasonRef: null,
       reasonKind: null,
       overlapsOutage: false,
+      sessionId: tickets[0]?.sessionId,
     });
     expect(faults[0]?.id).toBe(`fault-detected-${tickets[0]?.signalRef}`);
     await s.app.runGapCheck(at(5 + DEFAULT_GAP + 10));
@@ -350,6 +351,7 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
       reasonRef: null,
       reasonKind: null,
       overlapsOutage: false,
+      sessionId: s.ticket.sessionId,
     });
     s.setNow(DEFAULT_GAP + SILENT + 40);
     const late = await s.call("/reasons", { ticketId: s.ticket.id, kind: "other" });

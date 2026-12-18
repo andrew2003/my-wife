@@ -482,7 +482,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const query = req.query as { limit?: string; cursor?: string };
+    const query = req.query as { limit?: string; cursor?: string; sessionId?: string };
     let limit = FAULTS_DEFAULT_PAGE;
     if (query.limit !== undefined) {
       if (!/^\d+$/.test(query.limit) || Number(query.limit) < 1) {
@@ -496,6 +496,20 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       if (!CURSOR_PATTERN.test(after)) {
         return reply.code(400).send({ ok: false, error: { code: "invalid_cursor" } });
       }
+    }
+    const sessionId = query.sessionId;
+    if (sessionId !== undefined && sessionId !== "") {
+      // One session has few faults: walk the pages and keep the matching ones.
+      const faults: ReturnType<typeof toPublicFault>[] = [];
+      let cursor = after;
+      for (;;) {
+        const page = await faultStore.listPage(userId, FAULTS_MAX_PAGE, cursor);
+        for (const item of page.items)
+          if (item.sessionId === sessionId) faults.push(toPublicFault(item));
+        if (page.next === null) break;
+        cursor = page.next;
+      }
+      return { ok: true, data: { faults, nextCursor: null } };
     }
     const page = await faultStore.listPage(userId, limit, after);
     const faults = page.items.map(toPublicFault);
