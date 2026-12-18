@@ -6,6 +6,7 @@
  */
 import {
   ACCOUNT_CODE_PATTERN,
+  BANKS,
   UNASSIGNED_ACCOUNT_ID,
   type BankAccount,
   type UpdateBankAccountRequest,
@@ -92,8 +93,12 @@ const allCategories = (record: SampleBudgetRecord) => [
   ...(record.nextDraft?.categories ?? []),
 ];
 
-const holdsCategories = (record: SampleBudgetRecord, accountId: string): boolean =>
-  allCategories(record).some((c) => c.bankAccountId === accountId);
+/** Whether a category of the current cycle holds the account; the next draft does not count. */
+const currentHolds = (record: SampleBudgetRecord, accountId: string): boolean =>
+  record.categories.some((c) => c.bankAccountId === accountId);
+
+/** A BIN is known when it is in the bank list of ADR 0075. */
+const isKnownBin = (bin: string): boolean => BANKS.some((b) => b.bin === bin);
 
 /** Why `code` cannot be the code of the account `accountId`, or undefined when it can. */
 function codeProblem(
@@ -116,6 +121,7 @@ export function addAccount(
 ): AccountChangeResult {
   const { accountNumber } = input;
   if (accountNumber === undefined) return fail("account_invalid", "accountNumber");
+  if (!isKnownBin(input.bankBin)) return fail("account_invalid", "bankBin");
   const code = input.code.toUpperCase();
   const problem = codeProblem(record, code, undefined);
   if (problem) return fail(problem, "code");
@@ -171,6 +177,10 @@ export function updateAccount(
     code: input.code.toUpperCase(),
     accountNumber: input.accountNumber ?? account.accountNumber,
   };
+  // An unchanged BIN is kept as it is, so a sample account stays editable.
+  if (next.bankBin !== account.bankBin && !isKnownBin(next.bankBin)) {
+    return fail("account_invalid", "bankBin");
+  }
   // An unchanged code is kept as it is, whatever rule it was created under.
   if (next.code !== account.code.toUpperCase()) {
     const problem = codeProblem(record, next.code, accountId);
@@ -178,7 +188,7 @@ export function updateAccount(
   }
   const changed = FIELDS.filter((f) => next[f] !== account[f]);
   if (changed.length === 0) return { ok: true, account };
-  if (holdsCategories(record, accountId)) {
+  if (currentHolds(record, accountId)) {
     const { state } = record.cycle;
     if (changed.includes("kind") && state !== "draft") return fail("account_locked", "kind");
     // The funding memo the user was told to type holds the code.
@@ -208,7 +218,8 @@ export function deleteAccount(
 ): AccountChangeResult {
   const account = record.accounts.find((a) => a.id === accountId);
   if (!account) return fail("account_not_found");
-  if (holdsCategories(record, accountId)) return fail("account_holds_categories");
+  // Categories of the next draft are not approved yet: they fall back to another account below.
+  if (currentHolds(record, accountId)) return fail("account_holds_categories");
   const inUse = [...record.transactions, ...record.fundings, ...record.pendingLegs].some(
     (r) => r.bankAccountId === accountId,
   );
@@ -216,6 +227,18 @@ export function deleteAccount(
     return fail("account_in_use");
   }
   record.accounts = record.accounts.filter((a) => a.id !== accountId);
+  const fallback = record.accounts.find((a) => a.kind === "spending") ?? record.accounts[0];
+  for (const c of record.nextDraft?.categories ?? []) {
+    if (c.bankAccountId !== accountId) continue;
+    c.bankAccountId = fallback?.id ?? UNASSIGNED_ACCOUNT_ID;
+    record.audit.push(
+      entry(record, at, "category_account_changed", {
+        categoryId: c.id,
+        from: accountId,
+        to: c.bankAccountId,
+      }),
+    );
+  }
   record.audit.push(
     entry(record, at, "account_deleted", {
       accountId,
