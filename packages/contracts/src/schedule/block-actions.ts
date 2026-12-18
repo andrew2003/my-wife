@@ -71,3 +71,12 @@ export const LEAVE_ERROR_CODES = [
   "schedule.leave_limit_reached",
 ] as const;
 export const LeaveLimitDetailsSchema = z.object({ limit: z.number().int().nonnegative() });
+
+/**
+ * The focus session routes of schedule (ADR 0091): `GET /sessions/active?taskId=`,
+ * `GET /sessions/:id` and `POST /sessions/:id/stop` (no body). Refusal: 404
+ * `schedule.session_not_found`; `active` answers it when the task has no running session.
+ */
+export const ActiveSessionResponseSchema = okOrError(z.object({ session: SessionViewSchema }));
+export const GetSessionResponseSchema = ActiveSessionResponseSchema;
+export const StopSessionResponseSchema = ActiveSessionResponseSchema;
