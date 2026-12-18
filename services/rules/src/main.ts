@@ -1,7 +1,7 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
-import { openFaultStore } from "./drizzle-faults";
+import { openRulesStores } from "./drizzle-stores";
 import { startFaultConsumer } from "./fault-stream";
 import { createProductionDeps } from "./production";
 
@@ -10,10 +10,10 @@ const FAULT_JOB_TICK_MS = 60_000;
 
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
-const ledger = await openFaultStore(config.databaseUrl);
+const records = await openRulesStores(config.databaseUrl);
 const app = await createApp(
   config,
-  createProductionDeps({ config, env: process.env, nats, faultStore: ledger.store }),
+  createProductionDeps({ config, env: process.env, nats, stores: records.stores }),
 );
 const faults = await startFaultConsumer({
   nats,
@@ -39,6 +39,6 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
       .then(() => faultJob)
       .then(() => app.close())
       .then(() => nats.drain())
-      .then(() => ledger.close());
+      .then(() => records.close());
   });
 }

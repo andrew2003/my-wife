@@ -8,6 +8,7 @@ import {
   type FaultSettings,
   type FaultStore,
 } from "./fault";
+import type { Awaitable } from "./keyed-queue";
 
 const DAY_MS = 24 * 3_600_000;
 const MB = 1024 * 1024;
@@ -221,10 +222,11 @@ export type EvidenceRecord = {
 };
 
 export interface EvidenceStore {
-  put(record: EvidenceRecord): void;
-  listByFault(userId: string, faultId: string): readonly EvidenceRecord[];
-  all(): readonly EvidenceRecord[];
-  delete(id: string): void;
+  put(record: EvidenceRecord): Awaitable<void>;
+  listByFault(userId: string, faultId: string): Awaitable<readonly EvidenceRecord[]>;
+  /** Every stored file of every user, for the purge job; the bytes are not needed. */
+  all(): Awaitable<readonly Pick<EvidenceRecord, "id" | "userId" | "faultId">[]>;
+  delete(userId: string, id: string): Awaitable<void>;
 }
 
 export class InMemoryEvidenceStore implements EvidenceStore {
@@ -238,7 +240,7 @@ export class InMemoryEvidenceStore implements EvidenceStore {
   all() {
     return [...this.records.values()];
   }
-  delete(id: string) {
+  delete(_userId: string, id: string) {
     this.records.delete(id);
   }
 }
@@ -340,14 +342,15 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         uploadedAt: now.toISOString(),
         sealed: sealBytes(deps.sealKey!, clear[i]!, aad(userId, p.id)),
       }));
+      // Stored first: a crash must not leave a fault under review without its files.
+      for (const r of records) await deps.store.put(r);
       const answered = await deps.faults.answer(
         userId,
         faultId,
         { reasonRef: input.reasonRef, evidenceCount: records.length },
         now,
       );
-      if (!answered.ok) return answered;
-      for (const r of records) deps.store.put(r);
+      if (!answered.ok) for (const r of records) await deps.store.delete(userId, r.id);
       return answered;
     },
 
@@ -381,7 +384,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
           weightSnapshot: fault.weightSnapshot,
           timeSpan: span,
           recordedFacts,
-          evidence: deps.store.listByFault(userId, faultId).map((r) => ({
+          evidence: (await deps.store.listByFault(userId, faultId)).map((r) => ({
             kind: r.kind,
             startAt: new Date(r.startAt),
             endAt: r.endAt ? new Date(r.endAt) : null,
@@ -396,12 +399,12 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
     /** Deletes files `evidence.retention_days` after their fault is final. Returns the count. */
     async purge(now: Date): Promise<number> {
       let deleted = 0;
-      for (const r of deps.store.all()) {
+      for (const r of await deps.store.all()) {
         const at = await finalAt(r.userId, r.faultId);
         if (at === null) continue;
         const { retentionDays } = await readSettings(r.userId);
         if (now.getTime() >= at + retentionDays * DAY_MS) {
-          deps.store.delete(r.id);
+          await deps.store.delete(r.userId, r.id);
           deleted++;
         }
       }

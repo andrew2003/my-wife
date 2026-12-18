@@ -6,6 +6,7 @@ import {
   type EventPayload,
 } from "@my-wife/contracts";
 import type { ContractStore } from "./contract";
+import { createKeyedQueue, type Awaitable } from "./keyed-queue";
 import {
   allocatePenaltySource,
   computeWithdrawalPenalty,
@@ -128,14 +129,18 @@ export type PenaltyPayment = {
 };
 
 export interface PenaltyStore {
-  /** Synchronously inserts the entry with its audit record unless (user, sourceKey) exists. */
-  insertOnce(userId: string, entry: PenaltyLedgerEntry, audit: PenaltyAuditRecord): boolean;
-  findBySource(userId: string, sourceKey: string): PenaltyLedgerEntry | undefined;
-  claimOwedEvent(userId: string, sourceKey: string): PenaltyLedgerEntry | undefined;
-  releaseEventClaim(penaltyId: string): void;
-  markEventPublished(penaltyId: string, at: string): void;
+  /** Atomically inserts the entry with its audit record unless (user, sourceKey) exists. */
+  insertOnce(
+    userId: string,
+    entry: PenaltyLedgerEntry,
+    audit: PenaltyAuditRecord,
+  ): Awaitable<boolean>;
+  findBySource(userId: string, sourceKey: string): Awaitable<PenaltyLedgerEntry | undefined>;
+  claimOwedEvent(userId: string, sourceKey: string): Awaitable<PenaltyLedgerEntry | undefined>;
+  releaseEventClaim(userId: string, penaltyId: string): Awaitable<void>;
+  markEventPublished(userId: string, penaltyId: string, at: string): Awaitable<void>;
   /**
-   * Synchronously moves a `due` entry to `paid` with its audit record, unless the entry is not
+   * Atomically moves a `due` entry to `paid` with its audit record, unless the entry is not
    * `due` or the bank reference was already used by the user. Returns the paid entry.
    */
   markPaid(
@@ -143,9 +148,9 @@ export interface PenaltyStore {
     penaltyId: string,
     payment: PenaltyPayment,
     audit: PenaltyAuditRecord,
-  ): PenaltyLedgerEntry | undefined;
+  ): Awaitable<PenaltyLedgerEntry | undefined>;
   /**
-   * Synchronously moves a `suspended` entry to `due` with its audit record and re-arms its owed
+   * Atomically moves a `suspended` entry to `due` with its audit record and re-arms its owed
    * event, so `penalty.issued` follows. Returns undefined when the entry is not `suspended`.
    */
   markDue(
@@ -153,9 +158,9 @@ export interface PenaltyStore {
     penaltyId: string,
     dueDate: string,
     audit: PenaltyAuditRecord,
-  ): PenaltyLedgerEntry | undefined;
+  ): Awaitable<PenaltyLedgerEntry | undefined>;
   /**
-   * Synchronously raises the amount of an unpaid entry with its audit record. Returns undefined
+   * Atomically raises the amount of an unpaid entry with its audit record. Returns undefined
    * when the entry is `paid` or the amount is not larger: an amount is never lowered here.
    */
   raiseAmount(
@@ -163,14 +168,14 @@ export interface PenaltyStore {
     penaltyId: string,
     raise: { amountVnd: number; dueDate: string },
     audit: PenaltyAuditRecord,
-  ): PenaltyLedgerEntry | undefined;
+  ): Awaitable<PenaltyLedgerEntry | undefined>;
   /** Adds an audit record to an entry without changing its money or status. */
-  addAudit(userId: string, audit: PenaltyAuditRecord): void;
-  claimPaidEvent(userId: string, penaltyId: string): PenaltyLedgerEntry | undefined;
-  releasePaidEventClaim(penaltyId: string): void;
-  markPaidEventPublished(penaltyId: string, at: string): void;
-  list(userId: string): readonly PenaltyLedgerEntry[];
-  audit(userId: string): readonly PenaltyAuditRecord[];
+  addAudit(userId: string, audit: PenaltyAuditRecord): Awaitable<void>;
+  claimPaidEvent(userId: string, penaltyId: string): Awaitable<PenaltyLedgerEntry | undefined>;
+  releasePaidEventClaim(userId: string, penaltyId: string): Awaitable<void>;
+  markPaidEventPublished(userId: string, penaltyId: string, at: string): Awaitable<void>;
+  list(userId: string): Awaitable<readonly PenaltyLedgerEntry[]>;
+  audit(userId: string): Awaitable<readonly PenaltyAuditRecord[]>;
 }
 
 /** Entries are frozen; a status change replaces the entry and adds an audit record. */
@@ -202,11 +207,11 @@ export class InMemoryPenaltyStore implements PenaltyStore {
     row.eventClaimed = true;
     return row.entry;
   }
-  releaseEventClaim(penaltyId: string) {
+  releaseEventClaim(_userId: string, penaltyId: string) {
     for (const list of this.rows.values())
       for (const r of list) if (r.entry.id === penaltyId) r.eventClaimed = false;
   }
-  markEventPublished(penaltyId: string, at: string) {
+  markEventPublished(_userId: string, penaltyId: string, at: string) {
     for (const list of this.rows.values())
       for (const r of list) if (r.entry.id === penaltyId) r.eventPublishedAt = at;
   }
@@ -278,11 +283,11 @@ export class InMemoryPenaltyStore implements PenaltyStore {
     row.paidEventClaimed = true;
     return row.entry;
   }
-  releasePaidEventClaim(penaltyId: string) {
+  releasePaidEventClaim(_userId: string, penaltyId: string) {
     for (const list of this.rows.values())
       for (const r of list) if (r.entry.id === penaltyId) r.paidEventClaimed = false;
   }
-  markPaidEventPublished(penaltyId: string, at: string) {
+  markPaidEventPublished(_userId: string, penaltyId: string, at: string) {
     for (const list of this.rows.values())
       for (const r of list) if (r.entry.id === penaltyId) r.paidEventPublishedAt = at;
   }
@@ -300,9 +305,9 @@ export type PenaltyServiceDeps = {
   /** Source of the signed contract carried by new entries; entries get null when absent. */
   contractStore?: Pick<ContractStore, "findSigned">;
   /** Contract id of the user's open cycle; used by entries that carry no cycle id. */
-  currentContractId?: (userId: string, now: Date) => string | null;
+  currentContractId?: (userId: string, now: Date) => Awaitable<string | null>;
   /** Contract id in force at a past instant; used to date withdrawal entries. */
-  contractIdAt?: (userId: string, at: Date) => string | null;
+  contractIdAt?: (userId: string, at: Date) => Awaitable<string | null>;
   publish?: (event: EventEnvelope) => void | Promise<void>;
   /** Penalty settings in force for the user; registry defaults when absent. */
   readSettings?: (userId: string) => Promise<PenaltySettings>;
@@ -361,6 +366,13 @@ export function settledAmountVnd(
   return next && paidVnd >= next.fromVnd ? next.fromVnd : undefined;
 }
 
+export type MonitoringInput = {
+  sourceKey: string;
+  amountVnd: number;
+  transferCode: string;
+  detail: Record<string, unknown>;
+};
+
 export type PaymentResult = { status: "paid"; duplicate: false } | { status: "ignored" };
 
 export type OverspendResult =
@@ -377,7 +389,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     (async (_u, r) => `MW-PH-C${r.cycleId.slice(0, 8)}W${r.weekIndex}-${r.categoryId.slice(0, 8)}`);
 
   async function emitOwed(userId: string, sourceKey: string, now: Date): Promise<void> {
-    const e = deps.store.claimOwedEvent(userId, sourceKey);
+    const e = await deps.store.claimOwedEvent(userId, sourceKey);
     if (!e) return;
     const base = { userId, schemaVersion: EVENT_SCHEMA_VERSION, occurredAt: now.toISOString() };
     const ref = { penaltyId: e.id, source: e.source, amountVnd: e.amountVnd };
@@ -402,9 +414,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
           };
     try {
       await deps.publish?.(event as EventEnvelope);
-      deps.store.markEventPublished(e.id, now.toISOString());
+      await deps.store.markEventPublished(userId, e.id, now.toISOString());
     } catch (err) {
-      deps.store.releaseEventClaim(e.id);
+      await deps.store.releaseEventClaim(userId, e.id);
       deps.onPublishError?.(err);
     }
   }
@@ -427,21 +439,19 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     now: Date,
   ): Promise<void> {
     if (!deps.debtStore || !deps.readWantList) return;
-    const earlier = () => deps.debtStore!.list(userId).filter((r) => r.penaltyId === entry.id);
-    const open = () => entry.amountVnd - earlier().reduce((sum, r) => sum + r.penaltyVnd, 0);
-    if (earlier().length > 0 && open() <= 0) return;
-    const wants = await deps.readWantList(userId, ref);
-    // Read again: another delivery may have allocated while the want list was read.
-    const isRaise = earlier().length > 0;
-    const newVnd = open();
+    // The caller holds the user's queue, so no other allocation runs in between.
+    const earlier = (await deps.debtStore.list(userId)).filter((r) => r.penaltyId === entry.id);
+    const isRaise = earlier.length > 0;
+    const newVnd = entry.amountVnd - earlier.reduce((sum, r) => sum + r.penaltyVnd, 0);
     if (isRaise && newVnd <= 0) return;
-    const carriedInVnd = deps.debtStore.balance(userId);
+    const wants = await deps.readWantList(userId, ref);
+    const carriedInVnd = await deps.debtStore.balance(userId);
     const result = allocatePenaltySource({
       penaltyVnd: newVnd + carriedInVnd,
       wants,
       order,
     });
-    deps.debtStore.insertOnce(userId, {
+    await deps.debtStore.insertOnce(userId, {
       id: newId(),
       penaltyId: entry.id,
       at: now.toISOString(),
@@ -454,7 +464,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
   }
 
   async function emitPaid(userId: string, penaltyId: string, now: Date): Promise<void> {
-    const e = deps.store.claimPaidEvent(userId, penaltyId);
+    const e = await deps.store.claimPaidEvent(userId, penaltyId);
     if (!e) return;
     try {
       await deps.publish?.({
@@ -470,9 +480,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
           transactionId: e.paymentTransactionId!,
         } satisfies EventPayload<"penalty.paid">,
       } as EventEnvelope);
-      deps.store.markPaidEventPublished(e.id, now.toISOString());
+      await deps.store.markPaidEventPublished(userId, e.id, now.toISOString());
     } catch (err) {
-      deps.store.releasePaidEventClaim(e.id);
+      await deps.store.releasePaidEventClaim(userId, e.id);
       deps.onPublishError?.(err);
     }
   }
@@ -482,17 +492,17 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
    * same entry, with the percent and need mode in force when it was created. A paid entry is
    * closed: the larger amount is only audited, once, and no more money is asked for.
    */
-  function raiseOverspend(
+  async function raiseOverspend(
     userId: string,
     entry: PenaltyLedgerEntry,
     event: EventEnvelope,
     current: PenaltySettings,
     now: Date,
-  ): PenaltyLedgerEntry {
+  ): Promise<PenaltyLedgerEntry> {
     const p = event.payload as EventPayload<"overspend.detected">;
-    const created = deps.store
-      .audit(userId)
-      .find((a) => a.penaltyId === entry.id && a.action === "penalty.created")?.detail;
+    const created = (await deps.store.audit(userId)).find(
+      (a) => a.penaltyId === entry.id && a.action === "penalty.created",
+    )?.detail;
     const result = computeOverspendPenalty(p, {
       ...current,
       overspendPercent: (created?.percent as number | undefined) ?? current.overspendPercent,
@@ -514,49 +524,64 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       },
     };
     if (entry.status === "paid") {
-      const noted = deps.store
-        .audit(userId)
-        .some(
-          (a) =>
-            a.penaltyId === entry.id &&
-            a.action === "penalty.raise_skipped" &&
-            a.detail.toVnd === result.penaltyVnd,
-        );
-      if (!noted) deps.store.addAudit(userId, audit);
-      return deps.store.findBySource(userId, entry.sourceKey)!;
+      const noted = (await deps.store.audit(userId)).some(
+        (a) =>
+          a.penaltyId === entry.id &&
+          a.action === "penalty.raise_skipped" &&
+          a.detail.toVnd === result.penaltyVnd,
+      );
+      if (!noted) await deps.store.addAudit(userId, audit);
+      return (await deps.store.findBySource(userId, entry.sourceKey))!;
     }
     // The user gets the full payment window again for the larger amount.
     const dueDate = new Date(
       Math.max(Date.parse(entry.dueDate), now.getTime() + dueDays * DAY_MS),
     ).toISOString();
-    const raised = deps.store.raiseAmount(
+    const raised = await deps.store.raiseAmount(
       userId,
       entry.id,
       { amountVnd: result.penaltyVnd, dueDate },
       audit,
     );
-    if (!raised) return entry;
-    if (raised.status === "suspended") {
-      deps.trialStore.setSuspendedAmount(userId, raised.id, raised.amountVnd);
-    }
-    return raised;
+    return raised ?? entry;
   }
+
+  const oneAtATime = createKeyedQueue();
+
+  async function addToTrial(userId: string, e: PenaltyLedgerEntry): Promise<void> {
+    if (e.status !== "suspended") return;
+    await deps.trialStore.addSuspended(userId, [
+      { id: e.id, source: e.source, amountVnd: e.amountVnd },
+    ]);
+  }
+
+  /**
+   * Brings the trial ledger in step with an existing entry, so a crash between the two writes
+   * cannot leave a suspended penalty that the trial never settles.
+   */
+  async function repairTrial(userId: string, e: PenaltyLedgerEntry): Promise<void> {
+    if (e.status !== "suspended") return;
+    await addToTrial(userId, e);
+    await deps.trialStore.setSuspendedAmount(userId, e.id, e.amountVnd);
+  }
+
+  const repeated = (e: PenaltyLedgerEntry): OverspendResult => ({
+    status: e.status === "suspended" ? "suspended" : "due",
+    warnOnly: false,
+    amountVnd: e.amountVnd,
+    duplicate: true,
+  });
 
   /** Redelivery or a later report for a week that already has its penalty. */
   async function onExistingOverspend(
     userId: string,
-    sourceKey: string,
+    existing: PenaltyLedgerEntry,
     event: EventEnvelope,
     now: Date,
   ): Promise<OverspendResult> {
     const settings = await readSettings(userId);
-    const entry = raiseOverspend(
-      userId,
-      deps.store.findBySource(userId, sourceKey)!,
-      event,
-      settings,
-      now,
-    );
+    const entry = await raiseOverspend(userId, existing, event, settings, now);
+    await repairTrial(userId, entry);
     await recordSources(
       userId,
       entry,
@@ -564,13 +589,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       settings.wantDeductionOrder ?? [],
       now,
     );
-    await emitOwed(userId, sourceKey, now);
-    return {
-      status: entry.status === "suspended" ? "suspended" : "due",
-      warnOnly: false,
-      amountVnd: entry.amountVnd,
-      duplicate: true,
-    };
+    return repeated(entry);
   }
 
   return {
@@ -582,68 +601,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
      */
     async onReceiptParsed(event: EventEnvelope, now: Date): Promise<PaymentResult> {
       const { userId } = event;
-      const p = event.payload as EventPayload<"receipt.parsed">;
-      const memo = normalizeMemo(p.memo);
-      let match: PenaltyLedgerEntry | undefined;
-      let owedVnd = 0;
-      if (
-        p.direction === "in" &&
-        memo !== "" &&
-        (await isPenaltySavings(userId, p.bankAccountHint))
-      ) {
-        let best = 0;
-        for (const e of deps.store.list(userId)) {
-          const code = normalizeMemo(e.transferCode);
-          const settles = settledAmountVnd(e, p.amountVnd, p.occurredAt);
-          if (
-            e.status === "due" &&
-            code !== "" &&
-            settles !== undefined &&
-            memo.includes(code) &&
-            code.length > best
-          ) {
-            match = e;
-            owedVnd = settles;
-            best = code.length;
-          }
-        }
-      }
-      if (!match) {
-        // A receipt already booked may still owe its event after a failed publish.
-        const paid = deps.store
-          .list(userId)
-          .find((e) => e.paymentTransactionId === p.receiptId && e.status === "paid");
-        if (paid) await emitPaid(userId, paid.id, now);
-        return { status: "ignored" };
-      }
-      const audit: PenaltyAuditRecord = {
-        id: newId(),
-        penaltyId: match.id,
-        action: "penalty.paid",
-        at: now.toISOString(),
-        detail: {
-          sourceEventId: event.id,
-          receiptId: p.receiptId,
-          bankTransactionRef: p.bankTransactionRef,
-          paidVnd: p.amountVnd,
-          penaltyVnd: owedVnd,
-          ...(owedVnd < match.amountVnd ? { raisedToVnd: match.amountVnd } : {}),
-          transferCode: match.transferCode,
-        },
-      };
-      const paid = deps.store.markPaid(
-        userId,
-        match.id,
-        {
-          bankTransactionRef: p.bankTransactionRef,
-          transactionId: p.receiptId,
-          amountVnd: owedVnd,
-        },
-        audit,
-      );
-      if (!paid) return { status: "ignored" };
-      await emitPaid(userId, paid.id, now);
-      return { status: "paid", duplicate: false };
+      const { result, penaltyId } = await oneAtATime(userId, () => pay(event, now));
+      if (penaltyId) await emitPaid(userId, penaltyId, now);
+      return result;
     },
 
     /**
@@ -653,29 +613,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
      */
     async onTrialSettled(userId: string, lines: SettlementLine[], now: Date): Promise<void> {
       for (const line of lines) {
-        const entry = deps.store.list(userId).find((e) => e.id === line.entryId);
-        if (!entry) continue;
-        const lastInstallment = Math.max(
-          0,
-          ...line.installments.map((i) => Date.parse(i.dueDate)).filter(Number.isFinite),
-        );
-        const dueDate = new Date(
-          Math.max(now.getTime() + dueDays * DAY_MS, lastInstallment),
-        ).toISOString();
-        const audit: PenaltyAuditRecord = {
-          id: newId(),
-          penaltyId: entry.id,
-          action: "penalty.due",
-          at: now.toISOString(),
-          detail: {
-            reason: "trial_settled",
-            installments: line.installments,
-            amountVnd: entry.amountVnd,
-          },
-        };
-        deps.store.markDue(userId, entry.id, dueDate, audit);
+        const sourceKey = await oneAtATime(userId, () => makeDue(userId, line, now));
         // Also covers an owed event that failed to publish on an earlier run.
-        await emitOwed(userId, entry.sourceKey, now);
+        if (sourceKey) await emitOwed(userId, sourceKey, now);
       }
     },
 
@@ -688,76 +628,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       const { userId } = event;
       const p = event.payload as EventPayload<"overspend.detected">;
       const sourceKey = `overspend:${p.cycleId}:${p.weekIndex}:${p.categoryId}`;
-      if (deps.store.findBySource(userId, sourceKey)) {
-        return onExistingOverspend(userId, sourceKey, event, now);
-      }
-
-      const settings = await readSettings(userId);
-      const result = computeOverspendPenalty(
-        {
-          priority: p.priority,
-          weeklyLimitVnd: p.weeklyLimitVnd,
-          spentVnd: p.spentVnd,
-          excessVnd: p.excessVnd,
-        },
-        settings,
-      );
-      if (result.penaltyVnd <= 0) {
-        return { status: "none", warnOnly: result.warnOnly, amountVnd: 0, duplicate: false };
-      }
-
-      const trial = deps.trialStore.find(userId);
-      const inTrial =
-        trial !== undefined && trial.state === "active" && now.getTime() < Date.parse(trial.endsAt);
-      const id = newId();
-      const entry: PenaltyLedgerEntry = {
-        id,
-        source: "overspend",
-        amountVnd: result.penaltyVnd,
-        status: inTrial ? "suspended" : "due",
-        dueDate: new Date(now.getTime() + dueDays * DAY_MS).toISOString(),
-        transferCode: await resolveCode(userId, p),
-        sourceKey,
-        auditRefs: [],
-        issuedAt: now.toISOString(),
-        contractId:
-          deps.contractStore?.findSigned(userId, p.cycleId)?.id ??
-          deps.currentContractId?.(userId, now) ??
-          null,
-      };
-      const audit: PenaltyAuditRecord = {
-        id: newId(),
-        penaltyId: id,
-        action: "penalty.created",
-        at: now.toISOString(),
-        detail: {
-          sourceEventId: event.id,
-          sourceKey,
-          priority: p.priority,
-          excessVnd: result.excessVnd,
-          percent: settings.overspendPercent,
-          needMode: settings.needMode,
-          status: entry.status,
-        },
-      };
-      entry.auditRefs.push(audit.id);
-      // Another delivery may have created the entry meanwhile, possibly with a smaller excess.
-      if (!deps.store.insertOnce(userId, entry, audit)) {
-        return onExistingOverspend(userId, sourceKey, event, now);
-      }
-      if (inTrial) {
-        deps.trialStore.addSuspended(userId, [
-          { id, source: "overspend", amountVnd: entry.amountVnd },
-        ]);
-      }
-      await recordSources(userId, entry, p, settings.wantDeductionOrder ?? [], now);
-      await emitOwed(userId, sourceKey, now);
-      return {
-        status: entry.status,
-        warnOnly: false,
-        amountVnd: entry.amountVnd,
-        duplicate: false,
-      } as OverspendResult;
+      const result = await oneAtATime(userId, () => bookOverspend(sourceKey, event, now));
+      if (result.status !== "none") await emitOwed(userId, sourceKey, now);
+      return result;
     },
 
     /**
@@ -768,59 +641,12 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
      */
     async issueMonitoring(
       userId: string,
-      input: {
-        sourceKey: string;
-        amountVnd: number;
-        transferCode: string;
-        detail: Record<string, unknown>;
-      },
+      input: MonitoringInput,
       now: Date,
     ): Promise<{ penaltyId: string; status: "suspended" | "due"; duplicate: boolean }> {
-      const existing = deps.store.findBySource(userId, input.sourceKey);
-      if (existing) {
-        await emitOwed(userId, input.sourceKey, now);
-        return {
-          penaltyId: existing.id,
-          status: existing.status === "suspended" ? "suspended" : "due",
-          duplicate: true,
-        };
-      }
-      const trial = deps.trialStore.find(userId);
-      const inTrial =
-        trial !== undefined && trial.state === "active" && now.getTime() < Date.parse(trial.endsAt);
-      const id = newId();
-      const entry: PenaltyLedgerEntry = {
-        id,
-        source: "monitoring",
-        amountVnd: input.amountVnd,
-        status: inTrial ? "suspended" : "due",
-        dueDate: new Date(now.getTime() + dueDays * DAY_MS).toISOString(),
-        transferCode: input.transferCode,
-        sourceKey: input.sourceKey,
-        auditRefs: [],
-        issuedAt: now.toISOString(),
-        contractId: deps.currentContractId?.(userId, now) ?? null,
-      };
-      const audit: PenaltyAuditRecord = {
-        id: newId(),
-        penaltyId: id,
-        action: "penalty.created",
-        at: now.toISOString(),
-        detail: { ...input.detail, sourceKey: input.sourceKey, status: entry.status },
-      };
-      entry.auditRefs.push(audit.id);
-      const inserted = deps.store.insertOnce(userId, entry, audit);
-      if (inserted && inTrial) {
-        deps.trialStore.addSuspended(userId, [
-          { id, source: "monitoring", amountVnd: entry.amountVnd },
-        ]);
-      }
+      const result = await oneAtATime(userId, () => bookMonitoring(userId, input, now));
       await emitOwed(userId, input.sourceKey, now);
-      return {
-        penaltyId: id,
-        status: entry.status === "suspended" ? "suspended" : "due",
-        duplicate: !inserted,
-      };
+      return result;
     },
 
     /**
@@ -836,79 +662,298 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       const { userId } = event;
       const p = event.payload as EventPayload<"penalty_savings.withdrawal_detected">;
       const sourceKey = `withdrawal:${p.bankAccountId}:${p.transactionId ?? `event:${event.id}`}`;
-      const existing = deps.store.findBySource(userId, sourceKey);
-      if (existing) {
-        await emitOwed(userId, sourceKey, now);
-        return {
-          status: existing.status === "suspended" ? "suspended" : "due",
-          warnOnly: false,
-          amountVnd: existing.amountVnd,
-          duplicate: true,
-        };
-      }
-      const settings = await readSettings(userId);
-      const extraPercent =
-        settings.withdrawalExtraPercent ?? DEFAULT_WITHDRAWAL_SETTINGS.extraPercent;
-      const result = computeWithdrawalPenalty(p.amountVnd, { extraPercent });
-      if (result.totalVnd <= 0) {
-        return { status: "none", warnOnly: false, amountVnd: 0, duplicate: false };
-      }
-      // Never later than now: a clock that is ahead must not move the entry into the future.
-      const occurred = Date.parse(event.occurredAt);
-      const at = new Date(occurred < now.getTime() ? occurred : now.getTime());
-      // No state check: the trial may have ended or settled by the time the report arrives;
-      // the trial job settles an entry added late.
-      const trial = deps.trialStore.find(userId);
-      const inTrial = trial !== undefined && at.getTime() < Date.parse(trial.endsAt);
-      const id = newId();
-      const entry: PenaltyLedgerEntry = {
-        id,
-        source: "withdrawal",
-        amountVnd: result.totalVnd,
-        status: inTrial ? "suspended" : "due",
-        dueDate: new Date(now.getTime() + dueDays * DAY_MS).toISOString(),
-        transferCode: `MW-PH-WD-${(p.transactionId ?? event.id).replace(/-/g, "").slice(0, 8)}`,
-        sourceKey,
-        auditRefs: [],
-        issuedAt: now.toISOString(),
-        contractId: deps.contractIdAt?.(userId, at) ?? null,
-        flagged: true,
-      };
-      const audit: PenaltyAuditRecord = {
-        id: newId(),
-        penaltyId: id,
-        action: "penalty.created",
-        at: now.toISOString(),
-        detail: {
-          sourceEventId: event.id,
-          sourceKey,
-          flagged: true,
-          occurredAt: at.toISOString(),
-          bankAccountId: p.bankAccountId,
-          transactionId: p.transactionId,
-          detectedBy: p.detectedBy,
-          repaymentVnd: result.repaymentVnd,
-          extraVnd: result.extraVnd,
-          extraPercent,
-          status: entry.status,
-        },
-      };
-      entry.auditRefs.push(audit.id);
-      const inserted = deps.store.insertOnce(userId, entry, audit);
-      if (inserted && inTrial) {
-        deps.trialStore.addSuspended(userId, [
-          { id, source: "withdrawal", amountVnd: entry.amountVnd },
-        ]);
-      }
-      await emitOwed(userId, sourceKey, now);
-      return {
-        status: entry.status,
-        warnOnly: false,
-        amountVnd: entry.amountVnd,
-        duplicate: !inserted,
-      } as OverspendResult;
+      const result = await oneAtATime(userId, () => bookWithdrawal(sourceKey, event, now));
+      if (result.status !== "none") await emitOwed(userId, sourceKey, now);
+      return result;
     },
   };
+
+  async function pay(
+    event: EventEnvelope,
+    now: Date,
+  ): Promise<{ result: PaymentResult; penaltyId?: string }> {
+    const { userId } = event;
+    const p = event.payload as EventPayload<"receipt.parsed">;
+    const memo = normalizeMemo(p.memo);
+    let match: PenaltyLedgerEntry | undefined;
+    let owedVnd = 0;
+    if (
+      p.direction === "in" &&
+      memo !== "" &&
+      (await isPenaltySavings(userId, p.bankAccountHint))
+    ) {
+      let best = 0;
+      for (const e of await deps.store.list(userId)) {
+        const code = normalizeMemo(e.transferCode);
+        const settles = settledAmountVnd(e, p.amountVnd, p.occurredAt);
+        if (
+          e.status === "due" &&
+          code !== "" &&
+          settles !== undefined &&
+          memo.includes(code) &&
+          code.length > best
+        ) {
+          match = e;
+          owedVnd = settles;
+          best = code.length;
+        }
+      }
+    }
+    if (!match) {
+      // A receipt already booked may still owe its event after a failed publish.
+      const paid = (await deps.store.list(userId)).find(
+        (e) => e.paymentTransactionId === p.receiptId && e.status === "paid",
+      );
+      return { result: { status: "ignored" }, penaltyId: paid?.id };
+    }
+    const audit: PenaltyAuditRecord = {
+      id: newId(),
+      penaltyId: match.id,
+      action: "penalty.paid",
+      at: now.toISOString(),
+      detail: {
+        sourceEventId: event.id,
+        receiptId: p.receiptId,
+        bankTransactionRef: p.bankTransactionRef,
+        paidVnd: p.amountVnd,
+        penaltyVnd: owedVnd,
+        ...(owedVnd < match.amountVnd ? { raisedToVnd: match.amountVnd } : {}),
+        transferCode: match.transferCode,
+      },
+    };
+    const paid = await deps.store.markPaid(
+      userId,
+      match.id,
+      {
+        bankTransactionRef: p.bankTransactionRef,
+        transactionId: p.receiptId,
+        amountVnd: owedVnd,
+      },
+      audit,
+    );
+    if (!paid) return { result: { status: "ignored" } };
+    return { result: { status: "paid", duplicate: false }, penaltyId: paid.id };
+  }
+
+  async function makeDue(
+    userId: string,
+    line: SettlementLine,
+    now: Date,
+  ): Promise<string | undefined> {
+    const entry = (await deps.store.list(userId)).find((e) => e.id === line.entryId);
+    if (!entry) return undefined;
+    const lastInstallment = Math.max(
+      0,
+      ...line.installments.map((i) => Date.parse(i.dueDate)).filter(Number.isFinite),
+    );
+    const dueDate = new Date(
+      Math.max(now.getTime() + dueDays * DAY_MS, lastInstallment),
+    ).toISOString();
+    const audit: PenaltyAuditRecord = {
+      id: newId(),
+      penaltyId: entry.id,
+      action: "penalty.due",
+      at: now.toISOString(),
+      detail: {
+        reason: "trial_settled",
+        installments: line.installments,
+        amountVnd: entry.amountVnd,
+      },
+    };
+    await deps.store.markDue(userId, entry.id, dueDate, audit);
+    return entry.sourceKey;
+  }
+
+  async function bookOverspend(
+    sourceKey: string,
+    event: EventEnvelope,
+    now: Date,
+  ): Promise<OverspendResult> {
+    const { userId } = event;
+    const p = event.payload as EventPayload<"overspend.detected">;
+    const existing = await deps.store.findBySource(userId, sourceKey);
+    if (existing) return onExistingOverspend(userId, existing, event, now);
+
+    const settings = await readSettings(userId);
+    const result = computeOverspendPenalty(
+      {
+        priority: p.priority,
+        weeklyLimitVnd: p.weeklyLimitVnd,
+        spentVnd: p.spentVnd,
+        excessVnd: p.excessVnd,
+      },
+      settings,
+    );
+    if (result.penaltyVnd <= 0) {
+      return { status: "none", warnOnly: result.warnOnly, amountVnd: 0, duplicate: false };
+    }
+
+    const trial = await deps.trialStore.find(userId);
+    const inTrial =
+      trial !== undefined && trial.state === "active" && now.getTime() < Date.parse(trial.endsAt);
+    const id = newId();
+    const entry: PenaltyLedgerEntry = {
+      id,
+      source: "overspend",
+      amountVnd: result.penaltyVnd,
+      status: inTrial ? "suspended" : "due",
+      dueDate: new Date(now.getTime() + dueDays * DAY_MS).toISOString(),
+      transferCode: await resolveCode(userId, p),
+      sourceKey,
+      auditRefs: [],
+      issuedAt: now.toISOString(),
+      contractId:
+        (await deps.contractStore?.findSigned(userId, p.cycleId))?.id ??
+        (await deps.currentContractId?.(userId, now)) ??
+        null,
+    };
+    const audit: PenaltyAuditRecord = {
+      id: newId(),
+      penaltyId: id,
+      action: "penalty.created",
+      at: now.toISOString(),
+      detail: {
+        sourceEventId: event.id,
+        sourceKey,
+        priority: p.priority,
+        excessVnd: result.excessVnd,
+        percent: settings.overspendPercent,
+        needMode: settings.needMode,
+        status: entry.status,
+      },
+    };
+    entry.auditRefs.push(audit.id);
+    // The entry may already exist when another instance wrote it.
+    if (!(await deps.store.insertOnce(userId, entry, audit))) {
+      const other = (await deps.store.findBySource(userId, sourceKey))!;
+      return onExistingOverspend(userId, other, event, now);
+    }
+    await repairTrial(userId, entry);
+    await recordSources(userId, entry, p, settings.wantDeductionOrder ?? [], now);
+    return {
+      status: entry.status,
+      warnOnly: false,
+      amountVnd: entry.amountVnd,
+      duplicate: false,
+    } as OverspendResult;
+  }
+
+  async function bookMonitoring(
+    userId: string,
+    input: MonitoringInput,
+    now: Date,
+  ): Promise<{ penaltyId: string; status: "suspended" | "due"; duplicate: boolean }> {
+    const existing = await deps.store.findBySource(userId, input.sourceKey);
+    if (existing) {
+      await repairTrial(userId, existing);
+      return {
+        penaltyId: existing.id,
+        status: existing.status === "suspended" ? "suspended" : "due",
+        duplicate: true,
+      };
+    }
+    const trial = await deps.trialStore.find(userId);
+    const inTrial =
+      trial !== undefined && trial.state === "active" && now.getTime() < Date.parse(trial.endsAt);
+    const id = newId();
+    const entry: PenaltyLedgerEntry = {
+      id,
+      source: "monitoring",
+      amountVnd: input.amountVnd,
+      status: inTrial ? "suspended" : "due",
+      dueDate: new Date(now.getTime() + dueDays * DAY_MS).toISOString(),
+      transferCode: input.transferCode,
+      sourceKey: input.sourceKey,
+      auditRefs: [],
+      issuedAt: now.toISOString(),
+      contractId: (await deps.currentContractId?.(userId, now)) ?? null,
+    };
+    const audit: PenaltyAuditRecord = {
+      id: newId(),
+      penaltyId: id,
+      action: "penalty.created",
+      at: now.toISOString(),
+      detail: { ...input.detail, sourceKey: input.sourceKey, status: entry.status },
+    };
+    entry.auditRefs.push(audit.id);
+    const inserted = await deps.store.insertOnce(userId, entry, audit);
+    if (inserted) await addToTrial(userId, entry);
+    return {
+      penaltyId: id,
+      status: entry.status === "suspended" ? "suspended" : "due",
+      duplicate: !inserted,
+    };
+  }
+
+  async function bookWithdrawal(
+    sourceKey: string,
+    event: EventEnvelope,
+    now: Date,
+  ): Promise<OverspendResult> {
+    const { userId } = event;
+    const p = event.payload as EventPayload<"penalty_savings.withdrawal_detected">;
+    const existing = await deps.store.findBySource(userId, sourceKey);
+    if (existing) {
+      await repairTrial(userId, existing);
+      return repeated(existing);
+    }
+    const settings = await readSettings(userId);
+    const extraPercent =
+      settings.withdrawalExtraPercent ?? DEFAULT_WITHDRAWAL_SETTINGS.extraPercent;
+    const result = computeWithdrawalPenalty(p.amountVnd, { extraPercent });
+    if (result.totalVnd <= 0) {
+      return { status: "none", warnOnly: false, amountVnd: 0, duplicate: false };
+    }
+    // Never later than now: a clock that is ahead must not move the entry into the future.
+    const occurred = Date.parse(event.occurredAt);
+    const at = new Date(occurred < now.getTime() ? occurred : now.getTime());
+    // No state check: the trial may have ended or settled by the time the report arrives;
+    // the trial job settles an entry added late.
+    const trial = await deps.trialStore.find(userId);
+    const inTrial = trial !== undefined && at.getTime() < Date.parse(trial.endsAt);
+    const id = newId();
+    const entry: PenaltyLedgerEntry = {
+      id,
+      source: "withdrawal",
+      amountVnd: result.totalVnd,
+      status: inTrial ? "suspended" : "due",
+      dueDate: new Date(now.getTime() + dueDays * DAY_MS).toISOString(),
+      transferCode: `MW-PH-WD-${(p.transactionId ?? event.id).replace(/-/g, "").slice(0, 8)}`,
+      sourceKey,
+      auditRefs: [],
+      issuedAt: now.toISOString(),
+      contractId: (await deps.contractIdAt?.(userId, at)) ?? null,
+      flagged: true,
+    };
+    const audit: PenaltyAuditRecord = {
+      id: newId(),
+      penaltyId: id,
+      action: "penalty.created",
+      at: now.toISOString(),
+      detail: {
+        sourceEventId: event.id,
+        sourceKey,
+        flagged: true,
+        occurredAt: at.toISOString(),
+        bankAccountId: p.bankAccountId,
+        transactionId: p.transactionId,
+        detectedBy: p.detectedBy,
+        repaymentVnd: result.repaymentVnd,
+        extraVnd: result.extraVnd,
+        extraPercent,
+        status: entry.status,
+      },
+    };
+    entry.auditRefs.push(audit.id);
+    const inserted = await deps.store.insertOnce(userId, entry, audit);
+    if (inserted) await addToTrial(userId, entry);
+    return {
+      status: entry.status,
+      warnOnly: false,
+      amountVnd: entry.amountVnd,
+      duplicate: !inserted,
+    } as OverspendResult;
+  }
 }
 
 export type PenaltyService = ReturnType<typeof createPenaltyService>;

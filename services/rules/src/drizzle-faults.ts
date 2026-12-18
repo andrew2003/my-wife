@@ -1,7 +1,6 @@
 /**
- * PostgreSQL store of the fault ledger. Every statement runs as the non-bypassing `rules_app`
- * role scoped to one user (spec 40 section 5); only the fault job reads across users. A change
- * of a fault and its audit record are written in one transaction.
+ * PostgreSQL store of the fault ledger and the admin incidents. A change of a fault and its
+ * audit record are written in one transaction.
  */
 import { and, asc, desc, eq, gt, lte, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -13,8 +12,10 @@ import {
   type FaultLedgerEntry,
   type FaultStore,
   type HeldReason,
+  type IncidentWindow,
   type OwedFaultEvent,
 } from "./fault";
+import { createScope, type Tx } from "./drizzle-scope";
 import { migrate } from "./migrate";
 
 const schema = serviceSchema("rules");
@@ -46,17 +47,14 @@ const heldReason = schema.table("held_reason", {
   reason: jsonb("reason").$type<HeldReason>().notNull(),
 });
 
-type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
+/** Incidents are declared by the admin for everyone or a list of users: no owner column. */
+const incident = schema.table("incident", {
+  id: text("id").notNull(),
+  window: jsonb("incident_window").$type<IncidentWindow>().notNull(),
+});
 
 export function createDrizzleFaultStore(db: NodePgDatabase): FaultStore {
-  const scoped = <T>(setting: string, value: string, fn: (tx: Tx) => Promise<T>) =>
-    db.transaction(async (tx) => {
-      await tx.execute(sql.raw("SET LOCAL ROLE rules_app"));
-      await tx.execute(sql`SELECT set_config(${setting}, ${value}, true)`);
-      return fn(tx);
-    });
-  const asUser = <T>(userId: string, fn: (tx: Tx) => Promise<T>) =>
-    scoped("app.user_id", userId, fn);
+  const { asUser, asJob } = createScope(db);
 
   const addAudit = (tx: Tx, userId: string, record: FaultAuditRecord) =>
     tx.insert(faultAudit).values({ userId, faultId: record.faultId, record });
@@ -112,7 +110,7 @@ export function createDrizzleFaultStore(db: NodePgDatabase): FaultStore {
       }),
 
     listUserIds: () =>
-      scoped("app.job", "faults", async (tx) => {
+      asJob("faults", async (tx) => {
         const rows = await tx.selectDistinct({ userId: fault.userId }).from(fault);
         return rows.map((r) => r.userId);
       }),
@@ -210,6 +208,24 @@ export function createDrizzleFaultStore(db: NodePgDatabase): FaultStore {
       const last = items[items.length - 1];
       return { items, next: rows.length > limit && last ? faultPageKey(last) : null };
     },
+
+    async saveIncident(window) {
+      await asJob("rules", (tx) =>
+        tx
+          .insert(incident)
+          .values({ id: window.id, window })
+          .onConflictDoUpdate({ target: incident.id, set: { window } }),
+      );
+    },
+
+    findIncident: (id) =>
+      asJob("rules", async (tx) => {
+        const [row] = await tx.select().from(incident).where(eq(incident.id, id));
+        return row?.window;
+      }),
+
+    listIncidents: () =>
+      asJob("rules", async (tx) => (await tx.select().from(incident)).map((r) => r.window)),
 
     audit: (userId) =>
       asUser(userId, async (tx) => {

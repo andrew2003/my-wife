@@ -165,46 +165,50 @@ describe("cycle contract service", () => {
     const { signer, service } = setup();
     await signer.sign(USER, CYCLE);
     service.onCycleOpened(USER, opened(CYCLE, "2026-11-02"));
-    expect(service.status(USER, new Date("2026-11-03T01:00:00.000Z"))).toMatchObject({
+    expect(await service.status(USER, new Date("2026-11-03T01:00:00.000Z"))).toMatchObject({
       cycleId: CYCLE,
       contractRequired: false,
     });
     service.onCycleOpened(USER, opened(CYCLE2, "2026-11-30"));
-    expect(service.status(USER, new Date("2026-11-30T01:00:00.000Z"))).toEqual({
+    expect(await service.status(USER, new Date("2026-11-30T01:00:00.000Z"))).toEqual({
       cycleId: CYCLE2,
       contractId: null,
       contractRequired: true,
       looseningLockedUntil: "2026-12-27T17:00:00.000Z",
     });
     await signer.sign(USER, CYCLE2);
-    expect(service.status(USER, new Date("2026-11-30T02:00:00.000Z"))?.contractRequired).toBe(
-      false,
-    );
+    expect(
+      (await service.status(USER, new Date("2026-11-30T02:00:00.000Z")))?.contractRequired,
+    ).toBe(false);
   });
 
-  it("redelivery of cycle.opened changes nothing", () => {
+  it("redelivery of cycle.opened changes nothing", async () => {
     const { service } = setup();
     service.onCycleOpened(USER, opened(CYCLE, "2026-11-02"));
     service.onCycleOpened(USER, opened(CYCLE, "2026-11-02"));
-    expect(service.status(USER, new Date("2026-11-03T01:00:00.000Z"))?.contractRequired).toBe(true);
+    expect(
+      (await service.status(USER, new Date("2026-11-03T01:00:00.000Z")))?.contractRequired,
+    ).toBe(true);
   });
 
-  it("an older cycle opened late never replaces a newer one", () => {
+  it("an older cycle opened late never replaces a newer one", async () => {
     const { service } = setup();
     service.onCycleOpened(USER, opened(CYCLE2, "2026-11-30"));
     service.onCycleOpened(USER, opened(CYCLE, "2026-11-02"));
-    expect(service.status(USER, new Date("2026-11-30T01:00:00.000Z"))?.cycleId).toBe(CYCLE2);
+    expect((await service.status(USER, new Date("2026-11-30T01:00:00.000Z")))?.cycleId).toBe(
+      CYCLE2,
+    );
   });
 
-  it("the same first day with another cycle id keeps the first one seen", () => {
+  it("the same first day with another cycle id keeps the first one seen", async () => {
     const { service } = setup();
     service.onCycleOpened(USER, opened(CYCLE, "2026-11-02"));
     service.onCycleOpened(USER, opened(CYCLE2, "2026-11-02"));
-    expect(service.status(USER, new Date("2026-11-03T01:00:00.000Z"))?.cycleId).toBe(CYCLE);
+    expect((await service.status(USER, new Date("2026-11-03T01:00:00.000Z")))?.cycleId).toBe(CYCLE);
   });
 
-  it("no cycle means no status", () => {
-    expect(setup().service.status(USER, new Date())).toBeUndefined();
+  it("no cycle means no status", async () => {
+    expect(await setup().service.status(USER, new Date())).toBeUndefined();
   });
 });
 

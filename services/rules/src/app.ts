@@ -251,7 +251,8 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     store: penaltyStore,
     trialStore,
     contractStore,
-    currentContractId: (userId, now) => cycleContracts.status(userId, now)?.contractId ?? null,
+    currentContractId: async (userId, now) =>
+      (await cycleContracts.status(userId, now))?.contractId ?? null,
     contractIdAt: (userId, at) => cycleContracts.contractIdAt(userId, at),
     publish: deps.publish,
     readSettings: deps.readPenaltySettings,
@@ -415,7 +416,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const list = penaltyStore.list(userId);
+    const list = await penaltyStore.list(userId);
     const suspendedTotalVnd = list
       .filter((p) => p.status === "suspended")
       .reduce((sum, p) => sum + p.amountVnd, 0);
@@ -473,7 +474,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     }
     const payload = parsed.data.payload as EventPayload<"cycle.opened">;
     const { cycleId, firstDay } = payload;
-    cycleContracts.onCycleOpened(parsed.data.userId, { cycleId, firstDay });
+    await cycleContracts.onCycleOpened(parsed.data.userId, { cycleId, firstDay });
     return { ok: true, data: { cycleId } };
   });
 
@@ -483,7 +484,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
     const now = (deps.now ?? (() => new Date()))();
-    return { ok: true, data: cycleContracts.status(userId, now) ?? null };
+    return { ok: true, data: (await cycleContracts.status(userId, now)) ?? null };
   });
 
   app.post("/contracts/sign", async (req, reply) => {

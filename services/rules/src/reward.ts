@@ -5,7 +5,8 @@ import {
   type EventPayload,
 } from "@my-wife/contracts";
 import { countsTowardWeek, type FaultStore } from "./fault";
-import { weekWindow } from "./weekly-fault-penalty";
+import type { Awaitable } from "./keyed-queue";
+import { DeferredWeeks, weekIdOf, weekWindow } from "./weekly-fault-penalty";
 
 /** Days in one closed week; the streak is counted in whole weeks. */
 const DAYS_PER_WEEK = 7;
@@ -60,16 +61,31 @@ export type RewardWeekRecord = {
 };
 
 export interface RewardStore {
-  find(userId: string, weekId: string): RewardWeekRecord | undefined;
+  find(userId: string, weekId: string): Awaitable<RewardWeekRecord | undefined>;
   /** Newest stored week that starts before `firstDay`. */
-  previous(userId: string, firstDay: string): RewardWeekRecord | undefined;
-  /** Synchronously inserts unless (user, weekId) exists; returns whether it did. */
-  insertOnce(userId: string, record: RewardWeekRecord): boolean;
-  markPublished(userId: string, weekId: string): void;
+  previous(userId: string, firstDay: string): Awaitable<RewardWeekRecord | undefined>;
+  /** Atomically inserts unless (user, weekId) exists; returns whether it did. */
+  insertOnce(userId: string, record: RewardWeekRecord): Awaitable<boolean>;
+  markPublished(userId: string, weekId: string): Awaitable<void>;
+  /** Keeps a `week.closed` whose faults are not all `final`; one per user and week. */
+  defer(event: EventEnvelope): Awaitable<void>;
+  undefer(userId: string, weekId: string): Awaitable<void>;
+  /** Every waiting week close, oldest week first. */
+  deferred(): Awaitable<readonly EventEnvelope[]>;
 }
 
 export class InMemoryRewardStore implements RewardStore {
   private readonly rows = new Map<string, RewardWeekRecord[]>();
+  private readonly waiting = new DeferredWeeks();
+  defer(event: EventEnvelope) {
+    this.waiting.add(event);
+  }
+  undefer(userId: string, weekId: string) {
+    this.waiting.remove(userId, weekId);
+  }
+  deferred() {
+    return this.waiting.all();
+  }
   find(userId: string, weekId: string) {
     return this.rows.get(userId)?.find((r) => r.weekId === weekId);
   }
@@ -119,16 +135,11 @@ export function createRewardService(deps: RewardServiceDeps) {
     if (!record.event || record.published) return;
     try {
       await deps.publish?.(record.event);
-      deps.store.markPublished(userId, record.weekId);
+      await deps.store.markPublished(userId, record.weekId);
     } catch (err) {
       deps.onPublishError?.(err);
     }
   }
-
-  /** Week closes waiting for their faults to be final, by `userId|weekId` (in memory, see weekly penalty). */
-  const deferred = new Map<string, EventEnvelope>();
-  const deferKey = (e: EventEnvelope) =>
-    `${e.userId}|${(e.payload as EventPayload<"week.closed">).weekId}`;
 
   return {
     /**
@@ -140,18 +151,18 @@ export function createRewardService(deps: RewardServiceDeps) {
      */
     async onWeekClosed(event: EventEnvelope, now: Date): Promise<RewardResult> {
       const result = await judge(event, now);
-      if (result.waiting) deferred.set(deferKey(event), event);
-      else deferred.delete(deferKey(event));
+      if (result.waiting) await deps.store.defer(event);
+      else await deps.store.undefer(event.userId, weekIdOf(event));
       return result;
     },
 
     /** Judges every waiting week whose faults are all `final` by now. */
     async runDeferred(now: Date): Promise<RewardResult[]> {
       const done: RewardResult[] = [];
-      for (const [key, event] of [...deferred]) {
+      for (const event of await deps.store.deferred()) {
         const result = await judge(event, now);
         if (result.waiting) continue;
-        deferred.delete(key);
+        await deps.store.undefer(event.userId, weekIdOf(event));
         done.push(result);
       }
       return done;
@@ -162,7 +173,7 @@ export function createRewardService(deps: RewardServiceDeps) {
     {
       const { userId } = event;
       const p = event.payload as EventPayload<"week.closed">;
-      const existing = deps.store.find(userId, p.weekId);
+      const existing = await deps.store.find(userId, p.weekId);
       if (existing) {
         await publishOwed(userId, existing);
         return {
@@ -186,7 +197,7 @@ export function createRewardService(deps: RewardServiceDeps) {
         .filter((f) => countsTowardWeek(f) && f.points > 0)
         .map((f) => f.id);
       const clean = faultIdsConsidered.length === 0;
-      const prev = deps.store.previous(userId, p.firstDay);
+      const prev = await deps.store.previous(userId, p.firstDay);
       // Only the directly preceding week continues a streak; a skipped week breaks it.
       const contiguous =
         prev !== undefined &&
@@ -220,8 +231,8 @@ export function createRewardService(deps: RewardServiceDeps) {
         event: rewardEvent,
         published: false,
       };
-      const inserted = deps.store.insertOnce(userId, record);
-      await publishOwed(userId, deps.store.find(userId, p.weekId)!);
+      const inserted = await deps.store.insertOnce(userId, record);
+      await publishOwed(userId, (await deps.store.find(userId, p.weekId))!);
       return { weekId: p.weekId, clean, unlocked: unlock, duplicate: !inserted, waiting: false };
     }
   }
