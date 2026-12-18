@@ -1,5 +1,6 @@
 import {
   SETTINGS,
+  type OverLimitItem as OverLimitReadItem,
   type BudgetCategory,
   type EventEnvelope,
   type SettingKey,
@@ -17,7 +18,7 @@ import {
   type PenaltyDebt,
   type WeekCloseOutcome,
 } from "./overspend";
-import { weekIndexIn } from "./cycle-week";
+import { weekIndexIn, weekNumberIn } from "./cycle-week";
 import { timeZoneFrom } from "./onboarding";
 import { announceLateOverspends } from "./late-spend";
 
@@ -96,6 +97,62 @@ export function buildOverLimitList(record: SampleBudgetRecord): OverLimitItem[] 
       };
     })
     .sort((a, b) => a.weekIndex - b.weekIndex || a.categoryId.localeCompare(b.categoryId));
+}
+
+const dayPlus = (day: string, days: number) =>
+  new Date(dayStart(day) + days * DAY_MS).toISOString().slice(0, 10);
+
+/**
+ * Pure: the over-limit list of the running cycle and of every earlier one, newest cycle first and
+ * oldest week first within a cycle, with the category name and short code of that cycle, the
+ * receipts behind the excess and the dates of the week and of the week whose limit was cut.
+ */
+export function buildOverLimitRead(
+  record: SampleBudgetRecord,
+  timeZone?: string,
+): OverLimitReadItem[] {
+  // A deduction carries no cycle id. One into week `w` of a category the running cycle also
+  // overspent in week `w - 1` is the running cycle's, so an earlier cycle never reads it.
+  const runningOwns = (a: LimitAdjustment) =>
+    record.overspends.some(
+      (o) =>
+        o.cycleId === record.cycle.id &&
+        o.categoryId === a.categoryId &&
+        o.weekIndex === a.weekIndex - 1,
+    );
+  const views: SampleBudgetRecord[] = [
+    record,
+    ...[...(record.pastCycles ?? [])].reverse().map((past) => ({
+      ...record,
+      plan: undefined,
+      ...past,
+      limitAdjustments: record.limitAdjustments.filter((a) => !runningOwns(a)),
+    })),
+  ];
+  return views.flatMap((view) =>
+    buildOverLimitList(view).map((item): OverLimitReadItem => {
+      const category = view.categories.find((c) => c.id === item.categoryId);
+      const firstDay = dayPlus(view.cycle.firstDay, (item.weekIndex - 1) * WEEK_DAYS);
+      const receiptCount = record.transactions.filter(
+        (t) =>
+          t.cycleId === view.cycle.id &&
+          t.direction === "out" &&
+          t.categoryId === item.categoryId &&
+          weekNumberIn(view, new Date(t.occurredAt), timeZone) === item.weekIndex,
+      ).length;
+      return {
+        ...item,
+        cycleSequence: view.cycle.sequence,
+        weekFirstDay: firstDay,
+        weekLastDay: dayPlus(firstDay, WEEK_DAYS - 1),
+        categoryName: category?.name ?? item.categoryId,
+        shortCode: category?.shortCode ?? item.categoryId,
+        deductedFromWeekFirstDay:
+          item.deductedFromWeekIndex === null ? null : dayPlus(firstDay, WEEK_DAYS),
+        receiptCount,
+      };
+    }),
+  );
 }
 
 /** The recomputed result of one closed week, with the totals before and after for the audit. */

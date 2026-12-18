@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { EventEnvelope } from "@my-wife/contracts";
+import { loadConfig } from "@my-wife/config";
+import { OverLimitResponseSchema, type EventEnvelope } from "@my-wife/contracts";
+import { createApp } from "../src/index";
 import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
 import { createTransactionHandler } from "../src/transactions";
 import { createWeekClosedHandler, detectOverspends } from "../src/overspend";
-import { buildOverLimitList, createTransactionReclassifier, deductionOf } from "../src/over-limit";
+import {
+  buildOverLimitList,
+  buildOverLimitRead,
+  createTransactionReclassifier,
+  deductionOf,
+} from "../src/over-limit";
 
 const NOW = new Date("2026-03-05T10:00:00Z");
 const CLOSE = new Date("2026-03-09T00:00:01Z");
@@ -300,5 +307,111 @@ describe("criterion 2: a correction after the week closed", () => {
     const count = s.store.get("u1")!.audit.length;
     expect(await s.reclassify("u1", t.id, s.other.id)).toBe("unchanged");
     expect(s.store.get("u1")!.audit.length).toBe(count);
+  });
+});
+
+describe("the over-limit read with past cycles (ADR 0104)", () => {
+  const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
+
+  /** Week 1 of the cycle is 150,000 against 100,000, then the cycle becomes a past one. */
+  async function withPastExcess() {
+    const s = await seeded();
+    await s.book(80_000);
+    await s.book(70_000);
+    await s.handle(s.weekClosed(1, FIRST_DAY));
+    const record = s.store.get("u1")!;
+    record.pastCycles = [
+      {
+        cycle: { ...record.cycle, state: "closed" },
+        categories: structuredClone(record.categories),
+        plannedItems: [],
+        publishedPlanWeeks: [],
+      } as never,
+    ];
+    record.cycle = {
+      ...record.cycle,
+      id: "c-next",
+      sequence: record.cycle.sequence + 1,
+      firstDay: "2026-03-30",
+      state: "running",
+    };
+    return { s, record };
+  }
+
+  it("lists an earlier cycle's excess with name, short code, receipts and both week dates", async () => {
+    const { s, record } = await withPastExcess();
+    const items = buildOverLimitRead(record);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      cycleSequence: record.cycle.sequence - 1,
+      weekIndex: 1,
+      weekFirstDay: "2026-03-02",
+      weekLastDay: "2026-03-08",
+      categoryId: s.category.id,
+      categoryName: s.category.name,
+      shortCode: "GT",
+      excessVnd: 50_000,
+      deductionVnd: 50_000,
+      deductedFromWeekIndex: 2,
+      deductedFromWeekFirstDay: "2026-03-09",
+      receiptCount: 2,
+    });
+  });
+
+  it("never reads a running-cycle deduction of the same category and week", async () => {
+    const { s, record } = await withPastExcess();
+    // Week 1 of the running cycle was over too and cut its own week 2.
+    record.overspends.push({
+      id: "os-new",
+      cycleId: "c-next",
+      weekIndex: 1,
+      categoryId: s.category.id,
+      priority: "want",
+      weeklyLimitVnd: 100_000,
+      spentVnd: 130_000,
+      excessVnd: 30_000,
+      announced: true,
+    });
+    record.limitAdjustments = [{ categoryId: s.category.id, weekIndex: 2, deductionVnd: 30_000 }];
+    const [running, past] = buildOverLimitRead(record);
+    expect(running).toMatchObject({ cycleId: "c-next", deductionVnd: 30_000 });
+    expect(past).toMatchObject({
+      excessVnd: 50_000,
+      deductionVnd: 0,
+      deductedFromWeekIndex: null,
+      deductedFromWeekFirstDay: null,
+    });
+  });
+
+  it("lists the running cycle after the earlier ones, newest cycle first", async () => {
+    const { s, record } = await withPastExcess();
+    record.overspends.push({
+      id: "os-new",
+      cycleId: "c-next",
+      weekIndex: 1,
+      categoryId: s.category.id,
+      priority: "want",
+      weeklyLimitVnd: 100_000,
+      spentVnd: 120_000,
+      excessVnd: 20_000,
+      announced: true,
+    });
+    expect(buildOverLimitRead(record).map((i) => [i.cycleId === "c-next", i.excessVnd])).toEqual([
+      [true, 20_000],
+      [false, 50_000],
+    ]);
+  });
+
+  it("serves a body that parses with the contract schema", async () => {
+    const { s } = await withPastExcess();
+    const app = await createApp(config, { store: s.store, now: () => LATER });
+    const res = await app.inject({
+      method: "GET",
+      url: "/budget/over-limit",
+      headers: { "x-user-id": "u1" },
+    });
+    expect(res.statusCode).toBe(200);
+    const parsed = OverLimitResponseSchema.parse(res.json());
+    expect(parsed.ok && parsed.data.items).toHaveLength(1);
   });
 });

@@ -33,7 +33,7 @@ import {
   parsePublishWeeklyPlanRequest,
 } from "./plan-publish";
 import { createDueWeekCloses, createWeekClosedHandler } from "./overspend";
-import { buildOverLimitList, createTransactionReclassifier } from "./over-limit";
+import { buildOverLimitRead, createTransactionReclassifier } from "./over-limit";
 import { createExceptionClaimer } from "./exceptions";
 import { createDebtCloser, createDebtOpener, createOwedDebtRetry, toDebt } from "./debts";
 import {
@@ -694,7 +694,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     if (!record) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
-    return { ok: true, data: { items: buildOverLimitList(record) } };
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    return { ok: true, data: { items: buildOverLimitRead(record, timeZoneFrom(settings)) } };
   });
   // History summaries per closed week and per cycle (spec 10 section 2), newest first, paginated.
   // Fault points and the fault penalty come from `rules` (ADR 0098); an unreadable `rules` is a 502.
