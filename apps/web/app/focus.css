@@ -479,7 +479,6 @@
 .focus-signal-value {
   font-weight: 600;
   color: var(--mw-color-muted);
-  text-align: right;
 }
 .focus-signal-ok {
   color: var(--mw-color-ok-ink);
