@@ -597,6 +597,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
         to,
         firstDay: from.toISOString().slice(0, 10),
         priorFirstDay: prior.toISOString().slice(0, 10),
+        today: now.toISOString().slice(0, 10),
       };
     }
     const { timeZone, weekStartDay } = await deps.readWeekCalendar(userId);
@@ -613,7 +614,13 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       timeZone,
       weekStartDay,
     );
-    return { from, to, firstDay: day.format(from), priorFirstDay: day.format(prior) };
+    return {
+      from,
+      to,
+      firstDay: day.format(from),
+      priorFirstDay: day.format(prior),
+      today: day.format(now),
+    };
   }
 
   // The evidence catalogue: static, built from the same table the review uses.
@@ -708,6 +715,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
         counts,
         total: all.length,
         weekFirstDay: week.firstDay,
+        today: week.today,
         weekCountedPoints,
         weekUnderReviewCount,
         tierReached: reached ? { points: reached.points, amountVnd: reached.amountVnd } : null,
