@@ -94,7 +94,10 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
       const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
       const base = {
         cycleId: cycle.cycleId,
-        ...evaluateCycleContract({ cycle, signed: contract !== undefined, cycleWeeks, timeZone }, now),
+        ...evaluateCycleContract(
+          { cycle, signed: contract !== undefined, cycleWeeks, timeZone },
+          now,
+        ),
       };
       if (!contract) return { ...base, state: "unsigned", contractId: null };
       const { thresholds, weeklyCapVnd, penaltySavingsUnlock } = contract.summary;
