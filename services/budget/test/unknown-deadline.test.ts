@@ -298,3 +298,79 @@ describe("pickWantCategory", () => {
     });
   }
 });
+
+describe("unknown spend with no want category uses the unclassified fallback (#1017)", () => {
+  async function withoutWant(amount = 80_000) {
+    const s = await seeded({ amount });
+    const record = s.store.get("u1")!;
+    record.categories = record.categories.filter((c) => c.priority !== "want");
+    await s.handlers.onReceiptUnknown(unknownEvent("r1"));
+    return s;
+  }
+  const unclassified = (s: Awaited<ReturnType<typeof withoutWant>>) =>
+    s.store.get("u1")!.categories.filter((c) => c.shortCode === "UNC");
+
+  const rows = [
+    { name: "just before the deadline", after: 23, booked: 0 },
+    { name: "at the deadline", after: 24, booked: 1 },
+    { name: "long after the deadline", after: 100, booked: 1 },
+  ];
+  it.each(rows)("$name", async ({ after, booked }) => {
+    const s = await withoutWant();
+    await s.job.run("u1", at(after));
+    const record = s.store.get("u1")!;
+    expect(record.transactions).toHaveLength(booked);
+    expect(unclassified(s)).toHaveLength(booked);
+    if (!booked) return;
+    const category = unclassified(s)[0]!;
+    expect(record.transactions[0]).toMatchObject({ categoryId: category.id, amountVnd: 80_000 });
+    expect(getCategoryBalances(record).find((b) => b.categoryId === category.id)!.spentVnd).toBe(
+      80_000,
+    );
+  });
+
+  it("creates a visible system category that never causes a penalty", async () => {
+    const s = await withoutWant();
+    await s.job.run("u1", at(24));
+    const category = unclassified(s)[0]!;
+    expect(category).toMatchObject({
+      priority: "fund",
+      kind: "variable",
+      countsTowardSurplus: false,
+      cycleLimitVnd: 0,
+      wantOrder: null,
+    });
+    expect(category.name).toBe("Unclassified");
+    const audit = s.store.get("u1")!.audit.map((a) => a.action);
+    expect(audit).toContain("category_created");
+    expect(audit).toContain("anomaly_resolved");
+  });
+
+  it("tells the user where it went", async () => {
+    const s = await withoutWant();
+    await s.job.run("u1", at(24));
+    const id = unclassified(s)[0]!.id;
+    const resolved = ofType(
+      s.published,
+      "anomaly.resolved",
+    )[0] as EventEnvelope<"anomaly.resolved">;
+    expect(resolved.payload.resolution).toBe(`deadline:category:${id}`);
+    expect(ofType(s.published, "txn.recorded")).toHaveLength(1);
+  });
+
+  it("reuses the one category for a second expense and is idempotent", async () => {
+    const s = await withoutWant();
+    await s.handlers.onReceiptUnknown(unknownEvent("r2"));
+    await s.job.run("u1", at(24));
+    await s.job.run("u1", at(25));
+    expect(s.store.get("u1")!.transactions).toHaveLength(2);
+    expect(unclassified(s)).toHaveLength(1);
+  });
+
+  it("still prefers a want category when the user has one", async () => {
+    const s = await seeded();
+    await s.handlers.onReceiptUnknown(unknownEvent("r1"));
+    await s.job.run("u1", at(24));
+    expect(s.store.get("u1")!.categories.some((c) => c.shortCode === "UNC")).toBe(false);
+  });
+});
