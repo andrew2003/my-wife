@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import type { ChatChannel, Locale } from "@my-wife/contracts";
+import type { ChatChannel, Locale, OutboundMessage, Question } from "@my-wife/contracts";
 import { blindIndex, open, seal } from "../push/secret-box";
 import type { ChannelLinkStore, PublishedEvent } from "./channel-service";
 import {
@@ -114,6 +114,12 @@ export interface TelegramBotService {
   status(userId: string): Promise<BotStatus>;
   /** A channel bound to the decrypted token, built per call; no long-lived client per user. */
   channelFor(userId: string): Promise<ChatChannel | undefined>;
+  /** The chat id the user linked, or undefined when no chat is linked. */
+  linkedChatId(userId: string): Promise<string | undefined>;
+  /** Sends a message, with quick-reply buttons for a question, to the linked chat; false when there is none. */
+  deliver(userId: string, message: OutboundMessage, question?: Question): Promise<boolean>;
+  /** Adds a handler for updates of linked chats, next to `onLinkedUpdate`. */
+  onLinkedUpdate(handler: (userId: string, update: unknown) => Promise<void>): void;
 }
 
 const TOKEN_PATTERN = /^\d+:[A-Za-z0-9_-]+$/;
@@ -141,7 +147,29 @@ export function createTelegramBotService(deps: TelegramBotServiceDeps): Telegram
     createdAt: deps.clock.now().toISOString(),
   });
 
+  const linkedHandlers: Array<(userId: string, update: unknown) => Promise<void>> = [];
+  const forwardLinked = async (userId: string, update: unknown) => {
+    await deps.onLinkedUpdate?.(userId, update);
+    for (const handler of linkedHandlers) await handler(userId, update);
+  };
+
   return {
+    async linkedChatId(userId) {
+      return (await deps.links.findByUser(userId, "telegram"))?.externalId;
+    },
+    async deliver(userId, message, question) {
+      const record = await deps.store.findByUser(userId);
+      const target = await this.linkedChatId(userId);
+      if (!record || target === undefined) return false;
+      const channel = channelOf(record);
+      await (question
+        ? channel.sendQuestion(target, message, question)
+        : channel.send(target, message));
+      return true;
+    },
+    onLinkedUpdate(handler) {
+      linkedHandlers.push(handler);
+    },
     async connect(userId, input) {
       const username = input.botUsername.replace(/^@/, "");
       if (!TOKEN_PATTERN.test(input.botToken) || username === "") {
@@ -189,7 +217,7 @@ export function createTelegramBotService(deps: TelegramBotServiceDeps): Telegram
         incoming.chat?.type === "private";
       if (!start) {
         if (await deps.links.findByUser(record.userId, "telegram")) {
-          await deps.onLinkedUpdate?.(record.userId, update);
+          await forwardLinked(record.userId, update);
         }
         return true;
       }
