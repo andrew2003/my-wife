@@ -1,4 +1,5 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
+import { isDebtWriteOffRef } from "./debts";
 import { unbookedHeldReceipts } from "./held-receipts";
 import { isUnbookedPurchase } from "./reversals";
 import type { FundingRecord, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
@@ -145,6 +146,8 @@ export function evaluateBalance(input: EvaluateBalanceInput): BalanceEvaluation 
   let expectedVnd = input.previous.balanceVnd;
   for (const t of [...input.transactions, ...fundingMovements(input)]) {
     if (!isBetween(t, input.bankAccountId, input.previous.takenAt, input.actual.takenAt)) continue;
+    // A debt write-off is booked as an expense but no money left the account.
+    if (isDebtWriteOffRef(t.bankTransactionRef)) continue;
     expectedVnd += t.direction === "in" ? t.amountVnd : -t.amountVnd;
   }
   const differenceVnd = input.actual.balanceVnd - expectedVnd;
