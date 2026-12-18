@@ -45,6 +45,8 @@ export function DebtsScreen({ locale }: { locale: Locale }) {
     setFormErrorKey(null);
     const res = await createDebt({ kind, person, amount, dueDay, timeZone });
     if (res.ok) {
+      // A saved form starts over, as on the artboard: "Lent to a friend" is pressed again.
+      setKind("receivable");
       setPerson("");
       setAmount("");
       setDueDay("");

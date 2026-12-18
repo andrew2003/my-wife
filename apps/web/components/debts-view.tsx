@@ -142,6 +142,7 @@ function DebtRow(
 ) {
   const { debt, t, timeZone } = props;
   const receivable = debt.kind === "receivable";
+  const open = isOpenDebt(debt);
   const subParts = [
     debt.settledVnd > 0
       ? t("budget.debts.paid_back", { amount: formatVnd(debt.settledVnd) })
@@ -166,11 +167,11 @@ function DebtRow(
         </span>
         <span className="budget-tx-sub">{subParts.filter(Boolean).join(" · ")}</span>
       </span>
-      <span className="budget-tag">{t(`budget.debts.state.${debt.state}`)}</span>
+      <span className="budget-debt-state">{t(`budget.debts.state.${debt.state}`)}</span>
       <span className="budget-tx-amount budget-debt-left">
-        {t("budget.debts.left", { amount: formatVnd(remainingVnd(debt)) })}
+        {open ? t("budget.debts.left", { amount: formatVnd(remainingVnd(debt)) }) : formatVnd(0)}
       </span>
-      {isOpenDebt(debt) ? (
+      {open ? (
         <button
           type="button"
           className="budget-secondary"

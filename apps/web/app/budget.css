@@ -425,8 +425,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
+  gap: 10px;
+  padding: 14px;
   border-radius: 18px;
   background: var(--mw-color-soft);
 }
@@ -441,13 +441,30 @@
 .budget-debt-fields {
   display: grid;
   align-self: stretch;
-  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
+}
+.budget-debt-fields .mw-field {
+  gap: 6px;
+}
+.budget-debt-fields .mw-label {
+  font-size: 12px;
+}
+.budget-debt-fields .mw-input {
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.budget-debt-form > button[type="submit"] {
+  padding: 0 20px;
 }
 .budget-debt-save-off {
   border-style: dashed;
+  background: transparent;
   color: var(--mw-color-muted);
-  cursor: default;
+  cursor: not-allowed;
 }
 .budget-list-debts {
   display: flex;
@@ -456,9 +473,26 @@
   overflow-y: scroll;
   padding-right: 8px;
 }
+.budget-debt-row {
+  padding: 14px 16px;
+}
+.budget-debt-row .budget-tx-text {
+  flex: 1 1 200px;
+}
+.budget-debt-row .budget-tx-sub {
+  line-height: 1.5;
+}
 .budget-debt-row .budget-chip-ok,
 .budget-debt-row .budget-chip-late {
   align-self: center;
+}
+.budget-debt-state {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  font-weight: 600;
 }
 .budget-debt-left {
   min-width: 110px;

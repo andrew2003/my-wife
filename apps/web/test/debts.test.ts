@@ -96,7 +96,9 @@ describe("debts tab rows (acceptance 1)", () => {
     const html = render({ debts: [closed] as never });
     const t = text(html);
     expect(t).toContain("Written off");
-    expect(t).toContain("Left: 0 ₫");
+    // The artboard shows a bare "0 ₫" on a closed debt, without "Left:".
+    expect(t).toContain("Written off 0 ₫");
+    expect(t).not.toContain("Left: 0 ₫");
     expect(t).toContain("no due date");
     expect(t).not.toContain("Write off Hoa");
     expect(html).not.toContain("Write off</button>");
