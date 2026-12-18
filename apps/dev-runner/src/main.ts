@@ -7,7 +7,11 @@ import { loadConfig } from "@my-wife/config";
 import { createMemoryStore } from "@my-wife/identity";
 import { MemoryIngestStore } from "@my-wife/ingest";
 import { startMonitorJobs } from "@my-wife/monitor";
-import { InMemoryPenaltyStore } from "@my-wife/rules";
+import {
+  createBudgetReaders,
+  createUserSettingsReaders,
+  InMemoryPenaltyStore,
+} from "@my-wife/rules";
 import {
   createMemoryLedgerStore,
   createMemoryPlanStore,
@@ -133,7 +137,13 @@ const runner: Runner = await startAll(config, {
     timetableRows: scheduleStores.timetableRows,
     ...(demoNow ? { now } : {}),
   },
-  rules: { penaltyStore },
+  rules: {
+    penaltyStore,
+    // As in the deployed rules service: the user's settings come from identity and the payment
+    // code, want list and penalty account from budget. Both URLs are read per request.
+    ...createUserSettingsReaders({ identityUrl: () => runner.urls.identity }),
+    ...createBudgetReaders({ budgetUrl: () => runner.urls.budget }),
+  },
   ingest: { store: receiptStore, ...demoBank?.ingest },
   sync: { links: syncLinks, coordinator: calendar, apple: appleCredentials, now },
   ai: aiDemoOptions(process.env),

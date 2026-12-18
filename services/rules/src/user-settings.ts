@@ -17,6 +17,7 @@ export type UserSettingsReaders = {
   readWeeklyPenaltySettings: (userId: string, at: Date) => Promise<WeeklyPenaltySettings>;
   readRewardSettings: (userId: string, at: Date) => Promise<RewardSettings>;
   readTrialSettings: (userId: string) => Promise<TrialSettings>;
+  readCycleSettings: (userId: string) => Promise<{ cycleWeeks: number; timeZone: string }>;
 };
 
 export function createUserSettingsReaders(opts: {
@@ -75,6 +76,13 @@ export function createUserSettingsReaders(opts: {
         cleanStreakDays: pick(all, "reward.clean_streak_days"),
         unlockAmountVnd: pick(all, "reward.unlock_amount_vnd"),
         categoryId: null,
+      };
+    },
+    readCycleSettings: async (userId) => {
+      const all = await values(userId);
+      return {
+        cycleWeeks: pick(all, "budget.cycle_weeks"),
+        timeZone: pick(all, "calendar.time_zone"),
       };
     },
     readTrialSettings: async (userId) => {
