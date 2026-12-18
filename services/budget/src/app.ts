@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AppConfig } from "@my-wife/config";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import {
+  AnswerBalanceGapRequestSchema,
   AnswerUnknownExpenseRequestSchema,
   ApprovePlanRequestSchema,
   CategoryWriteRequestSchema,
@@ -536,6 +537,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings,
     isReceiptRejected: deps.isReceiptRejected,
+    locale: config.uiLanguage,
   });
   app.post("/budget/balance-snapshots", async (req, reply) => {
     const userId = req.headers["x-user-id"];
@@ -547,6 +549,30 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
     return { ok: true, data: await balanceCheck.run(userId, [parsed.data], now()) };
+  });
+
+  // Web answer to a missing receipt found by the balance check (ADR 0109).
+  const GAP_ERRORS = {
+    not_found: [404, "budget.anomaly_not_found"],
+    category_not_offered: [400, "budget.category_not_offered"],
+    not_running: [409, "budget.cycle_not_running"],
+  } as const;
+  app.post<{ Params: { id: string } }>("/budget/anomalies/:id/balance-gap", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const body = AnswerBalanceGapRequestSchema.safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const result = await balanceCheck.answerGap(userId, req.params.id, body.data, now());
+    if (result.status !== "booked") {
+      const [status, code] = GAP_ERRORS[result.status];
+      return reply.code(status).send({ ok: false, error: { code } });
+    }
+    const { categoryId, transactionId, amountVnd } = result;
+    return { ok: true, data: { anomalyId: req.params.id, categoryId, transactionId, amountVnd } };
   });
 
   app.decorate(
@@ -675,6 +701,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     const settings = (await deps.readSettings?.(userId)) ?? {};
     const data = buildOverview(record, now(), roundingFrom(settings), timeZoneFrom(settings));
+    data.anomalies.push(...balanceCheck.gapAnomalies(userId, record));
     if (deps.readReceiptState) {
       data.anomalies = await withConfirmationRows(record, data.anomalies, deps.readReceiptState);
     }

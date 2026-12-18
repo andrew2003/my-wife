@@ -45,6 +45,8 @@ import {
   BudgetSheetResponseSchema,
   OverLimitResponseSchema,
   ReceiptViewResponseSchema,
+  AnswerBalanceGapRequestSchema,
+  AnswerBalanceGapResponseSchema,
   ConfirmTemplateResponseSchema,
   ConfirmTemplateRequestSchema,
   PlanChecksResponseSchema,
@@ -917,6 +919,17 @@ const WEB_ROUTES: WebRoute[] = [
           shortCode: "AN",
         },
       },
+      {
+        id: "balance-discrepancy-b1-2026-11-26T09:00:00.000Z",
+        kind: "missing_receipt",
+        subjectRef: "account:b1",
+        missingReceipt: {
+          bankAccountId: "b1",
+          gapVnd: 25_000,
+          takenAt: "2026-11-26T09:00:00.000Z",
+          suggestedCategoryId: "c1",
+        },
+      },
     ],
   }),
   r("GET", "/api/budget/history/cycles", "budget", BudgetHistoryCyclesResponseSchema, {
@@ -1041,6 +1054,21 @@ const WEB_ROUTES: WebRoute[] = [
     ),
     request: { schema: AnswerUnknownExpenseRequestSchema, body: { categoryId: "c1" } },
     errors: [{ status: 409, error: { code: "budget.anomaly_already_answered" } }],
+  },
+  {
+    ...r(
+      "POST",
+      "/api/budget/anomalies/:id/balance-gap",
+      "budget",
+      AnswerBalanceGapResponseSchema,
+      { anomalyId: "a2", categoryId: "c1", transactionId: "t2", amountVnd: 25_000 },
+    ),
+    request: { schema: AnswerBalanceGapRequestSchema, body: { target: "bank_fee" } },
+    errors: [
+      { status: 400, error: { code: "budget.category_not_offered" } },
+      { status: 404, error: { code: "budget.anomaly_not_found" } },
+      { status: 409, error: { code: "budget.cycle_not_running" } },
+    ],
   },
   // rules
   r("GET", "/api/contracts/status", "rules"),

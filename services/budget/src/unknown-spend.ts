@@ -123,7 +123,7 @@ const resolutionOf = (a: AnomalyRecord) =>
     ? `closed:${a.closedReason}`
     : `${a.resolvedByDeadline ? "deadline:" : ""}category:${a.resolvedCategoryId}`;
 
-function txnRecordedEvent(userId: string, txn: TransactionRecord): EventEnvelope {
+export function txnRecordedEvent(userId: string, txn: TransactionRecord): EventEnvelope {
   return {
     id: `txn-recorded-${txn.id}`,
     type: "txn.recorded",

@@ -1,9 +1,20 @@
-import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
+import { randomUUID } from "node:crypto";
+import {
+  SETTINGS,
+  type AnomalyView,
+  type BudgetCategory,
+  type EventEnvelope,
+  type Locale,
+  type SettingKey,
+} from "@my-wife/contracts";
+import { BANK_FEES_SHORT_CODE } from "./bank-events";
+import { bankFeesCategory } from "./bank-event-wiring";
 import { isDebtWriteOffRef } from "./debts";
 import { unbookedHeldReceipts } from "./held-receipts";
 import { isUnbookedPurchase } from "./reversals";
 import type { FundingRecord, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import type { TransactionRecord } from "./transactions";
+import { offeredCategories, txnRecordedEvent } from "./unknown-spend";
 
 /** A balance of one account at one moment (contracts: BalanceSnapshotSchema). */
 export interface BalanceSnapshot {
@@ -191,6 +202,47 @@ export class MemoryBalanceSnapshotStore implements BalanceSnapshotStore {
   }
 }
 
+/**
+ * Pure: the one category offered for a gap of an account (ADR 0109): the variable category of the
+ * account with the most spending booked in the cycle, the first one when nothing was spent, else
+ * any variable category. The bank fees category is answered on its own and never suggested. Null
+ * when the cycle has no variable category.
+ */
+export function suggestGapCategory(
+  record: Pick<SampleBudgetRecord, "categories" | "transactions">,
+  bankAccountId: string,
+): string | null {
+  const candidates = offeredCategories(record.categories).filter(
+    (c) => c.shortCode !== BANK_FEES_SHORT_CODE,
+  );
+  const spent = (id: string) =>
+    record.transactions
+      .filter((t) => t.direction === "out" && t.categoryId === id)
+      .reduce((sum, t) => sum + t.amountVnd, 0);
+  const pool = candidates.some((c) => c.bankAccountId === bankAccountId)
+    ? candidates.filter((c) => c.bankAccountId === bankAccountId)
+    : candidates;
+  let best: (typeof pool)[number] | undefined;
+  for (const c of pool) if (!best || spent(c.id) > spent(best.id)) best = c;
+  return best?.id ?? null;
+}
+
+/** An outflow gap of the last checked period that no receipt explains yet (ADR 0109). */
+interface OpenGap {
+  userId: string;
+  id: string;
+  bankAccountId: string;
+  gapVnd: number;
+  takenAt: string;
+  periodKey: string;
+}
+
+export type AnswerGapTarget = { target: "category"; categoryId: string } | { target: "bank_fee" };
+
+export type AnswerGapResult =
+  | { status: "booked"; categoryId: string; transactionId: string; amountVnd: number }
+  | { status: "not_found" | "category_not_offered" | "not_running" };
+
 export interface BalanceCheckDeps {
   store: SampleBudgetStore;
   snapshots: BalanceSnapshotStore;
@@ -198,6 +250,9 @@ export interface BalanceCheckDeps {
   readSettings?: (userId: string) => Promise<Settings>;
   /** Whether the user rejected an unknown read; throws when it cannot be told. */
   isReceiptRejected?: (userId: string, receiptId: string) => Promise<boolean>;
+  newId?: () => string;
+  /** The language of the name of the bank fees category when it is created. */
+  locale?: Locale;
 }
 
 export interface BalanceInput {
@@ -211,8 +266,9 @@ export interface BalanceInput {
  * The weekly balance check (spec 10 section 9). For each submitted balance it compares the
  * ledger with the account and emits `balance.discrepancy_found` when the gap is above
  * `budget.balance_tolerance_vnd`. The first snapshot of an account is only a baseline. A
- * snapshot not newer than the stored one is ignored, so a repeat emits once. Opening the
- * `missing_receipt` anomaly and the penalty savings rule are follow-ups.
+ * snapshot not newer than the stored one is ignored, so a repeat emits once. A gap of money that
+ * left the account also opens a `missing_receipt` anomaly (ADR 0109); the penalty savings rule
+ * is a follow-up.
  */
 export function createBalanceCheck(deps: BalanceCheckDeps) {
   /** The unknown purchases that count: a rejected read hides no gap; one reference counts once. */
@@ -289,6 +345,135 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       ),
     );
 
+  const gaps = new Map<string, OpenGap>();
+
+  /**
+   * Keeps the open gap in step with the evaluation of a period: only money that left the account
+   * and no receipt explains is a missing receipt; money that came in is not.
+   */
+  function syncGap(
+    userId: string,
+    b: Pick<BalanceInput, "bankAccountId" | "takenAt">,
+    result: BalanceEvaluation,
+  ) {
+    const id = discrepancyId(b);
+    if (!result.exceeds || result.differenceVnd >= 0) {
+      gaps.delete(id);
+      return;
+    }
+    const gap: OpenGap = gaps.get(id) ?? {
+      userId,
+      id,
+      bankAccountId: b.bankAccountId,
+      gapVnd: 0,
+      takenAt: b.takenAt,
+      periodKey: periodKey(userId, b),
+    };
+    gap.gapVnd = -result.differenceVnd;
+    gaps.set(id, gap);
+  }
+
+  /** The `missing_receipt` rows of the overview. */
+  function gapAnomalies(
+    userId: string,
+    record: Pick<SampleBudgetRecord, "categories" | "transactions">,
+  ): AnomalyView[] {
+    return [...gaps.values()]
+      .filter((g) => g.userId === userId)
+      .map((g) => ({
+        id: g.id,
+        kind: "missing_receipt" as const,
+        subjectRef: `account:${g.bankAccountId}`,
+        missingReceipt: {
+          bankAccountId: g.bankAccountId,
+          gapVnd: g.gapVnd,
+          takenAt: g.takenAt,
+          suggestedCategoryId: suggestGapCategory(record, g.bankAccountId),
+        },
+      }));
+  }
+
+  /**
+   * The user's answer to a gap: the ledger entry is built here from the gap held, never from the
+   * request, booked to the category or to the bank fees category, and the anomaly closes. The
+   * synthetic reference keeps the entry in the next balance check, so the gap is then explained.
+   */
+  async function answerGap(
+    userId: string,
+    anomalyId: string,
+    answer: AnswerGapTarget,
+    now: Date,
+  ): Promise<AnswerGapResult> {
+    const gap = gaps.get(anomalyId);
+    const record = await deps.store.find(userId);
+    if (!gap || gap.userId !== userId || !record) return { status: "not_found" };
+    if (record.cycle.state !== "running") return { status: "not_running" };
+    const account = record.accounts.find((a) => a.id === gap.bankAccountId);
+    if (!account) return { status: "not_found" };
+    let target: { id: string; create?: BudgetCategory };
+    if (answer.target === "bank_fee") {
+      target = bankFeesCategory(
+        record,
+        record.categories,
+        account,
+        `bank-fees-${userId}`,
+        deps.locale ?? "en",
+      );
+    } else {
+      const chosen = offeredCategories(record.categories).find((c) => c.id === answer.categoryId);
+      if (!chosen) return { status: "category_not_offered" };
+      target = { id: chosen.id };
+    }
+    const txn: TransactionRecord = {
+      id: (deps.newId ?? randomUUID)(),
+      cycleId: record.cycle.id,
+      receiptId: `balance-gap-${gap.id}`,
+      bankTransactionRef: `balance-gap:${gap.id}:${gap.gapVnd}`,
+      bankAccountId: gap.bankAccountId,
+      direction: "out",
+      amountVnd: gap.gapVnd,
+      occurredAt: gap.takenAt,
+      memo: "",
+      counterparty: null,
+      transactionType: answer.target === "bank_fee" ? "bank_fee" : "unknown",
+      reconciliationResult: answer.target === "bank_fee" ? "unplanned" : "unknown",
+      categoryId: target.id,
+      announced: false,
+    };
+    const result = await deps.store.recordTransaction(
+      userId,
+      record.cycle.id,
+      txn,
+      now,
+      undefined,
+      target.create,
+    );
+    if (result === "not_running") return { status: "not_running" };
+    if (result === "duplicate") return { status: "not_found" };
+    gaps.delete(gap.id);
+    const state = reported.get(gap.periodKey);
+    if (state) reported.set(gap.periodKey, { ...state, openDiffVnd: undefined });
+    await deps.publish(txnRecordedEvent(userId, txn));
+    await deps.store.markTransactionAnnounced(userId, txn.id);
+    await deps.publish({
+      id: `${gap.id}-resolved-booked`,
+      type: "anomaly.resolved",
+      occurredAt: now.toISOString(),
+      userId,
+      schemaVersion: 1,
+      payload: {
+        anomalyId: gap.id,
+        resolution: answer.target === "bank_fee" ? "bank_fee" : `category:${target.id}`,
+      },
+    } as EventEnvelope);
+    return {
+      status: "booked",
+      categoryId: target.id,
+      transactionId: txn.id,
+      amountVnd: txn.amountVnd,
+    };
+  }
+
   async function run(userId: string, balances: readonly BalanceInput[], now: Date) {
     const record = await deps.store.find(userId);
     const settings = (await deps.readSettings?.(userId)) ?? {};
@@ -309,6 +494,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       });
       if (!previous) continue;
       const result = evaluatePeriod(record, toleranceVnd, b.bankAccountId, previous, b, unknown);
+      syncGap(userId, b, result);
       if (!result.exceeds) continue;
       discrepancies += 1;
       await deps.publish(found(userId, b, result, 0, now));
@@ -338,6 +524,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       const state = reported.get(key);
       const unknown = await unknownOf(userId, record, account.id, previous, actual);
       const result = evaluatePeriod(record, toleranceVnd, account.id, previous, actual, unknown);
+      syncGap(userId, { bankAccountId: account.id, takenAt: actual.takenAt }, result);
       if (result.exceeds && result.differenceVnd !== state?.openDiffVnd) {
         const revision = state ? state.revision + 1 : 0;
         await deps.publish(found(userId, actual, result, revision, now));
@@ -358,7 +545,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     }
     return { revised, resolved };
   }
-  return { run, recheck };
+  return { run, recheck, gapAnomalies, answerGap };
 }
 
 const discrepancyId = (b: Pick<BalanceInput, "bankAccountId" | "takenAt">) =>
