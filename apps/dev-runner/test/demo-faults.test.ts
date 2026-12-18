@@ -9,6 +9,7 @@ import {
 } from "@my-wife/contracts";
 import { MemoryIngestStore } from "@my-wife/ingest";
 import {
+  createBudgetReaders,
   InMemoryContractStore,
   InMemoryCycleContractStore,
   InMemoryFaultStore,
@@ -81,6 +82,8 @@ async function rulesRunner(s: Awaited<ReturnType<typeof seeded>>) {
       contractStore: s.stores.contracts,
       cycleContractStore: s.stores.cycleContracts,
       now: () => CANVAS_NOW,
+      readCategoryNames: createBudgetReaders({ budgetUrl: () => runner!.urls.budget })
+        .readCategoryNames,
       readWeekCalendar: async () => ({ timeZone: "Asia/Ho_Chi_Minh", weekStartDay: "monday" }),
       readWeeklyPenaltySettings: async () => ({
         thresholds: DEMO_FAULT_SETTINGS["fault.thresholds"],
@@ -124,8 +127,8 @@ describe("demo faults of the faults and penalties tab (MW-489)", () => {
     expect(summary.data.weekUnderReviewCount).toBe(1);
     expect(summary.data.weekFirstDay).toBe("2026-11-23");
     expect(summary.data.scaleMax).toBe(10);
-    // Of the faults of the running week, only a final one counts (ADR 0100); none is final yet.
-    expect(summary.data.weekCountedPoints).toBe(0);
+    // A recorded fault counts at once; under review and awaiting faults do not (ADR 0112).
+    expect(summary.data.weekCountedPoints).toBe(1);
   });
 
   it("gives week 19 - 25/10 four tab-away and two late-sleep faults of one point each", async () => {
@@ -189,6 +192,7 @@ describe("demo weekly penalties, contract and reward of the tab (MW-489)", () =>
     expect(WeeklyPenaltiesResponseSchema.safeParse(body).success).toBe(true);
     const budget = (await s.budget.find(DEMO_USER_ID))!;
     const idOf = (code: string) => budget.categories.find((c) => c.shortCode === code)!.id;
+    const nameOf = (code: string) => budget.categories.find((c) => c.shortCode === code)!.name;
     expect(categoryId).toBe(idOf("GT"));
     const rows = body.data.weeks.map((w: Record<string, unknown>) => [
       w.firstDay,
@@ -213,7 +217,7 @@ describe("demo weekly penalties, contract and reward of the tab (MW-489)", () =>
         "due",
         "MW-PH-C3W3-GT",
         "2026-11-30",
-        [{ categoryId: idOf("GT"), amountVnd: 50_000 }],
+        [{ categoryId: idOf("GT"), categoryName: nameOf("GT"), amountVnd: 50_000 }],
         null,
         null,
       ],
@@ -226,7 +230,7 @@ describe("demo weekly penalties, contract and reward of the tab (MW-489)", () =>
         "paid",
         "MW-PH-C3W1-AN",
         "2026-11-02",
-        [{ categoryId: idOf("AN"), amountVnd: 100_000 }],
+        [{ categoryId: idOf("AN"), categoryName: nameOf("AN"), amountVnd: 100_000 }],
         "2026-11-01",
         DEMO_PAID_PENALTY_RECEIPT_ID,
       ],

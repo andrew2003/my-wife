@@ -196,7 +196,7 @@ describe("readCategoryNames", () => {
     category: { id, name, shortCode: "x", priority: "want", wantOrder: 1 },
     cycleRemainingVnd: 0,
   });
-  function named_readers(pageItems: { cycleId: string }[], cycles: Record<string, unknown>) {
+  function namedReaders(pageItems: { cycleId: string }[], cycles: Record<string, unknown>) {
     const urls: string[] = [];
     const fetchFn = (async (url: string) => {
       urls.push(url);
@@ -230,13 +230,13 @@ describe("readCategoryNames", () => {
   }
 
   it("names categories of the running cycle from the overview alone", async () => {
-    const r = named_readers([], {});
+    const r = namedReaders([], {});
     expect(await r.readCategoryNames("u1", ["c-now"])).toEqual({ "c-now": "Eating out" });
     expect(r.urls.some((u) => u.includes("history"))).toBe(false);
   });
 
   it("finds a category of an earlier cycle through the cycle history and leaves unknown ids out", async () => {
-    const r = named_readers([{ cycleId: "old" }], {
+    const r = namedReaders([{ cycleId: "old" }], {
       old: { cycle: { id: "old", sequence: 2 }, categories: [named("c-old", "Entertainment")] },
     });
     expect(await r.readCategoryNames("u1", ["c-now", "c-old", "c-ghost"])).toEqual({
@@ -246,7 +246,7 @@ describe("readCategoryNames", () => {
   });
 
   it("asks budget nothing for no ids", async () => {
-    const r = named_readers([], {});
+    const r = namedReaders([], {});
     expect(await r.readCategoryNames("u1", [])).toEqual({});
     expect(r.urls).toEqual([]);
   });
