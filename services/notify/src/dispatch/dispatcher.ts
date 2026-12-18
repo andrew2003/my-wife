@@ -48,7 +48,7 @@ export interface Inbox {
 export interface InboxPageQuery {
   limit: number;
   after: string | null;
-  accept?: (entry: InboxEntry) => boolean;
+  accept?: (entry: InboxEntry) => boolean | Promise<boolean>;
 }
 
 export interface InboxPage {
@@ -95,7 +95,7 @@ export class InMemoryInbox implements Inbox {
     let more = false;
     for (let i = lo; i < list.length; i++) {
       const entry = list[i]!;
-      if (query.accept && !query.accept(entry)) continue;
+      if (query.accept && !(await query.accept(entry))) continue;
       if (items.length === query.limit) {
         more = true;
         break;
