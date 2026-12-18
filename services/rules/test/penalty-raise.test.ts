@@ -270,7 +270,9 @@ describe("the old amount sent just after a raise (table)", () => {
     const short = receipt(10_000, entry().transferCode, later(2), "FT9");
     await service.onReceiptParsed(short, later(2));
     await service.onReceiptParsed(short, later(2));
-    expect(new Set(events.filter((e) => e.type === "penalty.issued").map((e) => e.id)).size).toBe(2);
+    expect(new Set(events.filter((e) => e.type === "penalty.issued").map((e) => e.id)).size).toBe(
+      2,
+    );
     const r = await service.onReceiptParsed(
       receipt(80_000, entry().transferCode, later(3), "FT10"),
       later(3),
