@@ -56,6 +56,7 @@ import {
   type BudgetSheetTab,
 } from "./budget-sheet";
 import { buildOverview, roundingFrom } from "./overview";
+import { buildCycleRead } from "./cycle-read";
 import { buildHistory, paginate, parsePaging } from "./history";
 import {
   createOwedResolutionRetry,
@@ -642,6 +643,19 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     const settings = (await deps.readSettings?.(userId)) ?? {};
     const data = buildOverview(record, now(), roundingFrom(settings), timeZoneFrom(settings));
+    return { ok: true, data };
+  });
+  // One cycle, also a closed one, so `rules` can issue the penalty of a cycle no longer in force (ADR 0090).
+  app.get<{ Params: { cycleId: string } }>("/budget/cycles/:cycleId", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const record = await store.find(userId);
+    const data = record && buildCycleRead(record, req.params.cycleId);
+    if (!data) {
+      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+    }
     return { ok: true, data };
   });
   // Over-limit list (spec 12 section 3): excess per closed week and the deduction it caused.
