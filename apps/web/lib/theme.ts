@@ -74,6 +74,10 @@ interface Palette {
 /** Brand gold is decorative only: it fails contrast on light surfaces. */
 const GOLD = "#C9A45C";
 
+/** The reward card of the faults tab: opaque gold in light mode (the dark override is in budget.css). */
+const GOLD_BG = "#FBF5E8";
+const GOLD_INK = "#6E5322";
+
 const LIGHT_BASE = {
   text: "#0B0B10",
   muted: "#4A5068",
@@ -215,6 +219,8 @@ const BASE_PALETTES: Record<
 /** Values shared by every skin and mode. */
 const STATIC_TOKENS: Record<string, string> = {
   "--mw-color-gold": GOLD,
+  "--mw-gold-bg": GOLD_BG,
+  "--mw-gold-ink": GOLD_INK,
   "--mw-radius-card": "24px",
   "--mw-radius-control": "999px",
   "--mw-space-1": "4px",

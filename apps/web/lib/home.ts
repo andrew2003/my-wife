@@ -239,6 +239,12 @@ export async function loadActionItems(doFetch: FetchLike = fetch): Promise<Loada
   }
 }
 
+/** The old faults and penalties pages are one tab of the budget now (MW-278). */
+export function homeLink(link: string): string {
+  const path = link.split(/[?#]/)[0] ?? "";
+  return path === "/penalties" || path === "/faults" ? "/budget?tab=penalties" : link;
+}
+
 const AREAS: readonly (readonly [string, string])[] = [
   ["/budget/sheet", "home.area.budget_sheet"],
   ["/budget", "home.area.budget"],
@@ -308,9 +314,9 @@ export function todoRows(items: ActionItem[], now: Date, zone: string, locale: L
       return {
         // Unique: a producer reports each of its items by kind and reference.
         id: `${entry.ownerService}:${entry.kind}:${entry.ref}`,
-        link: entry.link,
+        link: homeLink(entry.link),
         urgent: entry.urgent,
-        areaKey: areaKey(entry.link),
+        areaKey: areaKey(homeLink(entry.link)),
         time:
           opened.day === today
             ? text("home.todo.today", { time: opened.time })

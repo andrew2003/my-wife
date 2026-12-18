@@ -1,15 +1,8 @@
-import { FaultLedgerScreen } from "../../components/fault-ledger-screen";
-import { translate } from "../../lib/i18n";
-import { getRequestContext } from "../../lib/request-context";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function FaultsPage() {
-  const { locale } = await getRequestContext();
-  return (
-    <main>
-      <h1>{translate(locale, "fault.title")}</h1>
-      <FaultLedgerScreen locale={locale} />
-    </main>
-  );
+/** Faults and penalties are one tab of the budget; the old address leads there. */
+export default function FaultsPage(): never {
+  return redirect("/budget?tab=penalties");
 }

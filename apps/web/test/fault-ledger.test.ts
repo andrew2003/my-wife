@@ -98,7 +98,7 @@ describe("fault ledger", () => {
     for (const k of Object.keys(en).filter((key) => key.startsWith("fault."))) {
       expect(vi).toHaveProperty([k]);
     }
-    expect(NAV_ITEMS.some((i) => i.href === "/faults")).toBe(true);
+    expect(NAV_ITEMS.some((i) => i.href === "/budget?tab=penalties")).toBe(true);
   });
 });
 

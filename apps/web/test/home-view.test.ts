@@ -143,7 +143,7 @@ describe("HomeView", () => {
     expect(html).toMatch(/<a class="home-item" href="\/settings"/);
     const urgent = item("penalty_due", "2026-11-28T00:00:00.000Z", "/penalties", true);
     expect(render({ todo: { status: "ready", data: [urgent] } })).toMatch(
-      /<a class="home-item home-item-urgent" href="\/penalties"/,
+      /<a class="home-item home-item-urgent" href="\/budget\?tab=penalties"/,
     );
   });
 

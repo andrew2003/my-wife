@@ -20,10 +20,9 @@ import type { Locale } from "../lib/i18n";
 import type { Mode } from "../lib/theme";
 import { AnomalyListScreen } from "./anomaly-list-screen";
 import { BudgetHistoryScreen } from "./budget-history-screen";
+import { BudgetPenaltiesScreen } from "./budget-penalties-screen";
 import { BudgetOverviewView, type OverviewStatus } from "./budget-overview-view";
 import { DebtsScreen } from "./debts-screen";
-import { FaultLedgerScreen } from "./fault-ledger-screen";
-import { PenaltyLedgerScreen } from "./penalty-ledger-screen";
 
 /** Loads the overview and the due penalties; a penalty failure never hides the overview. */
 export function BudgetOverviewScreen({
@@ -123,12 +122,7 @@ export function BudgetOverviewScreen({
           />
         ),
         unusual: <AnomalyListScreen locale={locale} />,
-        penalties: (
-          <>
-            <FaultLedgerScreen locale={locale} />
-            <PenaltyLedgerScreen locale={locale} />
-          </>
-        ),
+        penalties: <BudgetPenaltiesScreen locale={locale} />,
         debts: <DebtsScreen locale={locale} />,
       }}
       {...(mode ? { mode } : {})}

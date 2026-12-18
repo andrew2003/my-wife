@@ -92,7 +92,7 @@ export interface HistoryRow {
 const dayMonth = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
 
 /** A week's days: one month is written once ("16 – 22/11"), two months in full. */
-function weekRange(first: string): { from: string; to: string } {
+export function weekRange(first: string): { from: string; to: string } {
   const last = shiftDay(first, 6);
   const from = dayMonth(first);
   const to = dayMonth(last);

@@ -1,15 +1,8 @@
-import { PenaltyLedgerScreen } from "../../components/penalty-ledger-screen";
-import { translate } from "../../lib/i18n";
-import { getRequestContext } from "../../lib/request-context";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function PenaltiesPage() {
-  const { locale } = await getRequestContext();
-  return (
-    <main>
-      <h1>{translate(locale, "penalty.title")}</h1>
-      <PenaltyLedgerScreen locale={locale} />
-    </main>
-  );
+/** Faults and penalties are one tab of the budget; the old address leads there. */
+export default function PenaltiesPage(): never {
+  return redirect("/budget?tab=penalties");
 }

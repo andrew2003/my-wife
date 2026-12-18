@@ -77,7 +77,9 @@ describe("shell rendering", () => {
     expect(unlinked.sort()).toEqual([
       "/budget/funding",
       "/debts",
+      "/faults",
       "/monitor",
+      "/penalties",
       "/receipts/[id]",
       "/schedule/focus",
       "/schedule/sheet",
