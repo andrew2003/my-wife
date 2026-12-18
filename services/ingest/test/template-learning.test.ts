@@ -9,6 +9,7 @@ import {
   MemoryTemplateStore,
   verifyLlmRead,
 } from "../src/learning";
+import { republishOwed } from "../src/outbox";
 import { BANK_ADDRESS, BANK_DOMAIN, buildMail, DEBIT_BODY, testResolver } from "./fixtures";
 
 const NOW = new Date("2026-11-26T04:00:00.000Z");
@@ -370,5 +371,95 @@ describe("untrusted mail", () => {
     await confirmTemplateRead(deps, "user-1", first.receiptId, NOW);
     const parsed = events.find((e) => e.type === "receipt.parsed");
     expect(parsed?.payload).toMatchObject({ amountVnd: 150000 });
+  });
+});
+
+describe("issue 998: the receipt is saved before a template read is requested", () => {
+  it("applies an ai answer that arrives while the request is being published", async () => {
+    const inner = deps.publish;
+    deps.publish = async (e) => {
+      await inner(e);
+      if (e.type === "template.read_requested") {
+        const { receiptId } = e.payload as { receiptId: string };
+        await read(receiptId, GOOD_FIELDS);
+      }
+    };
+    const first = await send(1);
+    const saved = await store.findById(first.receiptId);
+    expect(saved?.state).toBe("needs_confirmation");
+    expect(saved?.llmRead).toBeDefined();
+    expect(saved?.steps?.some((s) => s.step === "verify")).toBe(true);
+  });
+});
+
+describe("issue 998: a failed publish of the read request stays owed", () => {
+  const failOnce = () => {
+    const inner = deps.publish;
+    let failed = false;
+    deps.publish = async (e) => {
+      if (e.type === "template.read_requested" && !failed) {
+        failed = true;
+        throw new Error("nats down");
+      }
+      await inner(e);
+    };
+  };
+  const requestedCount = () => types().filter((t) => t === "template.read_requested").length;
+
+  it("is sent once by a redelivery of the mail", async () => {
+    failOnce();
+    const raw = await buildMail({ messageId: "m1@bank.test", body: DEBIT_BODY });
+    await expect(processInbound({ toAddress: TO, raw }, deps, NOW)).rejects.toThrow("nats down");
+    await processInbound({ toAddress: TO, raw }, deps, NOW);
+    expect(requestedCount()).toBe(1);
+    expect(types().filter((t) => t === "receipt.unknown")).toHaveLength(1);
+    await republishOwed(deps);
+    expect(requestedCount()).toBe(1);
+  });
+
+  it("is sent once by the owed retry", async () => {
+    failOnce();
+    const raw = await buildMail({ messageId: "m1@bank.test", body: DEBIT_BODY });
+    await expect(processInbound({ toAddress: TO, raw }, deps, NOW)).rejects.toThrow("nats down");
+    await republishOwed(deps);
+    await republishOwed(deps);
+    expect(requestedCount()).toBe(1);
+  });
+
+  it("holds for a learned parser that fails to parse", async () => {
+    deps.settings.templatePromotionMatches = 1;
+    delete deps.settings.templateDemotionFailures;
+    await learnTemplate();
+    await send(2, bodyWith("FT26330000002"));
+    events.length = 0;
+    failOnce();
+    const raw = await buildMail({
+      messageId: "m3@bank.test",
+      body: bodyWith("FT26330000003").replace("Debit: 150,000 VND", "Debit: n/a VND"),
+    });
+    await expect(processInbound({ toAddress: TO, raw }, deps, NOW)).rejects.toThrow("nats down");
+    await republishOwed(deps);
+    await republishOwed(deps);
+    expect(requestedCount()).toBe(1);
+  });
+
+  it("applies a synchronous answer after a learned parser failure", async () => {
+    deps.settings.templatePromotionMatches = 1;
+    delete deps.settings.templateDemotionFailures;
+    await learnTemplate();
+    await send(2, bodyWith("FT26330000002"));
+    const inner = deps.publish;
+    deps.publish = async (e) => {
+      await inner(e);
+      if (e.type === "template.read_requested") {
+        const { receiptId } = e.payload as { receiptId: string };
+        await read(receiptId, { ...GOOD_FIELDS, reference: "FT26330000003" });
+      }
+    };
+    const body = bodyWith("FT26330000003").replace("Debit: 150,000 VND", "Debit: n/a VND");
+    const out = await send(3, body);
+    const saved = await store.findById(out.receiptId);
+    expect(saved?.state).toBe("needs_confirmation");
+    expect(saved?.steps?.some((st) => st.step === "verify")).toBe(true);
   });
 });

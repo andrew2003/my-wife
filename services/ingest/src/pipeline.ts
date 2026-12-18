@@ -308,26 +308,30 @@ export async function processInbound(
         sender: entry.senderKey,
       });
     }
-    if (deps.learning) {
-      await emit("template.read_requested", { receiptId, templateFingerprint: fingerprint });
-    }
-    return finish(
-      withSteps(
-        {
-          ...authed,
-          state: "needs_confirmation" as const,
-          fingerprint,
-          senderKey: entry.senderKey,
-          mail: { subject, body },
-        },
-        stepAt("authenticate", "pass", now),
-        stepAt("deduplicate_message", "pass", now),
-        stepAt("fingerprint", "unknown", now),
-        ...(deps.learning
-          ? [stepAt("read", mayBeTest ? READ_REQUESTED_UNANNOUNCED : "requested", now)]
-          : []),
-      ),
+    const record = withSteps(
+      {
+        ...authed,
+        state: "needs_confirmation" as const,
+        fingerprint,
+        senderKey: entry.senderKey,
+        mail: { subject, body },
+      },
+      stepAt("authenticate", "pass", now),
+      stepAt("deduplicate_message", "pass", now),
+      stepAt("fingerprint", "unknown", now),
+      ...(deps.learning
+        ? [stepAt("read", mayBeTest ? READ_REQUESTED_UNANNOUNCED : "requested", now)]
+        : []),
     );
+    if (!deps.learning) return finish(record);
+    // Saved with the request it owes before the request is published: an answer of `ai` may
+    // arrive during the publish, and a failed publish stays owed for the outbox to retry.
+    await saveAndPublish(
+      deps,
+      record,
+      envelope("template.read_requested", { receiptId, templateFingerprint: fingerprint }),
+    );
+    return { state: record.state, receiptId, reason: record.rejectReason };
   };
   if (!template) return routeToReading();
 
