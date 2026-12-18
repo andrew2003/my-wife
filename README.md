@@ -85,7 +85,7 @@ All of the following is made up:
 | Gmail confirmation code              | `482 913 771`                          |
 | Bank sender address                  | `alerts@bank.example.test`             |
 | DKIM domain of the sender map        | `bank.example.test`                    |
-| Bank BIN (reserved test value)       | `970400`                               |
+| Bank BIN (Vietcombank, from the list)  | `970436`                               |
 | Account numbers, penalty, spending   | for example `9990001111`, `9990002222` |
 | Account holder, mail subject keyword | `NGUYEN VAN MAU`, `Balance change`     |
 

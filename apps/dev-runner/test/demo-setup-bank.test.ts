@@ -174,7 +174,7 @@ describe("made-up test receipt", () => {
         kind,
         name: `Demo ${code}`,
         code,
-        bankBin: "970400",
+        bankBin: "970436",
         accountNumber,
         holderName: "NGUYEN VAN MAU",
         mailSender: DEMO_BANK_SENDER,
