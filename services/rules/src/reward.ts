@@ -6,7 +6,13 @@ import {
 } from "@my-wife/contracts";
 import { countsTowardWeek, type FaultStore } from "./fault";
 import type { Awaitable } from "./keyed-queue";
-import { DeferredWeeks, weekIdOf, weekWindow } from "./weekly-fault-penalty";
+import {
+  DeferredWeeks,
+  faultsReadUpTo,
+  userWeekWindow,
+  weekIdOf,
+  weekWindow,
+} from "./weekly-fault-penalty";
 
 /** Days in one closed week; the streak is counted in whole weeks. */
 const DAYS_PER_WEEK = 7;
@@ -123,6 +129,10 @@ export type RewardServiceDeps = {
   store: RewardStore;
   /** Reward settings in force for the user; registry defaults when absent. */
   readSettings?: (userId: string, at: Date) => Promise<RewardSettings>;
+  /** `calendar.time_zone` of the user; the week is seven UTC days from `firstDay` when absent. */
+  readTimeZone?: (userId: string) => Promise<string>;
+  /** Whether the fault stream is read up to a time; the week waits while it is not. */
+  faultsDrained?: (upTo: Date) => Promise<boolean>;
   publish?: (event: EventEnvelope) => void | Promise<void>;
   onPublishError?: (err: unknown) => void;
 };
@@ -185,12 +195,16 @@ export function createRewardService(deps: RewardServiceDeps) {
         };
       }
       const settings = await readSettings(userId, now);
-      const { from, to } = weekWindow(p.firstDay);
+      const zone = await deps.readTimeZone?.(userId);
+      const { from, to } = zone ? userWeekWindow(p.firstDay, zone) : weekWindow(p.firstDay);
       const inWeek = (await deps.faultStore.list(userId)).filter((f) => {
         const t = Date.parse(f.occurredAt);
         return t >= from.getTime() && t < to.getTime();
       });
-      if (inWeek.some((f) => f.status !== "final")) {
+      if (
+        !(await faultsReadUpTo(deps.faultsDrained, now)) ||
+        inWeek.some((f) => f.status !== "final")
+      ) {
         return { weekId: p.weekId, clean: false, unlocked: false, duplicate: false, waiting: true };
       }
       const faultIdsConsidered = inWeek
@@ -201,7 +215,8 @@ export function createRewardService(deps: RewardServiceDeps) {
       // Only the directly preceding week continues a streak; a skipped week breaks it.
       const contiguous =
         prev !== undefined &&
-        Date.parse(`${prev.firstDay}T00:00:00.000Z`) + DAYS_PER_WEEK * DAY_MS === from.getTime();
+        Date.parse(`${prev.firstDay}T00:00:00.000Z`) + DAYS_PER_WEEK * DAY_MS ===
+          Date.parse(`${p.firstDay}T00:00:00.000Z`);
       const { unlock, cleanWeeks } = evaluateReward({
         clean,
         priorCleanWeeks: contiguous ? prev.cleanWeeks : 0,

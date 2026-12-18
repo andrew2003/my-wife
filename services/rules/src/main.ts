@@ -1,6 +1,7 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
+import { startRulesEventConsumers } from "./event-streams";
 import { openRulesStores } from "./drizzle-stores";
 import { startFaultConsumer } from "./fault-stream";
 import { createProductionDeps } from "./production";
@@ -21,6 +22,12 @@ const faults = await startFaultConsumer({
   app,
   log: app.log,
 });
+const events = await startRulesEventConsumers({
+  nats,
+  prefix: config.natsSubjectPrefix,
+  app,
+  log: app.log,
+});
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 
 let faultJob: Promise<void> | undefined;
@@ -34,8 +41,7 @@ const faultTimer = setInterval(() => {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(faultTimer);
-    void faults
-      .stop()
+    void Promise.all([faults.stop(), events.stop()])
       .then(() => faultJob)
       .then(() => app.close())
       .then(() => nats.drain())

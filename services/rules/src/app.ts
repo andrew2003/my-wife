@@ -12,6 +12,7 @@ import {
   InMemoryCycleContractStore,
   type CycleContractStore,
 } from "./cycle-contract";
+import { nextWeekStart, type Weekday } from "./rule-change";
 import { createContractService, InMemoryContractStore, type ContractStore } from "./contract";
 import {
   createEvidenceService,
@@ -124,6 +125,11 @@ export type RulesDeps = ServiceDeps & {
   readEvidenceSettings?: (userId: string) => Promise<EvidenceSettings>;
   /** Transport guard for the JSON upload body, in bytes; the size limit itself is `evidence.max_file_mb`. */
   evidenceBodyLimitBytes?: number;
+  /**
+   * The user's week: `calendar.time_zone` and `calendar.week_start_day` (identity `GET /settings`).
+   * Fault deadlines and the week of `week.closed` follow it; without it weeks are UTC (tests only).
+   */
+  readWeekCalendar?: (userId: string) => Promise<{ timeZone: string; weekStartDay: Weekday }>;
   /** `budget.cycle_weeks` and `calendar.time_zone` of the user; registry defaults when absent. */
   readCycleSettings?: (userId: string) => { cycleWeeks: number; timeZone: string };
 };
@@ -199,6 +205,12 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     publish: deps.publish,
     readSettings: deps.readFaultSettings,
     reasonsConsumedUpTo: deps.reasonsConsumedUpTo,
+    weekCloseOf: deps.readWeekCalendar
+      ? async (userId, at) => {
+          const { timeZone, weekStartDay } = await deps.readWeekCalendar!(userId);
+          return nextWeekStart(at, timeZone, weekStartDay);
+        }
+      : undefined,
     onConsumptionCheckError: (err) =>
       app.log.warn(
         { err: err instanceof Error ? err.message : "unknown" },
@@ -346,11 +358,16 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     return { ok: true, data: await faults.onIncidentEvent(parsed.data as EventEnvelope, now) };
   });
 
+  const readTimeZone = deps.readWeekCalendar
+    ? async (userId: string) => (await deps.readWeekCalendar!(userId)).timeZone
+    : undefined;
   const weeklyPenalties = createWeeklyPenaltyService({
     faultStore,
     weeklyStore: deps.weeklyPenaltyStore ?? new InMemoryWeeklyPenaltyStore(),
     penalties,
     readSettings: deps.readWeeklyPenaltySettings,
+    readTimeZone: readTimeZone,
+    faultsDrained: deps.reasonsConsumedUpTo,
   });
 
   /** Internal entry for the bus bridge: `week.closed` issues the week's monitoring penalty. */
@@ -370,6 +387,8 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     faultStore,
     store: deps.rewardStore ?? new InMemoryRewardStore(),
     readSettings: deps.readRewardSettings,
+    readTimeZone,
+    faultsDrained: deps.reasonsConsumedUpTo,
     publish: deps.publish,
     onPublishError: (err) =>
       app.log.error(
