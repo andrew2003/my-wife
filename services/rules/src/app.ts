@@ -1,10 +1,13 @@
 import type { AppConfig } from "@my-wife/config";
 import {
+  FaultStatusSchema,
+  FaultTypeSchema,
   parseEvent,
   SETTINGS,
   SignContractRequestSchema,
   type EventEnvelope,
   type EventPayload,
+  type FaultType,
 } from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import {
@@ -22,9 +25,13 @@ import {
   type EvidenceStore,
 } from "./evidence";
 import {
+  countsTowardWeek,
   createFaultService,
+  DEFAULT_FAULT_SETTINGS,
+  faultPageKey,
   InMemoryFaultStore,
   toPublicFault,
+  type FaultLedgerEntry,
   type FaultSettings,
   type FaultStore,
 } from "./fault";
@@ -47,10 +54,13 @@ import {
 import {
   createWeeklyPenaltyService,
   InMemoryWeeklyPenaltyStore,
+  userWeekWindow,
+  weekWindow,
   type WeeklyPenaltyStore,
 } from "./weekly-fault-penalty";
 import { CycleNotFoundError } from "./budget-readers";
-import type { WeeklyPenaltySettings } from "./weekly-penalty";
+import { DEFAULT_WEEKLY_PENALTY_SETTINGS, type WeeklyPenaltySettings } from "./weekly-penalty";
+import { defaultWeekClose } from "./fault-lifecycle";
 import {
   createRewardService,
   InMemoryRewardStore,
@@ -394,9 +404,10 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     };
   });
 
+  const rewardStore = deps.rewardStore ?? new InMemoryRewardStore();
   const rewards = createRewardService({
     faultStore,
-    store: deps.rewardStore ?? new InMemoryRewardStore(),
+    store: rewardStore,
     readSettings: deps.readRewardSettings,
     readTimeZone,
     faultsDrained: deps.reasonsConsumedUpTo,
@@ -495,14 +506,118 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
   const FAULTS_DEFAULT_PAGE = 50;
   const FAULTS_MAX_PAGE = 100;
   const CURSOR_PATTERN = /^[0-9TZ:.-]+\|[0-9a-f-]{36}$/i;
+  const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+  /** A week is seven local days; UTC Monday weeks when the user's calendar cannot be read. */
+  async function weekAround(userId: string, now: Date) {
+    if (!deps.readWeekCalendar) {
+      const to = defaultWeekClose(now);
+      const from = new Date(to.getTime() - 7 * 24 * 3_600_000);
+      const prior = new Date(from.getTime() - 7 * 24 * 3_600_000);
+      return {
+        from,
+        to,
+        firstDay: from.toISOString().slice(0, 10),
+        priorFirstDay: prior.toISOString().slice(0, 10),
+      };
+    }
+    const { timeZone, weekStartDay } = await deps.readWeekCalendar(userId);
+    const day = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    const to = nextWeekStart(now, timeZone, weekStartDay);
+    const from = nextWeekStart(new Date(to.getTime() - 8 * 24 * 3_600_000), timeZone, weekStartDay);
+    const prior = nextWeekStart(
+      new Date(from.getTime() - 8 * 24 * 3_600_000),
+      timeZone,
+      weekStartDay,
+    );
+    return { from, to, firstDay: day.format(from), priorFirstDay: day.format(prior) };
+  }
+
+  // Counts over every fault of the user and the running week's figures. Computed by code from
+  // the ledger; the web never adds points.
+  app.get("/faults/summary", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    const all = await faultStore.list(userId);
+    const counts = { pending_reason: 0, recorded: 0, under_review: 0, final: 0 };
+    for (const f of all) counts[f.status] += 1;
+    const week = await weekAround(userId, now);
+    const inWeek = all.filter((f) => {
+      const at = new Date(f.occurredAt).getTime();
+      return at >= week.from.getTime() && at < week.to.getTime();
+    });
+    const weekCountedPoints = inWeek.reduce(
+      (sum, f) => sum + (countsTowardWeek(f) ? f.points : 0),
+      0,
+    );
+    const weekUnderReviewCount = inWeek.filter((f) => f.status === "under_review").length;
+
+    const penalty =
+      (await deps.readWeeklyPenaltySettings?.(userId, now)) ?? DEFAULT_WEEKLY_PENALTY_SETTINGS;
+    const thresholds = penalty.thresholds.filter(
+      (t) => Number.isInteger(t.points) && t.points >= 0,
+    );
+    const reached = thresholds
+      .filter((t) => t.points <= weekCountedPoints && t.points > 0)
+      .sort((a, b) => b.points - a.points)[0];
+    const scaleMax = thresholds.reduce((m, t) => Math.max(m, t.points), 0);
+
+    const previous = await rewardStore.previous(userId, week.firstDay);
+    const cleanWeekStreak =
+      previous && previous.firstDay === week.priorFirstDay && previous.clean
+        ? previous.cleanWeeks
+        : 0;
+
+    const quota = ((await deps.readFaultSettings?.(userId, now)) ?? DEFAULT_FAULT_SETTINGS)
+      .quotaPerWeek;
+    const reasonQuotaLeft = {} as Record<FaultType, number>;
+    for (const type of FaultTypeSchema.options) {
+      const used = await faultStore.countHonest(
+        userId,
+        type,
+        new Date(now.getTime() - 7 * 24 * 3_600_000),
+        now,
+      );
+      reasonQuotaLeft[type] = Math.max(0, quota - used);
+    }
+    return {
+      ok: true,
+      data: {
+        counts,
+        total: all.length,
+        weekFirstDay: week.firstDay,
+        weekCountedPoints,
+        weekUnderReviewCount,
+        tierReached: reached ? { points: reached.points, amountVnd: reached.amountVnd } : null,
+        scaleMax,
+        cleanWeekStreak,
+        reasonQuotaLeft,
+      },
+    };
+  });
 
   // Newest first, keyset-paginated; `nextCursor` is opaque and null on the last page.
+  // Optional filters: `status`, and `week` (the first local day of a week).
   app.get("/faults", async (req, reply) => {
     const userId = req.headers["x-user-id"];
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const query = req.query as { limit?: string; cursor?: string; sessionId?: string };
+    const query = req.query as {
+      limit?: string;
+      cursor?: string;
+      sessionId?: string;
+      status?: string;
+      week?: string;
+    };
     let limit = FAULTS_DEFAULT_PAGE;
     if (query.limit !== undefined) {
       if (!/^\d+$/.test(query.limit) || Number(query.limit) < 1) {
@@ -517,19 +632,48 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
         return reply.code(400).send({ ok: false, error: { code: "invalid_cursor" } });
       }
     }
+    const status = query.status === undefined || query.status === "" ? undefined : query.status;
+    if (status !== undefined && !FaultStatusSchema.safeParse(status).success) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_status" } });
+    }
+    const week = query.week === undefined || query.week === "" ? undefined : query.week;
+    if (week !== undefined && (!DAY_PATTERN.test(week) || Number.isNaN(Date.parse(week)))) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_week" } });
+    }
+    let window: { from: Date; to: Date } | undefined;
+    if (week !== undefined) {
+      window = deps.readWeekCalendar
+        ? userWeekWindow(week, (await deps.readWeekCalendar(userId)).timeZone)
+        : weekWindow(week);
+    }
     const sessionId = query.sessionId;
-    if (sessionId !== undefined && sessionId !== "") {
-      // One session has few faults: walk the pages and keep the matching ones.
-      const faults: ReturnType<typeof toPublicFault>[] = [];
+    const filtered = status !== undefined || window !== undefined;
+    if ((sessionId !== undefined && sessionId !== "") || filtered) {
+      // A session or a filtered view is small: walk the pages and keep the matching ones.
+      const matching: FaultLedgerEntry[] = [];
       let cursor = after;
       for (;;) {
         const page = await faultStore.listPage(userId, FAULTS_MAX_PAGE, cursor);
-        for (const item of page.items)
-          if (item.sessionId === sessionId) faults.push(toPublicFault(item));
+        for (const item of page.items) {
+          const at = new Date(item.occurredAt).getTime();
+          if (sessionId !== undefined && sessionId !== "" && item.sessionId !== sessionId) continue;
+          if (status !== undefined && item.status !== status) continue;
+          if (window && (at < window.from.getTime() || at >= window.to.getTime())) continue;
+          matching.push(item);
+        }
         if (page.next === null) break;
         cursor = page.next;
       }
-      return { ok: true, data: { faults, nextCursor: null } };
+      if (sessionId !== undefined && sessionId !== "") {
+        return { ok: true, data: { faults: matching.map(toPublicFault), nextCursor: null } };
+      }
+      const shown = matching.slice(0, limit);
+      const last = shown[shown.length - 1];
+      const nextCursor =
+        last !== undefined && matching.length > limit
+          ? Buffer.from(faultPageKey(last)).toString("base64url")
+          : null;
+      return { ok: true, data: { faults: shown.map(toPublicFault), nextCursor } };
     }
     const page = await faultStore.listPage(userId, limit, after);
     const faults = page.items.map(toPublicFault);
