@@ -715,7 +715,6 @@
   "notify.question.carry_over": "Bạn muốn xử lý việc chưa xong này ra sao?",
   "notify.question.supervision_taper": "Bạn có muốn giảm mức giám sát không?",
   "notify.question.other": "Vui lòng chọn một phương án.",
-  "inbox.your_answer": "Câu trả lời của bạn: {value}",
   "inbox.sticker_alt": "Sticker của vợ",
   "inbox.error.title": "Chưa tải được tin nhắn",
   "feature.disabled.camera_supervision": "Giám sát bằng camera đã bị quản trị viên tắt cho tài khoản của bạn.",

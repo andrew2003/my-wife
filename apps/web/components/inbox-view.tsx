@@ -23,7 +23,6 @@ export interface InboxViewProps {
   expressions: ExpressionSettings;
   artAvailable: boolean;
   /** Values sent from this screen, by question id, so a sent answer shows at once. */
-  answers?: Record<string, string>;
   onFilter: (filter: InboxFilter) => void;
   onRefresh: () => void;
   onMarkRead: (itemId: string) => void;
@@ -150,7 +149,6 @@ export function InboxView(props: InboxViewProps) {
         {items.map((item) => {
           const read = isRead(item, readIds);
           const q = item.question;
-          const sent = q ? props.answers?.[q.id] : undefined;
           return (
             <li key={item.id} className="inbox-message" data-read={read}>
               <div className="inbox-sticker">
@@ -172,16 +170,6 @@ export function InboxView(props: InboxViewProps) {
                 {q ? (
                   <div>
                     <p>{t(`inbox.question.${q.state}`)}</p>
-                    {sent !== undefined ? (
-                      <p>
-                        {t("inbox.your_answer", {
-                          value: label(
-                            q.options.find((o) => o.value === sent)?.labelKey ?? "",
-                            sent,
-                          ),
-                        })}
-                      </p>
-                    ) : null}
                     {canAnswer(item, now) ? (
                       <div className="inbox-actions">
                         {q.options.map((o) => (

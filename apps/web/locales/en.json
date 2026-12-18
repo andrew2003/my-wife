@@ -715,7 +715,6 @@
   "notify.question.carry_over": "What should we do with the unfinished task?",
   "notify.question.supervision_taper": "Would you like to reduce the supervision level?",
   "notify.question.other": "Please choose an option.",
-  "inbox.your_answer": "Your answer: {value}",
   "inbox.sticker_alt": "Her sticker",
   "inbox.error.title": "The messages did not load",
   "feature.disabled.camera_supervision": "Camera supervision is turned off for your account by the administrator.",

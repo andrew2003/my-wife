@@ -227,9 +227,12 @@ describe("inline answers", () => {
     expect(next).toHaveLength(items.length);
     expect(items[1]!.question!.state).toBe("delivered");
   });
-  it("shows the given answer after it was sent", () => {
-    const html = render({ answers: { [QID]: "food" } });
-    expect(html).toContain(en["inbox.your_answer"].replace("{value}", "food"));
+  it("looks the same after a tap and after a reload", () => {
+    const tapped = applyAnswered(items as never, QID, "food");
+    const reloaded = items.map((i) =>
+      i.question?.id === QID ? { ...i, question: { ...i.question, state: "answered" } } : i,
+    );
+    expect(render({ items: tapped })).toBe(render({ items: reloaded }));
   });
   it("renders a friendly empty state with art and a skeleton while loading", () => {
     const empty = render({ status: "empty", items: [] });
@@ -238,7 +241,7 @@ describe("inline answers", () => {
     expect(render({ status: "loading" })).toContain("mw-skeleton");
   });
   it("has the new keys in both locales", () => {
-    for (const key of ["inbox.your_answer", "inbox.sticker_alt", "inbox.error.title"]) {
+    for (const key of ["inbox.sticker_alt", "inbox.error.title"]) {
       expect(en).toHaveProperty([key]);
       expect(vi).toHaveProperty([key]);
     }

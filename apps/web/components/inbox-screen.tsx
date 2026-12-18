@@ -29,7 +29,6 @@ export function InboxScreen({ locale, artAvailable }: { locale: Locale; artAvail
   const [busyId, setBusyId] = useState<string | null>(null);
   const [replyError, setReplyError] = useState(false);
   const [expressions, setExpressions] = useState<ExpressionSettings>(defaultExpressionSettings);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
 
   const load = useCallback(async (next: InboxFilter) => {
     setStatus("loading");
@@ -66,7 +65,6 @@ export function InboxScreen({ locale, artAvailable }: { locale: Locale; artAvail
     if (res.status === "error") setReplyError(true);
     else if (res.accepted) {
       // The message updates in place: no reload, no flash of the loading state.
-      setAnswers((prev) => ({ ...prev, [questionId]: value }));
       setItems((prev) => applyAnswered(prev, questionId, value));
     } else await load(filter);
   };
@@ -84,7 +82,6 @@ export function InboxScreen({ locale, artAvailable }: { locale: Locale; artAvail
       replyError={replyError}
       expressions={expressions}
       artAvailable={artAvailable}
-      answers={answers}
       onFilter={setFilter}
       onRefresh={() => void load(filter)}
       onMarkRead={markRead}
