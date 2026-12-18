@@ -17,6 +17,33 @@ import {
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { isGapSpend, type TransactionRecord } from "./transactions";
 
+/** The bank fees category of the cycle, or the one to create for it. */
+export function bankFeesCategory(
+  record: Pick<SampleBudgetRecord, "accounts">,
+  categories: SampleBudgetRecord["categories"],
+  paying: { id: string },
+  newId: string,
+  locale: Locale,
+): { id: string; create?: BudgetCategory } {
+  const found = categories.find((c) => c.shortCode === BANK_FEES_SHORT_CODE);
+  if (found) return { id: found.id };
+  const spending = record.accounts.find((a) => a.kind === "spending") ?? paying;
+  const create: BudgetCategory = {
+    id: newId,
+    name: t("budget.category.bank_fees", locale),
+    shortCode: BANK_FEES_SHORT_CODE,
+    // A fund category with no limit never causes an overspend penalty: a bank fee is
+    // not the user's fault.
+    priority: "fund",
+    kind: "variable",
+    countsTowardSurplus: false,
+    bankAccountId: spending.id,
+    cycleLimitVnd: 0,
+    wantOrder: null,
+  };
+  return { id: create.id, create };
+}
+
 export interface BankEventDeps {
   store: SampleBudgetStore;
   locale: Locale;
@@ -74,31 +101,12 @@ export function createBankEventHandler(deps: BankEventDeps) {
     await deps.store.markTransactionAnnounced(userId, txn.id);
   };
 
-  /** The bank fees category of the cycle, or the one to create for it. */
   const feesCategory = (
     record: SampleBudgetRecord,
     categories: SampleBudgetRecord["categories"],
     paying: { id: string },
     newId: string,
-  ): { id: string; create?: BudgetCategory } => {
-    const found = categories.find((c) => c.shortCode === BANK_FEES_SHORT_CODE);
-    if (found) return { id: found.id };
-    const spending = record.accounts.find((a) => a.kind === "spending") ?? paying;
-    const create: BudgetCategory = {
-      id: newId,
-      name: t("budget.category.bank_fees", deps.locale),
-      shortCode: BANK_FEES_SHORT_CODE,
-      // A fund category with no limit never causes an overspend penalty: a bank fee is
-      // not the user's fault.
-      priority: "fund",
-      kind: "variable",
-      countsTowardSurplus: false,
-      bankAccountId: spending.id,
-      cycleLimitVnd: 0,
-      wantOrder: null,
-    };
-    return { id: create.id, create };
-  };
+  ) => bankFeesCategory(record, categories, paying, newId, deps.locale);
 
   async function onBankEvent(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.parsed") return;
