@@ -37,6 +37,9 @@ import {
   AnswerUnknownExpenseRequestSchema,
   AnswerUnknownExpenseResponseSchema,
   BankSenderMapResponseSchema,
+  BudgetHistoryCyclesResponseSchema,
+  BudgetHistoryExportResponseSchema,
+  BudgetHistoryWeeksResponseSchema,
   BudgetOverviewResponseSchema,
   ConsentGrantResponseSchema,
   ConsentListResponseSchema,
@@ -288,6 +291,45 @@ const r = (
   schema?: Schema,
   fixture?: unknown,
 ): WebRoute => ({ method, path, owner, schema, fixture });
+
+const HISTORY_CATEGORY = {
+  categoryId: "cat-1",
+  name: "Food",
+  priority: "need",
+  limitVnd: 800_000,
+  spentVnd: 760_000,
+};
+const HISTORY_WEEK = {
+  cycleId: "c1",
+  cycleSequence: 3,
+  weekIndex: 4,
+  firstDay: "2026-11-09",
+  plannedVnd: 2_500_000,
+  spentVnd: 2_380_000,
+  overLimitVnd: 0,
+  penaltyVnd: 0,
+  faultPoints: 0,
+  faultPenaltyVnd: 0,
+  categories: [HISTORY_CATEGORY],
+};
+const HISTORY_CYCLE = {
+  cycleId: "c1",
+  sequence: 3,
+  firstDay: "2026-10-19",
+  lastDay: "2026-11-15",
+  state: "closed",
+  trial: false,
+  weeks: 4,
+  weeksClosed: 4,
+  cleanWeeks: 2,
+  plannedVnd: 10_000_000,
+  spentVnd: 9_240_000,
+  overLimitVnd: 0,
+  penaltyVnd: 0,
+  faultPoints: 10,
+  faultPenaltyVnd: 150_000,
+  categories: [HISTORY_CATEGORY],
+};
 
 const BANK_ACCOUNT_EDIT = {
   kind: "spending",
@@ -790,6 +832,22 @@ const WEB_ROUTES: WebRoute[] = [
         },
       },
     ],
+  }),
+  r("GET", "/api/budget/history/cycles", "budget", BudgetHistoryCyclesResponseSchema, {
+    items: [HISTORY_CYCLE],
+    page: 1,
+    pageSize: 20,
+    total: 1,
+  }),
+  r("GET", "/api/budget/history/weeks", "budget", BudgetHistoryWeeksResponseSchema, {
+    items: [HISTORY_WEEK],
+    page: 1,
+    pageSize: 20,
+    total: 1,
+  }),
+  r("GET", "/api/budget/history/export", "budget", BudgetHistoryExportResponseSchema, {
+    weeks: [HISTORY_WEEK],
+    cycles: [HISTORY_CYCLE],
   }),
   r("GET", "/api/budget/debts", "budget", DebtListResponseSchema, { debts: [] }),
   {
