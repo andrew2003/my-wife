@@ -121,6 +121,8 @@ export function netHeldReversals(
   at: Date,
 ): void {
   const ref = purchase.receipt.bankTransactionRef;
+  // A cycle that is no longer running takes only the purchases of its own cycle (spec 10, #1082).
+  if (record.cycle.state !== "running" && purchase.cycleId !== record.cycle.id) return;
   const held = record.pendingLegs
     .filter((l) => l.direction === "in" && l.amountVnd > 0)
     .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
@@ -200,10 +202,10 @@ export function netHeldReversals(
 }
 
 /**
- * Mutates the record, when the read behind `purchase` is rejected: it will never be booked, so
- * what its reversals restored has no category to return to. Each unlinked reversal is taken as
- * money in without an original: it restores nothing and the restored part becomes income, with an
- * audit record each.
+ * Mutates the record, when the read behind `purchase` is rejected: it will never be booked and was
+ * counted nowhere, so a return within its own cycle is not income. Each unlinked reversal of that
+ * cycle stays a refund with no category and restores nothing; the audit record states the
+ * outcome, once. A return in a later cycle is already income in full and is left as it is.
  */
 export function reevaluateReversals(
   record: SampleBudgetRecord,
@@ -213,8 +215,12 @@ export function reevaluateReversals(
   const ref = purchase.receipt.bankTransactionRef;
   for (const txn of record.transactions) {
     if (txn.reversalOfRef !== ref || txn.refundOfTransactionId) continue;
+    if (txn.cycleId !== purchase.cycleId) continue;
+    const done = record.audit.some(
+      (a) => a.action === "reversal_reevaluated" && a.detail.transactionId === txn.id,
+    );
+    if (done) continue;
     const restoredVnd = txn.restoredVnd ?? 0;
-    delete txn.reversalOfRef;
     txn.categoryId = null;
     txn.restoredVnd = 0;
     record.audit.push({
@@ -226,29 +232,8 @@ export function reevaluateReversals(
         transactionId: txn.id,
         bankTransactionRef: txn.bankTransactionRef,
         purchaseRef: ref,
-        incomeVnd: restoredVnd,
-      },
-    });
-    if (restoredVnd <= 0) continue;
-    const entry = {
-      id: `income-reevaluated-${txn.id}`,
-      amountVnd: restoredVnd,
-      payer: txn.counterparty ?? "",
-      receivedAt: txn.occurredAt,
-      sourceTransactionId: txn.id,
-      allocatedCycleId: null,
-      announced: false,
-    };
-    record.incomePool.push(entry);
-    record.audit.push({
-      at: at.toISOString(),
-      userId: record.userId,
-      action: "income_recorded",
-      detail: {
-        cycleId: txn.cycleId,
-        entryId: entry.id,
-        transactionId: txn.id,
-        amountVnd: entry.amountVnd,
+        outcome: "not_income",
+        releasedVnd: restoredVnd,
       },
     });
   }

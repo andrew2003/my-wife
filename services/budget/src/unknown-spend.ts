@@ -271,16 +271,13 @@ async function announceReversals(
     await deps.publish(txnRecordedEvent(userId, txn));
     await deps.store.markTransactionAnnounced(userId, txn.id);
   }
-  // Income of netted reversals, or of reversals re-evaluated after a rejected read (which no
-  // longer name the purchase).
   const ids = new Set(
     record.transactions.filter((t) => t.reversalOfRef === purchaseRef).map((t) => t.id),
   );
   for (const entry of record.incomePool) {
-    const mine =
-      !!entry.sourceTransactionId &&
-      (ids.has(entry.sourceTransactionId) || entry.id.startsWith("income-reevaluated-"));
-    if (entry.announced || !mine) continue;
+    if (entry.announced || !entry.sourceTransactionId || !ids.has(entry.sourceTransactionId)) {
+      continue;
+    }
     await deps.publish({
       id: `income-recorded-${entry.id}`,
       type: "income.recorded",
@@ -307,9 +304,6 @@ export function createResolutionAnnouncer(
     const record = await deps.store.find(userId);
     const a = record?.anomalies.find((x) => x.id === anomalyId);
     if (!record || !a || a.state !== "resolved" || a.resolvedAnnounced) return;
-    if (a.closedReason === "receipt_rejected") {
-      await announceReversals(deps, userId, a.receipt.bankTransactionRef);
-    }
     const txn = record.transactions.find((t) => t.id === a.transactionId);
     if (txn && a.lateBooking) {
       await announceLateOverspends(deps, userId, txn.cycleId, at);
