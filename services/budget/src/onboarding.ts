@@ -31,7 +31,7 @@ import {
 } from "./account-changes";
 import { isGapSpend, type TransactionRecord } from "./transactions";
 import { applyDeadlineAllocation, canBeAllocated } from "./deadline-allocation";
-import { linkReversals } from "./reversals";
+import { linkReversals, netHeldReversals, reevaluateReversals } from "./reversals";
 import { acceptsSettlement, unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
 import type {
@@ -93,6 +93,7 @@ export interface AuditRecord {
     | "transaction_reclassified"
     | "transaction_allocated_by_deadline"
     | "reversal_linked"
+    | "reversal_reevaluated"
     | "overspend_recomputed"
     | "surplus_corrected"
     | "next_cycle_draft_created"
@@ -218,6 +219,8 @@ export interface PendingLeg {
   amountVnd: number;
   occurredAt: string;
   memo: string;
+  /** Who paid; lets a held incoming leg be netted against a purchase read later. */
+  counterparty?: string | null;
 }
 
 export interface FundingRecord {
@@ -959,6 +962,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (r.transactions.some((t) => t.bankTransactionRef === txn.reversalOfRef)) {
       return "purchase_booked" as const;
     }
+    r.pendingLegs = r.pendingLegs.filter((l) => l.bankTransactionRef !== txn.bankTransactionRef);
     r.transactions.push({ ...txn });
     r.audit.push({
       at: at.toISOString(),
@@ -1164,6 +1168,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         amountVnd: anomaly.receipt.amountVnd,
       },
     });
+    netHeldReversals(r, anomaly, at);
     return { result: "opened" as const, anomaly: { ...anomaly } };
   }
 
@@ -1250,6 +1255,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (!reason) return;
     a.state = "resolved";
     a.closedReason = reason;
+    if (reason === "receipt_rejected") reevaluateReversals(r, a, at);
     r.audit.push({
       at: at.toISOString(),
       userId,

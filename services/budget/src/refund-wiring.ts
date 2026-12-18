@@ -179,6 +179,7 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     amountVnd: payload.amountVnd,
     occurredAt: payload.occurredAt,
     memo: payload.memo,
+    counterparty: payload.counterparty,
   });
 
   /**

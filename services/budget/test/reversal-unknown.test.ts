@@ -340,3 +340,74 @@ describe("a reversal of an unknown purchase", () => {
     await s.app.close();
   });
 });
+
+describe("a reversal read before the unknown purchase it returns", () => {
+  it.each(CASES.filter((c) => c.state === "running"))(
+    "is netted once the purchase arrives: $name, $by",
+    async ({ back, spentVnd, incomeVnd, by }) => {
+      const s = await setup();
+      await reverseAll(s, back);
+      expect(s.reversals()).toHaveLength(0);
+      await s.arrive("r1");
+      expect(s.reversals()).toHaveLength(back.length);
+      expect(s.record().pendingLegs).toEqual([]);
+      expect(s.income()).toEqual(incomeVnd);
+      await BOOK[by](s);
+      expect(s.spent()).toBe(spentVnd);
+      for (const reversal of s.reversals()) {
+        expect(reversal.categoryId).toBe(s.purchase()!.categoryId);
+        expect(reversal.refundOfTransactionId).toBe(s.purchase()!.id);
+      }
+      expect(await s.check(-AMOUNT_VND + sum(back))).toEqual([]);
+      await s.app.close();
+    },
+  );
+
+  it("announces the netted refund once and audits it", async () => {
+    const s = await setup();
+    await s.reverse(AMOUNT_VND + 30_000);
+    await s.arrive("r1");
+    await s.arrive("r1");
+    expect(s.published.filter((e) => e.type === "txn.recorded")).toHaveLength(1);
+    expect(s.published.filter((e) => e.type === "income.recorded")).toHaveLength(1);
+    expect(s.record().audit.filter((a) => a.detail.reversalOfRef === "r1")).toHaveLength(1);
+    await s.app.close();
+  });
+
+  it.each([
+    { name: "another payer", o: { counterparty: "Shop B" } },
+    { name: "money in before the purchase", o: { occurredAt: T0 } },
+  ])("is left held for $name", async ({ o }) => {
+    const s = await setup();
+    await s.reverse(AMOUNT_VND, "back", o);
+    await s.arrive("r1");
+    expect(s.reversals()).toEqual([]);
+    expect(s.record().pendingLegs).toHaveLength(1);
+    await s.app.close();
+  });
+});
+
+describe("a purchase whose read is rejected after its reversal was recorded", () => {
+  it.each([
+    { name: "full", back: AMOUNT_VND, incomeVnd: [AMOUNT_VND] },
+    { name: "partial", back: 50_000, incomeVnd: [50_000] },
+    { name: "excess", back: AMOUNT_VND + 30_000, incomeVnd: [AMOUNT_VND + 30_000] },
+  ])("re-evaluates the refund as income: $name", async ({ back, incomeVnd }) => {
+    const s = await setup();
+    await s.arrive("r1");
+    await s.reverse(back);
+    expect(s.reversals()).toHaveLength(1);
+    s.rejected.add("r1");
+    await s.deadline();
+    expect(s.record().anomalies[0]).toMatchObject({
+      state: "resolved",
+      closedReason: "receipt_rejected",
+    });
+    expect(s.reversals()[0]).toMatchObject({ categoryId: null, restoredVnd: 0 });
+    expect(s.reversals()[0]!.reversalOfRef).toBeUndefined();
+    expect(sum(s.income())).toBe(sum(incomeVnd));
+    expect(s.record().audit.some((a) => a.action === "reversal_reevaluated")).toBe(true);
+    expect(await s.check(back)).toEqual([]);
+    await s.app.close();
+  });
+});
