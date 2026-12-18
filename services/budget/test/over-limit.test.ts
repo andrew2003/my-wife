@@ -116,12 +116,16 @@ async function seeded(settings: Record<string, unknown> = {}) {
       schemaVersion: 1,
       payload: { weekId: `w-${firstDay}`, firstDay, weekIndexInCycle },
     }) as unknown as EventEnvelope;
+  const published: EventEnvelope[] = [];
   const reclassify = createTransactionReclassifier({
     store,
     now: () => LATER,
     readSettings: async () => settings,
+    publish: (event) => {
+      published.push(event);
+    },
   });
-  return { store, record, category, other, book, handle, weekClosed, reclassify };
+  return { store, record, category, other, book, handle, weekClosed, reclassify, published };
 }
 
 describe("criterion 1: a want category over its limit", () => {
@@ -224,6 +228,25 @@ describe("criterion 2: a correction after the week closed", () => {
     expect(s.store.get("u1")!.limitAdjustments).toEqual([
       { categoryId: s.category.id, weekIndex: 2, deductionVnd: 50_000 },
     ]);
+  });
+
+  it.each([
+    { name: "once for a new overspend", repeats: 1 },
+    { name: "still once when the correction is repeated", repeats: 2 },
+  ])("publishes overspend.detected $name", async ({ repeats }) => {
+    const s = await seeded();
+    await s.book(90_000);
+    const moved = await s.book(60_000);
+    s.store.get("u1")!.transactions.find((t) => t.id === moved.id)!.categoryId = s.other.id;
+    await s.handle(s.weekClosed(1, FIRST_DAY));
+    for (let i = 0; i < repeats; i += 1) await s.reclassify("u1", moved.id, s.category.id);
+    const events = s.published.filter((e) => e.type === "overspend.detected");
+    expect(events).toHaveLength(1);
+    expect(events[0]!.payload).toMatchObject({
+      categoryId: s.category.id,
+      weekIndex: 1,
+      excessVnd: 50_000,
+    });
   });
 
   it("cascades into a later closed week whose limit changed", async () => {

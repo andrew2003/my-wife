@@ -723,6 +723,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
   const reclassifyTransaction = createTransactionReclassifier({
     store,
     now,
+    publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings,
   });
   const categoryReply = createCategoryQuestionReplyHandler({
