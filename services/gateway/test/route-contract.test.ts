@@ -21,6 +21,7 @@ import {
   HeartbeatResponseSchema,
   MonitorBreakResponseSchema,
   MonitorEndSessionResponseSchema,
+  SessionSummaryResponseSchema,
   MonitorStartSessionResponseSchema,
   StartSessionRequestSchema,
   StartSessionResponseSchema,
@@ -602,6 +603,20 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/monitor/sessions/:id/end", "monitor", MonitorEndSessionResponseSchema, {
     sessionId: "ms1",
     endedAt: "2026-11-28T02:25:00.000Z",
+  }),
+  r("GET", "/api/monitor/sessions/:id/summary", "monitor", SessionSummaryResponseSchema, {
+    sessionId: "ms1",
+    distractionCount: 1,
+    faultPoints: 1,
+    log: [
+      {
+        at: "2026-11-28T02:05:00.000Z",
+        kind: "reason_given",
+        messageKey: "monitor.log.reason_given",
+        params: { reasonKind: "restroom" },
+        faultPoints: 1,
+      },
+    ],
   }),
   r("POST", "/api/monitor/breaks/start", "monitor", MonitorBreakResponseSchema, {
     breakId: "b1",
