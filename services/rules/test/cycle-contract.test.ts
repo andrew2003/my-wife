@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import type { EventEnvelope } from "@my-wife/contracts";
+import { ContractStatusResponseSchema, type EventEnvelope } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import {
   InMemoryCycleContractStore,
@@ -171,6 +171,7 @@ describe("cycle contract service", () => {
     });
     service.onCycleOpened(USER, opened(CYCLE2, "2026-11-30"));
     expect(await service.status(USER, new Date("2026-11-30T01:00:00.000Z"))).toEqual({
+      state: "unsigned",
       cycleId: CYCLE2,
       contractId: null,
       contractRequired: true,
@@ -232,6 +233,9 @@ describe("cycle contract routes", () => {
       headers: { "x-user-id": USER },
     });
     expect(status.json().data).toMatchObject({ cycleId: CYCLE, contractRequired: true });
+    // No signed contract: a typed value, and the schema accepts it.
+    expect(status.json().data).toMatchObject({ state: "unsigned", contractId: null });
+    expect(ContractStatusResponseSchema.safeParse(status.json()).success).toBe(true);
     const noUser = await app.inject({ method: "GET", url: "/contracts/status" });
     expect(noUser.statusCode).toBe(401);
     expect(status.json().data.looseningLockedUntil).toBe("2026-11-29T17:00:00.000Z");
@@ -247,12 +251,19 @@ describe("cycle contract routes", () => {
       url: "/contracts/status",
       headers: { "x-user-id": USER },
     });
+    const contract = signed.json().data.contract;
     expect(after.json().data).toEqual({
+      state: "signed",
       cycleId: CYCLE,
-      contractId: signed.json().data.contract.id,
+      contractId: contract.id,
       contractRequired: false,
       looseningLockedUntil: "2026-11-29T17:00:00.000Z",
+      signedAt: contract.signedAt,
+      thresholds: contract.summary.thresholds,
+      weeklyCapVnd: contract.summary.weeklyCapVnd,
+      penaltySavingsUnlock: contract.summary.penaltySavingsUnlock,
     });
+    expect(ContractStatusResponseSchema.safeParse(after.json()).success).toBe(true);
     const bad = await app.inject({
       method: "POST",
       url: "/events/cycle-opened",
