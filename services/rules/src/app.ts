@@ -1,5 +1,6 @@
 import type { AppConfig } from "@my-wife/config";
 import {
+  AnswerFaultRequestSchema,
   FaultStatusSchema,
   FaultTypeSchema,
   parseEvent,
@@ -69,6 +70,12 @@ import {
 } from "./reward";
 
 export const SERVICE_NAME = "rules";
+
+/** The typed answer: reason text, the chosen evidence kind and the files; null when malformed. */
+function parseTypedAnswerBody(raw: unknown) {
+  const parsed = AnswerFaultRequestSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
 
 type AnswerFaultBody = {
   reasonRef: string | null;
@@ -269,7 +276,12 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const body = parseAnswerBody(req.body);
+    const rawBody = req.body as Record<string, unknown> | null;
+    const typedBody =
+      typeof rawBody === "object" && rawBody !== null && "reasonText" in rawBody
+        ? parseTypedAnswerBody(rawBody)
+        : undefined;
+    const body = typedBody ?? (typedBody === undefined ? parseAnswerBody(req.body) : null);
     if (!body) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
@@ -278,7 +290,10 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       userId,
       (req.params as { id: string }).id,
       {
-        reasonRef: body.reasonRef,
+        reasonRef: "reasonRef" in body ? body.reasonRef : null,
+        ...(typedBody
+          ? { typed: { reasonText: typedBody.reasonText, evidenceKind: typedBody.evidenceKind } }
+          : {}),
         files: body.files.map((f) => ({
           name: f.name,
           mimeType: f.mimeType,

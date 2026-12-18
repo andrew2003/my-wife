@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { IdSchema, IsoDateTimeSchema, okOrError } from "../common";
-import { FaultStatusSchema, FaultTypeSchema, RuleChangeDirectionSchema } from "./enums";
+import { EvidenceKindSchema, FaultStatusSchema, FaultTypeSchema, RuleChangeDirectionSchema } from "./enums";
 import {
   AppealSchema,
   CommitmentContractSchema,
   FaultEntrySchema,
   PenaltyLedgerEntrySchema,
+  REASON_TEXT_MAX,
 } from "./entities";
 
 export const SignContractRequestSchema = z.object({ cycleId: IdSchema });
@@ -13,12 +14,52 @@ export const SignContractResponseSchema = okOrError(
   z.object({ contract: CommitmentContractSchema }),
 );
 
-export const ListFaultsResponseSchema = okOrError(z.object({ faults: z.array(FaultEntrySchema) }));
+/** `nextCursor` is opaque and null on the last page. */
+export const ListFaultsResponseSchema = okOrError(
+  z.object({ faults: z.array(FaultEntrySchema), nextCursor: z.string().nullable().optional() }),
+);
 /** Query of `GET /faults`: both filters are optional; `week` is the week's first local day. */
 export const ListFaultsQuerySchema = z.object({
   status: FaultStatusSchema.optional(),
   week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  limit: z.coerce.number().int().positive().optional(),
+  cursor: z.string().min(1).optional(),
 });
+
+/**
+ * `POST /faults/:id/answer`: the typed reason and the chosen kind of evidence, with the files
+ * as base64. A file needs a kind; a kind with no file is refused by the route (`rules.evidence_missing`); the kind must be one the
+ * fault type accepts, and the code checks it again against what the file shows.
+ */
+export const AnswerFaultFileSchema = z.object({
+  name: z.string().min(1).max(255),
+  mimeType: z.string().min(1),
+  dataBase64: z.string().min(1),
+});
+export const AnswerFaultRequestSchema = z
+  .object({
+    reasonText: z.string().max(REASON_TEXT_MAX),
+    evidenceKind: EvidenceKindSchema.nullable(),
+    files: z.array(AnswerFaultFileSchema),
+  })
+  .refine((b) => b.files.length === 0 || b.evidenceKind !== null, {
+    message: "a file needs an evidenceKind",
+  });
+export type AnswerFaultRequest = z.infer<typeof AnswerFaultRequestSchema>;
+
+/** Refusals of the answer route; the text is in the locale files of the service. */
+export const AnswerFaultErrorCodeSchema = z.enum([
+  "rules.reason_required",
+  "rules.fault_final",
+  "rules.fault_not_found",
+  "rules.evidence_missing",
+  "rules.evidence_kind_not_accepted",
+  "rules.evidence_bad_format",
+  "rules.evidence_too_large",
+  "rules.evidence_no_datetime",
+  "rules.evidence_storage_unavailable",
+]);
+export const AnswerFaultResponseSchema = okOrError(z.object({ fault: FaultEntrySchema }));
 
 /**
  * `GET /faults/summary`: figures over every fault of the user (not one page) plus the running

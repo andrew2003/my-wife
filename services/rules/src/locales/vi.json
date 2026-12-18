@@ -3,5 +3,9 @@
   "rules.evidence_too_large": "Tệp này lớn hơn dung lượng cho phép.",
   "rules.evidence_no_datetime": "Không đọc được ngày giờ của tệp này nên không dùng được làm minh chứng.",
   "rules.evidence_kind_not_accepted": "Loại minh chứng này không được chấp nhận cho lỗi này.",
-  "rules.evidence_storage_unavailable": "Hiện chưa thể lưu minh chứng. Hãy thử lại sau."
+  "rules.evidence_storage_unavailable": "Hiện chưa thể lưu minh chứng. Hãy thử lại sau.",
+  "rules.reason_required": "Hãy nhập lý do trước khi gửi.",
+  "rules.evidence_missing": "Hãy đính kèm ít nhất một tệp cho loại minh chứng đã chọn.",
+  "rules.fault_final": "Lỗi này đã chốt, không nhận thêm lý do hay minh chứng.",
+  "rules.fault_not_found": "Không tìm thấy lỗi này."
 }

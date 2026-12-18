@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
-import { SETTINGS, type FaultOutcome, type FaultType } from "@my-wife/contracts";
+import { SETTINGS, type EvidenceKind, type FaultOutcome, type FaultType } from "@my-wife/contracts";
 import {
   DEFAULT_FAULT_SETTINGS,
   scoreFault,
@@ -26,20 +26,7 @@ export const DEFAULT_EVIDENCE_SETTINGS: EvidenceSettings = {
   retentionDays: SETTINGS["evidence.retention_days"].default,
 };
 
-export type EvidenceKind =
-  | "calendar"
-  | "message"
-  | "workplace_letter"
-  | "call_log"
-  | "document"
-  | "device_error"
-  | "outage_notice"
-  | "work_app"
-  | "original_photo"
-  | "medical_note"
-  | "ticket"
-  | "proof_of_time"
-  | "night_schedule";
+export type { EvidenceKind };
 
 const CAMERA_KINDS: readonly EvidenceKind[] = ["device_error", "outage_notice"];
 
@@ -153,6 +140,7 @@ export type EvidenceError =
   | "rules.evidence_too_large"
   | "rules.evidence_no_datetime"
   | "rules.evidence_kind_not_accepted"
+  | "rules.evidence_missing"
   | "rules.evidence_storage_unavailable";
 
 const MAGIC: readonly { mime: string; prefix: readonly number[] }[] = [
@@ -274,6 +262,8 @@ export type SubmitInput = {
   /** The reason on the card; null keeps the reason already on the fault. */
   reasonRef: string | null;
   files: readonly EvidenceFileInput[];
+  /** The typed answer: the reason text and the kind the user chose (null for none). */
+  typed?: { reasonText: string; evidenceKind: EvidenceKind | null };
 };
 
 export type SubmitResult = FaultActionResult | { ok: false; error: EvidenceError };
@@ -308,6 +298,13 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
       const fault = await findFault(userId, faultId);
       if (!fault) return { ok: false, error: "rules.fault_not_found" } as SubmitResult;
       if (fault.status === "final") return { ok: false, error: "rules.fault_final" };
+      const chosen = input.typed?.evidenceKind ?? null;
+      if (chosen !== null) {
+        if (!ACCEPTED_EVIDENCE_KINDS[fault.type].includes(chosen)) {
+          return { ok: false, error: "rules.evidence_kind_not_accepted" };
+        }
+        if (input.files.length === 0) return { ok: false, error: "rules.evidence_missing" };
+      }
       const settings = await readSettings(userId);
       const prepared: Omit<EvidenceRecord, "sealed" | "userId" | "faultId" | "uploadedAt">[] = [];
       const clear: Buffer[] = [];
@@ -319,7 +316,10 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         const read = deps.reader ? await deps.reader(f) : null;
         const time = acceptedTime(read);
         if (!read || !time) return { ok: false, error: "rules.evidence_no_datetime" };
-        if (!ACCEPTED_EVIDENCE_KINDS[fault.type].includes(read.kind)) {
+        if (
+          !ACCEPTED_EVIDENCE_KINDS[fault.type].includes(read.kind) ||
+          (chosen !== null && read.kind !== chosen)
+        ) {
           return { ok: false, error: "rules.evidence_kind_not_accepted" };
         }
         prepared.push({
@@ -347,7 +347,13 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
       const answered = await deps.faults.answer(
         userId,
         faultId,
-        { reasonRef: input.reasonRef, evidenceCount: records.length },
+        {
+          reasonRef: input.reasonRef,
+          evidenceCount: records.length,
+          ...(input.typed
+            ? { reasonText: input.typed.reasonText, evidenceKind: input.typed.evidenceKind }
+            : {}),
+        },
         now,
       );
       if (!answered.ok) for (const r of records) await deps.store.delete(userId, r.id);
