@@ -254,6 +254,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings,
+    locale: config.uiLanguage,
   });
   app.decorate(
     "runUnknownDeadlines",

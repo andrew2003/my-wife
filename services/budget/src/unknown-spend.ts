@@ -1,5 +1,12 @@
-import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
-import { classifyBankEvent } from "./bank-events";
+import {
+  SETTINGS,
+  type BudgetCategory,
+  type EventEnvelope,
+  type Locale,
+  type SettingKey,
+} from "@my-wife/contracts";
+import { classifyBankEvent, UNCLASSIFIED_SHORT_CODE } from "./bank-events";
+import { t } from "./i18n";
 import { cashDeadlineHoursFromSettings } from "./bank-event-wiring";
 import { isForeignCardReceipt } from "./foreign-card";
 import { createDeadlineAllocation } from "./deadline-allocation";
@@ -370,6 +377,42 @@ export interface UnknownDeadlineDeps {
   announce?: ReturnType<typeof createResolutionAnnouncer>;
   /** Used to book a late anomaly into its ended cycle. */
   readSettings?: UnknownSpendDeps["readSettings"];
+  /** Language of the name of the `unclassified` category; defaults to `en`. */
+  locale?: Locale;
+}
+
+/**
+ * Pure: the system category for unresolved spend when the user has no `want` category: the one
+ * already there (by short code), else a new fund category with no limit, so it never causes an
+ * overspend penalty (spec 10 section 7).
+ */
+export function unclassifiedCategory(
+  record: Pick<SampleBudgetRecord, "categories" | "accounts">,
+  anomalyAccountHint: string,
+  newId: string,
+  locale: Locale,
+): { category: BudgetCategory; create: boolean } | undefined {
+  const found = record.categories.find((c) => c.shortCode === UNCLASSIFIED_SHORT_CODE);
+  if (found) return { category: found, create: false };
+  const hint = anomalyAccountHint.trim().toUpperCase();
+  const account =
+    record.accounts.find((a) => a.code.toUpperCase() === hint) ??
+    record.accounts.find((a) => a.kind === "spending");
+  if (!account) return undefined;
+  return {
+    create: true,
+    category: {
+      id: newId,
+      name: t("budget.category.unclassified", locale),
+      shortCode: UNCLASSIFIED_SHORT_CODE,
+      priority: "fund",
+      kind: "variable",
+      countsTowardSurplus: false,
+      bankAccountId: account.id,
+      cycleLimitVnd: 0,
+      wantOrder: null,
+    },
+  };
 }
 
 /**
@@ -377,7 +420,8 @@ export interface UnknownDeadlineDeps {
  * `budget.unknown_deadline_hours` when it was opened) has passed, into the first `want` category
  * with room. Time is a parameter. It resolves the anomaly like an answer would (audit record, then
  * `txn.recorded` and `anomaly.resolved` with resolution `deadline:category:<id>`, which tells the
- * user); a failed publish is retried by the next run. With no `want` category nothing is booked.
+ * user); a failed publish is retried by the next run. With no `want` category the visible
+ * system category `unclassified` takes it (created once, a fund category that never penalises).
  * An anomaly with a kept answer (its reply came while the read could not be checked) is booked
  * into the chosen category as soon as the check succeeds, whatever its deadline.
  * An anomaly whose read the user rejected is closed instead (`closed:receipt_rejected`). One that
@@ -420,9 +464,10 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
         (c) => c.id === anomaly.answeredCategoryId,
       );
       // A choice that is no longer offered counts as no answer.
-      const category =
+      const expired = Date.parse(anomaly.expiresAt) <= now.getTime();
+      let category: { id: string; bankAccountId: string } | undefined =
         chosen ??
-        (Date.parse(anomaly.expiresAt) <= now.getTime()
+        (expired
           ? pickWantCategory(
               view.categories,
               getCategoryBalances(view),
@@ -430,6 +475,19 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
                 reversedVnd(record, anomaly.cycleId, anomaly.receipt.bankTransactionRef),
             )
           : undefined);
+      // No `want` category: the visible `unclassified` fallback (spec 10 section 7). An ended
+      // cycle keeps its snapshot, so a late anomaly still waits.
+      let create: BudgetCategory | undefined;
+      if (!category && expired && !anomaly.lateBooking) {
+        const fallback = unclassifiedCategory(
+          record,
+          anomaly.receipt.bankAccountHint,
+          deps.newId(),
+          deps.locale ?? "en",
+        );
+        category = fallback?.category;
+        if (fallback?.create) create = fallback.category;
+      }
       if (!category) continue;
       const txn = bookAnomalyTransaction(record, anomaly, category, deps.newId());
       const result = await deps.store.resolveAnomaly(
@@ -440,6 +498,7 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
         now,
         chosen ? "answer" : "deadline",
         lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
+        create,
       );
       if (result === "resolved") booked += 1;
     }

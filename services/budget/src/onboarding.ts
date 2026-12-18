@@ -464,6 +464,8 @@ export interface SampleBudgetStore {
     at: Date,
     by?: "answer" | "deadline",
     late?: LateSpendOptions,
+    /** The system `unclassified` category, created together with the booking (spec 10 section 7). */
+    newCategory?: BudgetCategory,
   ): Promise<"resolved" | "already_resolved" | "not_found" | "not_running">;
   /**
    * Keeps the category chosen for an open anomaly that could not be booked yet, with an audit
@@ -1202,6 +1204,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     at: Date,
     by: "answer" | "deadline" = "answer",
     late?: LateSpendOptions,
+    newCategory?: BudgetCategory,
   ) {
     const r = this.records.get(userId);
     const a = r?.anomalies.find((x) => x.id === anomalyId);
@@ -1216,6 +1219,20 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (r.testReceiptIds?.includes(a.receiptId)) return "not_running" as const;
     if (r.transactions.some((t) => t.bankTransactionRef === txn.bankTransactionRef)) {
       return "already_resolved" as const;
+    }
+    // Only the running cycle takes a new category; the ended ones keep their snapshot.
+    if (newCategory && !ended && !r.categories.some((c) => c.shortCode === newCategory.shortCode)) {
+      r.categories.push({ ...newCategory });
+      r.audit.push({
+        at: at.toISOString(),
+        userId,
+        action: "category_created",
+        detail: {
+          cycleId: a.cycleId,
+          categoryId: newCategory.id,
+          shortCode: newCategory.shortCode,
+        },
+      });
     }
     a.state = "resolved";
     if (by === "deadline") a.resolvedByDeadline = true;

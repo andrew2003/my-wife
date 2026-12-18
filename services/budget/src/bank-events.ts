@@ -7,6 +7,12 @@ import { parseInternalTransferMemo } from "./refunds";
  */
 export const BANK_FEES_SHORT_CODE = "BF";
 
+/**
+ * Short code of the visible system category that takes unresolved spend when the user has no
+ * `want` category (spec 10 section 7). Created on first use; the user can relabel it.
+ */
+export const UNCLASSIFIED_SHORT_CODE = "UNC";
+
 /** Default phrases, normalized (upper case, no diacritics, single spaces). Data, not logic. */
 export const DEFAULT_CASH_PHRASES: readonly string[] = [
   "ATM",
