@@ -5,7 +5,12 @@ import { MemoryBankMailStore } from "../src/bank-mail";
 import { MemoryForwardingStore } from "../src/forwarding";
 import { MemoryForwardingAddressStore } from "../src/forwarding-address";
 import { IdentityUnavailableError } from "../src/identity-client";
-import { confirmTemplateRead, handleTemplateReadResult } from "../src/learning";
+import {
+  confirmTemplateRead,
+  handleTemplateReadMessage,
+  handleTemplateReadResult,
+} from "../src/learning";
+import { republishOwed } from "../src/outbox";
 import { processInbound, type PipelineDeps } from "../src/pipeline";
 import { createRuntimeDeps } from "../src/runtime";
 import { MemoryIngestStore } from "../src/store";
@@ -194,5 +199,48 @@ describe("identity cannot give the settings", () => {
     deps.users = { resolve: holdOnly };
     settingsDown = false;
     expect((await send(2, bodyWith(2))).state).toBe("parsed");
+  });
+});
+
+describe("a model template read while identity cannot answer", () => {
+  const message = (receiptId: string) => ({
+    name: "ai.template_read_result",
+    payload: { receiptId, fields: FIELDS, confidence: 0.9 },
+  });
+
+  it("is deferred, logged by receipt id only, and applied once identity recovers", async () => {
+    const first = await send(1);
+    const requested = count("template.read_requested");
+    const logged: unknown[] = [];
+    settingsDown = true;
+    await handleTemplateReadMessage(deps, message(first.receiptId), NOW, (info) =>
+      logged.push(info),
+    );
+    expect(logged).toEqual([{ receiptId: first.receiptId }]);
+    expect(JSON.stringify(logged)).not.toContain("Debit");
+    expect((await deps.store.findById(first.receiptId))?.llmRead).toBeUndefined();
+
+    // Identity is still down: the read is owed, not lost.
+    await republishOwed(deps);
+    expect(count("template.read_requested")).toBe(requested + 1);
+
+    settingsDown = false;
+    await handleTemplateReadMessage(deps, message(first.receiptId), NOW);
+    expect((await deps.store.findById(first.receiptId))?.llmRead).toBeDefined();
+  });
+
+  it("keeps the read owed until it is published, without a new mail", async () => {
+    const first = await send(1);
+    const requested = count("template.read_requested");
+    settingsDown = true;
+    deps.publish = async () => {
+      throw new Error("nats down");
+    };
+    await handleTemplateReadMessage(deps, message(first.receiptId), NOW);
+    const owed = (await deps.store.listPendingEvents()).filter(
+      (p) => p.event.type === "template.read_requested",
+    );
+    expect(owed.map((p) => p.receiptId)).toEqual([first.receiptId]);
+    expect(count("template.read_requested")).toBe(requested);
   });
 });

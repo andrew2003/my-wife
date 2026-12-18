@@ -54,6 +54,8 @@ void (async () => {
         { ...ingest, newId: randomUUID },
         JSON.parse(msg.string()),
         ingest.now(),
+        ({ receiptId }) =>
+          app.log.warn({ receiptId }, "template read deferred: identity cannot answer"),
       );
     } catch (err) {
       // The name only: the message and the error may carry mail content.
