@@ -116,3 +116,11 @@ test("committed files name the sign-in variables without a value", () => {
   const env = config(BASE).identity.environment;
   for (const name of Object.keys(signIn)) assert.equal(env[name], "", name);
 });
+
+test("budget and schedule reach identity, and schedule reaches notify, by compose name", () => {
+  const services = config(DEMO);
+  const url = (name) => `http://${name}:${services[name].environment.PORT}`;
+  assert.equal(services.budget.environment.IDENTITY_URL, url("identity"));
+  assert.equal(services.schedule.environment.IDENTITY_URL, url("identity"));
+  assert.equal(services.schedule.environment.NOTIFY_URL, url("notify"));
+});
