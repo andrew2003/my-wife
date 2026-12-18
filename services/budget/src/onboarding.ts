@@ -12,7 +12,7 @@ import {
 import { t } from "./i18n";
 import { buildWeekLimits, type CyclePlan, type WeekSplit } from "./cycle-plan";
 import { RESERVED_SHORT_CODES } from "./transfer-codes";
-import { openedFirstDay } from "./cycle-week";
+import { openedFirstDay, weekIndexIn } from "./cycle-week";
 import { defaultPenaltySavingsUnlock, type PenaltySavingsUnlock } from "./penalty-savings-unlock";
 import {
   buildSampleBudget,
@@ -47,6 +47,7 @@ import type { ExceptionClaim } from "./exceptions";
 import { sameReceipt, type HeldReceipt } from "./held-receipts";
 import type { AllocateSurplus, CycleCloseRecord, SurplusShares } from "./surplus";
 import {
+  addSpendToCycle,
   applyLateSpend,
   type LateSpendOptions,
   bookToEndedCycle,
@@ -1208,21 +1209,30 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     // Booking, recompute and surplus correction stay one change with the resolution.
     if (ended && late) bookToEndedCycle(r, ended, txn, late, at);
     else {
-      r.transactions.push({ ...txn });
-      r.audit.push({
-        at: at.toISOString(),
-        userId,
-        action: "transaction_recorded",
-        detail: {
-          cycleId: txn.cycleId,
-          transactionId: txn.id,
-          receiptId: txn.receiptId,
-          bankTransactionRef: txn.bankTransactionRef,
-          categoryId,
-          amountVnd: txn.amountVnd,
-        },
-      });
-      linkReversals(r, r.transactions.at(-1)!, at);
+      const book = () => {
+        r.transactions.push({ ...txn });
+        r.audit.push({
+          at: at.toISOString(),
+          userId,
+          action: "transaction_recorded",
+          detail: {
+            cycleId: txn.cycleId,
+            transactionId: txn.id,
+            receiptId: txn.receiptId,
+            bankTransactionRef: txn.bankTransactionRef,
+            categoryId,
+            amountVnd: txn.amountVnd,
+          },
+        });
+        linkReversals(r, r.transactions.at(-1)!, at);
+      };
+      // A purchase of a week that already closed (the cycle still running) changes that week.
+      const week = late ? weekIndexIn(r, new Date(txn.occurredAt), late.timeZone) : 0;
+      const closed = (r.closedWeeks ?? []).some(
+        (w) => w.cycleId === r.cycle.id && w.weekIndex === week,
+      );
+      if (late && closed) addSpendToCycle(r, r, txn, late, at, book);
+      else book();
     }
     r.audit.push({
       at: at.toISOString(),
