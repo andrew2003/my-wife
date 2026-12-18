@@ -70,6 +70,8 @@ export interface RewardStore {
   find(userId: string, weekId: string): Awaitable<RewardWeekRecord | undefined>;
   /** Newest stored week that starts before `firstDay`. */
   previous(userId: string, firstDay: string): Awaitable<RewardWeekRecord | undefined>;
+  /** Every stored week of the user, oldest first. */
+  list(userId: string): Awaitable<readonly RewardWeekRecord[]>;
   /** Atomically inserts unless (user, weekId) exists; returns whether it did. */
   insertOnce(userId: string, record: RewardWeekRecord): Awaitable<boolean>;
   markPublished(userId: string, weekId: string): Awaitable<void>;
@@ -101,6 +103,9 @@ export class InMemoryRewardStore implements RewardStore {
       .sort((a, b) => (a.firstDay < b.firstDay ? -1 : 1))
       .at(-1);
   }
+  list(userId: string) {
+    return [...(this.rows.get(userId) ?? [])].sort((a, b) => (a.firstDay < b.firstDay ? -1 : 1));
+  }
   insertOnce(userId: string, record: RewardWeekRecord) {
     if (this.find(userId, record.weekId)) return false;
     const list = this.rows.get(userId) ?? [];
@@ -113,6 +118,85 @@ export class InMemoryRewardStore implements RewardStore {
     const i = list.findIndex((r) => r.weekId === weekId);
     if (i >= 0) list[i] = Object.freeze({ ...list[i]!, published: true });
   }
+}
+
+export type RewardProgressInput = {
+  /** Stored weeks of the user. */
+  records: readonly RewardWeekRecord[];
+  /** First local day of the running week and of the one before it. */
+  runningFirstDay: string;
+  priorFirstDay: string;
+  /** Start of the running week. */
+  weekStart: Date;
+  now: Date;
+  /** `occurredAt` of the running week's faults that count toward the week (points above zero). */
+  countingFaultTimes: readonly Date[];
+  settings: RewardSettings;
+};
+
+/**
+ * Pure rule for the streak shown on the budget page. Whole clean weeks come from the stored week
+ * directly before the running one; the running week adds the full days since its start, or since
+ * the end of the day of its last counting fault, which also drops the whole weeks. Only
+ * `wholeWeeks` counts for the bonus money; `streakDays` is display only.
+ */
+export function computeRewardProgress(input: RewardProgressInput) {
+  const previous = input.records.find((r) => r.firstDay === input.priorFirstDay);
+  const lastFault = input.countingFaultTimes.reduce<number | null>(
+    (max, t) => (max === null || t.getTime() > max ? t.getTime() : max),
+    null,
+  );
+  const start = input.weekStart.getTime();
+  let wholeWeeks = previous?.clean ? previous.cleanWeeks : 0;
+  let base = start;
+  if (lastFault !== null) {
+    wholeWeeks = 0;
+    base = start + (Math.floor((lastFault - start) / DAY_MS) + 1) * DAY_MS;
+  }
+  const runningWeekCleanDays = Math.max(0, Math.floor((input.now.getTime() - base) / DAY_MS));
+  return {
+    streakDays: wholeWeeks * DAYS_PER_WEEK + runningWeekCleanDays,
+    wholeWeeks,
+    runningWeekCleanDays,
+    runningWeekFirstDay: input.runningFirstDay,
+    nextUnlockDays: input.settings.cleanStreakDays,
+    amountVnd: input.settings.unlockAmountVnd,
+    categoryId: input.settings.categoryId,
+  };
+}
+
+/** The unlocked weeks, newest first, each with the days of the streak that earned it. */
+export function listUnlockedRewards(records: readonly RewardWeekRecord[]) {
+  const sorted = [...records].sort((a, b) => (a.firstDay < b.firstDay ? -1 : 1));
+  const items: {
+    weekId: string;
+    unlockedAt: string;
+    streakDays: number;
+    amountVnd: number;
+    categoryId: string | null;
+  }[] = [];
+  sorted.forEach((record, i) => {
+    if (!record.unlocked || !record.event) return;
+    let weeks = 1;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const earlier = sorted[j]!;
+      const next = sorted[j + 1]!;
+      const adjacent =
+        Date.parse(`${earlier.firstDay}T00:00:00.000Z`) + DAYS_PER_WEEK * DAY_MS ===
+        Date.parse(`${next.firstDay}T00:00:00.000Z`);
+      if (!earlier.clean || earlier.unlocked || !adjacent) break;
+      weeks += 1;
+    }
+    const payload = record.event.payload as EventPayload<"reward.unlocked">;
+    items.push({
+      weekId: record.weekId,
+      unlockedAt: record.event.occurredAt,
+      streakDays: weeks * DAYS_PER_WEEK,
+      amountVnd: payload.amountVnd,
+      categoryId: payload.categoryId,
+    });
+  });
+  return items.reverse();
 }
 
 export type RewardResult = {

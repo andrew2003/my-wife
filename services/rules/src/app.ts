@@ -64,7 +64,10 @@ import { CycleNotFoundError } from "./budget-readers";
 import { DEFAULT_WEEKLY_PENALTY_SETTINGS, type WeeklyPenaltySettings } from "./weekly-penalty";
 import { defaultWeekClose } from "./fault-lifecycle";
 import {
+  computeRewardProgress,
   createRewardService,
+  DEFAULT_REWARD_SETTINGS,
+  listUnlockedRewards,
   InMemoryRewardStore,
   type RewardSettings,
   type RewardStore,
@@ -579,6 +582,33 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
     return { ok: true, data: { rows: buildEvidenceCatalogue() } };
+  });
+
+  // The clean streak and the unlocked rewards, computed by code from the stored weeks and faults.
+  app.get("/rewards", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    const week = await weekAround(userId, now);
+    const records = await rewardStore.list(userId);
+    const settings = (await deps.readRewardSettings?.(userId, now)) ?? DEFAULT_REWARD_SETTINGS;
+    const countingFaultTimes = (await faultStore.list(userId))
+      // A fault not yet final still carries its points, so it breaks the running streak.
+      .filter((f) => (f.status !== "final" || countsTowardWeek(f)) && f.points > 0)
+      .map((f) => new Date(f.occurredAt))
+      .filter((t) => t >= week.from && t < week.to);
+    const progress = computeRewardProgress({
+      records,
+      runningFirstDay: week.firstDay,
+      priorFirstDay: week.priorFirstDay,
+      weekStart: week.from,
+      now,
+      countingFaultTimes,
+      settings,
+    });
+    return { ok: true, data: { ...progress, unlocked: listUnlockedRewards(records) } };
   });
 
   // Counts over every fault of the user and the running week's figures. Computed by code from

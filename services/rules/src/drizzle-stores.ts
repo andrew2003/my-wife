@@ -610,6 +610,15 @@ function rewardStore(scope: Scope): RewardStore {
         const [row] = await tx.select().from(rewardWeek).where(of(userId, weekId));
         return row?.record;
       }),
+    list: (userId) =>
+      asUser(userId, async (tx) => {
+        const rows = await tx
+          .select()
+          .from(rewardWeek)
+          .where(eq(rewardWeek.userId, userId))
+          .orderBy(asc(rewardWeek.firstDay));
+        return rows.map((row) => row.record);
+      }),
     previous: (userId, firstDay) =>
       asUser(userId, async (tx) => {
         const [row] = await tx

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IdSchema, IsoDateTimeSchema, okOrError } from "../common";
+import { IdSchema, IsoDateSchema, IsoDateTimeSchema, NonNegativeVndSchema, okOrError } from "../common";
 import { EvidenceKindSchema, FaultStatusSchema, FaultTypeSchema, RuleChangeDirectionSchema } from "./enums";
 import {
   AppealSchema,
@@ -147,3 +147,29 @@ export const StartTrialRequestSchema = z.object({
   weeks: z.number().int().positive().optional(),
   installmentsK: z.number().int().positive().optional(),
 });
+
+/**
+ * `GET /rewards`: the clean streak and the unlocked rewards. `streakDays` is whole clean weeks
+ * times seven plus the clean days of the running week and is display only; the bonus money counts
+ * `wholeWeeks` only. `categoryId` null means the penalty savings fund.
+ */
+export const RewardUnlockedItemSchema = z.object({
+  weekId: z.string().min(1),
+  unlockedAt: IsoDateTimeSchema,
+  streakDays: z.number().int().nonnegative(),
+  amountVnd: NonNegativeVndSchema,
+  categoryId: IdSchema.nullable(),
+});
+export type RewardUnlockedItem = z.infer<typeof RewardUnlockedItemSchema>;
+export const RewardProgressSchema = z.object({
+  streakDays: z.number().int().nonnegative(),
+  wholeWeeks: z.number().int().nonnegative(),
+  runningWeekCleanDays: z.number().int().nonnegative(),
+  runningWeekFirstDay: IsoDateSchema,
+  nextUnlockDays: z.number().int().positive(),
+  amountVnd: NonNegativeVndSchema,
+  categoryId: IdSchema.nullable(),
+  unlocked: z.array(RewardUnlockedItemSchema),
+});
+export type RewardProgress = z.infer<typeof RewardProgressSchema>;
+export const RewardsResponseSchema = okOrError(RewardProgressSchema);
