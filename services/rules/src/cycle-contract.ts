@@ -1,3 +1,4 @@
+import type { ContractStatus } from "@my-wife/contracts";
 import { localMidnight } from "./rule-change";
 import type { ContractStore } from "./contract";
 import type { Awaitable } from "./keyed-queue";
@@ -16,11 +17,7 @@ export type CycleContractStatus = {
 };
 
 /** The status as served: the signed contract's id is attached to the cycle. */
-export type CycleContractView = CycleContractStatus & {
-  cycleId: string;
-  /** Id of the signed contract for this cycle; null until it is signed. */
-  contractId: string | null;
-};
+export type CycleContractView = ContractStatus;
 
 /** Start of the cycle after the one that began on `firstDay`, at local midnight. */
 export function nextCycleStart(firstDay: string, cycleWeeks: number, timeZone: string): Date {
@@ -95,11 +92,23 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
       if (!cycle) return undefined;
       const { cycleWeeks, timeZone } = await deps.readSettings(userId);
       const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
-      const signed = contract !== undefined;
-      return {
+      const base = {
         cycleId: cycle.cycleId,
-        contractId: contract?.id ?? null,
-        ...evaluateCycleContract({ cycle, signed, cycleWeeks, timeZone }, now),
+        ...evaluateCycleContract(
+          { cycle, signed: contract !== undefined, cycleWeeks, timeZone },
+          now,
+        ),
+      };
+      if (!contract) return { ...base, state: "unsigned", contractId: null };
+      const { thresholds, weeklyCapVnd, penaltySavingsUnlock } = contract.summary;
+      return {
+        ...base,
+        state: "signed",
+        contractId: contract.id,
+        signedAt: contract.signedAt,
+        thresholds,
+        weeklyCapVnd,
+        penaltySavingsUnlock,
       };
     },
     /**
