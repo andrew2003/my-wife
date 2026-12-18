@@ -235,10 +235,13 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
   if ((await store.approveDraft(userId, cycle.id, commitmentId, at)) !== "ok") return "exists";
   await store.markFundsAnnounced(userId);
 
+  // Re-read: the edits above may not show in `draft` when the store hands out copies.
+  const edited = await store.find(userId);
+  if (!edited) return "exists";
   const transfers = buildFundRequests({
     sequence: cycle.sequence,
-    accounts: draft.accounts,
-    categories: draft.categories,
+    accounts: edited.accounts,
+    categories: edited.categories,
   });
   for (const t of transfers.filter((r) => r.requiredVnd > 0)) {
     await store.recordFunding(
@@ -261,7 +264,7 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
   await store.markOpenedAnnounced(userId);
 
   for (const [index, spend] of DEMO_SPENDING.entries()) {
-    const category = draft.categories.find((c) => c.shortCode === spend.shortCode)!;
+    const category = edited.categories.find((c) => c.shortCode === spend.shortCode)!;
     const spentAt = instantOf(spend, firstMonday, now);
     await store.recordTransaction(
       userId,
