@@ -10,6 +10,7 @@ import {
 import { buildFundRequests, createApp, MemorySampleBudgetStore } from "../src/index";
 import { demoHistoryWeekFaults, seedDemoBudget } from "../src/demo-seed";
 import { buildOverview } from "../src/overview";
+import { validatePlan } from "../src/plan-checks";
 import { MemoryWeeklyMenuStore } from "../src/weekly-menu";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
@@ -227,19 +228,20 @@ describe("overview demo data of the Budget artboard", () => {
       ["2026-11-24T11:20:00.000Z", memos[3], 35_000, "DL", "out", "matched"],
       ["2026-11-20T10:45:00.000Z", memos[4], 210_000, "AU", "out", "matched"],
       ["2026-11-18T02:10:00.000Z", memos[5], 450_000, "NH", "out", "matched"],
-      ["2026-11-16T00:05:00.000Z", "MW-F-C04-CT", 10_000_000, undefined, "in", "matched"],
+      ["2026-11-16T00:05:00.000Z", "MW-F-C04-CT", 7_600_000, undefined, "in", "matched"],
+      ["2026-11-16T00:05:00.000Z", "MW-F-C04-HD", 2_400_000, undefined, "in", "matched"],
     ]);
   });
 
   it("funds the spending account CT with the code of cycle 4", async () => {
     const { data } = await canvas("en");
-    const spending = data.bankAccounts.find((a) => a.kind === "spending")!;
-    expect(spending.code).toBe("CT");
+    const spending = data.bankAccounts.find((a) => a.code === "CT")!;
+    expect(spending.kind).toBe("spending");
     expect(data.cycle.sequence).toBe(4);
-    expect(data.transactions.at(-1)).toMatchObject({
+    expect(data.transactions.find((t) => t.fundingCode === "MW-F-C04-CT")).toMatchObject({
       transactionType: "cycle_funding",
       bankAccountId: spending.id,
-      fundingCode: "MW-F-C04-CT",
+      amountVnd: 7_600_000,
       weekIndex: 1,
     });
     expect([data.todayInVnd, data.weekInVnd, data.cycleInVnd]).toEqual([0, 0, 10_000_000]);
@@ -464,5 +466,90 @@ describe("demo history of the Budget artboard (#1163)", () => {
       ]);
     }
     for (const c of data.cycles) expect(sum(c.transactions)).toBe(c.spentVnd);
+  });
+});
+
+describe("demo data of the budget sheet", () => {
+  /** Saturday 2026-11-28 09:35 in Asia/Ho_Chi_Minh, the moment the artboards draw. */
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  async function canvas(locale: "vi" | "en") {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale });
+    return store.get(USER)!;
+  }
+
+  it("runs cycle 4 from 16/11 in week 2 with four even weeks of 2.500.000", async () => {
+    const record = await canvas("en");
+    const overview = buildOverview(record, CANVAS_NOW, 1_000);
+    expect(record.cycle.sequence).toBe(4);
+    expect(record.cycle.firstDay).toBe("2026-11-16");
+    expect(record.cycle.weeks).toBe(4);
+    expect(overview.weekIndex).toBe(2);
+    expect(record.plan!.totalVnd).toBe(10_000_000);
+    expect(record.plan!.weekSplit).toBe("even");
+    expect(record.plan!.weekLimitsVnd).toEqual([2_500_000, 2_500_000, 2_500_000, 2_500_000]);
+  });
+
+  it("creates the next cycle's dates 14/12 to 10/01 from the running cycle", async () => {
+    const record = await canvas("en");
+    const nextFirst = new Date(Date.parse(`${record.cycle.firstDay}T00:00:00Z`));
+    nextFirst.setUTCDate(nextFirst.getUTCDate() + 7 * record.cycle.weeks);
+    const nextLast = new Date(nextFirst.getTime() + (7 * record.cycle.weeks - 1) * 86_400_000);
+    expect([nextFirst, nextLast].map((d) => d.toISOString().slice(0, 10))).toEqual([
+      "2026-12-14",
+      "2027-01-10",
+    ]);
+  });
+
+  it.each(["vi", "en"] as const)(
+    "has spending CT, bills HD, penalty savings TP and no savings account (%s)",
+    async (locale) => {
+      const { accounts } = await canvas(locale);
+      expect(accounts.map((a) => [a.kind, a.code])).toEqual([
+        ["spending", "CT"],
+        ["spending", "HD"],
+        ["penalty_savings", "TP"],
+      ]);
+      expect(new Set(accounts.map((a) => a.accountNumber)).size).toBe(accounts.length);
+    },
+  );
+
+  it("manages each category from the account of the artboard", async () => {
+    const record = await canvas("en");
+    const codeOf = (id: string) => record.accounts.find((a) => a.id === id)!.code;
+    expect(
+      record.categories.map((c) => [c.shortCode, c.cycleLimitVnd, codeOf(c.bankAccountId)]),
+    ).toEqual([
+      ["AU", 3_200_000, "CT"],
+      ["DL", 1_200_000, "CT"],
+      ["NH", 2_400_000, "HD"],
+      ["AN", 1_600_000, "CT"],
+      ["GT", 1_600_000, "CT"],
+    ]);
+  });
+
+  it("matches every check and funds 10.000.000 through the accounts", async () => {
+    const record = await canvas("en");
+    const checks = validatePlan(record);
+    expect(checks.ok).toBe(true);
+    expect(checks.problems).toEqual([]);
+    const sum = (v: readonly number[]) => v.reduce((a, b) => a + b, 0);
+    expect(sum(record.plan!.weekLimitsVnd)).toBe(record.plan!.totalVnd);
+    expect(sum(record.categories.map((c) => c.cycleLimitVnd))).toBe(record.plan!.totalVnd);
+    const required = buildFundRequests({
+      sequence: record.cycle.sequence,
+      accounts: record.accounts,
+      categories: record.categories,
+    });
+    const byCode = Object.fromEntries(
+      required.map((r) => [
+        record.accounts.find((a) => a.id === r.bankAccountId)!.code,
+        r.requiredVnd,
+      ]),
+    );
+    expect(byCode).toEqual({ CT: 7_600_000, HD: 2_400_000 });
+    expect(sum(required.map((r) => r.requiredVnd))).toBe(10_000_000);
+    expect(record.fundings.map((f) => f.amountVnd).sort()).toEqual([2_400_000, 7_600_000]);
   });
 });

@@ -1882,7 +1882,15 @@ export interface OnboardingDeps {
    * Creates one made-up account per kind, for the demo seed and tests. A real user gets none:
    * their draft categories wait for the accounts they enter (MW-379).
    */
-  sampleAccounts?: boolean;
+  sampleAccounts?: boolean | readonly SampleAccountTemplate[];
+}
+
+/** One made-up account of the demo, with its own code, name and number. */
+export interface SampleAccountTemplate {
+  kind: BankAccount["kind"];
+  code: string;
+  name: string;
+  accountNumber: string;
 }
 
 const ACCOUNT_CODES = { spending: "MAIN", savings: "SAV", penalty_savings: "PEN" } as const;
@@ -1959,15 +1967,23 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
     };
     const sequence = deps.sequence ?? 1;
     const now = deps.now();
-    const sampleKinds = deps.sampleAccounts
-      ? (["spending", "savings", "penalty_savings"] as const)
-      : [];
-    const accounts: BankAccount[] = sampleKinds.map((kind) => ({
+    const sampleAccounts: readonly SampleAccountTemplate[] = Array.isArray(deps.sampleAccounts)
+      ? deps.sampleAccounts
+      : deps.sampleAccounts
+        ? (["spending", "savings", "penalty_savings"] as const).map((kind) => ({
+            kind,
+            code: ACCOUNT_CODES[kind],
+            name: t(`budget.sample.account.${kind}`, deps.locale),
+            accountNumber: sampleBankDetails(kind).accountNumber,
+          }))
+        : [];
+    const accounts: BankAccount[] = sampleAccounts.map((a) => ({
       id: deps.newId(),
-      name: t(`budget.sample.account.${kind}`, deps.locale),
-      code: ACCOUNT_CODES[kind],
-      kind,
-      ...sampleBankDetails(kind),
+      name: a.name,
+      code: a.code,
+      kind: a.kind,
+      ...sampleBankDetails(a.kind),
+      accountNumber: a.accountNumber,
       emailNotificationsConfirmed: false,
     }));
     const cycle: BudgetCycle = {
@@ -1987,19 +2003,23 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
       plan,
       accounts,
       categories: placeDraftCategories(
-        draft.categories.map((c) => ({
-          id: deps.newId(),
-          key: c.key,
-          name: t(`budget.sample.category.${c.key}`, deps.locale),
-          shortCode: c.shortCode,
-          priority: c.priority,
-          kind: c.kind,
-          countsTowardSurplus: c.countsTowardSurplus,
-          bankAccountId: UNASSIGNED_ACCOUNT_ID,
-          draftAccountKind: c.accountKind,
-          cycleLimitVnd: c.cycleLimitVnd,
-          wantOrder: c.wantOrder,
-        })),
+        draft.categories.map((c) => {
+          // A category that names its account is placed there and is not re-placed by kind.
+          const own = c.accountCode ? accounts.find((a) => a.code === c.accountCode) : undefined;
+          return {
+            id: deps.newId(),
+            key: c.key,
+            name: t(`budget.sample.category.${c.key}`, deps.locale),
+            shortCode: c.shortCode,
+            priority: c.priority,
+            kind: c.kind,
+            countsTowardSurplus: c.countsTowardSurplus,
+            bankAccountId: own?.id ?? UNASSIGNED_ACCOUNT_ID,
+            ...(own ? {} : { draftAccountKind: c.accountKind }),
+            cycleLimitVnd: c.cycleLimitVnd,
+            wantOrder: c.wantOrder,
+          };
+        }),
         accounts,
       ),
       audit: [
