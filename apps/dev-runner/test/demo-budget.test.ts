@@ -60,7 +60,10 @@ describe("budget overview demo data through the dev runner", () => {
     expect(body.data.cycleTotalVnd).toBe(10_000_000);
     expect(body.data.transactions).toHaveLength(8);
     expect(body.data.cycleInVnd).toBe(10_000_000);
-    expect(body.data.anomalies.map((a) => a.expense?.amountVnd)).toEqual([40_000]);
+    // The receipt waiting for confirmation (MW-493) is a bare held row here: no expense.
+    expect(body.data.anomalies.flatMap((a) => (a.expense ? [a.expense.amountVnd] : []))).toEqual([
+      40_000,
+    ]);
   });
 
   it("answers the penalties with one due entry of 50,000 VND, due on 30 November, and a paid one", async () => {

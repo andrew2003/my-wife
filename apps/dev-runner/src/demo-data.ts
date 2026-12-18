@@ -31,6 +31,7 @@ import {
   seedDemoPenaltyDebts,
   seedDemoRewards,
 } from "./demo-faults";
+import { seedDemoTemplateReceipt } from "./demo-unusual";
 import {
   DEMO_PAID_PENALTY_CODE,
   DEMO_PAID_PENALTY_VND,
@@ -107,6 +108,10 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
     await seedDemoPaidPenalty({ store: deps.penalties, userId, now: at });
   }
   await seedDemoFaultsTab(deps, at);
+  const budgetRecord = await deps.budget.store.find(userId);
+  if (budgetRecord) {
+    await seedDemoTemplateReceipt({ store: deps.receipts, userId, record: budgetRecord, now: at });
+  }
   const week = { store: deps.planStore, userId, firstDay: mondayOf(at) };
   if (deps.schedule) {
     seedDemoSchedule({

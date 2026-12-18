@@ -6,6 +6,7 @@ import type { CreateApp, ServiceDeps } from "@my-wife/service-kit";
 import { createApp as ai } from "@my-wife/ai";
 import {
   createApp as budget,
+  createReceiptStateReader,
   createSettingsReader as createBudgetSettingsReader,
   createWeekFaultReader,
   type BudgetDeps,
@@ -387,6 +388,14 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           // Rules starts after budget; its URL is read per request.
           readWeekFaults:
             opts.budget?.readWeekFaults ?? createWeekFaultReader({ rulesUrl: () => urls.rules }),
+          // Ingest starts after budget; its URL is read per request, as the booking reads it.
+          readReceiptState:
+            opts.budget?.readReceiptState ??
+            createReceiptStateReader({
+              get ingestUrl() {
+                return urls.ingest;
+              },
+            }),
           publish: publishVia(opts.budget?.publish),
         };
         deps = withPublish;
