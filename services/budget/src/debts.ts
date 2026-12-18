@@ -158,6 +158,12 @@ export function receivablesToWriteOff(
   );
 }
 
+const WRITE_OFF_REF_PREFIX = "debt-write-off-";
+
+/** Whether a bank reference names a debt write-off: an expense on the books that moved no money. */
+export const isDebtWriteOffRef = (bankTransactionRef: string | undefined): boolean =>
+  bankTransactionRef?.startsWith(WRITE_OFF_REF_PREFIX) ?? false;
+
 /** The expense a write-off records: the open amount, booked to `category`. No money moves. */
 function writeOffTransaction(
   debt: DebtRecord,
@@ -170,7 +176,7 @@ function writeOffTransaction(
     id,
     cycleId,
     receiptId: `debt:${debt.id}`,
-    bankTransactionRef: `debt-write-off-${debt.id}`,
+    bankTransactionRef: `${WRITE_OFF_REF_PREFIX}${debt.id}`,
     bankAccountId: category.bankAccountId,
     direction: "out",
     amountVnd: openAmountVnd(debt),
