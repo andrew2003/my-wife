@@ -7,6 +7,7 @@ import { weekIndexIn } from "./cycle-week";
 import type { PlanEdit, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { weeklyLimitsForRecord } from "./cycle-plan";
 import { effectiveAllocation } from "./surplus";
+import { buildCycleSection } from "./cycle-sheet";
 
 /** The five per-cycle tabs of the budget sheet (ADR 0015, spec 41-sync). */
 export const BUDGET_SHEET_TABS = [
@@ -172,7 +173,7 @@ export function buildBudgetSheet(
   const out: Partial<Record<BudgetSheetTab, BudgetSheetRow[]>> = {};
   for (const name of names) out[name] = tabs[name]();
   return {
-    cycle: { id: cycle.id, state: cycle.state, firstDay: cycle.firstDay },
+    cycle: buildCycleSection(record, now, roundingVnd, timeZone),
     readOnly: !open,
     fixedCostsNote: record.fixedCostsNote ?? null,
     tabs: out,
