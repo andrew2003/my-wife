@@ -213,12 +213,15 @@ const DEMO_UNKNOWN: DemoMoment & { amountVnd: number } = {
 export const DEMO_TEMPLATE_RECEIPT_ID = "demo-template-receipt";
 export const DEMO_TEMPLATE_RECEIPT: DemoMoment & {
   amountVnd: number;
+  /** The category of the coffee: Eating out and coffee (B-93). The memo holds no code. */
+  shortCode: string;
   memo: Record<"vi" | "en", string>;
 } = {
   day: 10,
   hour: 15,
   minute: 2,
   amountVnd: 120_000,
+  shortCode: "AN",
   memo: { vi: "Cà phê với bạn", en: "Coffee with a friend" },
 };
 
@@ -656,15 +659,21 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
   if (!held) return "exists";
   await store.holdReceipt(
     userId,
-    heldReceiptOf(held, DEMO_TEMPLATE_RECEIPT_ID, templateAt, {
-      bankTransactionRef: `demo-template-${cycle.id}`,
-      bankAccountHint: DEMO_SPENDING_ACCOUNT_CODE,
-      direction: "out",
-      amountVnd: DEMO_TEMPLATE_RECEIPT.amountVnd,
-      occurredAt: templateAt.toISOString(),
-      memo: DEMO_TEMPLATE_RECEIPT.memo[deps.locale],
-      counterparty: null,
-    }),
+    heldReceiptOf(
+      held,
+      DEMO_TEMPLATE_RECEIPT_ID,
+      templateAt,
+      {
+        bankTransactionRef: `demo-template-${cycle.id}`,
+        bankAccountHint: DEMO_SPENDING_ACCOUNT_CODE,
+        direction: "out",
+        amountVnd: DEMO_TEMPLATE_RECEIPT.amountVnd,
+        occurredAt: templateAt.toISOString(),
+        memo: DEMO_TEMPLATE_RECEIPT.memo[deps.locale],
+        counterparty: null,
+      },
+      DEMO_TEMPLATE_RECEIPT.shortCode,
+    ),
     templateAt,
   );
 

@@ -59,6 +59,7 @@ describe("demo unusual transactions (MW-493)", () => {
       amountVnd: 120_000,
       memo: "Coffee with a friend",
       occurredAt: "2026-11-26T08:02:00.000Z",
+      shortCode: "AN",
     });
     expect(anomalies[2]!.missingReceipt!.gapVnd).toBe(25_000);
   });

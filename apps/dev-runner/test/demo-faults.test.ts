@@ -99,7 +99,7 @@ async function read(path: string) {
 }
 
 describe("demo faults of the faults and penalties tab (MW-489)", () => {
-  it("holds 13 faults, 10 of them closed, one fault per violation", async () => {
+  it("holds 14 faults, 11 of them closed, one fault per violation", async () => {
     const s = await seeded();
     await rulesRunner(s);
     const list = await read("/faults?limit=50");
@@ -110,17 +110,17 @@ describe("demo faults of the faults and penalties tab (MW-489)", () => {
       weekFirstDay: string;
       signalRef: string;
     }[];
-    expect(faults).toHaveLength(13);
-    expect(faults.filter((f) => f.status === "final")).toHaveLength(10);
-    expect(new Set(faults.map((f) => f.signalRef)).size).toBe(13);
+    expect(faults).toHaveLength(14);
+    expect(faults.filter((f) => f.status === "final")).toHaveLength(11);
+    expect(new Set(faults.map((f) => f.signalRef)).size).toBe(14);
     const summary = await read("/faults/summary");
     expect(summary.data.counts).toEqual({
       pending_reason: 1,
       recorded: 1,
       under_review: 1,
-      final: 10,
+      final: 11,
     });
-    expect(summary.data.total).toBe(13);
+    expect(summary.data.total).toBe(14);
     expect(summary.data.weekUnderReviewCount).toBe(1);
     expect(summary.data.weekFirstDay).toBe("2026-11-23");
     expect(summary.data.scaleMax).toBe(10);
@@ -166,6 +166,26 @@ describe("demo faults of the faults and penalties tab (MW-489)", () => {
       ],
       ["late_start", "recorded", 1, 2, "I overslept", 0, 720],
     ]);
+  });
+
+  it("keeps one point in week 28/09 - 04/10 as one kept fault (B-91)", async () => {
+    const s = await seeded();
+    await rulesRunner(s);
+    const week = await read("/faults?week=2026-09-28&limit=50");
+    expect(week.data.faults).toHaveLength(1);
+    expect(week.data.faults[0]).toMatchObject({
+      status: "final",
+      outcome: "kept",
+      points: 1,
+      weekFirstDay: "2026-09-28",
+    });
+    const weeks = (await read("/penalties/weeks")).data.weeks as Record<string, unknown>[];
+    const row = weeks.find((w) => w.firstDay === "2026-09-28")!;
+    expect(row.points).toBe(1);
+    const stored = (await s.stores.weeklyPenalties.list(DEMO_USER_ID)).find(
+      (w) => w.firstDay === "2026-09-28",
+    )!;
+    expect(stored.faultIds).toEqual([week.data.faults[0].id]);
   });
 
   it("keeps the system fault of week 12 - 18/10 at no penalty", async () => {
@@ -300,6 +320,6 @@ describe("demo weekly penalties, contract and reward of the tab (MW-489)", () =>
     const before = await count();
     await seedDemoData(s.deps);
     expect(await count()).toEqual(before);
-    expect(before).toEqual([13, 2, 4, 2, 3]);
+    expect(before).toEqual([14, 2, 4, 2, 3]);
   });
 });
