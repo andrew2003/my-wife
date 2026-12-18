@@ -478,3 +478,28 @@ export const BudgetSheetAccountsResponseSchema = okOrError(
   }),
 );
 export type BudgetSheetAccountsResponse = z.infer<typeof BudgetSheetAccountsResponseSchema>;
+
+/** `POST /budget/transactions/:id/category` (ADR 0111). */
+export const CategoryCorrectionRequestSchema = z.object({ categoryId: IdSchema });
+export type CategoryCorrectionRequest = z.infer<typeof CategoryCorrectionRequestSchema>;
+
+/**
+ * The week of the corrected transaction when it has closed: the total excess of the week after the
+ * recomputation, and its over-limit rows (the same rows as `GET /budget/over-limit`). Integer VND.
+ */
+export const CategoryCorrectionWeekSchema = z.object({
+  cycleId: IdSchema,
+  weekIndex: z.number().int().positive(),
+  excessVnd: NonNegativeVndSchema,
+  items: z.array(OverLimitItemSchema),
+});
+export type CategoryCorrectionWeek = z.infer<typeof CategoryCorrectionWeekSchema>;
+
+export const CategoryCorrectionResponseSchema = okOrError(
+  z.object({
+    result: z.enum(["reclassified", "unchanged"]),
+    /** Null when the week is still open: nothing was recomputed. */
+    week: CategoryCorrectionWeekSchema.nullable(),
+  }),
+);
+export type CategoryCorrectionResponse = z.infer<typeof CategoryCorrectionResponseSchema>;

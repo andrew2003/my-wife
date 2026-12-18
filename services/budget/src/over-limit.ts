@@ -1,5 +1,6 @@
 import {
   SETTINGS,
+  type CategoryCorrectionWeek,
   type OverLimitItem as OverLimitReadItem,
   type BudgetCategory,
   type EventEnvelope,
@@ -153,6 +154,32 @@ export function buildOverLimitRead(
       };
     }),
   );
+}
+
+/**
+ * Pure: the closed week of a transaction after a correction, with its total excess and its
+ * over-limit rows; null when the transaction is unknown or its week is still open.
+ */
+export function buildCorrectionWeek(
+  record: SampleBudgetRecord,
+  transactionId: string,
+  timeZone?: string,
+): CategoryCorrectionWeek | null {
+  const txn = record.transactions.find((t) => t.id === transactionId);
+  if (!txn || txn.cycleId !== record.cycle.id) return null;
+  const weekIndex = weekIndexIn(record, new Date(txn.occurredAt), timeZone);
+  if (!record.closedWeeks.some((w) => w.cycleId === record.cycle.id && w.weekIndex >= weekIndex)) {
+    return null;
+  }
+  const items = buildOverLimitRead(record, timeZone).filter(
+    (i) => i.cycleId === record.cycle.id && i.weekIndex === weekIndex,
+  );
+  return {
+    cycleId: record.cycle.id,
+    weekIndex,
+    excessVnd: items.reduce((total, i) => total + i.excessVnd, 0),
+    items,
+  };
 }
 
 /** The recomputed result of one closed week, with the totals before and after for the audit. */
