@@ -77,6 +77,9 @@ import {
   ContractStatusResponseSchema,
   FaultSummaryResponseSchema,
   ListFaultsResponseSchema,
+  AnswerFaultRequestSchema,
+  AnswerFaultResponseSchema,
+  AnswerFaultErrorCodeSchema,
   ListSystemCommandsResponseSchema,
   ListPenaltiesResponseSchema,
   OpenReasonTicketResponseSchema,
@@ -288,6 +291,35 @@ const taskErrors = [
   { status: 404, error: { code: "schedule.task_not_in_plan" } },
   { status: 409, error: { code: "schedule.task_invalid_state" } },
 ];
+
+/** A full fault entry, as `GET /faults` and the answer route return it. */
+const faultEntry = {
+  id: "44444444-4444-4444-8444-444444444444",
+  type: "camera_off",
+  occurredAt: "2026-12-15T02:00:00.000Z",
+  signalRef: "session-1:camera_off",
+  reasonRef: "55555555-5555-4555-8555-555555555555",
+  weightSnapshot: 2,
+  points: 2,
+  status: "under_review",
+  outcome: null,
+  faultDeadline: "2026-12-17T02:00:00.000Z",
+  waiver: null,
+  systemCause: null,
+  sessionId: "66666666-6666-4666-8666-666666666666",
+  block: null,
+  weekFirstDay: "2026-12-14",
+  reasonText: "The camera cover was stuck",
+  evidenceKind: "device_error",
+  evidenceCount: 1,
+  silentPoints: 2,
+};
+
+/** Refusals of `POST /faults/:id/answer`: 404 for an unknown fault, 422 for the others. */
+const answerFaultErrors = AnswerFaultErrorCodeSchema.options.map((code) => ({
+  status: code === "rules.fault_not_found" ? 404 : 422,
+  error: { code },
+}));
 
 const debtData = (kind: "receivable" | "payable", state: string, settledVnd: number) => ({
   id: "d1",
@@ -1123,8 +1155,25 @@ const WEB_ROUTES: WebRoute[] = [
     penaltySavingsUnlock: { kind: "goal", value: "goal-1" },
   }),
   r("POST", "/api/contracts/sign", "rules"),
-  r("GET", "/api/faults", "rules", ListFaultsResponseSchema, { faults: [] }),
-  r("POST", "/api/faults/:id/answer", "rules"),
+  r("GET", "/api/faults", "rules", ListFaultsResponseSchema, {
+    faults: [faultEntry],
+    nextCursor: null,
+  }),
+  {
+    ...r("POST", "/api/faults/:id/answer", "rules", AnswerFaultResponseSchema, {
+      fault: faultEntry,
+    }),
+    request: {
+      schema: AnswerFaultRequestSchema,
+      body: {
+        reasonText: "The camera cover was stuck",
+        evidenceKind: "device_error",
+        files: [{ name: "error.png", mimeType: "image/png", dataBase64: "aGVsbG8=" }],
+      },
+      also: [{ reasonText: "Slept badly", evidenceKind: null, files: [] }],
+    },
+    errors: answerFaultErrors,
+  },
   r("GET", "/api/faults?status=final&week=2026-12-14", "rules", ListFaultsResponseSchema, {
     faults: [],
   }),
@@ -1197,7 +1246,6 @@ const WEB_ROUTES: WebRoute[] = [
     ],
     paidTotalVnd: 50000,
   }),
-  r("GET", "/api/rewards", "rules"),
   // schedule
   r("GET", "/api/checklist", "schedule"),
   {
