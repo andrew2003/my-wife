@@ -28,7 +28,10 @@ export function createProductionDeps(opts: {
       { stream: jetstreamName("FAULTS", prefix), durable: "rules-fault" },
       incidentDrainTarget(prefix),
     ]),
-    ...createBudgetReaders({ budgetUrl: () => budgetUrl }),
+    ...createBudgetReaders({
+      budgetUrl: () => budgetUrl,
+      warn: (msg, fields) => console.warn(JSON.stringify({ level: "warn", msg, ...fields })),
+    }),
     ...createUserSettingsReaders({ identityUrl: () => identityUrl }),
     readFaultSettings: createFaultSettingsReader({ identityUrl: () => identityUrl }),
     publish: (event) =>

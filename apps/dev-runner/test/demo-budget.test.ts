@@ -88,5 +88,7 @@ describe("budget overview demo data through the dev runner", () => {
   it("serves the seeded penalty ledger from the dev runner entry point", () => {
     const main = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
     expect(main).toMatch(/rules: \{\s+penaltyStore,/);
+    expect(main).toMatch(/\.\.\.createBudgetReaders\(/);
+    expect(main).toMatch(/\.\.\.createUserSettingsReaders\(/);
   });
 });

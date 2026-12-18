@@ -97,3 +97,30 @@ describe("isPenaltySavingsAccount", () => {
     expect(await r.isPenaltySavingsAccount("u1", hint)).toBe(expected);
   });
 });
+
+describe("a cycle that is not the one in force", () => {
+  it.each([
+    [
+      "resolveTransferCode",
+      (r: ReturnType<typeof readers>) =>
+        r.resolveTransferCode("u1", { cycleId: "old", weekIndex: 1, categoryId: "c-food" }),
+    ],
+    [
+      "readWantList",
+      (r: ReturnType<typeof readers>) => r.readWantList("u1", { cycleId: "old", weekIndex: 1 }),
+    ],
+  ])("%s throws and warns 'cycle not readable' with the cycle id only", async (_n, call) => {
+    const warnings: unknown[][] = [];
+    const base = readers(overview());
+    const r = {
+      ...base,
+      ...createBudgetReaders({
+        budgetUrl: () => "http://budget:4002",
+        fetchFn: (async () => new Response(JSON.stringify(overview()))) as never,
+        warn: (...args) => void warnings.push(args),
+      }),
+    };
+    await expect(call(r)).rejects.toThrow();
+    expect(warnings).toEqual([["cycle not readable", { cycleId: "old" }]]);
+  });
+});

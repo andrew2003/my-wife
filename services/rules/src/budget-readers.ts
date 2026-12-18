@@ -25,6 +25,8 @@ export type BudgetReaders = Required<
 export function createBudgetReaders(opts: {
   budgetUrl: () => string;
   fetchFn?: FetchPolicy["fetchFn"];
+  /** Receives a warning when a cycle is not the one in force; never given secrets. */
+  warn?: (message: string, fields: { cycleId: string }) => void;
 }): BudgetReaders {
   async function overview(userId: string): Promise<OverviewData> {
     const res = await fetchWithPolicy(
@@ -38,7 +40,10 @@ export function createBudgetReaders(opts: {
   }
   async function ofCycle(userId: string, cycleId: string): Promise<OverviewData> {
     const data = await overview(userId);
-    if (data.cycle.id !== cycleId) throw new Error("budget does not hold the penalty's cycle");
+    if (data.cycle.id !== cycleId) {
+      opts.warn?.("cycle not readable", { cycleId });
+      throw new Error("budget does not hold the penalty's cycle");
+    }
     return data;
   }
   return {
