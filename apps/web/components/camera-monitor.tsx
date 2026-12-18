@@ -175,7 +175,10 @@ export function CameraMonitor(props: {
   }
 
   return (
-    <section className={embedded ? "focus-camera-slot" : undefined}>
+    <section
+      className={embedded ? "focus-camera-slot" : undefined}
+      data-delegate={delegate ?? undefined}
+    >
       <video
         ref={video}
         muted

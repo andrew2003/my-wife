@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SETTINGS } from "@my-wife/contracts";
 import {
   documentVisibility,
   followSessionClock,
@@ -38,7 +39,7 @@ import {
   type OpenTicket,
   type ReasonKind,
 } from "../lib/focus-session";
-import type { Locale } from "../lib/i18n";
+import { translate, type Locale } from "../lib/i18n";
 import { browserPipApi, openCountdownPip, type CountdownPip } from "../lib/pip";
 import { CameraMonitor } from "./camera-monitor";
 import { FocusSessionView, type SignalValue, type SwitchId } from "./focus-session-view";
@@ -140,7 +141,9 @@ export function FocusSessionScreen(props: {
       setSummary({
         distractions: data.distractionCount,
         faultPoints: data.faultPoints,
-        log: data.log.map((e) => logLine(e, locale, settings.timeZone)).reverse(),
+        log: data.log
+          .map((e) => logLine(e, locale, settings.timeZone, settings.breakMinutes))
+          .reverse(),
       });
     },
     [locale, settings],
@@ -190,27 +193,29 @@ export function FocusSessionScreen(props: {
     });
   }, [session, switches.sound]);
 
-  // Floating window: opened from the Start click, closed with the session.
+  // Floating window: opened inside a click handler (the browser demands a user gesture), closed
+  // with the session or the switch. A reload with a running session does not reopen it.
   const running = session !== null && session.phase !== "done";
   useEffect(() => {
     pip.current?.update(formatRemaining(remaining));
   }, [remaining]);
   useEffect(() => {
-    if (running && switches.pip && !pip.current) {
-      void openCountdownPip(browserPipApi(), {
-        title: "",
-        onClose: () => {
-          pip.current = null;
-        },
-      }).then((opened) => {
-        if (!opened) return;
-        pip.current = opened;
-        opened.update(formatRemaining(remaining));
-      });
-    }
     if ((!running || !switches.pip) && pip.current) pip.current.close();
   }, [running, switches.pip]);
   useEffect(() => () => pip.current?.close(), []);
+  const openPip = (seconds: number) => {
+    if (pip.current) return;
+    void openCountdownPip(browserPipApi(), {
+      title: translate(locale, "countdown.label"),
+      onClose: () => {
+        pip.current = null;
+      },
+    }).then((opened) => {
+      if (!opened) return;
+      pip.current = opened;
+      opened.update(formatRemaining(seconds));
+    });
+  };
 
   useEffect(() => {
     const onChange = () =>
@@ -227,6 +232,7 @@ export function FocusSessionScreen(props: {
     }
     const next = { ...switches, [id]: on };
     setSwitches(next);
+    if (id === "pip" && on && running) openPip(remaining);
     saveFocusSwitches(typeof localStorage === "undefined" ? undefined : localStorage, next);
   };
 
@@ -258,6 +264,11 @@ export function FocusSessionScreen(props: {
     // Any press is a user gesture: it allows the sound to play later.
     void sound.current?.unlock();
     setNotice(null);
+    const starting =
+      action === "start" ||
+      action === "restart" ||
+      (action === "resume" && session?.phase === "break");
+    if (starting && switches.pip) openPip((settings?.workMinutes ?? 0) * 60);
     if (action === "start" || action === "restart") return void startNew();
     if (action === "leave") return setLeaveOpen(true);
     if (!session) return;
@@ -297,7 +308,10 @@ export function FocusSessionScreen(props: {
   const away = ticket !== null && running;
   const state = focusState({ session, away });
   const reduced = settings !== null && settings.supervision !== "full";
-  const workMinutes = session?.durationMinutes ?? settings?.workMinutes ?? 25;
+  const workMinutes =
+    session?.durationMinutes ??
+    settings?.workMinutes ??
+    SETTINGS["schedule.pomodoro_work_minutes"].default;
   const shownRemaining = session && !ended ? remaining : workMinutes * 60;
   const idleBlock = block ?? { pomodoroIndex: 1, pomodoroCount: 1 };
   const index = session?.pomodoroIndex ?? idleBlock.pomodoroIndex;

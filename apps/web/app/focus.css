@@ -1,6 +1,10 @@
 /* Focus session screen: three cards under an own header, as on the locked canvas. The ring changes
    only its stroke offset; the paused clock pulses unless reduced motion is asked for. */
-.shell-content:has(.focus-page) {
+/* The screen draws its own header and runs edge to edge, like the canvas. */
+.shell-body:has(.focus-page) {
+  padding: 0;
+}
+.shell-body:has(.focus-page) > .shell-content {
   max-width: none;
   padding: 0;
 }
@@ -27,15 +31,21 @@
   font-weight: 600;
 }
 .focus-title {
-  flex: 1;
-  min-width: 0;
+  /* No word breaks: a long state chip wraps to the next line instead. */
+  flex: 1 0 auto;
+  overflow-wrap: normal;
+  word-break: normal;
   margin: 0;
   font-family: var(--mw-font-title);
   font-size: 22px;
   font-weight: 600;
   color: var(--mw-color-primary);
 }
-.focus-state {
+.focus-header .focus-state,
+.focus-camera-head .focus-camera-chip {
+  border: 0;
+}
+.focus-header .focus-state {
   padding: 4px 12px;
   font-size: 13px;
   font-weight: 600;
@@ -289,7 +299,13 @@
   font-weight: 600;
 }
 .focus-leave-actions {
+  flex-wrap: nowrap;
   justify-content: flex-start;
+}
+.focus-leave-actions .focus-button {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 12px;
 }
 .focus-input {
   width: 100%;
@@ -390,10 +406,11 @@
 }
 .focus-camera-title {
   margin: 0;
+  font-family: var(--mw-font-ui);
   font-size: 17px;
   font-weight: 700;
 }
-.focus-camera-chip {
+.focus-camera-head .focus-camera-chip {
   padding: 4px 10px;
   font-size: 12px;
   font-weight: 600;

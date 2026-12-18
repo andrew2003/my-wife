@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { TicketSignal } from "@my-wife/contracts";
 import {
+  cameraView,
   stateView,
   URGENT_REASONS,
   type ActionId,
@@ -86,16 +87,8 @@ export function FocusSessionView(props: FocusSessionViewProps) {
   const awayKey = state === "away" && urgent?.signal ? `focus.away.${urgent.signal}` : null;
   const chipText = t(awayKey ?? view.chip);
   const reduced = props.reducedMonitoring;
-  const cameraChipKey = reduced ? "focus.camera.off" : view.cameraChip;
-  const cameraNoteKey = reduced ? "focus.block.reduced" : view.cameraNote;
-  const cameraTone = reduced
-    ? "neutral"
-    : state === "focusing"
-      ? "success"
-      : state === "away"
-        ? "danger"
-        : "neutral";
   const live = props.cameraLive === true && !reduced;
+  const cam = cameraView({ state, reduced, live, presence: props.presence });
   const ready = status === "ready";
 
   const actionLabel = (id: ActionId) => t(`focus.action.${id}`);
@@ -158,78 +151,80 @@ export function FocusSessionView(props: FocusSessionViewProps) {
         ) : null}
       </header>
       <main className="focus-main">
-        <section className="mw-card focus-block">
-          {!ready || !props.block ? (
-            skeleton(5)
-          ) : (
-            <>
-              <span className="focus-label">{t("focus.block.label")}</span>
-              <span className="focus-block-title">{props.block.title}</span>
-              <span className="focus-label focus-label-plain">
-                {props.block.range}
-                {reduced ? "" : ` · ${t("focus.block.monitored")}`}
-              </span>
-              {reduced ? (
-                <span className="focus-label focus-label-plain">{t("focus.block.reduced")}</span>
-              ) : null}
-              <div className="focus-pomodoro">
-                <span>{t("focus.pomodoro")}</span>
-                <strong>{props.pomodoroText}</strong>
-              </div>
-              <div
-                className="focus-bar"
-                role="progressbar"
-                aria-label={t("focus.pomodoro")}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={props.pomodoroPercent}
-              >
-                <div className="focus-bar-fill" style={{ width: `${props.pomodoroPercent}%` }} />
-              </div>
-              <div className="focus-tiles">
-                <div className="focus-tile">
-                  <span className="focus-label focus-label-small">{t("focus.distractions")}</span>
-                  <span className="focus-tile-value">
-                    {props.summaryFailed ? "–" : props.distractions}
-                  </span>
+        {status === "ready" || status === "loading" ? (
+          <section className="mw-card focus-block">
+            {!ready || !props.block ? (
+              skeleton(5)
+            ) : (
+              <>
+                <span className="focus-label">{t("focus.block.label")}</span>
+                <span className="focus-block-title">{props.block.title}</span>
+                <span className="focus-label focus-label-plain">
+                  {props.block.range}
+                  {reduced ? "" : ` · ${t("focus.block.monitored")}`}
+                </span>
+                {reduced ? (
+                  <span className="focus-label focus-label-plain">{t("focus.block.reduced")}</span>
+                ) : null}
+                <div className="focus-pomodoro">
+                  <span>{t("focus.pomodoro")}</span>
+                  <strong>{props.pomodoroText}</strong>
                 </div>
-                <div className="focus-tile">
-                  <span className="focus-label focus-label-small">{t("focus.fault_points")}</span>
-                  <span className="focus-tile-value">
-                    {props.summaryFailed ? "–" : props.faultPoints}
-                  </span>
+                <div
+                  className="focus-bar"
+                  role="progressbar"
+                  aria-label={t("focus.pomodoro")}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={props.pomodoroPercent}
+                >
+                  <div className="focus-bar-fill" style={{ width: `${props.pomodoroPercent}%` }} />
                 </div>
-              </div>
-              {props.summaryFailed ? (
-                <p role="alert" className="focus-notice">
-                  {t("focus.summary_unavailable")}
-                </p>
-              ) : null}
-              <strong className="focus-log-title">{t("focus.log.title")}</strong>
-              <ScrollArea label={t("focus.log.label")} maxHeight="220px" className="focus-log">
-                {props.log.length === 0 ? (
-                  <div className="focus-log-row focus-log-info">
-                    <span className="focus-log-time">--:--:--</span>
-                    <span>{t("focus.log.empty")}</span>
+                <div className="focus-tiles">
+                  <div className="focus-tile">
+                    <span className="focus-label focus-label-small">{t("focus.distractions")}</span>
+                    <span className="focus-tile-value">
+                      {props.summaryFailed ? "–" : props.distractions}
+                    </span>
                   </div>
-                ) : (
-                  props.log.map((line, i) => (
-                    <div
-                      key={`${line.time}-${i}`}
-                      className={`focus-log-row focus-log-${line.tone}`}
-                    >
-                      <span className="focus-log-time">{line.time}</span>
-                      <span>{line.text}</span>
+                  <div className="focus-tile">
+                    <span className="focus-label focus-label-small">{t("focus.fault_points")}</span>
+                    <span className="focus-tile-value">
+                      {props.summaryFailed ? "–" : props.faultPoints}
+                    </span>
+                  </div>
+                </div>
+                {props.summaryFailed ? (
+                  <p role="alert" className="focus-notice">
+                    {t("focus.summary_unavailable")}
+                  </p>
+                ) : null}
+                <strong className="focus-log-title">{t("focus.log.title")}</strong>
+                <ScrollArea label={t("focus.log.label")} maxHeight="220px" className="focus-log">
+                  {props.log.length === 0 ? (
+                    <div className="focus-log-row focus-log-info">
+                      <span className="focus-log-time">--:--:--</span>
+                      <span>{t("focus.log.empty")}</span>
                     </div>
-                  ))
-                )}
-              </ScrollArea>
-              <a className="focus-link" href="/budget?tab=penalties">
-                {t("focus.penalties_link")}
-              </a>
-            </>
-          )}
-        </section>
+                  ) : (
+                    props.log.map((line, i) => (
+                      <div
+                        key={`${line.time}-${i}`}
+                        className={`focus-log-row focus-log-${line.tone}`}
+                      >
+                        <span className="focus-log-time">{line.time}</span>
+                        <span>{line.text}</span>
+                      </div>
+                    ))
+                  )}
+                </ScrollArea>
+                <a className="focus-link" href="/budget?tab=penalties">
+                  {t("focus.penalties_link")}
+                </a>
+              </>
+            )}
+          </section>
+        ) : null}
 
         <section className="mw-card focus-clock-card">
           {status === "loading" ? (
@@ -242,9 +237,12 @@ export function FocusSessionView(props: FocusSessionViewProps) {
               </button>
             </div>
           ) : status === "empty" ? (
-            <p className="focus-state-message" role="status">
-              {t("focus.empty")}
-            </p>
+            <div className="focus-state-message" role="status">
+              <p>{t("focus.empty")}</p>
+              <a className="focus-link" href="/schedule">
+                {t("focus.back")}
+              </a>
+            </div>
           ) : (
             <>
               <div className="focus-ring" role="timer" aria-label={t("countdown.label")}>
@@ -369,58 +367,60 @@ export function FocusSessionView(props: FocusSessionViewProps) {
           )}
         </section>
 
-        <section className="mw-card focus-camera-card">
-          {!ready ? (
-            skeleton(5)
-          ) : (
-            <>
-              <div className="focus-camera-head">
-                <h2 className="focus-camera-title">{t("focus.camera.title")}</h2>
-                <Chip
-                  tone={CHIP_TONE[cameraTone]}
-                  className={`focus-camera-chip focus-state-${cameraTone}`}
-                >
-                  {t(cameraChipKey)}
-                </Chip>
-              </div>
-              <div role="img" aria-label={t("focus.camera.frame")} className="focus-frame">
-                {props.camera}
-                {live ? null : (
-                  <>
-                    <svg
-                      width="40"
-                      height="40"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <rect x="3" y="6" width="13" height="12" rx="3" />
-                      <path d="M16 10l5-3v10l-5-3z" />
-                    </svg>
-                    <span className="focus-frame-note">{t(cameraNoteKey)}</span>
-                  </>
-                )}
-              </div>
-              <p className="focus-privacy">{t("focus.privacy")}</p>
-              <div className="focus-signals">
-                {signals.map((s) => (
-                  <div key={s.label} className="focus-signal">
-                    <span>{s.label}</span>
-                    <span
-                      className={`focus-signal-value${s.ok === true ? " focus-signal-ok" : s.ok === false ? " focus-signal-bad" : ""}`}
-                    >
-                      {s.text}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </section>
+        {status === "ready" || status === "loading" ? (
+          <section className="mw-card focus-camera-card">
+            {!ready ? (
+              skeleton(5)
+            ) : (
+              <>
+                <div className="focus-camera-head">
+                  <h2 className="focus-camera-title">{t("focus.camera.title")}</h2>
+                  <Chip
+                    tone={CHIP_TONE[cam.tone]}
+                    className={`focus-camera-chip focus-state-${cam.tone}`}
+                  >
+                    {t(cam.chip)}
+                  </Chip>
+                </div>
+                <div role="img" aria-label={t("focus.camera.frame")} className="focus-frame">
+                  {props.camera}
+                  {live ? null : (
+                    <>
+                      <svg
+                        width="40"
+                        height="40"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <rect x="3" y="6" width="13" height="12" rx="3" />
+                        <path d="M16 10l5-3v10l-5-3z" />
+                      </svg>
+                      <span className="focus-frame-note">{t(cam.note)}</span>
+                    </>
+                  )}
+                </div>
+                <p className="focus-privacy">{t("focus.privacy")}</p>
+                <div className="focus-signals">
+                  {signals.map((s) => (
+                    <div key={s.label} className="focus-signal">
+                      <span>{s.label}</span>
+                      <span
+                        className={`focus-signal-value${s.ok === true ? " focus-signal-ok" : s.ok === false ? " focus-signal-bad" : ""}`}
+                      >
+                        {s.text}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        ) : null}
       </main>
     </div>
   );

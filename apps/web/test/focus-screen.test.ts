@@ -12,6 +12,7 @@ import {
 import en from "../locales/en.json";
 import vi_ from "../locales/vi.json";
 import {
+  cameraView,
   finishEarlyTask,
   focusState,
   loadFocusBlock,
@@ -97,19 +98,15 @@ describe("state of the screen", () => {
     expect(s({ phase: "done" }, { away: true })).toBe("ended");
   });
 
-  it("chip, clock note, actions and camera follow the table of the data map", () => {
+  it("chip, clock note and actions follow the table of the data map", () => {
     expect(stateView("idle", true)).toMatchObject({
       chip: "focus.state.idle",
       note: "focus.note.idle",
       actions: ["start"],
-      cameraChip: "focus.camera.off",
-      cameraNote: "focus.camera.note.idle",
     });
     expect(stateView("focusing", true).actions).toEqual(["pause", "finish", "leave"]);
     expect(stateView("focusing", true)).toMatchObject({
       note: "focus.note.running",
-      cameraChip: "focus.camera.sees",
-      cameraNote: "focus.camera.note.sees",
     });
     expect(stateView("paused", true).actions).toEqual(["resume", "leave"]);
     expect(stateView("break", true).actions).toEqual(["resume", "leave"]);
@@ -117,12 +114,29 @@ describe("state of the screen", () => {
     expect(stateView("ended", true)).toMatchObject({
       actions: ["restart"],
       note: "focus.note.ended",
-      cameraChip: "focus.camera.paused",
     });
     expect(stateView("away", true)).toMatchObject({
       actions: ["pause", "finish", "leave"],
-      cameraChip: "focus.camera.none",
-      cameraNote: "focus.camera.note.none",
+    });
+  });
+
+  it("the camera chip follows what the camera measures, not the state", () => {
+    const cam = (over: object) =>
+      cameraView({ state: "focusing", reduced: false, live: true, presence: "yes", ...over });
+    expect(cam({})).toMatchObject({ chip: "focus.camera.sees", tone: "success" });
+    expect(cam({ presence: "no" })).toMatchObject({
+      chip: "focus.camera.none",
+      note: "focus.camera.note.none",
+    });
+    expect(cam({ state: "away", presence: "yes" }).chip).toBe("focus.camera.sees");
+    expect(cam({ presence: "unknown" }).chip).toBe("focus.camera.off");
+    expect(cam({ live: false }).chip).toBe("focus.camera.off");
+    expect(cam({ state: "idle", live: false }).chip).toBe("focus.camera.off");
+    expect(cam({ state: "paused" }).chip).toBe("focus.camera.paused");
+    expect(cam({ state: "ended" }).chip).toBe("focus.camera.paused");
+    expect(cam({ reduced: true })).toMatchObject({
+      chip: "focus.camera.off",
+      note: "focus.block.reduced",
     });
   });
 
@@ -193,10 +207,11 @@ describe("reads", () => {
       timeZone: "Asia/Ho_Chi_Minh",
       supervision: "full",
       workMinutes: 25,
+      breakMinutes: 5,
     });
   });
   it("is an error when the day cannot be read and empty when no block fits", async () => {
-    const s = { timeZone: "UTC", supervision: "full", workMinutes: 25 };
+    const s = { timeZone: "UTC", supervision: "full", workMinutes: 25, breakMinutes: 5 };
     const bad = vi.fn(async () => json(500, {}));
     expect((await loadFocusBlock(null, new Date(NOW), s, bad)).status).toBe("error");
     const none = vi.fn(async () => json(200, dayBody([])));
@@ -293,7 +308,26 @@ describe("actions", () => {
     ).toBe(false);
   });
   it("finishes early through the task route", async () => {
-    const body = { ok: true, data: { task: { id: TASK }, session: null } };
+    const body = {
+      ok: true,
+      data: {
+        task: {
+          id: TASK,
+          title: "Deep work block",
+          day: "2026-11-28",
+          window: null,
+          estimatedMinutes: 75,
+          energyLevel: null,
+          definitionOfDone: null,
+          monitoringProfile: "camera",
+          kind: "desk",
+          state: "done",
+          carriedCount: 0,
+          parentRecurrenceId: null,
+        },
+        session: null,
+      },
+    };
     const f = vi.fn(async () => json(200, body));
     expect(await finishEarlyTask(TASK, f)).toBe(true);
     expect((f.mock.calls[0] as unknown as [string])[0]).toBe(`/api/tasks/${TASK}/finish-early`);
@@ -306,7 +340,26 @@ describe("actions", () => {
   });
   it("finish early sends no content type without a body, which a server rejects", async () => {
     const f = vi.fn(async (_url: string, _init?: RequestInit) =>
-      json(200, { ok: true, data: { task: { id: TASK }, session: null } }),
+      json(200, {
+        ok: true,
+        data: {
+          task: {
+            id: TASK,
+            title: "Deep work block",
+            day: "2026-11-28",
+            window: null,
+            estimatedMinutes: 75,
+            energyLevel: null,
+            definitionOfDone: null,
+            monitoringProfile: "camera",
+            kind: "desk",
+            state: "done",
+            carriedCount: 0,
+            parentRecurrenceId: null,
+          },
+          session: null,
+        },
+      }),
     );
     await finishEarlyTask(TASK, f);
     const init = f.mock.calls[0]![1];
@@ -335,20 +388,32 @@ describe("session log lines", () => {
       "Asia/Ho_Chi_Minh",
     );
     expect(line.time).toBe("09:05:09");
-    expect(line.text).toBe("Pomodoro 1/3 done. Take a break, then press Resume.");
+    expect(line.text).toBe("Finished pomodoro 1/3. Take a 5-minute break, then press Resume.");
     expect(line.tone).toBe("good");
   });
-  it("adds the fault points of a reason or a silence entry", () => {
+  it("names the points of a reason or a silence entry in the sentence", () => {
     const reason = logLine(
       entry("reason_given", { reasonKind: "restroom" }, 1) as never,
       "en",
       "UTC",
     );
-    expect(reason.text).toContain("1 fault point");
+    expect(reason.text).toBe(
+      "You answered “Bathroom”: 1 fault point recorded (with a reason, counted lighter).",
+    );
     expect(reason.tone).toBe("warn");
     const silence = logLine(entry("silence", {}, 2) as never, "en", "UTC");
-    expect(silence.text).toContain("2 fault points");
+    expect(silence.text).toBe("No answer in time: 2 fault points recorded (silent).");
     expect(silence.tone).toBe("bad");
+    expect(logLine(entry("silence", {}, 2) as never, "vi", "UTC").text).toContain("2 điểm lỗi");
+  });
+  it("a pause of the work clock reads as a pause, other breaks stay breaks", () => {
+    const paused = logLine(entry("break_started", { breakKind: "schedule" }) as never, "en", "UTC");
+    expect(paused.text).toBe("Paused. Paused time does not count towards the pomodoro.");
+    const back = logLine(entry("break_ended", { breakKind: "schedule" }) as never, "en", "UTC");
+    expect(back.text).toBe("Session resumed.");
+    expect(
+      logLine(entry("break_started", { breakKind: "manual" }) as never, "en", "UTC").text,
+    ).toBe("A break started.");
   });
   it("every log key the monitor writes has text in both languages", () => {
     const keys = readFileSync(
@@ -481,6 +546,32 @@ describe("FocusSessionView", () => {
     expect(html).toContain('class="mw-scroll');
     expect(html.indexOf("second")).toBeLessThan(html.indexOf("first"));
     expect(html).not.toContain(en["focus.log.empty"]);
+  });
+  it("the camera card reads presence: a face in view with a tab_away ticket says so", () => {
+    const html = render({
+      state: "away",
+      cameraLive: true,
+      presence: "yes",
+      urgent: { ticketId: "t", signal: "tab_away", secondsLeft: 30 },
+    });
+    expect(html).toContain(en["focus.camera.sees"]);
+    expect(html).not.toContain(en["focus.camera.none"]);
+    const gone = render({ state: "focusing", cameraLive: true, presence: "no" });
+    expect(gone).toContain(en["focus.camera.none"]);
+  });
+  it("error and empty draw the centre card only; empty links back to the schedule", () => {
+    const error = render({ status: "error", block: null });
+    expect(error).toContain('role="alert"');
+    expect(error).not.toContain("mw-skeleton");
+    expect(error).not.toContain(en["focus.camera.title"]);
+    const empty = render({ status: "empty", block: null });
+    expect(empty).toContain(en["focus.empty"]);
+    expect(empty.match(/href="\/schedule"/g)).toHaveLength(2);
+    expect(render({ status: "loading", block: null })).toContain("mw-skeleton");
+  });
+  it("the leave buttons share one row", () => {
+    const html = render({ state: "focusing", leaveOpen: true });
+    expect(html.match(/class="focus-leave-actions"/g)).toHaveLength(1);
   });
   it("a failed summary shows the error line, never a number", () => {
     const html = render({ summaryFailed: true });

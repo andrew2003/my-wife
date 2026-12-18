@@ -1,11 +1,14 @@
 import {
+  FinishEarlyResponseSchema,
   GetSettingsResponseSchema,
   SessionSummaryResponseSchema,
   SETTINGS,
   StartSessionResponseSchema,
+  StopSessionRequestSchema,
+  StopSessionResponseSchema,
   type ReasonKindSchema,
 } from "@my-wife/contracts";
-import { z } from "zod";
+import type { z } from "zod";
 import { systemClock, type Clock } from "./countdown";
 import { localDayAndTime } from "./dashboard";
 import { toFocusSession, type FocusSession } from "./focus-session";
@@ -36,13 +39,11 @@ export interface StateView {
   chip: string;
   note: string;
   actions: ActionId[];
-  cameraChip: string;
-  cameraNote: string;
   /** Tone of the state chip. */
   tone: "neutral" | "success" | "warning" | "danger" | "primary";
 }
 
-/** The table of `docs/web-data-map.md`, "Focus session": chip, clock note, actions, camera. */
+/** The table of `docs/web-data-map.md`, "Focus session": chip, clock note and actions. */
 export function stateView(state: FocusState, startAllowed: boolean): StateView {
   const start = startAllowed;
   switch (state) {
@@ -51,8 +52,6 @@ export function stateView(state: FocusState, startAllowed: boolean): StateView {
         chip: "focus.state.idle",
         note: "focus.note.idle",
         actions: start ? ["start"] : [],
-        cameraChip: "focus.camera.off",
-        cameraNote: "focus.camera.note.idle",
         tone: "neutral",
       };
     case "focusing":
@@ -60,8 +59,6 @@ export function stateView(state: FocusState, startAllowed: boolean): StateView {
         chip: "focus.state.focusing",
         note: "focus.note.running",
         actions: ["pause", "finish", "leave"],
-        cameraChip: "focus.camera.sees",
-        cameraNote: "focus.camera.note.sees",
         tone: "success",
       };
     case "paused":
@@ -70,8 +67,6 @@ export function stateView(state: FocusState, startAllowed: boolean): StateView {
         chip: state === "paused" ? "focus.state.paused" : "focus.state.break",
         note: "focus.note.running",
         actions: ["resume", "leave"],
-        cameraChip: "focus.camera.paused",
-        cameraNote: "focus.camera.note.paused",
         tone: "warning",
       };
     case "ended":
@@ -79,8 +74,6 @@ export function stateView(state: FocusState, startAllowed: boolean): StateView {
         chip: "focus.state.ended",
         note: "focus.note.ended",
         actions: start ? ["restart"] : [],
-        cameraChip: "focus.camera.paused",
-        cameraNote: "focus.camera.note.paused",
         tone: "primary",
       };
     case "away":
@@ -88,11 +81,40 @@ export function stateView(state: FocusState, startAllowed: boolean): StateView {
         chip: "focus.state.away",
         note: "focus.note.running",
         actions: ["pause", "finish", "leave"],
-        cameraChip: "focus.camera.none",
-        cameraNote: "focus.camera.note.none",
         tone: "danger",
       };
   }
+}
+
+export interface CameraView {
+  chip: string;
+  note: string;
+  tone: "neutral" | "success" | "danger";
+}
+
+/**
+ * The camera chip and the frame note. They follow what the camera measures (`presence`), not the
+ * state of the session: a running camera whose model has not measured anything yet reads "Not on".
+ */
+export function cameraView(input: {
+  state: FocusState;
+  reduced: boolean;
+  live: boolean;
+  presence: "unknown" | "yes" | "no";
+}): CameraView {
+  const off: CameraView = {
+    chip: "focus.camera.off",
+    note: "focus.camera.note.idle",
+    tone: "neutral",
+  };
+  if (input.reduced) return { ...off, note: "focus.block.reduced" };
+  if (input.state === "ended" || input.state === "paused" || input.state === "break") {
+    return { chip: "focus.camera.paused", note: "focus.camera.note.paused", tone: "neutral" };
+  }
+  if (!input.live || input.presence === "unknown") return off;
+  return input.presence === "yes"
+    ? { chip: "focus.camera.sees", note: "focus.camera.note.sees", tone: "success" }
+    : { chip: "focus.camera.none", note: "focus.camera.note.none", tone: "danger" };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -144,6 +166,8 @@ export interface FocusSettings {
   supervision: string;
   /** `schedule.pomodoro_work_minutes`. */
   workMinutes: number;
+  /** `schedule.pomodoro_break_minutes`, named by the log line of a finished pomodoro. */
+  breakMinutes: number;
 }
 
 /** The three settings of the screen, each with its registry default when unreadable. */
@@ -152,6 +176,7 @@ export async function loadFocusSettings(doFetch: FetchLike = fetch): Promise<Foc
     timeZone: SETTINGS["calendar.time_zone"].default,
     supervision: SETTINGS["monitor.supervision_level"].default,
     workMinutes: SETTINGS["schedule.pomodoro_work_minutes"].default,
+    breakMinutes: SETTINGS["schedule.pomodoro_break_minutes"].default,
   };
   try {
     const res = await doFetch("/api/settings", { cache: "no-store" });
@@ -161,10 +186,12 @@ export async function loadFocusSettings(doFetch: FetchLike = fetch): Promise<Foc
     const zone = v["calendar.time_zone"];
     const level = v["monitor.supervision_level"];
     const minutes = v["schedule.pomodoro_work_minutes"];
+    const rest = v["schedule.pomodoro_break_minutes"];
     return {
       timeZone: typeof zone === "string" ? safeZone(zone) : fallback.timeZone,
       supervision: typeof level === "string" ? level : fallback.supervision,
       workMinutes: typeof minutes === "number" && minutes > 0 ? minutes : fallback.workMinutes,
+      breakMinutes: typeof rest === "number" && rest > 0 ? rest : fallback.breakMinutes,
     };
   } catch {
     return fallback;
@@ -259,17 +286,32 @@ function clockTime(iso: string, zone: string): string {
 }
 
 /** One log row: local time, the text of the locale key, and the points of the entry. */
-export function logLine(entry: SummaryEntry, locale: Locale, zone: string): LogLine {
-  const params: Record<string, string | number> = { ...entry.params };
+export function logLine(
+  entry: SummaryEntry,
+  locale: Locale,
+  zone: string,
+  breakMinutes: number = SETTINGS["schedule.pomodoro_break_minutes"].default,
+): LogLine {
+  const params: Record<string, string | number> = { ...entry.params, minutes: breakMinutes };
   if (typeof params.reasonKind === "string") {
-    params.reasonKind = translate(locale, `focus.reason.${params.reasonKind}`).toLowerCase();
+    params.reasonKind = translate(locale, `focus.reason.${params.reasonKind}`);
   }
-  let text = translate(locale, entry.messageKey, params);
+  let key = entry.messageKey;
+  // A pause of the work clock is the only break the log names as a pause.
+  if (entry.params.breakKind === "schedule") {
+    if (entry.kind === "break_started") key = "focus.log.paused";
+    if (entry.kind === "break_ended") key = "focus.log.resumed";
+  }
+  // A reason or a silence names its points in the sentence itself.
   if (entry.faultPoints !== undefined) {
-    const key = entry.faultPoints === 1 ? "focus.log.points_one" : "focus.log.points_other";
-    text += ` ${translate(locale, key, { points: entry.faultPoints })}`;
+    params.points = entry.faultPoints;
+    key += entry.faultPoints === 1 ? "_one" : "_other";
   }
-  return { time: clockTime(entry.at, zone), text, tone: TONES[entry.kind] ?? "info" };
+  return {
+    time: clockTime(entry.at, zone),
+    text: translate(locale, key, params),
+    tone: TONES[entry.kind] ?? "info",
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -311,9 +353,10 @@ export async function stopWithReason(
     const res = await doFetch(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify(StopSessionRequestSchema.parse({ reason })),
     });
-    return res.ok;
+    const parsed = StopSessionResponseSchema.safeParse(await res.json());
+    return res.ok && parsed.success && parsed.data.ok;
   } catch {
     return false;
   }
@@ -328,8 +371,7 @@ export async function finishEarlyTask(
     const res = await doFetch(`/api/tasks/${encodeURIComponent(taskId)}/finish-early`, {
       method: "POST",
     });
-    // Only the verdict matters here; the shape of the answer is the gateway contract test's job.
-    const parsed = z.object({ ok: z.boolean() }).safeParse(await res.json());
+    const parsed = FinishEarlyResponseSchema.safeParse(await res.json());
     return res.ok && parsed.success && parsed.data.ok;
   } catch {
     return false;
