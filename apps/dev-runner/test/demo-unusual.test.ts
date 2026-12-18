@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { MemorySampleBudgetStore, MemoryWeeklyMenuStore } from "@my-wife/budget";
+import { DEMO_TEMPLATE_RECEIPT_ID } from "@my-wife/budget";
 import { BudgetOverviewResponseSchema } from "@my-wife/contracts";
 import { MemoryIngestStore } from "@my-wife/ingest";
 import { createMemoryPlanStore } from "@my-wife/schedule";
@@ -62,5 +63,35 @@ describe("demo unusual transactions (MW-493)", () => {
       shortCode: "AN",
     });
     expect(anomalies[2]!.missingReceipt!.gapVnd).toBe(25_000);
+  });
+
+  it("lets the seeded template receipt be confirmed through ingest (MW-499)", async () => {
+    const budget = new MemorySampleBudgetStore();
+    const menus = new MemoryWeeklyMenuStore();
+    const receipts = new MemoryIngestStore();
+    await seedDemoData({
+      userId: DEMO_USER_ID,
+      now: () => CANVAS_NOW,
+      locale: "en",
+      budget: { store: budget, menus },
+      planStore: createMemoryPlanStore(),
+      receipts,
+    });
+    runner = await startAll(config, {
+      ephemeralPorts: true,
+      budget: { store: budget, weeklyMenuStore: menus, now: () => CANVAS_NOW },
+      schedule: { planStore: createMemoryPlanStore() },
+      ingest: { store: receipts, now: () => CANVAS_NOW },
+    });
+    const res = await fetch(
+      `${runner.urls.ingest}/receipts/${DEMO_TEMPLATE_RECEIPT_ID}/confirm-template`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-user-id": DEMO_USER_ID },
+        body: JSON.stringify({ receiptId: DEMO_TEMPLATE_RECEIPT_ID, accept: true }),
+      },
+    );
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: true, data: { state: "parsed" } });
   });
 });
