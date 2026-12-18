@@ -21,6 +21,7 @@ import {
 import { CellValueSchema } from "../sync/api";
 import {
   AnomalyKindSchema,
+  DirectionSchema,
   BankAccountKindSchema,
   CycleStateSchema,
   LearnScopeSchema,
@@ -232,6 +233,24 @@ export const UnknownExpenseSchema = z.object({
 });
 export type UnknownExpense = z.infer<typeof UnknownExpenseSchema>;
 
+/** Why a receipt waits for the user to confirm how it was read (ADR 0107). */
+export const ConfirmationReasonSchema = z.enum(["new_layout"]);
+export type ConfirmationReason = z.infer<typeof ConfirmationReasonSchema>;
+
+/** The read of a receipt that waits for confirmation; never booked until the user says so. */
+export const ReceiptAwaitingConfirmationSchema = z.object({
+  receiptId: IdSchema,
+  reason: ConfirmationReasonSchema,
+  direction: DirectionSchema,
+  amountVnd: NonNegativeVndSchema,
+  occurredAt: IsoDateTimeSchema,
+  /** Untrusted text from the bank email; show it, never interpret it. */
+  memo: z.string(),
+  /** Short code of the category whose transfer code the memo holds, else null. */
+  shortCode: z.string().nullable(),
+});
+export type ReceiptAwaitingConfirmation = z.infer<typeof ReceiptAwaitingConfirmationSchema>;
+
 /** An open item of the anomaly inbox; the same id, kind and subject as `anomaly.opened`. */
 export const AnomalyViewSchema = z.object({
   id: IdSchema,
@@ -239,6 +258,8 @@ export const AnomalyViewSchema = z.object({
   subjectRef: z.string().min(1),
   /** Present on an unknown expense; other kinds have none. */
   expense: UnknownExpenseSchema.optional(),
+  /** Present on a receipt waiting for template confirmation (`needs_confirmation`). */
+  receipt: ReceiptAwaitingConfirmationSchema.optional(),
 });
 export type AnomalyView = z.infer<typeof AnomalyViewSchema>;
 

@@ -15,7 +15,11 @@ import {
   WEEK_PLANNED_SUBJECT,
 } from "./consumer";
 import { createWeekFaultReader } from "./rules-reader";
-import { createReceiptReader, createRejectionCheck } from "./receipt-reader";
+import {
+  createReceiptReader,
+  createReceiptStateReader,
+  createRejectionCheck,
+} from "./receipt-reader";
 import { startReceiptConsumers } from "./receipt-stream";
 import { startUnknownDeadlineScheduler } from "./unknown-deadline-scheduler";
 
@@ -42,6 +46,7 @@ const app = await createApp(config, {
   readSetupSettings: createSettingsReader({ identityUrl, strict: true }),
   readWeekFaults: createWeekFaultReader({ rulesUrl }),
   readReceipt: createReceiptReader({ ingestUrl }),
+  readReceiptState: createReceiptStateReader({ ingestUrl }),
   isReceiptRejected: createRejectionCheck({ ingestUrl }),
 });
 

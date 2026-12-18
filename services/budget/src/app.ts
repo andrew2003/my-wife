@@ -63,6 +63,7 @@ import { NO_NEXT_DRAFT, nextDraftView, parseCycleSelector } from "./next-cycle-s
 import { t } from "./i18n";
 import { applyCycleWrite, buildCycleSection, planIsLocked, planOf } from "./cycle-sheet";
 import { buildOverview, roundingFrom } from "./overview";
+import { withConfirmationRows, type ReceiptStateReader } from "./confirmation-anomalies";
 import { buildCycleRead } from "./cycle-read";
 import { buildHistory, buildHistoryExport, paginate, parsePaging, type History } from "./history";
 import type { WeekFault } from "./rules-reader";
@@ -107,6 +108,11 @@ export type BudgetDeps = ServiceDeps & {
   weeklyMenuStore?: WeeklyMenuStore;
   /** Reads the facts of an unknown receipt from ingest (`receipt.unknown` has no amount). */
   readReceipt?: UnknownSpendDeps["readReceipt"];
+  /**
+   * Reads the state and facts of a receipt from ingest, to list the ones waiting for template
+   * confirmation. Without it, or when it fails, the overview lists receipts as before.
+   */
+  readReceiptState?: ReceiptStateReader;
   /** Asks ingest whether the user rejected a read, before an unknown expense is booked. */
   isReceiptRejected?: UnknownSpendDeps["isReceiptRejected"];
   /** Overrides of the QR memo limit and service code (defaults live in transfer-qr.ts). */
@@ -669,6 +675,9 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     const settings = (await deps.readSettings?.(userId)) ?? {};
     const data = buildOverview(record, now(), roundingFrom(settings), timeZoneFrom(settings));
+    if (deps.readReceiptState) {
+      data.anomalies = await withConfirmationRows(record, data.anomalies, deps.readReceiptState);
+    }
     return { ok: true, data };
   });
   // One cycle, also a closed one, so `rules` can issue the penalty of a cycle no longer in force (ADR 0090).

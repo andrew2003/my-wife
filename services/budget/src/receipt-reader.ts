@@ -5,8 +5,9 @@
  * answer is ever put into an error or a log. A receipt the user rejected has no facts to read, and
  * `createRejectionCheck` tells that apart before money is booked (MW-420).
  */
-import { ReceiptParsedPayloadSchema } from "@my-wife/contracts";
-import type { UnknownSpendDeps } from "./unknown-spend";
+import { ReceiptParsedPayloadSchema, ReceiptViewResponseSchema } from "@my-wife/contracts";
+import type { ReceiptState } from "@my-wife/contracts";
+import type { UnknownReceipt, UnknownSpendDeps } from "./unknown-spend";
 
 /** A technical limit on one internal call, not a user setting. */
 const TIMEOUT_MS = 10_000;
@@ -73,5 +74,42 @@ export function createRejectionCheck(
     if (code === REJECTED_CODE) return true;
     if (code === "not_found" || (ok && answer?.ok)) return false;
     throw unreadable(`HTTP ${status}`);
+  };
+}
+
+/** A receipt as ingest holds it: its state, its read facts, and the template that read it. */
+export interface ReceiptStateRead {
+  state: ReceiptState;
+  facts: UnknownReceipt;
+  templateId?: string;
+}
+
+/**
+ * Reads the state and facts of one receipt (`GET /receipts/:receiptId`) for the overview. Resolves
+ * to undefined when ingest has no facts for it (missing or rejected) and throws when it cannot be
+ * read at all; the caller then leaves the receipt as it was.
+ */
+export function createReceiptStateReader(opts: ReceiptReaderOptions) {
+  return async (userId: string, receiptId: string): Promise<ReceiptStateRead | undefined> => {
+    const { ok, status, answer } = await fetchReceipt(opts, userId, receiptId);
+    if (status === 404) return undefined;
+    const parsed = ReceiptViewResponseSchema.safeParse(ok ? answer : undefined);
+    if (!parsed.success || !parsed.data.ok || parsed.data.data.receipt.receiptId !== receiptId) {
+      throw unreadable(`HTTP ${status}`);
+    }
+    const { state, receipt: r } = parsed.data.data;
+    return {
+      state,
+      facts: {
+        bankTransactionRef: r.bankTransactionRef,
+        bankAccountHint: r.bankAccountHint,
+        direction: r.direction,
+        amountVnd: r.amountVnd,
+        occurredAt: r.occurredAt,
+        memo: r.memo,
+        counterparty: r.counterparty,
+      },
+      ...(r.templateId ? { templateId: r.templateId } : {}),
+    };
   };
 }

@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import { parseEvent, type EventEnvelope } from "@my-wife/contracts";
+import {
+  ConfirmTemplateResponseSchema,
+  parseEvent,
+  ReceiptViewResponseSchema,
+  type EventEnvelope,
+} from "@my-wife/contracts";
 import { createMailauthVerifier } from "../src/dkim";
 import { createApp } from "../src/index";
 import {
@@ -225,5 +230,41 @@ describe("a decision that is not explicit changes nothing", () => {
     expect((await store.findById(id))?.state).toBe("needs_confirmation");
     expect(events).toEqual([]);
     expect(await learned(id)).toBeNull();
+  });
+});
+
+describe("route responses parse with their schemas (B-86)", () => {
+  it("parses the receipt read and both answers of the template question", async () => {
+    const first = await waiting();
+    const view = await app().inject({
+      method: "GET",
+      url: `/receipts/${first}`,
+      headers: { "x-user-id": USER },
+    });
+    const parsedView = ReceiptViewResponseSchema.parse(view.json());
+    expect(parsedView).toMatchObject({ ok: true, data: { state: "needs_confirmation" } });
+
+    const wrong = await decide(first, { receiptId: first, accept: false });
+    expect(ConfirmTemplateResponseSchema.parse(wrong.json())).toEqual({
+      ok: true,
+      data: { state: "rejected" },
+    });
+    expect(await store.findParsedByRef(USER, REF)).toBeNull();
+  });
+
+  it("parses the answer to Correct and remembers the template", async () => {
+    const id = await waiting();
+    const right = await decide(id, { receiptId: id, accept: true });
+    expect(ConfirmTemplateResponseSchema.parse(right.json())).toEqual({
+      ok: true,
+      data: { state: "parsed" },
+    });
+    expect(await learned(id)).not.toBeNull();
+  });
+
+  it("parses the refusals as error answers", async () => {
+    const res = await decide("missing", { receiptId: "missing", accept: true });
+    expect(res.statusCode).toBe(404);
+    expect(ConfirmTemplateResponseSchema.parse(res.json())).toMatchObject({ ok: false });
   });
 });

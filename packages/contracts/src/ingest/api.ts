@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { IdSchema, IsoDateTimeSchema, okOrError } from "../common";
+import { ReceiptParsedPayloadSchema } from "./events";
 import { ReceiptStateSchema, TemplateStateSchema } from "./enums";
 
 /** Cloudflare Email Worker -> ingest webhook. Authenticated with a shared secret header. */
@@ -30,6 +31,18 @@ export const ConfirmTemplateRequestSchema = z.object({
   receiptId: IdSchema,
   accept: z.boolean(),
 });
+/** `GET /receipts/:id`: one receipt of the user with its normalized facts (ADR 0106). */
+export const ReceiptViewResponseSchema = okOrError(
+  z.object({ state: ReceiptStateSchema, receipt: ReceiptParsedPayloadSchema }),
+);
+export type ReceiptViewResponse = z.infer<typeof ReceiptViewResponseSchema>;
+
+/** `POST /receipts/:id/confirm-template`: `parsed` when confirmed, `rejected` when not. */
+export const ConfirmTemplateResponseSchema = okOrError(
+  z.object({ state: z.enum(["parsed", "rejected"]) }),
+);
+export type ConfirmTemplateResponse = z.infer<typeof ConfirmTemplateResponseSchema>;
+
 export const ReceiptTemplateViewSchema = z.object({
   id: IdSchema,
   sender: z.string(),
