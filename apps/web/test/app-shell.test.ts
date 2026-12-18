@@ -72,9 +72,11 @@ describe("shell rendering", () => {
   it("every page route is a nav item, except the ones linked in-screen (MW-265..MW-293)", () => {
     const items = new Set(NAV_AREAS.flatMap((a) => a.items.map((i) => i.href)));
     const unlinked = pageRoutes().filter((r) => !items.has(r) && !EXCLUDED_ROUTES.includes(r));
-    // The old settings pages only redirect into the Settings section menu (MW-287, MW-288).
+    // The old settings pages only redirect into the Settings section menu (MW-287, MW-288);
+    // the old debts page only redirects into the Debts tab of the budget (MW-279).
     expect(unlinked.sort()).toEqual([
       "/budget/funding",
+      "/debts",
       "/monitor",
       "/receipts/[id]",
       "/schedule/focus",

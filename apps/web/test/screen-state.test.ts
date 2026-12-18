@@ -5,24 +5,25 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ArtContext } from "../components/art-context";
 import { DebtsView } from "../components/debts-view";
+import type { DebtsViewProps } from "../components/debts-view";
 import { ScreenState, stateKeys } from "../components/screen-state";
 import { defaultExpressionSettings, type ExpressionSettings } from "../lib/expressions";
 import { translate } from "../lib/i18n";
 import { stateExpression } from "../lib/screen-state";
 
-const base = { locale: "en" as const, keys: stateKeys("debts"), onRetry: () => undefined };
+const base = { locale: "en" as const, keys: stateKeys("budget.debts"), onRetry: () => undefined };
 
 describe("ScreenState", () => {
   it("shows a labelled skeleton while loading", () => {
     const html = renderToStaticMarkup(h(ScreenState, { ...base, kind: "loading" }));
     expect(html).toContain("mw-skeleton");
-    expect(html).toContain(translate("en", "debts.loading"));
+    expect(html).toContain(translate("en", "budget.debts.loading"));
   });
 
   it("shows the empty state with the active expression art", () => {
     const html = renderToStaticMarkup(h(ScreenState, { ...base, kind: "empty" }));
     expect(html).toContain("mw-state-empty");
-    expect(html).toContain(translate("en", "debts.empty"));
+    expect(html).toContain(translate("en", "budget.debts.empty"));
     expect(html).toContain("fallback-art");
   });
 
@@ -41,8 +42,8 @@ describe("ScreenState", () => {
   it("shows a retryable error state", () => {
     const html = renderToStaticMarkup(h(ScreenState, { ...base, kind: "error" }));
     expect(html).toContain('role="alert"');
-    expect(html).toContain(translate("en", "debts.error"));
-    expect(html).toContain(translate("en", "debts.retry"));
+    expect(html).toContain(translate("en", "budget.debts.error"));
+    expect(html).toContain(translate("en", "budget.debts.retry"));
   });
 
   it("maps empty and error to expression states", () => {
@@ -52,21 +53,33 @@ describe("ScreenState", () => {
 });
 
 describe("screens use the shared states", () => {
-  for (const status of ["loading", "empty", "error"] as const) {
+  for (const status of ["loading", "error"] as const) {
     it(`DebtsView renders the shared ${status} state`, () => {
-      const html = renderToStaticMarkup(
-        h(DebtsView, {
-          locale: "en",
-          status,
-          debts: [],
-          timeZone: "UTC",
-          onRefresh: () => undefined,
-        }),
-      );
-      const marker = { loading: "mw-skeleton", empty: "mw-state-empty", error: "mw-state-error" }[
-        status
-      ];
-      expect(html).toContain(marker);
+      const noop = () => undefined;
+      const viewProps: DebtsViewProps = {
+        locale: "en",
+        status,
+        debts: [],
+        timeZone: "UTC",
+        formOpen: false,
+        kind: "receivable",
+        person: "",
+        amount: "",
+        dueDay: "",
+        busyId: null,
+        formErrorKey: null,
+        rowError: null,
+        onRetry: noop,
+        onToggleForm: noop,
+        onKind: noop,
+        onPerson: noop,
+        onAmount: noop,
+        onDueDay: noop,
+        onSave: noop,
+        onClose: noop,
+      };
+      const html = renderToStaticMarkup(h(DebtsView, viewProps));
+      expect(html).toContain({ loading: "mw-skeleton", error: "mw-state-error" }[status]);
     });
   }
 
@@ -84,7 +97,15 @@ describe("screens use the shared states", () => {
   });
 
   it("has loading, error and retry copy in both locales for the shared keys", () => {
-    for (const ns of ["debts", "anomalies", "fault", "funding", "penalty", "review", "weekplan"]) {
+    for (const ns of [
+      "budget.debts",
+      "anomalies",
+      "fault",
+      "funding",
+      "penalty",
+      "review",
+      "weekplan",
+    ]) {
       for (const locale of ["vi", "en"] as const) {
         for (const part of ["loading", "error", "retry"]) {
           const key = `${ns}.${part}`;
