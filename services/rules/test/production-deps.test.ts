@@ -15,12 +15,13 @@ describe("createProductionDeps", () => {
       nats: {
         isClosed: () => false,
         publish: (subject: string, data: string) => void published.push({ subject, data }),
-      },
+      } as never,
       stores,
     });
     expect(deps).toMatchObject(stores);
     expect(Object.keys(stores)).toHaveLength(9);
     expect(deps.readFaultSettings).toBeTypeOf("function");
+    expect(deps.reasonsConsumedUpTo).toBeTypeOf("function");
     const event = { id: "e1", type: "fault.opened" } as EventEnvelope;
     await deps.publish!(event);
     expect(published).toEqual([{ subject: "branch.fault.opened", data: JSON.stringify(event) }]);

@@ -13,6 +13,12 @@ import { computeFaultDeadline, defaultWeekClose, outcomeCounts } from "./fault-l
 
 const WEEK_MS = 7 * 24 * 3_600_000;
 
+/**
+ * How long after a fault's deadline a reason sent just before it may take to reach the bus: a
+ * technical delivery margin, not a user rule.
+ */
+export const REASON_ARRIVAL_GRACE_MS = 60_000;
+
 /** Fault scoring settings of one user. Values come from the settings API; defaults from the registry. */
 export type FaultSettings = {
   weights: Record<FaultType, number>;
@@ -362,6 +368,12 @@ export type FaultServiceDeps = {
   weekCloseOf?: (userId: string, occurredAt: Date) => Promise<Date>;
   newId?: () => string;
   onPublishError?: (err: unknown) => void;
+  /**
+   * True once every event published to `rules` up to `upTo` has been consumed. Absent when
+   * events are delivered directly, with nothing in between that could hold one back.
+   */
+  reasonsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
+  onConsumptionCheckError?: (err: unknown) => void;
 };
 
 export type AnswerInput = {
@@ -547,13 +559,34 @@ export function createFaultService(deps: FaultServiceDeps) {
     scoreFault({ type: f.type, reason: "none", weight: f.weightSnapshot }, settings).points;
 
   const isOpen = (f: FaultLedgerEntry) => f.status === "pending_reason" || f.status === "recorded";
+  const pastDeadline = (f: FaultLedgerEntry, now: Date) =>
+    now.getTime() >= Date.parse(f.faultDeadline);
+
+  /**
+   * False while a reason given before the deadline may still be on its way. A fault that has its
+   * reason waits for nothing: a later one changes nothing. No answer counts as "not yet".
+   */
+  async function noReasonOnItsWay(f: FaultLedgerEntry, now: Date): Promise<boolean> {
+    if (!deps.reasonsConsumedUpTo || f.reasonRef !== null) return true;
+    const upTo = new Date(Date.parse(f.faultDeadline) + REASON_ARRIVAL_GRACE_MS);
+    if (now.getTime() < upTo.getTime()) return false;
+    try {
+      return await deps.reasonsConsumedUpTo(upTo);
+    } catch (err) {
+      deps.onConsumptionCheckError?.(err);
+      return false;
+    }
+  }
 
   /**
    * Pending or recorded fault whose deadline passed becomes final with the points it has, after
-   * any reason still held for its signal. `seen` only selects the fault: it may be out of date.
+   * any reason still held for its signal, and only once no reason given in time can still be
+   * queued. `seen` only selects the fault: it may be out of date.
    */
   async function settleOne(userId: string, seen: FaultLedgerEntry, now: Date): Promise<boolean> {
-    if (!isOpen(seen) || now.getTime() < Date.parse(seen.faultDeadline)) return false;
+    if (!isOpen(seen) || !pastDeadline(seen, now)) return false;
+    // Asked before the queue: what was consumed by now is held and read inside it.
+    if (!(await noReasonOnItsWay(seen, now))) return false;
     const { recorded, settled } = await oneAtATime(userId, async () => {
       const recorded = await writeHeldReason(userId, seen.signalRef, now);
       const f = await deps.store.findBySignal(userId, seen.signalRef);
@@ -829,7 +862,10 @@ export function createFaultService(deps: FaultServiceDeps) {
       const review = input.evidenceCount > 0;
       const result = await oneAtATime(userId, async (): Promise<FaultActionResult> => {
         const f = (await find(userId, faultId))!;
-        if (f.status === "final") return { ok: false, error: "rules.fault_final" };
+        // A fault past its deadline takes nothing more, also while it waits to be made final.
+        if (f.status === "final" || (isOpen(f) && pastDeadline(f, now))) {
+          return { ok: false, error: "rules.fault_final" };
+        }
         const reasonRef = input.reasonRef ?? f.reasonRef;
         if (!reasonRef) return { ok: false, error: "rules.reason_required" };
         if (f.status === "under_review") return { ok: true, fault: f };

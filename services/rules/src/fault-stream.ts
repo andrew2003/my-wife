@@ -14,6 +14,28 @@ import {
 
 type NatsConnection = Parameters<typeof ensureStream>[0];
 
+const FAULTS_STREAM = "FAULTS";
+const DURABLE = "rules-fault";
+
+/**
+ * Whether the consumer has taken every message stored up to `upTo`: either nothing is left, or
+ * the oldest message not yet acknowledged was stored later. A message being redelivered still
+ * counts as waiting. Throws when the bus cannot answer.
+ */
+export function createReasonDrainCheck(
+  nats: NatsConnection,
+  prefix: string,
+): (upTo: Date) => Promise<boolean> {
+  const stream = jetstreamName(FAULTS_STREAM, prefix);
+  return async (upTo) => {
+    const jsm = await nats.jetstreamManager();
+    const info = await jsm.consumers.info(stream, DURABLE);
+    if (info.num_pending === 0 && info.num_ack_pending === 0) return true;
+    const oldest = await jsm.streams.getMessage(stream, { seq: info.ack_floor.stream_seq + 1 });
+    return oldest.time.getTime() > upTo.getTime();
+  };
+}
+
 export async function startFaultConsumer(opts: {
   nats: NatsConnection;
   prefix: string;
@@ -21,7 +43,7 @@ export async function startFaultConsumer(opts: {
   log: DeliveryLog;
 }): Promise<{ stop: () => Promise<void> }> {
   const { nats, prefix, app, log } = opts;
-  const stream = jetstreamName("FAULTS", prefix);
+  const stream = jetstreamName(FAULTS_STREAM, prefix);
   const routes: Record<string, string> = {
     [subject(prefix, "fault.detected")]: "/events/fault-detected",
     [subject(prefix, "reason.given")]: "/events/reason-given",
@@ -34,7 +56,7 @@ export async function startFaultConsumer(opts: {
   return startDurableConsumer({
     nats,
     stream,
-    durable: "rules-fault",
+    durable: DURABLE,
     // Both subjects of the stream.
     filterSubject: ">",
     deadLetterSubject: subject(prefix, "dead.rules.fault"),
