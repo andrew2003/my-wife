@@ -117,6 +117,11 @@ export const SessionLogKindSchema = z.enum([
   "nudge",
   "break_started",
   "break_ended",
+  "silence",
+  "pomodoro_finished",
+  "all_pomodoros_finished",
+  "finished_early",
+  "stopped_with_reason",
 ]);
 
 /**
@@ -135,6 +140,8 @@ export const SessionSummaryResponseSchema = okOrError(
         kind: SessionLogKindSchema,
         messageKey: z.string().min(1),
         params: z.record(z.string(), z.union([z.string(), z.number()])),
+        /** Fault points of this event; set on `reason_given` and `silence` entries (ADR 0095). */
+        faultPoints: z.number().int().nonnegative().optional(),
       }),
     ),
   }),

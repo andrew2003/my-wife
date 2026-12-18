@@ -15,7 +15,7 @@ import {
   type ReasonTicketStateSchema,
 } from "@my-wife/contracts";
 import type { SupervisionStore } from "./tapering";
-import type { FocusSessionStatus } from "./readers";
+import type { FocusSessionStatus, SessionOutcome } from "./readers";
 import { decideReasonOutcome, localWeekStart } from "./reason-quota";
 
 type Profile = (typeof MonitoringProfileSchema)["_output"];
@@ -282,7 +282,12 @@ export interface MonitorDeps {
   /** Monitored blocks whose start has passed and that are still worth checking; none until schedule is wired. */
   listMonitoredBlocks: (now: Date) => Promise<readonly MonitoredBlock[]>;
   /** The faults of one focus session from rules; throws when rules cannot be asked. */
-  readSessionFaults?: (userId: string, sessionId: string) => Promise<readonly { points: number }[]>;
+  readSessionFaults?: (
+    userId: string,
+    sessionId: string,
+  ) => Promise<readonly { points: number; signalRef?: string }[]>;
+  /** How the focus session ended, from schedule; the summary falls back when it throws or is absent. */
+  readSessionOutcome?: (userId: string, sessionId: string) => Promise<SessionOutcome>;
 }
 
 /**
