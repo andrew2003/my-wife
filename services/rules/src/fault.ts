@@ -135,6 +135,22 @@ export function scoreFault(
   return { weightSnapshot: weight, points: Math.floor((weight * percent + 50) / 100) };
 }
 
+/** The block facts of a signal; the span is computed here, never taken from the sender. */
+export function blockFacts(b: {
+  title: string;
+  expectedAt: string;
+  actualAt: string | null;
+}): NonNullable<FaultEntry["block"]> {
+  const spanMs =
+    b.actualAt === null ? null : Math.abs(Date.parse(b.actualAt) - Date.parse(b.expectedAt));
+  return {
+    title: b.title,
+    expectedAt: b.expectedAt,
+    actualAt: b.actualAt,
+    spanSeconds: spanMs === null ? null : Math.floor(spanMs / 1000),
+  };
+}
+
 /** Sort and cursor key of a fault: occurrence time, then id as the tie-breaker. */
 export function faultPageKey(e: Pick<FaultEntry, "occurredAt" | "id">): string {
   return `${e.occurredAt}|${e.id}`;
@@ -366,6 +382,8 @@ export type FaultServiceDeps = {
   listIncidents?: (userId: string) => Promise<readonly IncidentWindow[]>;
   /** The close of the week a fault belongs to; UTC weeks starting on Monday when absent. */
   weekCloseOf?: (userId: string, occurredAt: Date) => Promise<Date>;
+  /** First local day (`YYYY-MM-DD`) of the user's week containing a time; UTC Monday weeks when absent. */
+  weekFirstDayOf?: (userId: string, occurredAt: Date) => Promise<string>;
   newId?: () => string;
   onPublishError?: (err: unknown) => void;
   /**
@@ -398,6 +416,10 @@ export function createFaultService(deps: FaultServiceDeps) {
   const listIncidents = deps.listIncidents ?? (async () => []);
   const readSettings = deps.readSettings ?? (async () => DEFAULT_FAULT_SETTINGS);
   const weekCloseOf = deps.weekCloseOf ?? (async (_u: string, at: Date) => defaultWeekClose(at));
+  const weekFirstDayOf =
+    deps.weekFirstDayOf ??
+    (async (_u: string, at: Date) =>
+      new Date(defaultWeekClose(at).getTime() - WEEK_MS).toISOString().slice(0, 10));
   const allIncidents = async (userId: string): Promise<readonly IncidentWindow[]> => [
     ...(await deps.store.listIncidents()),
     ...(await listIncidents(userId)),
@@ -802,6 +824,8 @@ export function createFaultService(deps: FaultServiceDeps) {
           waiver: !waived ? null : incident ? "admin_incident" : "heartbeat_gap_outage",
           systemCause: !waived ? null : incident ? `incident:${incident.id}` : "overlaps_outage",
           ...(p.sessionId !== undefined ? { sessionId: p.sessionId } : {}),
+          block: p.block ? blockFacts(p.block) : null,
+          weekFirstDay: await weekFirstDayOf(userId, occurredAt),
           honestReason: reason === "honest",
           // Without a reader there is nothing of the user's to keep.
           ...(deps.readSettings ? { settings } : {}),

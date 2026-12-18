@@ -222,6 +222,23 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
           return nextWeekStart(at, timeZone, weekStartDay);
         }
       : undefined,
+    weekFirstDayOf: deps.readWeekCalendar
+      ? async (userId, at) => {
+          const { timeZone, weekStartDay } = await deps.readWeekCalendar!(userId);
+          const close = nextWeekStart(at, timeZone, weekStartDay);
+          const first = nextWeekStart(
+            new Date(close.getTime() - 8 * 24 * 3_600_000),
+            timeZone,
+            weekStartDay,
+          );
+          return new Intl.DateTimeFormat("en-CA", {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).format(first);
+        }
+      : undefined,
     onConsumptionCheckError: (err) =>
       app.log.warn(
         { err: err instanceof Error ? err.message : "unknown" },
@@ -480,6 +497,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       paymentTransactionId: p.paymentTransactionId ?? null,
       auditRefs: [...p.auditRefs],
       contractId: p.contractId ?? null,
+      weekFirstDay: p.weekFirstDay ?? null,
     }));
     return { ok: true, data: { penalties, suspendedTotalVnd } };
   });

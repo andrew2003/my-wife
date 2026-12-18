@@ -99,6 +99,8 @@ export type PenaltyLedgerEntry = {
   contractId: string | null;
   /** Receipt that paid the entry; set when `status` becomes `paid`. */
   paymentTransactionId?: string;
+  /** First local day of the week a weekly (`monitoring`) penalty is for. */
+  weekFirstDay?: string;
   /** Set on a withdrawal from penalty savings: a serious violation shown flagged. */
   flagged?: true;
   /**
@@ -1015,6 +1017,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         (await deps.contractIdAt?.(userId, at)) ??
         (await deps.currentContractId?.(userId, now)) ??
         null,
+      ...(typeof input.detail.firstDay === "string" ? { weekFirstDay: input.detail.firstDay } : {}),
     };
     const audit: PenaltyAuditRecord = {
       id: newId(),
