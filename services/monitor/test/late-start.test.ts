@@ -37,8 +37,22 @@ async function setup(blocks: MonitoredBlock[], settings: Record<string, unknown>
       headers: { "x-user-id": "u1" },
       payload: { taskId: "t1", profile: "camera", deviceId: "dev-a", ...payload },
     });
+  const heartbeat = async (sessionId: string) =>
+    app.inject({
+      method: "POST",
+      url: "/heartbeat",
+      headers: { "x-user-id": "u1" },
+      payload: { sessionId, sentAt: new Date(nowMs).toISOString(), events: [] },
+    });
   const faults = () => events.filter((e) => e.type === "fault.detected");
-  return { app, events, start, faults, setNow: (min: number) => void (nowMs = T0 + min * MIN) };
+  return {
+    app,
+    events,
+    start,
+    heartbeat,
+    faults,
+    setNow: (min: number) => void (nowMs = T0 + min * MIN),
+  };
 }
 
 describe("camera permission blocked on start", () => {
@@ -100,21 +114,86 @@ describe("camera permission blocked on start", () => {
   });
 });
 
-describe("a running session prevents late_start", () => {
-  it("no signal when a session started within the grace period", async () => {
+describe("a camera block counts as started only after the first camera signal", () => {
+  it("a camera session without any signal does not prevent late_start", async () => {
     const s = await setup([block()]);
-    s.setNow(GRACE - 1);
+    s.setNow(1);
     expect((await s.start()).statusCode).toBe(200);
+    await s.app.runLateStartCheck(at(GRACE + 1));
+    expect(s.faults()).toHaveLength(1);
+  });
+
+  it("a camera signal within the grace period counts the block as started on time", async () => {
+    const s = await setup([block()]);
+    s.setNow(1);
+    const id = (await s.start()).json().data.sessionId;
+    s.setNow(GRACE - 1);
+    expect((await s.heartbeat(id)).statusCode).toBe(200);
     await s.app.runLateStartCheck(at(GRACE + 1));
     expect(s.faults()).toHaveLength(0);
   });
 
-  it("a session started after the grace period does not undo the signal", async () => {
+  it("a camera signal after the grace period does not undo the fault", async () => {
     const s = await setup([block()]);
+    const id = (await s.start()).json().data.sessionId;
+    await s.app.runLateStartCheck(at(GRACE));
     s.setNow(GRACE + 3);
-    await s.start();
+    await s.heartbeat(id);
     await s.app.runLateStartCheck(at(GRACE + 4));
     expect(s.faults()).toHaveLength(1);
+  });
+
+  it("a signal late for the grace period is still late when the check runs afterwards", async () => {
+    const s = await setup([block()]);
+    s.setNow(1);
+    const id = (await s.start()).json().data.sessionId;
+    s.setNow(GRACE + 3);
+    await s.heartbeat(id);
+    await s.app.runLateStartCheck(at(GRACE + 4));
+    expect(s.faults()).toHaveLength(1);
+  });
+
+  it("keeps the first camera signal time on the stored session", async () => {
+    const s = await setup([block()]);
+    const id = (await s.start()).json().data.sessionId;
+    s.setNow(2);
+    await s.heartbeat(id);
+    s.setNow(5);
+    await s.heartbeat(id);
+    expect(s.app.monitorState.sessions.get("u1", id)?.firstSignalAt).toBe(at(2).toISOString());
+  });
+
+  it("uses the user's grace setting for the signal deadline", async () => {
+    const s = await setup([block()], { "monitor.late_start_grace_minutes": 10 });
+    s.setNow(1);
+    const id = (await s.start()).json().data.sessionId;
+    s.setNow(9);
+    await s.heartbeat(id);
+    await s.app.runLateStartCheck(at(11));
+    expect(s.faults()).toHaveLength(0);
+  });
+
+  it("under a system incident the fault carries overlapsOutage so rules waives it", async () => {
+    let nowMs = T0;
+    const events: EventEnvelope[] = [];
+    const app = await createApp(config, {
+      now: () => new Date(nowMs),
+      publish: (e: EventEnvelope) => void events.push(e),
+      listMonitoredBlocks: async () => [block()],
+      listOutages: async () => [
+        {
+          id: "o1",
+          source: "platform",
+          startedAt: at(0).toISOString(),
+          endedAt: at(GRACE).toISOString(),
+        },
+      ],
+    });
+    nowMs = at(GRACE).getTime();
+    await app.runLateStartCheck(at(GRACE));
+    expect(events.find((e) => e.type === "fault.detected")?.payload).toMatchObject({
+      overlapsOutage: true,
+    });
   });
 });
 
@@ -140,7 +219,7 @@ describe("no late_start when the camera is not mandatory or the block is excused
     expect((await s.start({ cameraPermission: "blocked" })).statusCode).toBe(200);
   });
 
-  it("a phone checklist session counts as a running session", async () => {
+  it("a phone checklist session counts as a running session without a camera signal", async () => {
     const s = await setup([block()]);
     await s.start({ profile: "checklist_only", deviceId: "phone" });
     await s.app.runLateStartCheck(at(GRACE + 1));

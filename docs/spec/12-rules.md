@@ -29,7 +29,7 @@ Re-running a function on the stored inputs must give the original output unless 
 
 | Fault type | Hard fact behind it | Source |
 | --- | --- | --- |
-| `late_start` | A monitored block started and no session was running after `monitor.late_start_grace_minutes` | monitor |
+| `late_start` | A monitored block started and no camera signal arrived within `monitor.late_start_grace_minutes` (a camera block counts as started only after its first camera signal) | monitor |
 | `no_face` | The camera saw no face for `monitor.no_face_seconds` | monitor |
 | `camera_off` | The camera track ended or was covered, or the heartbeat was lost (`heartbeat_lost`) | monitor |
 | `tab_away` | The work tab was hidden or blurred for `monitor.tab_away_seconds` | monitor |

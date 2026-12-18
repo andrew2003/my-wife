@@ -44,6 +44,8 @@ export interface MonitoringSession {
   awaitingHeartbeat?: boolean;
   /** Set on a session opened from `session.started`; `schedule` knows whether it still runs. */
   followsSchedule?: boolean;
+  /** Server time of the first camera signal (first heartbeat) of a camera session. */
+  firstSignalAt?: string;
   /** Time of the latest resume of the focus session; a pause from before it is over. */
   resumedAt?: string;
 }
@@ -383,6 +385,7 @@ export function recordHeartbeat(
   if (s.endedAt !== null) return "ended";
   if (s.profile === "camera" || s.profile === "checklist_only") s.awaitingHeartbeat = false;
   s.lastHeartbeatAt = deps.now().toISOString();
+  if (s.profile === "camera" && s.firstSignalAt === undefined) s.firstSignalAt = s.lastHeartbeatAt;
   deps.state.heartbeats.add(s.id, s.lastHeartbeatAt);
   return "ok";
 }
@@ -826,12 +829,13 @@ export async function processHardSignals(
 }
 
 /**
- * Idempotent job. A monitored block whose start plus `monitor.late_start_grace_minutes` has passed
- * with no session started by then (and not ended before the block) opens one reason ticket, one
- * urgent message and `fault.detected` (type `late_start`, reason `none`). Nothing is created at a
- * supervision level other than `full` (the checklist is used), on a day off, or for a granted
- * leave. A phone checklist session counts as a session. `sessionId` of the ticket is the block id.
- * `now` is a parameter; this code never reads the system clock.
+ * Idempotent job. A monitored block opens one reason ticket, one urgent message and
+ * `fault.detected` (type `late_start`, reason `none`) when no camera signal arrived within
+ * `monitor.late_start_grace_minutes` of its start. A camera session counts once its first
+ * heartbeat arrived; a phone checklist session counts from its start. Nothing is created at a
+ * supervision level other than `full`, on a day off, or for a granted leave. Under an incident the
+ * fault is still emitted with `overlapsOutage` and rules waives it. The ticket's `sessionId` is the
+ * block id. `now` is a parameter; this code never reads the system clock.
  */
 export async function runLateStartCheck(
   deps: MonitorDeps,
@@ -851,13 +855,12 @@ export async function runLateStartCheck(
       const deadline = Date.parse(b.startsAt) + grace * MINUTE_MS;
       if (now.getTime() < deadline) continue;
       if ((await supervisionLevelOf(deps, b.userId)) !== "full") continue;
-      const running = deps.state.sessions
-        .forUser(b.userId)
-        .some(
-          (s) =>
-            Date.parse(s.startedAt) <= deadline &&
-            (s.endedAt === null || Date.parse(s.endedAt) > Date.parse(b.startsAt)),
-        );
+      const running = deps.state.sessions.forUser(b.userId).some(
+        (s) =>
+          // A camera block counts as started only after the first camera signal.
+          Date.parse(s.profile === "camera" ? (s.firstSignalAt ?? "") : s.startedAt) <= deadline &&
+          (s.endedAt === null || Date.parse(s.endedAt) > Date.parse(b.startsAt)),
+      );
       if (running) continue;
       const ticket: ReasonTicket = {
         id: randomUUID(),
