@@ -372,3 +372,21 @@ describe("untrusted mail", () => {
     expect(parsed?.payload).toMatchObject({ amountVnd: 150000 });
   });
 });
+
+describe("issue 998: the receipt is saved before a template read is requested", () => {
+  it("applies an ai answer that arrives while the request is being published", async () => {
+    const inner = deps.publish;
+    deps.publish = async (e) => {
+      await inner(e);
+      if (e.type === "template.read_requested") {
+        const { receiptId } = e.payload as { receiptId: string };
+        await read(receiptId, GOOD_FIELDS);
+      }
+    };
+    const first = await send(1);
+    const saved = await store.findById(first.receiptId);
+    expect(saved?.state).toBe("needs_confirmation");
+    expect(saved?.llmRead).toBeDefined();
+    expect(saved?.steps?.some((s) => s.step === "verify")).toBe(true);
+  });
+});

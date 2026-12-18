@@ -300,18 +300,8 @@ export async function processInbound(
 
   /** Unknown layout, or a learned parser that failed: the mail waits and the LLM may read it. */
   const routeToReading = async (): Promise<InboundOutcome> => {
-    // Held back for a possible test receipt: `budget` must not ask about it.
-    if (!mayBeTest) {
-      await emit("receipt.unknown", {
-        receiptId,
-        templateFingerprint: fingerprint,
-        sender: entry.senderKey,
-      });
-    }
-    if (deps.learning) {
-      await emit("template.read_requested", { receiptId, templateFingerprint: fingerprint });
-    }
-    return finish(
+    // Saved first: an answer to the read request may arrive while it is still being published.
+    const outcome = await finish(
       withSteps(
         {
           ...authed,
@@ -328,6 +318,18 @@ export async function processInbound(
           : []),
       ),
     );
+    // Held back for a possible test receipt: `budget` must not ask about it.
+    if (!mayBeTest) {
+      await emit("receipt.unknown", {
+        receiptId,
+        templateFingerprint: fingerprint,
+        sender: entry.senderKey,
+      });
+    }
+    if (deps.learning) {
+      await emit("template.read_requested", { receiptId, templateFingerprint: fingerprint });
+    }
+    return outcome;
   };
   if (!template) return routeToReading();
 
