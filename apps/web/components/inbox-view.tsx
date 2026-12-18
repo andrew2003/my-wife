@@ -1,6 +1,7 @@
 import { QuestionStateSchema, SERVICE_NAMES } from "@my-wife/contracts";
 import type { ExpressionSettings } from "../lib/expressions";
 import { canAnswer, inboxStickerKey, isRead, type InboxFilter, type InboxItem } from "../lib/inbox";
+import { formatVnd } from "../lib/money-input";
 import { translate, type Locale } from "../lib/i18n";
 import { Mascot } from "./mascot";
 import { Button, EmptyState, ErrorState, Skeleton } from "./ui";
@@ -41,8 +42,22 @@ export function InboxView(props: InboxViewProps) {
     new Intl.DateTimeFormat(tag, { dateStyle: "medium", timeStyle: "short", timeZone }).format(
       new Date(iso),
     );
+  // Money and instants in a message are shown as `{amount}` and `{time}` in the user's zone.
+  const readable = (raw: Record<string, unknown>): Record<string, string | number> => {
+    const out = { ...raw } as Record<string, string | number>;
+    if (typeof raw.amountVnd === "number") out.amount = formatVnd(raw.amountVnd);
+    if (typeof raw.occurredAt === "string" && !Number.isNaN(Date.parse(raw.occurredAt))) {
+      out.time = new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone,
+      }).format(new Date(raw.occurredAt));
+    }
+    return out;
+  };
   const body = (item: InboxItem) => {
-    const text = translate(locale, item.messageKey, item.params as Record<string, string | number>);
+    const text = translate(locale, item.messageKey, readable(item.params));
     return text === item.messageKey ? t("inbox.message_unavailable") : text;
   };
 

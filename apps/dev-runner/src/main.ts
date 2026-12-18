@@ -3,6 +3,7 @@ import {
   MemoryWeeklyMenuStore,
   startUnknownDeadlineScheduler,
 } from "@my-wife/budget";
+import type { EventEnvelope } from "@my-wife/contracts";
 import { loadConfig } from "@my-wife/config";
 import { createMemoryStore } from "@my-wife/identity";
 import { MemoryIngestStore } from "@my-wife/ingest";
@@ -75,6 +76,8 @@ if (demoNow && Number.isNaN(demoNow.getTime()))
 const now = () => demoNow ?? new Date();
 const receiptStore = new MemoryIngestStore();
 const penaltyStore = new InMemoryPenaltyStore();
+// The seed runs before the services listen, so its ask events wait until the runner is up.
+const seededAsks: EventEnvelope[] = [];
 if (demoLogin) {
   await seedDemoData({
     userId: DEMO_USER_ID,
@@ -85,6 +88,9 @@ if (demoLogin) {
     schedule: scheduleStores,
     receipts: receiptStore,
     penalties: penaltyStore,
+    publish: (event) => {
+      if (event.type.startsWith("ask.")) seededAsks.push(event);
+    },
   });
 }
 // Google connected with a recent sync, Apple not: what the Schedule chips show on the canvas.
@@ -150,6 +156,7 @@ const runner: Runner = await startAll(config, {
   notify: demoFakes?.notify,
 });
 notifyAt.url = runner.urls.notify;
+for (const event of seededAsks) await runner.publish(event);
 // As in schedule's main.ts: an ended work session is announced, which also ends its monitoring.
 const sessionEndTimer = setInterval(() => {
   runner

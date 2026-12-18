@@ -250,7 +250,7 @@ describe("chat question texts and category labels", () => {
     id: "33333333-3333-4333-8333-333333333333",
     class: "question",
     messageKey: "notify.question.budget_category",
-    params: { amountVnd: 45000, anomalyId: "a1" },
+    params: { amountVnd: 40000, occurredAt: "2026-12-01T01:02:00.000Z", anomalyId: "a1" },
     question: question({
       options: [
         { value: "cat-uuid-1", labelKey: "Ăn uống" },
@@ -286,5 +286,15 @@ describe("chat question texts and category labels", () => {
   it("still falls back to the value for an unknown locale key", () => {
     const html = render({});
     expect(html).toContain(">food<");
+  });
+  it("words the budget question as on the artboard, in the user's time zone", () => {
+    const e = render({ items: [budgetItem] });
+    expect(e).toContain(
+      "I see the 40.000 ₫ expense at 08:02. Which category should it go into, dear?",
+    );
+    const v = render({ locale: "vi", items: [budgetItem] });
+    expect(v).toContain(
+      "Em thấy khoản 40.000 ₫ lúc 08:02 rồi. Mình xếp vào hạng mục nào hả chồng?",
+    );
   });
 });

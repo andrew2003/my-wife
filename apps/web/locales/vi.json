@@ -710,7 +710,7 @@
   "inbox.question.answered": "Đã trả lời",
   "inbox.question.expired": "Đã hết hạn",
   "inbox.question.cancelled": "Đã hủy",
-  "notify.question.budget_category": "Khoản chi này thuộc danh mục nào?",
+  "notify.question.budget_category": "Em thấy khoản {amount} lúc {time} rồi. Mình xếp vào hạng mục nào hả chồng?",
   "notify.question.routine_checkin": "Thói quen của bạn hôm nay thế nào?",
   "notify.question.carry_over": "Bạn muốn xử lý việc chưa xong này ra sao?",
   "notify.question.supervision_taper": "Bạn có muốn giảm mức giám sát không?",

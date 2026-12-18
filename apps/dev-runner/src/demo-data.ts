@@ -4,6 +4,7 @@ import {
   type MemorySampleBudgetStore,
   type MemoryWeeklyMenuStore,
 } from "@my-wife/budget";
+import type { EventEnvelope } from "@my-wife/contracts";
 import type { MemoryIngestStore } from "@my-wife/ingest";
 import type { PenaltyStore } from "@my-wife/rules";
 import {
@@ -39,6 +40,8 @@ export interface DemoDataDeps {
   receipts: MemoryIngestStore;
   /** The ledger of `rules`; without it no penalty is seeded. */
   penalties?: PenaltyStore;
+  /** Receives the events the budget seed publishes (the services may not be listening yet). */
+  publish?: (event: EventEnvelope) => void | Promise<void>;
 }
 
 /**
@@ -55,6 +58,7 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
     userId,
     now: deps.now,
     locale: deps.locale,
+    publish: deps.publish,
   });
   if (deps.penalties) seedDemoPenalty({ store: deps.penalties, userId, now: at });
   const week = { store: deps.planStore, userId, firstDay: mondayOf(at) };

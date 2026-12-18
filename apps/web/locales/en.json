@@ -710,7 +710,7 @@
   "inbox.question.answered": "Answered",
   "inbox.question.expired": "Expired",
   "inbox.question.cancelled": "Cancelled",
-  "notify.question.budget_category": "Which category does this payment belong to?",
+  "notify.question.budget_category": "I see the {amount} expense at {time}. Which category should it go into, dear?",
   "notify.question.routine_checkin": "How did your routine go?",
   "notify.question.carry_over": "What should we do with the unfinished task?",
   "notify.question.supervision_taper": "Would you like to reduce the supervision level?",
