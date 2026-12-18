@@ -154,6 +154,11 @@ export function evaluateBalance(input: EvaluateBalanceInput): BalanceEvaluation 
 export interface BalanceSnapshotStore {
   /** The newest snapshot of the account, if any. */
   latest(userId: string, bankAccountId: string): Promise<BalanceSnapshot | undefined>;
+  /** The two newest snapshots of the account: the last period that was checked. */
+  lastPeriod(
+    userId: string,
+    bankAccountId: string,
+  ): Promise<{ previous: BalanceSnapshot; actual: BalanceSnapshot } | undefined>;
   /** Appends a snapshot (append-only history). */
   add(userId: string, snapshot: BalanceSnapshot): Promise<void>;
 }
@@ -167,6 +172,14 @@ export class MemoryBalanceSnapshotStore implements BalanceSnapshotStore {
       (best, s) => (!best || Date.parse(s.takenAt) > Date.parse(best.takenAt) ? s : best),
       undefined,
     );
+  }
+
+  async lastPeriod(userId: string, bankAccountId: string) {
+    const list = [...(this.rows.get(`${userId}:${bankAccountId}`) ?? [])].sort(
+      (a, b) => Date.parse(a.takenAt) - Date.parse(b.takenAt),
+    );
+    const [previous, actual] = list.slice(-2);
+    return previous && actual ? { previous, actual } : undefined;
   }
 
   async add(userId: string, snapshot: BalanceSnapshot) {
@@ -210,6 +223,69 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     return [...counted.values()];
   }
 
+  /** What the check last said about one period of one account (a revision counts each report). */
+  const reported = new Map<string, { revision: number; openDiffVnd: number | undefined }>();
+
+  const found = (
+    userId: string,
+    b: Pick<BalanceInput, "bankAccountId" | "balanceVnd" | "takenAt">,
+    result: BalanceEvaluation,
+    revision: number,
+    now: Date,
+  ) =>
+    ({
+      id: `${discrepancyId(b)}${revision === 0 ? "" : `-rev-${revision}`}`,
+      type: "balance.discrepancy_found",
+      occurredAt: now.toISOString(),
+      userId,
+      schemaVersion: 1,
+      payload: {
+        bankAccountId: b.bankAccountId,
+        expectedVnd: result.expectedVnd,
+        actualVnd: b.balanceVnd,
+        differenceVnd: result.differenceVnd,
+      },
+    }) as EventEnvelope;
+
+  /** The period's evaluation against the ledger as it is now; `unknown` was counted earlier. */
+  function evaluatePeriod(
+    record: SampleBudgetRecord,
+    toleranceVnd: number,
+    bankAccountId: string,
+    previous: Pick<BalanceSnapshot, "balanceVnd" | "takenAt">,
+    actual: Pick<BalanceSnapshot, "balanceVnd" | "takenAt">,
+    unknown: readonly UnknownOutflow[],
+  ) {
+    // An answer or the deadline may have booked one during the awaits: it is a transaction now.
+    const unbooked = new Set(unknownOutflows(record).map((m) => m.receiptId));
+    return evaluateBalance({
+      bankAccountId,
+      previous,
+      actual,
+      transactions: [
+        ...record.transactions,
+        ...heldOutflows(record),
+        ...unknown.filter((m) => unbooked.has(m.receiptId)),
+      ],
+      fundings: record.fundings,
+      toleranceVnd,
+    });
+  }
+
+  const unknownOf = async (
+    userId: string,
+    record: SampleBudgetRecord,
+    bankAccountId: string,
+    previous: Pick<BalanceSnapshot, "takenAt">,
+    actual: Pick<BalanceSnapshot, "takenAt">,
+  ) =>
+    countedUnknownOutflows(
+      userId,
+      unknownOutflows(record).filter((m) =>
+        isBetween(m, bankAccountId, previous.takenAt, actual.takenAt),
+      ),
+    );
+
   async function run(userId: string, balances: readonly BalanceInput[], now: Date) {
     const record = await deps.store.find(userId);
     const settings = (await deps.readSettings?.(userId)) ?? {};
@@ -221,14 +297,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       const previous = await deps.snapshots.latest(userId, b.bankAccountId);
       if (previous && Date.parse(b.takenAt) <= Date.parse(previous.takenAt)) continue;
       // Asked before the snapshot is stored: when it throws, the same balance can be sent again.
-      const unknown = previous
-        ? await countedUnknownOutflows(
-            userId,
-            unknownOutflows(record).filter((m) =>
-              isBetween(m, b.bankAccountId, previous.takenAt, b.takenAt),
-            ),
-          )
-        : [];
+      const unknown = previous ? await unknownOf(userId, record, b.bankAccountId, previous, b) : [];
       await deps.snapshots.add(userId, {
         bankAccountId: b.bankAccountId,
         balanceVnd: b.balanceVnd,
@@ -236,37 +305,60 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
         takenAt: b.takenAt,
       });
       if (!previous) continue;
-      // An answer or the deadline may have booked one during the awaits: it is a transaction now.
-      const unbooked = new Set(unknownOutflows(record).map((m) => m.receiptId));
-      const result = evaluateBalance({
-        bankAccountId: b.bankAccountId,
-        previous,
-        actual: b,
-        transactions: [
-          ...record.transactions,
-          ...heldOutflows(record),
-          ...unknown.filter((m) => unbooked.has(m.receiptId)),
-        ],
-        fundings: record.fundings,
-        toleranceVnd,
-      });
+      const result = evaluatePeriod(record, toleranceVnd, b.bankAccountId, previous, b, unknown);
       if (!result.exceeds) continue;
       discrepancies += 1;
-      await deps.publish({
-        id: `balance-discrepancy-${b.bankAccountId}-${b.takenAt}`,
-        type: "balance.discrepancy_found",
-        occurredAt: now.toISOString(),
-        userId,
-        schemaVersion: 1,
-        payload: {
-          bankAccountId: b.bankAccountId,
-          expectedVnd: result.expectedVnd,
-          actualVnd: b.balanceVnd,
-          differenceVnd: result.differenceVnd,
-        },
-      } as EventEnvelope);
+      await deps.publish(found(userId, b, result, 0, now));
+      reported.set(periodKey(userId, b), { revision: 0, openDiffVnd: result.differenceVnd });
     }
     return { checked: balances.length, discrepancies };
   }
-  return { run };
+
+  /**
+   * Evaluates again the last checked period of each account, after the ledger changed: a funding
+   * or sending-leg mail can arrive after the weekly check ran (MW-346). A gap that is now
+   * explained is closed with `anomaly.resolved`; a gap that changed, or one the late mail made
+   * visible, is reported again with the new difference. Nothing is published when nothing
+   * changed, so it is safe to call after every receipt.
+   */
+  async function recheck(userId: string, now: Date) {
+    const record = await deps.store.find(userId);
+    if (!record) return { revised: 0, resolved: 0 };
+    const toleranceVnd = balanceToleranceVnd((await deps.readSettings?.(userId)) ?? {});
+    let revised = 0;
+    let resolved = 0;
+    for (const account of record.accounts) {
+      const period = await deps.snapshots.lastPeriod(userId, account.id);
+      if (!period) continue;
+      const { previous, actual } = period;
+      const key = periodKey(userId, actual);
+      const state = reported.get(key);
+      const unknown = await unknownOf(userId, record, account.id, previous, actual);
+      const result = evaluatePeriod(record, toleranceVnd, account.id, previous, actual, unknown);
+      if (result.exceeds && result.differenceVnd !== state?.openDiffVnd) {
+        const revision = state ? state.revision + 1 : 0;
+        await deps.publish(found(userId, actual, result, revision, now));
+        reported.set(key, { revision, openDiffVnd: result.differenceVnd });
+        revised += 1;
+      } else if (!result.exceeds && state?.openDiffVnd !== undefined) {
+        await deps.publish({
+          id: `${discrepancyId(actual)}-resolved-${state.revision}`,
+          type: "anomaly.resolved",
+          occurredAt: now.toISOString(),
+          userId,
+          schemaVersion: 1,
+          payload: { anomalyId: discrepancyId(actual), resolution: "ledger_explains_balance" },
+        } as EventEnvelope);
+        reported.set(key, { revision: state.revision, openDiffVnd: undefined });
+        resolved += 1;
+      }
+    }
+    return { revised, resolved };
+  }
+  return { run, recheck };
 }
+
+const discrepancyId = (b: Pick<BalanceInput, "bankAccountId" | "takenAt">) =>
+  `balance-discrepancy-${b.bankAccountId}-${b.takenAt}`;
+const periodKey = (userId: string, b: Pick<BalanceInput, "bankAccountId" | "takenAt">) =>
+  `${userId}:${discrepancyId(b)}`;

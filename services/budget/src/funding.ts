@@ -18,7 +18,9 @@ export interface FundingReceipt {
 
 /**
  * Pure: the transfer request a receipt funds, or undefined. It must be incoming, its memo must
- * normalize to the funding code of the request and its amount must be at least `requiredVnd`.
+ * normalize to the funding code of the request and its amount must be above zero. A receipt
+ * below `requiredVnd` is recorded too (a transfer may be split); the account counts as funded
+ * once its receipts add up to `requiredVnd` (`isAccountFunded`).
  */
 export function matchFunding(
   receipt: FundingReceipt,
@@ -30,7 +32,7 @@ export function matchFunding(
     transfers.map((t) => t.memo),
   );
   const transfer = transfers.find((t) => t.memo === code);
-  if (!transfer || receipt.amountVnd < transfer.requiredVnd) return undefined;
+  if (!transfer || receipt.amountVnd <= 0) return undefined;
   return transfer;
 }
 

@@ -163,15 +163,15 @@ describe("cycle funding in the overview", () => {
     expect(audit?.detail).toMatchObject({ occurredAt: BOOKED_AT, fundingCode: first!.memo });
   });
 
-  it("ignores a receipt that is short of the required amount", async () => {
+  it("lists a receipt short of the required amount without opening the cycle", async () => {
     const s = await awaitingFunds();
     const [first] = s.paid;
     await s.app.onReceiptParsed(
       receipt({ ref: "short", memo: first!.memo, amount: first!.requiredVnd - 1 }),
     );
     const data = await s.overview();
-    expect(data.transactions).toEqual([]);
-    expect(data.cycleInVnd).toBe(0);
+    expect(data.transactions.map((t) => t.amountVnd)).toEqual([first!.requiredVnd - 1]);
+    expect(data.cycle.state).toBe("awaiting_funds");
   });
 });
 
