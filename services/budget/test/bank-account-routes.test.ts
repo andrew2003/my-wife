@@ -492,3 +492,53 @@ describe("delete, ownership and audit", () => {
     for (const number of [NUMBER, "9876543210", "555555555"]) expect(text).not.toContain(number);
   });
 });
+
+describe("mistaken account after the cycle leaves draft (MW-393)", () => {
+  async function withNextDraft() {
+    const ctx = await setup();
+    const spending = await ctx.addId(inputs.spending);
+    ctx.record().cycle.state = "closing";
+    await ctx.call("POST", "/budget/cycles/next-draft");
+    const savings = await ctx.addId(inputs.savings);
+    return { ...ctx, spending, savings };
+  }
+
+  it("deletes an account that holds only next-draft categories", async () => {
+    const { call, record, spending, savings } = await withNextDraft();
+    const res = await call("DELETE", `/budget/accounts/${savings}`);
+    expect(res.statusCode, res.body).toBe(200);
+    const held = record().nextDraft!.categories.map((c) => c.bankAccountId);
+    expect(held).not.toContain(savings);
+    expect(held).toContain(spending);
+  });
+
+  it("changes the kind of an account that holds only next-draft categories", async () => {
+    const { call, record, savings, spending } = await withNextDraft();
+    const res = await call(
+      "PUT",
+      `/budget/accounts/${savings}`,
+      inputs.savings && input({ kind: "penalty_savings", code: "SV", accountNumber: undefined }),
+    );
+    expect(res.statusCode, res.body).toBe(200);
+    const moved = record().nextDraft!.categories.filter((c) => ["TK", "TL"].includes(c.shortCode));
+    expect(moved.map((c) => c.bankAccountId)).toEqual([spending, spending]);
+  });
+
+  it("refuses an unknown bank BIN with a named field error", async () => {
+    const { call } = await setup();
+    const res = await call("POST", "/budget/accounts", input({ bankBin: "123456" }));
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toEqual({
+      code: "budget.account_invalid",
+      details: { field: "bankBin" },
+    });
+  });
+
+  it("refuses changing an account to an unknown bank BIN", async () => {
+    const { call, addId } = await setup();
+    const id = await addId(input());
+    const res = await call("PUT", `/budget/accounts/${id}`, input({ bankBin: "123456" }));
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.details).toEqual({ field: "bankBin" });
+  });
+});

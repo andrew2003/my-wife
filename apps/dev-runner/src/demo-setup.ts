@@ -20,8 +20,8 @@ import {
 } from "./demo-values";
 import type { Runner } from "./runner";
 
-/** The reserved test BIN; no real bank. */
-const DEMO_BANK_BIN = "970400";
+/** A bank BIN from the bank list (ADR 0075); the budget service refuses unlisted BINs. */
+const DEMO_BANK_BIN = "970436";
 const COMMITMENT_ACCOUNTS = [
   { kind: "penalty_savings", name: "Demo penalty", code: "PS", accountNumber: "9990001111" },
   { kind: "spending", name: "Demo spending", code: "SP", accountNumber: "9990002222" },
