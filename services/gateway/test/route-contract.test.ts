@@ -927,10 +927,13 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/contracts/sign", "rules"),
   r("GET", "/api/faults", "rules", ListFaultsResponseSchema, { faults: [] }),
   r("POST", "/api/faults/:id/answer", "rules"),
+  r("GET", "/api/faults/summary", "rules"),
+  r("GET", "/api/faults/evidence-catalogue", "rules"),
   r("GET", "/api/penalties", "rules", ListPenaltiesResponseSchema, {
     penalties: [],
     suspendedTotalVnd: 0,
   }),
+  r("GET", "/api/penalties/weeks", "rules"),
   r("GET", "/api/rewards", "rules"),
   // schedule
   r("GET", "/api/checklist", "schedule"),
@@ -1048,6 +1051,9 @@ const WEB_ROUTES: WebRoute[] = [
  * that starts to exist fails the test until it is removed here, so this table only shrinks.
  */
 const KNOWN_GAPS: Record<string, string> = {
+  "GET /api/faults/summary": "B-14 rules: fault summary and counts per state",
+  "GET /api/faults/evidence-catalogue": "B-22 rules: evidence catalogue per fault type",
+  "GET /api/penalties/weeks": "B-82 rules: weekly penalty list",
   "GET /api/rewards": "B-23 rules: reward progress route",
 };
 
