@@ -21,5 +21,14 @@
   "budget.plan_check.plan_missing": "The cycle plan has no total yet.",
   "budget.plan_check.invalid_amount": "An amount must be a whole number of VND, zero or more.",
   "budget.plan_check.week_limits_exceed_total": "Week limits add up to {actualVnd} VND, which is above the cycle total of {expectedVnd} VND.",
+  "budget.plan_check.total_zero": "The cycle total is 0 VND.",
+  "budget.plan_check.week_limits_below_total": "Week limits add up to {actualVnd} VND, which is below the cycle total of {expectedVnd} VND.",
+  "budget.plan_check.week_limit_zero": "Week {week} has a limit of 0 VND.",
+  "budget.plan_check.category_amount_zero": "Category {category} has an amount of 0 VND.",
+  "budget.plan_check.category_code_missing": "Category {category} has no transfer code.",
+  "budget.plan_check.category_code_duplicate": "Category {category} uses the transfer code {code}, which another category also uses.",
+  "budget.plan_check.category_code_reserved": "Category {category} uses the reserved transfer code {code}.",
+  "budget.plan_check.no_want_category": "There is no Want category, so penalties have nothing to deduct from.",
+  "budget.plan_check.penalty_savings_manages_category": "The penalty savings account {account} manages a category.",
   "budget.sheet.new_category": "New category"
 }
