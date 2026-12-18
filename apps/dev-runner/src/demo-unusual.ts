@@ -30,6 +30,9 @@ export async function seedDemoTemplateReceipt(deps: {
     state: "needs_confirmation",
     messageId: null,
     sender: null,
+    // A learned template needs both once the user accepts the read.
+    senderKey: "demo-bank",
+    fingerprint: "demo-template-layout",
     sizeBytes: 0,
     receivedAt: now.toISOString(),
     dkimResult: "pass",
