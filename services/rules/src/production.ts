@@ -1,5 +1,6 @@
 import { servicePort, type AppConfig } from "@my-wife/config";
 import { jetstreamName, subject } from "@my-wife/service-kit";
+import { createBudgetReaders } from "./budget-readers";
 import type { RulesDeps } from "./app";
 import type { RulesStores } from "./drizzle-stores";
 import { incidentDrainTarget } from "./event-streams";
@@ -17,6 +18,7 @@ export function createProductionDeps(opts: {
   const { config, env, nats } = opts;
   const prefix = config.natsSubjectPrefix;
   const identityUrl = env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
+  const budgetUrl = env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`;
   return {
     nats,
     ...opts.stores,
@@ -26,6 +28,7 @@ export function createProductionDeps(opts: {
       { stream: jetstreamName("FAULTS", prefix), durable: "rules-fault" },
       incidentDrainTarget(prefix),
     ]),
+    ...createBudgetReaders({ budgetUrl: () => budgetUrl }),
     ...createUserSettingsReaders({ identityUrl: () => identityUrl }),
     readFaultSettings: createFaultSettingsReader({ identityUrl: () => identityUrl }),
     publish: (event) =>

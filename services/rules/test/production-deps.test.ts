@@ -27,3 +27,18 @@ describe("createProductionDeps", () => {
     expect(published).toEqual([{ subject: "branch.fault.opened", data: JSON.stringify(event) }]);
   });
 });
+
+describe("createProductionDeps budget readers", () => {
+  it("wires the budget readers and the cycle settings, so no placeholder code is issued", () => {
+    const deps = createProductionDeps({
+      config,
+      env: { IDENTITY_URL: "http://identity:4001", BUDGET_URL: "http://budget:4002" },
+      nats: { isClosed: () => false, publish: () => undefined } as never,
+      stores: createDrizzleStores({} as never),
+    });
+    expect(deps.resolveTransferCode).toBeTypeOf("function");
+    expect(deps.readWantList).toBeTypeOf("function");
+    expect(deps.isPenaltySavingsAccount).toBeTypeOf("function");
+    expect(deps.readCycleSettings).toBeTypeOf("function");
+  });
+});

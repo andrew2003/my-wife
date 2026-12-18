@@ -72,6 +72,25 @@ export async function deliverToRoutes(
   }
 }
 
+/**
+ * Idempotent. Must have run before a publisher sends an event `rules` consumes, or JetStream does
+ * not store it; the compose one-shot (`create-streams.ts`) runs it before any publisher starts.
+ */
+export async function ensureRulesStreams(nats: NatsConnection, prefix: string): Promise<void> {
+  await ensureStream(nats, {
+    name: jetstreamName(RULES_EVENTS_STREAM, prefix),
+    subjects: CONSUMER_GROUPS.map((g) => subject(prefix, g.filter)),
+  });
+  await ensureStream(nats, {
+    name: jetstreamName(RECEIPTS_STREAM, prefix),
+    subjects: RECEIPT_SUBJECTS.map((t) => subject(prefix, t)),
+  });
+  await ensureStream(nats, {
+    name: jetstreamName("RULES_EVENTS_DEAD", prefix),
+    subjects: [subject(prefix, "dead.rules-events.>")],
+  });
+}
+
 export async function startRulesEventConsumers(opts: {
   nats: NatsConnection;
   prefix: string;
@@ -81,18 +100,7 @@ export async function startRulesEventConsumers(opts: {
   const { nats, prefix, app, log } = opts;
   const stream = jetstreamName(RULES_EVENTS_STREAM, prefix);
   const receipts = jetstreamName(RECEIPTS_STREAM, prefix);
-  await ensureStream(nats, {
-    name: stream,
-    subjects: CONSUMER_GROUPS.map((g) => subject(prefix, g.filter)),
-  });
-  await ensureStream(nats, {
-    name: receipts,
-    subjects: RECEIPT_SUBJECTS.map((t) => subject(prefix, t)),
-  });
-  await ensureStream(nats, {
-    name: jetstreamName("RULES_EVENTS_DEAD", prefix),
-    subjects: [subject(prefix, "dead.rules-events.>")],
-  });
+  await ensureRulesStreams(nats, prefix);
 
   const handle = async (msg: { subject: string; string(): string }) => {
     const type = msg.subject.slice(prefix.length + 1);

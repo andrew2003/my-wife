@@ -131,7 +131,7 @@ export type RulesDeps = ServiceDeps & {
    */
   readWeekCalendar?: (userId: string) => Promise<{ timeZone: string; weekStartDay: Weekday }>;
   /** `budget.cycle_weeks` and `calendar.time_zone` of the user; registry defaults when absent. */
-  readCycleSettings?: (userId: string) => { cycleWeeks: number; timeZone: string };
+  readCycleSettings?: (userId: string) => Promise<{ cycleWeeks: number; timeZone: string }>;
 };
 
 declare module "fastify" {

@@ -66,6 +66,11 @@ services:
     ports: ["${BIND_ADDR:-0.0.0.0}:4000:4000"]
   identity:
     <<: *service
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      nats: { condition: service_started }
+      rules-streams: { condition: service_completed_successfully }
     build: { context: .., dockerfile: services/identity/Dockerfile }
     environment:
       <<: *service-env
@@ -77,8 +82,23 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
   budget:
     <<: *service
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      nats: { condition: service_started }
+      rules-streams: { condition: service_completed_successfully }
     build: { context: .., dockerfile: services/budget/Dockerfile }
     environment: { <<: *service-env, PORT: "4002", REDIS_URL: "redis://redis:6379" }
+  # Creates the JetStream streams of the events rules consumes and exits. The publishers (identity,
+  # budget, schedule) and rules wait for it, so no event is published before a stream can store it,
+  # also while rules is down or has never started.
+  rules-streams:
+    <<: *service
+    build: { context: .., dockerfile: services/rules/Dockerfile }
+    command: ["node", "--import", "tsx", "services/rules/src/create-streams.ts"]
+    restart: "no"
+    depends_on:
+      nats: { condition: service_started }
   # Creates the JetStream streams of the receipt events and exits (MW-400). ingest waits for it,
   # so no receipt event is published before the stream can store it, also while budget is down.
   budget-streams:
@@ -109,6 +129,11 @@ services:
       SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
   schedule:
     <<: *service
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      nats: { condition: service_started }
+      rules-streams: { condition: service_completed_successfully }
     build: { context: .., dockerfile: services/schedule/Dockerfile }
     environment: { <<: *service-env, PORT: "4004" }
   monitor:
@@ -122,6 +147,11 @@ services:
       SCHEDULE_URL: http://schedule:4004
   rules:
     <<: *service
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      nats: { condition: service_started }
+      rules-streams: { condition: service_completed_successfully }
     build: { context: .., dockerfile: services/rules/Dockerfile }
     environment: { <<: *service-env, PORT: "4006" }
   ai:

@@ -75,7 +75,9 @@ export type CycleContractServiceDeps = {
   store: CycleContractStore;
   contracts: ContractStore;
   /** Per-user `budget.cycle_weeks` and `calendar.time_zone`; defaults come from the registry. */
-  readSettings: (userId: string) => { cycleWeeks: number; timeZone: string };
+  readSettings: (
+    userId: string,
+  ) => { cycleWeeks: number; timeZone: string } | Promise<{ cycleWeeks: number; timeZone: string }>;
 };
 
 export function createCycleContractService(deps: CycleContractServiceDeps) {
@@ -91,7 +93,7 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
     async status(userId: string, now: Date): Promise<CycleContractView | undefined> {
       const cycle = await deps.store.latest(userId);
       if (!cycle) return undefined;
-      const { cycleWeeks, timeZone } = deps.readSettings(userId);
+      const { cycleWeeks, timeZone } = await deps.readSettings(userId);
       const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
       const signed = contract !== undefined;
       return {
@@ -107,7 +109,7 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
      */
     async contractIdAt(userId: string, at: Date): Promise<string | null> {
       const cycles = await deps.store.history(userId);
-      const { timeZone } = deps.readSettings(userId);
+      const { timeZone } = await deps.readSettings(userId);
       const cycle =
         cycles
           .filter((c) => localMidnight(c.firstDay, timeZone, 0).getTime() <= at.getTime())
