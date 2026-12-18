@@ -1,4 +1,9 @@
-import { SETTINGS, type BudgetCategory, type SettingKey } from "@my-wife/contracts";
+import {
+  SETTINGS,
+  type BudgetCategory,
+  type EventEnvelope,
+  type SettingKey,
+} from "@my-wife/contracts";
 import { deductionOf } from "./deduction";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { roundingFrom } from "./overview";
@@ -14,6 +19,7 @@ import {
 } from "./overspend";
 import { weekIndexIn } from "./cycle-week";
 import { timeZoneFrom } from "./onboarding";
+import { announceLateOverspends } from "./late-spend";
 
 export { deductionOf };
 
@@ -216,6 +222,8 @@ export type ReclassifyResult =
 export interface TransactionReclassifierDeps {
   store: SampleBudgetStore;
   now: () => Date;
+  /** Sends `overspend.detected` for an overspend a correction creates in a closed week. */
+  publish?: (event: EventEnvelope) => void | Promise<void>;
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
 }
 
@@ -258,6 +266,15 @@ export function createTransactionReclassifier(deps: TransactionReclassifierDeps)
       fromCategoryId: changed.fromCategoryId,
       toCategoryId: categoryId,
     });
+    // Unannounced overspends only: an unchanged excess keeps its flag, so a repeat sends nothing.
+    if (deps.publish) {
+      await announceLateOverspends(
+        { store: deps.store, publish: deps.publish },
+        userId,
+        record.cycle.id,
+        at,
+      );
+    }
     return "reclassified";
   };
 }
