@@ -498,3 +498,41 @@ describe("netHeldReversals", () => {
     expect(record.pendingLegs).toHaveLength(1);
   });
 });
+
+describe("a reversal of an open unknown purchase while the cycle awaits funds (MW-464)", () => {
+  const amounts = [
+    { name: "full", back: [AMOUNT_VND], incomeVnd: [] as number[] },
+    { name: "partial", back: [50_000], incomeVnd: [] as number[] },
+    { name: "excess", back: [AMOUNT_VND + 30_000], incomeVnd: [30_000] },
+  ];
+  it.each(amounts)("is netted and explains the inflow: $name", async ({ back, incomeVnd }) => {
+    const s = await setup();
+    await s.arrive("r1");
+    s.record().cycle.state = "awaiting_funds";
+    await reverseAll(s, back);
+    expect(s.reversals()).toHaveLength(back.length);
+    expect(s.income()).toEqual(incomeVnd);
+    expect(s.record().pendingLegs).toEqual([]);
+    expect(await s.check(-AMOUNT_VND + sum(back))).toEqual([]);
+    await s.app.close();
+  });
+
+  it("is booked once when delivered twice", async () => {
+    const s = await setup();
+    await s.arrive("r1");
+    s.record().cycle.state = "awaiting_funds";
+    await s.reverse(AMOUNT_VND);
+    await s.reverse(AMOUNT_VND);
+    expect(s.reversals()).toHaveLength(1);
+    await s.app.close();
+  });
+
+  it("does not match another payer", async () => {
+    const s = await setup();
+    await s.arrive("r1");
+    s.record().cycle.state = "awaiting_funds";
+    await s.reverse(AMOUNT_VND, "back", { counterparty: "Shop B" });
+    expect(s.reversals()).toEqual([]);
+    await s.app.close();
+  });
+});
