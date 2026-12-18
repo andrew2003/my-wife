@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { MemorySampleBudgetStore, MemoryWeeklyMenuStore } from "@my-wife/budget";
+import { InMemoryWeeklyPenaltyStore } from "@my-wife/rules";
 import { createMemoryStore } from "@my-wife/identity";
 import { MemoryIngestStore } from "@my-wife/ingest";
 import { createMemoryPlanStore } from "@my-wife/schedule";
@@ -54,5 +55,52 @@ describe("demo data", () => {
       const res = await fetch(url, { headers });
       expect([url, res.status]).toEqual([url, 200]);
     }
+  });
+});
+
+describe("demo history (#1163)", () => {
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  it("budget reads the fault points and penalties of the seeded weeks from rules", async () => {
+    const budget = new MemorySampleBudgetStore();
+    const menus = new MemoryWeeklyMenuStore();
+    const plan = createMemoryPlanStore();
+    const receipts = new MemoryIngestStore();
+    const weeklyPenaltyStore = new InMemoryWeeklyPenaltyStore();
+    await seedDemoData({
+      userId: DEMO_USER_ID,
+      now: () => CANVAS_NOW,
+      locale: "en",
+      budget: { store: budget, menus },
+      planStore: plan,
+      receipts,
+      weeklyPenalties: weeklyPenaltyStore,
+    });
+    expect(
+      (await weeklyPenaltyStore.list(DEMO_USER_ID)).map((w) => [w.firstDay, w.points, w.issuedVnd]),
+    ).toEqual([
+      ["2026-09-28", 1, 0],
+      ["2026-10-19", 6, 100_000],
+      ["2026-11-02", 4, 50_000],
+    ]);
+    runner = await startAll(config, {
+      ephemeralPorts: true,
+      budget: { store: budget, weeklyMenuStore: menus },
+      schedule: { planStore: plan },
+      ingest: { store: receipts },
+      rules: { weeklyPenaltyStore },
+    });
+    const res = await fetch(`${runner.urls.budget}/budget/history/cycles`, {
+      headers: { "x-user-id": DEMO_USER_ID },
+    });
+    expect(res.status).toBe(200);
+    const { data } = (await res.json()) as {
+      data: { items: { sequence: number; faultPenaltyVnd: number; cleanWeeks: number }[] };
+    };
+    expect(data.items.map((c) => [c.sequence, c.faultPenaltyVnd, c.cleanWeeks])).toEqual([
+      [3, 150_000, 2],
+      [2, 0, 3],
+      [1, 0, 4],
+    ]);
   });
 });

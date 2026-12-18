@@ -58,7 +58,8 @@ import {
 } from "./budget-sheet";
 import { buildOverview, roundingFrom } from "./overview";
 import { buildCycleRead } from "./cycle-read";
-import { buildHistory, paginate, parsePaging } from "./history";
+import { buildHistory, paginate, parsePaging, type History } from "./history";
+import type { WeekFault } from "./rules-reader";
 import {
   createOwedResolutionRetry,
   createResolutionAnnouncer,
@@ -88,6 +89,11 @@ export type BudgetDeps = ServiceDeps & {
   /** Time is a parameter so tests can simulate it. */
   now?: () => Date;
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
+  /**
+   * Reads the weekly results of `rules` (fault points and the issued fault-tier penalty per week)
+   * for the history; throws when `rules` cannot be read. Without it no week has a fault fact.
+   */
+  readWeekFaults?: (userId: string) => Promise<WeekFault[]>;
   /** Like `readSettings` but throws when identity cannot be read; used for the first draft. */
   readSetupSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
   publish?: (event: EventEnvelope) => void | Promise<void>;
@@ -685,40 +691,55 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     return { ok: true, data: { items: buildOverLimitList(record) } };
   });
   // History summaries per closed week and per cycle (spec 10 section 2), newest first, paginated.
+  // Fault points and the fault penalty come from `rules` (ADR 0097); an unreadable `rules` is a 502.
   const historyOf = async (userId: string) => {
     const record = await store.find(userId);
     if (!record) return undefined;
     const settings = (await deps.readSettings?.(userId)) ?? {};
-    return buildHistory(record, roundingFrom(settings), timeZoneFrom(settings));
+    const faults = await deps.readWeekFaults?.(userId);
+    const trialWeeks = settings["trial.weeks"];
+    return buildHistory(record, roundingFrom(settings), timeZoneFrom(settings), {
+      weekFaults: new Map((faults ?? []).map((f) => [f.firstDay, f])),
+      ...(Number.isSafeInteger(trialWeeks) && (trialWeeks as number) > 0
+        ? { trialWeeks: trialWeeks as number }
+        : {}),
+    });
   };
-  for (const kind of ["weeks", "cycles"] as const) {
-    app.get(`/budget/history/${kind}`, async (req, reply) => {
+  /** Runs `read` for the gateway user; 401 without a user, 404 without a cycle, 502 without rules. */
+  const historyRoute =
+    (read: (history: History, query: unknown) => unknown, withPaging = true) =>
+    async (req: FastifyRequest, reply: FastifyReply) => {
       const userId = req.headers["x-user-id"];
       if (typeof userId !== "string" || userId === "") {
         return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
       }
-      const paging = parsePaging(req.query);
+      const paging = parsePaging(withPaging ? req.query : {});
       if (!paging) return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
-      const history = await historyOf(userId);
+      let history: History | undefined;
+      try {
+        history = await historyOf(userId);
+      } catch {
+        return reply.code(502).send({ ok: false, error: { code: "source_unavailable" } });
+      }
       if (!history) {
         return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
       }
+      return { ok: true, data: read(history, paging) };
+    };
+  const paged =
+    (kind: "weeks" | "cycles") =>
+    (history: History, paging: unknown): unknown => {
+      const { page, pageSize } = paging as { page: number; pageSize: number };
       const rows: readonly unknown[] = history[kind];
-      return { ok: true, data: paginate(rows, paging.page, paging.pageSize) };
-    });
-  }
+      return paginate(rows, page, pageSize);
+    };
+  app.get("/budget/history/weeks", historyRoute(paged("weeks")));
+  app.get("/budget/history/cycles", historyRoute(paged("cycles")));
   // The whole history without paging: the data the `sync` service reads to export to Google Sheets.
-  app.get("/budget/history/export", async (req, reply) => {
-    const userId = req.headers["x-user-id"];
-    if (typeof userId !== "string" || userId === "") {
-      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
-    }
-    const history = await historyOf(userId);
-    if (!history) {
-      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
-    }
-    return { ok: true, data: history };
-  });
+  app.get(
+    "/budget/history/export",
+    historyRoute((history) => history, false),
+  );
   // Corrects the category of a transaction; a closed week is recomputed with an audit record.
   const reclassifyTransaction = createTransactionReclassifier({
     store,

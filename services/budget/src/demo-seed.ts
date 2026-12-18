@@ -2,8 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { buildFundRequests } from "./approval";
 import { createDebtOpener, type DebtRecord } from "./debts";
-import { createOnboardingHandler, type SampleBudgetStore } from "./onboarding";
-import type { SampleCategoryTemplate } from "./sample-budget";
+import {
+  createOnboardingHandler,
+  type SampleBudgetRecord,
+  type SampleBudgetStore,
+} from "./onboarding";
+import { allocateByRatio, type SampleCategoryTemplate } from "./sample-budget";
+import type { TransactionRecord } from "./transactions";
 import { createUnknownSpendHandlers } from "./unknown-spend";
 import { createWeeklyMenuService, type MenuDish, type WeeklyMenuStore } from "./weekly-menu";
 
@@ -153,6 +158,122 @@ const DEMO_DEBTS: (Pick<DebtRecord, "kind" | "person" | "amountVnd" | "settledVn
     due: { day: 14, hour: 12, minute: 0 },
   },
 ];
+
+/**
+ * The three closed cycles before the cycle of the artboard (ADR 0097), oldest first. `spentVnd`
+ * holds what each of the four weeks spent; every figure stays within the weekly limit, so the seed
+ * carries no over-limit deduction. Cycle 1 ran in trial mode with a smaller budget.
+ */
+const DEMO_PAST_CYCLES: { sequence: number; totalVnd: number; weekSpentVnd: number[] }[] = [
+  { sequence: 1, totalVnd: 9_000_000, weekSpentVnd: [2_200_000, 2_150_000, 2_180_000, 2_120_000] },
+  { sequence: 2, totalVnd: 10_000_000, weekSpentVnd: [2_460_000, 2_480_000, 2_500_000, 2_370_000] },
+  { sequence: 3, totalVnd: 10_000_000, weekSpentVnd: [2_300_000, 2_150_000, 2_410_000, 2_380_000] },
+];
+
+/** Fault points and the issued fault-tier penalty of seeded weeks; a week not listed is clean. */
+const DEMO_HISTORY_FAULTS: {
+  sequence: number;
+  weekIndex: number;
+  points: number;
+  penaltyVnd: number;
+}[] = [
+  { sequence: 2, weekIndex: 2, points: 1, penaltyVnd: 0 },
+  { sequence: 3, weekIndex: 1, points: 6, penaltyVnd: 100_000 },
+  { sequence: 3, weekIndex: 3, points: 4, penaltyVnd: 50_000 },
+];
+
+const PAST_CYCLE_WEEKS = 4;
+const DEMO_CYCLE_WEEKS = 4;
+
+/** The Monday a past cycle began: the cycle of the artboard began on `firstMonday`. */
+function pastCycleStart(firstMonday: number, sequence: number): number {
+  return firstMonday - (DEMO_CYCLE_SEQUENCE - sequence) * DEMO_CYCLE_WEEKS * 7 * DAY_MS;
+}
+
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * What `rules` holds for the seeded weeks: the weeks with fault points, so the demo's `rules`
+ * store and the history of `budget` tell the same story. Pure; `now` is the demo clock.
+ */
+export function demoHistoryWeekFaults(
+  now: Date,
+): { firstDay: string; points: number; penaltyVnd: number }[] {
+  const firstMonday = weekMonday(now) - 7 * DAY_MS;
+  return DEMO_HISTORY_FAULTS.map((f) => ({
+    firstDay: isoDay(pastCycleStart(firstMonday, f.sequence) + (f.weekIndex - 1) * 7 * DAY_MS),
+    points: f.points,
+    penaltyVnd: f.penaltyVnd,
+  }));
+}
+
+/**
+ * Pure: the closed cycles and weeks behind the History tab. Each past cycle keeps its own copy of
+ * the categories with its own ids; each week books one outgoing transaction per category, split
+ * in the proportion of the category limits, so no week is over its limit.
+ */
+function buildDemoHistory(
+  record: SampleBudgetRecord,
+  firstMonday: number,
+): Parameters<SampleBudgetStore["seedPastCycles"]>[1] {
+  const ratios = DEMO_BUDGET_TEMPLATE.map((c) => c.ratioBp);
+  const pastCycles: Parameters<SampleBudgetStore["seedPastCycles"]>[1]["pastCycles"] = [];
+  const closedWeeks: SampleBudgetRecord["closedWeeks"] = [];
+  const transactions: TransactionRecord[] = [];
+  for (const past of DEMO_PAST_CYCLES) {
+    const start = pastCycleStart(firstMonday, past.sequence);
+    const id = `demo-cycle-${past.sequence}`;
+    const limits = allocateByRatio(past.totalVnd, ratios, 1_000);
+    const categories = DEMO_BUDGET_TEMPLATE.map((template, index) => {
+      const current = record.categories.find((c) => c.key === template.key)!;
+      return { ...current, id: `${id}-${template.key}`, cycleLimitVnd: limits[index]! };
+    });
+    pastCycles.push({
+      cycle: {
+        id,
+        sequence: past.sequence,
+        weeks: PAST_CYCLE_WEEKS,
+        firstDay: isoDay(start),
+        state: "closed",
+        openedAt: new Date(start - ZONE_OFFSET_MS).toISOString(),
+        closedAt: new Date(start + PAST_CYCLE_WEEKS * 7 * DAY_MS - ZONE_OFFSET_MS).toISOString(),
+        commitmentId: `demo-commitment-${id}`,
+      },
+      categories,
+      plannedItems: [],
+      publishedPlanWeeks: [],
+    });
+    past.weekSpentVnd.forEach((spentVnd, week) => {
+      closedWeeks.push({ cycleId: id, weekIndex: week + 1 });
+      const shares = allocateByRatio(spentVnd, ratios, 1_000);
+      // Wednesday noon, local time: well inside the week whatever the zone.
+      const at = new Date(start + (week * 7 + 2) * DAY_MS + 12 * 60 * MINUTE_MS - ZONE_OFFSET_MS);
+      categories.forEach((category, index) => {
+        if (shares[index] === 0) return;
+        const key = `${id}-w${week + 1}-${category.key}`;
+        transactions.push({
+          id: `demo-history-${key}`,
+          cycleId: id,
+          receiptId: `demo-history-receipt-${key}`,
+          bankTransactionRef: `demo-history-${key}`,
+          bankAccountId: category.bankAccountId,
+          direction: "out",
+          amountVnd: shares[index]!,
+          occurredAt: at.toISOString(),
+          memo: category.name,
+          counterparty: null,
+          transactionType: "planned_transfer",
+          reconciliationResult: "matched",
+          categoryId: category.id,
+          announced: true,
+        });
+      });
+    });
+  }
+  // Week 1 of the cycle of the artboard is over; its spending is the six rows booked above.
+  closedWeeks.push({ cycleId: record.cycle.id, weekIndex: 1 });
+  return { pastCycles, closedWeeks, transactions };
+}
 
 /** The instant of a moment as drawn, whatever the clock says. */
 function wallClock(moment: DemoMoment, firstMonday: number): Date {
@@ -318,6 +439,11 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
       sender: "demo",
     },
   } as EventEnvelope);
+
+  // Closed history: week 1 of this cycle and the three cycles before it (ADR 0097).
+  const withCategories = await store.find(userId);
+  if (!withCategories) return "exists";
+  await store.seedPastCycles(userId, buildDemoHistory(withCategories, firstMonday), at);
 
   for (const [index, { due, ...debt }] of DEMO_DEBTS.entries()) {
     await store.openDebt(

@@ -7,6 +7,7 @@ import { createApp as ai } from "@my-wife/ai";
 import {
   createApp as budget,
   createSettingsReader as createBudgetSettingsReader,
+  createWeekFaultReader,
   type BudgetDeps,
 } from "@my-wife/budget";
 import { createApp as gateway } from "@my-wife/gateway";
@@ -383,6 +384,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         const withPublish: BudgetDeps = {
           ...deps,
           readSettings: opts.budget?.readSettings ?? stored,
+          // Rules starts after budget; its URL is read per request.
+          readWeekFaults:
+            opts.budget?.readWeekFaults ?? createWeekFaultReader({ rulesUrl: () => urls.rules }),
           publish: publishVia(opts.budget?.publish),
         };
         deps = withPublish;

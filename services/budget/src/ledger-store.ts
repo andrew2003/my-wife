@@ -75,6 +75,7 @@ type Write =
   | "markOverspendAnnounced"
   | "claimException"
   | "markExceptionAnnounced"
+  | "seedPastCycles"
   | "openDebt"
   | "markDebtOpenedAnnounced"
   | "openDebts"
@@ -194,6 +195,7 @@ export function createPersistentBudgetStore(repository: LedgerRepository): Sampl
     markOverspendAnnounced: write("markOverspendAnnounced"),
     claimException: write("claimException"),
     markExceptionAnnounced: write("markExceptionAnnounced"),
+    seedPastCycles: write("seedPastCycles"),
     openDebt: write("openDebt"),
     markDebtOpenedAnnounced: write("markDebtOpenedAnnounced"),
     openDebts: write("openDebts"),

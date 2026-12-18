@@ -14,6 +14,7 @@ import {
   WEEK_CLOSED_SUBJECT,
   WEEK_PLANNED_SUBJECT,
 } from "./consumer";
+import { createWeekFaultReader } from "./rules-reader";
 import { createReceiptReader, createRejectionCheck } from "./receipt-reader";
 import { startReceiptConsumers } from "./receipt-stream";
 import { startUnknownDeadlineScheduler } from "./unknown-deadline-scheduler";
@@ -28,6 +29,7 @@ const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const prefix = config.natsSubjectPrefix;
 const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
+const rulesUrl = process.env.RULES_URL ?? `http://localhost:${servicePort("rules")}`;
 const ingestUrl = process.env.INGEST_URL ?? `http://localhost:${servicePort("ingest")}`;
 const ledger = await openBudgetStore(config.databaseUrl);
 const app = await createApp(config, {
@@ -38,6 +40,7 @@ const app = await createApp(config, {
   },
   readSettings: createSettingsReader({ identityUrl }),
   readSetupSettings: createSettingsReader({ identityUrl, strict: true }),
+  readWeekFaults: createWeekFaultReader({ rulesUrl }),
   readReceipt: createReceiptReader({ ingestUrl }),
   isReceiptRejected: createRejectionCheck({ ingestUrl }),
 });

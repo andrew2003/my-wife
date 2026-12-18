@@ -1,12 +1,17 @@
 import {
   SAMPLE_ACCOUNT_NUMBERS,
+  demoHistoryWeekFaults,
   seedDemoBudget,
   type MemorySampleBudgetStore,
   type MemoryWeeklyMenuStore,
 } from "@my-wife/budget";
 import type { EventEnvelope } from "@my-wife/contracts";
 import type { MemoryIngestStore } from "@my-wife/ingest";
-import type { PenaltyStore } from "@my-wife/rules";
+import {
+  DEFAULT_WEEKLY_PENALTY_SETTINGS,
+  type PenaltyStore,
+  type WeeklyPenaltyStore,
+} from "@my-wife/rules";
 import {
   seedDemoSchedule,
   seedDemoWeek,
@@ -40,6 +45,8 @@ export interface DemoDataDeps {
   receipts: MemoryIngestStore;
   /** The ledger of `rules`; without it no penalty is seeded. */
   penalties?: PenaltyStore;
+  /** The weekly results of `rules`; without it the seeded history weeks carry no fault points. */
+  weeklyPenalties?: WeeklyPenaltyStore;
   /** Receives the events the budget seed publishes (the services may not be listening yet). */
   publish?: (event: EventEnvelope) => void | Promise<void>;
 }
@@ -60,6 +67,9 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
     locale: deps.locale,
     publish: deps.publish,
   });
+  if (deps.weeklyPenalties) {
+    await seedDemoWeeklyPenalties({ store: deps.weeklyPenalties, userId, now: at });
+  }
   if (deps.penalties) seedDemoPenalty({ store: deps.penalties, userId, now: at });
   const week = { store: deps.planStore, userId, firstDay: mondayOf(at) };
   if (deps.schedule) {
@@ -95,6 +105,35 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
         memo: "demo",
         occurredAt: at.toISOString(),
       },
+    });
+  }
+}
+
+/**
+ * Stores the weekly results of `rules` for the weeks the budget seed closed with fault points, so
+ * the History tab reads the same story from both services (ADR 0097). A repeat changes nothing.
+ */
+export async function seedDemoWeeklyPenalties(deps: {
+  store: WeeklyPenaltyStore;
+  userId: string;
+  now: Date;
+}): Promise<void> {
+  for (const week of demoHistoryWeekFaults(deps.now)) {
+    await deps.store.insertOnce(deps.userId, {
+      id: `demo-weekly-penalty-${week.firstDay}`,
+      weekId: `demo-week-${week.firstDay}`,
+      firstDay: week.firstDay,
+      sourceEventId: `demo-week-closed-${week.firstDay}`,
+      computedAt: deps.now.toISOString(),
+      points: week.points,
+      faultIds: [],
+      thresholds: DEFAULT_WEEKLY_PENALTY_SETTINGS.thresholds,
+      weeklyCapVnd: DEFAULT_WEEKLY_PENALTY_SETTINGS.weeklyCapVnd,
+      carriedInVnd: 0,
+      rawPenaltyVnd: week.penaltyVnd,
+      issuedVnd: week.penaltyVnd,
+      carryOutVnd: 0,
+      penaltyId: null,
     });
   }
 }

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
+import {
+  BudgetHistoryCyclesResponseSchema,
+  BudgetHistoryExportResponseSchema,
+  BudgetHistoryWeeksResponseSchema,
+} from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
 import { createTransactionHandler } from "../src/transactions";
@@ -98,6 +103,8 @@ async function history() {
   await s.book("GT", 30_000, "2026-03-10T10:00:00Z");
   await s.book(s.other.shortCode, 20_000, "2026-03-11T10:00:00Z");
   await s.close(2, "2026-03-09");
+  // A cycle has a summary once it is closed (a running one only lists its closed weeks).
+  s.record.cycle.state = "closed";
   return s;
 }
 
@@ -141,20 +148,110 @@ describe("criterion 1: summary per cycle", () => {
         cycleId: s.record.cycle.id,
         sequence: s.record.cycle.sequence,
         firstDay: FIRST_DAY,
-        state: "running",
+        lastDay: "2026-03-29",
+        state: "closed",
+        trial: true,
         weeksClosed: 2,
+        cleanWeeks: 2,
         weeks: 4,
         plannedVnd: 350_000,
         spentVnd: 200_000,
         overLimitVnd: 50_000,
         penaltyVnd: 50_000,
+        faultPoints: 0,
+        faultPenaltyVnd: 0,
+        categories: [
+          expect.objectContaining({ name: s.other.name, limitVnd: 200_000, spentVnd: 20_000 }),
+          expect.objectContaining({ name: s.gt.name, limitVnd: 150_000, spentVnd: 180_000 }),
+        ],
       },
     ]);
+  });
+
+  it("lists no cycle while it is still running, only its closed weeks", async () => {
+    const s = await history();
+    s.record.cycle.state = "running";
+    const result = buildHistory(s.store.get("u1")!, 1000);
+    expect(result.cycles).toEqual([]);
+    expect(result.weeks).toHaveLength(2);
   });
 
   it("is empty before any week closed", async () => {
     const s = await seeded();
     expect(buildHistory(s.store.get("u1")!, 1000).cycles).toEqual([]);
+  });
+});
+
+describe("closed week facts from rules", () => {
+  const facts = (trialWeeks?: number) => ({
+    weekFaults: new Map([
+      ["2026-03-02", { points: 6, penaltyVnd: 100_000 }],
+      ["2026-03-09", { points: 1, penaltyVnd: 0 }],
+    ]),
+    trialWeeks,
+  });
+
+  it("gives the sequence, fault points, fault penalty and categories of a week", async () => {
+    const s = await history();
+    const { weeks } = buildHistory(s.store.get("u1")!, 1000, undefined, facts());
+    expect(weeks[1]).toMatchObject({
+      weekIndex: 1,
+      cycleSequence: s.record.cycle.sequence,
+      faultPoints: 6,
+      faultPenaltyVnd: 100_000,
+      penaltyVnd: 50_000, // the over-limit deduction stays a separate field
+    });
+    expect(weeks[1]!.categories).toEqual([
+      expect.objectContaining({ name: s.other.name, limitVnd: 100_000, spentVnd: 0 }),
+      expect.objectContaining({
+        name: s.gt.name,
+        priority: s.gt.priority,
+        limitVnd: 100_000,
+        spentVnd: 150_000,
+      }),
+    ]);
+    expect(weeks[0]).toMatchObject({ faultPoints: 1, faultPenaltyVnd: 0 });
+  });
+
+  it("counts clean weeks and sums the cycle's points and penalty", async () => {
+    const s = await history();
+    const [cycle] = buildHistory(s.store.get("u1")!, 1000, undefined, facts()).cycles;
+    expect(cycle).toMatchObject({ cleanWeeks: 0, faultPoints: 7, faultPenaltyVnd: 100_000 });
+    const [clean] = buildHistory(s.store.get("u1")!, 1000).cycles;
+    expect(clean).toMatchObject({ cleanWeeks: 2, faultPoints: 0, faultPenaltyVnd: 0 });
+  });
+
+  it.each([
+    { name: "inside the trial weeks", trialWeeks: 4, expected: true },
+    { name: "after the trial weeks", trialWeeks: 0, expected: false },
+  ])("trial mode: $name", async ({ trialWeeks, expected }) => {
+    const s = await history();
+    const [cycle] = buildHistory(s.store.get("u1")!, 1000, undefined, facts(trialWeeks)).cycles;
+    expect(cycle!.trial).toBe(expected);
+  });
+
+  it("only the cycles starting within the trial weeks of the first cycle are trial", async () => {
+    const s = await history();
+    const record = s.store.get("u1")!;
+    const past = {
+      cycle: {
+        ...record.cycle,
+        id: "c-old",
+        sequence: 1,
+        state: "closed" as const,
+        firstDay: "2026-02-02",
+      },
+      categories: record.categories,
+      plannedItems: [],
+      publishedPlanWeeks: [],
+    };
+    record.pastCycles = [past as never];
+    record.closedWeeks.push({ cycleId: "c-old", weekIndex: 1 });
+    const { cycles } = buildHistory(record, 1000, undefined, { trialWeeks: 4 });
+    expect(cycles.map((c) => [c.sequence, c.trial])).toEqual([
+      [record.cycle.sequence, false],
+      [1, true],
+    ]);
   });
 });
 
@@ -226,5 +323,53 @@ describe("criterion 2: data for the Google Sheets export (read by sync, MW-255)"
     expect(data.weeks).toHaveLength(2);
     expect(data.cycles).toHaveLength(1);
     expect(data.cycles[0].spentVnd).toBe(200_000);
+  });
+});
+
+describe("history routes: contract and the facts of rules", () => {
+  const weekFaults = async () => [
+    { firstDay: "2026-03-02", points: 6, penaltyVnd: 100_000 },
+    { firstDay: "2026-03-09", points: 0, penaltyVnd: 0 },
+  ];
+  const get = async (url: string, readWeekFaults: unknown = weekFaults) => {
+    const s = await history();
+    const a = await createApp(config, {
+      store: s.store,
+      now: () => CLOSE,
+      readWeekFaults: readWeekFaults as never,
+    });
+    return a.inject({ method: "GET", url, headers });
+  };
+
+  it.each([
+    ["/budget/history/weeks", BudgetHistoryWeeksResponseSchema],
+    ["/budget/history/cycles", BudgetHistoryCyclesResponseSchema],
+    ["/budget/history/export", BudgetHistoryExportResponseSchema],
+  ] as const)("%s answers in the contract schema", async (url, schema) => {
+    const res = await get(url);
+    expect(res.statusCode).toBe(200);
+    expect(schema.safeParse(res.json()).success).toBe(true);
+  });
+
+  it("carries the fault points and the fault penalty of rules", async () => {
+    const res = await get("/budget/history/weeks");
+    expect(res.json().data.items).toEqual([
+      expect.objectContaining({ weekIndex: 2, faultPoints: 0, faultPenaltyVnd: 0 }),
+      expect.objectContaining({ weekIndex: 1, faultPoints: 6, faultPenaltyVnd: 100_000 }),
+    ]);
+    const cycles = await get("/budget/history/cycles");
+    expect(cycles.json().data.items[0]).toMatchObject({
+      cleanWeeks: 1,
+      faultPoints: 6,
+      faultPenaltyVnd: 100_000,
+    });
+  });
+
+  it("answers 502 when rules cannot be read, never a zero", async () => {
+    const res = await get("/budget/history/weeks", async () => {
+      throw new Error("down");
+    });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error.code).toBe("source_unavailable");
   });
 });

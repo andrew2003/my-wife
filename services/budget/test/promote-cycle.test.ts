@@ -397,7 +397,8 @@ describe("the earlier cycle is not mixed with the new one", () => {
     const current = s.record;
     current.closedWeeks.push({ cycleId: current.cycle.id, weekIndex: 1 });
     const history = buildHistory(current, 500);
-    expect(history.cycles.map((c) => c.sequence)).toEqual([2, 1]);
+    // The running cycle lists its closed week, but is no cycle row until it is closed (ADR 0097).
+    expect(history.cycles.map((c) => c.sequence)).toEqual([1]);
     expect(history.weeks.map((w) => w.cycleId)).toEqual([current.cycle.id, s.old.cycle.id]);
     expect(history.weeks[0]).toMatchObject({ spentVnd: 0, penaltyVnd: 0 });
   });
