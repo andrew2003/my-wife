@@ -2,7 +2,7 @@
  * What `monitor` asks other services. Both readers throw when there is no answer: a fault is never
  * judged by default values or guessed session state while a service of ours is down.
  */
-import type { SettingKey } from "@my-wife/contracts";
+import { SETTINGS, type SettingKey } from "@my-wife/contracts";
 
 /** What `schedule` says about a focus session now. */
 export type FocusSessionStatus = "running" | "paused" | "over";
@@ -180,7 +180,12 @@ export function createMonitoredBlocksReader(opts: {
     }[] = [];
     for (const userId of await opts.listUserIds()) {
       const zone = (await opts.readSettings(userId))["calendar.time_zone"];
-      const date = localDay(now, typeof zone === "string" && zone ? zone : "Asia/Ho_Chi_Minh");
+      const date = localDay(
+        now,
+        typeof zone === "string" && zone
+          ? zone
+          : (SETTINGS["calendar.time_zone"].default as string),
+      );
       const { status, body } = await ask<DayBlockReply>(
         opts.fetchFn ?? fetch,
         `${urlOf(opts.scheduleUrl)}/timetable-rows/day/${date}`,
@@ -202,5 +207,22 @@ export function createMonitoredBlocksReader(opts: {
       }
     }
     return out;
+  };
+}
+
+/**
+ * The ids of the active accounts from identity (`GET /internal/users`), for the late-start check.
+ * The marker header tells identity the caller is a service; the gateway never sends it. Throws when
+ * identity has no answer, so no user is silently skipped.
+ */
+export function createUserIdsReader(identityUrl: ServiceUrl, fetchFn: typeof fetch = fetch) {
+  return async (): Promise<readonly string[]> => {
+    const res = await fetchFn(`${urlOf(identityUrl)}/internal/users`, {
+      headers: { "x-internal-service": "monitor" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const body = (await res.json()) as Reply<{ userIds?: string[] }>;
+    if (!body.ok || !body.data?.userIds) throw new Error(`user list unavailable: ${res.status}`);
+    return body.data.userIds;
   };
 }

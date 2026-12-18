@@ -10,6 +10,7 @@ import {
   createSessionOutcomeReader,
   createSessionFaultsReader,
   createSettingsReader,
+  createUserIdsReader,
 } from "./readers";
 
 type NatsConnection = Parameters<typeof ensureStream>[0];
@@ -29,7 +30,7 @@ export function createProductionDeps(opts: {
   prefix: string;
   env: Record<string, string | undefined>;
   fetchFn?: typeof fetch;
-  /** The users whose timetable is checked for late starts; blocks are not read without it. */
+  /** The users whose timetable is checked for late starts; defaults to identity's list. */
   listUserIds?: () => Promise<readonly string[]>;
 }): MonitorServiceDeps {
   const { nats, prefix, env } = opts;
@@ -51,16 +52,12 @@ export function createProductionDeps(opts: {
     },
     readSettings,
     readAccountStanding: createAccountStandingReader(identityUrl, rulesUrl, opts.fetchFn),
-    ...(opts.listUserIds
-      ? {
-          listMonitoredBlocks: createMonitoredBlocksReader({
-            scheduleUrl,
-            listUserIds: opts.listUserIds,
-            readSettings,
-            fetchFn: opts.fetchFn,
-          }),
-        }
-      : {}),
+    listMonitoredBlocks: createMonitoredBlocksReader({
+      scheduleUrl,
+      listUserIds: opts.listUserIds ?? createUserIdsReader(identityUrl, opts.fetchFn),
+      readSettings,
+      fetchFn: opts.fetchFn,
+    }),
     readFocusSession: createFocusSessionReader(
       env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`,
       opts.fetchFn,

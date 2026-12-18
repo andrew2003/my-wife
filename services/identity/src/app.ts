@@ -1009,6 +1009,17 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return { ok: true, data: { closed } };
   });
 
+  /**
+   * Internal: the ids of active accounts, for jobs of other services (the monitor late-start
+   * check). The gateway never forwards a client header, so a request that carries the marker
+   * came from a service, not from a browser.
+   */
+  app.get("/internal/users", async (req, reply) => {
+    if (!req.headers["x-internal-service"]) return fail(reply, 403, "identity.forbidden");
+    const users = await store.listUsersByState("active");
+    return { ok: true, data: { userIds: users.map((u) => u.id) } };
+  });
+
   /** Internal: the gateway verifies every request's session through this. */
   app.post("/sessions/verify", async (req, reply) => {
     const token = String((req.body as { token?: string } | undefined)?.token ?? "");

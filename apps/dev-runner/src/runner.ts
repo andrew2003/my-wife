@@ -25,6 +25,8 @@ import {
   createApp as monitor,
   createFocusSessionReader,
   createAccountStandingReader,
+  createMonitoredBlocksReader,
+  createUserIdsReader,
   createSessionFaultsReader,
   createSessionOutcomeReader,
   createSettingsReader as createMonitorSettingsReader,
@@ -414,6 +416,14 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
               () => urls.identity,
               () => urls.rules,
             ),
+          listMonitoredBlocks:
+            opts.monitor?.listMonitoredBlocks ??
+            createMonitoredBlocksReader({
+              scheduleUrl: () => urls.schedule,
+              listUserIds: createUserIdsReader(() => urls.identity),
+              readSettings:
+                opts.monitor?.readSettings ?? createMonitorSettingsReader(() => urls.identity),
+            }),
           publish: publishVia(opts.monitor?.publish),
         };
         deps = withPublish;
