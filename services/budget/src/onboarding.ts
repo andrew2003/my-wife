@@ -244,6 +244,23 @@ export interface FundingRecord {
   sourceLeg?: { bankAccountId: string; occurredAt: string };
 }
 
+/**
+ * Whether the funding receipts of one account in a cycle add up to `requiredVnd`; an account that
+ * needs nothing is always funded. A transfer split in several receipts counts once complete.
+ */
+export function isAccountFunded(
+  fundings: readonly Pick<FundingRecord, "cycleId" | "bankAccountId" | "amountVnd">[],
+  cycleId: string,
+  bankAccountId: string,
+  requiredVnd: number,
+): boolean {
+  if (requiredVnd === 0) return true;
+  const received = fundings
+    .filter((f) => f.cycleId === cycleId && f.bankAccountId === bankAccountId)
+    .reduce((sum, f) => sum + f.amountVnd, 0);
+  return received >= requiredVnd;
+}
+
 export type FundingSourceLeg = Pick<
   PendingLeg,
   "bankTransactionRef" | "bankAccountId" | "occurredAt"
@@ -835,15 +852,8 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (!r || r.cycle.id !== cycleId || r.cycle.state !== "awaiting_funds") {
       return "not_awaiting" as const;
     }
-    const funded = required.every(
-      (q) =>
-        q.requiredVnd === 0 ||
-        r.fundings.some(
-          (f) =>
-            f.cycleId === cycleId &&
-            f.bankAccountId === q.bankAccountId &&
-            f.amountVnd >= q.requiredVnd,
-        ),
+    const funded = required.every((q) =>
+      isAccountFunded(r.fundings, cycleId, q.bankAccountId, q.requiredVnd),
     );
     if (!funded) return "not_ready" as const;
     const from = r.cycle.firstDay;
@@ -1094,7 +1104,12 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     at: Date,
   ) {
     const r = this.records.get(userId);
-    if (!r || r.cycle.id !== cycleId || r.cycle.state !== "running") {
+    // Money moves between own accounts before the cycle opens too (MW-346).
+    if (
+      !r ||
+      r.cycle.id !== cycleId ||
+      (r.cycle.state !== "running" && r.cycle.state !== "awaiting_funds")
+    ) {
       return "not_running" as const;
     }
     for (const txn of txns) {

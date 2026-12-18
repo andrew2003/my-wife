@@ -280,6 +280,63 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     return true;
   }
 
+  /**
+   * Books a leg as an internal transfer when it is one: its memo names two declared own accounts,
+   * or a held opposite leg of another own account pairs with it (same amount, inside the match
+   * window). Returns false when it is neither, so the caller decides what the leg is.
+   */
+  async function bookOwnTransfer(
+    userId: string,
+    record: SampleBudgetRecord,
+    payload: EventEnvelope<"receipt.parsed">["payload"],
+    account: { id: string },
+    leg: PendingLeg,
+  ): Promise<boolean> {
+    const cycleId = record.cycle.id;
+    const bookTransfer = async (legs: { leg: PendingLeg; id: string }[]) => {
+      const txns = legs.map((l) => legTxn(l.leg, cycleId, null, l.id));
+      const result = await deps.store.recordInternalTransfer(userId, cycleId, txns, deps.now());
+      if (result !== "recorded") return;
+      for (const txn of txns) await announceTxn(userId, txn);
+    };
+
+    // A leg whose memo names two declared own accounts is an internal transfer on its own.
+    const named = parseInternalTransferMemo(payload.memo);
+    if (named) {
+      const from = record.accounts.find((a) => a.code.toUpperCase() === named.from);
+      const to = record.accounts.find((a) => a.code.toUpperCase() === named.to);
+      if (from && to && from.id !== to.id) {
+        const mine = payload.direction === "out" ? from.id : to.id;
+        if (account.id === mine) {
+          await bookTransfer([{ leg, id: deps.newId() }]);
+          return true;
+        }
+      }
+    }
+
+    // A held opposite leg of another own account completes the pair.
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const windowMinutes = matchWindowFromSettings(settings);
+    const ownIds = record.accounts.map((a) => a.id);
+    const asPair = (l: PendingLeg): PairLeg => ({
+      accountId: l.bankAccountId,
+      direction: l.direction,
+      amountVnd: l.amountVnd,
+      occurredAt: l.occurredAt,
+    });
+    const partner = record.pendingLegs.find((held) =>
+      leg.direction === "in"
+        ? isInternalTransferPair(asPair(held), asPair(leg), ownIds, windowMinutes)
+        : isInternalTransferPair(asPair(leg), asPair(held), ownIds, windowMinutes),
+    );
+    if (!partner) return false;
+    await bookTransfer([
+      { leg: partner, id: deps.newId() },
+      { leg, id: deps.newId() },
+    ]);
+    return true;
+  }
+
   async function onRefundOrTransfer(event: EventEnvelope): Promise<void> {
     if (event.type !== "receipt.parsed") return;
     const { payload } = event as EventEnvelope<"receipt.parsed">;
@@ -303,13 +360,17 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     const ref = payload.bankTransactionRef;
     if (record.anomalies.some((a) => a.bookAs && a.receipt.bankTransactionRef === ref)) return;
     if (record.cycle.state === "awaiting_funds") {
+      const hint = payload.bankAccountHint.trim().toUpperCase();
+      const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
+      if (!account || payload.amountVnd <= 0) return;
+      const leg = toLeg(payload, account.id);
+      // A transfer between own accounts is booked before the cycle opens as well, so neither
+      // account shows a gap (MW-346). A sending leg that no pair claims may still be a funding's.
+      if (await bookOwnTransfer(userId, record, payload, account, leg)) return;
       if (payload.direction === "in") {
         // Money returned for a purchase of this cycle that has a question and no booking yet.
-        const hint = payload.bankAccountHint.trim().toUpperCase();
-        const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
-        if (account && payload.amountVnd > 0) {
-          await bookAsRefund(event, record, toLeg(payload, account.id));
-        }
+        if (await bookAsRefund(event, record, leg)) return;
+        await deps.store.holdLeg(userId, leg);
         return;
       }
       await holdSendingLeg(userId, record, payload);
@@ -321,56 +382,13 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     const hint = payload.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
     if (!account || payload.amountVnd <= 0) return;
-    const cycleId = record.cycle.id;
     const leg = toLeg(payload, account.id);
 
-    const bookTransfer = async (legs: { leg: PendingLeg; id: string }[]) => {
-      const txns = legs.map((l) => legTxn(l.leg, cycleId, null, l.id));
-      const result = await deps.store.recordInternalTransfer(userId, cycleId, txns, deps.now());
-      if (result !== "recorded") return;
-      for (const txn of txns) await announceTxn(userId, txn);
-    };
-
-    // A leg whose memo names two declared own accounts is an internal transfer on its own.
-    const named = parseInternalTransferMemo(payload.memo);
     if (!running) {
-      if (!named) await bookAsRefund(event, record, leg);
+      if (!parseInternalTransferMemo(payload.memo)) await bookAsRefund(event, record, leg);
       return;
     }
-    if (named) {
-      const from = record.accounts.find((a) => a.code.toUpperCase() === named.from);
-      const to = record.accounts.find((a) => a.code.toUpperCase() === named.to);
-      if (from && to && from.id !== to.id) {
-        const mine = payload.direction === "out" ? from.id : to.id;
-        if (account.id === mine) {
-          await bookTransfer([{ leg, id: deps.newId() }]);
-          return;
-        }
-      }
-    }
-
-    // A held opposite leg of another own account completes the pair.
-    const settings = (await deps.readSettings?.(userId)) ?? {};
-    const windowMinutes = matchWindowFromSettings(settings);
-    const ownIds = record.accounts.map((a) => a.id);
-    const asPair = (l: PendingLeg): PairLeg => ({
-      accountId: l.bankAccountId,
-      direction: l.direction,
-      amountVnd: l.amountVnd,
-      occurredAt: l.occurredAt,
-    });
-    const partner = record.pendingLegs.find((held) =>
-      leg.direction === "in"
-        ? isInternalTransferPair(asPair(held), asPair(leg), ownIds, windowMinutes)
-        : isInternalTransferPair(asPair(leg), asPair(held), ownIds, windowMinutes),
-    );
-    if (partner) {
-      await bookTransfer([
-        { leg: partner, id: deps.newId() },
-        { leg, id: deps.newId() },
-      ]);
-      return;
-    }
+    if (await bookOwnTransfer(userId, record, payload, account, leg)) return;
 
     if (payload.direction === "in" && (await bookAsRefund(event, record, leg))) return;
 

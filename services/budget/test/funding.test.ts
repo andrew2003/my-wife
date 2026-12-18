@@ -156,6 +156,39 @@ describe("open cycle on funding (criterion 1)", () => {
   });
 });
 
+describe("a funding split in several receipts (MW-346)", () => {
+  const opened = (s: Setup) => s.published.filter((e) => e.type === "cycle.opened");
+
+  it("records a receipt below the required amount without opening the cycle", async () => {
+    const s = await seeded();
+    const t = firstPaid(s);
+    await fundAll(s, [t.bankAccountId]);
+    await s.funding(receipt({ memo: t.memo, ref: "half1", amount: t.requiredVnd - 400 }));
+    expect(s.store.get("u1")!.fundings.map((f) => f.amountVnd)).toContain(t.requiredVnd - 400);
+    expect(s.store.get("u1")!.cycle.state).toBe("awaiting_funds");
+    expect(opened(s)).toHaveLength(0);
+  });
+
+  it("opens the cycle once the receipts of an account add up to the required amount", async () => {
+    const s = await seeded();
+    const t = firstPaid(s);
+    await fundAll(s, [t.bankAccountId]);
+    await s.funding(receipt({ memo: t.memo, ref: "half1", amount: t.requiredVnd - 400 }));
+    await s.funding(receipt({ memo: t.memo, ref: "half2", amount: 400 }));
+    expect(s.store.get("u1")!.cycle.state).toBe("running");
+    expect(opened(s)).toHaveLength(1);
+  });
+
+  it("counts a repeated reference only once", async () => {
+    const s = await seeded();
+    const t = firstPaid(s);
+    await fundAll(s, [t.bankAccountId]);
+    await s.funding(receipt({ memo: t.memo, ref: "half1", amount: t.requiredVnd - 400 }));
+    await s.funding(receipt({ memo: t.memo, ref: "half1", amount: t.requiredVnd - 400 }));
+    expect(s.store.get("u1")!.cycle.state).toBe("awaiting_funds");
+  });
+});
+
 describe("funding receipt matching (criterion 2)", () => {
   const rows: {
     name: string;
@@ -166,7 +199,7 @@ describe("funding receipt matching (criterion 2)", () => {
   }[] = [
     { name: "exact amount", memo: (c) => c, amount: (r) => r, counts: true },
     { name: "more than required", memo: (c) => c, amount: (r) => r + 1, counts: true },
-    { name: "one VND short", memo: (c) => c, amount: (r) => r - 1, counts: false },
+    { name: "one VND short", memo: (c) => c, amount: (r) => r - 1, counts: true },
     { name: "zero amount", memo: (c) => c, amount: () => 0, counts: false },
     { name: "wrong code", memo: () => "MW-F-C01-NOPE", amount: (r) => r, counts: false },
     {

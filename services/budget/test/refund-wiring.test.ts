@@ -245,6 +245,61 @@ describe("refund of an original in an earlier cycle", () => {
   });
 });
 
+describe("internal transfer while the cycle awaits funds (MW-346)", () => {
+  const awaiting = async () => {
+    const s = await seeded();
+    s.store.get("u1")!.cycle.state = "awaiting_funds";
+    return s;
+  };
+  const refs = (s: S) =>
+    s.store
+      .get("u1")!
+      .transactions.map((t) => [t.bankTransactionRef, t.transactionType, t.categoryId]);
+  const OUT_FIRST = [
+    leg({ ref: "x1", amount: 500_000, direction: "out", hint: "MAIN" }),
+    leg({ ref: "x2", amount: 500_000, direction: "in", hint: "SAV", at: "2026-03-05T10:20:00Z" }),
+  ];
+
+  it.each([
+    { name: "out leg first", order: [0, 1] },
+    { name: "in leg first", order: [1, 0] },
+  ])("books both legs of a pair: $name", async ({ order }) => {
+    const s = await awaiting();
+    for (const i of order) await s.handle(OUT_FIRST[i]!);
+    expect(refs(s).sort()).toEqual([
+      ["x1", "internal_transfer", null],
+      ["x2", "internal_transfer", null],
+    ]);
+    const rec = s.store.get("u1")!;
+    expect(rec.pendingLegs).toHaveLength(0);
+    expect(rec.cycle.state).toBe("awaiting_funds");
+    expect(rec.incomePool).toHaveLength(0);
+  });
+
+  it("books a leg with the MW-DC memo at once", async () => {
+    const s = await awaiting();
+    await s.handle(
+      leg({ ref: "x1", amount: 500_000, direction: "out", hint: "MAIN", memo: "MW-DC-MAIN-SAV" }),
+    );
+    expect(refs(s)).toEqual([["x1", "internal_transfer", null]]);
+  });
+
+  it("holds an unpaired leg and books nothing", async () => {
+    const s = await awaiting();
+    await s.handle(OUT_FIRST[1]!);
+    const rec = s.store.get("u1")!;
+    expect(rec.transactions).toHaveLength(0);
+    expect(rec.pendingLegs.map((l) => l.bankTransactionRef)).toEqual(["x2"]);
+  });
+
+  it("does not pair legs that differ in amount", async () => {
+    const s = await awaiting();
+    await s.handle(OUT_FIRST[0]!);
+    await s.handle(leg({ ref: "x3", amount: 499_000, direction: "in", hint: "SAV" }));
+    expect(s.store.get("u1")!.transactions).toHaveLength(0);
+  });
+});
+
 describe("internal transfer wiring (criterion 2)", () => {
   const noCategoryChange = (s: S) =>
     expect(getCategoryBalances(s.store.get("u1")!).every((b) => b.spentVnd === 0)).toBe(true);

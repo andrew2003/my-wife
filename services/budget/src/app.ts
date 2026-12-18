@@ -70,6 +70,7 @@ import { validatePlan } from "./plan-checks";
 import { buildPlannedTransferList, isPlanSigned, type BankDestination } from "./transfer-list";
 import {
   createOnboardingHandler,
+  isAccountFunded,
   MemorySampleBudgetStore,
   type SampleBudgetStore,
   timeZoneFrom,
@@ -176,7 +177,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     return !!record?.fundings.some((f) => f.bankTransactionRef === payload.bankTransactionRef);
   };
   app.decorate("onTestRead", createTestReadHandler({ store, now }));
-  app.decorate("onReceiptParsed", async (event: EventEnvelope) => {
+  const handleParsedReceipt = async (event: EventEnvelope) => {
     await confirmAccount(event);
     await fundAccount(event);
     // A funding receipt is already in the ledger of fundings; booking it again as a transfer
@@ -189,6 +190,12 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     await recordRefundOrTransfer(event);
     await detectPenaltyWithdrawal(event);
     await keepUnbooked(event);
+  };
+  app.decorate("onReceiptParsed", async (event: EventEnvelope) => {
+    await handleParsedReceipt(event);
+    // A funding or sending-leg mail can arrive after the weekly balance check ran: the gap it
+    // caused is evaluated again (MW-346). Declared below; it runs only once the app is built.
+    await balanceCheck.recheck(event.userId, now());
   });
   const announceResolution = createResolutionAnnouncer({
     store,
@@ -857,15 +864,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         code: account.code,
         requiredVnd: t.requiredVnd,
         memo: t.memo,
-        // Same rule as the cycle opening: nothing to transfer, or a receipt covering the amount.
-        funded:
-          t.requiredVnd === 0 ||
-          record.fundings.some(
-            (f) =>
-              f.cycleId === record.cycle.id &&
-              f.bankAccountId === t.bankAccountId &&
-              f.amountVnd >= t.requiredVnd,
-          ),
+        // Same rule as the cycle opening: nothing to transfer, or receipts covering the amount.
+        funded: isAccountFunded(record.fundings, record.cycle.id, t.bankAccountId, t.requiredVnd),
         ...(destination && t.requiredVnd > 0
           ? {
               qrPayload: buildTransferQr(
