@@ -79,15 +79,15 @@ opens at step 4. `http://localhost:4100/demo-login/commitment` signs in `commitm
 which also has step 4 done (two made-up accounts whose test receipt was read) and opens at step 5.
 All of the following is made up:
 
-| Field (step 4)                       | Value                                  |
-| ------------------------------------ | -------------------------------------- |
-| Forwarding address                   | `u-7f3k9@in.mywife.example`            |
-| Gmail confirmation code              | `482 913 771`                          |
-| Bank sender address                  | `alerts@bank.example.test`             |
-| DKIM domain of the sender map        | `bank.example.test`                    |
-| Bank BIN (reserved test value)       | `970400`                               |
-| Account numbers, penalty, spending   | for example `9990001111`, `9990002222` |
-| Account holder, mail subject keyword | `NGUYEN VAN MAU`, `Balance change`     |
+| Field (step 4)                        | Value                                  |
+| ------------------------------------- | -------------------------------------- |
+| Forwarding address                    | `u-7f3k9@in.mywife.example`            |
+| Gmail confirmation code               | `482 913 771`                          |
+| Bank sender address                   | `alerts@bank.example.test`             |
+| DKIM domain of the sender map         | `bank.example.test`                    |
+| Bank BIN (Vietcombank, from the list) | `970436`                               |
+| Account numbers, penalty, spending    | for example `9990001111`, `9990002222` |
+| Account holder, mail subject keyword  | `NGUYEN VAN MAU`, `Balance change`     |
 
 After saving the two accounts and starting the test check, open
 `http://127.0.0.1:4101/bank/test-receipt` in another tab: the made-up bank mail arrives, passes DKIM
