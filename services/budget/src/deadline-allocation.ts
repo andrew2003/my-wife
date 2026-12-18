@@ -58,6 +58,23 @@ function cycleViewFor(
   return endedViewOf(record, t.cycleId);
 }
 
+/** Pure: whether the current cycle still has an unknown expense waiting for its category. */
+export function hasOpenUnknownExpense(record: Pick<SampleBudgetRecord, "cycle" | "anomalies">) {
+  return record.anomalies.some((a) => a.cycleId === record.cycle.id && a.state === "open");
+}
+
+/**
+ * Pure: whether the current cycle must wait before it closes: an open unknown expense, or money
+ * waiting for a category (spec 10 section 3). Each ends at its own deadline.
+ */
+export function hasOpenUnknownSpend(record: SampleBudgetRecord): boolean {
+  const cycleId = record.cycle.id;
+  return (
+    hasOpenUnknownExpense(record) ||
+    record.transactions.some((t) => t.cycleId === cycleId && canBeAllocated(record, t))
+  );
+}
+
 /**
  * Pure: whether the deadline can ever book `t`: it awaits a category, its cycle takes bookings and
  * has a `want` category. A `closing` cycle is not closed while one of its own does.
