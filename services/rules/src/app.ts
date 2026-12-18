@@ -371,9 +371,10 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
   const readTimeZone = deps.readWeekCalendar
     ? async (userId: string) => (await deps.readWeekCalendar!(userId)).timeZone
     : undefined;
+  const weeklyStore = deps.weeklyPenaltyStore ?? new InMemoryWeeklyPenaltyStore();
   const weeklyPenalties = createWeeklyPenaltyService({
     faultStore,
-    weeklyStore: deps.weeklyPenaltyStore ?? new InMemoryWeeklyPenaltyStore(),
+    weeklyStore,
     penalties,
     readSettings: deps.readWeeklyPenaltySettings,
     readTimeZone: readTimeZone,
@@ -470,6 +471,25 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       contractId: p.contractId ?? null,
     }));
     return { ok: true, data: { penalties, suspendedTotalVnd } };
+  });
+
+  // Internal read for `budget` (history, ADR 0097): the stored result of each computed week,
+  // newest first. Only the facts the history shows; the inputs of the computation stay here.
+  app.get("/weekly-penalties", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const list = await weeklyStore.list(userId);
+    const weeks = [...list]
+      .sort((a, b) => b.firstDay.localeCompare(a.firstDay))
+      .map((w) => ({
+        weekId: w.weekId,
+        firstDay: w.firstDay,
+        points: w.points,
+        issuedVnd: w.issuedVnd,
+      }));
+    return { ok: true, data: { weeks } };
   });
 
   const FAULTS_DEFAULT_PAGE = 50;
