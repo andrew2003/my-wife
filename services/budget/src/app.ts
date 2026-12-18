@@ -4,6 +4,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import {
   AnswerUnknownExpenseRequestSchema,
   ApprovePlanRequestSchema,
+  CategoryWriteRequestSchema,
   CellEditRequestSchema,
   CycleWriteRequestSchema,
   SubmitBalanceSnapshotRequestSchema,
@@ -57,6 +58,8 @@ import {
   isBudgetSheetTab,
   type BudgetSheetTab,
 } from "./budget-sheet";
+import { applyCategoryWrite } from "./category-sheet";
+import { t } from "./i18n";
 import { applyCycleWrite, buildCycleSection, planIsLocked, planOf } from "./cycle-sheet";
 import { buildOverview, roundingFrom } from "./overview";
 import { buildCycleRead } from "./cycle-read";
@@ -839,6 +842,60 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         capped: result.capped,
         requested: result.requested,
         cycle: buildCycleSection(saved, at, rounding, timeZoneFrom(settings)),
+      },
+    };
+  });
+  // Category writes (B-27): set a field, add, delete, spread the rest. Caps and splits happen here.
+  app.post("/budget/sheet/categories", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const parsed = CategoryWriteRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const record = await store.find(userId);
+    if (!record) {
+      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+    }
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const rounding = roundingFrom(settings);
+    const outcome = applyCategoryWrite(record, parsed.data, {
+      roundingVnd: rounding,
+      newId: randomUUID,
+      newName: t("budget.sheet.new_category", config.uiLanguage),
+    });
+    if (outcome.status === "not_found") {
+      return reply.code(404).send({ ok: false, error: { code: "budget.category_not_found" } });
+    }
+    if (outcome.status === "error") {
+      return reply.code(409).send({ ok: false, error: { code: outcome.code } });
+    }
+    if (outcome.status === "rejected") {
+      const { reason, offer } = outcome;
+      const status = reason === "validation_failed" ? 400 : 409;
+      return reply.code(status).send({
+        ok: false,
+        error: {
+          code: `budget.${reason}`,
+          details: offer ? { reason, offer } : { reason },
+        },
+      });
+    }
+    const at = now();
+    if ((await store.applyPlanEdit(userId, outcome.edit, at)) !== "applied") {
+      return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
+    }
+    const saved = (await store.find(userId)) ?? record;
+    const sheet = buildBudgetSheet(saved, at, rounding, "categories", timeZoneFrom(settings));
+    return {
+      ok: true,
+      data: {
+        stored: outcome.stored,
+        capped: outcome.capped,
+        requested: outcome.requested,
+        rows: sheet.tabs.categories ?? [],
       },
     };
   });

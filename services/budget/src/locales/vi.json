@@ -20,5 +20,6 @@
   "budget.plan_check.category_name_empty": "Có một danh mục chưa có tên.",
   "budget.plan_check.plan_missing": "Kế hoạch chu kỳ chưa có tổng.",
   "budget.plan_check.invalid_amount": "Số tiền phải là số nguyên VND, từ 0 trở lên.",
-  "budget.plan_check.week_limits_exceed_total": "Tổng hạn mức các tuần là {actualVnd} VND, vượt tổng của chu kỳ là {expectedVnd} VND."
+  "budget.plan_check.week_limits_exceed_total": "Tổng hạn mức các tuần là {actualVnd} VND, vượt tổng của chu kỳ là {expectedVnd} VND.",
+  "budget.sheet.new_category": "Danh mục mới"
 }
