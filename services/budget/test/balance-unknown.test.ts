@@ -202,11 +202,11 @@ describe("balance check and an unknown purchase", () => {
     await s.app.close();
   });
 
-  it("counts one bank reference once however many receipts ask about it", async () => {
+  it("opens one question and counts the bank reference once however many receipts ask", async () => {
     const s = await setup();
     await s.arrive("r1", { bankTransactionRef: "same" });
     await s.arrive("r2", { bankTransactionRef: "same" });
-    expect(s.record().anomalies).toHaveLength(2);
+    expect(s.record().anomalies).toHaveLength(1);
     expect(await s.check(-AMOUNT_VND)).toEqual([]);
     await s.app.close();
   });
