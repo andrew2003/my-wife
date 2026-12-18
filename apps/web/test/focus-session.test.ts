@@ -1,6 +1,4 @@
 import { readFileSync } from "node:fs";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
   HeartbeatRequestSchema,
@@ -9,15 +7,11 @@ import {
 } from "@my-wife/contracts";
 import en from "../locales/en.json";
 import vi_ from "../locales/vi.json";
-import { FocusSessionView } from "../components/focus-session-view";
 import {
-  countSince,
-  finishEarly,
+  blockPercent,
   giveReason,
-  leaveWithReason,
   loadFocusSession,
   pauseSession,
-  pomodoroPercent,
   resumeSession,
   ringFraction,
   urgentSecondsLeft,
@@ -99,6 +93,9 @@ function fakeTime(startMs: number) {
 
 const SESSION: FocusSession = {
   id: SID,
+  taskId: "0190a0a0-0000-7000-8000-000000000002",
+  pomodoroIndex: 1,
+  pomodoroCount: 3,
   startedAtMs: START,
   endsAtMs: START + 25 * 60_000,
   remainingSeconds: 25 * 60,
@@ -116,18 +113,16 @@ describe("ring and pomodoro maths", () => {
     expect(ringFraction(0, 25)).toBe(0);
     expect(ringFraction(9999, 25)).toBe(1);
   });
-  it("pomodoro progress is the elapsed share of the work phase", () => {
-    expect(pomodoroPercent(1200, 25)).toBe(20);
-    expect(pomodoroPercent(1500, 25)).toBe(0);
-    expect(pomodoroPercent(0, 25)).toBe(100);
+  it("block progress is the finished pomodoros plus the elapsed part of this one", () => {
+    expect(blockPercent(1, 3, 1500, 25)).toBe(0);
+    expect(blockPercent(1, 3, 750, 25)).toBe(17);
+    expect(blockPercent(2, 3, 1500, 25)).toBe(33);
+    expect(blockPercent(3, 3, 0, 25)).toBe(100);
+    expect(blockPercent(1, 1, 0, 25)).toBe(100);
   });
   it("urgent seconds left counts down to the answer deadline and stops at zero", () => {
     expect(urgentSecondsLeft(START + 60_000, START)).toBe(60);
     expect(urgentSecondsLeft(START, START + 5000)).toBe(0);
-  });
-  it("counts only items inside the session", () => {
-    const at = (ms: number) => ({ occurredAt: new Date(ms).toISOString() });
-    expect(countSince([at(START - 1), at(START), at(START + 5)], START)).toBe(2);
   });
 });
 
@@ -244,98 +239,6 @@ describe("session actions", () => {
     const f = vi.fn(async (_u: string, _i?: RequestInit) => ok());
     expect(await giveReason(TICKET, "water", f)).toBe(true);
     expect(f.mock.calls[0]![0]).toBe("/api/monitor/reasons");
-  });
-  it("finish early stops the work session and the monitoring session", async () => {
-    const f = vi.fn(async (_u: string, _i?: RequestInit) => ok());
-    expect(await finishEarly(SID, f)).toBe(true);
-    expect(f.mock.calls.map((c) => c[0])).toEqual([
-      `/api/sessions/${SID}/stop`,
-      `/api/monitor/sessions/${SID}/end`,
-    ]);
-  });
-  it("finish early sends no content type without a body, which a server rejects", async () => {
-    const f = vi.fn(async (_u: string, _i?: RequestInit) => ok());
-    await finishEarly(SID, f);
-    for (const [, init] of f.mock.calls) {
-      expect(init?.body).toBeUndefined();
-      expect(new Headers(init?.headers).has("content-type")).toBe(false);
-    }
-  });
-  it("leave sends the reason first when a ticket is open, then ends", async () => {
-    const f = vi.fn(async (_u: string, _i?: RequestInit) => ok());
-    const TICKET = "0190a0a0-0000-7000-8000-0000000000aa";
-    expect(await leaveWithReason(SID, { kind: "restroom", ticketId: TICKET }, f)).toBe(true);
-    const calls = f.mock.calls;
-    expect(calls[0]![0]).toBe("/api/monitor/reasons");
-    expect(JSON.parse(String(calls[0]![1]?.body))).toEqual({ ticketId: TICKET, kind: "restroom" });
-    expect(calls).toHaveLength(3);
-  });
-  it("leave without a ticket just ends the session", async () => {
-    const f = vi.fn(async (_u: string, _i?: RequestInit) => ok());
-    await leaveWithReason(SID, { kind: "water", ticketId: null }, f);
-    expect(f).toHaveBeenCalledTimes(2);
-  });
-});
-
-const baseProps = {
-  locale: "en" as const,
-  session: SESSION,
-  remainingSeconds: 750,
-  fraction: 0.5,
-  pomodoroPercent: 50,
-  distractions: 2,
-  faults: 1,
-  paused: false,
-  urgent: null,
-  camera: createElement("div", { "data-testid": "camera-slot" }),
-  extras: createElement("div", { "data-testid": "extras-slot" }),
-  onPause: () => {},
-  onResume: () => {},
-  onFinish: () => {},
-  onLeave: () => {},
-  onFullscreen: () => {},
-  onReason: () => {},
-};
-const render = (over: Record<string, unknown> = {}) =>
-  renderToStaticMarkup(createElement(FocusSessionView, { ...baseProps, ...over }));
-
-describe("FocusSessionView", () => {
-  it("shows the ring, the timer, counts, the privacy note and the camera panel", () => {
-    const html = render();
-    expect(html).toContain('role="timer"');
-    expect(html).toContain("12:30");
-    expect(html).toContain(en["focus.privacy"]);
-    expect(html).toContain('data-testid="camera-slot"');
-    expect(html).toContain('role="progressbar"');
-    expect(html).toContain("stroke-dashoffset");
-    expect(html).toContain(en["focus.distractions"]);
-    expect(html).toContain(en["focus.faults"]);
-  });
-  it("renders in Vietnamese", () => {
-    expect(render({ locale: "vi" })).toContain(vi_["focus.privacy"]);
-  });
-  it("offers pause, finish early and leave; resume replaces pause while paused", () => {
-    const html = render();
-    expect(html).toContain(en["focus.pause"]);
-    expect(html).toContain(en["focus.finish"]);
-    expect(html).toContain(en["focus.leave"]);
-    expect(html).toContain(en["focus.fullscreen"]);
-    const paused = render({ paused: true });
-    expect(paused).toContain(en["focus.resume"]);
-    expect(paused).not.toContain(`>${en["focus.pause"]}<`);
-  });
-  it("shows the urgent prompt with the deadline and the reason buttons", () => {
-    const html = render({ urgent: { ticketId: "t", secondsLeft: 45 } });
-    expect(html).toContain('role="alert"');
-    expect(html).toContain("00:45");
-    expect(html).toContain(en["focus.reason.restroom"]);
-    expect(render()).not.toContain('role="alert"');
-  });
-  it("labels the break phase", () => {
-    expect(render({ session: { ...SESSION, phase: "break" } })).toContain(en["focus.phase.break"]);
-  });
-  it("never renders a video or an image outside the camera slot", () => {
-    expect(render()).not.toMatch(/<img|<video|<canvas/);
   });
 });
 

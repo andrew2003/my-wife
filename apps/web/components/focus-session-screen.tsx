@@ -1,17 +1,35 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { documentVisibility, followSessionClock, systemClock } from "../lib/countdown";
 import {
+  documentVisibility,
+  followSessionClock,
+  formatRemaining,
+  systemClock,
+} from "../lib/countdown";
+import { loadEndSoundSettings, createEndSound, type EndSound } from "../lib/end-sound";
+import {
+  finishEarlyTask,
+  focusState,
+  loadFocusBlock,
+  loadFocusSettings,
+  loadSummary,
+  logLine,
+  startSession,
+  stopWithReason,
+  type ActionId,
+  type FocusBlock,
+  type FocusSettings,
+  type LogLine,
+} from "../lib/focus-screen";
+import { loadFocusSwitches, saveFocusSwitches, type FocusSwitches } from "../lib/focus-switches";
+import {
+  blockPercent,
   findRunningSession,
-  finishEarly,
   giveReason,
-  leaveWithReason,
-  loadFaultCount,
   loadFocusSession,
   loadOpenTicket,
   pauseSession,
-  pomodoroPercent,
   resumeSession,
   ringFraction,
   urgentSecondsLeft,
@@ -20,57 +38,82 @@ import {
   type OpenTicket,
   type ReasonKind,
 } from "../lib/focus-session";
-import { translate, type Locale } from "../lib/i18n";
+import type { Locale } from "../lib/i18n";
+import { browserPipApi, openCountdownPip, type CountdownPip } from "../lib/pip";
 import { CameraMonitor } from "./camera-monitor";
-import { FocusSessionView } from "./focus-session-view";
-import { EndSoundToggle, PipToggle } from "./session-countdown";
-import { formatRemaining } from "../lib/countdown";
-import { EmptyState, ErrorState, Skeleton } from "./ui";
+import { FocusSessionView, type SignalValue, type SwitchId } from "./focus-session-view";
 
-/** How often the fault count and the urgent ticket are re-read, in milliseconds. */
+/** How often the summary and the urgent ticket are read again, in milliseconds. */
 const POLL_MS = 15_000;
 
-/** Loads the session, runs the server-clock countdown and wires every action. */
+/** Loads the block and its session, runs the server-clock countdown and wires every action. */
 export function FocusSessionScreen(props: {
   locale: Locale;
-  /** Empty when the screen was opened without one; the running session is looked up then. */
+  /** Empty when the screen was opened without one; the block and its session are looked up. */
   sessionId: string;
-  /** The task whose session to open, as linked from the schedule screen. */
+  /** The task whose session to open, as linked from Home and the schedule screen. */
   taskId?: string;
   heartbeatEverySeconds: number;
   forcedDelegate?: string;
 }) {
-  const { locale, taskId } = props;
-  const [sessionId, setSessionId] = useState(props.sessionId);
-  const [status, setStatus] = useState<"loading" | "ready" | "error" | "ended" | "none">("loading");
+  const { locale } = props;
+  const [status, setStatus] = useState<"loading" | "ready" | "error" | "empty">("loading");
+  const [settings, setSettings] = useState<FocusSettings | null>(null);
+  const [block, setBlock] = useState<FocusBlock | null>(null);
+  const [startAllowed, setStartAllowed] = useState(false);
   const [session, setSession] = useState<FocusSession | null>(null);
   const [remaining, setRemaining] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [distractions, setDistractions] = useState(0);
-  const [faults, setFaults] = useState<number | null>(null);
+  const [summary, setSummary] = useState<{
+    distractions: number;
+    faultPoints: number;
+    log: LogLine[];
+  } | null>(null);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   const [ticket, setTicket] = useState<OpenTicket | null>(null);
+  const [nowMs, setNowMs] = useState(() => systemClock.now());
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [leaveReason, setLeaveReason] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
-  const offsetRef = useRef(0);
+  const [switches, setSwitches] = useState<FocusSwitches>(loadFocusSwitches);
+  const [connection, setConnection] = useState<"stable" | "unstable">("stable");
+  const [camera, setCamera] = useState({
+    running: false,
+    modelReady: false,
+    presence: "present" as "present" | "away",
+  });
+  const [tabVisible, setTabVisible] = useState(true);
+  const pip = useRef<CountdownPip | null>(null);
+  const sound = useRef<EndSound | null>(null);
 
-  const show = useCallback((s: FocusSession) => {
-    offsetRef.current = s.serverOffsetMs;
-    setSession(s);
-    setStatus(s.phase === "done" ? "ended" : "ready");
-    // A pause that is over, also one that ran out on its own, leaves the paused state.
-    if (!s.pause) setPaused(false);
-  }, []);
+  const show = useCallback((s: FocusSession) => setSession(s), []);
 
   const load = useCallback(async () => {
-    if (sessionId === "") {
-      const found = await findRunningSession(taskId ?? null, new Date(systemClock.now()));
-      if (found.status === "found") return setSessionId(found.sessionId);
-      return setStatus(found.status);
+    const loaded = await loadFocusSettings();
+    setSettings(loaded);
+    let current: FocusSession | null = null;
+    if (props.sessionId !== "") {
+      current = await loadFocusSession(props.sessionId);
+      if (!current) return setStatus("error");
     }
-    const s = await loadFocusSession(sessionId);
-    if (!s) return setStatus("error");
-    show(s);
-  }, [sessionId, taskId, show]);
+    const found = await loadFocusBlock(
+      current?.taskId ?? props.taskId ?? null,
+      new Date(systemClock.now()),
+      loaded,
+    );
+    if (found.status !== "ready") return setStatus(found.status);
+    if (!current) {
+      const running = await findRunningSession(found.block.taskId, new Date(systemClock.now()));
+      if (running.status === "error") return setStatus("error");
+      if (running.status === "found") {
+        current = await loadFocusSession(running.sessionId);
+        if (!current) return setStatus("error");
+      }
+    }
+    setBlock(found.block);
+    setStartAllowed(found.startAllowed);
+    setSession(current);
+    setStatus("ready");
+  }, [props.sessionId, props.taskId]);
 
   useEffect(() => {
     void load();
@@ -78,28 +121,39 @@ export function FocusSessionScreen(props: {
 
   // The ring and the number come from the server's clock, never from counted ticks.
   useEffect(() => {
-    if (!session) return;
+    if (!session || session.phase === "done") return;
     const c = followSessionClock({
       session,
-      read: () => loadFocusSession(sessionId),
+      read: () => loadFocusSession(session.id),
       onChange: show,
       onTick: setRemaining,
       visibility: documentVisibility,
     });
     return c.stop;
-  }, [session, sessionId, show]);
+  }, [session, show]);
 
+  const readSummary = useCallback(
+    async (id: string) => {
+      const data = await loadSummary(id);
+      setSummaryFailed(data === null);
+      if (!data || !settings) return;
+      setSummary({
+        distractions: data.distractionCount,
+        faultPoints: data.faultPoints,
+        log: data.log.map((e) => logLine(e, locale, settings.timeZone)).reverse(),
+      });
+    },
+    [locale, settings],
+  );
+
+  const sessionId = session?.id ?? null;
+  const ended = session?.phase === "done";
   useEffect(() => {
-    if (!session) return;
+    if (!sessionId || !settings) return;
     let alive = true;
     const poll = async () => {
-      const [count, open] = await Promise.all([
-        loadFaultCount(session.startedAtMs),
-        loadOpenTicket(),
-      ]);
-      if (!alive) return;
-      setFaults(count);
-      setTicket(open);
+      const [open] = await Promise.all([loadOpenTicket(), readSummary(sessionId)]);
+      if (alive) setTicket(ended ? null : open);
     };
     void poll();
     const id = setInterval(() => void poll(), POLL_MS);
@@ -107,111 +161,216 @@ export function FocusSessionScreen(props: {
       alive = false;
       clearInterval(id);
     };
-  }, [session]);
+  }, [sessionId, settings, ended, readSummary]);
 
-  const finish = async (run: () => Promise<boolean>) => {
-    const ok = await run();
-    if (ok) setStatus("ended");
-    else setNotice(translate(locale, "focus.action_failed"));
-  };
+  // The prompt counts seconds on the server clock, which the session read measured.
+  useEffect(() => {
+    if (!ticket) return;
+    const id = setInterval(() => setNowMs(systemClock.now()), 1000);
+    return () => clearInterval(id);
+  }, [ticket]);
 
-  const pick = (kind: ReasonKind) => {
-    if (leaveOpen) {
-      void finish(() => leaveWithReason(sessionId, { kind, ticketId: ticket?.ticketId ?? null }));
-      setLeaveOpen(false);
+  useEffect(() => {
+    const onChange = () => setTabVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+
+  // End sound: scheduled on the audio clock at the server end time.
+  useEffect(() => {
+    sound.current = createEndSound({ settings: loadEndSoundSettings() });
+    return () => sound.current?.cancel();
+  }, []);
+  useEffect(() => {
+    if (!session || session.phase !== "work" || session.pause || !switches.sound) {
+      return sound.current?.cancel();
+    }
+    sound.current?.schedule(session.endsAtMs, {
+      now: () => systemClock.now() + session.serverOffsetMs,
+    });
+  }, [session, switches.sound]);
+
+  // Floating window: opened from the Start click, closed with the session.
+  const running = session !== null && session.phase !== "done";
+  useEffect(() => {
+    pip.current?.update(formatRemaining(remaining));
+  }, [remaining]);
+  useEffect(() => {
+    if (running && switches.pip && !pip.current) {
+      void openCountdownPip(browserPipApi(), {
+        title: "",
+        onClose: () => {
+          pip.current = null;
+        },
+      }).then((opened) => {
+        if (!opened) return;
+        pip.current = opened;
+        opened.update(formatRemaining(remaining));
+      });
+    }
+    if ((!running || !switches.pip) && pip.current) pip.current.close();
+  }, [running, switches.pip]);
+  useEffect(() => () => pip.current?.close(), []);
+
+  useEffect(() => {
+    const onChange = () =>
+      setSwitches((s) => ({ ...s, fullscreen: document.fullscreenElement !== null }));
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  const setSwitch = (id: SwitchId, on: boolean) => {
+    if (id === "fullscreen") {
+      if (on) void document.documentElement.requestFullscreen?.();
+      else if (document.fullscreenElement) void document.exitFullscreen();
       return;
     }
-    if (ticket) {
-      void giveReason(ticket.ticketId, kind).then((ok) =>
-        ok ? setTicket(null) : setNotice(translate(locale, "focus.action_failed")),
+    const next = { ...switches, [id]: on };
+    setSwitches(next);
+    saveFocusSwitches(typeof localStorage === "undefined" ? undefined : localStorage, next);
+  };
+
+  /** Reads the session again after it was stopped, so the ended state comes from the server. */
+  const refresh = async (id: string) => {
+    const fresh = await loadFocusSession(id);
+    if (fresh) show(fresh);
+    else setNotice("focus.action_failed");
+  };
+
+  const changeClock = (change: Promise<ClockChange>) =>
+    void change.then((res) => {
+      if (!res.ok) return setNotice(res.messageKey);
+      setNotice(null);
+      show(res.session);
+    });
+
+  const startNew = async () => {
+    if (!block) return;
+    const res = await startSession(block.taskId);
+    if (!res.ok) return setNotice(res.messageKey);
+    setNotice(null);
+    setTicket(null);
+    setSummary(null);
+    show(res.session);
+  };
+
+  const onAction = (action: ActionId) => {
+    // Any press is a user gesture: it allows the sound to play later.
+    void sound.current?.unlock();
+    setNotice(null);
+    if (action === "start" || action === "restart") return void startNew();
+    if (action === "leave") return setLeaveOpen(true);
+    if (!session) return;
+    if (action === "pause") return changeClock(pauseSession(session.id));
+    if (action === "resume") {
+      // A pomodoro break ends with the next pomodoro; a user pause ends with a resume.
+      if (session.phase === "break") return void startNew();
+      return changeClock(resumeSession(session.id));
+    }
+    if (action === "finish" && block) {
+      void finishEarlyTask(block.taskId).then((ok) =>
+        ok ? refresh(session.id) : setNotice("focus.action_failed"),
       );
     }
   };
 
-  const changeClock = (change: Promise<ClockChange>, pausedAfter: boolean) =>
-    void change.then((res) => {
-      if (!res.ok) return setNotice(translate(locale, res.messageKey));
-      show(res.session);
-      setPaused(pausedAfter);
+  const sendLeave = () => {
+    if (!session || leaveReason.trim() === "") return;
+    // The contract keeps the reason kind only; the words stay on this screen.
+    void stopWithReason(session.id, "other").then((ok) => {
+      if (!ok) return setNotice("focus.action_failed");
+      setLeaveOpen(false);
+      setLeaveReason("");
+      return refresh(session.id);
     });
+  };
 
-  if (status === "none") {
-    return <EmptyState title={translate(locale, "focus.empty")} />;
-  }
-  if (status === "loading") return <Skeleton label={translate(locale, "focus.loading")} />;
-  if (status === "error" || !session) {
-    return (
-      <ErrorState
-        title={translate(locale, "focus.error")}
-        retryLabel={translate(locale, "focus.retry")}
-        onRetry={() => {
-          setStatus("loading");
-          void load();
-        }}
-      />
-    );
-  }
-  if (status === "ended") {
-    return <p role="status">{translate(locale, "focus.ended")}</p>;
-  }
+  const pickReason = (kind: ReasonKind) => {
+    if (!ticket) return;
+    void giveReason(ticket.ticketId, kind).then((ok) => {
+      if (!ok) return setNotice("focus.action_failed");
+      setTicket(null);
+      if (session) void readSummary(session.id);
+    });
+  };
+
+  const away = ticket !== null && running;
+  const state = focusState({ session, away });
+  const reduced = settings !== null && settings.supervision !== "full";
+  const workMinutes = session?.durationMinutes ?? settings?.workMinutes ?? 25;
+  const shownRemaining = session && !ended ? remaining : workMinutes * 60;
+  const idleBlock = block ?? { pomodoroIndex: 1, pomodoroCount: 1 };
+  const index = session?.pomodoroIndex ?? idleBlock.pomodoroIndex;
+  const count = session?.pomodoroCount ?? idleBlock.pomodoroCount;
+  const camLive = running && camera.running;
+  const presence: SignalValue =
+    !camLive || !camera.modelReady ? "unknown" : camera.presence === "present" ? "yes" : "no";
 
   return (
-    <>
-      <FocusSessionView
-        locale={locale}
-        session={session}
-        remainingSeconds={remaining}
-        fraction={ringFraction(remaining, session.durationMinutes)}
-        pomodoroPercent={pomodoroPercent(remaining, session.durationMinutes)}
-        distractions={distractions}
-        faults={faults}
-        paused={paused}
-        urgent={
-          ticket
-            ? {
-                ticketId: ticket.ticketId,
-                secondsLeft: urgentSecondsLeft(
-                  ticket.answerByMs,
-                  systemClock.now() + offsetRef.current,
-                ),
-              }
-            : null
-        }
-        leaveOpen={leaveOpen}
-        onPause={() => changeClock(pauseSession(sessionId), true)}
-        onResume={() => changeClock(resumeSession(sessionId), false)}
-        onFinish={() => void finish(() => finishEarly(sessionId))}
-        onLeave={() => setLeaveOpen(true)}
-        onCloseLeave={() => setLeaveOpen(false)}
-        onFullscreen={() => {
-          if (document.fullscreenElement) void document.exitFullscreen();
-          else void document.documentElement.requestFullscreen?.();
-        }}
-        onReason={pick}
-        extras={
-          <>
-            <PipToggle locale={locale} text={formatRemaining(remaining)} />
-            <EndSoundToggle
-              locale={locale}
-              endsAtMs={session.remainingSeconds > 0 ? session.endsAtMs : null}
-              paused={session.pause !== null}
-              serverOffsetMs={session.serverOffsetMs}
-            />
-          </>
-        }
-        camera={
+    <FocusSessionView
+      locale={locale}
+      status={status}
+      onRetry={() => {
+        setStatus("loading");
+        void load();
+      }}
+      state={state}
+      startAllowed={startAllowed}
+      block={block}
+      reducedMonitoring={reduced}
+      clockText={formatRemaining(shownRemaining)}
+      fraction={session && !ended ? ringFraction(remaining, workMinutes) : 1}
+      workMinutes={workMinutes}
+      pomodoroPercent={session ? blockPercent(index, count, remaining, workMinutes) : 0}
+      pomodoroText={`${index} / ${count}`}
+      distractions={summary?.distractions ?? 0}
+      faultPoints={summary?.faultPoints ?? 0}
+      summaryFailed={summaryFailed}
+      log={summary?.log ?? []}
+      urgent={
+        ticket && away
+          ? {
+              ticketId: ticket.ticketId,
+              signal: ticket.signal,
+              secondsLeft: urgentSecondsLeft(
+                ticket.answerByMs,
+                nowMs + (session?.serverOffsetMs ?? 0),
+              ),
+            }
+          : null
+      }
+      leaveOpen={leaveOpen}
+      leaveReason={leaveReason}
+      notice={notice}
+      connection={connection}
+      presence={presence}
+      tabOpen={running ? (tabVisible ? "yes" : "no") : "unknown"}
+      switches={switches}
+      cameraLive={camLive && !reduced}
+      camera={
+        running && session && !reduced ? (
           <CameraMonitor
+            embedded
             locale={locale}
-            sessionId={sessionId}
+            sessionId={session.id}
             heartbeatEverySeconds={props.heartbeatEverySeconds}
             forcedDelegate={props.forcedDelegate}
             // The end of the work phase starts a break even before the session is read again.
-            paused={paused || session.phase === "break" || remaining <= 0}
-            onEvents={(events) => setDistractions((n) => n + events.length)}
+            paused={session.pause !== null || session.phase === "break" || remaining <= 0}
+            onState={setCamera}
+            onHeartbeat={(ok) => setConnection(ok ? "stable" : "unstable")}
           />
-        }
-      />
-      {notice ? <p role="status">{notice}</p> : null}
-    </>
+        ) : null
+      }
+      onAction={onAction}
+      onLeaveReason={setLeaveReason}
+      onSendLeave={sendLeave}
+      onCancelLeave={() => {
+        setLeaveOpen(false);
+        setLeaveReason("");
+      }}
+      onReason={pickReason}
+      onSwitch={setSwitch}
+    />
   );
 }

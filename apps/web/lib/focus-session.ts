@@ -1,9 +1,9 @@
 import {
-  ListFaultsResponseSchema,
   OpenReasonTicketResponseSchema,
   PauseSessionResponseSchema,
   ReasonKindSchema,
   ResumeSessionResponseSchema,
+  type TicketSignal,
 } from "@my-wife/contracts";
 import type { z } from "zod";
 import { loadTimeZone } from "./budget-overview";
@@ -26,6 +26,10 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 /** A running focus session as the screen needs it; times are UTC ms. */
 export interface FocusSession extends SessionClock {
   id: string;
+  taskId: string;
+  /** 1-based pomodoro of the block this session is, and how many the block holds (ADR 0092). */
+  pomodoroIndex: number;
+  pomodoroCount: number;
   startedAtMs: number;
   durationMinutes: number;
   phase: "work" | "break" | "done";
@@ -38,19 +42,24 @@ export function ringFraction(remainingSeconds: number, durationMinutes: number):
   return Math.min(1, Math.max(0, remainingSeconds / (durationMinutes * 60)));
 }
 
-/** Percentage of the work phase already elapsed. */
-export function pomodoroPercent(remainingSeconds: number, durationMinutes: number): number {
-  return Math.round((1 - ringFraction(remainingSeconds, durationMinutes)) * 100);
+/**
+ * Share of the whole block already done, 0 to 100: the finished pomodoros plus the elapsed part of
+ * this one. Without a session nothing has run.
+ */
+export function blockPercent(
+  pomodoroIndex: number,
+  pomodoroCount: number,
+  remainingSeconds: number,
+  durationMinutes: number,
+): number {
+  const elapsed = 1 - ringFraction(remainingSeconds, durationMinutes);
+  const done = (Math.max(1, pomodoroIndex) - 1 + elapsed) / Math.max(1, pomodoroCount);
+  return Math.round(Math.min(1, done) * 100);
 }
 
 /** Whole seconds left to answer an urgent prompt; never negative. */
 export function urgentSecondsLeft(deadlineMs: number, serverNowMs: number): number {
   return Math.max(0, Math.ceil((deadlineMs - serverNowMs) / 1000));
-}
-
-/** How many items happened at or after the session start. */
-export function countSince(items: { occurredAt: string }[], sinceMs: number): number {
-  return items.filter((i) => Date.parse(i.occurredAt) >= sinceMs).length;
 }
 
 export type RunningSession =
@@ -98,7 +107,7 @@ export async function findRunningSession(
   }
 }
 
-function toFocusSession(
+export function toFocusSession(
   view: NonNullable<Awaited<ReturnType<typeof readSessionView>>>,
   beforeMs: number,
   afterMs: number,
@@ -106,6 +115,9 @@ function toFocusSession(
   const breakMs = view.break ? Date.parse(view.break.endsAt) - Date.parse(view.break.startedAt) : 0;
   return {
     id: view.id,
+    taskId: view.taskId,
+    pomodoroIndex: view.pomodoroIndex,
+    pomodoroCount: view.pomodoroCount,
     startedAtMs: Date.parse(view.startedAt),
     durationMinutes: view.durationMinutes,
     phase: view.phase,
@@ -129,22 +141,6 @@ export async function loadFocusSession(
     });
     const view = await readSessionView(res);
     return view ? toFocusSession(view, before, clock.now()) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Faults recorded since the session began (read from the fault ledger). Null on failure. */
-export async function loadFaultCount(
-  sinceMs: number,
-  doFetch: FetchLike = fetch,
-): Promise<number | null> {
-  try {
-    const res = await doFetch("/api/faults", { cache: "no-store" });
-    if (!res.ok) return null;
-    const parsed = ListFaultsResponseSchema.safeParse(await res.json());
-    if (!parsed.success || !parsed.data.ok) return null;
-    return countSince(parsed.data.data.faults, sinceMs);
   } catch {
     return null;
   }
@@ -213,31 +209,6 @@ export const resumeSession = (
 export const giveReason = (ticketId: string, kind: ReasonKind, doFetch: FetchLike = fetch) =>
   post(doFetch, "/api/monitor/reasons", { ticketId, kind });
 
-/** Stops the work session, then ends monitoring. */
-export async function finishEarly(sessionId: string, doFetch: FetchLike = fetch): Promise<boolean> {
-  const stopped = await post(doFetch, `/api/sessions/${encodeURIComponent(sessionId)}/stop`);
-  const ended = await post(doFetch, `/api/monitor/sessions/${encodeURIComponent(sessionId)}/end`);
-  return stopped && ended;
-}
-
-export interface LeaveReason {
-  kind: ReasonKind;
-  /** Open reason ticket, when an urgent prompt exists; without one only the session ends. */
-  ticketId: string | null;
-}
-
-/** Leaving is allowed at any time; the reason is sent first so it counts. */
-export async function leaveWithReason(
-  sessionId: string,
-  reason: LeaveReason,
-  doFetch: FetchLike = fetch,
-): Promise<boolean> {
-  if (reason.ticketId) {
-    await post(doFetch, "/api/monitor/reasons", { ticketId: reason.ticketId, kind: reason.kind });
-  }
-  return finishEarly(sessionId, doFetch);
-}
-
 export interface OpenTicket {
   ticketId: string;
   /**
@@ -245,6 +216,8 @@ export interface OpenTicket {
    * silence deadline.
    */
   answerByMs: number;
+  /** What opened the ticket; the prompt names it. Absent on older tickets. */
+  signal: TicketSignal | null;
 }
 
 /** Reads the open urgent ticket, if any; no ticket and any failure both mean "none". */
@@ -255,7 +228,9 @@ export async function loadOpenTicket(doFetch: FetchLike = fetch): Promise<OpenTi
     const parsed = OpenReasonTicketResponseSchema.safeParse(await res.json());
     if (!parsed.success || !parsed.data.ok) return null;
     const t = parsed.data.data.ticket;
-    return t ? { ticketId: t.id, answerByMs: Date.parse(t.answerBy) } : null;
+    return t
+      ? { ticketId: t.id, answerByMs: Date.parse(t.answerBy), signal: t.signal ?? null }
+      : null;
   } catch {
     return null;
   }

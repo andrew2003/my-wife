@@ -21,6 +21,13 @@ export interface NavArea {
 /** Routes that belong to no area: sign-in and first-run flows with no navigation. */
 export const EXCLUDED_ROUTES: readonly string[] = ["/login", "/onboarding"];
 
+/** Screens that draw their own header instead of the top bar (the focus session, ADR 0023). */
+export const OWN_HEADER_ROUTES: readonly string[] = ["/schedule/focus", "/monitor"];
+
+export function hasOwnHeader(pathname: string): boolean {
+  return OWN_HEADER_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`));
+}
+
 /** Seven navigation areas. Every page route is in exactly one area or in EXCLUDED_ROUTES. */
 export const NAV_AREAS: readonly NavArea[] = [
   {

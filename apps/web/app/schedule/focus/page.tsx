@@ -1,14 +1,25 @@
-import { redirect } from "next/navigation";
+import { SETTINGS } from "@my-wife/contracts";
+import { FocusSessionScreen } from "../../../components/focus-session-screen";
+import { getRequestContext } from "../../../lib/request-context";
 
 export const dynamic = "force-dynamic";
 
-/** The focus session screen lives at `/monitor` until it moves to this path. */
+/** The focus session screen: `?taskId=` names the block, `?sessionId=` a session to reopen. */
 export default async function FocusPage({
   searchParams,
 }: {
-  searchParams: Promise<{ taskId?: string }>;
+  searchParams: Promise<{ sessionId?: string; taskId?: string }>;
 }) {
-  const { taskId } = await searchParams;
-  if (taskId) redirect(`/monitor?taskId=${encodeURIComponent(taskId)}`);
-  redirect("/monitor");
+  const { locale } = await getRequestContext();
+  const { sessionId, taskId } = await searchParams;
+  return (
+    <FocusSessionScreen
+      locale={locale}
+      sessionId={sessionId ?? ""}
+      taskId={taskId}
+      // The heartbeat interval is a registry default until the web reads the setting itself.
+      heartbeatEverySeconds={SETTINGS["monitor.heartbeat_interval_seconds"].default}
+      forcedDelegate={process.env.CAMERA_ANALYSIS_DELEGATE}
+    />
+  );
 }

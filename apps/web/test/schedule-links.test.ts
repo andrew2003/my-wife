@@ -19,6 +19,8 @@ describe("internal links of the schedule screen", () => {
   });
   it("sends the pages that are not built yet to the ones that exist today", () => {
     expect(read("app/schedule/sheet/page.tsx")).toContain('redirect("/schedule/timetable")');
-    expect(read("app/schedule/focus/page.tsx")).toContain('redirect("/monitor")');
+    // The focus screen lives at its own path now; the old /monitor path sends visitors there.
+    expect(read("app/schedule/focus/page.tsx")).toContain("FocusSessionScreen");
+    expect(read("app/monitor/page.tsx")).toContain("/schedule/focus");
   });
 });

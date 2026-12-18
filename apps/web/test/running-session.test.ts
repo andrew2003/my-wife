@@ -10,6 +10,7 @@ const redirect = vi.fn((to: string): never => {
   throw new Error(`redirect ${to}`);
 });
 vi.mock("next/navigation", () => ({ redirect: (to: string) => redirect(to) }));
+vi.mock("../lib/request-context", () => ({ getRequestContext: async () => ({ locale: "en" }) }));
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -158,7 +159,10 @@ describe("loadOpenTicket", () => {
     expect(await read({ ok: true, data: { ticket: { id: "k1", answerBy } } })).toEqual({
       ticketId: "k1",
       answerByMs: Date.parse(answerBy),
+      signal: null,
     });
+    const named = { id: "k2", answerBy, signal: "no_face" };
+    expect(await read({ ok: true, data: { ticket: named } })).toMatchObject({ signal: "no_face" });
   });
   it("is null without a ticket, on a refusal or on an off-contract answer", async () => {
     expect(await read({ ok: true, data: { ticket: null } })).toBeNull();
@@ -181,12 +185,25 @@ describe("focus screen without a session id", () => {
   });
 });
 
-describe("/schedule/focus", () => {
-  it("keeps the task on the way to the focus screen", async () => {
+describe("/schedule/focus and /monitor", () => {
+  it("/schedule/focus is the screen and hands the task and the session to it", async () => {
     const { default: FocusPage } = await import("../app/schedule/focus/page");
-    const open = (query: { taskId?: string }) =>
-      FocusPage({ searchParams: Promise.resolve(query) });
-    await expect(open({ taskId: "a:b" })).rejects.toThrow("redirect /monitor?taskId=a%3Ab");
-    await expect(open({})).rejects.toThrow(/^redirect \/monitor$/);
+    const el = await FocusPage({
+      searchParams: Promise.resolve({ taskId: "a:b", sessionId: "s" }),
+    });
+    expect(el.props).toMatchObject({ taskId: "a:b", sessionId: "s", locale: "en" });
+    const bare = await FocusPage({ searchParams: Promise.resolve({}) });
+    expect(bare.props).toMatchObject({ sessionId: "" });
+    expect(redirect).not.toHaveBeenCalled();
+  });
+  it("/monitor sends old links to /schedule/focus, keeping the task and the session", async () => {
+    const { default: MonitorPage } = await import("../app/monitor/page");
+    const open = (query: { taskId?: string; sessionId?: string }) =>
+      MonitorPage({ searchParams: Promise.resolve(query) });
+    await expect(open({ taskId: "a:b" })).rejects.toThrow("redirect /schedule/focus?taskId=a%3Ab");
+    await expect(open({ sessionId: "s1" })).rejects.toThrow(
+      "redirect /schedule/focus?sessionId=s1",
+    );
+    await expect(open({})).rejects.toThrow(/^redirect \/schedule\/focus$/);
   });
 });
