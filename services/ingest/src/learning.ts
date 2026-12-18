@@ -382,7 +382,7 @@ export async function handleTemplateReadResult(
   // The mail itself was read as a test transaction since this copy arrived.
   if (record.messageId) {
     const seen = await deps.store.findByMessageId(record.userId, record.messageId);
-    if (seen?.testRead) {
+    if (seen?.testRead && seen.id !== record.id) {
       await publishOwed(deps, seen);
       await saveDuplicate(deps, record, stepAt("deduplicate_message", "duplicate", now));
       return;

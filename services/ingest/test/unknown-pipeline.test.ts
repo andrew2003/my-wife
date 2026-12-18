@@ -209,3 +209,20 @@ describe("untrusted mail", () => {
     expect((await store.findById(r.receiptId))?.state).toBe("needs_confirmation");
   });
 });
+
+describe("a mail delivered again while its receipt waits for confirmation", () => {
+  it("creates no second receipt and emits nothing more", async () => {
+    const raw = await buildMail({ messageId: "again@bank.test", body: "unrecognised layout 1" });
+    const first = await processInbound({ toAddress: TO, raw }, deps, NOW);
+    if (first.state === "unknown_address") throw new Error("unknown address");
+    expect(first.state).toBe("needs_confirmation");
+    const eventsBefore = events.length;
+    const second = await processInbound({ toAddress: TO, raw }, deps, NOW);
+    expect(second).toMatchObject({ state: "duplicate" });
+    expect(events.length).toBe(eventsBefore);
+    const waiting = [...(store as unknown as { records: { state: string }[] }).records].filter(
+      (r) => r.state === "needs_confirmation",
+    );
+    expect(waiting).toHaveLength(1);
+  });
+});

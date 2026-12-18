@@ -61,6 +61,16 @@ export type ReceiptRecord = {
   pendingEvent?: EventEnvelope;
 };
 
+/**
+ * An unknown-layout mail that waits for a model read or the user. A redelivery of it must not
+ * make a second receipt. A parsed receipt kept as `needs_confirmation` only so a failed
+ * announcement can be retried carries no such step, so a redelivery still answers it.
+ */
+export const isWaitingUnknown = (r: ReceiptRecord): boolean =>
+  r.state === "needs_confirmation" &&
+  !r.testRead &&
+  (r.steps ?? []).some((s) => s.step === "fingerprint" && s.outcome === "unknown");
+
 export type PendingEvent = { userId: string; receiptId: string; event: EventEnvelope };
 
 /**
@@ -70,7 +80,7 @@ export type PendingEvent = { userId: string; receiptId: string; event: EventEnve
  */
 export interface IngestStore {
   /**
-   * Must match only `parsed`, `duplicate`, test-read or user-rejected receipts, never a mail
+   * Must match only `parsed`, an unknown-layout mail waiting for the user, `duplicate`, test-read or user-rejected receipts, never a mail
    * that was refused. A test-read receipt wins over the others.
    */
   findByMessageId(userId: string, messageId: string): Promise<ReceiptRecord | null>;
@@ -118,6 +128,7 @@ export class MemoryIngestStore implements IngestStore {
         r.messageId === messageId &&
         (r.testRead ||
           r.state === "parsed" ||
+          isWaitingUnknown(r) ||
           r.state === "duplicate" ||
           r.rejectReason === USER_REJECTED),
     );
