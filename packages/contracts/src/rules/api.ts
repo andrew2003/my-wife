@@ -14,6 +14,30 @@ export const SignContractResponseSchema = okOrError(
   z.object({ contract: CommitmentContractSchema }),
 );
 
+/**
+ * `GET /contracts/status`: the open cycle's contract. `state` `signed` carries the signed summary
+ * the web shows (thresholds, weekly cap and the one stored unlock condition); `unsigned` means the
+ * cycle is open and no contract is signed yet. `data` is null when no cycle has opened.
+ */
+const ContractStatusBaseSchema = z.object({
+  cycleId: IdSchema,
+  contractRequired: z.boolean(),
+  looseningLockedUntil: IsoDateTimeSchema.nullable(),
+});
+export const ContractStatusSchema = z.discriminatedUnion("state", [
+  ContractStatusBaseSchema.extend({
+    state: z.literal("signed"),
+    contractId: IdSchema,
+    signedAt: IsoDateTimeSchema,
+    thresholds: CommitmentContractSchema.shape.summary.shape.thresholds,
+    weeklyCapVnd: NonNegativeVndSchema,
+    penaltySavingsUnlock: CommitmentContractSchema.shape.summary.shape.penaltySavingsUnlock,
+  }),
+  ContractStatusBaseSchema.extend({ state: z.literal("unsigned"), contractId: z.null() }),
+]);
+export type ContractStatus = z.infer<typeof ContractStatusSchema>;
+export const ContractStatusResponseSchema = okOrError(ContractStatusSchema.nullable());
+
 /** `nextCursor` is opaque and null on the last page. */
 export const ListFaultsResponseSchema = okOrError(
   z.object({ faults: z.array(FaultEntrySchema), nextCursor: z.string().nullable().optional() }),
