@@ -83,6 +83,20 @@ describe("focus monitoring in the dev runner", () => {
     expect((await s.post(`/api/monitor/sessions/${sessionId}/end`)).statusCode).toBe(200);
   });
 
+  it("returns the end entries of a stopped session, not the session_ended fallback", async () => {
+    const s = await setup();
+    await s.beat();
+    await s.clock.advanceBy(4 * MIN);
+    expect((await s.post(`/api/sessions/${s.sessionId}/stop`)).statusCode).toBe(200);
+    expect((await s.post(`/api/monitor/sessions/${s.sessionId}/end`)).statusCode).toBe(200);
+    const res = await fetch(`${runner!.urls.monitor}/sessions/${s.sessionId}/summary`, {
+      headers: { "x-user-id": "u1" },
+    });
+    const kinds = ((await res.json()).data.log as { kind: string }[]).map((l) => l.kind);
+    expect(kinds).not.toContain("session_ended");
+    expect(kinds.at(-1)).toBe("finished_early");
+  });
+
   it("raises no fault during a schedule pause, and none after stopping while paused", async () => {
     const s = await setup();
     await s.beat();
