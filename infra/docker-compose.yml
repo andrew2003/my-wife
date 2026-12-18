@@ -80,6 +80,10 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       WEB_URL: ${WEB_URL:-http://localhost:3100}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      # Seals the stored user keys and tokens. Saving them is off without the master key.
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
+      SECRETS_KEY_ID: ${SECRETS_KEY_ID:-k1}
+      SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
   budget:
     <<: *service
     depends_on:
@@ -158,6 +162,8 @@ services:
       PORT: "4006"
       # Seals evidence files. Without the master key evidence uploads are refused.
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
+      SECRETS_KEY_ID: ${SECRETS_KEY_ID:-k1}
+      SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
   ai:
     <<: *service
     build: { context: .., dockerfile: services/ai/Dockerfile }
@@ -176,6 +182,8 @@ services:
       PORT: "4008"
       # Chat bots (ADR 0022): the key that seals their tokens and the address of their webhooks.
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
+      SECRETS_KEY_ID: ${SECRETS_KEY_ID:-k1}
+      SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
       WEB_URL: ${WEB_URL:-http://localhost:3100}
       # Web push (ADR 0069). Off while the keys are empty.
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
