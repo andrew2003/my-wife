@@ -75,11 +75,11 @@ export function BudgetPenaltiesView(props: BudgetPenaltiesViewProps) {
       <Steps data={data} t={t} />
       <FaultsCard {...props} data={data} t={t} text={text} />
       <WeeksCard {...props} data={data} t={t} text={text} />
-      <OverLimitCard data={data} t={t} text={text} />
-      <CatalogueCard data={data} t={t} text={text} />
+      <OverLimitCard data={data} t={t} text={text} onRetry={props.onRetry} />
+      <CatalogueCard data={data} t={t} text={text} onRetry={props.onRetry} />
       <div className="budget-pen-pair">
-        <RulesCard data={data} t={t} text={text} />
-        <RewardCard data={data} t={t} text={text} />
+        <RulesCard data={data} t={t} text={text} onRetry={props.onRetry} />
+        <RewardCard data={data} t={t} text={text} onRetry={props.onRetry} />
       </div>
     </div>
   );
@@ -89,6 +89,17 @@ interface Shared {
   data: PenaltiesData;
   t: T;
   text: (x: Text) => string;
+}
+
+/** The muted line of a section whose route failed alone (L-12). */
+function SectionRetry({ t, onRetry }: { t: T; onRetry: () => void }) {
+  return (
+    <p className="budget-note">
+      <button type="button" className="budget-link" onClick={onRetry}>
+        {t(`${P}.retry`)}
+      </button>
+    </p>
+  );
 }
 
 function Tiles({ data, text, t }: Shared) {
@@ -214,7 +225,7 @@ function FaultCardView(
 function AnswerForm(props: BudgetPenaltiesViewProps & Shared & { card: FaultCard }) {
   const { card, t, data } = props;
   const draft = props.drafts[card.id] ?? { reason: "", kind: null, files: [] };
-  const row = data.catalogue.find((r) => r.faultType === card.type);
+  const row = data.catalogue?.find((r) => r.faultType === card.type);
   const hint = answerHint(draft);
   const send = canSendAnswer(draft) && props.busyId === null;
   const error = props.errorKeys[card.id];
@@ -319,12 +330,16 @@ function AnswerForm(props: BudgetPenaltiesViewProps & Shared & { card: FaultCard
 
 function WeeksCard(props: BudgetPenaltiesViewProps & Shared) {
   const { data, t, text } = props;
-  const rows = penaltyRows(data.weeks.weeks, data.categoryNames, data.zone);
+  const rows = penaltyRows(data.weeks?.weeks ?? [], data.categoryNames, data.zone);
   return (
     <section className="budget-card budget-pen-card">
       <h2>{t(`${P}.weeks.title`)}</h2>
       <p className="budget-note">{t(`${P}.weeks.help`)}</p>
+      {data.weeks ? null : <SectionRetry t={t} onRetry={props.onRetry} />}
       <ScrollArea label={t(`${P}.weeks.list_label`)} maxHeight="320px" className="budget-pen-list">
+        {rows.length === 0 && data.weeks ? (
+          <p className="budget-note">{t(`${P}.weeks.empty`)}</p>
+        ) : null}
         {rows.map((row) => (
           <div key={row.key} className="budget-pen-row">
             <span className="budget-pen-row-text">
@@ -347,20 +362,26 @@ function WeeksCard(props: BudgetPenaltiesViewProps & Shared) {
   );
 }
 
-function OverLimitCard({ data, t, text }: Shared) {
+function OverLimitCard({ data, t, text, onRetry }: Shared & { onRetry: () => void }) {
   return (
     <section className="budget-card budget-pen-card">
       <h2>{t(`${P}.over.card_title`)}</h2>
       <p className="budget-note">{t(`${P}.over.help`)}</p>
+      {data.overLimit ? null : <SectionRetry t={t} onRetry={onRetry} />}
       <ScrollArea label={t(`${P}.over.list_label`)} maxHeight="240px" className="budget-pen-list">
-        {overLimitRows(data.overLimit).map((row) => (
+        {data.overLimit && data.overLimit.length === 0 ? (
+          <p className="budget-note">{t(`${P}.over.empty`)}</p>
+        ) : null}
+        {overLimitRows(data.overLimit ?? []).map((row) => (
           <div key={row.key} className="budget-pen-row">
             <span className="budget-pen-row-text">
               <span className="budget-pen-row-title">{text(row.title)}</span>
               <span className="budget-pen-row-sub">{text(row.sub)}</span>
             </span>
             {row.chip ? (
-              <span className="budget-pen-chip budget-pen-chip-ok">{text(row.chip)}</span>
+              <span className={`budget-pen-chip budget-pen-chip-${row.tone}`}>
+                {text(row.chip)}
+              </span>
             ) : null}
             <span className="budget-pen-amount">{row.amount}</span>
           </div>
@@ -370,17 +391,18 @@ function OverLimitCard({ data, t, text }: Shared) {
   );
 }
 
-function CatalogueCard({ data, t, text }: Shared) {
+function CatalogueCard({ data, t, text, onRetry }: Shared & { onRetry: () => void }) {
   return (
     <section className="budget-card budget-pen-card">
       <h2>{t(`${P}.catalogue.title`)}</h2>
       <p className="budget-note">{t(`${P}.catalogue.help`)}</p>
+      {data.catalogue ? null : <SectionRetry t={t} onRetry={onRetry} />}
       <ScrollArea
         label={t(`${P}.catalogue.list_label`)}
         maxHeight="360px"
         className="budget-pen-list"
       >
-        {catalogueRows(data.catalogue).map((row) => (
+        {catalogueRows(data.catalogue ?? []).map((row) => (
           <div key={row.key} className="budget-pen-cat">
             <span className="budget-pen-cat-name">{text(row.name)}</span>
             <span className="budget-pen-cat-col">
@@ -405,14 +427,26 @@ function CatalogueCard({ data, t, text }: Shared) {
   );
 }
 
-function RulesCard({ data, t, text }: Shared) {
-  const rules = ruleLines(data.contract, data.wantOrder, data.categoryNames, data.zone);
-  if (!rules) return null;
+function RulesCard({ data, t, text, onRetry }: Shared & { onRetry: () => void }) {
+  if (data.contractFailed)
+    return (
+      <section className="budget-card budget-pen-card budget-pen-rules">
+        <h2>{t(`${P}.rules.title`)}</h2>
+        <SectionRetry t={t} onRetry={onRetry} />
+      </section>
+    );
+  const rules = ruleLines(
+    data.contract,
+    data.currentRules,
+    data.wantOrder,
+    data.categoryNames,
+    data.zone,
+  );
   return (
     <section className="budget-card budget-pen-card budget-pen-rules">
       <div className="budget-card-head">
         <h2>{t(`${P}.rules.title`)}</h2>
-        <span className="budget-pen-chip budget-pen-chip-ok">{text(rules.signed)}</span>
+        <span className={`budget-pen-chip budget-pen-chip-${rules.tone}`}>{text(rules.chip)}</span>
       </div>
       {rules.lines.map((line) => (
         <div key={line.label.key} className="budget-pen-rule">
@@ -427,8 +461,14 @@ function RulesCard({ data, t, text }: Shared) {
   );
 }
 
-function RewardCard({ data, t, text }: Shared) {
-  if (!data.rewards) return null;
+function RewardCard({ data, t, text, onRetry }: Shared & { onRetry: () => void }) {
+  if (!data.rewards)
+    return (
+      <section className="budget-pen-reward">
+        <h2>{t(`${P}.reward.title`)}</h2>
+        <SectionRetry t={t} onRetry={onRetry} />
+      </section>
+    );
   const reward = rewardModel(data.rewards, data.categoryNames, data.zone);
   return (
     <section className="budget-pen-reward">

@@ -23,6 +23,7 @@ import {
   faultCard,
   filterCount,
   loadFaultList,
+  sortFaults,
   loadPenaltiesScreen,
   overLimitRows,
   penaltyRows,
@@ -267,7 +268,13 @@ const data: PenaltiesData = {
   overLimit: [overItem],
   catalogue,
   contract,
+  contractFailed: false,
   rewards,
+  currentRules: {
+    thresholds: [{ points: 6, amountVnd: 20_000 }],
+    weeklyCapVnd: 500_000,
+    unlock: { kind: "end_of_first_cycle_after_trial", value: "" },
+  },
   categoryNames: { [ID(20)]: "Entertainment" },
   wantOrder: [ID(21), ID(20)].filter((id) => id === ID(20)),
   zone: ZONE,
@@ -557,28 +564,51 @@ describe("derived rows", () => {
       "Screenshot of a meeting or work calendar with the time",
     );
     expect(row!.rule.key).toBe("budget.penalties.evidence_rule.late_start");
-    const rules = ruleLines(contract, [ID(20)], data.categoryNames, ZONE)!;
-    expect(words("en", rules.signed)).toBe("Per the commitment signed 16/11");
+    const rules = ruleLines(contract, data.currentRules, [ID(20)], data.categoryNames, ZONE);
+    expect(words("en", rules.chip)).toBe("Per the commitment signed 16/11");
     expect(rules.lines.map((l) => l.value.map((v) => words("en", v)).join(" · "))).toEqual([
       "3 points: 50.000 ₫ · 6 points: 100.000 ₫ · 10 points: 200.000 ₫",
       "200.000 ₫",
       "“Want” only: Entertainment",
       "On 31/03/2027",
     ]);
-    expect(
-      ruleLines(
-        { ...contract, state: "unsigned", contractId: null } as ContractStatus,
-        [],
-        {},
-        ZONE,
-      ),
-    ).toBeNull();
+    const unsigned = ruleLines(
+      { ...contract, state: "unsigned", contractId: null } as ContractStatus,
+      data.currentRules,
+      [],
+      {},
+      ZONE,
+    );
+    expect(words("en", unsigned.chip)).toBe("Not signed yet");
+    expect(unsigned.tone).toBe("late");
+    expect(unsigned.lines.map((l) => l.value.map((v) => words("en", v)).join(" · "))).toEqual([
+      "6 points: 20.000 ₫",
+      "500.000 ₫",
+      "“Want” categories only",
+      "At the end of the first cycle after the trial",
+    ]);
     const reward = rewardModel(rewards, data.categoryNames, ZONE);
     expect(words("en", reward.sentence)).toBe(
       "Clean streak: 20 of 28 days. At 28 days you unlock another 200.000 ₫ for the Entertainment category.",
     );
     expect(reward.percent).toBe(71);
     expect(words("en", reward.unlocked[0]!.text)).toBe("Reward unlocked on 22/11 (14 clean days)");
+  });
+});
+
+describe("fault order (L-12)", () => {
+  it("lists steps pending_reason, recorded, under_review, final, newest first inside a step", () => {
+    const f = (n: number, status: FaultEntry["status"], at: string) =>
+      fault({ id: ID(n), status, occurredAt: at });
+    const sorted = sortFaults([
+      f(1, "final", "2026-11-28T00:00:00.000Z"),
+      f(2, "under_review", "2026-11-20T00:00:00.000Z"),
+      f(3, "recorded", "2026-11-10T00:00:00.000Z"),
+      f(4, "recorded", "2026-11-12T00:00:00.000Z"),
+      f(5, "pending_reason", "2026-11-01T00:00:00.000Z"),
+      f(6, "final", "2026-11-29T00:00:00.000Z"),
+    ]);
+    expect(sorted.map((x) => x.id)).toEqual([ID(5), ID(4), ID(3), ID(2), ID(6), ID(1)]);
   });
 });
 
@@ -648,23 +678,31 @@ describe("loading (acceptance 4)", () => {
     ]);
   });
 
-  it("errors when a core route fails, hides the cards of an optional route, is empty with nothing", async () => {
-    expect(
-      (
-        await loadPenaltiesScreen(
-          { status: "all", week: null },
-          serve([], ["/api/penalties/weeks"]),
-        )
-      ).status,
-    ).toBe("error");
+  it("errors only when the fault list or summary fails, keeps the other sections, is empty with nothing", async () => {
     const partial = await loadPenaltiesScreen(
       { status: "all", week: null },
       serve([], ["/api/rewards", "/api/contracts/status"]),
     );
-    expect(partial.status === "ready" && [partial.data.rewards, partial.data.contract]).toEqual([
-      null,
-      null,
-    ]);
+    expect(
+      partial.status === "ready" && [
+        partial.data.rewards,
+        partial.data.contract,
+        partial.data.contractFailed,
+      ],
+    ).toEqual([null, null, true]);
+    for (const route of [
+      "/api/penalties/weeks",
+      "/api/penalties",
+      "/api/budget/over-limit",
+      "/api/faults/evidence-catalogue",
+    ]) {
+      const alone = await loadPenaltiesScreen({ status: "all", week: null }, serve([], [route]));
+      expect(alone.status).toBe("ready");
+    }
+    for (const route of ["/api/faults", "/api/faults/summary"])
+      expect(
+        (await loadPenaltiesScreen({ status: "all", week: null }, serve([], [route]))).status,
+      ).toBe("error");
     const none: Record<string, unknown> = {
       ...routes,
       "/api/faults/summary": { ...summary, total: 0 },
@@ -773,10 +811,50 @@ describe("the view (acceptance 2)", () => {
     expect(html({ data: { ...data, faults: [] } })).toContain("No faults in this state.");
   });
 
-  it("hides the rules and reward cards when their routes failed", () => {
-    const out = html({ data: { ...data, contract: null, rewards: null } });
-    expect(out).not.toContain("Penalty rules in force");
-    expect(out).not.toContain(">Reward<");
+  it("keeps a card with a Try again line when its route failed alone", () => {
+    const out = html({
+      data: {
+        ...data,
+        weeks: null,
+        overLimit: null,
+        catalogue: null,
+        contractFailed: true,
+        rewards: null,
+      },
+    });
+    for (const title of [
+      "Penalties by week",
+      "Over a category limit",
+      "Penalty rules in force",
+      ">Reward<",
+    ])
+      expect(out).toContain(title);
+    expect(out.match(/>Try again</g)?.length).toBe(5);
+  });
+
+  it("keeps the rules card with a late chip when unsigned, and draws the empty section lines", () => {
+    const out = html({
+      data: {
+        ...data,
+        contract: null,
+        weeks: { ...weeks, weeks: [] },
+        overLimit: [],
+      },
+    });
+    expect(out).toContain("Not signed yet");
+    expect(out).toContain('budget-pen-chip-late">Not signed yet');
+    expect(out).toContain("No week has closed with a penalty yet.");
+    expect(out).toContain("No category went over its limit.");
+    expect(out).not.toContain(">Try again<");
+  });
+
+  it("uses the suspended and penalty-debt chip texts", () => {
+    expect(en["budget.penalties.chip.suspended"]).toBe("Suspended during the trial");
+    const [row] = overLimitRows([
+      { ...overItem, penaltyDebt: true, deductedFromWeekFirstDay: null },
+    ]);
+    expect(words("en", row!.chip!)).toBe("Recorded as penalty debt");
+    expect(row!.tone).toBe("late");
   });
 });
 

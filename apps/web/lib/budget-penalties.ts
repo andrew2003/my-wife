@@ -91,6 +91,34 @@ async function readData<S extends z.ZodTypeAny>(
   return body && body.ok ? (body.data as (z.infer<S> & { ok: true })["data"]) : null;
 }
 
+/** Like `readData`, but tells a failed route from an `{ ok: true, data: null }` answer. */
+async function readSection<S extends z.ZodTypeAny>(
+  doFetch: FetchLike,
+  url: string,
+  schema: S,
+): Promise<{ ok: true; data: (z.infer<S> & { ok: true })["data"] } | { ok: false }> {
+  const body = (await getJson(doFetch, url, schema)) as { ok: boolean; data?: unknown } | null;
+  return body && body.ok
+    ? { ok: true, data: body.data as (z.infer<S> & { ok: true })["data"] }
+    : { ok: false };
+}
+
+/** The steps of a fault in the list, first to last (L-12). */
+const STEP_ORDER: Record<FaultStatus, number> = {
+  pending_reason: 0,
+  recorded: 1,
+  under_review: 2,
+  final: 3,
+};
+
+/** Faults by step (waiting for an answer first), newest first inside a step. */
+export function sortFaults(faults: FaultEntry[]): FaultEntry[] {
+  return [...faults].sort(
+    (a, b) =>
+      STEP_ORDER[a.status] - STEP_ORDER[b.status] || b.occurredAt.localeCompare(a.occurredAt),
+  );
+}
+
 export type FaultListResult = { ok: true; faults: FaultEntry[] } | { ok: false };
 
 /** Reads every fault of one filter, newest first; the route is paged, the list is not. */
@@ -111,20 +139,26 @@ export async function loadFaultList(
     cursor = data.nextCursor ?? null;
     if (!cursor) break;
   }
-  return { ok: true, faults };
+  return { ok: true, faults: sortFaults(faults) };
 }
 
 export interface PenaltiesData {
   summary: FaultSummary;
   faults: FaultEntry[];
-  weeks: WeeklyPenalties;
+  /** Null when `GET /api/penalties/weeks` or `GET /api/penalties` failed: the card shows "Try again". */
+  weeks: WeeklyPenalties | null;
   /** The earliest open penalty, or null when none is due. */
   due: PenaltyLedgerEntry | null;
-  overLimit: OverLimitItem[];
-  catalogue: EvidenceCatalogueRow[];
-  /** Null when the contract or the rewards cannot be read: those cards are then not drawn. */
+  /** Null when its route failed: the card shows "Try again". */
+  overLimit: OverLimitItem[] | null;
+  catalogue: EvidenceCatalogueRow[] | null;
+  /** Null when the route failed (`contractFailed`) or no cycle is open: the rules are then unsigned. */
   contract: ContractStatus | null;
+  contractFailed: boolean;
+  /** Null when the route failed: the card shows "Try again". */
   rewards: RewardProgress | null;
+  /** The settings behind the rules card while the cycle is unsigned. */
+  currentRules: CurrentRules;
   /** Category names of the running cycle, by id. */
   categoryNames: Record<string, string>;
   wantOrder: string[];
@@ -132,6 +166,32 @@ export interface PenaltiesData {
   /** The server's local day (summary.today): the service clock may be simulated, the browser's is not. */
   today: string;
   maxFileMb: number;
+}
+
+/** The penalty rules as the settings hold them now. */
+export interface CurrentRules {
+  thresholds: { points: number; amountVnd: number }[];
+  weeklyCapVnd: number;
+  unlock: { kind: "maturity_date" | "goal" | "end_of_first_cycle_after_trial"; value: string };
+}
+
+function currentRules(values: Record<string, unknown>): CurrentRules {
+  const cap = values["penalty.weekly_cap_vnd"];
+  const tiers = SETTINGS["fault.thresholds"].schema.safeParse(values["fault.thresholds"]);
+  const unlockSetting = SETTINGS["contract.penalty_savings_unlock"];
+  const parsed = unlockSetting.schema.safeParse(values["contract.penalty_savings_unlock"]);
+  const raw = parsed.success ? parsed.data : unlockSetting.default;
+  return {
+    thresholds: tiers.success ? tiers.data : SETTINGS["fault.thresholds"].default,
+    weeklyCapVnd:
+      typeof cap === "number" && cap >= 0 ? cap : SETTINGS["penalty.weekly_cap_vnd"].default,
+    unlock:
+      typeof raw === "string"
+        ? { kind: raw, value: "" }
+        : "date" in raw
+          ? { kind: "maturity_date", value: raw.date }
+          : { kind: "goal", value: formatVnd(raw.goalAmountVnd) },
+  };
 }
 
 export type PenaltiesResult =
@@ -167,14 +227,21 @@ export async function loadPenaltiesScreen(
     readData(doFetch, "/api/penalties", ListPenaltiesResponseSchema),
     readData(doFetch, "/api/budget/over-limit", OverLimitResponseSchema),
     readData(doFetch, "/api/faults/evidence-catalogue", EvidenceCatalogueResponseSchema),
-    readData(doFetch, "/api/contracts/status", ContractStatusResponseSchema),
+    readSection(doFetch, "/api/contracts/status", ContractStatusResponseSchema),
     readData(doFetch, "/api/rewards", RewardsResponseSchema),
     readData(doFetch, "/api/budget/overview", BudgetOverviewResponseSchema),
     readData(doFetch, "/api/settings", GetSettingsResponseSchema),
   ]);
-  if (!summary || !list.ok || !weeks || !ledger || !overLimit || !catalogue)
-    return { status: "error" };
-  if (summary.total === 0 && weeks.weeks.length === 0 && overLimit.items.length === 0)
+  // Only the fault list and its summary blank the tab; every other section fails alone (L-12).
+  if (!summary || !list.ok) return { status: "error" };
+  if (
+    summary.total === 0 &&
+    weeks &&
+    ledger &&
+    weeks.weeks.length === 0 &&
+    overLimit &&
+    overLimit.items.length === 0
+  )
     return { status: "empty" };
   const values = settings?.values ?? {};
   const zone = zoneOf(values["calendar.time_zone"]);
@@ -185,12 +252,14 @@ export async function loadPenaltiesScreen(
     data: {
       summary,
       faults: list.faults,
-      weeks,
-      due: earliestDue(ledger.penalties),
-      overLimit: overLimit.items,
-      catalogue: catalogue.rows,
-      contract,
+      weeks: weeks && ledger ? weeks : null,
+      due: ledger ? earliestDue(ledger.penalties) : null,
+      overLimit: overLimit ? overLimit.items : null,
+      catalogue: catalogue ? catalogue.rows : null,
+      contract: contract.ok ? contract.data : null,
+      contractFailed: !contract.ok,
       rewards,
+      currentRules: currentRules(values),
       categoryNames: Object.fromEntries(
         (overview?.categories ?? []).map((c) => [c.category.id, c.category.name]),
       ),
@@ -248,11 +317,11 @@ export interface Tiles {
 export function tiles(
   summary: FaultSummary,
   due: PenaltyLedgerEntry | null,
-  weeks: WeeklyPenalties,
+  weeks: WeeklyPenalties | null,
   zone: string,
 ): Tiles {
   const count = summary.counts.pending_reason;
-  const row = due?.weekFirstDay ? weeks.weeks.find((w) => w.firstDay === due.weekFirstDay) : null;
+  const row = due?.weekFirstDay ? weeks?.weeks.find((w) => w.firstDay === due.weekFirstDay) : null;
   const first = due?.weekFirstDay ?? row?.firstDay ?? null;
   return {
     waiting: { count, late: count > 0 },
@@ -276,7 +345,7 @@ export function tiles(
             }
           : null,
     },
-    fund: { value: formatVnd(weeks.paidTotalVnd) },
+    fund: { value: formatVnd(weeks?.paidTotalVnd ?? 0) },
   };
 }
 
@@ -551,6 +620,8 @@ export interface OverLimitRow {
   title: Text;
   sub: Text;
   chip: Text | null;
+  /** The recorded-as-debt chip uses the late colours. */
+  tone: "ok" | "late";
   amount: string;
 }
 
@@ -575,12 +646,15 @@ export function overLimitRows(items: OverLimitItem[]): OverLimitRow[] {
         code: i.shortCode,
       },
     },
-    chip: i.deductedFromWeekFirstDay
-      ? {
-          key: "budget.penalties.over.chip",
-          params: { range: rangeLabel(i.deductedFromWeekFirstDay) },
-        }
-      : null,
+    tone: i.penaltyDebt ? "late" : "ok",
+    chip: i.penaltyDebt
+      ? { key: "budget.penalties.over.chip_debt" }
+      : i.deductedFromWeekFirstDay
+        ? {
+            key: "budget.penalties.over.chip",
+            params: { range: rangeLabel(i.deductedFromWeekFirstDay) },
+          }
+        : null,
     amount: `−${formatVnd(i.deductionVnd)}`,
   }));
 }
@@ -622,25 +696,34 @@ export interface RuleLine {
   value: Text[];
 }
 
-/** The four lines of "Penalty rules in force"; null unless the contract of the cycle is signed. */
+/**
+ * The four lines of "Penalty rules in force". A signed cycle shows the signed summary; an
+ * unsigned one or no cycle shows the current settings under a late "Not signed yet" chip (L-12).
+ */
 export function ruleLines(
   contract: ContractStatus | null,
+  current: CurrentRules,
   wantOrder: string[],
   categoryNames: Record<string, string>,
   zone: string,
-): { signed: Text; lines: RuleLine[] } | null {
-  if (!contract || contract.state !== "signed") return null;
+): { chip: Text; tone: "ok" | "late"; lines: RuleLine[] } {
   const names = wantOrder.map((id) => categoryNames[id]).filter((n): n is string => !!n);
-  const unlock = contract.penaltySavingsUnlock;
+  const signed = contract && contract.state === "signed" ? contract : null;
+  const thresholds = signed ? signed.thresholds : current.thresholds;
+  const cap = signed ? signed.weeklyCapVnd : current.weeklyCapVnd;
+  const unlock = signed ? signed.penaltySavingsUnlock : current.unlock;
   return {
-    signed: {
-      key: "budget.penalties.rules.signed",
-      params: { date: dayMonth(localDayAndTime(new Date(contract.signedAt), zone).day) },
-    },
+    chip: signed
+      ? {
+          key: "budget.penalties.rules.signed",
+          params: { date: dayMonth(localDayAndTime(new Date(signed.signedAt), zone).day) },
+        }
+      : { key: "budget.penalties.rules.unsigned" },
+    tone: signed ? "ok" : "late",
     lines: [
       {
         label: { key: "budget.penalties.rules.tiers" },
-        value: [...contract.thresholds]
+        value: [...thresholds]
           .sort((a, b) => a.points - b.points)
           .map((t) => ({
             key: "budget.penalties.rules.tier",
@@ -649,12 +732,7 @@ export function ruleLines(
       },
       {
         label: { key: "budget.penalties.rules.cap" },
-        value: [
-          {
-            key: "budget.penalties.rules.plain",
-            params: { value: formatVnd(contract.weeklyCapVnd) },
-          },
-        ],
+        value: [{ key: "budget.penalties.rules.plain", params: { value: formatVnd(cap) } }],
       },
       {
         label: { key: "budget.penalties.rules.deducted" },
