@@ -77,6 +77,7 @@ export function BudgetHistoryView(props: BudgetHistoryViewProps) {
             type="button"
             className="budget-primary"
             disabled={allExported || unlinked || busy}
+            data-done={allExported ? "" : undefined}
             aria-busy={props.busyKey === "all" ? true : undefined}
             onClick={props.onExportAll}
           >

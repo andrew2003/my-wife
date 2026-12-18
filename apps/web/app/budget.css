@@ -527,7 +527,10 @@
 .budget-history .budget-primary {
   padding: 0 18px;
 }
-.budget-history .budget-primary:disabled {
+.budget-history > .budget-note {
+  font-size: 13px;
+}
+.budget-history .budget-primary:disabled:not([data-done]) {
   opacity: 0.7;
   cursor: default;
 }
@@ -575,9 +578,15 @@
 }
 .budget-history-figure {
   display: flex;
-  min-width: 100px;
+  min-width: 110px;
   flex-direction: column;
   gap: 2px;
+}
+.budget-history-figure:nth-child(4) {
+  min-width: 100px;
+}
+.budget-history-figure:nth-child(5) {
+  min-width: 90px;
 }
 .budget-history-label {
   color: var(--mw-color-muted);
