@@ -88,6 +88,8 @@ export type RulesDeps = ServiceDeps & {
   /** Reads the user's penalty settings (identity `GET /settings`); registry defaults when absent. */
   readPenaltySettings?: (userId: string) => Promise<PenaltySettings>;
   faultStore?: FaultStore;
+  /** Whether the bus still holds an event published up to then; absent without a bus in between. */
+  reasonsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
   /** Fault settings in force at the given time (identity `GET /settings`); registry defaults when absent. */
   readFaultSettings?: (userId: string, at: Date) => Promise<FaultSettings>;
   /** Resolves the `MW-PH-...` payment code (cycle sequence and category code live in budget). */
@@ -196,6 +198,12 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     store: faultStore,
     publish: deps.publish,
     readSettings: deps.readFaultSettings,
+    reasonsConsumedUpTo: deps.reasonsConsumedUpTo,
+    onConsumptionCheckError: (err) =>
+      app.log.warn(
+        { err: err instanceof Error ? err.message : "unknown" },
+        "fault events cannot be checked; faults stay open",
+      ),
     onPublishError: (err) =>
       app.log.error(
         { err: err instanceof Error ? err.message : "unknown" },

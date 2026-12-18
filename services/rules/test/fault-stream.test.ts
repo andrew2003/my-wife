@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { connectNats, jetstreamName, subject } from "@my-wife/service-kit";
 import { createApp } from "../src/app";
-import { startFaultConsumer } from "../src/fault-stream";
+import { createReasonDrainCheck, startFaultConsumer } from "../src/fault-stream";
 
 const url = process.env.NATS_URL;
 const prefix = `t1061_${process.pid}_${Date.now()}`;
@@ -52,6 +52,11 @@ describe.skipIf(!url)("fault events from monitor (NATS JetStream)", () => {
       }),
     );
     await nats.flush();
+    const drained = createReasonDrainCheck(nats, prefix);
+    // Both events wait for the consumer: neither has been read.
+    expect(await drained(new Date(Date.now() + 60_000))).toBe(false);
+    // Nothing was published before an hour ago.
+    expect(await drained(new Date(Date.now() - 3_600_000))).toBe(true);
     const consumer = await start();
     const faults = async () => {
       const res = await app.inject({ url: "/faults", headers: { "x-user-id": USER } });
@@ -62,6 +67,10 @@ describe.skipIf(!url)("fault events from monitor (NATS JetStream)", () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     const listed = await faults();
+    while (!(await drained(new Date(Date.now() + 60_000))) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(await drained(new Date(Date.now() + 60_000))).toBe(true);
     await consumer.stop();
     await app.close();
     expect(listed).toContain('"recorded"');
