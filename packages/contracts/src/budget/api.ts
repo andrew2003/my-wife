@@ -194,6 +194,27 @@ export const OverviewCategorySchema = CategoryStatusSchema.extend({
 });
 export type OverviewCategory = z.infer<typeof OverviewCategorySchema>;
 
+/**
+ * `GET /budget/cycles/:cycleId` (ADR 0090): one cycle of the user, the one in force or an earlier
+ * closed one, with its categories and what is left of each over the whole cycle. Internal read
+ * for `rules`, which issues the penalty of a cycle that is no longer in force. An unknown cycle
+ * answers 404 `budget.cycle_not_found`.
+ */
+export const BudgetCycleReadResponseSchema = okOrError(
+  z.object({
+    cycle: BudgetCycleSchema,
+    categories: z.array(
+      z.object({
+        category: BudgetCategorySchema,
+        cycleSpentVnd: NonNegativeVndSchema,
+        /** `category.cycleLimitVnd` minus `cycleSpentVnd`; negative when overspent. */
+        cycleRemainingVnd: VndAmountSchema,
+      }),
+    ),
+  }),
+);
+export type BudgetCycleReadResponse = z.infer<typeof BudgetCycleReadResponseSchema>;
+
 /** An unknown expense as read from its receipt, and what the user can do with it (ADR 0061). */
 export const UnknownExpenseSchema = z.object({
   amountVnd: NonNegativeVndSchema,

@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { connectNats, jetstreamName, subject } from "@my-wife/service-kit";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { createApp } from "../src/app";
+import { createBudgetReaders, CycleNotFoundError } from "../src/budget-readers";
 import {
   CONSUMER_GROUPS,
   EVENT_ROUTES,
@@ -83,6 +84,81 @@ describe("deliverToRoutes", () => {
     await expect(
       deliverToRoutes(app, ["/events/incident"], JSON.stringify({ x: 1 })),
     ).rejects.toThrow("invalid_event");
+    await app.close();
+  });
+  it("sets an overspend of a cycle budget does not know aside as cycle_not_found, at once", async () => {
+    const app = await createApp(config, {
+      now: () => NOW,
+      readWantList: async () => {
+        throw new CycleNotFoundError("ghost");
+      },
+    });
+    await expect(
+      deliverToRoutes(
+        app,
+        EVENT_ROUTES["overspend.detected"]!,
+        JSON.stringify(
+          envelope("overspend.detected", {
+            cycleId: "ghost",
+            weekIndex: 1,
+            categoryId: "c1",
+            priority: "want",
+            weeklyLimitVnd: 200_000,
+            spentVnd: 250_000,
+            excessVnd: 50_000,
+          }),
+        ),
+      ),
+    ).rejects.toThrow("cycle_not_found");
+    await app.close();
+  });
+  it("records the penalty of an overspend in a closed cycle, read through budget's cycle route", async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      urls.push(url);
+      if (url.endsWith("/budget/overview")) {
+        return Response.json({
+          ok: true,
+          data: { cycle: { id: "current", sequence: 2 }, bankAccounts: [], categories: [] },
+        });
+      }
+      return Response.json({
+        ok: true,
+        data: {
+          cycle: { id: "closed-cycle", sequence: 1 },
+          categories: [
+            {
+              category: { id: "c1", shortCode: "vui", priority: "want", wantOrder: 1 },
+              cycleRemainingVnd: 80_000,
+            },
+          ],
+        },
+      });
+    }) as never;
+    const readers = createBudgetReaders({ budgetUrl: () => "http://budget", fetchFn });
+    const app = await createApp(config, { now: () => NOW, ...readers });
+    await deliverToRoutes(
+      app,
+      EVENT_ROUTES["overspend.detected"]!,
+      JSON.stringify(
+        envelope("overspend.detected", {
+          cycleId: "closed-cycle",
+          weekIndex: 1,
+          categoryId: "c1",
+          priority: "want",
+          weeklyLimitVnd: 200_000,
+          spentVnd: 250_000,
+          excessVnd: 50_000,
+        }),
+      ),
+    );
+    expect(urls).toContain("http://budget/budget/cycles/closed-cycle");
+    const list = await app.inject({
+      method: "GET",
+      url: "/penalties",
+      headers: { "x-user-id": USER },
+    });
+    expect(JSON.stringify(list.json())).toContain("MW-PH-C01W1-VUI");
     await app.close();
   });
   it("an incident event reaches the waiver: a fault inside it ends waived, not with points", async () => {
