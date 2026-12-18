@@ -182,7 +182,9 @@ export function createMonitoredBlocksReader(opts: {
       const zone = (await opts.readSettings(userId))["calendar.time_zone"];
       const date = localDay(
         now,
-        typeof zone === "string" && zone ? zone : (SETTINGS["calendar.time_zone"].default as string),
+        typeof zone === "string" && zone
+          ? zone
+          : (SETTINGS["calendar.time_zone"].default as string),
       );
       const { status, body } = await ask<DayBlockReply>(
         opts.fetchFn ?? fetch,
