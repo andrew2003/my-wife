@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { completeTask, startTask, type PlanDeps, type PlanTask } from "./plan";
-import { planBreak, type BreakKind, type BreakPlan, type PomodoroSettings } from "./pomodoro";
+import {
+  planBreak,
+  pomodoroCount,
+  type BreakKind,
+  type BreakPlan,
+  type PomodoroSettings,
+} from "./pomodoro";
 
 const MINUTE_MS = 60_000;
 
@@ -22,6 +28,9 @@ export interface WorkSession {
   endAnnounced: boolean;
   /** Break that follows if the pomodoro runs to its planned end; fixed at start from user settings. */
   pomodoroBreak: BreakPlan;
+  /** Place of this pomodoro in its block, fixed at start from the block length and user settings. */
+  pomodoroIndex?: number;
+  pomodoroCount?: number;
   /** User pauses of the work clock, oldest first. */
   pauses?: SessionPause[];
 }
@@ -91,6 +100,9 @@ export interface SessionView {
     endsAt: string;
     remainingSeconds: number;
   } | null;
+  /** 1-based place of this pomodoro in its block, and how many the block holds. */
+  pomodoroIndex: number;
+  pomodoroCount: number;
   /** Server time of this response; clients use it to correct their own clock offset. */
   serverNow: string;
 }
@@ -142,6 +154,8 @@ export function viewSession(s: WorkSession, now: Date): SessionView {
     endedAt: s.endedAt,
     plannedEndAt: new Date(breakStartMs).toISOString(),
     serverNow: now.toISOString(),
+    pomodoroIndex: s.pomodoroIndex ?? 1,
+    pomodoroCount: s.pomodoroCount ?? 1,
     remainingSeconds: s.endedAt ? 0 : Math.max(0, Math.ceil((breakStartMs - clockMs) / 1000)),
   };
 }
@@ -173,7 +187,7 @@ export async function startSession(
   userId: string,
   taskId: string,
   durationMinutes: number,
-  pomodoro: Pick<PomodoroSettings, "shortMinutes" | "longMinutes" | "longEvery">,
+  pomodoro: Pick<PomodoroSettings, "workMinutes" | "shortMinutes" | "longMinutes" | "longEvery">,
 ): Promise<StartSessionResult> {
   const task = deps.plan.store.getTask(userId, taskId);
   if (!task) return { ok: false, error: "not_in_plan" };
@@ -196,6 +210,11 @@ export async function startSession(
     endedAt: null,
     endAnnounced: false,
     pomodoroBreak: planBreak(completed + 1, pomodoro),
+    pomodoroIndex: completed + 1,
+    pomodoroCount: Math.max(
+      completed + 1,
+      pomodoroCount(task.estimatedMinutes, pomodoro.workMinutes),
+    ),
   };
   deps.sessions.add(session);
   await deps.plan.publish(

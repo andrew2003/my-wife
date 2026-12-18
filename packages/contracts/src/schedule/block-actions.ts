@@ -23,6 +23,9 @@ export const SessionViewSchema = z.object({
     .nullable(),
   /** The running user pause; the work clock stands still until it is resumed or `endsAt` passes. */
   pause: z.object({ startedAt: IsoDateTimeSchema, endsAt: IsoDateTimeSchema }).nullable().default(null),
+  /** 1-based place of this pomodoro in its block, and how many the block holds. */
+  pomodoroIndex: z.number().int().positive().default(1),
+  pomodoroCount: z.number().int().positive().default(1),
   serverNow: IsoDateTimeSchema,
 });
 

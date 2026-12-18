@@ -26,6 +26,11 @@ export function planBreak(
     : { kind: "break", minutes: s.shortMinutes };
 }
 
+/** Pure: how many pomodoros fit the block length (at least one); the last one may be shorter. */
+export function pomodoroCount(blockMinutes: number, workMinutes: number): number {
+  return Math.max(1, Math.ceil(blockMinutes / workMinutes));
+}
+
 const KEYS = {
   workMinutes: "schedule.pomodoro_work_minutes",
   shortMinutes: "schedule.pomodoro_break_minutes",
