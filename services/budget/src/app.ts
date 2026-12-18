@@ -86,6 +86,8 @@ export type BudgetDeps = ServiceDeps & {
   /** Time is a parameter so tests can simulate it. */
   now?: () => Date;
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
+  /** Like `readSettings` but throws when identity cannot be read; used for the first draft. */
+  readSetupSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
   publish?: (event: EventEnvelope) => void | Promise<void>;
   wishlistStore?: WishlistStore;
   weeklyMenuStore?: WeeklyMenuStore;
@@ -118,7 +120,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     now,
     newId: randomUUID,
     publish: deps.publish ?? (() => undefined),
-    readSettings: deps.readSettings,
+    // The first draft must not fall back to defaults when identity is down: it fails and retries.
+    readSettings: deps.readSetupSettings ?? deps.readSettings,
     sampleAccounts: deps.sampleAccounts,
   });
   registerAccountRoutes(app, { store, now, newId: randomUUID });

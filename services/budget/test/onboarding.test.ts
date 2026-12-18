@@ -242,3 +242,31 @@ describe("first cycle draft carries the penalty-savings unlock default", () => {
     expect(store.get("u1")!.penaltySavingsUnlock?.value).toBe("2026-04-26");
   });
 });
+
+describe("first draft when identity cannot be read", () => {
+  it("stores no draft and creates it on a later attempt", async () => {
+    const store = new MemorySampleBudgetStore();
+    const published: EventEnvelope[] = [];
+    let n = 0;
+    let down = true;
+    const handler = createOnboardingHandler({
+      store,
+      locale: "en",
+      now: () => new Date("2026-03-02T10:00:00Z"),
+      newId: () => `id-${++n}`,
+      readSettings: async () => {
+        if (down) throw new Error("identity down");
+        return { "budget.cycle_total_vnd": 12_000_000 };
+      },
+      publish: async (e) => void published.push(e),
+    });
+    await expect(handler(event("qa_templates", false))).rejects.toThrow();
+    expect(await store.find("u1")).toBeUndefined();
+    expect(published).toHaveLength(0);
+    down = false;
+    await handler(event("qa_templates", false));
+    const rec = await store.find("u1");
+    expect(rec?.plan?.totalVnd).toBe(12_000_000);
+    expect(published).toHaveLength(1);
+  });
+});

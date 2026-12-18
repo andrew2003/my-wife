@@ -7,6 +7,7 @@ import { requireBudget } from "./held-receipts";
 import {
   CONTRACT_SIGNED_SUBJECT,
   createSettingsReader,
+  ONBOARDING_RETRY_DELAYS_MS,
   REPLY_RECEIVED_SUBJECT,
   runEventConsumer,
   runOnboardingConsumer,
@@ -36,6 +37,7 @@ const app = await createApp(config, {
     nats.publish(subject(prefix, event.type), JSON.stringify(event));
   },
   readSettings: createSettingsReader({ identityUrl }),
+  readSetupSettings: createSettingsReader({ identityUrl, strict: true }),
   readReceipt: createReceiptReader({ ingestUrl }),
   isReceiptRejected: createRejectionCheck({ ingestUrl }),
 });
@@ -44,6 +46,7 @@ void runOnboardingConsumer({
   nats,
   prefix,
   handler: app.onOnboardingStepCompleted,
+  retryDelaysMs: ONBOARDING_RETRY_DELAYS_MS,
   log: app.log,
 });
 
