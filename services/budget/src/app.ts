@@ -59,6 +59,7 @@ import {
   type BudgetSheetTab,
 } from "./budget-sheet";
 import { applyCategoryWrite } from "./category-sheet";
+import { NO_NEXT_DRAFT, nextDraftView, parseCycleSelector } from "./next-cycle-sheet";
 import { t } from "./i18n";
 import { applyCycleWrite, buildCycleSection, planIsLocked, planOf } from "./cycle-sheet";
 import { buildOverview, roundingFrom } from "./overview";
@@ -787,10 +788,16 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     if (tab !== undefined && !isBudgetSheetTab(tab)) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
-    const record = await store.find(userId);
-    if (!record) {
+    const selector = parseCycleSelector((req.query as { cycle?: unknown }).cycle);
+    if (!selector) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const found = await store.find(userId);
+    if (!found) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
+    const record = selector === "next" ? nextDraftView(found) : found;
+    if (!record) return reply.code(404).send({ ok: false, error: { code: NO_NEXT_DRAFT } });
     const settings = (await deps.readSettings?.(userId)) ?? {};
     return {
       ok: true,
@@ -813,10 +820,16 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     if (!parsed.success) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
-    const record = await store.find(userId);
-    if (!record) {
+    const selector = parseCycleSelector((req.query as { cycle?: unknown }).cycle);
+    if (!selector) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const found = await store.find(userId);
+    if (!found) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
+    const record = selector === "next" ? nextDraftView(found) : found;
+    if (!record) return reply.code(404).send({ ok: false, error: { code: NO_NEXT_DRAFT } });
     if (planIsLocked(record)) {
       return reply.code(409).send({ ok: false, error: { code: "budget.plan_locked" } });
     }
@@ -829,12 +842,21 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     const at = now();
     if (
-      (await store.applyPlanEdit(userId, { kind: "cycle_plan", plan: result.plan }, at)) !==
-      "applied"
+      (await store.applyPlanEdit(
+        userId,
+        {
+          kind: "cycle_plan",
+          plan: result.plan,
+          ...(selector === "next" ? { scope: "next" as const } : {}),
+        },
+        at,
+      )) !== "applied"
     ) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
-    const saved = (await store.find(userId)) ?? record;
+    const savedFound = await store.find(userId);
+    const saved =
+      (selector === "next" && savedFound ? nextDraftView(savedFound) : savedFound) ?? record;
     return {
       ok: true,
       data: {
@@ -855,10 +877,16 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     if (!parsed.success) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
-    const record = await store.find(userId);
-    if (!record) {
+    const selector = parseCycleSelector((req.query as { cycle?: unknown }).cycle);
+    if (!selector) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const found = await store.find(userId);
+    if (!found) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
+    const record = selector === "next" ? nextDraftView(found) : found;
+    if (!record) return reply.code(404).send({ ok: false, error: { code: NO_NEXT_DRAFT } });
     const settings = (await deps.readSettings?.(userId)) ?? {};
     const rounding = roundingFrom(settings);
     const outcome = applyCategoryWrite(record, parsed.data, {
@@ -884,10 +912,18 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       });
     }
     const at = now();
-    if ((await store.applyPlanEdit(userId, outcome.edit, at)) !== "applied") {
+    if (
+      (await store.applyPlanEdit(
+        userId,
+        selector === "next" ? { ...outcome.edit, scope: "next" } : outcome.edit,
+        at,
+      )) !== "applied"
+    ) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
-    const saved = (await store.find(userId)) ?? record;
+    const savedFound = await store.find(userId);
+    const saved =
+      (selector === "next" && savedFound ? nextDraftView(savedFound) : savedFound) ?? record;
     const sheet = buildBudgetSheet(saved, at, rounding, "categories", timeZoneFrom(settings));
     return {
       ok: true,
@@ -908,6 +944,16 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     if (!parsed.success || parsed.data.sheet !== "budget" || !parsed.data.entityId) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
+    const selector = parseCycleSelector((req.query as { cycle?: unknown }).cycle);
+    if (!selector) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    if (selector === "next") {
+      const found = await store.find(userId);
+      if (!found?.nextDraft) {
+        return reply.code(404).send({ ok: false, error: { code: NO_NEXT_DRAFT } });
+      }
+    }
     const result = await applyBudgetCellEdit(
       store,
       userId,
@@ -916,6 +962,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         entityId: parsed.data.entityId,
         field: parsed.data.field,
         value: parsed.data.value,
+        cycle: selector,
       },
       now(),
     );

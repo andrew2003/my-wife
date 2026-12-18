@@ -8,6 +8,7 @@ import type { PlanEdit, SampleBudgetRecord, SampleBudgetStore } from "./onboardi
 import { weeklyLimitsForRecord } from "./cycle-plan";
 import { effectiveAllocation } from "./surplus";
 import { buildCycleSection } from "./cycle-sheet";
+import { nextDraftView, type SheetCycleSelector } from "./next-cycle-sheet";
 
 /** The five per-cycle tabs of the budget sheet (ADR 0015, spec 41-sync). */
 export const BUDGET_SHEET_TABS = [
@@ -197,11 +198,21 @@ const isVnd = (v: unknown): v is number =>
 export async function applyBudgetCellEdit(
   store: SampleBudgetStore,
   userId: string,
-  req: { tab: string; entityId: string; field: string; value: unknown },
+  req: {
+    tab: string;
+    entityId: string;
+    field: string;
+    value: unknown;
+    /** `next` edits the draft of the next cycle; absent means the current cycle. */
+    cycle?: SheetCycleSelector;
+  },
   at: Date,
 ): Promise<BudgetEditResult> {
-  const record = await store.find(userId);
+  const found = await store.find(userId);
+  const next = req.cycle === "next";
+  const record = found && next ? nextDraftView(found) : found;
   if (!record || !isBudgetSheetTab(req.tab)) return { status: "not_found" };
+  const scope = next ? ({ scope: "next" } as const) : {};
   const reject = (reason: CellRejectReason): BudgetEditResult => ({ status: "rejected", reason });
   const { entityId, field, value } = req;
 
@@ -230,7 +241,7 @@ export async function applyBudgetCellEdit(
     return finish(
       store,
       userId,
-      { kind: "planned_item_amount", itemId: entityId, amountVnd: value },
+      { kind: "planned_item_amount", itemId: entityId, amountVnd: value, ...scope },
       at,
     );
   }
@@ -244,7 +255,7 @@ export async function applyBudgetCellEdit(
     return finish(
       store,
       userId,
-      { kind: "category_limit", categoryId: entityId, limitVnd: value },
+      { kind: "category_limit", categoryId: entityId, limitVnd: value, ...scope },
       at,
     );
   }
@@ -252,7 +263,7 @@ export async function applyBudgetCellEdit(
   return finish(
     store,
     userId,
-    { kind: "category_name", categoryId: entityId, name: value.trim() },
+    { kind: "category_name", categoryId: entityId, name: value.trim(), ...scope },
     at,
   );
 }
