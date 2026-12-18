@@ -204,7 +204,12 @@ export interface NextCycleDraft {
 }
 
 /** A change of plan data made from a sheet cell (ADR 0015); never a booked fact. */
-export type PlanEdit =
+export type PlanEdit = PlanEditBody & {
+  /** `next` applies the edit to the draft of the next cycle instead of the current cycle. */
+  scope?: "next";
+};
+
+type PlanEditBody =
   | { kind: "category_limit"; categoryId: string; limitVnd: number }
   | { kind: "category_name"; categoryId: string; name: string }
   | { kind: "planned_item_amount"; itemId: string; amountVnd: number }
@@ -755,8 +760,29 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   }
 
   async applyPlanEdit(userId: string, edit: PlanEdit, at: Date) {
-    const r = this.records.get(userId);
-    if (!r) return "not_found" as const;
+    const record = this.records.get(userId);
+    if (!record) return "not_found" as const;
+    if (edit.scope !== "next") return this.applyPlanEditTo(record, userId, edit, at);
+    const draft = record.nextDraft;
+    if (!draft) return "not_found" as const;
+    // The draft's plan and categories stand in for the record's while the edit runs (synchronous),
+    // so one code path edits both and writes the same audit records.
+    const kept = { categories: record.categories, plan: record.plan };
+    record.categories = draft.categories;
+    if (draft.plan) record.plan = draft.plan;
+    else delete record.plan;
+    try {
+      return this.applyPlanEditTo(record, userId, edit, at);
+    } finally {
+      draft.categories = record.categories;
+      if (record.plan) draft.plan = record.plan;
+      record.categories = kept.categories;
+      if (kept.plan) record.plan = kept.plan;
+      else delete record.plan;
+    }
+  }
+
+  private applyPlanEditTo(r: SampleBudgetRecord, userId: string, edit: PlanEdit, at: Date) {
     const audit = (detail: Record<string, string | number>) =>
       r.audit.push({ at: at.toISOString(), userId, action: "plan_cell_edited", detail });
     if (edit.kind === "cycle_plan") {
