@@ -136,8 +136,15 @@ export const SurplusAllocationSchema = z.object({
 });
 export type SurplusAllocation = z.infer<typeof SurplusAllocationSchema>;
 
+/** A bank account as the `/budget/accounts` routes answer it (ADR 0089). */
+export const BankAccountViewSchema = PublicBankAccountSchema.extend({
+  /** Funding code of the draft cycle for this account; absent without a draft cycle. */
+  fundingCode: z.string().min(1).optional(),
+});
+export type BankAccountView = z.infer<typeof BankAccountViewSchema>;
+
 export const BankAccountListResponseSchema = okOrError(
-  z.object({ accounts: z.array(PublicBankAccountSchema) }),
+  z.object({ accounts: z.array(BankAccountViewSchema) }),
 );
 
 const requiredText = (max: number) => z.string().trim().min(1).max(max);
@@ -164,7 +171,7 @@ export const UpdateBankAccountRequestSchema = CreateBankAccountRequestSchema.par
 });
 export type UpdateBankAccountRequest = z.infer<typeof UpdateBankAccountRequestSchema>;
 
-export const BankAccountResponseSchema = okOrError(z.object({ account: PublicBankAccountSchema }));
+export const BankAccountResponseSchema = okOrError(z.object({ account: BankAccountViewSchema }));
 export type BankAccountResponse = z.infer<typeof BankAccountResponseSchema>;
 export const DeleteBankAccountResponseSchema = okOrError(z.object({ accountId: IdSchema }));
 export const DebtListResponseSchema = okOrError(z.object({ debts: z.array(DebtSchema) }));
