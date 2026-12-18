@@ -248,3 +248,29 @@ describe("GET /faults filters", () => {
     expect(res.statusCode).toBe(400);
   });
 });
+
+describe("GET /faults/summary today (ADR 0113)", () => {
+  const todayOf = async (app: ReturnType<typeof build>) => {
+    const body = FaultSummaryResponseSchema.parse((await get(app, "/faults/summary")).json());
+    if (!body.ok) throw new Error("expected ok");
+    return body.data.today;
+  };
+
+  it("is the UTC day of the clock when no calendar is known", async () => {
+    expect(await todayOf(build([]))).toBe("2026-12-16");
+  });
+
+  it.each([
+    ["Asia/Ho_Chi_Minh", "2026-12-16T20:00:00.000Z", "2026-12-17"],
+    ["Asia/Ho_Chi_Minh", "2026-12-16T16:59:00.000Z", "2026-12-16"],
+    ["UTC", "2026-12-16T23:59:00.000Z", "2026-12-16"],
+  ])("is the local day in %s at %s", async (timeZone, at, expected) => {
+    const app = createApp(config, {
+      faultStore: new InMemoryFaultStore(),
+      rewardStore: new InMemoryRewardStore(),
+      now: () => new Date(at),
+      readWeekCalendar: async () => ({ timeZone, weekStartDay: "monday" }),
+    });
+    expect(await todayOf(app as never)).toBe(expected);
+  });
+});
