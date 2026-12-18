@@ -20,6 +20,8 @@ export type AppleCredentials = {
 export interface AppleCredentialStore {
   save(userId: string, credentials: AppleCredentials): Promise<void>;
   load(userId: string): Promise<AppleCredentials | null>;
+  /** Removes the stored credentials (consent revoked). */
+  delete(userId: string): Promise<void>;
 }
 
 /** Encrypts the whole credential blob at rest (AES-256-GCM, same scheme as Google tokens). */
@@ -34,6 +36,10 @@ export class InMemoryAppleCredentialStore implements AppleCredentialStore {
   async load(userId: string) {
     const raw = this.rows.get(userId);
     return raw ? (JSON.parse(decryptToken(raw, this.secret)) as AppleCredentials) : null;
+  }
+
+  async delete(userId: string) {
+    this.rows.delete(userId);
   }
 
   /** What would be written to the database; for tests only. */

@@ -20,3 +20,5 @@ export * from "./apple/apple-connect";
 export * from "./auth/google-client";
 export * from "./auth/identity-consent";
 export * from "./setup-from-env";
+export * from "./drizzle-stores";
+export { migrate } from "./migrate";
