@@ -49,6 +49,7 @@ import {
   InMemoryWeeklyPenaltyStore,
   type WeeklyPenaltyStore,
 } from "./weekly-fault-penalty";
+import { CycleNotFoundError } from "./budget-readers";
 import type { WeeklyPenaltySettings } from "./weekly-penalty";
 import {
   createRewardService,
@@ -296,10 +297,18 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       return reply.code(400).send({ ok: false, error: { code: "rules.invalid_event" } });
     }
     const now = (deps.now ?? (() => new Date()))();
-    return {
-      ok: true,
-      data: await penalties.onOverspendDetected(parsed.data as EventEnvelope, now),
-    };
+    try {
+      return {
+        ok: true,
+        data: await penalties.onOverspendDetected(parsed.data as EventEnvelope, now),
+      };
+    } catch (err) {
+      // No retry can make budget know the cycle: the consumer sets the event aside at once.
+      if (err instanceof CycleNotFoundError) {
+        return reply.code(400).send({ ok: false, error: { code: "rules.cycle_not_found" } });
+      }
+      throw err;
+    }
   });
 
   /** Internal entry for the bus bridge: a penalty savings withdrawal becomes a flagged penalty. */

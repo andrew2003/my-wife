@@ -54,7 +54,10 @@ export const incidentDrainTarget = (prefix: string) => ({
   durable: "rules-incident",
 });
 
-/** Posts the event to each route; an event the route refuses as invalid is set aside. */
+/**
+ * Posts the event to each route; an event the route refuses as invalid, or for a cycle budget does
+ * not know, is set aside at once. Any other failure is retried.
+ */
 export async function deliverToRoutes(
   app: Pick<FastifyInstance, "inject">,
   routes: readonly string[],
@@ -67,7 +70,13 @@ export async function deliverToRoutes(
       headers: { "content-type": "application/json" },
       payload: body,
     });
-    if (res.statusCode === 400) throw new UndeliverableMessageError("invalid_event");
+    if (res.statusCode === 400) {
+      const code = (res.json() as { error?: { code?: string } } | null)?.error?.code;
+      // The only other reason with its own name: the penalty's cycle does not exist (ADR 0090).
+      throw new UndeliverableMessageError(
+        code === "rules.cycle_not_found" ? "cycle_not_found" : "invalid_event",
+      );
+    }
     if (res.statusCode >= 300) throw new Error(`rules answered ${res.statusCode}`);
   }
 }

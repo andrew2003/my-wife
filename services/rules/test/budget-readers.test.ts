@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createBudgetReaders } from "../src/budget-readers";
+import { createBudgetReaders, CycleNotFoundError } from "../src/budget-readers";
 
 const CYCLE = "cycle-1";
 
@@ -51,7 +51,7 @@ describe("resolveTransferCode", () => {
   });
 
   it("refuses a cycle or category budget does not know, never inventing a code", async () => {
-    const r = readers(overview());
+    const r = routed({});
     await expect(
       r.resolveTransferCode("u1", { cycleId: "other", weekIndex: 1, categoryId: "c-food" }),
     ).rejects.toThrow();
@@ -79,8 +79,8 @@ describe("readWantList", () => {
     ]);
   });
 
-  it("refuses another cycle than the one budget holds", async () => {
-    const r = readers(overview());
+  it("refuses another cycle than the ones budget holds", async () => {
+    const r = routed({});
     await expect(r.readWantList("u1", { cycleId: "other", weekIndex: 1 })).rejects.toThrow();
   });
 });
@@ -98,29 +98,95 @@ describe("isPenaltySavingsAccount", () => {
   });
 });
 
+/** Answers the overview with the cycle in force and `/budget/cycles/:id` from `cycles`. */
+function routed(cycles: Record<string, unknown>, inForce = overview()) {
+  const calls: string[] = [];
+  const fetchFn = (async (url: string) => {
+    calls.push(url.replace("http://budget:4002", ""));
+    if (url.endsWith("/budget/overview")) return Response.json(inForce);
+    const id = decodeURIComponent(url.split("/budget/cycles/")[1]!);
+    return id in cycles
+      ? Response.json({ ok: true, data: cycles[id] })
+      : Response.json({ ok: false, error: { code: "budget.cycle_not_found" } }, { status: 404 });
+  }) as never;
+  return { calls, ...createBudgetReaders({ budgetUrl: () => "http://budget:4002", fetchFn }) };
+}
+
+const closedCycle = {
+  cycle: { id: "old", sequence: 1 },
+  categories: [
+    {
+      category: { id: "o-food", shortCode: "an", priority: "need", wantOrder: null },
+      cycleRemainingVnd: 10,
+    },
+    {
+      category: { id: "o-fun", shortCode: "vui", priority: "want", wantOrder: 2 },
+      cycleRemainingVnd: 250_000,
+    },
+    {
+      category: { id: "o-gadget", shortCode: "dt", priority: "want", wantOrder: 1 },
+      cycleRemainingVnd: -9_000,
+    },
+  ],
+};
+
 describe("a cycle that is not the one in force", () => {
   it.each([
-    [
-      "resolveTransferCode",
-      (r: ReturnType<typeof readers>) =>
-        r.resolveTransferCode("u1", { cycleId: "old", weekIndex: 1, categoryId: "c-food" }),
-    ],
-    [
-      "readWantList",
-      (r: ReturnType<typeof readers>) => r.readWantList("u1", { cycleId: "old", weekIndex: 1 }),
-    ],
-  ])("%s throws and warns 'cycle not readable' with the cycle id only", async (_n, call) => {
-    const warnings: unknown[][] = [];
-    const base = readers(overview());
-    const r = {
-      ...base,
-      ...createBudgetReaders({
-        budgetUrl: () => "http://budget:4002",
-        fetchFn: (async () => new Response(JSON.stringify(overview()))) as never,
-        warn: (...args) => void warnings.push(args),
-      }),
-    };
-    await expect(call(r)).rejects.toThrow();
-    expect(warnings).toEqual([["cycle not readable", { cycleId: "old" }]]);
+    // sequence, week, category, expected code
+    [1, 3, "o-food", "MW-PH-C01W3-AN"],
+    [1, 1, "o-fun", "MW-PH-C01W1-VUI"],
+  ])("resolves the code from the closed cycle %i week %i %s", async (_s, week, cat, expected) => {
+    const r = routed({ old: closedCycle });
+    const code = await r.resolveTransferCode("u1", {
+      cycleId: "old",
+      weekIndex: week,
+      categoryId: cat,
+    });
+    expect(code).toBe(expected);
+    expect(r.calls).toContain("/budget/cycles/old");
+  });
+
+  it("lists the want categories of the closed cycle in the user's order, remaining never negative", async () => {
+    const r = routed({ old: closedCycle });
+    expect(await r.readWantList("u1", { cycleId: "old", weekIndex: 2 })).toEqual([
+      { categoryId: "o-gadget", remainingLimitVnd: 0 },
+      { categoryId: "o-fun", remainingLimitVnd: 250_000 },
+    ]);
+  });
+
+  it("does not read the cycle route for the cycle in force", async () => {
+    const r = routed({});
+    await r.readWantList("u1", { cycleId: CYCLE, weekIndex: 2 });
+    expect(r.calls).toEqual(["/budget/overview"]);
+  });
+
+  it("throws CycleNotFoundError on a typed 404, so the event is not retried forever", async () => {
+    const r = routed({});
+    const err = await r
+      .readWantList("u1", { cycleId: "ghost", weekIndex: 1 })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CycleNotFoundError);
+    const err2 = await r
+      .resolveTransferCode("u1", { cycleId: "ghost", weekIndex: 1, categoryId: "x" })
+      .catch((e: unknown) => e);
+    expect(err2).toBeInstanceOf(CycleNotFoundError);
+  });
+
+  it("keeps a failure of budget retryable: a 503 is a plain error, not CycleNotFoundError", async () => {
+    const fetchFn = (async (url: string) =>
+      url.endsWith("/budget/overview")
+        ? Response.json(overview())
+        : new Response("down", { status: 503 })) as never;
+    const r = createBudgetReaders({ budgetUrl: () => "http://budget:4002", fetchFn });
+    const err = await r.readWantList("u1", { cycleId: "old", weekIndex: 1 }).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(CycleNotFoundError);
+  });
+
+  it("refuses a category the closed cycle does not hold", async () => {
+    const r = routed({ old: closedCycle });
+    await expect(
+      r.resolveTransferCode("u1", { cycleId: "old", weekIndex: 1, categoryId: "nope" }),
+    ).rejects.toThrow();
   });
 });
