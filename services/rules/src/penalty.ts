@@ -106,7 +106,12 @@ export type PenaltyAuditRecord = {
   id: string;
   penaltyId: string;
   action:
-    "penalty.created" | "penalty.due" | "penalty.paid" | "penalty.raised" | "penalty.raise_skipped";
+    | "penalty.created"
+    | "penalty.due"
+    | "penalty.paid"
+    | "penalty.raised"
+    | "penalty.lowered"
+    | "penalty.raise_skipped";
   at: string;
   detail: Record<string, unknown>;
 };
@@ -167,6 +172,16 @@ export interface PenaltyStore {
     userId: string,
     penaltyId: string,
     raise: { amountVnd: number; dueDate: string },
+    audit: PenaltyAuditRecord,
+  ): Awaitable<PenaltyLedgerEntry | undefined>;
+  /**
+   * Atomically lowers the amount of an unpaid entry with its audit record. Returns undefined
+   * when the entry is `paid` or the amount is not smaller: it is never raised here.
+   */
+  lowerAmount(
+    userId: string,
+    penaltyId: string,
+    amountVnd: number,
     audit: PenaltyAuditRecord,
   ): Awaitable<PenaltyLedgerEntry | undefined>;
   /** Adds an audit record to an entry without changing its money or status. */
@@ -265,6 +280,17 @@ export class InMemoryPenaltyStore implements PenaltyStore {
       amountVnd: raise.amountVnd,
       dueDate: raise.dueDate,
       ...(raises ? { raises } : {}),
+      auditRefs: [...row.entry.auditRefs, audit.id],
+    });
+    this.audits.set(userId, [...(this.audits.get(userId) ?? []), Object.freeze(audit)]);
+    return row.entry;
+  }
+  lowerAmount(userId: string, penaltyId: string, amountVnd: number, audit: PenaltyAuditRecord) {
+    const row = this.rows.get(userId)?.find((r) => r.entry.id === penaltyId);
+    if (!row || row.entry.status === "paid" || amountVnd >= row.entry.amountVnd) return undefined;
+    row.entry = Object.freeze({
+      ...row.entry,
+      amountVnd,
       auditRefs: [...row.entry.auditRefs, audit.id],
     });
     this.audits.set(userId, [...(this.audits.get(userId) ?? []), Object.freeze(audit)]);
@@ -490,8 +516,35 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
   }
 
   /**
+   * True when the event is older than the report that set the current amount: the time of the
+   * latest created, raised or lowered record (its source event time, else its processing time).
+   */
+  async function isStale(
+    userId: string,
+    entry: PenaltyLedgerEntry,
+    event: EventEnvelope,
+  ): Promise<boolean> {
+    const eventAt = Date.parse(event.occurredAt);
+    if (Number.isNaN(eventAt)) return false;
+    let last = -Infinity;
+    for (const a of await deps.store.audit(userId)) {
+      if (
+        a.penaltyId !== entry.id ||
+        !["penalty.created", "penalty.raised", "penalty.lowered"].includes(a.action)
+      ) {
+        continue;
+      }
+      const source = Date.parse(String(a.detail.sourceOccurredAt ?? ""));
+      last = Math.max(last, Number.isNaN(source) ? Date.parse(a.at) : source);
+    }
+    return eventAt < last;
+  }
+
+  /**
    * Budget reported the week of an existing overspend penalty again. A larger excess raises the
-   * same entry, with the percent and need mode in force when it was created. A paid entry is
+   * same entry, with the percent and need mode in force when it was created. A smaller excess
+   * (a category correction) lowers an unpaid entry, audited; a zero excess leaves it, as there
+   * is no cancelled status. A report older than the last applied one changes nothing. A paid entry is
    * closed: the larger amount is only audited, once, and no more money is asked for.
    */
   async function raiseOverspend(
@@ -510,6 +563,25 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       overspendPercent: (created?.percent as number | undefined) ?? current.overspendPercent,
       needMode: (created?.needMode as NeedOverspendMode | undefined) ?? current.needMode,
     });
+    // A report older than the one last applied is a late redelivery: it changes nothing.
+    if (await isStale(userId, entry, event)) return entry;
+    if (entry.status !== "paid" && result.penaltyVnd > 0 && result.penaltyVnd < entry.amountVnd) {
+      const lowered: PenaltyAuditRecord = {
+        id: newId(),
+        penaltyId: entry.id,
+        action: "penalty.lowered",
+        at: now.toISOString(),
+        detail: {
+          sourceEventId: event.id,
+          sourceOccurredAt: event.occurredAt,
+          fromVnd: entry.amountVnd,
+          toVnd: result.penaltyVnd,
+          excessVnd: result.excessVnd,
+          status: entry.status,
+        },
+      };
+      return (await deps.store.lowerAmount(userId, entry.id, result.penaltyVnd, lowered)) ?? entry;
+    }
     if (result.penaltyVnd <= entry.amountVnd) return entry;
     const audit: PenaltyAuditRecord = {
       id: newId(),
@@ -518,6 +590,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       at: now.toISOString(),
       detail: {
         sourceEventId: event.id,
+        sourceOccurredAt: event.occurredAt,
         fromVnd: entry.amountVnd,
         toVnd: result.penaltyVnd,
         excessVnd: result.excessVnd,
@@ -823,6 +896,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       at: now.toISOString(),
       detail: {
         sourceEventId: event.id,
+        sourceOccurredAt: event.occurredAt,
         sourceKey,
         priority: p.priority,
         excessVnd: result.excessVnd,

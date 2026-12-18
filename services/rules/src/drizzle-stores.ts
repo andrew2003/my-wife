@@ -256,6 +256,14 @@ function penaltyStore({ asUser }: Scope): PenaltyStore {
           audit,
         );
       }),
+    lowerAmount: (userId, id, amountVnd, audit) =>
+      asUser(userId, async (tx) => {
+        const row = await locked(tx, userId, id);
+        if (!row || row.entry.status === "paid" || amountVnd >= row.entry.amountVnd) {
+          return undefined;
+        }
+        return change(tx, userId, { ...row.entry, amountVnd }, audit);
+      }),
     async addAudit(userId, audit) {
       await asUser(userId, async (tx) => {
         const row = await locked(tx, userId, audit.penaltyId);

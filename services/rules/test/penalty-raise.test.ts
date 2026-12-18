@@ -98,7 +98,14 @@ describe("a larger excess for an existing overspend penalty (table)", () => {
   const cases = [
     { name: "larger excess raises", percent: 100, next: 80_000, amount: 80_000, raised: 1 },
     { name: "same excess changes nothing", percent: 100, next: 50_000, amount: 50_000, raised: 0 },
-    { name: "smaller excess never lowers", percent: 100, next: 30_000, amount: 50_000, raised: 0 },
+    // A smaller excess lowers an unpaid entry (penalty-lower.test.ts); it is never a raise.
+    {
+      name: "smaller excess is not a raise",
+      percent: 100,
+      next: 30_000,
+      amount: 30_000,
+      raised: 0,
+    },
     { name: "zero excess changes nothing", percent: 100, next: 0, amount: 50_000, raised: 0 },
     { name: "percent, rounded half up", percent: 50, next: 80_001, amount: 40_001, raised: 1 },
   ];
