@@ -1,3 +1,4 @@
+import { historyTabUrl, type HistoryMode } from "./budget-history";
 import { cycleRange, type BudgetTab, type Overview, type UnknownExpense } from "./budget-overview";
 import { localDayAndTime } from "./dashboard";
 import { shiftDay } from "./schedule-screen";
@@ -10,8 +11,9 @@ export function parseTxRange(raw: string | undefined): TxRange {
   return TX_RANGES.find((range) => range === raw) ?? "day";
 }
 
-/** The address of a budget tab; only the transactions tab has a range. */
-export function budgetTabUrl(tab: BudgetTab, range: TxRange): string {
+/** The address of a budget tab; the transactions tab has a range, the history tab a mode. */
+export function budgetTabUrl(tab: BudgetTab, range: TxRange, mode: HistoryMode = "cycle"): string {
+  if (tab === "history") return historyTabUrl(mode);
   return `/budget?tab=${tab}${tab === "transactions" ? `&range=${range}` : ""}`;
 }
 

@@ -471,21 +471,12 @@ describe("BudgetOverviewView", () => {
     expect(html).toContain('<span class="budget-tx-title">Example Streaming</span>');
   });
 
-  it.each([["history", "budget.overview.history.coming_soon"]] as const)(
-    "shows a coming-soon card on the %s tab",
-    (tab, key) => {
-      for (const [locale, messages] of [
-        ["en", en],
-        ["vi", vi],
-      ] as const) {
-        const html = renderToStaticMarkup(
-          createElement(BudgetOverviewScreen, { locale, initialTab: tab }),
-        );
-        expect(html).toContain("budget-card");
-        expect(html).toContain((messages as Record<string, string>)[key]);
-      }
-    },
-  );
+  it("opens the history tab on its own loading state, not a placeholder", () => {
+    const html = renderToStaticMarkup(
+      createElement(BudgetOverviewScreen, { locale: "en", initialTab: "history" }),
+    );
+    expect(html).toContain(en["budget.history.loading"]);
+  });
 
   it("opens the transactions tab on its own state, not a placeholder", () => {
     const html = renderToStaticMarkup(

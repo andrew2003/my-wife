@@ -147,7 +147,7 @@ function CycleTile({ overview, t }: ReadyProps) {
 /** The amount without its currency sign, for "270.000 / 3.200.000 ₫". */
 const plain = (vnd: number) => formatVnd(vnd).replace(" ₫", "");
 
-function Bar({ percent, want = false }: { percent: number; want?: boolean }) {
+export function Bar({ percent, want = false }: { percent: number; want?: boolean }) {
   return (
     <span className="budget-track" aria-hidden="true">
       <span
