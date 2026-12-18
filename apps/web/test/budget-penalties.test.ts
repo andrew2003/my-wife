@@ -46,7 +46,6 @@ const ok = (data: unknown) => json(200, { ok: true, data });
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ZONE = "Asia/Ho_Chi_Minh";
 // Saturday 28/11 09:35 local.
-const NOW = new Date("2026-11-28T02:35:00.000Z");
 
 const fault = (over: Partial<FaultEntry>): FaultEntry => ({
   id: ID(1),
@@ -271,6 +270,7 @@ const data: PenaltiesData = {
   categoryNames: { [ID(20)]: "Entertainment" },
   wantOrder: [ID(21), ID(20)].filter((id) => id === ID(20)),
   zone: ZONE,
+  today: "2026-11-28",
   maxFileMb: 10,
 };
 
@@ -278,7 +278,7 @@ const t = (locale: "vi" | "en") => (key: string, params?: Record<string, string 
   translate(locale, key, params);
 const words = (locale: "vi" | "en", text: Parameters<typeof renderText>[1]) =>
   renderText(t(locale), text);
-const ctx = { zone: ZONE, summary, now: NOW };
+const ctx = { zone: ZONE, summary, today: "2026-11-28" };
 
 describe("fault cards (acceptance 1)", () => {
   it("an awaiting fault shows the silent points, a late border flag and the answer action", () => {
@@ -295,7 +295,7 @@ describe("fault cards (acceptance 1)", () => {
 
   it("a recorded fault names the reason, the points and the deadline; the action adds evidence", () => {
     const card = faultCard(recorded, ctx);
-    expect(words("en", card.title)).toBe("Tuesday 24/11 deep work block started 12 minutes late");
+    expect(words("en", card.title)).toBe("Tuesday 24/11 deep work started 12 minutes late");
     expect(words("en", card.fact)).toBe(
       "Fact: the focus session started at 09:12 instead of 09:00",
     );
@@ -304,7 +304,7 @@ describe("fault cards (acceptance 1)", () => {
     );
     expect(words("en", card.points)).toBe("1 point");
     expect(words("en", card.action)).toBe("Add a reason or evidence");
-    expect(words("vi", card.title)).toBe("Khối deep work Thứ Ba 24/11 bắt đầu trễ 12 phút");
+    expect(words("vi", card.title)).toBe("deep work thứ Ba 24/11 bắt đầu trễ 12 phút");
   });
 
   it("an under review fault counts for now 0 points and cannot be answered again", () => {
@@ -333,9 +333,50 @@ describe("fault cards (acceptance 1)", () => {
     expect(faultCard(finalKept, ctx).canAct).toBe(false);
   });
 
-  it("a fault past its deadline offers no action; a fault with no block shows the type and date", () => {
-    const late = faultCard({ ...recorded, faultDeadline: "2026-11-28T00:00:00.000Z" }, ctx);
-    expect(late.canAct).toBe(false);
+  it("is open by server facts: its week is the running week, whatever the browser clock says", () => {
+    const realNow = Date.now;
+    Date.now = () => new Date("2031-01-01T00:00:00Z").getTime();
+    try {
+      expect(faultCard(awaiting, ctx).canAct).toBe(true);
+      expect(words("en", faultCard(awaiting, ctx).title)).toContain("today");
+    } finally {
+      Date.now = realNow;
+    }
+    expect(faultCard({ ...recorded, weekFirstDay: "2026-11-16" }, ctx).canAct).toBe(false);
+    expect(faultCard({ ...awaiting, status: "final", outcome: "kept" }, ctx).canAct).toBe(false);
+    // Another server day: the same fault is dated, not "today".
+    const later = { ...ctx, today: "2026-11-29" };
+    expect(words("en", faultCard(awaiting, later).title)).toBe(
+      "Left the work tab for 6 minutes, Saturday 28/11",
+    );
+    expect(words("vi", faultCard(recorded, ctx).statusLine)).toContain("Chủ nhật 29/11 23:59");
+    expect(words("vi", faultCard(review, ctx).title)).toContain("thứ Năm 26/11");
+  });
+
+  it("names the evidence kind by fault type, falling back to the generic wording", () => {
+    const rows = catalogueRows([
+      {
+        key: "late_start",
+        faultType: "late_start",
+        kinds: ["message", "calendar"],
+        ruleKey: "rules.evidence_rule.late_start",
+      },
+      {
+        key: "no_face",
+        faultType: "no_face",
+        kinds: ["message"],
+        ruleKey: "rules.evidence_rule.no_face",
+      },
+    ]);
+    expect(rows.map((r) => r.kinds.map((k) => words("vi", k)))).toEqual([
+      ["Ảnh chụp tin nhắn công việc có giờ", "Ảnh chụp lịch họp hoặc lịch làm việc có giờ"],
+      ["Ảnh chụp tin nhắn có giờ"],
+    ]);
+    expect(words("en", rows[0]!.kinds[0]!)).toBe("Screenshot of a work message with the time");
+    expect(words("en", rows[1]!.kinds[0]!)).toBe("Screenshot of a message with the time");
+  });
+
+  it("a fault with no block shows the type and the date", () => {
     const plain = faultCard(finalKept, ctx);
     expect(words("en", plain.title)).toMatch(/^Focus session started late, /);
     expect(words("en", plain.week)).toBe("Week 02 – 08/11");
@@ -457,7 +498,7 @@ describe("derived rows", () => {
     expect(words("en", m.points.value)).toBe("1 point");
     expect(words("en", m.points.note)).toBe("1 faults under review, not counted for now");
     expect(m.unpaid.value).toBe("50.000 ₫");
-    expect(words("en", m.unpaid.note)).toBe("week 02 – 08/11, due 30/11");
+    expect(words("en", m.unpaid.note!)).toBe("week 02 – 08/11, due 30/11");
     expect(m.fund.value).toBe("100.000 ₫");
     expect(
       tiles({ ...summary, counts: { ...summary.counts, pending_reason: 0 } }, null, weeks, ZONE)
@@ -501,6 +542,15 @@ describe("derived rows", () => {
     );
     expect(words("en", over!.chip!)).toBe("Deducted in week 26/10 – 01/11");
     expect(over!.amount).toBe("−150.000 ₫");
+    expect(words("vi", over!.title)).toBe("Eating out and coffee vượt 150.000 ₫ · tuần 19 – 25/10");
+    expect(words("vi", over!.sub)).toBe(
+      "Hạn mức 400.000 ₫, đã chi 550.000 ₫ qua 4 biên lai có mã AN",
+    );
+    expect(words("vi", over!.chip!)).toBe("Đã trừ vào tuần 26/10 – 01/11");
+    expect(tiles(summary, null, weeks, ZONE).unpaid.note).toBeNull();
+    expect(translate("vi", "budget.penalties.file.refused_size", { mb: 10 })).toBe(
+      "Không hợp lệ: lớn hơn 10 MB",
+    );
     const [row] = catalogueRows(catalogue);
     expect(words("en", row!.kinds[0]!)).toBe(
       "Screenshot of a meeting or work calendar with the time",
@@ -622,7 +672,6 @@ describe("the view (acceptance 2)", () => {
     locale: "en",
     status: "ready",
     data,
-    now: NOW,
     query: { status: "all", week: null },
     openId: null,
     drafts: {},

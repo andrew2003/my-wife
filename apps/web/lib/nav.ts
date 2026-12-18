@@ -75,7 +75,7 @@ export const NAV_AREAS: readonly NavArea[] = [
       { href: "/budget/sheet", labelKey: "nav.budget_sheet" },
       { href: "/cycle-close", labelKey: "nav.cycle_close" },
       { href: "/anomalies", labelKey: "nav.anomalies" },
-      { href: "/penalties", labelKey: "nav.penalties" },
+      { href: "/budget?tab=penalties", labelKey: "nav.penalties" },
       { href: "/contract", labelKey: "nav.contract" },
     ],
   },
@@ -86,7 +86,6 @@ export const NAV_AREAS: readonly NavArea[] = [
     items: [
       { href: "/routines", labelKey: "nav.routines" },
       { href: "/routines/sleep", labelKey: "nav.sleep" },
-      { href: "/faults", labelKey: "nav.faults" },
     ],
   },
   {
@@ -143,7 +142,8 @@ function matches(pattern: string, path: string): boolean {
 
 /** The one area a concrete path belongs to, or null for excluded or unknown paths. */
 export function areaForRoute(path: string): NavAreaId | null {
-  const clean = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  const bare = path.split(/[?#]/)[0] ?? path;
+  const clean = bare.length > 1 ? bare.replace(/\/+$/, "") : bare;
   return NAV_AREAS.find((a) => a.routes.some((r) => matches(r, clean)))?.id ?? null;
 }
 

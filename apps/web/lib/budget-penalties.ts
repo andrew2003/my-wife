@@ -38,6 +38,8 @@ export type Params = Record<string, string | number>;
 export interface Text {
   key: string;
   params?: Params;
+  /** Locale key used when `key` has no text: a more specific key may be missing. */
+  fallback?: string;
 }
 
 export const FAULT_FILTERS = ["all", ...FaultStatusSchema.options] as const;
@@ -57,7 +59,7 @@ const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "frida
 const dayMonth = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
 /** The weekday locale key and the `DD/MM` of a local day. */
 const dayWord = (day: string): Text => ({
-  key: `schedule.weekday_long.${WEEKDAYS[weekdayIndex(day)]}`,
+  key: `budget.penalties.weekday.${WEEKDAYS[weekdayIndex(day)]}`,
 });
 
 /** The address of the tab. */
@@ -127,6 +129,8 @@ export interface PenaltiesData {
   categoryNames: Record<string, string>;
   wantOrder: string[];
   zone: string;
+  /** The local day of the newest fault: the service clock may be simulated, the browser's is not. */
+  today: string;
   maxFileMb: number;
 }
 
@@ -156,6 +160,7 @@ export async function loadPenaltiesScreen(
     rewards,
     overview,
     settings,
+    newest,
   ] = await Promise.all([
     readData(doFetch, "/api/faults/summary", FaultSummaryResponseSchema),
     loadFaultList(query, doFetch),
@@ -167,6 +172,7 @@ export async function loadPenaltiesScreen(
     readData(doFetch, "/api/rewards", RewardsResponseSchema),
     readData(doFetch, "/api/budget/overview", BudgetOverviewResponseSchema),
     readData(doFetch, "/api/settings", GetSettingsResponseSchema),
+    readData(doFetch, "/api/faults?limit=1", ListFaultsResponseSchema),
   ]);
   if (!summary || !list.ok || !weeks || !ledger || !overLimit || !catalogue)
     return { status: "error" };
@@ -194,6 +200,10 @@ export async function loadPenaltiesScreen(
         ? order.filter((x): x is string => typeof x === "string")
         : [],
       zone,
+      today: localDayAndTime(
+        newest?.faults[0] ? new Date(newest.faults[0].occurredAt) : new Date(0),
+        zone,
+      ).day,
       maxFileMb:
         typeof maxFile === "number" && maxFile > 0
           ? maxFile
@@ -235,7 +245,7 @@ export function filterCount(summary: FaultSummary, filter: FaultFilter): number 
 export interface Tiles {
   waiting: { count: number; late: boolean };
   points: { value: Text; note: Text };
-  unpaid: { value: string; note: Text };
+  unpaid: { value: string; note: Text | null };
   fund: { value: string };
 }
 
@@ -269,7 +279,7 @@ export function tiles(
                 due: due.dueDate ? dayMonth(localDayAndTime(new Date(due.dueDate), zone).day) : "",
               },
             }
-          : { key: "budget.penalties.tiles.unpaid.none" },
+          : null,
     },
     fund: { value: formatVnd(weeks.paidTotalVnd) },
   };
@@ -300,7 +310,7 @@ export interface FaultCardContext {
   zone: string;
   summary: Pick<FaultSummary, "weekFirstDay">;
   /** The clock of the screen, passed in so nothing here reads it. */
-  now: Date;
+  today: string;
 }
 
 export interface FaultCard {
@@ -334,11 +344,12 @@ function datedWord(day: string): { weekday: Text; date: string } {
 /** Everything a fault card shows, from the fault alone; texts are locale keys with parameters. */
 export function faultCard(fault: FaultEntry, ctx: FaultCardContext): FaultCard {
   const at = localDayAndTime(new Date(fault.occurredAt), ctx.zone);
-  const today = localDayAndTime(ctx.now, ctx.zone).day;
+  const today = ctx.today;
   const deadline = localDayAndTime(new Date(fault.faultDeadline), ctx.zone);
+  // The service closes a fault with its week: it is open while its week is the running one.
   const open =
     (fault.status === "pending_reason" || fault.status === "recorded") &&
-    new Date(fault.faultDeadline).getTime() > ctx.now.getTime();
+    fault.weekFirstDay === ctx.summary.weekFirstDay;
   const block = fault.block ?? null;
   const blockKey = BLOCK_TITLES[fault.type];
   const minutes = block?.spanSeconds != null ? Math.round(block.spanSeconds / 60) : null;
@@ -593,11 +604,19 @@ export function ruleLocaleKey(ruleKey: string): string {
   return `budget.penalties.evidence_rule.${ruleKey.split(".").pop() ?? ruleKey}`;
 }
 
+/** A kind of evidence by fault type, with the generic wording as the fallback. */
+export function kindText(faultType: string, kind: EvidenceKind): Text {
+  return {
+    key: `budget.penalties.kind.${faultType}.${kind}`,
+    fallback: `budget.penalties.kind.${kind}`,
+  };
+}
+
 export function catalogueRows(rows: EvidenceCatalogueRow[]): CatalogueRow[] {
   return rows.map((r) => ({
     key: r.key,
     name: { key: `budget.penalties.catalogue.row.${r.key}` },
-    kinds: r.kinds.map((k) => ({ key: `budget.penalties.kind.${k}` })),
+    kinds: r.kinds.map((k) => kindText(r.faultType, k)),
     rule: { key: ruleLocaleKey(r.ruleKey) },
   }));
 }
@@ -734,7 +753,8 @@ export function renderText(
       params[base] = base === "when" && text.params?.date ? `${word} ${text.params.date}` : word;
     } else params[name] = value;
   }
-  return translate(text.key, params);
+  const own = translate(text.key, params);
+  return own === text.key && text.fallback ? translate(text.fallback, params) : own;
 }
 
 export const FILE_TYPES = ["image/jpeg", "image/png", "application/pdf"] as const;
@@ -745,7 +765,7 @@ export interface FileDraft {
   mimeType: string;
   /** Null for a refused file. */
   dataBase64: string | null;
-  /** Locale key of the refusal; null when the file is valid. */
+  /** Locale key of the refusal (it takes `{mb}`); null when the file is valid. */
   refusalKey: string | null;
 }
 

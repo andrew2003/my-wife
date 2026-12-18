@@ -112,7 +112,7 @@ describe("penalty ledger", () => {
     for (const k of Object.keys(en).filter((key) => key.startsWith("penalty."))) {
       expect(vi).toHaveProperty([k]);
     }
-    expect(NAV_ITEMS.some((i) => i.href === "/penalties")).toBe(true);
+    expect(NAV_ITEMS.some((i) => i.href === "/budget?tab=penalties")).toBe(true);
   });
 });
 

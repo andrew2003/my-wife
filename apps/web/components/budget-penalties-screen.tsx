@@ -33,7 +33,6 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
   const [status, setStatus] = useState<BudgetPenaltiesViewProps["status"]>("loading");
   const [data, setData] = useState<PenaltiesData | null>(null);
   const [query, setQuery] = useState<FaultQuery>({ status: "all", week: null });
-  const [now, setNow] = useState(() => new Date(0));
   const [openId, setOpenId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -44,7 +43,6 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
   const load = useCallback(async () => {
     setStatus("loading");
     const res = await loadPenaltiesScreen(queryRef.current);
-    setNow(new Date());
     if (res.status === "ready") setData(res.data);
     setStatus(res.status);
   }, []);
@@ -57,7 +55,6 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
   const refresh = async (next: FaultQuery) => {
     const res = await reloadFaults(next);
     if (res) {
-      setNow(new Date());
       setData((prev) => (prev ? { ...prev, faults: res.faults, summary: res.summary } : prev));
     } else setStatus("error");
   };
@@ -116,7 +113,6 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
   const reloadAll = async () => {
     const res = await loadPenaltiesScreen(queryRef.current);
     if (res.status === "ready") {
-      setNow(new Date());
       setData(res.data);
     }
   };
@@ -126,7 +122,6 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
       locale={locale}
       status={status}
       data={data}
-      now={now}
       query={query}
       openId={openId}
       drafts={drafts}

@@ -1,4 +1,4 @@
-import type { EvidenceKind } from "@my-wife/contracts";
+import { REASON_TEXT_MAX, type EvidenceKind } from "@my-wife/contracts";
 import {
   answerHint,
   canSendAnswer,
@@ -9,6 +9,7 @@ import {
   overLimitRows,
   penaltyRows,
   renderText,
+  kindText,
   ruleLocaleKey,
   rewardModel,
   RULES_SHEET_URL,
@@ -33,8 +34,6 @@ export interface BudgetPenaltiesViewProps {
   locale: Locale;
   status: "loading" | "ready" | "empty" | "error";
   data: PenaltiesData | null;
-  /** The browser clock of the last load, passed in so the view never reads it. */
-  now: Date;
   query: FaultQuery;
   /** The fault whose form is open. */
   openId: string | null;
@@ -111,7 +110,7 @@ function Tiles({ data, text, t }: Shared) {
       <section className="budget-pen-tile budget-pen-late">
         <span className="budget-pen-tile-label">{t(`${P}.tiles.unpaid.label`)}</span>
         <span className="budget-pen-tile-value">{m.unpaid.value}</span>
-        <span className="budget-pen-tile-note">{text(m.unpaid.note)}</span>
+        <span className="budget-pen-tile-note">{m.unpaid.note ? text(m.unpaid.note) : null}</span>
       </section>
       <section className="budget-pen-tile budget-box">
         <span className="budget-pen-tile-label">{t(`${P}.tiles.fund.label`)}</span>
@@ -142,7 +141,7 @@ function Steps({ data, t }: Pick<Shared, "data" | "t">) {
 
 function FaultsCard(props: BudgetPenaltiesViewProps & Shared) {
   const { data, t, query } = props;
-  const ctx = { zone: data.zone, summary: data.summary, now: props.now };
+  const ctx = { zone: data.zone, summary: data.summary, today: data.today };
   return (
     <section className="budget-card budget-pen-card" data-pen-faults="">
       <div className="budget-card-head">
@@ -226,7 +225,7 @@ function AnswerForm(props: BudgetPenaltiesViewProps & Shared & { card: FaultCard
         <input
           type="text"
           value={draft.reason}
-          maxLength={2000}
+          maxLength={REASON_TEXT_MAX}
           placeholder={t(`${P}.form.reason_placeholder`)}
           onChange={(e) => props.onReason(card.id, e.target.value)}
         />
@@ -242,7 +241,7 @@ function AnswerForm(props: BudgetPenaltiesViewProps & Shared & { card: FaultCard
             aria-pressed={draft.kind === kind}
             onClick={() => props.onKind(card.id, kind)}
           >
-            {t(`${P}.kind.${kind}`)}
+            {renderText(t, kindText(card.type, kind))}
           </button>
         ))}
         <button
@@ -272,7 +271,7 @@ function AnswerForm(props: BudgetPenaltiesViewProps & Shared & { card: FaultCard
         <div key={file.id} className="budget-pen-file">
           <span className="budget-pen-file-name">{file.name}</span>
           <span className={file.refusalKey ? "budget-pen-chip-late" : "budget-pen-chip-ok"}>
-            {t(file.refusalKey ?? `${P}.file.valid`)}
+            {t(file.refusalKey ?? `${P}.file.valid`, { mb: data.maxFileMb })}
           </span>
           <button
             type="button"
