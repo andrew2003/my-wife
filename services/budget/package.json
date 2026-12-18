@@ -20,10 +20,10 @@
     "@my-wife/service-kit": "workspace:*",
     "bullmq": "^5",
     "drizzle-orm": "^0.45.2",
-    "fastify": "^5.2.0"
+    "fastify": "^5.12.9"
   },
   "devDependencies": {
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "vitest": "^3.0.0"
   }
 }
