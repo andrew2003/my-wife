@@ -36,7 +36,9 @@ describe("GET /weekly-penalties (internal, read by budget for the history)", () 
   }
 
   it("lists the stored weeks of the user only, with points and the issued amount", async () => {
-    const res = await (await app()).inject({
+    const res = await (
+      await app()
+    ).inject({
       method: "GET",
       url: "/weekly-penalties",
       headers: { "x-user-id": USER },
