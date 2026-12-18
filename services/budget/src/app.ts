@@ -5,6 +5,7 @@ import {
   AnswerBalanceGapRequestSchema,
   AnswerUnknownExpenseRequestSchema,
   ApprovePlanRequestSchema,
+  CategoryCorrectionRequestSchema,
   CategoryWriteRequestSchema,
   CellEditRequestSchema,
   CycleWriteRequestSchema,
@@ -34,7 +35,11 @@ import {
   parsePublishWeeklyPlanRequest,
 } from "./plan-publish";
 import { createDueWeekCloses, createWeekClosedHandler } from "./overspend";
-import { buildOverLimitRead, createTransactionReclassifier } from "./over-limit";
+import {
+  buildCorrectionWeek,
+  buildOverLimitRead,
+  createTransactionReclassifier,
+} from "./over-limit";
 import { createExceptionClaimer } from "./exceptions";
 import { createDebtCloser, createDebtOpener, createOwedDebtRetry, toDebt } from "./debts";
 import {
@@ -801,19 +806,22 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const body = req.body as { categoryId?: unknown } | null;
-    if (typeof body?.categoryId !== "string" || body.categoryId === "") {
+    const body = CategoryCorrectionRequestSchema.safeParse(req.body);
+    if (!body.success) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
     const { id } = req.params as { id: string };
-    const result = await reclassifyTransaction(userId, id, body.categoryId);
+    const result = await reclassifyTransaction(userId, id, body.data.categoryId);
     if (result === "not_found" || result === "category_not_found") {
       return reply.code(404).send({ ok: false, error: { code: `budget.${result}` } });
     }
     if (result === "not_allowed") {
       return reply.code(409).send({ ok: false, error: { code: "budget.reclassify_not_allowed" } });
     }
-    return { ok: true, data: { result } };
+    const record = await store.find(userId);
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const week = record ? buildCorrectionWeek(record, id, timeZoneFrom(settings)) : null;
+    return { ok: true, data: { result, week } };
   });
   // Budget sheet (ADR 0015): five tabs, and writes to plan cells only.
   app.get("/budget/sheet", async (req, reply) => {
