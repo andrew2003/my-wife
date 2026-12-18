@@ -151,6 +151,10 @@ export function createDrizzleReceiptStore(db: NodePgDatabase, ring?: Keyring): I
               eq(receipt.messageId, messageId),
               or(
                 inArray(receipt.state, ["parsed", "duplicate"]),
+                and(
+                  eq(receipt.state, "needs_confirmation"),
+                  sql`${receipt.steps} @> '[{"step":"fingerprint","outcome":"unknown"}]'::jsonb`,
+                ),
                 eq(receipt.testRead, true),
                 eq(receipt.rejectReason, USER_REJECTED),
               ),

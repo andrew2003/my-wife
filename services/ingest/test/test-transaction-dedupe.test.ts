@@ -177,7 +177,10 @@ describe("a redelivered test transaction mail of an unknown layout", () => {
     const [x, y] = reverse ? [b, a] : [a, b];
     await read(x.receiptId);
     await read(y.receiptId);
-    expect(await stateOf(y.receiptId)).toBe("duplicate");
+    // The same mail delivered again never makes a second waiting receipt: the redelivery is
+    // a duplicate at once and the first receipt is the one read as the test.
+    const sameMail = messageId === "first@bank.test";
+    expect(await stateOf(sameMail ? b.receiptId : y.receiptId)).toBe("duplicate");
     expect(types().filter((t) => t === "receipt.test_read")).toHaveLength(1);
     expect(bookedOrAsked()).toEqual([]);
   });
