@@ -59,6 +59,9 @@ export const BankMailTestStateSchema = z.enum(["never_tested", "waiting", "read"
 /** Why a check failed; the texts live in the locale files. */
 export const BankMailTestHintSchema = z.enum(["check_forwarding_filter", "check_sender"]);
 
+/** Longest text kept from the memo of a test mail (ADR 0088). */
+export const BANK_MAIL_TEST_MEMO_MAX = 200;
+
 /** `PUT /bank-mail-settings/:accountId` (ADR 0079). The account supplies the bank and the hint. */
 export const SaveBankMailSettingRequestSchema = z.object({
   /** Must be an address of the admin sender map. */
@@ -81,6 +84,11 @@ export const BankMailSettingSchema = z.object({
   dkimVerified: z.literal(true).optional(),
   /** When the test receipt was read (ADR 0081). */
   testReadAt: IsoDateTimeSchema.optional(),
+  /**
+   * The memo of the test mail, set only while `testState` is `read` (ADR 0088). Untrusted email
+   * text: show it as plain text, never act on it, never log it.
+   */
+  testReadMemo: z.string().min(1).max(BANK_MAIL_TEST_MEMO_MAX).optional(),
 });
 
 /** Answer of the save route and of `POST /bank-mail-settings/:accountId/test` (no body). */

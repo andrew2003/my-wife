@@ -1,4 +1,5 @@
 import {
+  BANK_MAIL_TEST_MEMO_MAX,
   SETTINGS,
   type BankMailSetting as BankMailSettingView,
   type BankMailTestHint,
@@ -33,7 +34,7 @@ export interface BankMailStore {
    * Atomically marks the check that started at `setting.testStartedAt` as read; false when it
    * was already read or restarted, so one check is answered once.
    */
-  claimRead(setting: BankMailSetting, readAt: Date): Promise<boolean>;
+  claimRead(setting: BankMailSetting, readAt: Date, memo?: string): Promise<boolean>;
   /**
    * Atomically fails the check that started at `setting.testStartedAt`, unless it was read or
    * restarted since `setting` was loaded.
@@ -63,13 +64,18 @@ export class MemoryBankMailStore implements BankMailStore {
     this.rows.set(this.key(setting.userId, setting.bankAccountId), { ...setting });
   }
 
-  async claimRead(setting: BankMailSetting, readAt: Date) {
+  async claimRead(setting: BankMailSetting, readAt: Date, memo?: string) {
     const key = this.key(setting.userId, setting.bankAccountId);
     const row = this.rows.get(key);
     if (!row || row.testState === "read" || row.testStartedAt !== setting.testStartedAt)
       return false;
     const { testHint: _hint, ...rest } = row;
-    this.rows.set(key, { ...rest, testState: "read", testReadAt: readAt.toISOString() });
+    this.rows.set(key, {
+      ...rest,
+      testState: "read",
+      testReadAt: readAt.toISOString(),
+      ...(memo ? { testReadMemo: memo } : {}),
+    });
     return true;
   }
 
@@ -84,7 +90,7 @@ export class MemoryBankMailStore implements BankMailStore {
     const key = this.key(before.userId, before.bankAccountId);
     const row = this.rows.get(key);
     if (row?.testState !== "read" || row.testStartedAt !== before.testStartedAt) return;
-    const { testReadAt: _readAt, testHint: _hint, ...rest } = row;
+    const { testReadAt: _readAt, testReadMemo: _memo, testHint: _hint, ...rest } = row;
     this.rows.set(key, {
       ...rest,
       testState: before.testState,
@@ -146,7 +152,7 @@ export async function startTest(
 ): Promise<BankMailSetting | null> {
   const s = await store.find(userId, account.id);
   if (!s) return null;
-  const { testHint: _hint, testReadAt: _readAt, ...rest } = s;
+  const { testHint: _hint, testReadAt: _readAt, testReadMemo: _memo, ...rest } = s;
   const next: BankMailSetting = {
     ...rest,
     // The number may have been edited since the settings were saved.
@@ -213,12 +219,28 @@ const MIN_TAIL_DIGITS = 3;
 const sameAccount = (hint: string, tail: string) =>
   tail.length >= MIN_TAIL_DIGITS && (tail.endsWith(hint) || hint.endsWith(tail));
 
+/**
+ * What is kept of the memo of a test mail (ADR 0088): one line without control or format
+ * characters, bounded. It stays untrusted text.
+ */
+function keptMemo(memo: string): string {
+  return memo
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .trim()
+    .slice(0, BANK_MAIL_TEST_MEMO_MAX)
+    .replace(/[\uD800-\uDBFF]$/, "")
+    .trimEnd();
+}
+
 /** A receipt that passed authentication and verification. */
 export type TestReceipt = {
   userId: string;
   senderKey: string;
   /** The account digits printed in the mail. */
   accountTail: string;
+  /** The memo printed in the mail, untrusted; empty when the mail has none. */
+  memo: string;
   /** When the mail arrived: a slow read of it does not count against the timeout. */
   receivedAt: Date;
   /** When `ingest` read it, which for a model read is later than the arrival. */
@@ -246,7 +268,8 @@ export async function answerWaitingTest(
   const match = candidates
     .filter((s) => at < expiresAt(s, minutes))
     .sort((a, b) => Date.parse(b.testStartedAt!) - Date.parse(a.testStartedAt!))[0];
-  if (!match || !(await store.claimRead(match, receipt.readAt))) return false;
+  if (!match || !(await store.claimRead(match, receipt.readAt, keptMemo(receipt.memo))))
+    return false;
   try {
     await announce(match);
   } catch (err) {

@@ -65,6 +65,20 @@ describe.skipIf(!url)("bank-mail settings store (PostgreSQL)", () => {
     await stores.close();
   });
 
+  it("keeps the memo of the read, and drops it with the claim", async () => {
+    const stores = await openForwardingStores(url!);
+    await stores.bankMail.save(setting);
+    const readAt = new Date("2026-11-26T04:01:00.000Z");
+    await stores.bankMail.claimRead(setting, readAt, "MW AU");
+    expect(await stores.bankMail.find("u1", "acc-1")).toMatchObject({ testReadMemo: "MW AU" });
+    await stores.bankMail.releaseRead(setting);
+    expect(await stores.bankMail.find("u1", "acc-1")).toEqual(setting);
+    await stores.bankMail.claimRead(setting, readAt, "MW AU");
+    await stores.bankMail.save(setting);
+    expect(await stores.bankMail.find("u1", "acc-1")).toEqual(setting);
+    await stores.close();
+  });
+
   it("expires only the waiting check it was given", async () => {
     const stores = await openForwardingStores(url!);
     const restarted = { ...setting, testStartedAt: "2026-11-26T06:00:00.000Z" };

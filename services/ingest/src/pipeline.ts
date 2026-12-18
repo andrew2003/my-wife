@@ -377,6 +377,7 @@ export async function processInbound(
           userId: user.userId,
           senderKey: entry.senderKey,
           accountTail: result.fields.bankAccountHint,
+          memo: result.fields.memo,
           receivedAt: now,
           readAt: now,
         },

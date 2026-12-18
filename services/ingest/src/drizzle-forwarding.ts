@@ -42,18 +42,20 @@ const bankMailSetting = schema.table(
     testStartedAt: timestamp("test_started_at", { withTimezone: true }),
     testHint: text("test_hint"),
     testReadAt: timestamp("test_read_at", { withTimezone: true }),
+    testReadMemo: text("test_read_memo"),
   },
   (t) => [primaryKey({ columns: [t.userId, t.bankAccountId] })],
 );
 
 const toSetting = (row: typeof bankMailSetting.$inferSelect): BankMailSetting => {
-  const { testState, testStartedAt, testHint, testReadAt, ...rest } = row;
+  const { testState, testStartedAt, testHint, testReadAt, testReadMemo, ...rest } = row;
   return {
     ...rest,
     testState: testState as BankMailSetting["testState"],
     ...(testStartedAt ? { testStartedAt: testStartedAt.toISOString() } : {}),
     ...(testHint ? { testHint: testHint as BankMailSetting["testHint"] } : {}),
     ...(testReadAt ? { testReadAt: testReadAt.toISOString() } : {}),
+    ...(testReadMemo ? { testReadMemo } : {}),
   };
 };
 
@@ -110,6 +112,7 @@ export function createDrizzleForwardingStores(db: NodePgDatabase): {
           testStartedAt: setting.testStartedAt ? new Date(setting.testStartedAt) : null,
           testHint: setting.testHint ?? null,
           testReadAt: setting.testReadAt ? new Date(setting.testReadAt) : null,
+          testReadMemo: setting.testReadMemo ?? null,
         };
         await asUser(setting.userId, (tx) =>
           tx
@@ -121,11 +124,16 @@ export function createDrizzleForwardingStores(db: NodePgDatabase): {
             }),
         );
       },
-      claimRead: (setting, readAt) =>
+      claimRead: (setting, readAt, memo) =>
         asUser(setting.userId, async (tx) => {
           const claimed = await tx
             .update(bankMailSetting)
-            .set({ testState: "read", testHint: null, testReadAt: readAt })
+            .set({
+              testState: "read",
+              testHint: null,
+              testReadAt: readAt,
+              testReadMemo: memo || null,
+            })
             .where(
               and(
                 own(setting.userId, setting.bankAccountId),
@@ -151,6 +159,7 @@ export function createDrizzleForwardingStores(db: NodePgDatabase): {
               testState: before.testState,
               testHint: before.testHint ?? null,
               testReadAt: null,
+              testReadMemo: null,
             })
             .where(sameCheck(before, "read"));
         }),
