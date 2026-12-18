@@ -852,12 +852,19 @@ export async function runLateStartCheck(
   now: Date,
 ): Promise<{ tickets: string[]; failed: string[] }> {
   const result = { tickets: [] as string[], failed: [] as string[] };
+  // The standing is read once per user in a run, however many blocks the user has.
+  const standings = new Map<string, ReturnType<NonNullable<MonitorDeps["readAccountStanding"]>>>();
   for (const b of await deps.listMonitoredBlocks(now)) {
     try {
       if (b.dayOff || b.leaveGranted) continue;
       if (deps.readAccountStanding) {
         // Setup creates monitored rows before the commitment is signed: those are not judged.
-        const standing = await deps.readAccountStanding(b.userId);
+        let pending = standings.get(b.userId);
+        if (!pending) {
+          pending = deps.readAccountStanding(b.userId);
+          standings.set(b.userId, pending);
+        }
+        const standing = await pending;
         if (standing.state !== "active" || !standing.commitmentSigned) continue;
       }
       const signalRef = `late_start-${b.blockId}`;
