@@ -305,7 +305,9 @@ export function createResolutionAnnouncer(
     const a = record?.anomalies.find((x) => x.id === anomalyId);
     if (!record || !a || a.state !== "resolved" || a.resolvedAnnounced) return;
     const txn = record.transactions.find((t) => t.id === a.transactionId);
-    if (txn && a.lateBooking) {
+    // Also a booking into a week that had closed while its cycle was still running.
+    const owedBefore = record.overspends?.some((o) => o.cycleId === txn?.cycleId && !o.announced);
+    if (txn && (a.lateBooking || owedBefore)) {
       await announceLateOverspends(deps, userId, txn.cycleId, at);
       // Another sender may hold one of them: stay owed until all are out.
       const owed = (await deps.store.find(userId))?.overspends.some(
@@ -437,7 +439,7 @@ export function createUnknownDeadlineJob(deps: UnknownDeadlineDeps) {
         txn,
         now,
         chosen ? "answer" : "deadline",
-        anomaly.lateBooking && lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
+        lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
       );
       if (result === "resolved") booked += 1;
     }
@@ -733,7 +735,7 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
         txn,
         deps.now(),
         "answer",
-        anomaly.lateBooking && lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
+        lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
       );
       if (result === "not_found" || result === "not_running") return { status: result };
       if (result === "resolved") {
