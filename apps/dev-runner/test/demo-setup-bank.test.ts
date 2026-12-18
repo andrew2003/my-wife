@@ -45,10 +45,10 @@ let runner: Runner;
 beforeAll(async () => {
   login = (await prepareDemoLogin({ env, store, secret: SECRET, now, port: 0 }))!;
   bank = (await createDemoBankMail({
-      env,
-      ingestUrl: () => runner.urls.ingest,
-      budgetUrl: () => runner.urls.budget,
-    }))!;
+    env,
+    ingestUrl: () => runner.urls.ingest,
+    budgetUrl: () => runner.urls.budget,
+  }))!;
   fakes = (await startDemoFakes({
     env,
     port: 0,
