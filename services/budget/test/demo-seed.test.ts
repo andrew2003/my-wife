@@ -293,3 +293,23 @@ describe("demo debts (MW-375)", () => {
     expect(record.debts.every((d) => d.openedAnnounced)).toBe(true);
   });
 });
+
+describe("seedDemoBudget with a store whose find() returns a copy (MW-402)", () => {
+  class CopyingStore extends MemorySampleBudgetStore {
+    override async find(userId: string) {
+      const found = await super.find(userId);
+      return found && structuredClone(found);
+    }
+  }
+
+  it("books the funding with the new account code", async () => {
+    const store = new CopyingStore();
+    await seedDemoBudget({ store, userId: USER, now: () => NOW, locale: "en" });
+    const record = store.get(USER)!;
+    const spending = record.accounts.find((a) => a.kind === "spending")!;
+    expect(spending.code).toBe("CT");
+    const funding = record.fundings.find((f) => f.bankAccountId === spending.id)!;
+    expect(funding.fundingCode).toBe("MW-F-C04-CT");
+    expect(funding.memo).toBe("MW-F-C04-CT");
+  });
+});
