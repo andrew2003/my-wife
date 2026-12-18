@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { buildFundRequests } from "./approval";
+import { deductionOf } from "./deduction";
 import { createDebtOpener, type DebtRecord } from "./debts";
 import {
   createOnboardingHandler,
@@ -8,6 +9,7 @@ import {
   type SampleBudgetRecord,
   type SampleBudgetStore,
 } from "./onboarding";
+import { percentFrom, type LimitAdjustment, type OverspendRecord } from "./overspend";
 import { allocateByRatio, type SampleCategoryTemplate } from "./sample-budget";
 import type { TransactionRecord } from "./transactions";
 import { createUnknownSpendHandlers } from "./unknown-spend";
@@ -223,8 +225,8 @@ const DEMO_DEBTS: (Pick<DebtRecord, "kind" | "person" | "amountVnd" | "settledVn
 
 /**
  * The three closed cycles before the cycle of the artboard (ADR 0098), oldest first. `spentVnd`
- * holds what each of the four weeks spent; every figure stays within the weekly limit, so the seed
- * carries no over-limit deduction. Cycle 1 ran in trial mode with a smaller budget.
+ * holds what each of the four weeks spent; a week stays within every category limit except the
+ * weeks of `DEMO_OVER_LIMIT_WEEKS`. Cycle 1 ran in trial mode with a smaller budget.
  */
 const DEMO_PAST_CYCLES: { sequence: number; totalVnd: number; weekSpentVnd: number[] }[] = [
   { sequence: 1, totalVnd: 9_000_000, weekSpentVnd: [2_200_000, 2_150_000, 2_180_000, 2_120_000] },
@@ -240,8 +242,69 @@ const DEMO_HISTORY_FAULTS: {
   penaltyVnd: number;
 }[] = [
   { sequence: 2, weekIndex: 2, points: 1, penaltyVnd: 0 },
+  // Week 12 - 18/10: the one fault of the week was waived by the system, so it is clean.
+  { sequence: 2, weekIndex: 4, points: 0, penaltyVnd: 0 },
   { sequence: 3, weekIndex: 1, points: 6, penaltyVnd: 100_000 },
   { sequence: 3, weekIndex: 3, points: 4, penaltyVnd: 50_000 },
+];
+
+/**
+ * The two weeks of the past cycles that went over a limit (MW-489, `BudgetPenalties` artboard):
+ * Eating out and coffee in week 1 of cycle 3 (19 to 25 October) and Entertainment in week 3 of
+ * cycle 2 (5 to 11 October). `receipts` lists what each category booked in the week, one amount
+ * per receipt; a category not listed shares the rest of the week's spending by ratio. The week
+ * totals equal the figures of `DEMO_PAST_CYCLES`, and the week after each overspend stays within
+ * its reduced limit, so the seed carries no other over-limit row.
+ */
+const DEMO_OVER_LIMIT_WEEKS: {
+  sequence: number;
+  weekIndex: number;
+  receipts: Record<string, number[]>;
+}[] = [
+  {
+    sequence: 3,
+    weekIndex: 1,
+    receipts: {
+      AU: [380_000, 220_000],
+      DL: [250_000],
+      NH: [500_000],
+      AN: [150_000, 120_000, 180_000, 100_000],
+      GT: [400_000],
+    },
+  },
+  {
+    sequence: 3,
+    weekIndex: 2,
+    receipts: {
+      AU: [460_000, 300_000],
+      DL: [290_000],
+      NH: [580_000],
+      AN: [240_000],
+      GT: [280_000],
+    },
+  },
+  {
+    sequence: 2,
+    weekIndex: 3,
+    receipts: {
+      AU: [480_000, 300_000],
+      DL: [290_000],
+      NH: [590_000],
+      AN: [380_000],
+      GT: [250_000, 210_000],
+    },
+  },
+  {
+    sequence: 2,
+    weekIndex: 4,
+    receipts: {
+      AU: [480_000, 300_000],
+      DL: [290_000],
+      NH: [590_000],
+      AN: [380_000],
+      GT: [330_000],
+    },
+  },
 ];
 
 const PAST_CYCLE_WEEKS = 4;
@@ -282,6 +345,9 @@ function buildDemoHistory(
   const pastCycles: Parameters<SampleBudgetStore["seedPastCycles"]>[1]["pastCycles"] = [];
   const closedWeeks: SampleBudgetRecord["closedWeeks"] = [];
   const transactions: TransactionRecord[] = [];
+  const overspends: OverspendRecord[] = [];
+  const limitAdjustments: LimitAdjustment[] = [];
+  const deductionPercent = percentFrom({});
   for (const past of DEMO_PAST_CYCLES) {
     const start = pastCycleStart(firstMonday, past.sequence);
     const id = `demo-cycle-${past.sequence}`;
@@ -307,34 +373,58 @@ function buildDemoHistory(
     });
     past.weekSpentVnd.forEach((spentVnd, week) => {
       closedWeeks.push({ cycleId: id, weekIndex: week + 1 });
+      const listed = DEMO_OVER_LIMIT_WEEKS.find(
+        (w) => w.sequence === past.sequence && w.weekIndex === week + 1,
+      );
       const shares = allocateByRatio(spentVnd, ratios, 1_000);
       // Wednesday noon, local time: well inside the week whatever the zone.
       const at = new Date(start + (week * 7 + 2) * DAY_MS + 12 * 60 * MINUTE_MS - ZONE_OFFSET_MS);
       categories.forEach((category, index) => {
-        if (shares[index] === 0) return;
-        const key = `${id}-w${week + 1}-${category.key}`;
-        transactions.push({
-          id: `demo-history-${key}`,
+        const amounts = listed ? (listed.receipts[category.shortCode] ?? []) : [shares[index]!];
+        amounts.forEach((amountVnd, receipt) => {
+          if (amountVnd === 0) return;
+          const key = `${id}-w${week + 1}-${category.key}${receipt === 0 ? "" : `-${receipt + 1}`}`;
+          transactions.push({
+            id: `demo-history-${key}`,
+            cycleId: id,
+            receiptId: `demo-history-receipt-${key}`,
+            bankTransactionRef: `demo-history-${key}`,
+            bankAccountId: category.bankAccountId,
+            direction: "out",
+            amountVnd,
+            // Receipts of one category and week are a minute apart.
+            occurredAt: new Date(at.getTime() + receipt * MINUTE_MS).toISOString(),
+            memo: category.name,
+            counterparty: null,
+            transactionType: "planned_transfer",
+            reconciliationResult: "matched",
+            categoryId: category.id,
+            announced: true,
+          });
+        });
+        const weeklyLimitVnd = category.cycleLimitVnd / PAST_CYCLE_WEEKS;
+        const spentInWeek = amounts.reduce((a, b) => a + b, 0);
+        if (!listed || spentInWeek <= weeklyLimitVnd) return;
+        const excessVnd = spentInWeek - weeklyLimitVnd;
+        const deductionVnd = deductionOf(excessVnd, deductionPercent);
+        overspends.push({
+          id: `demo-overspend-${id}-w${week + 1}-${category.key}`,
           cycleId: id,
-          receiptId: `demo-history-receipt-${key}`,
-          bankTransactionRef: `demo-history-${key}`,
-          bankAccountId: category.bankAccountId,
-          direction: "out",
-          amountVnd: shares[index]!,
-          occurredAt: at.toISOString(),
-          memo: category.name,
-          counterparty: null,
-          transactionType: "planned_transfer",
-          reconciliationResult: "matched",
+          weekIndex: week + 1,
           categoryId: category.id,
+          priority: category.priority,
+          weeklyLimitVnd,
+          spentVnd: spentInWeek,
+          excessVnd,
           announced: true,
         });
+        limitAdjustments.push({ categoryId: category.id, weekIndex: week + 2, deductionVnd });
       });
     });
   }
   // Week 1 of the cycle of the artboard is over; its spending is the six rows booked above.
   closedWeeks.push({ cycleId: record.cycle.id, weekIndex: 1 });
-  return { pastCycles, closedWeeks, transactions };
+  return { pastCycles, closedWeeks, transactions, overspends, limitAdjustments };
 }
 
 /** The instant of a moment as drawn, whatever the clock says. */

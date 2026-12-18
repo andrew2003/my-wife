@@ -112,6 +112,10 @@ export interface SeededHistory {
   pastCycles: PastCycle[];
   closedWeeks: SampleBudgetRecord["closedWeeks"];
   transactions: TransactionRecord[];
+  /** Overspends of the seeded weeks, so the over-limit list reads them (ids are cycle-unique). */
+  overspends?: OverspendRecord[];
+  /** The deductions those overspends caused in the following weeks. */
+  limitAdjustments?: LimitAdjustment[];
 }
 
 export interface SampleBudgetRecord {
@@ -1711,6 +1715,15 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     for (const week of history.closedWeeks) if (!seenWeek(week)) r.closedWeeks.push({ ...week });
     for (const t of history.transactions) {
       if (freshIds.has(t.cycleId)) r.transactions.push({ ...t });
+    }
+    const adjustedCategories = new Set(
+      (history.overspends ?? []).filter((o) => freshIds.has(o.cycleId)).map((o) => o.categoryId),
+    );
+    for (const o of history.overspends ?? []) {
+      if (freshIds.has(o.cycleId)) r.overspends.push({ ...o });
+    }
+    for (const a of history.limitAdjustments ?? []) {
+      if (adjustedCategories.has(a.categoryId)) r.limitAdjustments.push({ ...a });
     }
     r.audit.push({
       at: at.toISOString(),

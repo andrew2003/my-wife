@@ -11,7 +11,12 @@ import { startMonitorJobs } from "@my-wife/monitor";
 import {
   createBudgetReaders,
   createUserSettingsReaders,
+  InMemoryContractStore,
+  InMemoryCycleContractStore,
+  InMemoryFaultStore,
+  InMemoryPenaltyDebtStore,
   InMemoryPenaltyStore,
+  InMemoryRewardStore,
   InMemoryWeeklyPenaltyStore,
 } from "@my-wife/rules";
 import {
@@ -37,6 +42,7 @@ import { aiDemoOptions } from "./ai-options";
 import { seedDemoActionItems } from "./demo-action-items";
 import { createDemoBankMail } from "./demo-bank-mail";
 import { seedDemoData } from "./demo-data";
+import { withDemoRewardCategory } from "./demo-faults";
 import { demoConfigEnv, startDemoFakes } from "./demo-fakes";
 import { prepareDemoLogin } from "./demo-login";
 import { DEMO_BANK_MAIL_USER_ID, publishConnectionsSetup } from "./demo-onboarding";
@@ -79,6 +85,11 @@ const now = () => demoNow ?? new Date();
 const receiptStore = new MemoryIngestStore();
 const penaltyStore = new InMemoryPenaltyStore();
 const weeklyPenaltyStore = new InMemoryWeeklyPenaltyStore();
+const faultStore = new InMemoryFaultStore();
+const penaltyDebtStore = new InMemoryPenaltyDebtStore();
+const rewardStore = new InMemoryRewardStore();
+const contractStore = new InMemoryContractStore();
+const cycleContractStore = new InMemoryCycleContractStore();
 // The seed runs before the services listen, so its ask events wait until the runner is up.
 const seededAsks: EventEnvelope[] = [];
 if (demoLogin) {
@@ -92,6 +103,11 @@ if (demoLogin) {
     receipts: receiptStore,
     penalties: penaltyStore,
     weeklyPenalties: weeklyPenaltyStore,
+    faults: faultStore,
+    penaltyDebts: penaltyDebtStore,
+    rewards: rewardStore,
+    contracts: contractStore,
+    cycleContracts: cycleContractStore,
     publish: (event) => {
       if (event.type.startsWith("ask.")) seededAsks.push(event);
     },
@@ -152,9 +168,26 @@ const runner: Runner = await startAll(config, {
   rules: {
     penaltyStore,
     weeklyPenaltyStore,
+    faultStore,
+    penaltyDebtStore,
+    rewardStore,
+    contractStore,
+    cycleContractStore,
+    ...(demoNow ? { now } : {}),
     // As in the deployed rules service: the user's settings come from identity and the payment
     // code, want list and penalty account from budget. Both URLs are read per request.
     ...createUserSettingsReaders({ identityUrl: () => runner.urls.identity }),
+    ...(demoLogin
+      ? {
+          readRewardSettings: withDemoRewardCategory(
+            createUserSettingsReaders({ identityUrl: () => runner.urls.identity })
+              .readRewardSettings,
+            async (userId) =>
+              (await budgetStore.find(userId))?.categories.find((c) => c.shortCode === "GT")?.id ??
+              null,
+          ),
+        }
+      : {}),
     ...createBudgetReaders({ budgetUrl: () => runner.urls.budget }),
   },
   ingest: { store: receiptStore, ...demoBank?.ingest },

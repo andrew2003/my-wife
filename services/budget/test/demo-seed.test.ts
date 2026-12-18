@@ -5,6 +5,7 @@ import {
   BudgetHistoryExportResponseSchema,
   BudgetHistoryWeeksResponseSchema,
   BudgetOverviewResponseSchema,
+  OverLimitResponseSchema,
   type EventEnvelope,
 } from "@my-wife/contracts";
 import { buildFundRequests, createApp, MemorySampleBudgetStore } from "../src/index";
@@ -322,6 +323,85 @@ describe("seedDemoBudget with a store whose find() returns a copy (MW-402)", () 
   });
 });
 
+describe("demo over-limit rows of the faults and penalties tab (MW-489)", () => {
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  async function overLimit() {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale: "en" });
+    const app = await createApp(config, { store, now: () => CANVAS_NOW });
+    const res = await app.inject({ method: "GET", url: "/budget/over-limit", headers });
+    return { store, body: res.json() };
+  }
+
+  it("lists Eating out in week 19 - 25/10 and Entertainment in week 05 - 11/10", async () => {
+    const { body } = await overLimit();
+    expect(OverLimitResponseSchema.safeParse(body).success).toBe(true);
+    expect(
+      body.data.items.map((i: Record<string, unknown>) => [
+        i.cycleSequence,
+        i.weekIndex,
+        i.weekFirstDay,
+        i.weekLastDay,
+        i.categoryName,
+        i.shortCode,
+        i.weeklyLimitVnd,
+        i.spentVnd,
+        i.receiptCount,
+        i.excessVnd,
+        i.deductionVnd,
+        i.deductedFromWeekFirstDay,
+        i.penaltyDebt,
+      ]),
+    ).toEqual([
+      [
+        3,
+        1,
+        "2026-10-19",
+        "2026-10-25",
+        "Eating out and coffee",
+        "AN",
+        400_000,
+        550_000,
+        4,
+        150_000,
+        150_000,
+        "2026-10-26",
+        false,
+      ],
+      [
+        2,
+        3,
+        "2026-10-05",
+        "2026-10-11",
+        "Entertainment",
+        "GT",
+        400_000,
+        460_000,
+        2,
+        60_000,
+        60_000,
+        "2026-10-12",
+        false,
+      ],
+    ]);
+  });
+
+  it("leaves the running cycle without an over-limit row", async () => {
+    const { store, body } = await overLimit();
+    const running = store.get(USER)!.cycle.id;
+    expect(body.data.items.some((i: { cycleId: string }) => i.cycleId === running)).toBe(false);
+  });
+
+  it("writes no second set of rows when the seed is called again", async () => {
+    const { store } = await overLimit();
+    const before = store.get(USER)!.overspends.length;
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale: "en" });
+    expect(store.get(USER)!.overspends).toHaveLength(before);
+    expect(before).toBe(2);
+  });
+});
+
 describe("demo history of the Budget artboard (#1163)", () => {
   /** Saturday 2026-11-28 09:35 in Asia/Ho_Chi_Minh. */
   const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
@@ -355,8 +435,9 @@ describe("demo history of the Budget artboard (#1163)", () => {
         c.cleanWeeks,
       ]),
     ).toEqual([
-      [3, "2026-10-19", "2026-11-15", false, 10_000_000, 9_240_000, 150_000, 2],
-      [2, "2026-09-21", "2026-10-18", false, 10_000_000, 9_810_000, 0, 3],
+      // The 150.000 and 60.000 deductions of the over-limit rows cut the later week's limit.
+      [3, "2026-10-19", "2026-11-15", false, 9_850_000, 9_240_000, 150_000, 2],
+      [2, "2026-09-21", "2026-10-18", false, 9_940_000, 9_810_000, 0, 3],
       [1, "2026-08-24", "2026-09-20", true, 9_000_000, 8_650_000, 0, 4],
     ]);
     expect(cycles.data.total).toBe(3);
@@ -382,8 +463,8 @@ describe("demo history of the Budget artboard (#1163)", () => {
       [4, 1, "2026-11-16", 2_500_000, 660_000, 0, 0, 0],
       [3, 4, "2026-11-09", 2_500_000, 2_380_000, 0, 0, 0],
       [3, 3, "2026-11-02", 2_500_000, 2_410_000, 4, 50_000, 0],
-      [3, 2, "2026-10-26", 2_500_000, 2_150_000, 0, 0, 0],
-      [3, 1, "2026-10-19", 2_500_000, 2_300_000, 6, 100_000, 0],
+      [3, 2, "2026-10-26", 2_350_000, 2_150_000, 0, 0, 0],
+      [3, 1, "2026-10-19", 2_500_000, 2_300_000, 6, 100_000, 150_000],
     ]);
     expect(weeks.data.total).toBe(13);
   });
@@ -403,11 +484,46 @@ describe("demo history of the Budget artboard (#1163)", () => {
     ]);
   });
 
-  it("never exceeds a limit, so the seeded weeks have no over-limit deduction", async () => {
+  it("goes over a limit only in the two weeks of the over-limit rows (MW-489)", async () => {
     const { weeks, cycles } = await history();
-    for (const item of [...weeks.data.items, ...cycles.data.items]) {
-      expect(item.overLimitVnd).toBe(0);
-    }
+    const over = (items: Record<string, unknown>[]) =>
+      items
+        .filter((i) => i.overLimitVnd !== 0)
+        .map((i) => [
+          i.cycleSequence ?? i.sequence,
+          i.weekIndex ?? "cycle",
+          i.overLimitVnd,
+          i.penaltyVnd,
+        ]);
+    expect(over(weeks.data.items)).toEqual([
+      [3, 1, 150_000, 150_000],
+      [2, 3, 60_000, 60_000],
+    ]);
+    expect(over(cycles.data.items)).toEqual([
+      [3, "cycle", 150_000, 150_000],
+      [2, "cycle", 60_000, 60_000],
+    ]);
+  });
+
+  it("keeps the weekly spending of the artboard when it adds the over-limit weeks", async () => {
+    const { weeks } = await history();
+    const spent = (sequence: number) =>
+      weeks.data.items
+        .filter((w: { cycleSequence: number }) => w.cycleSequence === sequence)
+        .map((w: { weekIndex: number; spentVnd: number }) => [w.weekIndex, w.spentVnd])
+        .sort((a: number[], b: number[]) => a[0]! - b[0]!);
+    expect(spent(3)).toEqual([
+      [1, 2_300_000],
+      [2, 2_150_000],
+      [3, 2_410_000],
+      [4, 2_380_000],
+    ]);
+    expect(spent(2)).toEqual([
+      [1, 2_460_000],
+      [2, 2_480_000],
+      [3, 2_500_000],
+      [4, 2_370_000],
+    ]);
   });
 
   it("leaves the current cycle overview as it is", async () => {

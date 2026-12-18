@@ -6,6 +6,7 @@ export * from "./weekly-penalty";
 export * from "./weekly-fault-penalty";
 export * from "./penalty-source";
 export * from "./rule-change";
+export * from "./contract";
 export * from "./cycle-contract";
 export * from "./reward";
 export * from "./evidence";
