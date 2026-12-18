@@ -829,12 +829,13 @@ export async function processHardSignals(
 }
 
 /**
- * Idempotent job. A monitored block whose start plus `monitor.late_start_grace_minutes` has passed
- * with no session started by then (a camera session counts once its first camera signal arrived) (and not ended before the block) opens one reason ticket, one
- * urgent message and `fault.detected` (type `late_start`, reason `none`). Nothing is created at a
- * supervision level other than `full` (the checklist is used), on a day off, or for a granted
- * leave. A phone checklist session counts as a session. `sessionId` of the ticket is the block id.
- * `now` is a parameter; this code never reads the system clock.
+ * Idempotent job. A monitored block opens one reason ticket, one urgent message and
+ * `fault.detected` (type `late_start`, reason `none`) when no camera signal arrived within
+ * `monitor.late_start_grace_minutes` of its start. A camera session counts once its first
+ * heartbeat arrived; a phone checklist session counts from its start. Nothing is created at a
+ * supervision level other than `full`, on a day off, or for a granted leave. Under an incident the
+ * fault is still emitted with `overlapsOutage` and rules waives it. The ticket's `sessionId` is the
+ * block id. `now` is a parameter; this code never reads the system clock.
  */
 export async function runLateStartCheck(
   deps: MonitorDeps,

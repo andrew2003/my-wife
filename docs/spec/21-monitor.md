@@ -15,7 +15,7 @@ Owner: `monitor`, with the browser-side camera and timer code in `apps/web`. Foc
 
 | Signal | Class | Detection | Result |
 | --- | --- | --- | --- |
-| `late_start` | hard | Server-side: a monitored block began and no session is running after `monitor.late_start_grace_minutes` | Urgent message, possible fault |
+| `late_start` | hard | Server-side: a monitored block began and no camera signal (first heartbeat of a camera session) arrived within `monitor.late_start_grace_minutes`; a session opened without a signal does not count. If an incident or outage covers the period, the fault is still emitted with `overlapsOutage` and rules waives it (`waived_system`), as for `heartbeat_lost` | Urgent message, possible fault |
 | `heartbeat_lost` | hard | Server-side: no heartbeat for `monitor.heartbeat_missing_seconds` during a session (the browser cannot report its own closing); scored as fault type `camera_off` | Urgent message, possible fault |
 | `camera_off` | hard | Client reports track ended or covered (frame variance near zero) | Urgent, possible fault |
 | `no_face` | hard | No face for `monitor.no_face_seconds` | Urgent, possible fault |

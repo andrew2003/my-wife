@@ -153,6 +153,16 @@ describe("a camera block counts as started only after the first camera signal", 
     expect(s.faults()).toHaveLength(1);
   });
 
+  it("keeps the first camera signal time on the stored session", async () => {
+    const s = await setup([block()]);
+    const id = (await s.start()).json().data.sessionId;
+    s.setNow(2);
+    await s.heartbeat(id);
+    s.setNow(5);
+    await s.heartbeat(id);
+    expect(s.app.monitorState.sessions.get("u1", id)?.firstSignalAt).toBe(at(2).toISOString());
+  });
+
   it("uses the user's grace setting for the signal deadline", async () => {
     const s = await setup([block()], { "monitor.late_start_grace_minutes": 10 });
     s.setNow(1);
@@ -163,7 +173,7 @@ describe("a camera block counts as started only after the first camera signal", 
     expect(s.faults()).toHaveLength(0);
   });
 
-  it("a late fault under a system incident is waived by the outage flag", async () => {
+  it("under a system incident the fault carries overlapsOutage so rules waives it", async () => {
     let nowMs = T0;
     const events: EventEnvelope[] = [];
     const app = await createApp(config, {
