@@ -63,13 +63,15 @@ describe("budget overview demo data through the dev runner", () => {
     expect(body.data.anomalies.map((a) => a.expense?.amountVnd)).toEqual([40_000]);
   });
 
-  it("answers the penalties with one due entry of 50,000 VND, due on 30 November", async () => {
+  it("answers the penalties with one due entry of 50,000 VND, due on 30 November, and a paid one", async () => {
     const res = await fetch(`${runner.urls.rules}/penalties`, { headers });
     const body = ListPenaltiesResponseSchema.parse(await res.json());
     if (!body.ok) throw new Error("no penalties");
     expect(body.data.penalties.map((p) => [p.amountVnd, p.status, p.dueDate])).toEqual([
       // The end of 30 November in Asia/Ho_Chi_Minh.
       [50_000, "due", "2026-11-30T16:59:59.000Z"],
+      // Week 19 - 25/10, paid on 01/11 (MW-489); due at the end of 2 November.
+      [100_000, "paid", "2026-11-02T16:59:59.000Z"],
     ]);
   });
 

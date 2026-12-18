@@ -80,6 +80,8 @@ describe("demo history (#1163)", () => {
       (await weeklyPenaltyStore.list(DEMO_USER_ID)).map((w) => [w.firstDay, w.points, w.issuedVnd]),
     ).toEqual([
       ["2026-09-28", 1, 0],
+      // Week 12 - 18/10: its one fault was waived by the system (MW-489).
+      ["2026-10-12", 0, 0],
       ["2026-10-19", 6, 100_000],
       ["2026-11-02", 4, 50_000],
     ]);
