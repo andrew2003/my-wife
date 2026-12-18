@@ -182,8 +182,10 @@ const unknownDeadlines = process.env.DEV_RUNNER_NO_REDIS
     });
 // As the tick in budget's main.ts: a cycle whose end has passed is closed (spec 10 section 3).
 const cycleCloseTimer = setInterval(() => {
+  // As in budget's main.ts: owed events and deferred week closes first, then the cycle close.
   runner
-    .runCycleCloseJob(now())
+    .runOwedEventRetryJob(now())
+    .then(() => runner.runCycleCloseJob(now()))
     .catch((err: unknown) =>
       console.error(JSON.stringify({ msg: "cycle close failed", error: String(err) })),
     );

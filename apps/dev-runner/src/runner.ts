@@ -102,6 +102,8 @@ export type Runner = {
   runUnknownDeadlineJob(now: Date): Promise<void>;
   /** Closes the budget cycles whose end has passed. */
   runCycleCloseJob(now: Date): Promise<void>;
+  /** Applies the deferred week closes that have ended and republishes owed budget events. */
+  runOwedEventRetryJob(now: Date): Promise<void>;
   /** Checks missing heartbeats with an injected `now`. */
   runGapCheck(now: Date): Promise<void>;
   /** Opens tickets for monitored blocks that were not started, with an injected `now`. */
@@ -515,6 +517,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     },
     runCycleCloseJob: async (now) => {
       await budgetApp?.runDueCycleCloses(now);
+    },
+    runOwedEventRetryJob: async (now) => {
+      await budgetApp?.runOwedEventRetry(now);
     },
     runGapCheck: async (now) => {
       await monitoring.runGapCheck(now);
