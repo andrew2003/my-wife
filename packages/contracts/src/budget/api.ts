@@ -165,10 +165,7 @@ export const CreateBankAccountRequestSchema = z.object({
   code: requiredText(20),
   bankBin: BankAccountSchema.shape.bankBin,
   /** The full number. Six digits or more, so the masked view never shows all of it. */
-  accountNumber: z
-    .string()
-    .trim()
-    .regex(/^\d{6,19}$/),
+  accountNumber: z.string().trim().regex(/^\d{6,19}$/),
   holderName: requiredText(100),
   mailSender: requiredText(254),
   mailSubjectKeyword: requiredText(200),
@@ -482,7 +479,7 @@ export const BudgetSheetAccountsResponseSchema = okOrError(
 );
 export type BudgetSheetAccountsResponse = z.infer<typeof BudgetSheetAccountsResponseSchema>;
 
-/** `POST /budget/transactions/:id/category` (ADR 0110). */
+/** `POST /budget/transactions/:id/category` (ADR 0111). */
 export const CategoryCorrectionRequestSchema = z.object({ categoryId: IdSchema });
 export type CategoryCorrectionRequest = z.infer<typeof CategoryCorrectionRequestSchema>;
 

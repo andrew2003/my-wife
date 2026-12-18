@@ -1,4 +1,4 @@
-# ADR 0110: The category correction has schemas and returns the recomputed excess
+# ADR 0111: The category correction has schemas and returns the recomputed excess
 
 Status: accepted (2026-12-19). #1191, MW-492, gap B-88. Spec: `docs/spec/60-web.md` section 7 (budget), `docs/spec/12-rules.md` section 3. Builds on ADR 0105.
 
