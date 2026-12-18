@@ -251,6 +251,19 @@ export const ReceiptAwaitingConfirmationSchema = z.object({
 });
 export type ReceiptAwaitingConfirmation = z.infer<typeof ReceiptAwaitingConfirmationSchema>;
 
+/**
+ * An outflow the weekly balance check found in the bank balance and not in the ledger (ADR 0109).
+ * Integer VND; `suggestedCategoryId` is the one category offered, null when the cycle has none.
+ */
+export const MissingReceiptSchema = z.object({
+  bankAccountId: IdSchema,
+  gapVnd: z.number().int().positive(),
+  /** The time of the balance that showed the gap. */
+  takenAt: IsoDateTimeSchema,
+  suggestedCategoryId: IdSchema.nullable(),
+});
+export type MissingReceipt = z.infer<typeof MissingReceiptSchema>;
+
 /** An open item of the anomaly inbox; the same id, kind and subject as `anomaly.opened`. */
 export const AnomalyViewSchema = z.object({
   id: IdSchema,
@@ -260,6 +273,8 @@ export const AnomalyViewSchema = z.object({
   expense: UnknownExpenseSchema.optional(),
   /** Present on a receipt waiting for template confirmation (`needs_confirmation`). */
   receipt: ReceiptAwaitingConfirmationSchema.optional(),
+  /** Present on a `missing_receipt` row (ADR 0109). */
+  missingReceipt: MissingReceiptSchema.optional(),
 });
 export type AnomalyView = z.infer<typeof AnomalyViewSchema>;
 
@@ -272,6 +287,24 @@ export const AnswerUnknownExpenseResponseSchema = okOrError(
   z.object({ anomalyId: IdSchema, categoryId: IdSchema, transactionId: IdSchema }),
 );
 export type AnswerUnknownExpenseResponse = z.infer<typeof AnswerUnknownExpenseResponseSchema>;
+
+/**
+ * `POST /budget/anomalies/:id/balance-gap`: the answer to a `missing_receipt` row (ADR 0109). The
+ * amount is the gap budget holds, never a value of the request.
+ */
+export const AnswerBalanceGapRequestSchema = z.discriminatedUnion("target", [
+  z.object({ target: z.literal("category"), categoryId: IdSchema }),
+  z.object({ target: z.literal("bank_fee") }),
+]);
+export const AnswerBalanceGapResponseSchema = okOrError(
+  z.object({
+    anomalyId: IdSchema,
+    categoryId: IdSchema,
+    transactionId: IdSchema,
+    amountVnd: z.number().int().positive(),
+  }),
+);
+export type AnswerBalanceGapResponse = z.infer<typeof AnswerBalanceGapResponseSchema>;
 
 /** `GET /budget/overview` for the signed-in user (ADR 0012). */
 export const BudgetOverviewResponseSchema = okOrError(
