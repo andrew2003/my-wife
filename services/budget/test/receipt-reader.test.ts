@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createReceiptReader } from "../src/receipt-reader";
+import { createReceiptReader, createReceiptStateReader } from "../src/receipt-reader";
 
 const RECEIPT = {
   receiptId: "r/1",
@@ -75,5 +75,31 @@ describe("receipt reader (#993)", () => {
       });
 
     await expect(reader(hanging, 20)("u1", "r/1")).rejects.toThrow("receipt facts not readable");
+  });
+});
+
+describe("receipt state reader (B-86)", () => {
+  const stateReader = (fetchFn: typeof fetch) =>
+    createReceiptStateReader({ ingestUrl: "http://ingest:4003", fetchFn });
+
+  it("returns the state, the facts and the template of the receipt", async () => {
+    const body = ok({ ...RECEIPT, receiptId: "r/1", templateId: "tpl-1", templateVersion: 1 });
+    await expect(stateReader(answering(200, body))("u1", "r/1")).resolves.toMatchObject({
+      state: "needs_confirmation",
+      facts: { amountVnd: 90_000, direction: "out", memo: "SECRET MEMO" },
+      templateId: "tpl-1",
+    });
+  });
+
+  it("returns nothing for a receipt ingest has no facts for", async () => {
+    const body = { ok: false, error: { code: "not_found" } };
+    await expect(stateReader(answering(404, body))("u1", "r/1")).resolves.toBeUndefined();
+  });
+
+  it("throws, without echoing the answer, when it cannot be read", async () => {
+    await expect(stateReader(answering(200, "SECRET MEMO"))("u1", "r/1")).rejects.toThrow(
+      /not readable/,
+    );
+    await expect(stateReader(answering(500, {}))("u1", "r/1")).rejects.not.toThrow(/SECRET/);
   });
 });
