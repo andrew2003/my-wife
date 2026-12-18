@@ -101,6 +101,8 @@ export const FaultSummarySchema = z.object({
   total: z.number().int().nonnegative(),
   /** First local day of the running week, `YYYY-MM-DD`. */
   weekFirstDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  /** The server's local day in the user's time zone, `YYYY-MM-DD`; follows the simulated clock. */
+  today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   weekCountedPoints: z.number().int().nonnegative(),
   weekUnderReviewCount: z.number().int().nonnegative(),
   /** Highest penalty threshold reached by the counted points; null below the first one. */
