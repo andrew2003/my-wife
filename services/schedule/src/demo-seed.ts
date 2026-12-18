@@ -1,6 +1,5 @@
 import type { SettingKey, Weekday } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
-import { todayOf } from "./carry-over";
 import type { PlanStore, PlanTask, TaskState } from "./plan";
 import { zonedInstant, zoneSetting, type LedgerStore } from "./review";
 import type { RoutineStore } from "./routines";
@@ -223,7 +222,9 @@ export function seedDemoSchedule(deps: DemoScheduleDeps): "seeded" | "exists" {
   const nowMs = deps.now().getTime();
   const rowOf = Object.fromEntries(ROWS.map((r) => [r.key, r])) as Record<RowKey, RowSpec>;
 
-  const ctx = { today: todayOf(deps.now(), zone) };
+  // The demo sheet stands for an account that already has history: its rows count as created
+  // long ago, so the earlier days of the canvas month still show them.
+  const ctx = { today: "1970-01-01" };
   for (const r of ROWS) {
     const body = {
       start: r.start,
