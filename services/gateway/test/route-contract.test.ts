@@ -69,6 +69,7 @@ import {
   ListCustomCommandsResponseSchema,
   EvidenceCatalogueResponseSchema,
   RewardsResponseSchema,
+  WeeklyPenaltiesResponseSchema,
   FaultSummaryResponseSchema,
   ListFaultsResponseSchema,
   ListSystemCommandsResponseSchema,
@@ -1092,7 +1093,26 @@ const WEB_ROUTES: WebRoute[] = [
     penalties: [],
     suspendedTotalVnd: 0,
   }),
-  r("GET", "/api/penalties/weeks", "rules"),
+  r("GET", "/api/penalties/weeks", "rules", WeeklyPenaltiesResponseSchema, {
+    weeks: [
+      {
+        weekId: "2026-W47",
+        firstDay: "2026-11-16",
+        points: 4,
+        tierPoints: 3,
+        waivedCount: 1,
+        issuedVnd: 50000,
+        status: "paid",
+        penaltyId: "11111111-1111-4111-8111-111111111111",
+        transferCode: "MW-PH-C3W3-GT",
+        dueDate: "2026-11-30T00:00:00.000Z",
+        deductions: [{ categoryId: "22222222-2222-4222-8222-222222222222", amountVnd: 50000 }],
+        paidAt: "2026-11-25T08:30:00.000Z",
+        matchedReceiptId: "33333333-3333-4333-8333-333333333333",
+      },
+    ],
+    paidTotalVnd: 50000,
+  }),
   r("GET", "/api/rewards", "rules"),
   // schedule
   r("GET", "/api/checklist", "schedule"),
@@ -1209,9 +1229,7 @@ const WEB_ROUTES: WebRoute[] = [
  * docs/web-data-map.md ("Backend gaps") that will add it. ADR 0041 describes the rule: a gap
  * that starts to exist fails the test until it is removed here, so this table only shrinks.
  */
-const KNOWN_GAPS: Record<string, string> = {
-  "GET /api/penalties/weeks": "B-82 rules: weekly penalty list",
-};
+const KNOWN_GAPS: Record<string, string> = {};
 
 const keyOf = (route: Pick<WebRoute, "method" | "path">) => `${route.method} ${route.path}`;
 const sample = (path: string) => path.replace(/:[A-Za-z]+/g, "x1");

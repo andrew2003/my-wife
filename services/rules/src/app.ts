@@ -61,6 +61,7 @@ import {
   type WeeklyPenaltyStore,
 } from "./weekly-fault-penalty";
 import { CycleNotFoundError } from "./budget-readers";
+import { buildWeeklyPenaltyRows } from "./weekly-penalty-rows";
 import { DEFAULT_WEEKLY_PENALTY_SETTINGS, type WeeklyPenaltySettings } from "./weekly-penalty";
 import { defaultWeekClose } from "./fault-lifecycle";
 import {
@@ -314,6 +315,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
   });
 
   const penaltyStore = deps.penaltyStore ?? new InMemoryPenaltyStore();
+  const penaltyDebtStore = deps.penaltyDebtStore ?? new InMemoryPenaltyDebtStore();
   const penalties = createPenaltyService({
     store: penaltyStore,
     trialStore,
@@ -325,7 +327,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     publish: deps.publish,
     readSettings: deps.readPenaltySettings,
     resolveTransferCode: deps.resolveTransferCode,
-    debtStore: deps.penaltyDebtStore ?? new InMemoryPenaltyDebtStore(),
+    debtStore: penaltyDebtStore,
     readWantList: deps.readWantList,
     isPenaltySavingsAccount: deps.isPenaltySavingsAccount,
     onPublishError: (err) =>
@@ -519,6 +521,33 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       weekFirstDay: p.weekFirstDay ?? null,
     }));
     return { ok: true, data: { penalties, suspendedTotalVnd } };
+  });
+
+  // One row per closed week with its final result, newest first, and the paid total of the
+  // penalty savings fund (ADR 0108). Everything is read from stored facts; the web adds nothing.
+  app.get("/penalties/weeks", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const [records, entries, audits, debts, faultList] = await Promise.all([
+      weeklyStore.list(userId),
+      penaltyStore.list(userId),
+      penaltyStore.audit(userId),
+      penaltyDebtStore.list(userId),
+      faultStore.list(userId),
+    ]);
+    const weeks = buildWeeklyPenaltyRows({
+      records,
+      penalties: entries,
+      audits,
+      debts,
+      faults: faultList,
+    });
+    const paidTotalVnd = entries
+      .filter((p) => p.status === "paid")
+      .reduce((sum, p) => sum + p.amountVnd, 0);
+    return { ok: true, data: { weeks, paidTotalVnd } };
   });
 
   // Internal read for `budget` (history, ADR 0098): the stored result of each computed week,

@@ -173,3 +173,33 @@ export const RewardProgressSchema = z.object({
 });
 export type RewardProgress = z.infer<typeof RewardProgressSchema>;
 export const RewardsResponseSchema = okOrError(RewardProgressSchema);
+
+/**
+ * `GET /penalties/weeks`: one row per closed week with a final result, newest week first, and the
+ * paid total for the penalty savings fund tile. A week with no penalty has `status` `none`.
+ * `tierPoints` is the points of the highest tier reached (null below the first tier);
+ * `waivedCount` counts the final faults of the week that carry no points toward it.
+ */
+export const WeeklyPenaltyStatusSchema = z.enum(["none", "suspended", "due", "paid"]);
+export const WeeklyPenaltyRowSchema = z.object({
+  weekId: z.string().min(1),
+  firstDay: IsoDateSchema,
+  points: z.number().int().nonnegative(),
+  tierPoints: z.number().int().positive().nullable(),
+  waivedCount: z.number().int().nonnegative(),
+  issuedVnd: NonNegativeVndSchema,
+  status: WeeklyPenaltyStatusSchema,
+  penaltyId: IdSchema.nullable(),
+  transferCode: z.string().min(1).nullable(),
+  dueDate: IsoDateTimeSchema.nullable(),
+  deductions: z.array(z.object({ categoryId: IdSchema, amountVnd: NonNegativeVndSchema })),
+  paidAt: IsoDateTimeSchema.nullable(),
+  matchedReceiptId: IdSchema.nullable(),
+});
+export type WeeklyPenaltyRow = z.infer<typeof WeeklyPenaltyRowSchema>;
+export const WeeklyPenaltiesSchema = z.object({
+  weeks: z.array(WeeklyPenaltyRowSchema),
+  paidTotalVnd: NonNegativeVndSchema,
+});
+export type WeeklyPenalties = z.infer<typeof WeeklyPenaltiesSchema>;
+export const WeeklyPenaltiesResponseSchema = okOrError(WeeklyPenaltiesSchema);
