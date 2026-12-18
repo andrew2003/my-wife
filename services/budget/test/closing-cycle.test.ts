@@ -205,7 +205,7 @@ describe("first category of a foreign card payment (#876)", () => {
     const s = await seeded();
     await s.receive(receipt("f1", "out", 250_000));
     const txn = s.record().transactions[0]!;
-    txn.transactionType = "cash_withdrawal";
+    txn.transactionType = "third_party_payment";
     expect(await s.reclassify("u1", txn.id, s.variable()[0]!.id)).toBe("not_allowed");
   });
 });

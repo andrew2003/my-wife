@@ -104,7 +104,7 @@ describe("foreign card payment", () => {
     });
     expect(s.fxProvider).not.toHaveBeenCalled();
     expect(rec.audit.filter((a) => a.action === "transaction_recorded")).toHaveLength(1);
-    expect(s.published.map((e) => e.type)).toEqual(["txn.recorded"]);
+    expect(s.published.map((e) => e.type)).toEqual(["txn.recorded", "ask.budget_category"]);
     expect(getCategoryBalances(rec).every((b) => b.spentVnd === 0)).toBe(true);
   });
 
@@ -114,7 +114,7 @@ describe("foreign card payment", () => {
     await s.handle(e);
     await s.handle(e);
     expect(s.store.get("u1")!.transactions).toHaveLength(1);
-    expect(s.published).toHaveLength(1);
+    expect(s.published).toHaveLength(2);
   });
 
   it.each([

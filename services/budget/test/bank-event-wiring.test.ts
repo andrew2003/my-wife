@@ -87,7 +87,7 @@ describe("cash withdrawal", () => {
     expect(getCategoryBalances(rec).every((b) => b.spentVnd === 0)).toBe(true);
     expect(rec.pendingLegs).toHaveLength(0);
     expect(rec.audit.filter((a) => a.action === "transaction_recorded")).toHaveLength(1);
-    expect(s.published.map((e) => e.type)).toEqual(["txn.recorded"]);
+    expect(s.published.map((e) => e.type)).toEqual(["txn.recorded", "ask.budget_category"]);
   });
 
   it("uses the user's allocation deadline setting", async () => {
@@ -104,7 +104,7 @@ describe("cash withdrawal", () => {
     await s.handle(e);
     await s.handle(e);
     expect(s.store.get("u1")!.transactions).toHaveLength(1);
-    expect(s.published).toHaveLength(1);
+    expect(s.published).toHaveLength(2);
   });
 });
 

@@ -6,6 +6,7 @@ import {
   type SettingKey,
 } from "@my-wife/contracts";
 import { BANK_FEES_SHORT_CODE, cashAllocationDeadline, classifyBankEvent } from "./bank-events";
+import { askForCategory } from "./category-question";
 import { t } from "./i18n";
 import {
   announceLateOverspends,
@@ -69,6 +70,7 @@ export function createBankEventHandler(deps: BankEventDeps) {
         memo: txn.memo,
       },
     } as EventEnvelope);
+    await askForCategory(deps, userId, txn);
     await deps.store.markTransactionAnnounced(userId, txn.id);
   };
 
