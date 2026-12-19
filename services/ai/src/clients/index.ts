@@ -3,3 +3,4 @@ export { createScheduleClient, CREATE_TASK_PATH, type ScheduleClient } from "./s
 export { InternalCallError } from "./http";
 export { createRulesClient, type FaultSummary, type RulesClient } from "./rules-client";
 export { createSummaryClient, type SummaryClient, type SummaryUrls } from "./summary-client";
+export { createNotifyClient, THREAD_ENTRY_PATH, type NotifyClient } from "./notify-client";

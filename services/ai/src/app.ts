@@ -38,6 +38,7 @@ import {
 } from "./commands";
 import {
   createBudgetClient,
+  createNotifyClient,
   createRulesClient,
   createScheduleClient,
   createSummaryClient,
@@ -196,6 +197,8 @@ export interface AiDeps extends ServiceDeps {
   summaryPorts?: SummaryPorts;
   /** Rules routes of /reason; defaults to the rules REST routes. */
   rulesPorts?: RulesPorts;
+  /** Stores a web chat entry in the notify thread; defaults to notify `POST /thread/entries`. */
+  recordThreadEntry?: (userId: string, entry: unknown) => Promise<void>;
   /** REST wrappers for quick capture; none are wired yet, so a capture is audited as failed. */
   toolBackends?: ToolBackends;
 }
@@ -345,6 +348,9 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   const budgetUrl = process.env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`;
   const scheduleUrl = process.env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`;
   const rulesUrl = process.env.RULES_URL ?? `http://localhost:${servicePort("rules")}`;
+  const notifyUrl = process.env.NOTIFY_URL ?? `http://localhost:${servicePort("notify")}`;
+  const recordThreadEntry =
+    deps.recordThreadEntry ?? createNotifyClient(notifyUrl).recordThreadEntry;
   const commands = new CommandService({
     ports: deps.commandPorts ?? {
       setLocale: unavailable,
@@ -785,6 +791,33 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     const header = req.headers["x-user-id"];
     const userId = typeof header === "string" && header !== "" ? header : "local";
     const locale = await localeOf(userId);
+    const userEntryId = randomUUID();
+    // The thread is a record, not part of the answer: a notify failure never loses the reply.
+    const record = async (entry: Record<string, unknown>) => {
+      try {
+        await recordThreadEntry(userId, entry);
+      } catch (error) {
+        app.log.warn(
+          { errorName: error instanceof Error ? error.name : "unknown" },
+          "thread entry not recorded",
+        );
+      }
+    };
+    const recordTurn = async (replyId: string, replyText: string) => {
+      await record({
+        id: userEntryId,
+        author: "user",
+        origin: "web",
+        text: parsed.data.text,
+        createdAt: new Date().toISOString(),
+      });
+      await record({
+        id: replyId,
+        author: "bot",
+        text: replyText,
+        createdAt: new Date().toISOString(),
+      });
+    };
     let commandResult: Awaited<ReturnType<typeof commands.handle>>;
     try {
       commandResult = await commands.handle({
@@ -803,18 +836,23 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         reply: { key: "commands.not_available", params: {} },
       };
     }
-    if (commandResult)
+    if (commandResult) {
+      const messageId = randomUUID();
+      const text = renderMessage(commandResult.reply, locale);
+      await recordTurn(messageId, text);
       return ChatMessageResponseSchema.parse({
         ok: true,
         data: {
-          messageId: randomUUID(),
-          reply: { text: renderMessage(commandResult.reply, locale) },
+          messageId,
+          reply: { text },
           pendingConfirmations: [],
           degraded: false,
         },
       });
+    }
     const result = await chat.handleMessage(parsed.data.text, locale, userId);
     const text = "key" in result.reply ? renderMessage(result.reply, locale) : result.reply.text;
+    await recordTurn(result.messageId, text);
     return ChatMessageResponseSchema.parse({ ok: true, data: { ...result, reply: { text } } });
   });
   return app;
