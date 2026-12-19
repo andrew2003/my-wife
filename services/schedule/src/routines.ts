@@ -123,6 +123,11 @@ export interface LevelChange {
   deletion?: boolean;
   /** The user cancelled the lowering: `from` stays in force and nothing is pending. */
   cancelled?: boolean;
+  /**
+   * Saved levels of earlier lowerings this one replaced. Once cancelled, `from` stays in force
+   * while the settings still hold one of them or `to`.
+   */
+  replaced?: RoutineLevel[];
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
@@ -180,7 +185,10 @@ export function effectiveLevel(
   const change = store.getChange(userId, routine.id);
   // A cancellation holds only while the saved level is still the lowered one; saving any other
   // level (for example restoring `commit`) ends it.
-  if (change?.cancelled) return routine.level === change.to ? change.from : routine.level;
+  if (change?.cancelled) {
+    const overridden = [change.to, ...(change.replaced ?? [])];
+    return overridden.includes(routine.level) ? change.from : routine.level;
+  }
   if (change && now.getTime() < Date.parse(change.effectiveFrom)) return change.from;
   if (change?.deletion) return "off";
   return routine.level;
@@ -231,12 +239,16 @@ export async function changeRoutineLevel(
   const effectiveFrom = loosening
     ? (inForce?.effectiveFrom ?? nextWeekStart(now, raw).toISOString())
     : now.toISOString();
+  // A lowering on top of a pending or cancelled one keeps track of the levels saved by those.
+  const earlier = inForce ?? (pending?.cancelled && pending.from === from ? pending : undefined);
+  const replaced = earlier ? [earlier.to, ...(earlier.replaced ?? [])] : [];
   const change: LevelChange = {
     userId,
     routineId: input.routineId,
     from,
     to: input.to,
     effectiveFrom,
+    ...(replaced.length > 0 ? { replaced: [...new Set(replaced)] } : {}),
     // A pending deletion stays one until another level than `off` is chosen.
     ...(input.deletion || (inForce?.deletion && input.to === "off") ? { deletion: true } : {}),
   };

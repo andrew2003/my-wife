@@ -372,6 +372,87 @@ describe("delete a starter routine", () => {
   });
 });
 
+describe("delete a starter whose saved level changed after seeding", () => {
+  /** What the web does: saves the level in the settings, then reports the change. */
+  async function seeded(seedLevel: string) {
+    const settings: Record<string, unknown> = { "routine.wake.level": seedLevel };
+    const ctx = await setup(settings);
+    await ctx.list();
+    const change = async (from: string, to: string) => {
+      settings["routine.wake.level"] = to;
+      await ctx.app.inject({
+        method: "POST",
+        url: "/routines/level-changes",
+        headers: H,
+        payload: { routineId: "wake", from, to },
+      });
+    };
+    const remove = async () =>
+      (await ctx.app.inject({ method: "DELETE", url: "/routines/wake", headers: H })).json().data;
+    const cancel = () =>
+      ctx.app.inject({ method: "DELETE", url: "/routines/level-changes/wake", headers: H });
+    const wake = async (at?: string) => (await ctx.list(H, at)).find((r) => r.id === "wake");
+    return { ...ctx, change, remove, cancel, wake };
+  }
+  const pendingOff = { deleted: false, pendingChange: { to: "off", effectiveFrom: NEXT_WEEK } };
+
+  it("waits for next week when seeded below commit and raised since", async () => {
+    const { change, remove, wake } = await seeded("remind");
+    await change("remind", "commit");
+    expect(await remove()).toEqual(pendingOff);
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: { to: "off" } });
+  });
+
+  it("goes at once when seeded at commit and the lowering has taken effect", async () => {
+    const { change, remove, wake, setNow } = await seeded("commit");
+    await change("commit", "track");
+    setNow(NEXT_WEEK);
+    expect(await remove()).toEqual({ deleted: true, pendingChange: null });
+    expect(await wake()).toBeUndefined();
+  });
+
+  it("waits for next week while that lowering is still pending", async () => {
+    const { change, remove, wake } = await seeded("commit");
+    await change("commit", "track");
+    expect(await remove()).toEqual(pendingOff);
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: { to: "off" } });
+  });
+
+  it("stays at commit when the deletion of a pending lowering is cancelled", async () => {
+    const { change, remove, cancel, wake } = await seeded("commit");
+    await change("commit", "track");
+    await remove();
+    expect((await cancel()).statusCode).toBe(200);
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: null });
+  });
+
+  it("stays at commit after a cancelled lowering, then a cancelled deletion", async () => {
+    const { change, remove, cancel, wake } = await seeded("commit");
+    await change("commit", "track");
+    await cancel();
+    expect(await remove()).toEqual(pendingOff);
+    await cancel();
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: null });
+    expect(await wake(NEXT_WEEK)).toMatchObject({ level: "commit" });
+    // And once more: nothing is lost by repeating it.
+    expect(await remove()).toEqual(pendingOff);
+    await cancel();
+    expect(await wake()).toMatchObject({ level: "commit" });
+  });
+
+  it("follows a level saved after the cancellations", async () => {
+    const { change, remove, cancel, wake } = await seeded("commit");
+    await change("commit", "track");
+    await cancel();
+    await remove();
+    await cancel();
+    await change("commit", "commit");
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: null });
+    await change("commit", "remind");
+    expect(await wake(NEXT_WEEK)).toMatchObject({ level: "remind" });
+  });
+});
+
 describe("order of the list", () => {
   it("is wake up, go to bed, the meals, then own routines as created", async () => {
     const { list, create } = await setup();
