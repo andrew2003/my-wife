@@ -94,7 +94,37 @@ export type CycleContractServiceDeps = {
   ) => { cycleWeeks: number; timeZone: string } | Promise<{ cycleWeeks: number; timeZone: string }>;
 };
 
+/** The calendar day `days` after `day`, both `YYYY-MM-DD`. */
+function addDays(day: string, days: number): string {
+  return new Date(Date.parse(day) + days * 24 * 3_600_000).toISOString().slice(0, 10);
+}
+
 export function createCycleContractService(deps: CycleContractServiceDeps) {
+  /**
+   * The signed contract of a week no opened cycle covers (none has started by its first day, or
+   * the last started one is over): the one signed last before the week ended, when its cycle is
+   * not one already started. A cycle opened later does not change the answer.
+   */
+  async function unopenedContractOfWeek(
+    userId: string,
+    week: { firstDay: string; end: Date },
+  ): Promise<CommitmentContract | undefined> {
+    const started = (await deps.store.history(userId)).filter((c) => c.firstDay <= week.firstDay);
+    const last = started.at(-1);
+    if (last) {
+      const weeks =
+        (await deps.contracts.findTerms(userId, last.cycleId))?.cycleWeeks ??
+        (await deps.readSettings(userId)).cycleWeeks;
+      if (week.firstDay < addDays(last.firstDay, weeks * 7)) return undefined;
+    }
+    const contract = newestOf(
+      (await deps.contracts.allSigned(userId)).filter(
+        (c) => Date.parse(c.signedAt) < week.end.getTime(),
+      ),
+    );
+    return started.some((c) => c.cycleId === contract?.cycleId) ? undefined : contract;
+  }
+
   return {
     /**
      * `cycle.opened`: the newest cycle wins; redelivery, late older cycles and a different
@@ -175,23 +205,25 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
     /**
      * Terms of the cycle a week belongs to: the last one started by the week's first day, or one
      * starting inside the week when none has. Signed before the week ended, and the week within
-     * the recorded length.
+     * the recorded length. A week no opened cycle covers takes the terms of the signed contract
+     * still to open, when there is one.
      */
     async signedTermsOfWeek(
       userId: string,
       week: { firstDay: string; end: Date },
     ): Promise<SignedTerms | undefined> {
+      const unopened = await unopenedContractOfWeek(userId, week);
+      if (unopened) return deps.contracts.findTerms(userId, unopened.cycleId);
       const cycles = await deps.store.history(userId);
-      const day = (from: string, plus: number) =>
-        new Date(Date.parse(from) + plus * 24 * 3_600_000).toISOString().slice(0, 10);
       const cycle =
         cycles.filter((c) => c.firstDay <= week.firstDay).at(-1) ??
-        cycles.find((c) => c.firstDay < day(week.firstDay, 7));
+        cycles.find((c) => c.firstDay < addDays(week.firstDay, 7));
       if (!cycle) return undefined;
       const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
       if (!contract || Date.parse(contract.signedAt) >= week.end.getTime()) return undefined;
       const terms = await deps.contracts.findTerms(userId, cycle.cycleId);
-      if (!terms || week.firstDay >= day(cycle.firstDay, terms.cycleWeeks * 7)) return undefined;
+      if (!terms || week.firstDay >= addDays(cycle.firstDay, terms.cycleWeeks * 7))
+        return undefined;
       return terms;
     },
     /**
@@ -214,24 +246,28 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
      * Tiers and weekly cap signed for a week (spec 12 section 6): those of the newest cycle
      * started by the week's first day that was signed before the week ended. A cycle not signed
      * yet leaves the previous signed values in force. When no started cycle has any, a cycle
-     * starting inside the week supplies them. Undefined when nothing was ever recorded.
+     * starting inside the week supplies them. A week no opened cycle covers takes the signed
+     * contract still to open before any of those. Undefined when nothing was ever recorded.
      */
     async signedPenaltyTerms(
       userId: string,
       week: { firstDay: string; end: Date },
     ): Promise<SignedPenaltyTerms | undefined> {
+      const termsOf = (contract: CommitmentContract) => {
+        const { thresholds, weeklyCapVnd } = contract.summary;
+        return { thresholds, weeklyCapVnd, contractId: contract.id };
+      };
+      const unopened = await unopenedContractOfWeek(userId, week);
+      if (unopened && !isPlaceholderSummary(unopened.summary)) return termsOf(unopened);
       const cycles = await deps.store.history(userId);
-      const nextWeek = new Date(Date.parse(week.firstDay) + 7 * 24 * 3_600_000)
-        .toISOString()
-        .slice(0, 10);
+      const nextWeek = addDays(week.firstDay, 7);
       const started = cycles.filter((c) => c.firstDay <= week.firstDay).reverse();
       const inside = cycles.filter((c) => c.firstDay > week.firstDay && c.firstDay < nextWeek);
       for (const cycle of [...started, ...inside]) {
         const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
         if (!contract || Date.parse(contract.signedAt) >= week.end.getTime()) continue;
         if (isPlaceholderSummary(contract.summary)) continue;
-        const { thresholds, weeklyCapVnd } = contract.summary;
-        return { thresholds, weeklyCapVnd, contractId: contract.id };
+        return termsOf(contract);
       }
       return undefined;
     },
