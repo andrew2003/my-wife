@@ -1504,6 +1504,7 @@
   "focus.log.label": "Session log, scroll to see more",
   "focus.log.empty": "No events yet. Press Start to begin the session.",
   "focus.log.empty_ended": "No events in this session.",
+  "focus.log.session_started_no_camera": "Session started. No camera is used.",
   "focus.penalties_link": "View Faults and penalties",
   "focus.note.idle": "Each pomodoro is {minutes} minutes",
   "focus.note.running": "Counted on the server clock",

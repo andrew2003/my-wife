@@ -122,6 +122,7 @@ export function FocusSessionScreen(props: {
     return c.stop;
   }, [session, show]);
 
+  const unmonitored = block?.monitored === false;
   const readSummary = useCallback(
     async (id: string) => {
       const data = await loadSummary(id);
@@ -131,11 +132,11 @@ export function FocusSessionScreen(props: {
         distractions: data.distractionCount,
         faultPoints: data.faultPoints,
         log: data.log
-          .map((e) => logLine(e, locale, settings.timeZone, settings.breakMinutes))
+          .map((e) => logLine(e, locale, settings.timeZone, settings.breakMinutes, unmonitored))
           .reverse(),
       });
     },
-    [locale, settings],
+    [locale, settings, unmonitored],
   );
 
   const sessionId = session?.id ?? null;

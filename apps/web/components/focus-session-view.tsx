@@ -93,6 +93,10 @@ export function FocusSessionView(props: FocusSessionViewProps) {
   const cam = cameraView({ state, reduced, unmonitored, live, presence: props.presence });
   const ready = status === "ready";
 
+  const blockLine = [props.block?.range, noCamera ? "" : t("focus.block.monitored")]
+    .filter(Boolean)
+    .join(" · ");
+
   const actionLabel = (id: ActionId) => t(`focus.action.${id}`);
   const primary: ActionId[] = state === "focusing" || state === "away" ? ["finish"] : [];
   const primaryAction = (id: ActionId) =>
@@ -161,11 +165,9 @@ export function FocusSessionView(props: FocusSessionViewProps) {
               <>
                 <span className="focus-label">{t("focus.block.label")}</span>
                 <span className="focus-block-title">{props.block.title}</span>
-                <span className="focus-label focus-label-plain">
-                  {[props.block.range, noCamera ? "" : t("focus.block.monitored")]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
+                {blockLine ? (
+                  <span className="focus-label focus-label-plain">{blockLine}</span>
+                ) : null}
                 {noCamera ? (
                   <span className="focus-label focus-label-plain">
                     {t(unmonitored ? "focus.block.unmonitored" : "focus.block.reduced")}

@@ -431,6 +431,18 @@ describe("session log lines", () => {
     expect(logLine(entry("silence", {}, 2) as never, "vi", "UTC").text).toContain("2 điểm lỗi");
   });
   it("a pause of the work clock reads as a pause, other breaks stay breaks", () => {
+    const started = { ...entry("session_started"), messageKey: "monitor.log.session_started" };
+    for (const [locale, table] of [
+      ["en", en],
+      ["vi", vi_],
+    ] as const) {
+      expect(logLine(started as never, locale, "UTC", 5, true).text).toBe(
+        table["focus.log.session_started_no_camera"],
+      );
+      expect(logLine(started as never, locale, "UTC", 5).text).toBe(
+        table["monitor.log.session_started"],
+      );
+    }
     const paused = logLine(entry("break_started", { breakKind: "schedule" }) as never, "en", "UTC");
     expect(paused.text).toBe("Paused. Paused time does not count towards the pomodoro.");
     const back = logLine(entry("break_ended", { breakKind: "schedule" }) as never, "en", "UTC");
@@ -598,6 +610,8 @@ describe("FocusSessionView", () => {
     expect(html).not.toContain(en["focus.block.monitored"]);
     expect(html).not.toContain(en["focus.block.reduced"]);
     expect(html).not.toContain(en["focus.camera.note.idle"]);
+    // No time range and no monitoring: the line is left out, so it takes no gap.
+    expect(html).not.toContain('<span class="focus-label focus-label-plain"></span>');
   });
   it("draws the three regions in artboard order with its own header", () => {
     const html = render();

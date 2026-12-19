@@ -405,12 +405,15 @@ export function logLine(
   locale: Locale,
   zone: string,
   breakMinutes: number = SETTINGS["schedule.pomodoro_break_minutes"].default,
+  /** The task has no monitoring: no line may say the camera is used. */
+  noCamera = false,
 ): LogLine {
   const params: Record<string, string | number> = { ...entry.params, minutes: breakMinutes };
   if (typeof params.reasonKind === "string") {
     params.reasonKind = translate(locale, `focus.reason.${params.reasonKind}`);
   }
   let key = entry.messageKey;
+  if (noCamera && entry.kind === "session_started") key = "focus.log.session_started_no_camera";
   // A pause of the work clock is the only break the log names as a pause.
   if (entry.params.breakKind === "schedule") {
     if (entry.kind === "break_started") key = "focus.log.paused";
