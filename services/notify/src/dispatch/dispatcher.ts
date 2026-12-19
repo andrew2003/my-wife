@@ -30,7 +30,14 @@ export interface InboxEntry {
   pendingDigest: boolean;
   /** Set for a user message or a bot reply of the thread (ADR 0117). */
   thread?: { author: "bot" | "user"; text: string; origin: "web" | "telegram" | "discord" | null };
+  /** Chat channel that accepted the message; absent means inbox only (ADR 0119). */
+  delivery?: "telegram" | "discord";
+  /** First accepted answer of a question message (ADR 0119). */
+  answer?: { value: string; channel: "web" | "telegram" | "discord" };
 }
+
+/** Facts learned after a message was added. */
+export type InboxEntryPatch = Pick<InboxEntry, "delivery" | "answer">;
 
 /** Every message of every class is recorded here, even if chat delivery fails. */
 export interface Inbox {
@@ -38,6 +45,8 @@ export interface Inbox {
   list(userId: string): Promise<InboxEntry[]>;
   pending(userId: string): Promise<InboxEntry[]>;
   markDigested(userId: string, messageIds: string[]): Promise<void>;
+  /** Merges facts into the entry of a message; unknown ids are ignored. */
+  patch(userId: string, messageId: string, patch: InboxEntryPatch): Promise<void>;
   /**
    * Newest first by (createdAt, id), keyset-paginated: `after` is the key of the last item of
    * the previous page and `next` is null on the last page. `accept` filters on the joined view.
@@ -113,6 +122,10 @@ export class InMemoryInbox implements Inbox {
   async pending(userId: string): Promise<InboxEntry[]> {
     return (this.entries.get(userId) ?? []).filter((e) => e.pendingDigest);
   }
+  async patch(userId: string, messageId: string, patch: InboxEntryPatch): Promise<void> {
+    const entry = (this.entries.get(userId) ?? []).find((e) => e.message.id === messageId);
+    if (entry) Object.assign(entry, patch);
+  }
   async markDigested(userId: string, messageIds: string[]): Promise<void> {
     for (const entry of this.entries.get(userId) ?? []) {
       if (messageIds.includes(entry.message.id)) entry.pendingDigest = false;
@@ -130,8 +143,8 @@ export interface DispatcherDeps {
   now: () => Date;
   settings: { get(userId: string): Promise<DispatchSettings> };
   inbox: Inbox;
-  /** Sends one message to the user's chat channel. */
-  deliver: (userId: string, message: OutboundMessage) => Promise<void>;
+  /** Sends one message to the user's chat channel; may return the channel that accepted it. */
+  deliver: (userId: string, message: OutboundMessage) => Promise<"telegram" | "discord" | void>;
   /** Sends one digest message that batches the held items. */
   deliverDigest: (userId: string, items: InboxEntry[], kind: DigestKind) => Promise<void>;
   publish: (event: DispatchEvent) => Promise<void>;
@@ -210,8 +223,9 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     const maxRetries = settings.deliveryRetries ?? SETTINGS["notify.delivery_retries"].default;
     let delivered = false;
     try {
-      await deps.deliver(userId, message);
+      const channel = await deps.deliver(userId, message);
       delivered = true;
+      if (channel) await deps.inbox.patch(userId, message.id, { delivery: channel });
     } catch {
       // Chat delivery failed: the inbox entry keeps the message visible.
     }

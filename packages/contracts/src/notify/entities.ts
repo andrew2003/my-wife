@@ -18,7 +18,13 @@ import {
 export const QuestionOptionSchema = z.object({
   /** Stable value; owners match on it, never on display text. */
   value: z.string().min(1),
+  /**
+   * Historically a locale key, but budget fills it with the category name (user data). Read
+   * `label` for display; `labelKey` stays for old writers (ADR 0119).
+   */
   labelKey: z.string().min(1),
+  /** Literal text to show, in the language it was written in. Notify always fills it on read. */
+  label: z.string().min(1).optional(),
 });
 
 export const QuestionSchema = z.object({

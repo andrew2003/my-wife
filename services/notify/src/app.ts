@@ -9,6 +9,7 @@ import {
   InboxQuerySchema,
   RecordThreadEntryRequestSchema,
   LocaleSchema,
+  type Locale,
   PushSubscriptionRequestSchema,
   SyncActionItemsRequestSchema,
   type CommandDefinition,
@@ -16,9 +17,11 @@ import {
   type EventEnvelope,
   AWAITING_ANSWER_STATES,
   type MessageTopic,
+  type Question,
   type OutboundMessage,
 } from "@my-wife/contracts";
 import { topicOf } from "./topic";
+import { optionLabel } from "./i18n";
 import type { ActionItemService } from "./action-items/action-item-service";
 import { suggestCommands } from "./commands/menu";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
@@ -64,6 +67,23 @@ const QUESTION_MESSAGE_PREFIX = "question-";
 const CURSOR_PATTERN = /^[0-9TZ:.+-]+\|.+$/;
 
 const SUGGEST_QUERY_MAX = 64;
+const DIGEST_KEY = /^notify\.digest\.(morning|evening)$/;
+
+/** The digest kind named by the message key (ADR 0119); null for every other message. */
+function digestKindOf(message: OutboundMessage): "morning" | "evening" | null {
+  if (message.class !== "digest") return null;
+  return (DIGEST_KEY.exec(message.message.key)?.[1] as "morning" | "evening" | undefined) ?? null;
+}
+
+/** The accepted answer of a question item with the label of the chosen option (ADR 0119). */
+function answerOf(entry: InboxEntry, question: Question | null, locale: Locale) {
+  if (!entry.answer) return null;
+  const option = question?.options.find((o) => o.value === entry.answer?.value);
+  return {
+    ...entry.answer,
+    label: option ? optionLabel(option, locale) : entry.answer.value,
+  };
+}
 
 const CONFIRM_STATUS: Record<ConfirmFailure, number> = {
   invalid_code: 400,
@@ -107,6 +127,16 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   const inbox = deps.inbox ?? new InMemoryInbox();
   const questionStore = deps.questionStore ?? new InMemoryQuestionStore();
   const chatBots = [deps.telegramBots, deps.discordBots].filter((b) => b !== undefined);
+  /** Sends to the first chat that takes the message and records which one it was. */
+  const deliverToChat = async (userId: string, message: OutboundMessage, question?: Question) => {
+    for (const bots of chatBots) {
+      if (!(await bots.deliver(userId, message, question))) continue;
+      const delivery = bots === deps.discordBots ? "discord" : "telegram";
+      await inbox.patch(userId, message.id, { delivery });
+      return true;
+    }
+    return false;
+  };
   /** Adds one thread item (user message or bot reply); false when the id is already there. */
   const recordThread = async (
     userId: string,
@@ -161,16 +191,17 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     },
     deliver: async (userId, message, question) => {
       await inbox.add(userId, { message, pendingDigest: false });
-      for (const bots of chatBots) {
-        if (await bots.deliver(userId, message, question)) return;
-      }
+      if (await deliverToChat(userId, message, question)) return;
       // Thrown so the question is marked inbox only: no linked chat, or no chat channel wired.
       throw new Error("no linked chat channel");
     },
     onDelivered: deps.actionItems && markMessagedOnDelivery(deps.actionItems),
     logError: (err) => app.log.error({ err }, "could not record an answer in the thread"),
     // The answer is the user's message in the thread; the owner's confirmation is the reply.
-    onAnswered: async ({ userId, value, answeredAt, origin }) => {
+    onAnswered: async ({ userId, questionId, value, answeredAt, origin }) => {
+      await inbox.patch(userId, `${QUESTION_MESSAGE_PREFIX}${questionId}`, {
+        answer: { value, channel: origin },
+      });
       const at = Date.parse(answeredAt);
       const stamp = Number.isNaN(at) ? new Date() : new Date(at);
       const id = randomUUID();
@@ -195,9 +226,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   // sent to the linked chat when there is one. Never throws for a missing chat.
   app.decorate("deliverOutbound", async (userId: string, message: OutboundMessage) => {
     await inbox.add(userId, { message, pendingDigest: false });
-    for (const bots of chatBots) {
-      if (await bots.deliver(userId, message)) return;
-    }
+    await deliverToChat(userId, message);
   });
   // A tap on a button of a linked chat answers the question; the first reply wins.
   for (const bots of chatBots) {
@@ -225,6 +254,14 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       const record = await questionStore.get(id.slice(QUESTION_MESSAGE_PREFIX.length));
       return record && record.userId === userId ? record.question : null;
     };
+    const withLabels = (question: Question | null): Question | null =>
+      question && {
+        ...question,
+        options: question.options.map((o) => ({
+          ...o,
+          label: optionLabel(o, config.uiLanguage),
+        })),
+      };
 
     // Reply from the web inbox; the first valid reply from any channel wins (idempotent).
     app.post("/questions/answer", async (req, reply) => {
@@ -313,12 +350,15 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
           class: entry.message.class,
           messageKey: entry.message.message.key,
           params: entry.message.message.params,
-          question: await questionOf(userId, entry),
+          question: withLabels(await questionOf(userId, entry)),
           createdAt: entry.message.createdAt,
           author: entry.thread?.author ?? ("bot" as const),
           text: entry.thread?.text || null,
           origin: entry.thread?.origin ?? null,
           topic: topicOf(entry.message),
+          delivery: entry.thread ? null : (entry.delivery ?? ("inbox" as const)),
+          digestKind: digestKindOf(entry.message),
+          answer: answerOf(entry, await questionOf(userId, entry), config.uiLanguage),
         })),
       );
       const last = page.items[page.items.length - 1];
