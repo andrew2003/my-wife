@@ -74,10 +74,12 @@ describe("shell rendering", () => {
     const unlinked = pageRoutes().filter((r) => !items.has(r) && !EXCLUDED_ROUTES.includes(r));
     // The old settings pages only redirect into the Settings section menu (MW-287, MW-288);
     // the old debts page only redirects into the Debts tab of the budget (MW-279), and the old
-    // anomalies and receipt pages into the Unusual transactions tab (MW-277).
+    // anomalies and receipt pages into the Unusual transactions tab (MW-277), and the old contract
+    // page into the budget sheet (MW-283).
     expect(unlinked.sort()).toEqual([
       "/anomalies",
       "/budget/funding",
+      "/contract",
       "/debts",
       "/faults",
       "/monitor",

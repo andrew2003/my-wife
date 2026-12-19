@@ -20,9 +20,11 @@ import {
 } from "../lib/budget-sheet";
 import type { Locale } from "../lib/i18n";
 import { AccountsPanel, TransfersPanel } from "./budget-sheet-accounts-view";
+import { RulesPanel, SignBox } from "./budget-sheet-rules-view";
 import { BudgetSheetView, type BudgetSheetStatus } from "./budget-sheet-view";
 import { ScreenState, stateKeys } from "./screen-state";
 import { useSheetAccounts } from "./use-sheet-accounts";
+import { useSheetRules } from "./use-sheet-rules";
 
 /** Loads the sheet of the chosen cycle and sends each edit to the budget service. */
 export function BudgetSheetScreen({
@@ -78,6 +80,7 @@ export function BudgetSheetScreen({
   );
 
   const show = (nextTab: SheetTab, nextCycle: CycleKey) => {
+    rules.reset();
     setNote(null);
     setErrorKey(null);
     setTab(nextTab);
@@ -95,7 +98,7 @@ export function BudgetSheetScreen({
     send: (before: SheetData, which: CycleKey) => Promise<WriteOutcome>,
   ) => {
     setPending((n) => n + 1);
-    void enqueue(cycle, send)
+    return enqueue(cycle, send)
       .then((done) => {
         if (!done) return;
         const messages = messagesAfter(done);
@@ -108,11 +111,13 @@ export function BudgetSheetScreen({
       .finally(() => setPending((n) => n - 1));
   };
 
+  const rules = useSheetRules({ cycle, tab, sheet: data, write });
+
   const onCycleWrite = (req: CycleWriteRequest, field: string) =>
-    write(field, (before, which) => writeCycle(req, which, before.cycle));
+    void write(field, (before, which) => writeCycle(req, which, before.cycle));
 
   const onCategoryWrite = (req: CategoryWriteRequest, field: string) =>
-    write(field, async (before, which) => {
+    void write(field, async (before, which) => {
       const outcome = await writeCategory(req, which, {
         totalVnd: totals(before).totalVnd,
         rows: categoryLines(before),
@@ -182,9 +187,81 @@ export function BudgetSheetScreen({
   };
   const panel = accountsPanel();
 
+  const [focusAccount, setFocusAccount] = useState<string | null>(null);
+  const accountsReady = accounts.status === "ready";
+  useEffect(() => {
+    if (tab !== "accounts" || !focusAccount || !accountsReady) return;
+    document.getElementById(`bsheet-account-${focusAccount}`)?.scrollIntoView({ block: "nearest" });
+    setFocusAccount(null);
+  }, [tab, focusAccount, accountsReady]);
+
+  const rulesPanel = () => {
+    if (!data) return null;
+    if (!rules.view) {
+      return (
+        <ScreenState
+          locale={locale}
+          kind={rules.view === null ? "error" : "loading"}
+          keys={stateKeys("budget.sheet")}
+          onRetry={rules.onRetry}
+          height="24rem"
+        />
+      );
+    }
+    return (
+      <RulesPanel
+        locale={locale}
+        cycle={cycle}
+        view={rules.view}
+        categories={categoryLines(data)}
+        open={rules.open}
+        busy={pending > 0}
+        unlockMode={rules.unlockMode}
+        revisions={revisions}
+        fieldError={rules.fieldError}
+        points={rules.points}
+        preview={rules.preview}
+        onToggle={rules.onToggle}
+        onEditNext={() => show("rules", "next")}
+        onChange={rules.onChange}
+        onUnlockMode={rules.onUnlockMode}
+        onPoints={rules.onPoints}
+        onRetryPreview={rules.onRetryPreview}
+      />
+    );
+  };
+
+  const signBox =
+    cycle === "next" && data ? (
+      <SignBox
+        locale={locale}
+        signed={data.cycle.signedAt !== undefined}
+        problems={problems?.length ?? null}
+        busy={pending > 0}
+        refusal={rules.refusal}
+        accounts={data.accounts.map((a) => ({
+          id: a.entityId,
+          name: String(a.cells.find((c) => c.field === "name")?.value ?? ""),
+        }))}
+        onSign={() =>
+          rules.onSign(() => {
+            // The user may have moved to the other cycle while the signature was stored.
+            if (selected.current !== "next") return;
+            setTab("transfers");
+            window.history.replaceState(null, "", sheetPageUrl("transfers", "next"));
+          })
+        }
+        onAccount={(id) => {
+          setFocusAccount(id);
+          show("accounts", "next");
+        }}
+      />
+    ) : null;
+
   return (
     <BudgetSheetView
-      panels={{ accounts: panel, transfers: panel }}
+      panels={{ accounts: panel, rules: rulesPanel(), transfers: panel }}
+      footer={signBox}
       locale={locale}
       status={status}
       tab={tab}

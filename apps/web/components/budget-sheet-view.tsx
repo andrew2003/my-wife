@@ -54,8 +54,10 @@ export interface BudgetSheetViewProps {
   onCycleWrite: (req: CycleWriteRequest, field: string) => void;
   onCategoryWrite: (req: CategoryWriteRequest, field: string) => void;
   onRetry: () => void;
-  /** The accounts and transfer panels, which hold their own data. */
-  panels?: Partial<Record<"accounts" | "transfers", React.ReactNode>>;
+  /** The accounts, rules and transfer panels, which hold their own data. */
+  panels?: Partial<Record<"accounts" | "rules" | "transfers", React.ReactNode>>;
+  /** Shown under the tabs: the signing box of the next cycle. */
+  footer?: React.ReactNode;
 }
 
 const blurOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -70,6 +72,7 @@ export function TextField(props: {
   disabled: boolean;
   clean?: (text: string) => string;
   numeric?: boolean;
+  type?: "text" | "date";
   onCommit: (text: string) => void;
 }) {
   const { value, clean } = props;
@@ -77,7 +80,7 @@ export function TextField(props: {
     <input
       key={`${value}:${props.revision}`}
       className="bsheet-in"
-      type="text"
+      type={props.type ?? "text"}
       inputMode={props.numeric ? "numeric" : undefined}
       autoComplete="off"
       aria-label={props.label}
@@ -242,12 +245,14 @@ export function BudgetSheetView(props: BudgetSheetViewProps) {
   const panelHead = (title: string) => (
     <div className="bsheet-card-head">
       <h2>{title}</h2>
-      {locked && cycle === "current" ? (
+      {locked && (cycle === "current" || sheet.signedAt) ? (
         <span className="bsheet-locked">
           <span>{t(`${P}.locked_status`)}</span>
-          <button type="button" className="bsheet-btn" onClick={() => props.onCycle("next")}>
-            {t(`${P}.edit_next`)}
-          </button>
+          {cycle === "current" ? (
+            <button type="button" className="bsheet-btn" onClick={() => props.onCycle("next")}>
+              {t(`${P}.edit_next`)}
+            </button>
+          ) : null}
         </span>
       ) : null}
     </div>
@@ -506,15 +511,8 @@ export function BudgetSheetView(props: BudgetSheetViewProps) {
     );
   };
 
-  // The rules panel belongs to its own issue (MW-283).
   const panel =
-    tab === "cycle"
-      ? cyclePanel()
-      : tab === "categories"
-        ? categoriesPanel()
-        : tab === "rules"
-          ? null
-          : props.panels?.[tab];
+    tab === "cycle" ? cyclePanel() : tab === "categories" ? categoriesPanel() : props.panels?.[tab];
 
   return shell(
     <>
@@ -597,6 +595,7 @@ export function BudgetSheetView(props: BudgetSheetViewProps) {
             ) : null,
         }))}
       />
+      {props.footer}
     </>,
   );
 }
