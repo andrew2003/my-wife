@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { checkFact, deleteMemory, formatMemoryDate, loadMemories, saveMemory } from "../lib/memory";
+import {
+  checkFact,
+  createWriteGuard,
+  deleteMemory,
+  formatMemoryDate,
+  isValidationCode,
+  loadMemories,
+  saveMemory,
+} from "../lib/memory";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
 
@@ -127,5 +135,40 @@ describe("memory locale keys", () => {
   it("the empty line names /remember", () => {
     expect(en["memory.empty" as never] as string).toContain("/remember");
     expect(vi["memory.empty" as never] as string).toContain("/remember");
+  });
+});
+
+describe("createWriteGuard", () => {
+  it("ignores a second write while one is running", async () => {
+    const guard = createWriteGuard();
+    let calls = 0;
+    let release: (v: boolean) => void = () => undefined;
+    const slow = () => {
+      calls += 1;
+      return new Promise<boolean>((r) => (release = r));
+    };
+    const first = guard.run(slow);
+    expect(await guard.run(slow)).toBeNull();
+    release(true);
+    expect(await first).toBe(true);
+    expect(calls).toBe(1);
+  });
+  it("retries the last write, and not after forget", async () => {
+    const guard = createWriteGuard();
+    let calls = 0;
+    await guard.run(async () => ++calls > 0 && false);
+    await guard.retry();
+    expect(calls).toBe(2);
+    guard.forget();
+    expect(await guard.retry()).toBeNull();
+    expect(calls).toBe(2);
+  });
+});
+
+describe("isValidationCode", () => {
+  it("is true only for the two local checks", () => {
+    expect(isValidationCode("memory_blank")).toBe(true);
+    expect(isValidationCode("memory_too_long")).toBe(true);
+    expect(isValidationCode("memory_duplicate")).toBe(false);
   });
 });

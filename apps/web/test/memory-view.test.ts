@@ -98,3 +98,11 @@ describe("memory view", () => {
     expect(html).toContain(vi["memory.source.user_answer"]);
   });
 });
+
+describe("memory view validation alert", () => {
+  it("shows no Try again for a local check, since nothing can be retried", () => {
+    const html = render({ alert: "memory_blank" });
+    expect(html).toContain(en["memory.error.memory_blank"]);
+    expect(html).not.toContain(en["memory.retry"]);
+  });
+});

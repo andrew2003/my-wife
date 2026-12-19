@@ -1,5 +1,5 @@
 import type { Memory } from "@my-wife/contracts";
-import { formatMemoryDate } from "../lib/memory";
+import { formatMemoryDate, isValidationCode } from "../lib/memory";
 import { translate, type Locale } from "../lib/i18n";
 import { ScreenState, stateKeys } from "./screen-state";
 import { LockedRow, ScrollArea } from "./ui";
@@ -77,9 +77,11 @@ export function MemoryView(props: MemoryViewProps) {
                 : "memory.error.failed",
             )}
           </span>
-          <button type="button" className="settings-alert-retry" onClick={actions.onRetry}>
-            {t("memory.retry")}
-          </button>
+          {isValidationCode(alert) ? null : (
+            <button type="button" className="settings-alert-retry" onClick={actions.onRetry}>
+              {t("memory.retry")}
+            </button>
+          )}
         </p>
       ) : null}
       <ScrollArea label={t("memory.list_label")} maxHeight="420px" className="cmd-list">

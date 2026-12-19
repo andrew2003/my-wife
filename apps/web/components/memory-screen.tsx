@@ -4,7 +4,7 @@ import type { Memory } from "@my-wife/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadTimeZone } from "../lib/budget-overview";
 import type { Locale } from "../lib/i18n";
-import { checkFact, deleteMemory, loadMemories, saveMemory } from "../lib/memory";
+import { checkFact, createWriteGuard, deleteMemory, loadMemories, saveMemory } from "../lib/memory";
 import { MemoryView, type MemoryActions, type MemoryStatus } from "./memory-view";
 
 /**
@@ -20,7 +20,7 @@ export function MemoryScreen({ locale }: { locale: Locale }) {
   const [open, setOpen] = useState<Record<string, string>>({});
   const [alert, setAlert] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const last = useRef<(() => Promise<boolean>) | null>(null);
+  const guard = useRef(createWriteGuard());
 
   const load = useCallback(async () => {
     const [res, zone] = await Promise.all([loadMemories(), loadTimeZone()]);
@@ -42,9 +42,9 @@ export function MemoryScreen({ locale }: { locale: Locale }) {
       return rest;
     });
 
-  /** Runs a write for one row; on success reads the list again, otherwise keeps it for retry. */
+  /** Runs a write for one row (one at a time); on success reads the list again. */
   const write = async (id: string, run: () => Promise<{ ok: boolean; error?: string }>) => {
-    last.current = async () => {
+    await guard.current.run(async () => {
       setBusy(id);
       setAlert(null);
       const result = await run();
@@ -56,8 +56,7 @@ export function MemoryScreen({ locale }: { locale: Locale }) {
       }
       setBusy(null);
       return result.ok;
-    };
-    await last.current();
+    });
   };
 
   const actions: MemoryActions = {
@@ -78,13 +77,14 @@ export function MemoryScreen({ locale }: { locale: Locale }) {
       }
       const refused = checkFact(draft, maxFactLength);
       if (refused !== null) {
+        guard.current.forget();
         setAlert(refused);
         return;
       }
       void write(memory.id, () => saveMemory(memory.id, draft.trim()));
     },
     onDelete: (memory) => void write(memory.id, () => deleteMemory(memory.id)),
-    onRetry: () => void last.current?.(),
+    onRetry: () => void guard.current.retry(),
   };
 
   return (

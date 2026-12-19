@@ -88,3 +88,33 @@ export function formatMemoryDate(iso: string, timeZone: string): string {
   const of = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${of("day")}/${of("month")}/${of("year")}`;
 }
+
+/** Refusals found before any call: there is nothing to retry. */
+export const isValidationCode = (code: string): boolean =>
+  code === "memory_blank" || code === "memory_too_long";
+
+/**
+ * Runs one write at a time and remembers it for "Try again". A second call while one is
+ * running is ignored, so a double click sends one write. `forget` drops the remembered write.
+ */
+export function createWriteGuard() {
+  let running = false;
+  let last: (() => Promise<boolean>) | null = null;
+  const run = async (write: () => Promise<boolean>): Promise<boolean | null> => {
+    if (running) return null;
+    last = write;
+    running = true;
+    try {
+      return await write();
+    } finally {
+      running = false;
+    }
+  };
+  return {
+    run,
+    retry: () => (last ? run(last) : Promise.resolve(null)),
+    forget: () => {
+      last = null;
+    },
+  };
+}
