@@ -1,12 +1,15 @@
 import {
   GetSettingsResponseSchema,
+  ListRoutinesResponseSchema,
   RoutineLevelSchema,
   ScheduleWeekSchema,
   SETTINGS,
   UpdateSettingResponseSchema,
   type RoutineLevel,
+  type RoutineView,
 } from "@my-wife/contracts";
 import { z } from "zod";
+import type { RemarkFacts } from "./companion-facts";
 import { weekDays } from "./week-planner";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -90,6 +93,42 @@ export async function loadRoutineWeek(doFetch: FetchLike = fetch): Promise<strin
       .object({ ok: z.literal(true), data: z.object({ week: ScheduleWeekSchema }) })
       .safeParse(await res.json());
     return parsed.success ? weekDays(parsed.data.data.week.firstDay) : null;
+  } catch {
+    return null;
+  }
+}
+
+const DAY_MINUTES = 24 * 60;
+
+/** `HH:MM` moved earlier by some minutes, wrapping over midnight. */
+function minutesBefore(time: string, minutes: number): string {
+  const [h, m] = time.split(":").map(Number) as [number, number];
+  const at = (((h * 60 + m - minutes) % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(at / 60))}:${pad(at % 60)}`;
+}
+
+/**
+ * Facts of the companion remark: the wake-up streak and the local time of the bedtime reminder.
+ * Null when no bedtime reminder goes out, so the service answers with its fallback.
+ */
+export function routinesRemarkFacts(routines: readonly RoutineView[]): RemarkFacts | null {
+  const sleep = routines.find((r) => r.id === "sleep");
+  if (!sleep || sleep.level === "off") return null;
+  return {
+    wakeStreak: routines.find((r) => r.id === "wake")?.streak ?? 0,
+    bedtimeReminder: minutesBefore(sleep.time, sleep.leadMinutes),
+  };
+}
+
+export async function loadRoutinesRemarkFacts(
+  doFetch: FetchLike = fetch,
+): Promise<RemarkFacts | null> {
+  try {
+    const res = await doFetch("/api/routines", { cache: "no-store" });
+    if (!res.ok) return null;
+    const parsed = ListRoutinesResponseSchema.safeParse(await res.json());
+    return parsed.success && parsed.data.ok ? routinesRemarkFacts(parsed.data.data.routines) : null;
   } catch {
     return null;
   }

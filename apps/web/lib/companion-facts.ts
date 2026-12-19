@@ -7,7 +7,7 @@
 export type RemarkFacts = Record<string, string | number>;
 
 /** Screens whose remark needs facts from the screen; the panel waits for them. */
-const FACT_SCREENS: readonly string[] = ["schedule", "budget"];
+const FACT_SCREENS: readonly string[] = ["schedule", "budget", "routines"];
 
 export function screenNeedsFacts(screen: string): boolean {
   return FACT_SCREENS.includes(screen);
