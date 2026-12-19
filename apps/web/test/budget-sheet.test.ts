@@ -23,6 +23,7 @@ import {
   loadSheet,
   nextCycleRange,
   openNextSheet,
+  readSheet,
   parseSheetQuery,
   problemMessage,
   totals,
@@ -197,10 +198,61 @@ describe("sheet reads", () => {
         : refusal(404, "budget.no_next_draft");
     expect((await openNextSheet(refuse)).status).toBe("no_next");
   });
-  it("reads the problem list of the checks route", async () => {
-    const body = { ok: true, data: { canSign: true, problems: [] } };
-    expect(await loadChecks(async () => json(200, body))).toEqual([]);
-    expect(await loadChecks(async () => json(500, {}))).toBeNull();
+  it("reads the problem list of the checks route of the chosen cycle", async () => {
+    const doFetch = vi.fn(async (_url: string) =>
+      json(200, { ok: true, data: { ok: true, problems: [] } }),
+    );
+    expect(await loadChecks("current", doFetch)).toEqual([]);
+    expect(await loadChecks("next", doFetch)).toEqual([]);
+    expect(doFetch.mock.calls.map((c) => c[0])).toEqual([
+      "/api/budget/plan/checks",
+      "/api/budget/plan/checks?cycle=next",
+    ]);
+    expect(await loadChecks("current", async () => json(500, {}))).toBeNull();
+    expect(await loadChecks("next", async () => refusal(404, "budget.no_next_draft"))).toBeNull();
+  });
+  it("drafts the next cycle before it reads that draft's checks", async () => {
+    const calls: string[] = [];
+    let drafted = false;
+    const doFetch = async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (init?.method === "POST") {
+        drafted = true;
+        return json(200, { ok: true, data: {} });
+      }
+      if (url.includes("plan/checks")) {
+        return drafted
+          ? json(200, { ok: true, data: { ok: true, problems: [] } })
+          : refusal(404, "budget.no_next_draft");
+      }
+      if (url.includes("cycle=next") && !drafted) return refusal(404, "budget.no_next_draft");
+      return gateway(url.includes("cycle=next") ? data() : running())(url);
+    };
+    const read = await readSheet("next", doFetch);
+    expect(read.now.status).toBe("ready");
+    expect(read.shown.status).toBe("ready");
+    expect(read.problems).toEqual([]);
+    expect(calls.indexOf("GET /api/budget/plan/checks?cycle=next")).toBeGreaterThan(
+      calls.indexOf("POST /api/budget/cycles/next-draft"),
+    );
+    expect(calls).not.toContain("GET /api/budget/plan/checks");
+  });
+  it("reads the current cycle without drafting anything", async () => {
+    const calls: string[] = [];
+    const doFetch = async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      return url.includes("plan/checks")
+        ? json(200, { ok: true, data: { ok: true, problems: [] } })
+        : gateway(running())(url);
+    };
+    const read = await readSheet("current", doFetch);
+    expect(read.shown).toBe(read.now);
+    expect(read.problems).toEqual([]);
+    expect(calls.sort()).toEqual([
+      "GET /api/budget/plan/checks",
+      "GET /api/budget/sheet",
+      "GET /api/budget/sheet?tab=accounts",
+    ]);
   });
   it("falls back to the default tab and cycle", () => {
     expect(parseSheetQuery("rules", "next")).toEqual({ tab: "rules", cycle: "next" });
@@ -277,15 +329,17 @@ describe("writes", () => {
     );
   const before = { totalVnd: 10_000_000, rows: categoryLines(data()) };
 
-  it("says what was kept when a week limit is capped", async () => {
-    const doFetch = applied(3_000_000, true);
+  it("says what was kept when a week limit is capped, counting later weeks too", async () => {
+    const weekLimitsVnd = [1_000_000, 3_000_000, 2_000_000, 4_000_000];
+    const doFetch = applied(3_000_000, true, data({ cycle: cycle({ weekLimitsVnd }) }));
     const req = { field: "weekLimitVnd", weekIndex: 2, value: 9_000_000 } as const;
     expect(CycleWriteRequestSchema.safeParse(req).success).toBe(true);
     const out = await writeCycle(req, "current", cycle(), doFetch);
     expect(doFetch.mock.calls[0]![0]).toBe("/api/budget/sheet/cycle");
-    expect(translate("en", out.note!.key, out.note!.params)).toBe(
-      "I kept week 2 at 3.000.000 ₫ because the earlier weeks already take 7.000.000 ₫ of the total 10.000.000 ₫.",
+    expect(render({ note: out.note })).toContain(
+      "I kept week 2 at 3.000.000 ₫ because the other three weeks already take 7.000.000 ₫ of the total 10.000.000 ₫.",
     );
+    expect(out.note!.params).toMatchObject({ others: 3 });
   });
   it("says how much moved to the last week of the next cycle", async () => {
     const doFetch = applied(3_000_000, false);
@@ -412,8 +466,11 @@ describe("BudgetSheetView shell", () => {
     expect(html).toContain("Things to fix, scroll to see more");
     expect(html).toContain("max-height:150px");
   });
-  it("leaves the checks box out of the next cycle, whose checks no route reads", () => {
-    expect(render({ cycle: "next" })).not.toContain("Every check matches.");
+  it("shows the checks box of the next cycle and leaves its draft editable", () => {
+    const html = render({ cycle: "next" });
+    expect(html).toContain("Every check matches.");
+    expect(html).not.toContain("so it cannot be edited");
+    expect(count(html, "disabled")).toBe(0);
   });
   it("has loading, empty, undrafted and error states in both languages", () => {
     for (const [locale, catalog] of [
@@ -470,6 +527,18 @@ describe("cycle and weeks panel", () => {
     expect(html).toContain("This cycle's commitment is signed, so it cannot be edited.");
     expect(html).toContain("Edit for the next cycle");
     expect(count(html, "disabled")).toBe(3);
+  });
+  it.each([
+    ["en", 3, "because the other three weeks already take"],
+    ["vi", 3, "vì ba tuần còn lại đã chiếm"],
+    ["en", 4, "because the other four weeks already take"],
+    ["en", 1, "because the other week already takes"],
+    ["vi", 1, "vì tuần còn lại đã chiếm"],
+    ["en", 8, "because the other 8 weeks already take"],
+  ] as const)("words the capped week in %s with %i other weeks", (locale, others, expected) => {
+    const params = { week: 2, stored: "1 ₫", taken: "2 ₫", total: "3 ₫", others };
+    const html = render({ locale, note: { key: "budget.sheet.note.week_capped", params } });
+    expect(html).toContain(expected);
   });
   it("shows the gold note", () => {
     const html = render({ note: { key: "budget.sheet.note.moved", params: { week: 4 } } });

@@ -39,7 +39,7 @@ export interface BudgetSheetViewProps {
   /** First day and length of the current cycle, for the two cycle pills. */
   current: { firstDay: string; weeks: number } | null;
   data: SheetData | null;
-  /** Problems of the current plan; null when they could not be read. */
+  /** Problems of the shown plan; null when they could not be read. */
   problems: PlanProblem[] | null;
   /** Ids of the category rows that are open for editing. */
   openRows: ReadonlySet<string>;
@@ -178,8 +178,21 @@ export function BudgetSheetView(props: BudgetSheetViewProps) {
   const even = sheet.weekSplit === "even";
   const range = cycleRange(sheet.firstDay, weeks);
   // The artboard spells the number of weeks; longer cycles fall back to digits.
-  const wordKey = `${P}.number.${weeks}`;
-  const word = t(wordKey) === wordKey ? String(weeks) : t(wordKey);
+  const numberWord = (n: number) => {
+    const key = `${P}.number.${n}`;
+    return t(key) === key ? String(n) : t(key);
+  };
+  const word = numberWord(weeks);
+
+  /** The gold note; the number of other weeks is spelled inside the sentence. */
+  const noteText = ({ key, params }: Message) => {
+    const others = params?.others;
+    if (typeof others !== "number") return t(key, params);
+    return t(others === 1 ? `${key}_one` : key, {
+      ...params,
+      others: numberWord(others).toLocaleLowerCase(locale),
+    });
+  };
 
   /** The status line under a tile, the pill of a panel: what is left or over the total. */
   const gapText = (amount: number) =>
@@ -510,49 +523,46 @@ export function BudgetSheetView(props: BudgetSheetViewProps) {
           </section>
         ))}
       </div>
-      {/* The checks route reads the current plan only, so the next cycle shows no box. */}
-      {cycle === "next" ? null : (
-        <section
-          role="status"
-          className="bsheet-checks"
-          data-ok={problems !== null && problems.length === 0}
-        >
-          <span className="bsheet-checks-title">
-            {problems === null
-              ? t(`${P}.checks.error`)
-              : problems.length === 0
-                ? t(`${P}.checks.ok`)
-                : t(`${P}.checks.count`, { count: problems.length })}
-          </span>
-          {problems === null ? (
-            <button type="button" className="bsheet-btn" onClick={props.onRetry}>
-              {t(`${P}.retry`)}
-            </button>
-          ) : null}
-          {problems && problems.length > 0 ? (
-            <ScrollArea
-              label={t(`${P}.checks.list_label`)}
-              maxHeight="150px"
-              className="bsheet-problems"
-            >
-              {problems.map((problem, i) => {
-                const message = problemMessage(problem, word);
-                return (
-                  <button
-                    key={`${problem.code}:${problem.link.entityId}:${i}`}
-                    type="button"
-                    className="bsheet-problem"
-                    onClick={() => props.onTab(problem.link.tab)}
-                  >
-                    <span className="bsheet-where">{t(`${P}.tab.${problem.link.tab}`)}</span>
-                    <span>{t(message.key, message.params)}</span>
-                  </button>
-                );
-              })}
-            </ScrollArea>
-          ) : null}
-        </section>
-      )}
+      <section
+        role="status"
+        className="bsheet-checks"
+        data-ok={problems !== null && problems.length === 0}
+      >
+        <span className="bsheet-checks-title">
+          {problems === null
+            ? t(`${P}.checks.error`)
+            : problems.length === 0
+              ? t(`${P}.checks.ok`)
+              : t(`${P}.checks.count`, { count: problems.length })}
+        </span>
+        {problems === null ? (
+          <button type="button" className="bsheet-btn" onClick={props.onRetry}>
+            {t(`${P}.retry`)}
+          </button>
+        ) : null}
+        {problems && problems.length > 0 ? (
+          <ScrollArea
+            label={t(`${P}.checks.list_label`)}
+            maxHeight="150px"
+            className="bsheet-problems"
+          >
+            {problems.map((problem, i) => {
+              const message = problemMessage(problem, word);
+              return (
+                <button
+                  key={`${problem.code}:${problem.link.entityId}:${i}`}
+                  type="button"
+                  className="bsheet-problem"
+                  onClick={() => props.onTab(problem.link.tab)}
+                >
+                  <span className="bsheet-where">{t(`${P}.tab.${problem.link.tab}`)}</span>
+                  <span>{t(message.key, message.params)}</span>
+                </button>
+              );
+            })}
+          </ScrollArea>
+        ) : null}
+      </section>
       <Tabs
         label={t(`${P}.tabs_label`)}
         value={tab}
@@ -570,7 +580,7 @@ export function BudgetSheetView(props: BudgetSheetViewProps) {
                 ) : null}
                 {props.note ? (
                   <div role="status" className="bsheet-gold">
-                    {t(props.note.key, props.note.params)}
+                    {noteText(props.note)}
                   </div>
                 ) : null}
                 {panel}

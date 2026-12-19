@@ -5,6 +5,7 @@ import {
   CategoryKindSchema,
   CategoryWriteResponseSchema,
   CycleWriteResponseSchema,
+  PlanChecksResponseSchema,
   PlanProblemSchema,
   type BudgetSheetAccountRow,
   type BudgetSheetCategoryRow,
@@ -124,22 +125,46 @@ export async function openNextSheet(doFetch: FetchLike = fetch): Promise<SheetRe
 
 export type PlanProblem = z.infer<typeof PlanProblemSchema>;
 
-// Only the problem list is shown, so only that part of the envelope is read.
-const ChecksBody = z.object({
-  ok: z.literal(true),
-  data: z.object({ problems: z.array(PlanProblemSchema) }),
-});
-
-/** The problems of the current plan, or null when they cannot be read. */
-export async function loadChecks(doFetch: FetchLike = fetch): Promise<PlanProblem[] | null> {
+/** The problems of the plan of one cycle, or null when they cannot be read. */
+export async function loadChecks(
+  cycle: CycleKey,
+  doFetch: FetchLike = fetch,
+): Promise<PlanProblem[] | null> {
   try {
-    const res = await doFetch("/api/budget/plan/checks", { cache: "no-store" });
+    const res = await doFetch(`/api/budget/plan/checks${query(cycle, "?")}`, {
+      cache: "no-store",
+    });
     if (!res.ok) return null;
-    const parsed = ChecksBody.safeParse(await res.json());
-    return parsed.success ? parsed.data.data.problems : null;
+    const parsed = PlanChecksResponseSchema.safeParse(await res.json());
+    return parsed.success && parsed.data.ok ? parsed.data.data.problems : null;
   } catch {
     return null;
   }
+}
+
+export interface SheetRead {
+  /** The current cycle, which dates the two cycle pills. */
+  now: SheetResult;
+  /** The selected cycle. */
+  shown: SheetResult;
+  problems: PlanProblem[] | null;
+}
+
+/**
+ * Reads what the screen shows for the selected cycle. The next cycle's checks are read after its
+ * sheet, because opening that sheet is what drafts it.
+ */
+export async function readSheet(which: CycleKey, doFetch: FetchLike = fetch): Promise<SheetRead> {
+  const chosen = async () => {
+    if (which === "current") return { next: null, problems: await loadChecks(which, doFetch) };
+    const next = await openNextSheet(doFetch);
+    return {
+      next,
+      problems: next.status === "ready" ? await loadChecks(which, doFetch) : null,
+    };
+  };
+  const [now, { next, problems }] = await Promise.all([loadSheet("current", doFetch), chosen()]);
+  return { now, shown: next ?? now, problems };
 }
 
 /** A locale key with its parameters. */
@@ -209,13 +234,16 @@ export async function writeCycle(
         params: { amount: formatVnd(moved), week: req.weekIndex },
       };
     } else if (typeof stored === "number" && capped && req.field === "weekLimitVnd") {
+      // The cap is the total minus all the other weeks, later ones included.
+      const others = parsed.data.data.cycle.weekLimitsVnd.filter((_, i) => i !== req.weekIndex - 1);
       note = {
         key: `${P}.note.week_capped`,
         params: {
           week: req.weekIndex,
           stored: formatVnd(stored),
-          taken: formatVnd(parsed.data.data.cycle.totalVnd - stored),
+          taken: formatVnd(others.reduce((a, b) => a + b, 0)),
           total: formatVnd(parsed.data.data.cycle.totalVnd),
+          others: others.length,
         },
       };
     }

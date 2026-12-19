@@ -5,9 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   categoryLines,
   createWriteQueue,
-  loadChecks,
-  loadSheet,
-  openNextSheet,
+  readSheet,
   sheetPageUrl,
   totals,
   writeCategory,
@@ -51,18 +49,13 @@ export function BudgetSheetScreen({
 
   const read = useCallback(async (which: CycleKey) => {
     const seq = ++readSeq.current;
-    const [now, next, checks] = await Promise.all([
-      loadSheet("current"),
-      which === "next" ? openNextSheet() : null,
-      loadChecks(),
-    ]);
+    const { now, shown, problems: checks } = await readSheet(which);
     if (seq !== readSeq.current) return;
-    const shown = next ?? now;
     if (now.status === "ready") {
       setCurrent({ firstDay: now.data.cycle.firstDay, weeks: now.data.cycle.weeks });
     }
     if (now.status === "ready") known.current.current = now.data;
-    if (next?.status === "ready") known.current.next = next.data;
+    if (which === "next" && shown.status === "ready") known.current.next = shown.data;
     setData(shown.status === "ready" ? shown.data : null);
     setProblems(checks);
     setStatus(shown.status);

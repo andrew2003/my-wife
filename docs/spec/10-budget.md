@@ -35,7 +35,7 @@ States: `draft`, `awaiting_funds`, `running`, `closing`, `closed`.
 
 | From | Event / trigger | Guard | To | Effects |
 | --- | --- | --- | --- | --- |
-| (none) | user starts the wizard (`cycle.draft_created`) | previous cycle is `closing` or `closed`, or none exists | `draft` | Ask "anything new?" and show last income pool and suggestion |
+| (none) | user starts the wizard (`cycle.draft_created`) | previous cycle is `running`, `closing` or `closed`, or none exists | `draft` | Ask "anything new?" and show last income pool and suggestion; while the previous cycle is running the draft of the next one can be prepared at any time, and approval still waits for that cycle to close (owner answer Q-0033 AT-A) |
 | `draft` | user approves plan and signs commitment | commitment contract signed (see `12-rules.md`) | `awaiting_funds` | Compute per-bank transfer amounts, issue transfer list with prefilled QR (amount and memo), emit `cycle.funds_requested` |
 | `awaiting_funds` | receipts arrive | each account has verified incoming amounts at least its required amount | `running` | Emit `cycle.opened`; generate weekly plan codes |
 | `awaiting_funds` | user lowers amounts | new amounts are a valid plan | `awaiting_funds` | Recompute required amounts; lowering is a structural change of this not-yet-open cycle, allowed |
