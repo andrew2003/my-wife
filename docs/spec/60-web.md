@@ -35,7 +35,7 @@ Top bar: Home, Schedule, Budget, Routines, Messages, To do, Settings; then the V
 | Routines | `/routines` | routines and their levels | none |
 | Messages | `/inbox` | chat | none |
 | To do | `/todo` | resolves items in place or links to the owning screen | none |
-| Settings | `/settings` | look, forms of address, expressions, own commands, time zone, quiet hours, API key, connections | none |
+| Settings | `/settings` | look, forms of address, expressions, own commands, time zone, quiet hours, API key, memory, connections | none |
 
 ## 4. Sign-in and first-time setup
 
@@ -90,7 +90,7 @@ A list of open action items computed from the current state (`31-notify.md`). An
 
 ## 11. Settings
 
-Sections: look and forms of address; expression per state (a list); chat commands (system defaults are read-only and always on; the user's own commands are created, edited, switched and deleted through a two-step form that explains the three kinds: prompt template, mood, shortcut); time zone and quiet hours; the commitment (read-only, each part links to the screen that edits it); model and key (API key only; the model is changed with the `/model` chat command); chat channel, bank mail and calendars; privacy (what the camera does, what is kept and for how long).
+Sections: look and forms of address; expression per state (a list); chat commands (system defaults are read-only and always on; the user's own commands are created, edited, switched and deleted through a two-step form that explains the three kinds: prompt template, mood, shortcut); time zone and quiet hours; the commitment (read-only, each part links to the screen that edits it); model and key (API key only; the model is changed with the `/model` chat command); memory (the ninth section, `/settings?section=memory`: the confirmed facts the bot remembers, newest first, each on a locked row with its source and date; the user edits or deletes a fact there, and adds one only with the `/remember` chat command); chat channel, bank mail and calendars; privacy (what the camera does, what is kept and for how long).
 
 Settings has no "download my data" and no "delete my account".
 

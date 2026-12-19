@@ -12,7 +12,7 @@ import { defaultPersonaSettings, PERSONA_KEYS, type PersonaField } from "./perso
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-/** The eight sections of the settings menu, in canvas order. The open one is in the URL. */
+/** The nine sections of the settings menu, in canvas order. The open one is in the URL. */
 export const SETTINGS_SECTIONS = [
   "look",
   "expr",
@@ -20,6 +20,7 @@ export const SETTINGS_SECTIONS = [
   "time",
   "contract",
   "model",
+  "memory",
   "channels",
   "privacy",
 ] as const;

@@ -74,6 +74,8 @@ export interface SettingsViewProps {
   mode: Mode;
   /** The chat commands section; it loads and saves on its own. */
   commands?: ReactNode;
+  /** The memory section; it loads and saves on its own. */
+  memory?: ReactNode;
   actions: SettingsActions;
 }
 
@@ -411,6 +413,7 @@ export function SettingsView(props: SettingsViewProps) {
   const built = section === "look" || section === "expr";
   let body;
   if (section === "cmd") body = props.commands;
+  else if (section === "memory") body = props.memory;
   else if (!built) body = <ComingSoon locale={locale} section={section} />;
   else if (status === "loading")
     body = <ScreenState locale={locale} kind="loading" keys={SETTINGS_STATE_KEYS} height="16rem" />;
