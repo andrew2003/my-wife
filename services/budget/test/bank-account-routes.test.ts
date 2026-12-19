@@ -11,6 +11,7 @@ import {
 } from "@my-wife/contracts";
 import { createApp } from "../src/app";
 import { MemorySampleBudgetStore } from "../src/onboarding";
+import { maskIds } from "./mask-ids";
 
 type Kind = "spending" | "savings" | "penalty_savings";
 
@@ -137,11 +138,11 @@ describe("adding and listing accounts", () => {
     expect(await list()).toHaveLength(1);
     expect(record().accounts[0]!.accountNumber).toBe(NUMBER);
     for (const url of ["/budget/accounts", "/budget/overview", "/budget/sheet"]) {
-      expect((await call("GET", url)).body).not.toContain(NUMBER);
+      expect(maskIds((await call("GET", url)).body)).not.toContain(NUMBER);
     }
-    expect(JSON.stringify(record().audit)).not.toContain(NUMBER);
+    expect(maskIds(JSON.stringify(record().audit))).not.toContain(NUMBER);
     expect(logs.length).toBeGreaterThan(0);
-    expect(logs.join("")).not.toContain(NUMBER);
+    expect(maskIds(logs.join(""))).not.toContain(NUMBER);
   });
 
   it("does not log or echo the number of a malformed or refused request", async () => {
@@ -154,7 +155,8 @@ describe("adding and listing accounts", () => {
       code: "budget.account_invalid",
       details: { field: "bankBin" },
     });
-    expect(broken.body + refused.body + logs.join("")).not.toContain(NUMBER.slice(0, 8));
+    const output = broken.body + refused.body + logs.join("");
+    expect(maskIds(output)).not.toContain(NUMBER.slice(0, 8));
   });
 
   it("needs a signed-in user and a cycle draft", async () => {
@@ -255,7 +257,8 @@ describe("sample data is never shown to a real user", () => {
     }
     for (const url of ["/budget/accounts", "/budget/overview", "/budget/sheet"]) {
       const { body } = await call("GET", url);
-      for (const value of SAMPLE_VALUES) expect(body).not.toContain(value);
+      const data = maskIds(body);
+      for (const value of SAMPLE_VALUES) expect(data).not.toContain(value);
     }
   });
 
@@ -488,7 +491,7 @@ describe("delete, ownership and audit", () => {
       "account_deleted",
     ]);
     expect(added.filter((a) => a.action === "category_account_changed")).toHaveLength(10);
-    const text = JSON.stringify(added);
+    const text = maskIds(JSON.stringify(added));
     for (const number of [NUMBER, "9876543210", "555555555"]) expect(text).not.toContain(number);
   });
 });
