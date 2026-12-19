@@ -7,10 +7,13 @@ export type ChecklistChecks = {
   channelLinked?: (userId: string) => Promise<boolean>;
   /** A key that passed its test call is stored (owned by `ai`). */
   llmKeyValid?: (userId: string) => Promise<boolean>;
-  /** A spending and a penalty savings account with every field entered (owned by `budget`). */
-  bankAccountsComplete?: (userId: string) => Promise<boolean>;
+  /**
+   * A spending and a penalty savings account with every field entered (owned by `budget`) and a
+   * mail sender of the admin map, given as `mappedSenders`.
+   */
+  bankAccountsComplete?: (userId: string, mappedSenders: string[]) => Promise<boolean>;
   /** Such a pair of accounts, each with its test transaction read (`budget` and `ingest`). */
-  forwardingVerified?: (userId: string) => Promise<boolean>;
+  forwardingVerified?: (userId: string, mappedSenders: string[]) => Promise<boolean>;
 };
 
 /** The setup checklist steps of spec 40 section 7, in display order. */

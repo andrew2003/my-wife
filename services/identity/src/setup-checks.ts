@@ -24,12 +24,18 @@ export type SetupCheckOptions = {
 /** The kinds of account first-time setup asks for. */
 const SETUP_ACCOUNT_KINDS = ["penalty_savings", "spending"] as const;
 
-/** Every field of `10-budget.md`; the number is only seen masked, with its last four digits. */
-function isComplete(account: PublicBankAccount): boolean {
+const normalizeSender = (address: string) => address.trim().toLowerCase();
+
+/**
+ * Every field of `10-budget.md`; the number is only seen masked, with its last four digits.
+ * `budget` stores any sender, but mail is only read from a sender of the admin map.
+ */
+function isComplete(account: PublicBankAccount, mappedSenders: string[]): boolean {
   const { name, code, bankBin, holderName, mailSender, mailSubjectKeyword } = account;
   return (
     [name, code, bankBin, holderName, mailSender, mailSubjectKeyword].every((v) => v.trim()) &&
-    /\d{4}$/.test(account.accountNumberMasked)
+    /\d{4}$/.test(account.accountNumberMasked) &&
+    mappedSenders.map(normalizeSender).includes(normalizeSender(mailSender))
   );
 }
 
@@ -44,7 +50,7 @@ function isTested(account: PublicBankAccount, settings: BankMailSetting[]): bool
       s.testState === "read" &&
       s.bankBin === account.bankBin &&
       account.accountNumberMasked.endsWith(s.bankAccountHint) &&
-      s.senderAddress.toLowerCase() === account.mailSender.trim().toLowerCase(),
+      normalizeSender(s.senderAddress) === normalizeSender(account.mailSender),
   );
 }
 
@@ -75,20 +81,23 @@ export function createSetupChecks(opts: SetupCheckOptions): Required<ChecklistCh
     return body.data.linked;
   }
 
-  async function completeAccounts(userId: string): Promise<PublicBankAccount[]> {
+  async function completeAccounts(
+    userId: string,
+    mappedSenders: string[],
+  ): Promise<PublicBankAccount[]> {
     const body = BankAccountListResponseSchema.parse(
       await read(`${opts.budgetUrl()}/budget/accounts`, userId),
     );
     if (!body.ok) throw new Error("setup check refused");
-    return body.data.accounts.filter(isComplete);
+    return body.data.accounts.filter((a) => isComplete(a, mappedSenders));
   }
 
   return {
-    async bankAccountsComplete(userId) {
-      return coversSetupKinds(await completeAccounts(userId));
+    async bankAccountsComplete(userId, mappedSenders) {
+      return coversSetupKinds(await completeAccounts(userId, mappedSenders));
     },
-    async forwardingVerified(userId) {
-      const accounts = await completeAccounts(userId);
+    async forwardingVerified(userId, mappedSenders) {
+      const accounts = await completeAccounts(userId, mappedSenders);
       if (!coversSetupKinds(accounts)) return false;
       const body = BankMailSettingListResponseSchema.parse(
         await read(`${opts.ingestUrl()}/bank-mail-settings`, userId),
