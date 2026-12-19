@@ -8,6 +8,7 @@ import {
   VndAmountSchema,
 } from "../common";
 import { SurplusAllocationSchema } from "./api";
+import { ActionItemKindSchema } from "../notify/enums";
 import { AnomalyKindSchema, ReconciliationResultSchema, TransactionTypeSchema } from "./enums";
 
 const cycleRef = z.object({ cycleId: IdSchema });
@@ -25,6 +26,8 @@ export const AskPayloadSchema = z.object({
   options: z.array(QuestionOptionRefSchema).min(1),
   expiresAt: IsoDateTimeSchema,
   params: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+  /** The action item the question is about; notify stamps `messagedAt` on it when delivered. */
+  actionItem: z.object({ kind: ActionItemKindSchema, ref: z.string().min(1) }).optional(),
 });
 export type AskPayload = z.infer<typeof AskPayloadSchema>;
 

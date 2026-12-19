@@ -25,6 +25,13 @@ export const QuestionSchema = z.object({
 });
 export type Question = z.infer<typeof QuestionSchema>;
 
+/** Names the action item a message or question is about; with the sender it identifies the item. */
+export const ActionItemLinkSchema = z.object({
+  kind: ActionItemKindSchema,
+  ref: z.string().min(1),
+});
+export type ActionItemLink = z.infer<typeof ActionItemLinkSchema>;
+
 export const OutboundMessageSchema = z.object({
   id: IdSchema,
   class: MessageClassSchema,
@@ -33,6 +40,8 @@ export const OutboundMessageSchema = z.object({
   sourceService: ServiceNameSchema,
   /** Marks the wake-up message, the only non-urgent one allowed in quiet hours. */
   isWakeUp: z.boolean().default(false),
+  /** The action item this message is about; notify stamps `messagedAt` on it when delivered. */
+  actionItem: ActionItemLinkSchema.optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type OutboundMessage = z.infer<typeof OutboundMessageSchema>;
