@@ -99,6 +99,20 @@ test("the countdown of a hidden tab stays within one second of the server clock"
       document.dispatchEvent(new Event("visibilitychange"));
     }, hidden);
 
+  // Counts every request for the camera: an unmonitored task must never make one.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __cameraRequests: number };
+    w.__cameraRequests = 0;
+    const devices = navigator.mediaDevices;
+    const getUserMedia = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = (constraints) => {
+      w.__cameraRequests += 1;
+      return getUserMedia(constraints);
+    };
+  });
+  const cameraRequests = () =>
+    page.evaluate(() => (window as unknown as { __cameraRequests: number }).__cameraRequests);
+
   await test.step("the visible countdown matches the server end time", async () => {
     // The focus screen is opened without a task: it has to find the running session itself,
     // although the task is not monitored and is no block of the timetable.
@@ -107,7 +121,7 @@ test("the countdown of a hidden tab stays within one second of the server clock"
     await expect(page.getByText("Hidden tab task")).toBeVisible();
     await expect(page.getByText(text("focus.block.unmonitored")).first()).toBeVisible();
     await expect(page.getByText(text("focus.block.monitored"))).toHaveCount(0);
-    await expect(page.locator("[data-delegate]")).toHaveCount(0);
+    await expect(page.locator("video, .focus-camera-slot")).toHaveCount(0);
     expect(Math.abs(await drift())).toBeLessThanOrEqual(ONE_SECOND);
   });
 
@@ -138,5 +152,7 @@ test("the countdown of a hidden tab stays within one second of the server clock"
   await test.step("showing the tab again refreshes the display at once", async () => {
     await hide(false);
     expect(Math.abs(await drift())).toBeLessThanOrEqual(ONE_SECOND);
+    // Checked last, after the session has been on screen for the whole test.
+    expect(await cameraRequests()).toBe(0);
   });
 });
