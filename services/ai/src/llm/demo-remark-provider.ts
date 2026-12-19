@@ -45,6 +45,8 @@ const SENTENCES: Record<string, Sentence> = {
     return `Anh yêu dậy rồi à? Em xếp lịch hôm nay xong rồi nè, ${time} mình bắt đầu nha.`;
   },
   budget: budgetSentence,
+  // To do artboard: a fixed sentence, it needs no facts.
+  todo: (_facts, locale) => renderMessage({ key: "ai.remark.todo", params: {} }, locale),
   // Schedule artboard: tasks today and the block after the running one.
   schedule: (facts, locale) => {
     const count = facts.tasksToday;

@@ -144,3 +144,19 @@ describe("demo remark of the budget screen", () => {
     expect(data).toEqual({ text: "Em ở đây với anh nè.", source: "fallback" });
   });
 });
+
+describe("demo remark provider, to do screen", () => {
+  it.each([
+    [
+      "en",
+      "I cannot do these for you. Once you handle one it disappears, and I stop reminding you.",
+    ],
+    [
+      "vi",
+      "Mấy việc này em không tự làm thay anh được. Anh xử lý xong là nó tự biến mất, em khỏi phải nhắc nữa nha.",
+    ],
+  ])("answers the todo screen in %s with the canvas sentence", async (locale, text) => {
+    const data = await ask({ screen: "todo", facts: {}, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+});
