@@ -32,6 +32,22 @@ function budgetSentence(facts: Facts, locale: Locale): string | undefined {
   return `${week} ${say(`ai.remark.budget.${key}`, { count: unknownCount, amount })}`;
 }
 
+const isClockTime = (value: unknown): value is string =>
+  typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+
+/** Routines artboard: the wake-up on-time streak in days and tonight's bedtime reminder. */
+function routinesSentence(facts: Facts, locale: Locale): string | undefined {
+  const { wakeStreak, bedtimeReminder } = facts;
+  if (!isCount(wakeStreak) || !isClockTime(bedtimeReminder)) return undefined;
+  const say = (key: string, params: Record<string, string | number>): string =>
+    renderMessage({ key, params }, locale);
+  const bedtime = say("ai.remark.routines.bedtime", { time: bedtimeReminder });
+  // There is nothing to praise before the first day on time.
+  if (wakeStreak === 0) return bedtime;
+  const key = wakeStreak === 1 ? "streak_one" : "streak_many";
+  return `${say(`ai.remark.routines.${key}`, { count: wakeStreak })} ${bedtime}`;
+}
+
 /** The canvas sentence of each screen, filled from the request facts. */
 const SENTENCES: Record<string, Sentence> = {
   // Dashboard artboard: the start of the next monitored block, an hour (9) or a time (14:30).
@@ -45,6 +61,7 @@ const SENTENCES: Record<string, Sentence> = {
     return `Anh yêu dậy rồi à? Em xếp lịch hôm nay xong rồi nè, ${time} mình bắt đầu nha.`;
   },
   budget: budgetSentence,
+  routines: routinesSentence,
   // To do artboard: a fixed sentence, it needs no facts.
   todo: (_facts, locale) => renderMessage({ key: "ai.remark.todo", params: {} }, locale),
   // Messages artboard: a fixed sentence, it needs no facts.
