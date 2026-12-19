@@ -410,7 +410,7 @@ export function totals(data: SheetData): Totals {
 }
 
 /** The line of one problem in the checks box, worded as the artboard words it. */
-export function problemMessage(problem: PlanProblem, weeks: number): Message {
+export function problemMessage(problem: PlanProblem, weeks: number | string): Message {
   const params: Record<string, string | number> = { ...problem.params };
   let key = problem.messageKey;
   const expected = Number(problem.params.expectedVnd);

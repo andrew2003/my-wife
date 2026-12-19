@@ -436,18 +436,15 @@ export function BudgetSheetView(props: BudgetSheetViewProps) {
                     </option>
                   ))}
                 </select>
-                {locked ? (
-                  <span />
-                ) : (
-                  <button
-                    type="button"
-                    className="bsheet-btn2"
-                    aria-pressed={open}
-                    onClick={() => props.onToggleRow(row.id)}
-                  >
-                    {t(open ? `${P}.lock` : `${P}.edit`)}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="bsheet-btn2"
+                  aria-pressed={open}
+                  disabled={locked}
+                  onClick={() => props.onToggleRow(row.id)}
+                >
+                  {t(open ? `${P}.lock` : `${P}.edit`)}
+                </button>
                 <button
                   type="button"
                   className="bsheet-btn2 bsheet-delete"
@@ -539,7 +536,7 @@ export function BudgetSheetView(props: BudgetSheetViewProps) {
               className="bsheet-problems"
             >
               {problems.map((problem, i) => {
-                const message = problemMessage(problem, weeks);
+                const message = problemMessage(problem, word);
                 return (
                   <button
                     key={`${problem.code}:${problem.link.entityId}:${i}`}

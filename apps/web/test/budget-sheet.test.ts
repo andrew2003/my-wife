@@ -246,15 +246,15 @@ describe("derived values", () => {
     expect(categoryLines(data({ accounts: [] }))[0]!.accountId).toBe("");
   });
   it.each([
-    ["categories_sum_mismatch", { expectedVnd: 100, actualVnd: 40 }, "60 ₫ of the total"],
+    ["categories_sum_mismatch", { expectedVnd: 100, actualVnd: 40 }, "Left: 60 ₫ of the total"],
     [
       "categories_sum_mismatch",
       { expectedVnd: 100, actualVnd: 140 },
-      "over the total budget by 40",
+      "exceed the total budget by 40",
     ],
     ["week_limit_zero", { week: 3 }, "Week 3 has no limit"],
     ["category_without_account", { category: "Food" }, "“Food” has no managing account"],
-    ["category_amount_zero", { category: "" }, "An unnamed category has no amount"],
+    ["category_amount_zero", { category: "" }, "Category “unnamed” has no amount"],
   ] as const)("words the problem %s", (code, params, expected) => {
     const problem: PlanProblem = {
       code,
@@ -284,7 +284,7 @@ describe("writes", () => {
     const out = await writeCycle(req, "current", cycle(), doFetch);
     expect(doFetch.mock.calls[0]![0]).toBe("/api/budget/sheet/cycle");
     expect(translate("en", out.note!.key, out.note!.params)).toBe(
-      "I kept week 2 at 3.000.000 ₫ because the earlier weeks already take 7.000.000 ₫ of the 10.000.000 ₫ total.",
+      "I kept week 2 at 3.000.000 ₫ because the earlier weeks already take 7.000.000 ₫ of the total 10.000.000 ₫.",
     );
   });
   it("says how much moved to the last week of the next cycle", async () => {
@@ -408,8 +408,8 @@ describe("BudgetSheetView shell", () => {
         },
       ],
     });
-    expect(html).toContain("1 places to fix.");
-    expect(html).toContain("Places to fix, scroll to see more");
+    expect(html).toContain("Left: 1 things to fix.");
+    expect(html).toContain("Things to fix, scroll to see more");
     expect(html).toContain("max-height:150px");
   });
   it("leaves the checks box out of the next cycle, whose checks no route reads", () => {
@@ -447,7 +447,7 @@ describe("cycle and weeks panel", () => {
     expect(html).toContain("23 – 29/11");
     expect(count(html, ">Upcoming<")).toBe(4);
     expect(html).toContain("The four weeks add up to 10.000.000 ₫, matches the cycle total");
-    expect(html).not.toContain("Move the rest");
+    expect(html).not.toContain("Put the remainder");
   });
   it("offers fields and moving the rest when entered by hand", () => {
     const html = render({
@@ -460,20 +460,20 @@ describe("cycle and weeks panel", () => {
     });
     expect(count(html, "Weekly limit (₫)")).toBe(4);
     expect(html).toContain('data-zero="true"');
-    expect(html).toContain("2.500.000 ₫ not yet split");
-    expect(html).toContain("Move the rest to week 4");
+    expect(html).toContain("left: 2.500.000 ₫ unallocated");
+    expect(html).toContain("Put the remainder into week 4");
   });
   it("locks a running cycle and offers the next one", () => {
     const html = render({ data: running() });
     expect(html).toContain(">Past<");
     expect(html).toContain(">Running<");
-    expect(html).toContain("This cycle is signed, so it cannot be edited.");
-    expect(html).toContain("Edit for next cycle");
+    expect(html).toContain("This cycle's commitment is signed, so it cannot be edited.");
+    expect(html).toContain("Edit for the next cycle");
     expect(count(html, "disabled")).toBe(3);
   });
   it("shows the gold note", () => {
     const html = render({ note: { key: "budget.sheet.note.moved", params: { week: 4 } } });
-    expect(html).toContain("to week 4.");
+    expect(html).toContain("into week 4.");
   });
 });
 
@@ -492,8 +492,8 @@ describe("categories panel", () => {
     expect(count(html, '<select class="bsheet-in" aria-label="Priority" disabled=""')).toBe(2);
     expect(html).toContain("Category table, scroll to see more");
     expect(html).toContain("max-height:420px");
-    expect(html).toContain("The categories add up to 10.000.000 ₫");
-    expect(html).not.toContain("Split the remaining");
+    expect(html).toContain("Categories add up to 10.000.000 ₫");
+    expect(html).not.toContain("Split evenly:");
   });
   it("opens one row for editing", () => {
     const html = panel({ openRows: new Set([id(101)]) });
@@ -503,19 +503,20 @@ describe("categories panel", () => {
   });
   it("offers to split what is left", () => {
     const html = panel({ data: data({ categories: [row(1, "Food", 9_500_000, SPEND)] }) });
-    expect(html).toContain("Split the remaining 500.000 ₫ evenly over the categories");
+    expect(html).toContain("Split evenly: 500.000 ₫ remaining across the categories");
   });
   it("keeps header and add button with no category", () => {
     const html = panel({ data: data({ categories: [] }) });
     expect(html).toContain("No categories yet");
     expect(html).toContain("Add category");
   });
-  it("hides edit, add and spread in a running cycle", () => {
+  it("disables edit and delete, and hides add and spread, in a running cycle", () => {
     const html = panel({ data: running(), openRows: new Set([id(101)]) });
-    expect(html).not.toContain(">Edit</button>");
+    expect(count(html, 'aria-pressed="false" disabled="">Edit</button>')).toBe(2);
+    expect(count(html, 'disabled="">Delete</button>')).toBe(2);
     expect(html).not.toContain(">Lock</button>");
     expect(html).not.toContain("Add category");
-    expect(html).toContain("Edit for next cycle");
+    expect(html).toContain("Edit for the next cycle");
   });
   it("shows the fixed-costs note only when there is one", () => {
     expect(panel()).not.toContain("Fixed costs you noted");

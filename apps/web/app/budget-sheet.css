@@ -31,6 +31,7 @@
   font-weight: 600;
 }
 .bsheet h2 {
+  font-family: var(--mw-font-ui);
   font-size: 17px;
   font-weight: 700;
 }
