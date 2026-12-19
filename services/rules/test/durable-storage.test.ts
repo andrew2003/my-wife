@@ -273,7 +273,27 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     expect(await second.get("/internal/signed-cycle-lock", `${user}-other`)).toEqual({
       locked: false,
     });
+    expect(await second.stores.contractStore.findTerms(user, CYCLE)).toMatchObject({
+      cycleWeeks: 4,
+      overspendPercent: 100,
+    });
+    const surplus = {
+      cycleId: CYCLE,
+      totalVnd: 0,
+      savingsVnd: 0,
+      futurePurchasesVnd: 0,
+      remainderVnd: 0,
+      remainderTarget: "savings",
+    };
+    const closed = event(user, "cycle.closed", { cycleId: CYCLE, surplus });
+    await second.post("/events/cycle-closed", closed);
+    // A redelivery changes nothing.
+    await second.post("/events/cycle-closed", closed);
     await second.stop();
+
+    const third = await boot();
+    expect(await third.get("/internal/signed-cycle-lock", user)).toEqual({ locked: false });
+    await third.stop();
   });
 
   it("keeps a week waiting for its faults and issues its penalty once", async () => {

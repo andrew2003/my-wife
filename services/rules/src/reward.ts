@@ -4,6 +4,7 @@ import {
   type EventEnvelope,
   type EventPayload,
 } from "@my-wife/contracts";
+import type { SignedTerms } from "./contract";
 import { countsTowardWeek, type FaultStore } from "./fault";
 import type { Awaitable } from "./keyed-queue";
 import {
@@ -213,6 +214,11 @@ export type RewardServiceDeps = {
   store: RewardStore;
   /** Reward settings in force for the user; registry defaults when absent. */
   readSettings?: (userId: string, at: Date) => Promise<RewardSettings>;
+  /** Terms signed for the week's cycle; they win over the current settings. */
+  signedTermsOfWeek?: (
+    userId: string,
+    week: { firstDay: string; end: Date },
+  ) => Promise<SignedTerms | undefined>;
   /** `calendar.time_zone` of the user; the week is seven UTC days from `firstDay` when absent. */
   readTimeZone?: (userId: string) => Promise<string>;
   /** Whether the fault stream is read up to a time; the week waits while it is not. */
@@ -220,6 +226,16 @@ export type RewardServiceDeps = {
   publish?: (event: EventEnvelope) => void | Promise<void>;
   onPublishError?: (err: unknown) => void;
 };
+
+/** The signed reward values, when the week's cycle has them, over the current settings. */
+export function withSignedReward(
+  current: RewardSettings,
+  signed: SignedTerms | undefined,
+): RewardSettings {
+  if (!signed) return current;
+  const { cleanStreakDays, unlockAmountVnd } = signed;
+  return { ...current, cleanStreakDays, unlockAmountVnd };
+}
 
 /** Every method takes `now`; nothing here reads the system clock. */
 export function createRewardService(deps: RewardServiceDeps) {
@@ -278,9 +294,12 @@ export function createRewardService(deps: RewardServiceDeps) {
           waiting: false,
         };
       }
-      const settings = await readSettings(userId, now);
       const zone = await deps.readTimeZone?.(userId);
       const { from, to } = zone ? userWeekWindow(p.firstDay, zone) : weekWindow(p.firstDay);
+      const settings = withSignedReward(
+        await readSettings(userId, now),
+        await deps.signedTermsOfWeek?.(userId, { firstDay: p.firstDay, end: to }),
+      );
       const inWeek = (await deps.faultStore.list(userId)).filter((f) => {
         const t = Date.parse(f.occurredAt);
         return t >= from.getTime() && t < to.getTime();

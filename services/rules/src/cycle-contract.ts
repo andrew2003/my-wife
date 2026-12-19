@@ -1,6 +1,11 @@
 import type { ContractStatus } from "@my-wife/contracts";
 import { localMidnight } from "./rule-change";
-import { isPlaceholderSummary, type CommitmentContract, type ContractStore } from "./contract";
+import {
+  isPlaceholderSummary,
+  type CommitmentContract,
+  type ContractStore,
+  type SignedTerms,
+} from "./contract";
 import type { Awaitable } from "./keyed-queue";
 import type { SignedPenaltyTerms } from "./weekly-penalty";
 
@@ -48,10 +53,20 @@ export interface CycleContractStore {
   history(userId: string): Awaitable<readonly OpenedCycle[]>;
   /** Keeps one cycle per first day: the first one seen wins. */
   save(userId: string, cycle: OpenedCycle): Awaitable<void>;
+  /** `budget` closed the cycle. */
+  markClosed(userId: string, cycleId: string): Awaitable<void>;
+  isClosed(userId: string, cycleId: string): Awaitable<boolean>;
 }
 
 export class InMemoryCycleContractStore implements CycleContractStore {
   private readonly rows = new Map<string, OpenedCycle[]>();
+  private readonly closed = new Set<string>();
+  markClosed(userId: string, cycleId: string) {
+    this.closed.add(JSON.stringify([userId, cycleId]));
+  }
+  isClosed(userId: string, cycleId: string) {
+    return this.closed.has(JSON.stringify([userId, cycleId]));
+  }
   latest(userId: string) {
     return this.rows.get(userId)?.at(-1);
   }
@@ -112,24 +127,71 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
         penaltySavingsUnlock,
       };
     },
+    /** `cycle.closed`: nothing of the cycle is computed any more. */
+    async onCycleClosed(userId: string, cycleId: string) {
+      await deps.store.markClosed(userId, cycleId);
+    },
     /**
      * Whether a signed contract still locks the rewards and penalties (spec 12 section 6): that
-     * of the newest opened cycle until its last week has closed, or one signed last for a cycle
-     * that has not opened yet. A placeholder contract records nothing and locks nothing.
+     * of the newest opened cycle until `budget` has closed it, or one signed last for a cycle
+     * that has not opened yet. A placeholder contract records nothing and locks nothing. Neither
+     * the clock nor the current cycle length plays a part.
      */
-    async signedRulesLocked(userId: string, now: Date): Promise<boolean> {
+    async signedRulesLocked(userId: string): Promise<boolean> {
       const cycles = await deps.store.history(userId);
-      const signed = (contract: CommitmentContract | undefined) =>
-        contract !== undefined && !isPlaceholderSummary(contract.summary);
+      const holds = async (contract: CommitmentContract | undefined) =>
+        contract !== undefined &&
+        !isPlaceholderSummary(contract.summary) &&
+        !(await deps.store.isClosed(userId, contract.cycleId));
       const newest = await deps.contracts.newestSigned(userId);
-      if (signed(newest) && !cycles.some((c) => c.cycleId === newest!.cycleId)) return true;
+      if (!cycles.some((c) => c.cycleId === newest?.cycleId) && (await holds(newest))) return true;
       const cycle = cycles.at(-1);
-      if (!cycle || !signed(await deps.contracts.findSigned(userId, cycle.cycleId))) return false;
-      const { cycleWeeks, timeZone } = await deps.readSettings(userId);
-      // `schedule` closes a week at UTC midnight; east of UTC that is after the local end.
-      const lastWeekClose = Date.parse(cycle.firstDay) + cycleWeeks * 7 * 24 * 3_600_000;
-      const localEnd = nextCycleStart(cycle.firstDay, cycleWeeks, timeZone).getTime();
-      return now.getTime() < Math.max(localEnd, lastWeekClose);
+      return cycle !== undefined && holds(await deps.contracts.findSigned(userId, cycle.cycleId));
+    },
+    /** Terms of the named cycle, when it was signed. */
+    async signedTermsOfCycle(userId: string, cycleId: string): Promise<SignedTerms | undefined> {
+      return deps.contracts.findTerms(userId, cycleId);
+    },
+    /**
+     * Terms in force at `at`: those of the last cycle started by then (or of the first one before
+     * any has started), signed by `at` and not yet past its recorded length.
+     */
+    async signedTermsAt(userId: string, at: Date): Promise<SignedTerms | undefined> {
+      const cycles = await deps.store.history(userId);
+      const { timeZone } = await deps.readSettings(userId);
+      const cycle =
+        cycles
+          .filter((c) => localMidnight(c.firstDay, timeZone, 0).getTime() <= at.getTime())
+          .at(-1) ?? cycles[0];
+      if (!cycle) return undefined;
+      const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
+      if (!contract || Date.parse(contract.signedAt) > at.getTime()) return undefined;
+      const terms = await deps.contracts.findTerms(userId, cycle.cycleId);
+      if (!terms) return undefined;
+      const end = nextCycleStart(cycle.firstDay, terms.cycleWeeks, timeZone);
+      return at.getTime() < end.getTime() ? terms : undefined;
+    },
+    /**
+     * Terms of the cycle a week belongs to: the last one started by the week's first day, or one
+     * starting inside the week when none has. Signed before the week ended, and the week within
+     * the recorded length.
+     */
+    async signedTermsOfWeek(
+      userId: string,
+      week: { firstDay: string; end: Date },
+    ): Promise<SignedTerms | undefined> {
+      const cycles = await deps.store.history(userId);
+      const day = (from: string, plus: number) =>
+        new Date(Date.parse(from) + plus * 24 * 3_600_000).toISOString().slice(0, 10);
+      const cycle =
+        cycles.filter((c) => c.firstDay <= week.firstDay).at(-1) ??
+        cycles.find((c) => c.firstDay < day(week.firstDay, 7));
+      if (!cycle) return undefined;
+      const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
+      if (!contract || Date.parse(contract.signedAt) >= week.end.getTime()) return undefined;
+      const terms = await deps.contracts.findTerms(userId, cycle.cycleId);
+      if (!terms || week.firstDay >= day(cycle.firstDay, terms.cycleWeeks * 7)) return undefined;
+      return terms;
     },
     /**
      * Contract in force at `at`: that of the last cycle started by then (local midnight of its

@@ -5,7 +5,7 @@ import {
   type EventEnvelope,
   type EventPayload,
 } from "@my-wife/contracts";
-import type { ContractStore } from "./contract";
+import type { ContractStore, SignedTerms } from "./contract";
 import { createKeyedQueue, type Awaitable } from "./keyed-queue";
 import {
   allocatePenaltySource,
@@ -350,6 +350,9 @@ export type PenaltyServiceDeps = {
   publish?: (event: EventEnvelope) => void | Promise<void>;
   /** Penalty settings in force for the user; registry defaults when absent. */
   readSettings?: (userId: string) => Promise<PenaltySettings>;
+  /** Terms signed for a cycle, or in force at an instant; they win over the current settings. */
+  signedTermsOfCycle?: (userId: string, cycleId: string) => Promise<SignedTerms | undefined>;
+  signedTermsAt?: (userId: string, at: Date) => Promise<SignedTerms | undefined>;
   /**
    * Resolves the `MW-PH-C<seq>W<week>-<category>` payment code. The cycle sequence and the
    * category short code live in `budget`; without a resolver a deterministic code is built
@@ -433,6 +436,16 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
   const newId = deps.newId ?? randomUUID;
   const readSettings = deps.readSettings ?? (async () => DEFAULT_PENALTY_SETTINGS);
   const dueDays = deps.dueDays ?? DEFAULT_PENALTY_DUE_DAYS;
+
+  /** The user's settings, with the values signed for the overspend's cycle when there are any. */
+  async function overspendSettings(userId: string, event: EventEnvelope) {
+    const current = await readSettings(userId);
+    const { cycleId } = event.payload as EventPayload<"overspend.detected">;
+    const signed = await deps.signedTermsOfCycle?.(userId, cycleId);
+    if (!signed) return current;
+    const { needMode, overspendPercent, wantDeductionOrder } = signed;
+    return { ...current, needMode, overspendPercent, wantDeductionOrder };
+  }
   const resolveCode =
     deps.resolveTransferCode ??
     (async (_u, r) => `MW-PH-C${r.cycleId.slice(0, 8)}W${r.weekIndex}-${r.categoryId.slice(0, 8)}`);
@@ -675,7 +688,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     event: EventEnvelope,
     now: Date,
   ): Promise<OverspendResult> {
-    const settings = await readSettings(userId);
+    const settings = await overspendSettings(userId, event);
     const entry = await raiseOverspend(userId, existing, event, settings, now);
     await repairTrial(userId, entry);
     await recordSources(
@@ -921,7 +934,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     const existing = await deps.store.findBySource(userId, sourceKey);
     if (existing) return onExistingOverspend(userId, existing, event, now);
 
-    const settings = await readSettings(userId);
+    const settings = await overspendSettings(userId, event);
     const result = computeOverspendPenalty(
       {
         priority: p.priority,
@@ -1058,8 +1071,11 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       return repeated(existing);
     }
     const settings = await readSettings(userId);
+    const signed = await deps.signedTermsAt?.(userId, factTime(event.occurredAt, now));
     const extraPercent =
-      settings.withdrawalExtraPercent ?? DEFAULT_WITHDRAWAL_SETTINGS.extraPercent;
+      signed?.withdrawalExtraPercent ??
+      settings.withdrawalExtraPercent ??
+      DEFAULT_WITHDRAWAL_SETTINGS.extraPercent;
     const result = computeWithdrawalPenalty(p.amountVnd, { extraPercent });
     if (result.totalVnd <= 0) {
       return { status: "none", warnOnly: false, amountVnd: 0, duplicate: false };

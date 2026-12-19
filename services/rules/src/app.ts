@@ -47,6 +47,7 @@ import {
 } from "./fault";
 import {
   createPenaltyService,
+  DEFAULT_PENALTY_SETTINGS,
   InMemoryPenaltyStore,
   type PenaltyServiceDeps,
   type PenaltySettings,
@@ -76,6 +77,7 @@ import {
   computeRewardProgress,
   createRewardService,
   DEFAULT_REWARD_SETTINGS,
+  withSignedReward,
   listUnlockedRewards,
   InMemoryRewardStore,
   type RewardSettings,
@@ -215,6 +217,22 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
           ? await deps.readDefaultSavingsUnlock?.(userId)
           : undefined;
       return buildContractSummary({ settings, defaultUnlock });
+    },
+    buildTerms: async (userId) => {
+      const now = (deps.now ?? (() => new Date()))();
+      const penalty = (await deps.readPenaltySettings?.(userId)) ?? DEFAULT_PENALTY_SETTINGS;
+      const reward = (await deps.readRewardSettings?.(userId, now)) ?? DEFAULT_REWARD_SETTINGS;
+      const cycle = await deps.readCycleSettings?.(userId);
+      return {
+        cycleWeeks: cycle?.cycleWeeks ?? SETTINGS["budget.cycle_weeks"].default,
+        needMode: penalty.needMode,
+        overspendPercent: penalty.overspendPercent,
+        wantDeductionOrder: penalty.wantDeductionOrder ?? [],
+        withdrawalExtraPercent:
+          penalty.withdrawalExtraPercent ?? SETTINGS["penalty.withdrawal_extra_percent"].default,
+        cleanStreakDays: reward.cleanStreakDays,
+        unlockAmountVnd: reward.unlockAmountVnd,
+      };
     },
     onPublishError: (err) =>
       app.log.error(
@@ -356,6 +374,8 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       (await cycleContracts.status(userId, now))?.contractId ?? null,
     contractIdAt: (userId, at) => cycleContracts.contractIdAt(userId, at),
     firstSignedAt: (userId) => cycleContracts.firstSignedAt(userId),
+    signedTermsOfCycle: (userId, cycleId) => cycleContracts.signedTermsOfCycle(userId, cycleId),
+    signedTermsAt: (userId, at) => cycleContracts.signedTermsAt(userId, at),
     publish: deps.publish,
     readSettings: deps.readPenaltySettings,
     resolveTransferCode: deps.resolveTransferCode,
@@ -480,6 +500,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     faultStore,
     store: rewardStore,
     readSettings: deps.readRewardSettings,
+    signedTermsOfWeek: (userId, week) => cycleContracts.signedTermsOfWeek(userId, week),
     readTimeZone,
     faultsDrained: deps.reasonsConsumedUpTo,
     publish: deps.publish,
@@ -668,7 +689,10 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     const now = (deps.now ?? (() => new Date()))();
     const week = await weekAround(userId, now);
     const records = await rewardStore.list(userId);
-    const settings = (await deps.readRewardSettings?.(userId, now)) ?? DEFAULT_REWARD_SETTINGS;
+    const settings = withSignedReward(
+      (await deps.readRewardSettings?.(userId, now)) ?? DEFAULT_REWARD_SETTINGS,
+      await cycleContracts.signedTermsOfWeek(userId, { firstDay: week.firstDay, end: week.to }),
+    );
     const countingFaultTimes = (await faultStore.list(userId))
       // A fault not yet final still carries its points, so it breaks the running streak.
       .filter((f) => (f.status !== "final" || countsTowardWeek(f)) && f.points > 0)
@@ -856,14 +880,24 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     return { ok: true, data: (await cycleContracts.status(userId, now)) ?? null };
   });
 
+  /** Internal entry for the bus bridge: `cycle.closed` releases the signed settings. */
+  app.post("/events/cycle-closed", async (req, reply) => {
+    const parsed = parseEvent(req.body);
+    if (!parsed.success || parsed.data.type !== "cycle.closed") {
+      return reply.code(400).send({ ok: false, error: { code: "rules.invalid_event" } });
+    }
+    const { cycleId } = parsed.data.payload as EventPayload<"cycle.closed">;
+    await cycleContracts.onCycleClosed(parsed.data.userId, cycleId);
+    return { ok: true, data: { cycleId } };
+  });
+
   // Internal (not behind the gateway): identity asks before it saves a signed setting.
   app.get("/internal/signed-cycle-lock", async (req, reply) => {
     const userId = req.headers["x-user-id"];
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const now = (deps.now ?? (() => new Date()))();
-    return { ok: true, data: { locked: await cycleContracts.signedRulesLocked(userId, now) } };
+    return { ok: true, data: { locked: await cycleContracts.signedRulesLocked(userId) } };
   });
 
   app.post("/contracts/sign", async (req, reply) => {

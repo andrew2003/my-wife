@@ -41,6 +41,7 @@ describe("every event the spec says rules consumes has a route", () => {
     "penalty_savings.withdrawal_detected",
     "contract.signed",
     "cycle.opened",
+    "cycle.closed",
     "receipt.parsed",
   ])("%s", (type) => {
     expect(EVENT_ROUTES[type]?.length).toBeGreaterThan(0);

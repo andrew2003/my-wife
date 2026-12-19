@@ -31,6 +31,7 @@ export const EVENT_ROUTES: Record<string, readonly string[]> = {
   "penalty_savings.withdrawal_detected": ["/events/penalty-savings-withdrawal"],
   "contract.signed": ["/events/contract-signed"],
   "cycle.opened": ["/events/cycle-opened"],
+  "cycle.closed": ["/events/cycle-closed"],
   "receipt.parsed": ["/events/receipt-parsed"],
 };
 
@@ -46,6 +47,7 @@ export const CONSUMER_GROUPS = [
   { durable: "rules-withdrawal", filter: "penalty_savings.withdrawal_detected" },
   { durable: "rules-contract", filter: "contract.signed" },
   { durable: "rules-cycle", filter: "cycle.opened" },
+  { durable: "rules-cycle-closed", filter: "cycle.closed" },
 ] as const;
 
 /** The consumer of incident events, which a fault must wait for before it is finalised. */
