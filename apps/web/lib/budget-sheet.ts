@@ -196,6 +196,8 @@ export function writeErrorKey(code: string | null): string {
 }
 
 export interface WriteOutcome {
+  /** Nothing was sent, so the messages of the earlier write stay. */
+  idle?: boolean;
   /** Gold note of a capped, spread or moved value. */
   note: Message | null;
   errorKey: string | null;
@@ -296,6 +298,14 @@ export async function writeCategory(
   } catch {
     return failed(null);
   }
+}
+
+/** The messages to show after a queued write, or null to leave those on screen. */
+export function messagesAfter(done: { outcome: WriteOutcome; shown: boolean }) {
+  const { outcome, shown } = done;
+  if (outcome.idle) return null;
+  // The note belongs to the cycle it was written in; a refusal is always shown.
+  return { note: shown ? outcome.note : null, errorKey: outcome.errorKey };
 }
 
 /**

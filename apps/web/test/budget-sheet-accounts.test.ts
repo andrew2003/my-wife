@@ -19,7 +19,12 @@ import {
 } from "../components/budget-sheet-accounts-view";
 import {
   accountProblem,
+  awaitsMail,
+  createLatestReader,
   deleteAccount,
+  editAccount,
+  nextLoaded,
+  unsaved,
   fieldsOf,
   loadAccountData,
   mailState,
@@ -27,7 +32,7 @@ import {
   saveAccount,
   testAccount,
 } from "../lib/budget-sheet-accounts";
-import type { SheetData } from "../lib/budget-sheet";
+import { messagesAfter, type SheetData } from "../lib/budget-sheet";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -271,6 +276,91 @@ describe("writes", () => {
       ["PUT", `/api/ingest/bank-mail-settings/${id(1)}`],
       ["POST", `/api/ingest/bank-mail-settings/${id(1)}/test`],
     ]);
+  });
+});
+
+describe("edits while a write runs", () => {
+  const stored = fieldsOf(account({ name: "A" }));
+  const sent = { ...stored, name: "B" };
+
+  it("drops a value typed back to the stored one only when nothing is being sent", () => {
+    expect(editAccount({ name: "B" }, stored, undefined, "name", "A")).toBeUndefined();
+    expect(editAccount({ name: "B" }, stored, sent, "name", "A")).toEqual({ name: "A" });
+  });
+
+  it("keeps after a save only what differs from what was sent", () => {
+    expect(unsaved({ name: "A" }, sent)).toEqual({ name: "A" });
+    expect(unsaved({ name: "B" }, sent)).toBeUndefined();
+    expect(unsaved(undefined, sent)).toBeUndefined();
+  });
+});
+
+describe("a test read that budget does not confirm", () => {
+  const unconfirmed = account({ emailNotificationsConfirmed: false });
+
+  it("counts as not sent and offers the test again", () => {
+    expect(mailState(fieldsOf(unconfirmed), setting(), false)).toEqual({
+      kind: "not_sent",
+      ok: false,
+    });
+    const html = panel({ accounts: [unconfirmed] });
+    expect(html).toContain("Test not sent yet");
+    expect(html).toContain("I have sent a test transfer, read the email");
+  });
+
+  it("is read again until budget confirms, as a waiting test is", () => {
+    expect(awaitsMail([setting()], [account()])).toBe(false);
+    expect(awaitsMail([setting()], [unconfirmed])).toBe(true);
+    expect(awaitsMail([setting({ testState: "waiting" })], [account()])).toBe(true);
+  });
+});
+
+describe("messages after a queued write", () => {
+  const done = (outcome: object, shown = true) => ({
+    shown,
+    outcome: { note: null, errorKey: null, ...outcome },
+  });
+
+  it("leaves the last refusal when the write had nothing to send", () => {
+    expect(messagesAfter(done({ idle: true }))).toBeNull();
+    expect(messagesAfter(done({}))).toEqual({ note: null, errorKey: null });
+    expect(messagesAfter(done({ errorKey: "k", note: { key: "n" } }, false))).toEqual({
+      note: null,
+      errorKey: "k",
+    });
+  });
+});
+
+describe("reads of the account data", () => {
+  const deferred = () => {
+    const pending: ((v: string) => void)[] = [];
+    const load = () => new Promise<string>((resolve) => pending.push(resolve));
+    return { pending, load };
+  };
+
+  it("resolves a superseded read only once the newer one is applied", async () => {
+    const { pending, load } = deferred();
+    const applied: string[] = [];
+    const reader = createLatestReader(load, (_arg: string, v: string) => applied.push(v));
+    let first = false;
+    const a = reader.read("current").then(() => (first = true));
+    const b = reader.read("current");
+    expect(reader.busy()).toBe(true);
+    pending[0]!("old");
+    await new Promise((r) => setTimeout(r));
+    expect(first).toBe(false);
+    pending[1]!("new");
+    await Promise.all([a, b]);
+    expect(applied).toEqual(["new"]);
+    expect(reader.busy()).toBe(false);
+  });
+
+  it("keeps the panel after a failed poll, and shows other failures", () => {
+    const data = { accounts: [], settings: [], address: "a", funding: [] };
+    const prev = { cycle: "current" as const, data };
+    expect(nextLoaded(prev, "current", null, true)).toBe(prev);
+    expect(nextLoaded(prev, "current", null, false)).toEqual({ cycle: "current", data: null });
+    expect(nextLoaded(prev, "next", null, true)).toEqual({ cycle: "next", data: null });
   });
 });
 

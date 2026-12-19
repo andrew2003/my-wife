@@ -4,16 +4,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CycleKey, Message, SheetData, SheetTab, WriteOutcome } from "../lib/budget-sheet";
 import {
   accountProblem,
+  awaitsMail,
+  createLatestReader,
   deleteAccount,
+  editAccount,
   fieldErrorKey,
   fieldsOf,
   loadAccountData,
   NEW_FIELDS,
+  nextLoaded,
   saveAccount,
   testAccount,
+  unsaved,
   type AccountData,
   type AccountField,
   type AccountFields,
+  type Loaded,
 } from "../lib/budget-sheet-accounts";
 import { translate, type Locale } from "../lib/i18n";
 import type { AccountDraftCard } from "./budget-sheet-accounts-view";
@@ -40,7 +46,7 @@ export function useSheetAccounts(deps: {
 }) {
   const { locale, cycle, tab, sheet, setErrorKey } = deps;
   const active = tab === "accounts" || tab === "transfers";
-  const [loaded, setLoaded] = useState<{ cycle: CycleKey; data: AccountData | null } | null>(null);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [, setVersion] = useState(0);
   const redraw = () => setVersion((v) => v + 1);
@@ -53,39 +59,50 @@ export function useSheetAccounts(deps: {
   /** Cards whose last write budget refused. */
   const refused = useRef(new Set<string>());
   const added = useRef(0);
-  const seq = useRef(0);
+  /** The values of the cards whose write is under way. */
+  const sending = useRef<Record<string, AccountFields>>({});
   const latest = useRef(deps);
   latest.current = deps;
 
-  const reload = useCallback(async () => {
-    const mine = ++seq.current;
-    const next = await loadAccountData(cycle);
-    if (mine !== seq.current) return;
-    const read = next?.settings.find(
-      (s) =>
-        s.testState === "read" &&
-        data.current?.settings.some(
-          (o) => o.bankAccountId === s.bankAccountId && o.testState === "waiting",
-        ),
-    );
-    const name = next?.accounts.find((a) => a.id === read?.bankAccountId)?.name;
-    if (name)
-      latest.current.setNote({ key: "budget.sheet.accounts.note.test_read", params: { name } });
-    data.current = next;
-    setLoaded({ cycle, data: next });
-  }, [cycle]);
+  const [reader] = useState(() =>
+    createLatestReader(
+      ({ which }: { which: CycleKey; poll: boolean }) => loadAccountData(which),
+      ({ which, poll }, next: AccountData | null) => {
+        const read = next?.settings.find(
+          (s) =>
+            s.testState === "read" &&
+            data.current?.settings.some(
+              (o) => o.bankAccountId === s.bankAccountId && o.testState === "waiting",
+            ),
+        );
+        const name = next?.accounts.find((a) => a.id === read?.bankAccountId)?.name;
+        if (name) {
+          latest.current.setNote({ key: "budget.sheet.accounts.note.test_read", params: { name } });
+        }
+        if (next) data.current = next;
+        setLoaded((prev) => nextLoaded(prev, which, next, poll));
+      },
+    ),
+  );
+  const reload = useCallback(
+    (poll = false) => reader.read({ which: cycle, poll }),
+    [reader, cycle],
+  );
 
   useEffect(() => {
     if (active) void reload();
   }, [active, reload, sheet]);
 
   const current = loaded?.cycle === cycle ? loaded.data : null;
-  const waiting = current?.settings.some((s) => s.testState === "waiting") ?? false;
+  const waiting = current ? awaitsMail(current.settings, current.accounts) : false;
   useEffect(() => {
     if (!active || !waiting) return;
-    const timer = setInterval(() => void reload(), POLL_SECONDS * 1000);
+    // A poll never takes over from a read under way, such as the one after a write.
+    const timer = setInterval(() => {
+      if (!reader.busy()) void reload(true);
+    }, POLL_SECONDS * 1000);
     return () => clearInterval(timer);
-  }, [active, waiting, reload]);
+  }, [active, waiting, reader, reload]);
 
   const storedOf = (id: string) => data.current?.accounts.find((a) => a.id === id);
   const draftOf = (key: string) => drafts.current.find((d) => d.key === key);
@@ -115,12 +132,18 @@ export function useSheetAccounts(deps: {
       const draft = draftOf(key);
       const fields = shownFields(key);
       const stored = storedOf(key);
-      const nothing = { note: null, errorKey: null };
+      const nothing = { note: null, errorKey: null, idle: true };
       if (!fields || (!draft && !edits.current[key]) || accountProblem(stored, fields)) {
         return nothing;
       }
-      const result = await saveAccount(stored, fields);
-      await reload();
+      sending.current[key] = fields;
+      let result;
+      try {
+        result = await saveAccount(stored, fields);
+        await reload();
+      } finally {
+        delete sending.current[key];
+      }
       if (!result.stored) {
         refused.current.add(key);
         return { note: null, errorKey: result.errorKey };
@@ -128,12 +151,9 @@ export function useSheetAccounts(deps: {
       const id = result.accountId!;
       refused.current.delete(key);
       // What was typed while the write ran stays, and goes out with the next one.
-      const now = shownFields(key) ?? fields;
-      const rest = Object.fromEntries(
-        Object.entries(now).filter(([f, v]) => v !== fields[f as AccountField]),
-      ) as Partial<AccountFields>;
+      const rest = unsaved(draft ? draftOf(key)?.fields : edits.current[key], fields);
       delete edits.current[key];
-      if (Object.keys(rest).length > 0) edits.current[id] = rest;
+      if (rest) edits.current[id] = rest;
       if (draft) {
         dropDraft(key);
         created.current[key] = id;
@@ -150,9 +170,14 @@ export function useSheetAccounts(deps: {
     if (draft) {
       draft.fields = { ...draft.fields, [field]: value };
     } else if (stored) {
-      const next: Partial<AccountFields> = { ...edits.current[key], [field]: value };
-      if (value === fieldsOf(stored)[field]) delete next[field];
-      if (Object.keys(next).length > 0) edits.current[key] = next;
+      const next = editAccount(
+        edits.current[key],
+        fieldsOf(stored),
+        sending.current[key],
+        field,
+        value,
+      );
+      if (next) edits.current[key] = next;
       else delete edits.current[key];
     }
     refused.current.delete(key);
@@ -206,11 +231,14 @@ export function useSheetAccounts(deps: {
     deps.write(key, async () => {
       const fields = shownFields(key);
       const stored = storedOf(key);
-      if (!fields || !stored) return { note: null, errorKey: null };
+      if (!fields || !stored) return { note: null, errorKey: null, idle: true };
       // A test reads what budget holds, so typed values have to be saved first.
       const problem = edits.current[key] ? accountProblem(stored, fields) : null;
       if (problem) return { note: null, errorKey: fieldErrorKey(problem) };
-      const setting = data.current?.settings.find((s) => s.bankAccountId === key);
+      // An unconfirmed account may have a stale setting in ingest, so it is saved again first.
+      const setting = stored.emailNotificationsConfirmed
+        ? data.current?.settings.find((x) => x.bankAccountId === key)
+        : undefined;
       const errorKey = await testAccount(key, stored.mailSender, setting);
       await reload();
       return { note: null, errorKey };

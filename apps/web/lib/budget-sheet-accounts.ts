@@ -136,7 +136,15 @@ export type MailState =
 
 const sameSender = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-export function mailState(fields: AccountFields, setting: BankMailSetting | undefined): MailState {
+/**
+ * `confirmed` is budget's word that the mail of this account was proven. A change of bank or
+ * number takes it back while ingest may still say `read`, so the test has to be sent again.
+ */
+export function mailState(
+  fields: AccountFields,
+  setting: BankMailSetting | undefined,
+  confirmed?: boolean,
+): MailState {
   if (!fields.mailSender.trim() || !fields.mailSubjectKeyword.trim()) {
     return { kind: "incomplete", ok: false };
   }
@@ -145,7 +153,7 @@ export function mailState(fields: AccountFields, setting: BankMailSetting | unde
   }
   switch (setting.testState) {
     case "read":
-      return { kind: "read", ok: true };
+      return confirmed === false ? { kind: "not_sent", ok: false } : { kind: "read", ok: true };
     case "waiting":
       return { kind: "waiting", ok: false };
     case "failed":
@@ -280,3 +288,78 @@ export async function testAccount(
   const answer = await request(doFetch, "POST", `${settingUrl(accountId)}/test`);
   return outcome(BankMailSettingResponseSchema, answer);
 }
+
+/** Whether a test is under way, or read by ingest and not yet confirmed by budget. */
+export const awaitsMail = (
+  settings: readonly BankMailSetting[],
+  accounts: readonly BankAccountView[],
+): boolean =>
+  settings.some(
+    (s) =>
+      s.testState === "waiting" ||
+      (s.testState === "read" &&
+        accounts.some((a) => a.id === s.bankAccountId && !a.emailNotificationsConfirmed)),
+  );
+
+type Typed = Partial<AccountFields> | undefined;
+const orNone = (typed: Partial<AccountFields>): Typed =>
+  Object.keys(typed).length > 0 ? typed : undefined;
+
+/**
+ * The typed values of a card after one more field. A value equal to the stored one is no edit,
+ * unless a write is under way: budget is then about to hold `sent`, not `stored`.
+ */
+export function editAccount(
+  typed: Typed,
+  stored: AccountFields,
+  sent: AccountFields | undefined,
+  field: AccountField,
+  value: string,
+): Typed {
+  const next: Partial<AccountFields> = { ...typed, [field]: value };
+  if (!sent && value === stored[field]) delete next[field];
+  return orNone(next);
+}
+
+/** What was typed and is not in what budget has just stored. */
+export const unsaved = (typed: Typed, sent: AccountFields): Typed =>
+  orNone(
+    Object.fromEntries(
+      Object.entries(typed ?? {}).filter(([f, v]) => v !== sent[f as AccountField]),
+    ) as Partial<AccountFields>,
+  );
+
+/** Only the newest read is applied, and an older one resolves when that has happened. */
+export function createLatestReader<A, T>(
+  load: (arg: A) => Promise<T>,
+  apply: (arg: A, value: T) => void,
+) {
+  let seq = 0;
+  let pending = 0;
+  let newest: Promise<void> = Promise.resolve();
+  return {
+    busy: () => pending > 0,
+    read(arg: A): Promise<void> {
+      const mine = ++seq;
+      pending++;
+      const done: Promise<void> = load(arg)
+        .finally(() => pending--)
+        .then((value) => (mine === seq ? apply(arg, value) : newest));
+      newest = done;
+      return done;
+    },
+  };
+}
+
+export interface Loaded {
+  cycle: CycleKey;
+  data: AccountData | null;
+}
+
+/** A failed poll keeps what is on screen; a failed first read or read after a write does not. */
+export const nextLoaded = (
+  prev: Loaded | null,
+  cycle: CycleKey,
+  data: AccountData | null,
+  poll: boolean,
+): Loaded => (!data && poll && prev?.cycle === cycle && prev.data ? prev : { cycle, data });

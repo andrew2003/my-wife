@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   categoryLines,
   createWriteQueue,
+  messagesAfter,
   readSheet,
   sheetPageUrl,
   totals,
@@ -97,9 +98,11 @@ export function BudgetSheetScreen({
     void enqueue(cycle, send)
       .then((done) => {
         if (!done) return;
-        // The note belongs to the cycle it was written in; a refusal is always shown.
-        setNote(done.shown ? done.outcome.note : null);
-        setErrorKey(done.outcome.errorKey);
+        const messages = messagesAfter(done);
+        if (messages) {
+          setNote(messages.note);
+          setErrorKey(messages.errorKey);
+        }
         setRevisions((prev) => ({ ...prev, [field]: (prev[field] ?? 0) + 1 }));
       })
       .finally(() => setPending((n) => n - 1));

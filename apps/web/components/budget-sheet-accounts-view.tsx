@@ -134,6 +134,7 @@ export function AccountsPanel(props: AccountsPanelProps) {
     const state = mailState(
       fields,
       props.settings.find((s) => s.bankAccountId === key),
+      stored?.emailNotificationsConfirmed,
     );
     const memo = props.memos.find((m) => m.bankAccountId === key)?.memo ?? "";
     const set = (field: AccountField) => (value: string) => props.onField(key, field, value);
