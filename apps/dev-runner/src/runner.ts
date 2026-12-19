@@ -416,8 +416,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           // Ingest starts after budget; its URL is read per request, as the booking reads it.
           readReceipt: opts.budget?.readReceipt ?? createReceiptReader(ingestReader),
           isReceiptRejected: opts.budget?.isReceiptRejected ?? createRejectionCheck(ingestReader),
-          readReceiptState:
-            opts.budget?.readReceiptState ?? createReceiptStateReader(ingestReader),
+          readReceiptState: opts.budget?.readReceiptState ?? createReceiptStateReader(ingestReader),
           publish: publishVia(opts.budget?.publish),
         };
         deps = withPublish;
