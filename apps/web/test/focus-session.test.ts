@@ -8,6 +8,8 @@ import {
 import en from "../locales/en.json";
 import vi_ from "../locales/vi.json";
 import {
+  analysisHeld,
+  signalRows,
   blockPercent,
   giveReason,
   loadFocusSession,
@@ -20,6 +22,7 @@ import {
 import { createCameraMonitor, httpHeartbeatSender } from "../lib/camera-monitor";
 import { createFrameGuardedFetch } from "../lib/frame-guard";
 import { createCountdown, followSessionClock } from "../lib/countdown";
+import { focusState } from "../lib/focus-screen";
 
 const SID = "0190a0a0-0000-7000-8000-000000000001";
 const START = Date.parse("2026-11-28T08:00:00.000Z");
@@ -103,6 +106,7 @@ const SESSION: FocusSession = {
   durationMinutes: 25,
   phase: "work",
   breakMinutes: 5,
+  monitoringPaused: false,
   serverOffsetMs: 0,
 };
 
@@ -410,5 +414,70 @@ describe("locale catalogs", () => {
     for (const k of keys) expect(Object.keys(vi_)).toContain(k);
     expect(en["focus.privacy"]).toMatch(/device/i);
     expect(en["focus.privacy"]).toMatch(/stored/i);
+  });
+});
+
+describe("a reload of a paused or on-break session", () => {
+  const reload = async (over: Record<string, unknown>) => {
+    const f = vi.fn(async () => json(200, viewBody(over)));
+    const session = await loadFocusSession(SID, { now: () => START }, f);
+    expect(session).not.toBeNull();
+    return session!;
+  };
+
+  it("holds the analysis of a paused session before and after the clock is followed", async () => {
+    const s = await reload({ remainingSeconds: 900, pause: PAUSE, monitoringPaused: true });
+    expect(analysisHeld(s, 0)).toBe(true);
+    expect(analysisHeld(s, 900)).toBe(true);
+  });
+  it("holds the analysis when the server says monitoring is paused", async () => {
+    const s = await reload({ remainingSeconds: 900, pause: null, monitoringPaused: true });
+    expect(s.monitoringPaused).toBe(true);
+    expect(analysisHeld(s, 900)).toBe(true);
+  });
+  it("holds the analysis of a session on its break", async () => {
+    const s = await reload({ phase: "break", remainingSeconds: 0, monitoringPaused: true });
+    expect(analysisHeld(s, 0)).toBe(true);
+  });
+  it("analyses a running session once its remaining time is known", async () => {
+    const s = await reload({ remainingSeconds: 900, pause: null, monitoringPaused: false });
+    expect(analysisHeld(s, 900)).toBe(false);
+  });
+  it("shows a reloaded pause as the paused state", async () => {
+    const s = await reload({ remainingSeconds: 900, pause: PAUSE, monitoringPaused: true });
+    expect(focusState({ session: s, away: false })).toBe("paused");
+  });
+});
+
+describe("signal rows while the analysis is held", () => {
+  const live = {
+    running: true,
+    cameraRunning: true,
+    modelReady: true,
+    presence: "present" as const,
+  };
+  it("shows both rows as not measured for a reloaded paused session", async () => {
+    const f = vi.fn(async () =>
+      json(200, viewBody({ remainingSeconds: 900, pause: PAUSE, monitoringPaused: true })),
+    );
+    const s = (await loadFocusSession(SID, { now: () => START }, f))!;
+    expect(signalRows({ ...live, held: analysisHeld(s, 900), tabVisible: true })).toEqual({
+      presence: "unknown",
+      tabOpen: "unknown",
+    });
+  });
+  it("shows both rows as not measured for a session on break", async () => {
+    const f = vi.fn(async () => json(200, viewBody({ phase: "break", remainingSeconds: 0 })));
+    const s = (await loadFocusSession(SID, { now: () => START }, f))!;
+    expect(signalRows({ ...live, held: analysisHeld(s, 0), tabVisible: true })).toEqual({
+      presence: "unknown",
+      tabOpen: "unknown",
+    });
+  });
+  it("measures both rows while the analysis runs", () => {
+    expect(signalRows({ ...live, held: false, tabVisible: false })).toEqual({
+      presence: "yes",
+      tabOpen: "no",
+    });
   });
 });

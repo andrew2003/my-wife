@@ -27,10 +27,12 @@ import {
 import { loadFocusSwitches, saveFocusSwitches, type FocusSwitches } from "../lib/focus-switches";
 import {
   blockPercent,
+  analysisHeld,
   findRunningSession,
   giveReason,
   loadFocusSession,
   loadOpenTicket,
+  signalRows,
   pauseSession,
   resumeSession,
   ringFraction,
@@ -43,7 +45,7 @@ import {
 import { translate, type Locale } from "../lib/i18n";
 import { browserPipApi, openCountdownPip, type CountdownPip } from "../lib/pip";
 import { CameraMonitor } from "./camera-monitor";
-import { FocusSessionView, type SignalValue, type SwitchId } from "./focus-session-view";
+import { FocusSessionView, type SwitchId } from "./focus-session-view";
 
 /** How often the summary and the urgent ticket are read again, in milliseconds. */
 const POLL_MS = 15_000;
@@ -322,8 +324,14 @@ export function FocusSessionScreen(props: {
   const index = session?.pomodoroIndex ?? idleBlock.pomodoroIndex;
   const count = session?.pomodoroCount ?? idleBlock.pomodoroCount;
   const camLive = running && camera.running;
-  const presence: SignalValue =
-    !camLive || !camera.modelReady ? "unknown" : camera.presence === "present" ? "yes" : "no";
+  const rows = signalRows({
+    running,
+    held: session !== null && analysisHeld(session, remaining),
+    cameraRunning: camera.running,
+    modelReady: camera.modelReady,
+    presence: camera.presence,
+    tabVisible,
+  });
 
   return (
     <FocusSessionView
@@ -362,8 +370,8 @@ export function FocusSessionScreen(props: {
       leaveReason={leaveReason}
       notice={notice}
       connection={connection}
-      presence={presence}
-      tabOpen={running ? (tabVisible ? "yes" : "no") : "unknown"}
+      presence={rows.presence}
+      tabOpen={rows.tabOpen}
       switches={switches}
       cameraLive={camLive && !reduced}
       camera={
@@ -375,7 +383,7 @@ export function FocusSessionScreen(props: {
             heartbeatEverySeconds={props.heartbeatEverySeconds}
             forcedDelegate={props.forcedDelegate}
             // The end of the work phase starts a break even before the session is read again.
-            paused={session.pause !== null || session.phase === "break" || remaining <= 0}
+            paused={analysisHeld(session, remaining)}
             onState={setCamera}
             onHeartbeat={(ok) => setConnection(ok ? "stable" : "unstable")}
           />
