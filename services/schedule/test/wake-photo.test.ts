@@ -267,8 +267,41 @@ describe("wake photo flow", () => {
       wakeAt: "2026-11-23T23:00:00.000Z",
       wakeTime: "2026-11-23T23:02:00.000Z",
       minutesLate: 2,
+      messageKey: "routine.wake_challenge.sink",
+      params: {},
+      expiresAt: "2026-11-23T23:10:00.000Z",
+      onTime: true,
     });
     const other = await get({ "x-user-id": "u2" });
     expect(other.json().data.wake).toBeNull();
+  });
+
+  it("decides onTime by code from the grace setting", async () => {
+    const cases: [string, Record<string, unknown>, boolean | null][] = [
+      ["2026-11-23T23:02:00.000Z", {}, true],
+      ["2026-11-23T23:02:00.000Z", { "routine.wake_grace_minutes": 1 }, false],
+      ["2026-11-23T23:02:00.000Z", { "routine.wake_grace_minutes": 2 }, true],
+    ];
+    for (const [sentAt, settings, expected] of cases) {
+      const { app, photo, graded } = await setup(settings);
+      await app.runWakeJob(new Date("2026-11-23T23:00:00.000Z"));
+      await photo(sentAt);
+      await graded("pass");
+      const res = await app.inject({ method: "GET", url: "/wake/today", headers: H });
+      expect(res.json().data.wake.onTime).toBe(expected);
+    }
+  });
+
+  it("has a null onTime until a photo passes", async () => {
+    const { app, photo, graded } = await setup();
+    await app.runWakeJob(new Date("2026-11-23T23:00:00.000Z"));
+    const get = async () =>
+      (await app.inject({ method: "GET", url: "/wake/today", headers: H })).json().data.wake;
+    expect((await get()).onTime).toBeNull();
+    await photo("2026-11-23T23:02:00.000Z");
+    await graded("fail");
+    const w = await get();
+    expect(w.onTime).toBeNull();
+    expect(w.messageKey).toBe("routine.wake_challenge.sink");
   });
 });
