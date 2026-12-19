@@ -856,6 +856,16 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     return { ok: true, data: (await cycleContracts.status(userId, now)) ?? null };
   });
 
+  // Internal (not behind the gateway): identity asks before it saves a signed setting.
+  app.get("/internal/signed-cycle-lock", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    return { ok: true, data: { locked: await cycleContracts.signedRulesLocked(userId, now) } };
+  });
+
   app.post("/contracts/sign", async (req, reply) => {
     const userId = req.headers["x-user-id"];
     if (typeof userId !== "string" || userId === "") {

@@ -22,6 +22,8 @@ type StoredContract = {
 
 export interface ContractStore {
   findSigned(userId: string, cycleId: string): Awaitable<CommitmentContract | undefined>;
+  /** The contract the user signed last, whatever its cycle. */
+  newestSigned(userId: string): Awaitable<CommitmentContract | undefined>;
   /** Atomically claims the owed event of the contract; undefined if none is owed or it is claimed. */
   claimOwedEvent(userId: string, cycleId: string): Awaitable<CommitmentContract | undefined>;
   releaseEventClaim(userId: string, contractId: string): Awaitable<void>;
@@ -31,12 +33,19 @@ export interface ContractStore {
   markEventPublished(userId: string, contractId: string, at: string): Awaitable<void>;
 }
 
+export function newestOf(contracts: readonly CommitmentContract[]): CommitmentContract | undefined {
+  return [...contracts].sort((a, b) => Date.parse(b.signedAt) - Date.parse(a.signedAt))[0];
+}
+
 /** Signed contracts are immutable: the store has no update, only save and a publish marker. */
 export class InMemoryContractStore implements ContractStore {
   private readonly rows: StoredContract[] = [];
 
   findSigned(userId: string, cycleId: string) {
     return this.latest(userId, cycleId)?.contract;
+  }
+  newestSigned(userId: string) {
+    return newestOf(this.rows.filter((r) => r.userId === userId).map((r) => r.contract));
   }
   // Synchronous check-and-set: no await between the test and the write.
   claimOwedEvent(userId: string, cycleId: string) {

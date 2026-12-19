@@ -260,6 +260,22 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     await second.stop();
   });
 
+  it("locks the signed settings from the stored contracts, per user", async () => {
+    const user = `lock-${run}`;
+    const first = await boot();
+    expect(await first.get("/internal/signed-cycle-lock", user)).toEqual({ locked: false });
+    // Signed with no opened cycle: only the stored contract can tell.
+    await first.post("/contracts/sign", { cycleId: CYCLE }, user);
+    await first.stop();
+
+    const second = await boot();
+    expect(await second.get("/internal/signed-cycle-lock", user)).toEqual({ locked: true });
+    expect(await second.get("/internal/signed-cycle-lock", `${user}-other`)).toEqual({
+      locked: false,
+    });
+    await second.stop();
+  });
+
   it("keeps a week waiting for its faults and issues its penalty once", async () => {
     const user = `weekly-${run}`;
     const settings = async () => ({

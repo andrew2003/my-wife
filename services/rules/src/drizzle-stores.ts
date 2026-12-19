@@ -7,7 +7,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { bigint, customType, integer, jsonb, text, timestamp } from "drizzle-orm/pg-core";
 import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 import { createDb, serviceSchema } from "@my-wife/service-kit";
-import type { CommitmentContract, ContractStore } from "./contract";
+import { newestOf, type CommitmentContract, type ContractStore } from "./contract";
 import type { CycleContractStore } from "./cycle-contract";
 import { createDrizzleFaultStore } from "./drizzle-faults";
 import { createScope, type Tx } from "./drizzle-scope";
@@ -452,6 +452,11 @@ function contractStore({ asUser }: Scope): ContractStore {
     });
   return {
     findSigned: async (userId, cycleId) => (await latest(userId, cycleId))?.contract,
+    newestSigned: (userId) =>
+      asUser(userId, async (tx) => {
+        const rows = await tx.select().from(contract).where(eq(contract.userId, userId));
+        return newestOf(rows.map((r) => r.contract));
+      }),
     latestVersion: async (userId, cycleId) => (await latest(userId, cycleId))?.version ?? 0,
     claimOwedEvent: (userId, cycleId) =>
       claims.claim(userId, async () => {

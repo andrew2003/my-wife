@@ -1,6 +1,6 @@
 import type { ContractStatus } from "@my-wife/contracts";
 import { localMidnight } from "./rule-change";
-import { isPlaceholderSummary, type ContractStore } from "./contract";
+import { isPlaceholderSummary, type CommitmentContract, type ContractStore } from "./contract";
 import type { Awaitable } from "./keyed-queue";
 import type { SignedPenaltyTerms } from "./weekly-penalty";
 
@@ -111,6 +111,25 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
         weeklyCapVnd,
         penaltySavingsUnlock,
       };
+    },
+    /**
+     * Whether a signed contract still locks the rewards and penalties (spec 12 section 6): that
+     * of the newest opened cycle until its last week has closed, or one signed last for a cycle
+     * that has not opened yet. A placeholder contract records nothing and locks nothing.
+     */
+    async signedRulesLocked(userId: string, now: Date): Promise<boolean> {
+      const cycles = await deps.store.history(userId);
+      const signed = (contract: CommitmentContract | undefined) =>
+        contract !== undefined && !isPlaceholderSummary(contract.summary);
+      const newest = await deps.contracts.newestSigned(userId);
+      if (signed(newest) && !cycles.some((c) => c.cycleId === newest!.cycleId)) return true;
+      const cycle = cycles.at(-1);
+      if (!cycle || !signed(await deps.contracts.findSigned(userId, cycle.cycleId))) return false;
+      const { cycleWeeks, timeZone } = await deps.readSettings(userId);
+      // `schedule` closes a week at UTC midnight; east of UTC that is after the local end.
+      const lastWeekClose = Date.parse(cycle.firstDay) + cycleWeeks * 7 * 24 * 3_600_000;
+      const localEnd = nextCycleStart(cycle.firstDay, cycleWeeks, timeZone).getTime();
+      return now.getTime() < Math.max(localEnd, lastWeekClose);
     },
     /**
      * Contract in force at `at`: that of the last cycle started by then (local midnight of its
