@@ -47,7 +47,12 @@ beforeAll(async () => {
     return realFetch(input, init);
   });
   login = (await prepareDemoLogin({ env, store, secret: SECRET, now, port: 0 }))!;
-  fakes = (await startDemoFakes({ env, port: 0, notifyUrl: () => runner.urls.notify }))!;
+  fakes = (await startDemoFakes({
+    env,
+    port: 0,
+    now: () => new Date(),
+    notifyUrl: () => runner.urls.notify,
+  }))!;
   runner = await startAll(config, {
     ephemeralPorts: true,
     env,
@@ -215,10 +220,12 @@ describe("demo push", () => {
 describe("demo fakes outside the demo", () => {
   it("do not start without DEMO_LOGIN and refuse production", async () => {
     const notifyUrl = () => "http://127.0.0.1:1";
-    expect(await startDemoFakes({ env: {}, port: 0, notifyUrl })).toBeUndefined();
+    expect(await startDemoFakes({ env: {}, port: 0, now: () => now, notifyUrl })).toBeUndefined();
     expect(demoConfigEnv({})).toEqual({});
     const production = { DEMO_LOGIN: "1", NODE_ENV: "production" };
-    await expect(startDemoFakes({ env: production, port: 0, notifyUrl })).rejects.toThrow();
+    await expect(
+      startDemoFakes({ env: production, port: 0, now: () => now, notifyUrl }),
+    ).rejects.toThrow();
     expect(demoConfigEnv(production)).toEqual({});
   });
 });

@@ -49,7 +49,8 @@ export async function startDemoFakes(opts: {
   notifyUrl: () => string;
   /** Listen port of the stand-in bots; 0 lets the OS pick (tests). */
   port?: number;
-  now?: () => Date;
+  /** The same clock as notify's, simulated when DEMO_NOW is set. */
+  now: () => Date;
   deliverTestReceipt?: () => Promise<number>;
 }): Promise<DemoFakes | undefined> {
   if (opts.env.DEMO_LOGIN !== "1") return undefined;
@@ -59,6 +60,7 @@ export async function startDemoFakes(opts: {
   const bots = await startDemoBots({
     notifyUrl: opts.notifyUrl,
     port: opts.port ?? DEMO_BOTS_PORT,
+    now: opts.now,
     deliverTestReceipt: opts.deliverTestReceipt,
   });
   return {
@@ -66,7 +68,7 @@ export async function startDemoFakes(opts: {
     notify: {
       telegramBaseUrl: bots.url,
       discordBaseUrl: bots.url,
-      push: demoPush(opts.now ?? (() => new Date())),
+      push: demoPush(opts.now),
     },
     stop: bots.stop,
   };

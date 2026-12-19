@@ -52,6 +52,7 @@ beforeAll(async () => {
   fakes = (await startDemoFakes({
     env,
     port: 0,
+    now: () => new Date(),
     notifyUrl: () => runner.urls.notify,
     deliverTestReceipt: () => bank.deliverTestReceipts(DEMO_BANK_MAIL_USER_ID),
   }))!;

@@ -23,6 +23,8 @@ export async function startDemoBots(opts: {
   /** Where the runner's notify service listens; read per request. */
   notifyUrl: () => string;
   port: number;
+  /** The clock of notify, which refuses a Discord interaction signed far from its own time. */
+  now: () => Date;
   /** The made-up bank; answers how many waiting test checks got a receipt. */
   deliverTestReceipt?: () => Promise<number>;
 }): Promise<DemoBots> {
@@ -98,7 +100,7 @@ export async function startDemoBots(opts: {
       member: { user: { id: "3001" } },
       data: { id: "1", name: "link", type: 1, options: [] },
     });
-    const timestamp = String(Math.floor(Date.now() / 1000));
+    const timestamp = String(Math.floor(opts.now().getTime() / 1000));
     const res = await fetch(`${opts.notifyUrl()}${path}`, {
       method: "POST",
       headers: {
