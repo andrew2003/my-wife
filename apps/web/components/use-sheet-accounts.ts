@@ -89,8 +89,9 @@ export function useSheetAccounts(deps: {
     [reader, cycle],
   );
 
+  // The sheet is read first: a next cycle without its draft has no transfers to read.
   useEffect(() => {
-    if (active) void reload();
+    if (active && sheet) void reload();
   }, [active, reload, sheet]);
 
   const current = loaded?.cycle === cycle ? loaded.data : null;

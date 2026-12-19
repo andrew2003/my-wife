@@ -108,17 +108,27 @@ export async function loadSheet(cycle: CycleKey, doFetch: FetchLike = fetch): Pr
   }
 }
 
+/** The states of the current cycle in which the budget service drafts the next one. */
+const DRAFTABLE: readonly BudgetSheetCycle["state"][] = ["running", "closing", "closed"];
+
 /**
- * Reads the next cycle; when it has no draft yet, asks the budget service to make one (Q-0033,
- * AT-A). The service may refuse, and the sheet then says the next cycle is not drafted.
+ * Asks the budget service for the next cycle's draft (Q-0033, AT-A), then reads it. A repeat call
+ * returns the stored draft, so asking first means no read of a draft that is not there yet. A
+ * current cycle that has not opened has no next draft and is refused one, so nothing is sent.
  */
-export async function openNextSheet(doFetch: FetchLike = fetch): Promise<SheetResult> {
-  const first = await loadSheet("next", doFetch);
-  if (first.status !== "no_next") return first;
+export async function openNextSheet(
+  now: SheetResult,
+  doFetch: FetchLike = fetch,
+): Promise<SheetResult> {
+  if (now.status !== "ready") return now;
+  if (!DRAFTABLE.includes(now.data.cycle.state)) return { status: "no_next" };
   try {
     const res = await doFetch("/api/budget/cycles/next-draft", { method: "POST" });
     if (res.ok) return await loadSheet("next", doFetch);
-    return res.status >= 500 ? { status: "error" } : first;
+    if (res.status < 500) return { status: "no_next" };
+    // A draft stored earlier can still be read when the service fails to announce it.
+    const stored = await loadSheet("next", doFetch);
+    return stored.status === "ready" ? stored : { status: "error" };
   } catch {
     return { status: "error" };
   }
@@ -152,20 +162,21 @@ export interface SheetRead {
 }
 
 /**
- * Reads what the screen shows for the selected cycle. The next cycle's checks are read after its
- * sheet, because opening that sheet is what drafts it.
+ * Reads what the screen shows for the selected cycle. The current cycle is read first, because its
+ * state says whether the next one can be drafted, and the next cycle's checks after its sheet.
  */
 export async function readSheet(which: CycleKey, doFetch: FetchLike = fetch): Promise<SheetRead> {
-  const chosen = async () => {
-    if (which === "current") return { next: null, problems: await loadChecks(which, doFetch) };
-    const next = await openNextSheet(doFetch);
-    return {
-      next,
-      problems: next.status === "ready" ? await loadChecks(which, doFetch) : null,
-    };
-  };
-  const [now, { next, problems }] = await Promise.all([loadSheet("current", doFetch), chosen()]);
-  return { now, shown: next ?? now, problems };
+  if (which === "current") {
+    const [now, problems] = await Promise.all([
+      loadSheet(which, doFetch),
+      loadChecks(which, doFetch),
+    ]);
+    return { now, shown: now, problems };
+  }
+  const now = await loadSheet("current", doFetch);
+  const shown = await openNextSheet(now, doFetch);
+  const problems = shown.status === "ready" ? await loadChecks(which, doFetch) : null;
+  return { now, shown, problems };
 }
 
 /** A locale key with its parameters. */

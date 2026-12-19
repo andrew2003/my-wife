@@ -111,7 +111,10 @@ export function BudgetSheetScreen({
       .finally(() => setPending((n) => n - 1));
   };
 
-  const rules = useSheetRules({ cycle, tab, sheet: data, write });
+  /** While a cycle loads, `data` is still the other one's, so nothing is read for it yet. */
+  const readySheet = status === "ready" ? data : null;
+
+  const rules = useSheetRules({ cycle, tab, sheet: readySheet, write });
 
   const onCycleWrite = (req: CycleWriteRequest, field: string) =>
     void write(field, (before, which) => writeCycle(req, which, before.cycle));
@@ -133,7 +136,7 @@ export function BudgetSheetScreen({
     locale,
     cycle,
     tab,
-    sheet: data,
+    sheet: readySheet,
     write,
     openRows,
     setOpenRows,
