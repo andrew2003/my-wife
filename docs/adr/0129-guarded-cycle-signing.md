@@ -13,7 +13,7 @@ Status: accepted (2026-12-19). #1332, MW-545.
 - `budget` approves a signed draft at once when the previous cycle is closed, otherwise on a later due-cycle run. `POST /budget/cycles/approve` answers the same contract again with 200.
 - `BudgetSheetCycleSchema` gains the optional `signedAt`.
 - A signed draft refuses the plan and category writes of a running cycle (a name stays editable), a change of code or kind of an account it uses, and the deletion of that account.
-- `GET /budget/funding?cycle=next` of a signed draft has QR payloads. Money received with its funding code is recorded under that cycle, left out of the running cycle's overview, and opens the cycle after its approval when it covers every account.
+- `GET /budget/funding?cycle=next` of a signed draft has QR payloads. Money received with its funding code is recorded under that cycle, left out of the running cycle's overview, and opens the cycle after its approval when it covers every account. Money received before the signature counts from the signature on (#1340).
 
 ## Consequences
 

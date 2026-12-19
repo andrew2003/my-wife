@@ -1,4 +1,5 @@
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
+import { isNextCycleMoney } from "./early-funding";
 import { findFundingOfLeg } from "./funding";
 import {
   findRefundOriginal,
@@ -228,6 +229,7 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
   ): Promise<boolean> {
     const { payload } = event as EventEnvelope<"receipt.parsed">;
     const userId = event.userId;
+    if (isNextCycleMoney(record, payload)) return false;
     const found = await findOriginal(userId, record, payload);
     if (!found) return false;
     const { original, alreadyRestoredVnd } = found;

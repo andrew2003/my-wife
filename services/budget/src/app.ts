@@ -207,7 +207,10 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     if (event.type !== "receipt.parsed") return false;
     const { payload } = event as EventEnvelope<"receipt.parsed">;
     const record = await store.find(event.userId);
-    return !!record?.fundings.some((f) => f.bankTransactionRef === payload.bankTransactionRef);
+    const same = (x: { bankTransactionRef: string }) =>
+      x.bankTransactionRef === payload.bankTransactionRef;
+    // One booked as a transfer before it funded still goes on, to publish what it owes.
+    return !!record?.fundings.some(same) && !record.transactions.some(same);
   };
   app.decorate("onTestRead", createTestReadHandler({ store, now }));
   const handleParsedReceipt = async (event: EventEnvelope) => {
@@ -223,6 +226,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     await recordRefundOrTransfer(event);
     await detectPenaltyWithdrawal(event);
     await keepUnbooked(event);
+    // The signature can have been stored while this delivery was still keeping the receipt.
+    await signing.settleEarly(event.userId);
   };
   app.decorate("onReceiptParsed", async (event: EventEnvelope) => {
     await handleParsedReceipt(event);
@@ -261,6 +266,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     readSettings: deps.readSettings,
     readRuleTerms: deps.readRuleTerms,
     warn: (message, fields) => app.log.warn(fields, message),
+    // Declared below; it runs only once the app is built.
+    onClaimed: (userId) => balanceCheck.recheck(userId, now()),
   });
   app.decorate("runDueCycleCloses", async (at: Date) => {
     await runCycleCloses(at);

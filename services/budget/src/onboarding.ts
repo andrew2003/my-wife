@@ -54,6 +54,7 @@ import {
   endedViewOf,
   isEndedCycle,
 } from "./late-spend";
+import { owedEarlyFundings } from "./early-funding";
 import { promoteNextDraft, type PastCycle } from "./promote-cycle";
 import { isFrozenDraft, isSignedDraft } from "./signed-draft";
 
@@ -944,7 +945,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     return [...this.records.values()]
       .filter((r) => {
         const { cycle, nextDraft } = r;
-        if (isSignedDraft(r, cycle)) return true;
+        if (isSignedDraft(r, cycle) || owedEarlyFundings(r).length > 0) return true;
         if (cycle.state === "closed") return !!nextDraft && isSignedDraft(r, nextDraft.cycle);
         const early = r.fundings.some((f) => f.cycleId === cycle.id);
         if (cycle.state === "awaiting_funds") return !r.fundsAnnounced || early;
@@ -1012,11 +1013,12 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     }
     const sameRef = (x: { bankTransactionRef: string }) =>
       x.bankTransactionRef === funding.bankTransactionRef;
-    // Before the signature the receipt may have been booked as a transfer or a refund: that
-    // booking stands, or the same money would be counted twice.
-    if (r.fundings.some(sameRef) || (early && r.transactions.some(sameRef))) {
-      return "duplicate" as const;
-    }
+    // Before the signature the receipt may have been booked as an internal transfer, which moves
+    // no category money, so it can also fund. A refund or a spend booking stands, or the same
+    // money would be counted twice.
+    const booked = r.transactions.find(sameRef);
+    const transferIn = booked?.transactionType === "internal_transfer" && booked.direction === "in";
+    if (r.fundings.some(sameRef) || (booked && !transferIn)) return "duplicate" as const;
     // A leg held for its pair is this funding now, so it must not pair again.
     r.pendingLegs = r.pendingLegs.filter((l) => !sameRef(l));
     r.fundings.push({ ...funding, cycleId });
@@ -1032,6 +1034,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         amountVnd: funding.amountVnd,
         occurredAt: funding.occurredAt,
         fundingCode: funding.fundingCode,
+        ...(booked ? { bookedTransactionId: booked.id } : {}),
       },
     });
     return "recorded" as const;
