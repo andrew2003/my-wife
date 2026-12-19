@@ -94,4 +94,46 @@ describe("demo unusual transactions (MW-493)", () => {
     const body = await res.json();
     expect(body).toMatchObject({ ok: true, data: { state: "parsed" } });
   });
+
+  it("stores the seeded unknown receipt in ingest so it opens from the unusual list (MW-414)", async () => {
+    const budget = new MemorySampleBudgetStore();
+    const menus = new MemoryWeeklyMenuStore();
+    const receipts = new MemoryIngestStore();
+    const deps = {
+      userId: DEMO_USER_ID,
+      now: () => CANVAS_NOW,
+      locale: "en" as const,
+      budget: { store: budget, menus },
+      planStore: createMemoryPlanStore(),
+      receipts,
+    };
+    await seedDemoData(deps);
+    await seedDemoData(deps);
+    const anomaly = (await budget.find(DEMO_USER_ID))!.anomalies.find(
+      (a) => a.kind === "unknown_receipt",
+    )!;
+    runner = await startAll(config, {
+      ephemeralPorts: true,
+      budget: { store: budget, weeklyMenuStore: menus, now: () => CANVAS_NOW },
+      schedule: { planStore: createMemoryPlanStore() },
+      ingest: { store: receipts, now: () => CANVAS_NOW },
+    });
+    const res = await fetch(`${runner.urls.ingest}/receipts/${anomaly.receiptId}`, {
+      headers: { "x-user-id": DEMO_USER_ID },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      ok: true,
+      data: {
+        receipt: {
+          receiptId: anomaly.receiptId,
+          amountVnd: anomaly.receipt.amountVnd,
+          bankTransactionRef: anomaly.receipt.bankTransactionRef,
+        },
+      },
+    });
+    // Not a second item waiting for confirmation.
+    expect(body.data.state).not.toBe("needs_confirmation");
+  });
 });
