@@ -1,61 +1,151 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import type { Locale } from "../lib/i18n";
+import type { CategoryWriteRequest, CycleWriteRequest } from "@my-wife/contracts";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  cellValue,
-  loadBudgetSheet,
-  saveBudgetCell,
-  type BudgetSheet,
-  type BudgetSheetTab,
+  categoryLines,
+  createWriteQueue,
+  readSheet,
+  sheetPageUrl,
+  totals,
+  writeCategory,
+  writeCycle,
+  type CycleKey,
+  type Message,
+  type PlanProblem,
+  type SheetData,
+  type SheetTab,
+  type WriteOutcome,
 } from "../lib/budget-sheet";
+import type { Locale } from "../lib/i18n";
 import { BudgetSheetView, type BudgetSheetStatus } from "./budget-sheet-view";
 
-/** Loads the budget sheet by tab and writes edited plan cells through the budget service. */
-export function BudgetSheetScreen({ locale }: { locale: Locale }) {
-  const [tab, setTab] = useState<BudgetSheetTab>("categories");
+/** Loads the sheet of the chosen cycle and sends each edit to the budget service. */
+export function BudgetSheetScreen({
+  locale,
+  initialTab,
+  initialCycle,
+}: {
+  locale: Locale;
+  initialTab: SheetTab;
+  initialCycle: CycleKey;
+}) {
+  const [tab, setTab] = useState(initialTab);
+  const [cycle, setCycle] = useState(initialCycle);
   const [status, setStatus] = useState<BudgetSheetStatus>("loading");
-  const [sheet, setSheet] = useState<BudgetSheet | null>(null);
-  const [busyCell, setBusyCell] = useState<string | null>(null);
+  const [data, setData] = useState<SheetData | null>(null);
+  const [current, setCurrent] = useState<{ firstDay: string; weeks: number } | null>(null);
+  const [problems, setProblems] = useState<PlanProblem[] | null>(null);
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
+  const [revisions, setRevisions] = useState<Record<string, number>>({});
+  const [pending, setPending] = useState(0);
+  const [note, setNote] = useState<Message | null>(null);
   const [errorKey, setErrorKey] = useState<string | null>(null);
+  /** The latest read wins. */
+  const readSeq = useRef(0);
+  const selected = useRef(initialCycle);
+  /** The data last read for each cycle: what a write of that cycle was made from. */
+  const known = useRef<Record<CycleKey, SheetData | null>>({ current: null, next: null });
 
-  const refresh = useCallback(async () => {
-    const res = await loadBudgetSheet(tab);
-    if (res.status === "ready") setSheet(res.sheet);
-    setStatus(res.status);
-  }, [tab]);
+  const read = useCallback(async (which: CycleKey) => {
+    const seq = ++readSeq.current;
+    const { now, shown, problems: checks } = await readSheet(which);
+    if (seq !== readSeq.current) return;
+    if (now.status === "ready") {
+      setCurrent({ firstDay: now.data.cycle.firstDay, weeks: now.data.cycle.weeks });
+    }
+    if (now.status === "ready") known.current.current = now.data;
+    if (which === "next" && shown.status === "ready") known.current.next = shown.data;
+    setData(shown.status === "ready" ? shown.data : null);
+    setProblems(checks);
+    setStatus(shown.status);
+  }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    void read(cycle);
+  }, [read, cycle]);
 
-  const onSave = async (entityId: string, field: string, text: string) => {
-    setBusyCell(`${entityId}:${field}`);
+  const [enqueue] = useState(() =>
+    createWriteQueue({
+      selected: () => selected.current,
+      data: (which) => known.current[which],
+      reread: read,
+    }),
+  );
+
+  const show = (nextTab: SheetTab, nextCycle: CycleKey) => {
+    setNote(null);
     setErrorKey(null);
-    const res = await saveBudgetCell(tab, entityId, field, cellValue(field, text));
-    if (!res.ok) setErrorKey(res.errorKey);
-    // Reload either way so a rejected edit shows the stored value again.
-    await refresh();
-    setBusyCell(null);
+    setTab(nextTab);
+    if (nextCycle !== cycle) {
+      setStatus("loading");
+      setOpenRows(new Set());
+      selected.current = nextCycle;
+      setCycle(nextCycle);
+    }
+    window.history.replaceState(null, "", sheetPageUrl(nextTab, nextCycle));
   };
+
+  const write = (
+    field: string,
+    send: (before: SheetData, which: CycleKey) => Promise<WriteOutcome>,
+  ) => {
+    setPending((n) => n + 1);
+    void enqueue(cycle, send)
+      .then((done) => {
+        if (!done) return;
+        // The note belongs to the cycle it was written in; a refusal is always shown.
+        setNote(done.shown ? done.outcome.note : null);
+        setErrorKey(done.outcome.errorKey);
+        setRevisions((prev) => ({ ...prev, [field]: (prev[field] ?? 0) + 1 }));
+      })
+      .finally(() => setPending((n) => n - 1));
+  };
+
+  const onCycleWrite = (req: CycleWriteRequest, field: string) =>
+    write(field, (before, which) => writeCycle(req, which, before.cycle));
+
+  const onCategoryWrite = (req: CategoryWriteRequest, field: string) =>
+    write(field, async (before, which) => {
+      const outcome = await writeCategory(req, which, {
+        totalVnd: totals(before).totalVnd,
+        rows: categoryLines(before),
+        locale,
+      });
+      // A new row starts open.
+      const added = outcome.addedId;
+      if (added) setOpenRows((prev) => new Set(prev).add(added));
+      return outcome;
+    });
 
   return (
     <BudgetSheetView
       locale={locale}
       status={status}
-      sheet={sheet}
       tab={tab}
-      busyCell={busyCell}
+      cycle={cycle}
+      current={current}
+      data={data}
+      problems={problems}
+      openRows={openRows}
+      revisions={revisions}
+      busy={pending > 0}
+      note={note}
       errorKey={errorKey}
-      onTab={(next) => {
-        setErrorKey(null);
-        setStatus("loading");
-        setTab(next);
-      }}
-      onSave={(id, field, text) => void onSave(id, field, text)}
+      onTab={(next) => show(next, cycle)}
+      onCycle={(next) => show(tab, next)}
+      onToggleRow={(id) =>
+        setOpenRows((prev) => {
+          const next = new Set(prev);
+          if (!next.delete(id)) next.add(id);
+          return next;
+        })
+      }
+      onCycleWrite={onCycleWrite}
+      onCategoryWrite={onCategoryWrite}
       onRetry={() => {
         setStatus("loading");
-        void refresh();
+        void read(cycle);
       }}
     />
   );
