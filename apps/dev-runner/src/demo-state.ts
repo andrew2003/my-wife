@@ -14,6 +14,12 @@ export const DEMO_CYCLE_ID = "0190a0a0-0000-7000-8000-0000000000d2";
 export const DEMO_USER_EMAIL = "demo@example.test";
 const DEMO_ACTOR = "demo-reset";
 
+/** What the time and commitment sections of the Settings artboard show (B-117). */
+const DEMO_SETTINGS_SCREEN_SETTINGS = {
+  "notify.evening_digest_time": "21:00",
+  "penalty.withdrawal_extra_percent": 10,
+} as const satisfies Partial<Record<SettingKey, unknown>>;
+
 export interface DemoChannel {
   kind: ChannelKind;
   role: "primary" | "secondary";
@@ -116,6 +122,7 @@ export function buildDemoState(now: Date): DemoState {
     ...DEMO_SCHEDULE_SETTINGS,
     ...DEMO_ROUTINE_SETTINGS,
     ...DEMO_FAULT_SETTINGS,
+    ...DEMO_SETTINGS_SCREEN_SETTINGS,
   };
   const weeks = SETTINGS["budget.cycle_weeks"].default as number;
   const rounding = SETTINGS["budget.weekly_limit_rounding_vnd"].default as number;
