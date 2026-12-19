@@ -574,3 +574,18 @@
   font-weight: 600;
   line-height: 1.4;
 }
+/* The artboard draws the QR toggle outlined whether the code is shown or not. */
+.bsheet-btn2.bsheet-qr-btn,
+.bsheet-btn2.bsheet-qr-btn[aria-pressed="true"] {
+  background: var(--mw-color-surface);
+  color: var(--mw-color-primary);
+}
+.bsheet-btn2.bsheet-qr-btn {
+  width: auto;
+  padding: 0 16px;
+}
+@media (max-width: 820px) {
+  .bsheet-transfer-amount {
+    min-width: 0;
+  }
+}

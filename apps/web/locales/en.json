@@ -1490,6 +1490,8 @@
   "budget.sheet.accounts.mail.state.read": "Test email read",
   "budget.sheet.accounts.mail.state.not_sent": "Test not sent yet",
   "budget.sheet.accounts.mail.state.incomplete": "Not complete yet",
+  "budget.sheet.accounts.mail.hint.check_forwarding_filter": "Check the forwarding filter in Gmail, then make the test transfer again.",
+  "budget.sheet.accounts.mail.hint.check_sender": "Check the bank email address.",
   "budget.sheet.accounts.mail.sender": "Email address the bank sends notifications from",
   "budget.sheet.accounts.mail.sender_example": "Example: notify@bank.example",
   "budget.sheet.accounts.mail.subject": "Keyword in the email subject",

@@ -1490,6 +1490,8 @@
   "budget.sheet.accounts.mail.state.read": "Đã đọc được thư thử",
   "budget.sheet.accounts.mail.state.not_sent": "Chưa gửi thử",
   "budget.sheet.accounts.mail.state.incomplete": "Chưa nhập đủ",
+  "budget.sheet.accounts.mail.hint.check_forwarding_filter": "Anh kiểm tra lại bộ lọc chuyển tiếp trong Gmail rồi chuyển thử lại.",
+  "budget.sheet.accounts.mail.hint.check_sender": "Anh kiểm tra lại địa chỉ email ngân hàng.",
   "budget.sheet.accounts.mail.sender": "Địa chỉ email ngân hàng dùng để gửi thông báo",
   "budget.sheet.accounts.mail.sender_example": "Ví dụ: thongbao@nganhang.example",
   "budget.sheet.accounts.mail.subject": "Từ khoá trong tiêu đề thư",

@@ -6,6 +6,7 @@ import {
   type BankMailSetting,
   type FundingAccount,
 } from "@my-wife/contracts";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -423,7 +424,8 @@ describe("AccountsPanel", () => {
       settings: [setting({ testState: "failed", testHint: "check_sender" })],
     });
     expect(failed).toContain(en["onboarding.mail.test.failed"]);
-    expect(failed).toContain(en["onboarding.mail.test.hint.check_sender"]);
+    expect(failed).toContain("Check the bank email address.");
+    expect(failed).not.toContain("task 2");
   });
 
   it("shows the total funded pill and a draft card", () => {
@@ -505,6 +507,28 @@ describe("TransfersPanel", () => {
     expect(next).toContain("The list is built after you sign the commitment");
     expect(next).not.toContain("Bank or account number missing");
     expect(next).not.toContain("QR code</button>");
+  });
+
+  it("draws the QR toggle as an outline button that still says whether it is pressed", () => {
+    expect(transfers()).toMatch(/class="bsheet-btn2 bsheet-qr-btn" aria-pressed="true"/);
+    const css = readFileSync(new URL("../app/budget-sheet.css", import.meta.url), "utf8");
+    expect(css).toMatch(
+      /\.bsheet-btn2\.bsheet-qr-btn\[aria-pressed="true"\] \{\s*background: var\(--mw-color-surface\);\s*color: var\(--mw-color-primary\);/,
+    );
+  });
+
+  it("frees the amount's width on narrow screens, as the artboard does", () => {
+    const css = readFileSync(new URL("../app/budget-sheet.css", import.meta.url), "utf8");
+    expect(css).toMatch(
+      /@media \(max-width: 820px\) \{\s*\.bsheet-transfer-amount \{\s*min-width: 0;/,
+    );
+  });
+
+  it("names an unlisted bank by its BIN in the QR text", () => {
+    const html = transfers({ accounts: [account({ bankBin: "970400" })] });
+    expect(html).toContain("VietQR code to transfer 7.600.000 ₫ to 970400, account number");
+    expect(html).not.toContain("No bank chosen");
+    expect(transfers({ accounts: [] })).toContain("to No bank chosen,");
   });
 
   it("shows only the pill without rows", () => {

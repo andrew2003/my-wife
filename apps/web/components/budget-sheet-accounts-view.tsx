@@ -239,9 +239,7 @@ export function AccountsPanel(props: AccountsPanelProps) {
             </span>
           </div>
           {state.kind === "failed" && state.hint ? (
-            <span className="bsheet-muted bsheet-tiny">
-              {t(`onboarding.mail.test.hint.${state.hint}`)}
-            </span>
+            <span className="bsheet-muted bsheet-tiny">{t(`${A}.mail.hint.${state.hint}`)}</span>
           ) : null}
           <div className="bsheet-mail-fields">
             <Field
@@ -358,7 +356,7 @@ export function TransfersPanel(props: TransfersPanelProps) {
                     src={qrDataUrl(qr)}
                     alt={t(`${F}.qr_alt`, {
                       amount,
-                      bank: bank ?? t(`${F}.no_bank`),
+                      bank: bank ?? (account?.bankBin || t(`${F}.no_bank`)),
                       number,
                       code: row.memo,
                     })}
@@ -382,7 +380,7 @@ export function TransfersPanel(props: TransfersPanelProps) {
                 {qr ? (
                   <button
                     type="button"
-                    className="bsheet-btn2 bsheet-account-btn"
+                    className="bsheet-btn2 bsheet-qr-btn"
                     aria-pressed={shown}
                     onClick={() => props.onToggleQr(row.bankAccountId)}
                   >
