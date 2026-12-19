@@ -414,6 +414,8 @@ export type MonitoringInput = {
   detail: Record<string, unknown>;
   /** When the fact behind the penalty happened (ISO); trial status and contract follow it. */
   factAt?: string;
+  /** Signed contract that priced the penalty; the one in force at `factAt` when absent. */
+  contractId?: string;
 };
 
 export type PaymentResult =
@@ -1014,6 +1016,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       auditRefs: [],
       issuedAt: now.toISOString(),
       contractId:
+        input.contractId ??
         (await deps.contractIdAt?.(userId, at)) ??
         (await deps.currentContractId?.(userId, now)) ??
         null,
@@ -1028,6 +1031,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         ...input.detail,
         factAt: at.toISOString(),
         sourceKey: input.sourceKey,
+        contractId: entry.contractId,
         status: entry.status,
       },
     };

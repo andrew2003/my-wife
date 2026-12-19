@@ -5,6 +5,7 @@ import { createApp } from "../src/app";
 import { InMemoryContractStore, stubContractSummary } from "../src/contract";
 import { InMemoryCycleContractStore } from "../src/cycle-contract";
 import { InMemoryFaultStore, type FaultLedgerEntry } from "../src/fault";
+import { InMemoryPenaltyStore } from "../src/penalty";
 import { InMemoryWeeklyPenaltyStore } from "../src/weekly-fault-penalty";
 import type { WeeklyPenaltySettings } from "../src/weekly-penalty";
 
@@ -55,39 +56,47 @@ const rows: {
   /** The settings in identity when the week is computed. */
   current: WeeklyPenaltySettings | "unavailable";
   expected: { thresholds: unknown; weeklyCapVnd: number; issuedVnd: number };
+  /** Cycle whose contract priced the week; null when none did. */
+  pricedBy?: string | null;
 }[] = [
   {
     name: "loosened tiers and cap after signing",
+    pricedBy: CYCLE1,
     steps: [openCycle1, signCycle1],
     current: LOOSER,
     expected: signedResult,
   },
   {
     name: "tightened tiers and cap after signing",
+    pricedBy: CYCLE1,
     steps: [openCycle1, signCycle1],
     current: STRICTER,
     expected: signedResult,
   },
   {
     name: "tiers removed and cap zeroed after signing",
+    pricedBy: CYCLE1,
     steps: [openCycle1, signCycle1],
     current: NOTHING,
     expected: signedResult,
   },
   {
     name: "identity unavailable while the signed values are known",
+    pricedBy: CYCLE1,
     steps: [openCycle1, signCycle1],
     current: "unavailable",
     expected: signedResult,
   },
   {
     name: "a new cycle not signed yet keeps the previous signed values",
+    pricedBy: CYCLE1,
     steps: [openCycle1, signCycle1, openCycle2],
     current: LOOSER,
     expected: signedResult,
   },
   {
     name: "a new signed cycle applies its own values",
+    pricedBy: CYCLE2,
     steps: [
       openCycle1,
       signCycle1,
@@ -99,6 +108,7 @@ const rows: {
   },
   {
     name: "a contract signed after the week closed never reaches back",
+    pricedBy: CYCLE1,
     steps: [
       openCycle1,
       signCycle1,
@@ -110,6 +120,7 @@ const rows: {
   },
   {
     name: "a contract of a later cycle does not reach an earlier week",
+    pricedBy: CYCLE1,
     steps: [
       openCycle1,
       signCycle1,
@@ -121,6 +132,7 @@ const rows: {
   },
   {
     name: "a contract signed for a cycle that never opened is ignored",
+    pricedBy: CYCLE1,
     steps: [
       openCycle1,
       signCycle1,
@@ -131,6 +143,7 @@ const rows: {
   },
   {
     name: "a first cycle that begins inside the week covers that week",
+    pricedBy: CYCLE1,
     steps: [
       { open: CYCLE1, firstDay: "2026-12-09" },
       { sign: CYCLE1, at: "2026-12-09T01:00:00.000Z", values: SIGNED },
@@ -139,7 +152,37 @@ const rows: {
     expected: signedResult,
   },
   {
+    name: "a cycle signed mid-week does not take over from the previous signed values",
+    pricedBy: CYCLE1,
+    steps: [
+      openCycle1,
+      signCycle1,
+      { open: CYCLE2, firstDay: "2026-12-09" },
+      { sign: CYCLE2, at: "2026-12-09T01:00:00.000Z", values: SIGNED2 },
+    ],
+    current: LOOSER,
+    expected: signedResult,
+  },
+  ...(
+    [
+      ["unsigned", []],
+      ["a legacy placeholder", [{ legacy: CYCLE1 }]],
+    ] as const
+  ).map(([first, signing]) => ({
+    name: `first cycle ${first}, the next signed mid-week covers that week`,
+    pricedBy: CYCLE2,
+    steps: [
+      openCycle1,
+      ...signing,
+      { open: CYCLE2, firstDay: "2026-12-09" },
+      { sign: CYCLE2, at: "2026-12-09T01:00:00.000Z", values: SIGNED },
+    ],
+    current: LOOSER,
+    expected: signedResult,
+  })),
+  {
     name: "no signed contract: the current settings apply",
+    pricedBy: null,
     steps: [openCycle1],
     current: SIGNED2,
     expected: { thresholds: SIGNED2.thresholds, weeklyCapVnd: 100_000, issuedVnd: 30_000 },
@@ -190,12 +233,14 @@ async function run(steps: Step[], current: WeeklyPenaltySettings | "unavailable"
   const contractStore = new InMemoryContractStore();
   const faultStore = new InMemoryFaultStore();
   const weeklyPenaltyStore = new InMemoryWeeklyPenaltyStore();
+  const penaltyStore = new InMemoryPenaltyStore();
   const app = createApp(loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }), {
     now: () => clock,
     contractStore,
     cycleContractStore: new InMemoryCycleContractStore(),
     faultStore,
     weeklyPenaltyStore,
+    penaltyStore,
     readContractSettings: async () => ({
       thresholds: [...signing.thresholds],
       weeklyCapVnd: signing.weeklyCapVnd,
@@ -244,17 +289,31 @@ async function run(steps: Step[], current: WeeklyPenaltySettings | "unavailable"
   faultStore.insertOnce(USER, faultOfSevenPoints(), { id: "a-1", faultId: "f" } as never);
   identity = current;
   clock = new Date("2026-12-14T00:05:00.000Z");
-  return { app, post, event, weeklyPenaltyStore, setClock: (at: string) => (clock = new Date(at)) };
+  const setClock = (at: string) => (clock = new Date(at));
+  return { app, post, event, contractStore, weeklyPenaltyStore, penaltyStore, setClock };
 }
 
 describe("penalties of a signed cycle follow the signed tiers and cap", () => {
-  it.each(rows)("weekly penalty: $name", async ({ steps, current, expected }) => {
-    const { post, event, weeklyPenaltyStore } = await run(steps, current);
+  it.each(rows)("weekly penalty: $name", async ({ steps, current, expected, pricedBy }) => {
+    const { post, event, contractStore, weeklyPenaltyStore, penaltyStore } = await run(
+      steps,
+      current,
+    );
     await post(
       "/events/week-closed",
       event("week.closed", { weekId: WEEK, firstDay: WEEK_FIRST_DAY, weekIndexInCycle: 1 }),
     );
     expect(weeklyPenaltyStore.find(USER, WEEK)).toMatchObject(expected);
+
+    // The entry and its audit record name the contract that priced the week.
+    if (pricedBy === undefined || expected.issuedVnd === 0) return;
+    const contractId = pricedBy ? contractStore.findSigned(USER, pricedBy)!.id : null;
+    const entries = penaltyStore.list(USER);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.contractId).toBe(contractId);
+    const audits = penaltyStore.audit(USER);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.detail).toMatchObject({ contractId });
   });
 
   it("shows the running week's tier from the signed values", async () => {

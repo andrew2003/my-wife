@@ -8,6 +8,7 @@ import {
   DEFAULT_WEEKLY_PENALTY_SETTINGS,
   computeWeeklyPenalty,
   type PenaltyThreshold,
+  type SignedPenaltyTerms,
   type WeeklyPenaltySettings,
 } from "./weekly-penalty";
 
@@ -56,6 +57,8 @@ export type WeeklyPenaltyRecord = {
   faultIds: string[];
   thresholds: readonly PenaltyThreshold[];
   weeklyCapVnd: number;
+  /** Signed contract the thresholds and cap came from; absent when none priced the week. */
+  contractId?: string;
   carriedInVnd: number;
   rawPenaltyVnd: number;
   issuedVnd: number;
@@ -151,7 +154,7 @@ export type WeeklyPenaltyServiceDeps = {
   readSignedTerms?: (
     userId: string,
     week: { firstDay: string; end: Date },
-  ) => Promise<WeeklyPenaltySettings | undefined>;
+  ) => Promise<SignedPenaltyTerms | undefined>;
   /** Thresholds and cap of the user's settings, for a week nothing was signed for. */
   readSettings?: (userId: string, at: Date) => Promise<WeeklyPenaltySettings>;
   /** `calendar.time_zone` of the user; the week is seven UTC days from `firstDay` when absent. */
@@ -181,6 +184,7 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
         sourceKey: `monitoring:${record.weekId}`,
         amountVnd: record.issuedVnd,
         transferCode: `MW-PH-MON-${record.weekId.replace(/-/g, "").slice(0, 8)}`,
+        contractId: record.contractId,
         detail: {
           sourceEventId: record.sourceEventId,
           weeklyRecordId: record.id,
@@ -254,9 +258,8 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
       }
       const zone = await deps.readTimeZone?.(userId);
       const { from, to } = zone ? userWeekWindow(p.firstDay, zone) : weekWindow(p.firstDay);
-      const settings =
-        (await deps.readSignedTerms?.(userId, { firstDay: p.firstDay, end: to })) ??
-        (await readSettings(userId, now));
+      const signed = await deps.readSignedTerms?.(userId, { firstDay: p.firstDay, end: to });
+      const settings = signed ?? (await readSettings(userId, now));
       const inWeek = (await deps.faultStore.list(userId)).filter((f) => {
         const t = Date.parse(f.occurredAt);
         return t >= from.getTime() && t < to.getTime();
@@ -292,6 +295,7 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
         faultIds: counted.map((f) => f.id),
         thresholds: settings.thresholds,
         weeklyCapVnd: settings.weeklyCapVnd,
+        ...(signed ? { contractId: signed.contractId } : {}),
         carriedInVnd,
         rawPenaltyVnd: result.rawPenaltyVnd,
         issuedVnd: result.issuedVnd,
