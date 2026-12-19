@@ -95,7 +95,11 @@ export function createCycleApprover(deps: ApproverDeps) {
     if (!retry) {
       // A plan with a problem cannot be signed or approved (spec 60-web section 7).
       const checks = validatePlan(record);
-      if (!checks.ok) return fail("budget.plan_invalid", { problems: checks.problems });
+      // Unconfirmed bank mail alone keeps its own error below, which also covers accounts
+      // that hold only a zero amount.
+      if (checks.problems.some((p) => p.code !== "account_mail_unconfirmed")) {
+        return fail("budget.plan_invalid", { problems: checks.problems });
+      }
 
       const signed = record.signedContracts.some(
         (c) => c.contractId === input.commitmentId && c.cycleId === input.cycleId,

@@ -6,7 +6,7 @@ import {
   type MemoryWeeklyMenuStore,
 } from "@my-wife/budget";
 import type { EventEnvelope } from "@my-wife/contracts";
-import type { MemoryIngestStore } from "@my-wife/ingest";
+import type { BankMailStore, MemoryIngestStore } from "@my-wife/ingest";
 import {
   type ContractStore,
   type CycleContractStore,
@@ -31,6 +31,7 @@ import {
   seedDemoPenaltyDebts,
   seedDemoRewards,
 } from "./demo-faults";
+import { DEMO_BANK_SENDER, DEMO_BANK_SENDER_KEY } from "./demo-bank-mail";
 import { seedDemoTemplateReceipt, seedDemoUnknownReceipt } from "./demo-unusual";
 import {
   DEMO_PAID_PENALTY_CODE,
@@ -67,6 +68,8 @@ export interface DemoDataDeps {
   /** Schedule storage ports; without them only an empty current week is seeded. */
   schedule?: ScheduleDemoStores;
   receipts: MemoryIngestStore;
+  /** Bank-mail settings of `ingest`; without it no account has a read test. */
+  bankMail?: BankMailStore;
   /** The ledger of `rules`; without it no penalty is seeded. */
   penalties?: PenaltyStore;
   /** The weekly results of `rules`; without it the seeded history weeks carry no fault points. */
@@ -110,6 +113,7 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
   await seedDemoFaultsTab(deps, at);
   const budgetRecord = await deps.budget.store.find(userId);
   if (budgetRecord) {
+    if (deps.bankMail) await seedDemoBankSettings(deps.bankMail, budgetRecord, userId, at);
     await seedDemoTemplateReceipt({ store: deps.receipts, userId, record: budgetRecord, now: at });
     await seedDemoUnknownReceipt({ store: deps.receipts, userId, record: budgetRecord, now: at });
   }
@@ -147,6 +151,31 @@ export async function seedDemoData(deps: DemoDataDeps): Promise<void> {
         memo: "demo",
         occurredAt: at.toISOString(),
       },
+    });
+  }
+}
+
+/** A read test for every demo account that expects bank mail. A repeat changes nothing. */
+async function seedDemoBankSettings(
+  store: BankMailStore,
+  record: NonNullable<Awaited<ReturnType<MemorySampleBudgetStore["find"]>>>,
+  userId: string,
+  at: Date,
+): Promise<void> {
+  for (const account of record.accounts) {
+    if (account.mailSender !== DEMO_BANK_SENDER) continue;
+    if (await store.find(userId, account.id)) continue;
+    await store.save({
+      userId,
+      bankAccountId: account.id,
+      bankBin: account.bankBin,
+      senderKey: DEMO_BANK_SENDER_KEY,
+      senderAddress: DEMO_BANK_SENDER,
+      bankAccountHint: account.accountNumber.slice(-4),
+      expectMail: true,
+      testState: "read",
+      testStartedAt: at.toISOString(),
+      testReadAt: at.toISOString(),
     });
   }
 }

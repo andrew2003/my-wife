@@ -147,6 +147,27 @@ export const SurplusAllocationSchema = z.object({
 });
 export type SurplusAllocation = z.infer<typeof SurplusAllocationSchema>;
 
+/** One row of the funding list: what to transfer to one bank account for the cycle (ADR 0126). */
+export const FundingAccountSchema = z.object({
+  bankAccountId: IdSchema,
+  name: z.string().min(1),
+  code: z.string().min(1),
+  requiredVnd: NonNegativeVndSchema,
+  /** The funding code budget issues for the account in this cycle. */
+  memo: z.string().min(1),
+  /** True once verified receipts cover `requiredVnd`; always false for the next cycle. */
+  funded: z.boolean(),
+  /** VietQR payload; absent for the next cycle, a zero amount or an unknown destination. */
+  qrPayload: z.string().min(1).optional(),
+});
+export type FundingAccount = z.infer<typeof FundingAccountSchema>;
+
+/** `GET /budget/funding?cycle=current|next` (ADR 0126). */
+export const BudgetFundingResponseSchema = okOrError(
+  z.object({ cycle: BudgetCycleSchema, accounts: z.array(FundingAccountSchema) }),
+);
+export type BudgetFundingResponse = z.infer<typeof BudgetFundingResponseSchema>;
+
 /** A bank account as the `/budget/accounts` routes answer it (ADR 0089). */
 export const BankAccountViewSchema = PublicBankAccountSchema.extend({
   /** Funding code of the draft cycle for this account; absent without a draft cycle. */

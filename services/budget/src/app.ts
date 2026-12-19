@@ -11,6 +11,7 @@ import {
   CycleWriteRequestSchema,
   SubmitBalanceSnapshotRequestSchema,
   type EventEnvelope,
+  type FundingAccount,
   type SettingKey,
 } from "@my-wife/contracts";
 import { createBalanceCheck, MemoryBalanceSnapshotStore } from "./balance-check";
@@ -1066,19 +1067,25 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     );
     return { ok: true, data: { cycle: record.cycle, transfers } };
   });
-  // Read route for the funding screen. There is no contract response schema yet (ADR needed),
-  // so the shape is defined locally; it follows the web's expectation (decisions.md, MW-022).
+  // The funding list of the current cycle or of the drafted next one (ADR 0126).
   app.get("/budget/funding", async (req, reply) => {
     const userId = req.headers["x-user-id"];
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const record = await store.find(userId);
-    if (!record) {
+    const selector = parseCycleSelector((req.query as { cycle?: unknown }).cycle);
+    if (!selector) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const found = await store.find(userId);
+    if (!found) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
+    const next = selector === "next";
+    const record = next ? nextDraftView(found) : found;
+    if (!record) return reply.code(404).send({ ok: false, error: { code: NO_NEXT_DRAFT } });
     // A draft has no transfers yet; every later state keeps the list readable (demo, history).
-    if (record.cycle.state === "draft") {
+    if (!next && record.cycle.state === "draft") {
       return reply
         .code(409)
         .send({ ok: false, error: { code: "budget.cycle_not_awaiting_funds" } });
@@ -1088,19 +1095,27 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       accounts: record.accounts,
       categories: record.categories,
     });
-    const accounts: FundingAccountView[] = [];
+    const accounts: FundingAccount[] = [];
     for (const t of transfers) {
       const account = record.accounts.find((a) => a.id === t.bankAccountId)!;
-      const destination = (await deps.readBankDestination?.(userId, t.bankAccountId)) ?? {
-        bankBin: account.bankBin,
-        accountNumber: account.accountNumber,
-      };
-      accounts.push({
+      const row = {
         bankAccountId: t.bankAccountId,
         name: account.name,
         code: account.code,
         requiredVnd: t.requiredVnd,
         memo: t.memo,
+      };
+      // The amounts of an unsigned next cycle are not final: nothing is funded and no QR (Q-CA).
+      if (next) {
+        accounts.push({ ...row, funded: false });
+        continue;
+      }
+      const destination = (await deps.readBankDestination?.(userId, t.bankAccountId)) ?? {
+        bankBin: account.bankBin,
+        accountNumber: account.accountNumber,
+      };
+      accounts.push({
+        ...row,
         // Same rule as the cycle opening: nothing to transfer, or receipts covering the amount.
         funded: isAccountFunded(record.fundings, record.cycle.id, t.bankAccountId, t.requiredVnd),
         ...(destination && t.requiredVnd > 0
@@ -1116,18 +1131,6 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     return { ok: true, data: { cycle: record.cycle, accounts } };
   });
   return app;
-}
-
-/** Local response type of `GET /budget/funding`; contracts have none yet. */
-export interface FundingAccountView {
-  bankAccountId: string;
-  name: string;
-  code: string;
-  requiredVnd: number;
-  memo: string;
-  funded: boolean;
-  /** VietQR payload with account, amount and transfer code; absent without a bank destination. */
-  qrPayload?: string;
 }
 
 declare module "fastify" {

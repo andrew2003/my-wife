@@ -34,6 +34,7 @@ import {
   AppleConnectRequestSchema,
   AppleConnectResponseSchema,
   BankAccountListResponseSchema,
+  BudgetFundingResponseSchema,
   BankAccountResponseSchema,
   CreateBankAccountRequestSchema,
   DeleteBankAccountResponseSchema,
@@ -1287,6 +1288,50 @@ const WEB_ROUTES: WebRoute[] = [
     },
   },
   r("GET", "/api/budget/transfers", "budget"),
+  r("GET", "/api/budget/funding", "budget", BudgetFundingResponseSchema, {
+    cycle: {
+      id: "c2",
+      sequence: 2,
+      weeks: 4,
+      firstDay: "2026-12-14",
+      state: "draft",
+      openedAt: null,
+      closedAt: null,
+      commitmentId: null,
+    },
+    accounts: [
+      {
+        bankAccountId: "a1",
+        name: "Spending account",
+        code: "CT",
+        requiredVnd: 7_600_000,
+        memo: "MW-F-C02-CT",
+        funded: false,
+      },
+    ],
+  }),
+  r("GET", "/api/budget/funding?cycle=next", "budget", BudgetFundingResponseSchema, {
+    cycle: {
+      id: "c2",
+      sequence: 2,
+      weeks: 4,
+      firstDay: "2026-12-14",
+      state: "draft",
+      openedAt: null,
+      closedAt: null,
+      commitmentId: null,
+    },
+    accounts: [
+      {
+        bankAccountId: "a1",
+        name: "Spending account",
+        code: "CT",
+        requiredVnd: 7_600_000,
+        memo: "MW-F-C02-CT",
+        funded: false,
+      },
+    ],
+  }),
   r("POST", "/api/budget/cycles/next-draft", "budget", NextCycleDraftResponseSchema, {
     cycle: {
       id: "c2",

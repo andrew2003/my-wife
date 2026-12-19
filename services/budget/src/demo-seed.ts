@@ -68,6 +68,14 @@ const ZONE_OFFSET_MS = 7 * 60 * MINUTE_MS;
 const DEMO_SPENDING_ACCOUNT_CODE = "CT";
 const DEMO_BILLS_ACCOUNT_CODE = "HD";
 
+/** Made-up bank sender of the demo; the dev runner registers it in the admin sender map. */
+export const DEMO_MAIL_SENDER = "alerts@bank.example.test";
+const NO_MAIL = { mailSender: "", mailSubjectKeyword: "" };
+const demoMail = (mailSubjectKeyword: string) => ({
+  mailSender: DEMO_MAIL_SENDER,
+  mailSubjectKeyword,
+});
+
 /**
  * The made-up accounts of the `BudgetSheet` artboard: spending `CT`, bills `HD` and penalty
  * savings `TP`, and no savings account. Names are stored content, like the dish names above. The
@@ -80,18 +88,21 @@ const DEMO_ACCOUNTS: Record<"vi" | "en", readonly SampleAccountTemplate[]> = {
       code: DEMO_SPENDING_ACCOUNT_CODE,
       name: "Tài khoản chi tiêu",
       accountNumber: "9990000101",
+      ...demoMail("Biên lai chuyển tiền qua tài khoản"),
     },
     {
       kind: "spending",
       code: DEMO_BILLS_ACCOUNT_CODE,
       name: "Tài khoản hoá đơn",
       accountNumber: "9990000104",
+      ...demoMail("Thông báo giao dịch"),
     },
     {
       kind: "penalty_savings",
       code: "TP",
-      name: "Tài khoản tiết kiệm tiền phạt",
+      name: "Tiết kiệm phạt",
       accountNumber: "9990000103",
+      ...NO_MAIL,
     },
   ],
   en: [
@@ -100,18 +111,21 @@ const DEMO_ACCOUNTS: Record<"vi" | "en", readonly SampleAccountTemplate[]> = {
       code: DEMO_SPENDING_ACCOUNT_CODE,
       name: "Spending account",
       accountNumber: "9990000101",
+      ...demoMail("Transfer receipt"),
     },
     {
       kind: "spending",
       code: DEMO_BILLS_ACCOUNT_CODE,
       name: "Bills account",
       accountNumber: "9990000104",
+      ...demoMail("Transaction notification"),
     },
     {
       kind: "penalty_savings",
       code: "TP",
-      name: "Penalty savings account",
+      name: "Penalty savings",
       accountNumber: "9990000103",
+      ...NO_MAIL,
     },
   ],
 };
@@ -564,6 +578,10 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
       const edit = { kind: "category_name", categoryId: category.id, name } as const;
       await store.applyPlanEdit(userId, edit, at);
     }
+  }
+  // The spending accounts have had their test receipt read; the penalty savings one has no mail.
+  for (const account of draft.accounts.filter((a) => a.mailSender !== "")) {
+    await store.confirmAccountEmail(userId, account.id, at, `demo-mail-test-${account.id}`);
   }
   const commitmentId = `demo-commitment-${cycle.id}`;
   if ((await store.approveDraft(userId, cycle.id, commitmentId, at)) !== "ok") return "exists";

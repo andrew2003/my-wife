@@ -13,6 +13,7 @@ export {
   DEMO_TEMPLATE_RECEIPT,
   DEMO_TEMPLATE_RECEIPT_ID,
   demoBalanceSnapshots,
+  DEMO_MAIL_SENDER,
   seedDemoBudget,
   type DemoSeedDeps,
 } from "./demo-seed";

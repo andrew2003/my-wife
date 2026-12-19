@@ -6,7 +6,7 @@ import {
 import type { EventEnvelope } from "@my-wife/contracts";
 import { loadConfig } from "@my-wife/config";
 import { createMemoryStore } from "@my-wife/identity";
-import { MemoryIngestStore } from "@my-wife/ingest";
+import { MemoryBankMailStore, MemoryIngestStore } from "@my-wife/ingest";
 import { startMonitorJobs } from "@my-wife/monitor";
 import {
   createBudgetReaders,
@@ -98,6 +98,7 @@ if (demoNow && Number.isNaN(demoNow.getTime()))
 const now = () => demoNow ?? new Date();
 const sleepStore = createDemoSleepStore();
 const receiptStore = new MemoryIngestStore();
+const bankMailStore = new MemoryBankMailStore();
 const penaltyStore = new InMemoryPenaltyStore();
 const weeklyPenaltyStore = new InMemoryWeeklyPenaltyStore();
 const faultStore = new InMemoryFaultStore();
@@ -116,6 +117,7 @@ if (demoLogin) {
     planStore,
     schedule: scheduleStores,
     receipts: receiptStore,
+    bankMail: bankMailStore,
     penalties: penaltyStore,
     weeklyPenalties: weeklyPenaltyStore,
     faults: faultStore,
@@ -222,7 +224,7 @@ const runner: Runner = await startAll(config, {
       : {}),
     ...createBudgetReaders({ budgetUrl: () => runner.urls.budget }),
   },
-  ingest: { store: receiptStore, ...demoBank?.ingest },
+  ingest: { store: receiptStore, bankMail: bankMailStore, ...demoBank?.ingest },
   sync: { links: syncLinks, coordinator: calendar, chosenProviders, apple: appleCredentials, now },
   ai: aiDemoOptions(process.env, demoMemories),
   notify: { ...demoFakes?.notify, inbox: demoInbox, now: notifyClock.now },

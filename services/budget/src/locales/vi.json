@@ -30,5 +30,8 @@
   "budget.plan_check.category_code_reserved": "Danh mục {category} dùng mã chuyển khoản dành riêng {code}.",
   "budget.plan_check.no_want_category": "Chưa có danh mục Muốn, nên tiền phạt không có nơi để trừ.",
   "budget.plan_check.penalty_savings_manages_category": "Tài khoản tiết kiệm tiền phạt {account} đang quản lý một danh mục.",
+  "budget.plan_check.bank_account_missing": "Chưa có tài khoản ngân hàng nào.",
+  "budget.plan_check.penalty_savings_account_missing": "Chưa có tài khoản “Tiết kiệm phạt” để nhận tiền phạt.",
+  "budget.plan_check.account_mail_unconfirmed": "“{account}” chưa thiết lập email báo giao dịch, nên em chưa đối chiếu được biên lai của tài khoản này.",
   "budget.sheet.new_category": "Hạng mục mới"
 }

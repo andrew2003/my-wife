@@ -18,6 +18,9 @@ export const PLAN_PROBLEM_CODES = [
   "category_code_reserved",
   "no_want_category",
   "penalty_savings_manages_category",
+  "bank_account_missing",
+  "penalty_savings_account_missing",
+  "account_mail_unconfirmed",
 ] as const;
 export type PlanProblemCode = (typeof PLAN_PROBLEM_CODES)[number];
 
@@ -110,7 +113,8 @@ export function validatePlan(
     const code = c.shortCode.trim().toUpperCase();
     if (code !== "") codeCounts.set(code, (codeCounts.get(code) ?? 0) + 1);
   }
-  const penaltyManaged = new Set<string>();
+  // Penalty savings account id to the first planned category it manages.
+  const penaltyManaged = new Map<string, string>();
   for (const c of record.categories) {
     // The built-in penalties category lives on the penalty savings account and starts at 0: it
     // receives penalty money and is not planned spending, so it is exempt from those two checks.
@@ -137,8 +141,10 @@ export function validatePlan(
     } else if ((codeCounts.get(code) ?? 0) > 1) {
       add("category_code_duplicate", codeLink, { category: c.name, code });
     }
-    if (!isPenaltyFund && penaltySavingsIds.has(c.bankAccountId))
-      penaltyManaged.add(c.bankAccountId);
+    const onPenaltySavings = penaltySavingsIds.has(c.bankAccountId);
+    if (!isPenaltyFund && onPenaltySavings && !penaltyManaged.has(c.bankAccountId)) {
+      penaltyManaged.set(c.bankAccountId, c.id);
+    }
     if (!accountIds.has(c.bankAccountId)) {
       add(
         "category_without_account",
@@ -147,14 +153,31 @@ export function validatePlan(
       );
     }
   }
+  if (record.accounts.length === 0) {
+    add("bank_account_missing", { tab: "accounts", entityId: null, field: "kind" });
+  }
   for (const a of record.accounts) {
-    if (penaltyManaged.has(a.id)) {
+    const held = record.categories.filter((c) => c.bankAccountId === a.id);
+    // Money goes into this account, so its bank mail must be proven to check the receipts.
+    if (sum(held.map((c) => c.cycleLimitVnd)) > 0 && !a.emailNotificationsConfirmed) {
       add(
-        "penalty_savings_manages_category",
-        { tab: "accounts", entityId: a.id, field: "categories" },
+        "account_mail_unconfirmed",
+        { tab: "accounts", entityId: a.id, field: "mailSender" },
         { account: a.name },
       );
     }
+    // Filed under Categories, as the BudgetSheet artboard does: the fix is to move the category.
+    const managed = penaltyManaged.get(a.id);
+    if (managed !== undefined) {
+      add(
+        "penalty_savings_manages_category",
+        { tab: "categories", entityId: managed, field: "account" },
+        { account: a.name },
+      );
+    }
+  }
+  if (record.accounts.length > 0 && penaltySavingsIds.size === 0) {
+    add("penalty_savings_account_missing", { tab: "accounts", entityId: null, field: "kind" });
   }
   // Penalties are deducted only from want categories, so the rules need at least one.
   if (!record.categories.some((c) => c.priority === "want")) {

@@ -307,6 +307,9 @@ describe("derived values", () => {
     ["week_limit_zero", { week: 3 }, "Week 3 has no limit"],
     ["category_without_account", { category: "Food" }, "“Food” has no managing account"],
     ["category_amount_zero", { category: "" }, "Category “unnamed” has no amount"],
+    ["bank_account_missing", {}, "No bank accounts yet."],
+    ["penalty_savings_account_missing", {}, "no “Penalty savings” account"],
+    ["account_mail_unconfirmed", { account: "Bills" }, "“Bills” has no bank email set up"],
   ] as const)("words the problem %s", (code, params, expected) => {
     const problem: PlanProblem = {
       code,

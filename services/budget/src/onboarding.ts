@@ -1971,6 +1971,9 @@ export interface SampleAccountTemplate {
   code: string;
   name: string;
   accountNumber: string;
+  /** Bank-mail settings instead of the sample ones; both are empty for an account without mail. */
+  mailSender?: string;
+  mailSubjectKeyword?: string;
 }
 
 const ACCOUNT_CODES = { spending: "MAIN", savings: "SAV", penalty_savings: "PEN" } as const;
@@ -2064,6 +2067,8 @@ export function createOnboardingHandler(deps: OnboardingDeps) {
       kind: a.kind,
       ...sampleBankDetails(a.kind),
       accountNumber: a.accountNumber,
+      ...(a.mailSender === undefined ? {} : { mailSender: a.mailSender }),
+      ...(a.mailSubjectKeyword === undefined ? {} : { mailSubjectKeyword: a.mailSubjectKeyword }),
       emailNotificationsConfirmed: false,
     }));
     const cycle: BudgetCycle = {
