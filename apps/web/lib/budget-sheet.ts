@@ -265,6 +265,33 @@ export async function writeCategory(
   }
 }
 
+/**
+ * Runs writes one after the other. A write stays bound to the cycle it was made in, with that
+ * cycle's data, even when another cycle is selected before it runs; what is read again afterwards
+ * is the cycle selected then. `shown` tells whether the written cycle is still the selected one.
+ */
+export function createWriteQueue(deps: {
+  selected: () => CycleKey;
+  data: (cycle: CycleKey) => SheetData | null;
+  reread: (cycle: CycleKey) => Promise<void>;
+}) {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T extends WriteOutcome>(
+    cycle: CycleKey,
+    send: (before: SheetData, cycle: CycleKey) => Promise<T>,
+  ): Promise<{ outcome: T; shown: boolean } | null> => {
+    const run = tail.then(async () => {
+      const before = deps.data(cycle);
+      if (!before) return null;
+      const outcome = await send(before, cycle);
+      await deps.reread(deps.selected());
+      return { outcome, shown: deps.selected() === cycle };
+    });
+    tail = run.catch(() => undefined);
+    return run;
+  };
+}
+
 export interface CategoryLine {
   id: string;
   name: string;
@@ -359,6 +386,12 @@ export function totals(data: SheetData): Totals {
   const categoriesSum = sum(lines.map((l) => l.amountVnd));
   const accountsSum = sum(data.accounts.map((a) => a.cycleAmountVnd));
   const unassigned = lines.filter((l) => l.accountId === "").length;
+  // Penalty money is received, not planned, so its category may stay at 0 (as the plan checks do).
+  const penaltyAccounts = new Set(
+    data.accounts
+      .filter((a) => a.cells.some((c) => c.field === "kind" && c.value === "penalty_savings"))
+      .map((a) => a.entityId),
+  );
   const positive = totalVnd > 0;
   return {
     totalVnd,
@@ -371,7 +404,7 @@ export function totals(data: SheetData): Totals {
       positive &&
       lines.length > 0 &&
       categoriesSum === totalVnd &&
-      lines.every((l) => l.amountVnd > 0),
+      lines.every((l) => l.amountVnd > 0 || penaltyAccounts.has(l.accountId)),
     accountsOk: positive && unassigned === 0 && accountsSum === totalVnd,
   };
 }

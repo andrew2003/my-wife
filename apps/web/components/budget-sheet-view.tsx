@@ -61,7 +61,7 @@ const blurOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
 };
 
 /** A field that is written when the user leaves it with another text than the stored one. */
-function TextField(props: {
+export function TextField(props: {
   value: string;
   revision: number;
   label?: string;
@@ -86,7 +86,10 @@ function TextField(props: {
       }}
       onKeyDown={blurOnEnter}
       onBlur={(e) => {
-        if (e.currentTarget.value !== value) props.onCommit(e.currentTarget.value);
+        const typed = e.currentTarget.value;
+        // An emptied number is not a 0: the stored value comes back.
+        if (props.numeric && typed === "") e.currentTarget.value = value;
+        else if (typed !== value) props.onCommit(typed);
       }}
     />
   );

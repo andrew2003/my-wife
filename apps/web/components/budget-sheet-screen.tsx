@@ -4,6 +4,7 @@ import type { CategoryWriteRequest, CycleWriteRequest } from "@my-wife/contracts
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   categoryLines,
+  createWriteQueue,
   loadChecks,
   loadSheet,
   openNextSheet,
@@ -42,10 +43,11 @@ export function BudgetSheetScreen({
   const [pending, setPending] = useState(0);
   const [note, setNote] = useState<Message | null>(null);
   const [errorKey, setErrorKey] = useState<string | null>(null);
-  /** The latest read wins; writes run one after the other. */
+  /** The latest read wins. */
   const readSeq = useRef(0);
-  const queue = useRef<Promise<void>>(Promise.resolve());
-  const dataRef = useRef<SheetData | null>(null);
+  const selected = useRef(initialCycle);
+  /** The data last read for each cycle: what a write of that cycle was made from. */
+  const known = useRef<Record<CycleKey, SheetData | null>>({ current: null, next: null });
 
   const read = useCallback(async (which: CycleKey) => {
     const seq = ++readSeq.current;
@@ -59,8 +61,9 @@ export function BudgetSheetScreen({
     if (now.status === "ready") {
       setCurrent({ firstDay: now.data.cycle.firstDay, weeks: now.data.cycle.weeks });
     }
-    dataRef.current = shown.status === "ready" ? shown.data : null;
-    setData(dataRef.current);
+    if (now.status === "ready") known.current.current = now.data;
+    if (next?.status === "ready") known.current.next = next.data;
+    setData(shown.status === "ready" ? shown.data : null);
     setProblems(checks);
     setStatus(shown.status);
   }, []);
@@ -69,6 +72,14 @@ export function BudgetSheetScreen({
     void read(cycle);
   }, [read, cycle]);
 
+  const [enqueue] = useState(() =>
+    createWriteQueue({
+      selected: () => selected.current,
+      data: (which) => known.current[which],
+      reread: read,
+    }),
+  );
+
   const show = (nextTab: SheetTab, nextCycle: CycleKey) => {
     setNote(null);
     setErrorKey(null);
@@ -76,33 +87,34 @@ export function BudgetSheetScreen({
     if (nextCycle !== cycle) {
       setStatus("loading");
       setOpenRows(new Set());
+      selected.current = nextCycle;
       setCycle(nextCycle);
     }
     window.history.replaceState(null, "", sheetPageUrl(nextTab, nextCycle));
   };
 
-  const write = (field: string, send: (before: SheetData) => Promise<WriteOutcome>) => {
+  const write = (
+    field: string,
+    send: (before: SheetData, which: CycleKey) => Promise<WriteOutcome>,
+  ) => {
     setPending((n) => n + 1);
-    queue.current = queue.current.then(async () => {
-      const before = dataRef.current;
-      if (before) {
-        const outcome = await send(before);
-        setNote(outcome.note);
-        setErrorKey(outcome.errorKey);
-        // Read again either way, so the fields show what the service stored.
-        await read(cycle);
+    void enqueue(cycle, send)
+      .then((done) => {
+        if (!done) return;
+        // The note belongs to the cycle it was written in; a refusal is always shown.
+        setNote(done.shown ? done.outcome.note : null);
+        setErrorKey(done.outcome.errorKey);
         setRevisions((prev) => ({ ...prev, [field]: (prev[field] ?? 0) + 1 }));
-      }
-      setPending((n) => n - 1);
-    });
+      })
+      .finally(() => setPending((n) => n - 1));
   };
 
   const onCycleWrite = (req: CycleWriteRequest, field: string) =>
-    write(field, (before) => writeCycle(req, cycle, before.cycle));
+    write(field, (before, which) => writeCycle(req, which, before.cycle));
 
   const onCategoryWrite = (req: CategoryWriteRequest, field: string) =>
-    write(field, async (before) => {
-      const outcome = await writeCategory(req, cycle, {
+    write(field, async (before, which) => {
+      const outcome = await writeCategory(req, which, {
         totalVnd: totals(before).totalVnd,
         rows: categoryLines(before),
       });

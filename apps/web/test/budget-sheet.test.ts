@@ -9,10 +9,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import en from "../locales/en.json";
 import vi_ from "../locales/vi.json";
-import { BudgetSheetView, type BudgetSheetViewProps } from "../components/budget-sheet-view";
+import {
+  BudgetSheetView,
+  TextField,
+  type BudgetSheetViewProps,
+} from "../components/budget-sheet-view";
 import {
   accountOptions,
   categoryLines,
+  createWriteQueue,
   cycleRange,
   loadChecks,
   loadSheet,
@@ -65,9 +70,16 @@ const row = (n: number, name: string, amount: number, account: string, priority 
   }).map(([field, value]) => ({ field, value, editable: true })),
 });
 
-const account = (entityId: string, name: string, bin: string, amount: number) => ({
+const account = (
+  entityId: string,
+  name: string,
+  bin: string,
+  amount: number,
+  kind = "spending",
+) => ({
   entityId,
   cells: [
+    { field: "kind", value: kind, editable: false },
     { field: "name", value: name, editable: false },
     { field: "bankBin", value: bin, editable: false },
   ],
@@ -218,6 +230,14 @@ describe("derived values", () => {
       unassigned: 1,
     });
   });
+  it("accepts 0 on a category of the penalty savings account only", () => {
+    const TP = id(3);
+    const accounts = [...data().accounts, account(TP, "Penalties", "970400", 0, "penalty_savings")];
+    const categories = [...data().categories, row(3, "Penalties", 0, TP)];
+    expect(totals(data({ accounts, categories })).categoriesOk).toBe(true);
+    const empty = [...data().categories, row(3, "Gifts", 0, SPEND)];
+    expect(totals(data({ categories: empty })).categoriesOk).toBe(false);
+  });
   it("names the bank of a listed BIN only", () => {
     expect(accountOptions(data()).map((o) => o.label)).toEqual([
       "Spending account · Vietcombank",
@@ -302,6 +322,66 @@ describe("writes", () => {
       refusal(409, code),
     );
     expect(out.errorKey).toBe(key);
+  });
+});
+
+describe("writes queued across a cycle switch", () => {
+  it("sends each to the cycle it was made in and re-reads the selected one", async () => {
+    let selected: "current" | "next" = "current";
+    const sent: string[] = [];
+    const reread: string[] = [];
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const push = createWriteQueue({
+      selected: () => selected,
+      data: (which) => (which === "current" ? data() : running()),
+      reread: async (which) => void reread.push(which),
+    });
+    const send = async (before: SheetData, which: string) => {
+      await gate;
+      sent.push(`${which}:${before.cycle.state}`);
+      return { note: null, errorKey: null };
+    };
+    const first = push("current", send);
+    const second = push("current", send);
+    selected = "next";
+    release();
+    expect((await first)?.shown).toBe(false);
+    await second;
+    expect(sent).toEqual(["current:draft", "current:draft"]);
+    expect(reread).toEqual(["next", "next"]);
+  });
+  it("keeps going after a write that throws", async () => {
+    const push = createWriteQueue({
+      selected: () => "current",
+      data: () => data(),
+      reread: async () => {},
+    });
+    const bad = push("current", async () => {
+      throw new Error("x");
+    });
+    const good = push("current", async () => ({ note: null, errorKey: null }));
+    await expect(bad).rejects.toThrow("x");
+    expect((await good)?.shown).toBe(true);
+  });
+});
+
+describe("leaving a field", () => {
+  const blur = (numeric: boolean, typed: string) => {
+    const onCommit = vi.fn();
+    const field = TextField({ value: "500", revision: 0, disabled: false, numeric, onCommit });
+    const target = { value: typed };
+    field.props.onBlur({ currentTarget: target });
+    return { onCommit, target };
+  };
+  it("does not write 0 for an emptied money field and shows the stored value", () => {
+    const { onCommit, target } = blur(true, "");
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(target.value).toBe("500");
+  });
+  it("writes a typed 0 and an emptied text field", () => {
+    expect(blur(true, "0").onCommit).toHaveBeenCalledWith("0");
+    expect(blur(false, "").onCommit).toHaveBeenCalledWith("");
   });
 });
 
