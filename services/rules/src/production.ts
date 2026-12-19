@@ -1,6 +1,6 @@
 import { servicePort, type AppConfig } from "@my-wife/config";
 import { jetstreamName, subject } from "@my-wife/service-kit";
-import { createBudgetReaders } from "./budget-readers";
+import { createBudgetReaders, createSigningGate } from "./budget-readers";
 import type { RulesDeps } from "./app";
 import type { RulesStores } from "./drizzle-stores";
 import { incidentDrainTarget } from "./event-streams";
@@ -33,6 +33,7 @@ export function createProductionDeps(opts: {
       budgetUrl: () => budgetUrl,
       warn: (msg, fields) => console.warn(JSON.stringify({ level: "warn", msg, ...fields })),
     }),
+    signingGate: createSigningGate({ budgetUrl: () => budgetUrl }),
     ...createUserSettingsReaders({ identityUrl: () => identityUrl }),
     readFaultSettings: createFaultSettingsReader({ identityUrl: () => identityUrl }),
     publish: (event) =>

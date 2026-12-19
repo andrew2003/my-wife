@@ -12,5 +12,5 @@ export * from "./reward";
 export * from "./evidence";
 export * from "./signed-cycle-lock";
 export { createFaultSettingsReader } from "./settings-reader";
-export { createBudgetReaders } from "./budget-readers";
+export { createBudgetReaders, createSigningGate } from "./budget-readers";
 export { createUserSettingsReaders } from "./user-settings";

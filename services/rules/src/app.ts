@@ -25,6 +25,8 @@ import {
   isPlaceholderSummary,
   createContractService,
   InMemoryContractStore,
+  SigningRefusedError,
+  type SigningGate,
   type ContractSettings,
   type ContractStore,
   type ContractSummary,
@@ -124,6 +126,8 @@ function parseAnswerBody(raw: unknown): AnswerFaultBody | null {
 export type RulesDeps = ServiceDeps & {
   publish?: (event: EventEnvelope) => void | Promise<void>;
   contractStore?: ContractStore;
+  /** `budget` checks the plan before a cycle is signed (ADR 0129). Without it none is checked. */
+  signingGate?: SigningGate;
   /** Tiers, weekly cap and unlock setting recorded at signing; registry defaults when absent. */
   readContractSettings?: (userId: string, cycleId?: string) => Promise<ContractSettings>;
   /**
@@ -221,8 +225,23 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
   });
 
   const contractStore = deps.contractStore ?? new InMemoryContractStore();
+  const cycleStore = deps.cycleContractStore ?? new InMemoryCycleContractStore();
+  const gate = deps.signingGate;
   const contracts = createContractService({
     store: contractStore,
+    gate: gate && {
+      // An opened cycle was approved by budget, so there is no draft plan left to check.
+      begin: async (userId, cycleId) =>
+        (await cycleStore.history(userId)).some((c) => c.cycleId === cycleId)
+          ? undefined
+          : gate.begin(userId, cycleId),
+      end: (userId, cycleId, contract) => gate.end(userId, cycleId, contract),
+    },
+    onGateError: (err) =>
+      app.log.warn(
+        { err: err instanceof Error ? err.message : "unknown" },
+        "signature not reported to budget; contract.signed carries it",
+      ),
     publish: deps.publish,
     now: deps.now ?? (() => new Date()),
     buildSummary: async (userId, cycleId) => {
@@ -276,7 +295,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
   });
 
   const cycleContracts = createCycleContractService({
-    store: deps.cycleContractStore ?? new InMemoryCycleContractStore(),
+    store: cycleStore,
     contracts: contractStore,
     readSettings:
       deps.readCycleSettings ??
@@ -989,7 +1008,15 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     if (!body.success) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
-    const { contract } = await contracts.sign(userId, body.data.cycleId);
+    let signed: Awaited<ReturnType<typeof contracts.sign>>;
+    try {
+      signed = await contracts.sign(userId, body.data.cycleId);
+    } catch (err) {
+      if (!(err instanceof SigningRefusedError)) throw err;
+      const { status, ...error } = err.refusal;
+      return reply.code(status).send({ ok: false, error });
+    }
+    const { contract } = signed;
     // The signature stands without this; `cycle.opened` or a repeated sign applies it again.
     await deps.applyPendingTerms?.(userId, body.data.cycleId).catch((err: unknown) => {
       app.log.warn(

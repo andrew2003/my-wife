@@ -166,6 +166,31 @@ export function buildContractSummary(input: {
   };
 }
 
+/** Why a cycle must not be signed, with the status to answer (ADR 0129). */
+export type SigningRefusal = {
+  status: number;
+  code: string;
+  details?: Record<string, unknown>;
+};
+
+/** `budget` checks and locks a plan before its contract is stored. */
+export type SigningGate = {
+  /** A failed read throws: nothing is signed unchecked. */
+  begin(userId: string, cycleId: string): Promise<SigningRefusal | undefined>;
+  /** `contract` is undefined when nothing was stored. */
+  end(
+    userId: string,
+    cycleId: string,
+    contract: { id: string; signedAt: string } | undefined,
+  ): Promise<void>;
+};
+
+export class SigningRefusedError extends Error {
+  constructor(readonly refusal: SigningRefusal) {
+    super(refusal.code);
+  }
+}
+
 export type ContractServiceDeps = {
   store: ContractStore;
   publish?: (event: EventEnvelope) => void | Promise<void>;
@@ -176,6 +201,8 @@ export type ContractServiceDeps = {
   /** A failed read throws, as for the summary. */
   buildTerms?: (userId: string, cycleId: string) => Awaitable<SignedTerms>;
   onPublishError?: (err: unknown) => void;
+  gate?: SigningGate;
+  onGateError?: (err: unknown) => void;
 };
 
 export function createContractService(deps: ContractServiceDeps) {
@@ -204,16 +231,21 @@ export function createContractService(deps: ContractServiceDeps) {
     }
   }
 
-  async function sign(
-    userId: string,
-    cycleId: string,
-  ): Promise<{ contract: CommitmentContract; alreadySigned: boolean }> {
-    const existing = await deps.store.findSigned(userId, cycleId);
-    if (existing) {
-      const owed = await deps.store.claimOwedEvent(userId, cycleId);
-      if (owed) await emit(userId, owed);
-      return { contract: existing, alreadySigned: true };
+  /** The signature stands without this report: `contract.signed` carries it as well. */
+  async function report(userId: string, cycleId: string, contract?: CommitmentContract) {
+    try {
+      await deps.gate?.end(
+        userId,
+        cycleId,
+        contract && { id: contract.id, signedAt: contract.signedAt },
+      );
+    } catch (err) {
+      deps.onGateError?.(err);
     }
+  }
+
+  /** Stores the contract unless another request stored one meanwhile (undefined then). */
+  async function store(userId: string, cycleId: string): Promise<CommitmentContract | undefined> {
     const contract: CommitmentContract = {
       id: newId(),
       cycleId,
@@ -222,8 +254,30 @@ export function createContractService(deps: ContractServiceDeps) {
       summary: await buildSummary(userId, cycleId),
     };
     const terms = await deps.buildTerms?.(userId, cycleId);
+    return (await deps.store.save(userId, contract, terms)) ? contract : undefined;
+  }
+
+  async function sign(
+    userId: string,
+    cycleId: string,
+  ): Promise<{ contract: CommitmentContract; alreadySigned: boolean }> {
+    const existing = await deps.store.findSigned(userId, cycleId);
+    if (existing) {
+      await report(userId, cycleId, existing);
+      const owed = await deps.store.claimOwedEvent(userId, cycleId);
+      if (owed) await emit(userId, owed);
+      return { contract: existing, alreadySigned: true };
+    }
+    const refusal = await deps.gate?.begin(userId, cycleId);
+    if (refusal) throw new SigningRefusedError(refusal);
+    let contract: CommitmentContract | undefined;
+    try {
+      contract = await store(userId, cycleId);
+    } finally {
+      await report(userId, cycleId, contract);
+    }
     // Another request signed meanwhile: answer with its contract.
-    if (!(await deps.store.save(userId, contract, terms))) return sign(userId, cycleId);
+    if (!contract) return sign(userId, cycleId);
     const claimed = await deps.store.claimOwedEvent(userId, cycleId);
     if (claimed) await emit(userId, claimed);
     return { contract, alreadySigned: false };
