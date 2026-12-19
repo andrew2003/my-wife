@@ -95,6 +95,7 @@ import {
   type RoutineDef,
   type RoutineDefStore,
 } from "./routine-defs";
+import type { RoutinePersistence } from "./routine-persistence";
 import { createMemoryHabitStore, runTaperingReview, type HabitStore } from "./routine-tapering";
 import {
   buildStarterRoutines,
@@ -170,6 +171,8 @@ export type ScheduleDeps = ServiceDeps & {
   routineStore?: RoutineStore;
   /** Per-user routines (name, time, lead, commit settings); in memory for now. */
   routineDefStore?: RoutineDefStore;
+  /** Set together with durable routine stores, which must be loaded before they are read. */
+  routinePersistence?: RoutinePersistence;
   /** Regular-day flags for routine tapering; in memory for now. */
   habitStore?: HabitStore;
   /** How long a routine tapering proposal stays open; defaults to one week. */
@@ -233,8 +236,11 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const routineDefs = deps.routineDefStore ?? createMemoryRoutineDefStore();
   const baseSettings = deps.readSettings ?? defaultReader;
   /** The routines a user edited are laid over their settings (`routine.commit.<routine>` etc.). */
-  const readSettings = async (userId: string): Promise<Record<string, unknown>> =>
-    overlayRoutineSettings(await baseSettings(userId), routineDefs.list(userId), now());
+  const readSettings = async (userId: string): Promise<Record<string, unknown>> => {
+    const base = await baseSettings(userId);
+    await deps.routinePersistence?.load(userId);
+    return overlayRoutineSettings(base, routineDefs.list(userId), now());
+  };
   const ledgers = deps.ledgerStore ?? createMemoryLedgerStore();
   const plan: PlanDeps = {
     store: deps.planStore ?? createMemoryPlanStore(),
@@ -739,6 +745,21 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     }
     return { checked: users.length, failed };
   });
+  const { routinePersistence } = deps;
+  if (routinePersistence) {
+    const routineUser = (req: { url: string; headers: Parameters<typeof userOf>[0] }) =>
+      req.url.startsWith("/routines") ? userOf(req.headers) : undefined;
+    app.addHook("preHandler", async (req) => {
+      const userId = routineUser(req);
+      if (userId) await routinePersistence.load(userId);
+    });
+    // No success is answered before the change is durable.
+    app.addHook("onSend", async (req, _reply, payload) => {
+      const userId = routineUser(req);
+      if (userId) await routinePersistence.flush(userId);
+      return payload;
+    });
+  }
   // A change to a task resolves or raises its item by the next read (spec 31, section 4).
   app.addHook("onSend", async (req, reply, payload) => {
     const userId = userOf(req.headers);
