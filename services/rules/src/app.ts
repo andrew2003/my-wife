@@ -9,6 +9,9 @@ import {
   type EventEnvelope,
   type EventPayload,
   type FaultType,
+  RuleTermsCycleSchema,
+  type RuleTerms,
+  type RuleTermsCycle,
 } from "@my-wife/contracts";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import {
@@ -72,7 +75,11 @@ import {
 } from "./weekly-fault-penalty";
 import { CycleNotFoundError } from "./budget-readers";
 import { buildWeeklyPenaltyRows } from "./weekly-penalty-rows";
-import { DEFAULT_WEEKLY_PENALTY_SETTINGS, type WeeklyPenaltySettings } from "./weekly-penalty";
+import {
+  DEFAULT_WEEKLY_PENALTY_SETTINGS,
+  previewPenalty,
+  type WeeklyPenaltySettings,
+} from "./weekly-penalty";
 import { defaultWeekClose } from "./fault-lifecycle";
 import {
   computeRewardProgress,
@@ -124,6 +131,11 @@ export type RulesDeps = ServiceDeps & {
    * Identity does nothing unless that cycle is signed and current, so it is safe to repeat.
    */
   applyPendingTerms?: (userId: string, cycleId: string) => Promise<void>;
+  /**
+   * The rule terms of a cycle for the penalty preview (identity, ADR 0127); null when there is no
+   * next draft. Without it no preview is computed.
+   */
+  readRuleTerms?: (userId: string, cycle: RuleTermsCycle) => Promise<RuleTerms | null>;
   /** The default unlock date of penalty savings (budget); unrecorded when absent. */
   readDefaultSavingsUnlock?: (
     userId: string,
@@ -598,6 +610,35 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       weekFirstDay: p.weekFirstDay ?? null,
     }));
     return { ok: true, data: { penalties, suspendedTotalVnd } };
+  });
+
+  // The calculator of the budget sheet: a hypothetical week under the terms of one cycle.
+  app.get("/penalties/preview", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const query = req.query as { points?: unknown; cycle?: unknown };
+    const cycle = RuleTermsCycleSchema.safeParse(query.cycle ?? "current");
+    const points =
+      typeof query.points === "string" && /^\d+$/.test(query.points) ? Number(query.points) : NaN;
+    if (!cycle.success || !Number.isSafeInteger(points)) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const unavailable = () =>
+      reply.code(503).send({ ok: false, error: { code: "rules.terms_unavailable" } });
+    if (!deps.readRuleTerms) return unavailable();
+    let terms: RuleTerms | null;
+    try {
+      terms = await deps.readRuleTerms(userId, cycle.data);
+    } catch (err) {
+      req.log.warn({ err: (err as Error).message }, "rule terms unavailable");
+      return unavailable();
+    }
+    if (!terms) {
+      return reply.code(404).send({ ok: false, error: { code: "rules.no_next_draft" } });
+    }
+    return { ok: true, data: previewPenalty(points, terms) };
   });
 
   // One row per closed week with its final result, newest first, and the paid total of the

@@ -310,6 +310,23 @@ describe("derived values", () => {
     ["bank_account_missing", {}, "No bank accounts yet."],
     ["penalty_savings_account_missing", {}, "no “Penalty savings” account"],
     ["account_mail_unconfirmed", { account: "Bills" }, "“Bills” has no bank email set up"],
+    ["penalty_tiers_missing", {}, "no penalty tier yet"],
+    ["penalty_tier_points_invalid", { tier: 1 }, "tier 1: fault points must be 1 or more"],
+    ["penalty_tier_amount_invalid", { tier: 2 }, "tier 2: the penalty must be above zero"],
+    [
+      "penalty_tier_points_not_ascending",
+      { tier: 3, previous: 2 },
+      "tier 3 must have more points than tier 2",
+    ],
+    [
+      "penalty_tier_amount_descending",
+      { tier: 3, previous: 2 },
+      "tier 3 cannot charge less than tier 2",
+    ],
+    ["weekly_cap_zero", {}, "cap must be above zero"],
+    ["reward_streak_invalid", {}, "must be 1 day or more"],
+    ["reward_amount_zero", {}, "reward unlocked must be above zero"],
+    ["penalty_savings_unlock_missing", {}, "No unlock condition is set"],
   ] as const)("words the problem %s", (code, params, expected) => {
     const problem: PlanProblem = {
       code,

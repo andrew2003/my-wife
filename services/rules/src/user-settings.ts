@@ -3,7 +3,13 @@
  * read throws, so the event stays queued and is redelivered; defaults are never used in place of
  * a value the user may have changed. A missing or invalid value falls back to the registry default.
  */
-import { SETTINGS, type SettingKey } from "@my-wife/contracts";
+import {
+  RuleTermsSchema,
+  SETTINGS,
+  type RuleTerms,
+  type RuleTermsCycle,
+  type SettingKey,
+} from "@my-wife/contracts";
 import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
 import type { ContractSettings } from "./contract";
 import type { PenaltySettings } from "./penalty";
@@ -23,6 +29,8 @@ export type UserSettingsReaders = {
   readContractSettings: (userId: string, cycleId?: string) => Promise<ContractSettings>;
   /** Asks identity to put the values written for this signed cycle in force (ADR 0127). */
   applyPendingTerms: (userId: string, cycleId: string) => Promise<void>;
+  /** The rule terms of a cycle (ADR 0127); null when there is no next draft. */
+  readRuleTerms: (userId: string, cycle: RuleTermsCycle) => Promise<RuleTerms | null>;
 };
 
 export function createUserSettingsReaders(opts: {
@@ -79,6 +87,21 @@ export function createUserSettingsReaders(opts: {
         thresholds: pick(all, "fault.thresholds"),
         weeklyCapVnd: pick(all, "penalty.weekly_cap_vnd"),
       };
+    },
+    readRuleTerms: async (userId, cycle) => {
+      const res = await fetchWithPolicy(
+        `${opts.identityUrl()}/settings/rule-terms?cycle=${cycle}`,
+        { headers: { "x-user-id": userId } },
+        { idempotent: true, fetchFn: opts.fetchFn },
+      );
+      const body = (await res.json().catch(() => null)) as {
+        data?: { terms?: unknown };
+        error?: { code?: string };
+      } | null;
+      if (res.status === 404 && body?.error?.code === "identity.no_next_draft") return null;
+      const terms = RuleTermsSchema.safeParse(res.ok ? body?.data?.terms : undefined);
+      if (!terms.success) throw new Error(`identity rule terms unavailable (${res.status})`);
+      return terms.data;
     },
     applyPendingTerms: async (userId, cycleId) => {
       const res = await fetchWithPolicy(

@@ -62,6 +62,7 @@ import {
   AnswerBalanceGapResponseSchema,
   ConfirmTemplateResponseSchema,
   ConfirmTemplateRequestSchema,
+  PenaltyPreviewResponseSchema,
   PlanChecksResponseSchema,
   NextCycleDraftResponseSchema,
   ConsentGrantResponseSchema,
@@ -1260,8 +1261,15 @@ const WEB_ROUTES: WebRoute[] = [
     ],
   }),
   r("GET", "/api/budget/plan/checks?cycle=next", "budget", PlanChecksResponseSchema, {
-    ok: true,
-    problems: [],
+    ok: false,
+    problems: [
+      {
+        code: "penalty_tier_amount_descending",
+        messageKey: "budget.plan_check.penalty_tier_amount_descending",
+        params: { tier: 2, previous: 1 },
+        link: { tab: "rules", entityId: null, field: "tiers" },
+      },
+    ],
   }),
   r("GET", "/api/budget/sheet", "budget", BudgetSheetResponseSchema, {
     cycle: SHEET_CYCLE,
@@ -1555,6 +1563,20 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/penalties", "rules", ListPenaltiesResponseSchema, {
     penalties: [],
     suspendedTotalVnd: 0,
+  }),
+  r("GET", "/api/penalties/preview?points=7", "rules", PenaltyPreviewResponseSchema, {
+    tierPoints: 6,
+    penaltyVnd: 100_000,
+    paidVnd: 100_000,
+    carriedVnd: 0,
+    firstCategoryId: null,
+  }),
+  r("GET", "/api/penalties/preview?points=12&cycle=next", "rules", PenaltyPreviewResponseSchema, {
+    tierPoints: 10,
+    penaltyVnd: 200_000,
+    paidVnd: 150_000,
+    carriedVnd: 50_000,
+    firstCategoryId: "cat-1",
   }),
   r("GET", "/api/penalties/weeks", "rules", WeeklyPenaltiesResponseSchema, {
     weeks: [

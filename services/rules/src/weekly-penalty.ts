@@ -1,4 +1,5 @@
-import { SETTINGS } from "@my-wife/contracts";
+import { SETTINGS, type PenaltyPreview, type RuleTerms } from "@my-wife/contracts";
+import { tierReached } from "./weekly-penalty-rows";
 
 export type PenaltyThreshold = { points: number; amountVnd: number };
 
@@ -53,4 +54,25 @@ export function computeWeeklyPenalty(
   const total = rawPenaltyVnd + carried;
   const issuedVnd = Math.min(total, cap);
   return { rawPenaltyVnd, issuedVnd, carryOutVnd: total - issuedVnd };
+}
+
+/**
+ * Pure: what `points` recorded in one week would cost under the rule terms of a cycle, with no
+ * carried debt. The first category is the first of the deduction order, when anything is paid.
+ */
+export function previewPenalty(
+  points: number,
+  terms: Pick<RuleTerms, "tiers" | "weeklyCapVnd" | "deductionOrder">,
+): PenaltyPreview {
+  const { rawPenaltyVnd, issuedVnd, carryOutVnd } = computeWeeklyPenalty(
+    { points, carriedDebtVnd: 0 },
+    { thresholds: terms.tiers, weeklyCapVnd: terms.weeklyCapVnd },
+  );
+  return {
+    tierPoints: tierReached(points, terms.tiers),
+    penaltyVnd: rawPenaltyVnd,
+    paidVnd: issuedVnd,
+    carriedVnd: carryOutVnd,
+    firstCategoryId: issuedVnd > 0 ? (terms.deductionOrder[0] ?? null) : null,
+  };
 }

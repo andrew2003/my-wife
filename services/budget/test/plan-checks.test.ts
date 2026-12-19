@@ -188,7 +188,7 @@ describe("validatePlan", () => {
       mutate: (r) => {
         for (const c of r.categories) if (c.priority === "want") c.priority = "need";
       },
-      expected: [{ code: "no_want_category", tab: "rules", field: "wantDeductionOrder" }],
+      expected: [{ code: "no_want_category", tab: "categories", field: "priority" }],
     },
     {
       name: "a penalty savings account managing a category",

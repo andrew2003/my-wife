@@ -201,6 +201,25 @@ export type RewardProgress = z.infer<typeof RewardProgressSchema>;
 export const RewardsResponseSchema = okOrError(RewardProgressSchema);
 
 /**
+ * `GET /penalties/preview?points=&cycle=current|next`: what a week with `points` fault points would
+ * cost under the rule terms of that cycle, with no carried debt. `tierPoints` and
+ * `firstCategoryId` are null when no tier is reached; `firstCategoryId` is also null when nothing
+ * is paid or the cycle has no category to deduct from. Nothing is recorded.
+ */
+export const PenaltyPreviewSchema = z.object({
+  tierPoints: z.number().int().positive().nullable(),
+  /** Amount of the tier reached, before the weekly cap. */
+  penaltyVnd: NonNegativeVndSchema,
+  /** What is paid under the weekly cap. */
+  paidVnd: NonNegativeVndSchema,
+  /** The excess over the cap, carried to the next week. */
+  carriedVnd: NonNegativeVndSchema,
+  firstCategoryId: IdSchema.nullable(),
+});
+export type PenaltyPreview = z.infer<typeof PenaltyPreviewSchema>;
+export const PenaltyPreviewResponseSchema = okOrError(PenaltyPreviewSchema);
+
+/**
  * `GET /penalties/weeks`: one row per closed week with a final result, newest week first, and the
  * paid total for the penalty savings fund tile. A week with no penalty has `status` `none`.
  * `tierPoints` is the points of the highest tier reached (null below the first tier);
