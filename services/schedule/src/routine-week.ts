@@ -5,6 +5,8 @@ import type { SleepStore } from "./sleep";
 import type { WakeStore } from "./wake";
 
 const MINUTE_MS = 60_000;
+/** A night counts as over this long after bedtime; the sleep job ignores later arrivals too. */
+const NIGHT_SPAN_MS = 12 * 60 * MINUTE_MS;
 
 export type WeekMark = "kept" | "late" | "none";
 
@@ -35,7 +37,11 @@ export interface WeekFacts {
 }
 
 function dayParts(date: string) {
-  return { y: Number(date.slice(0, 4)), mo: Number(date.slice(5, 7)), d: Number(date.slice(8, 10)) };
+  return {
+    y: Number(date.slice(0, 4)),
+    mo: Number(date.slice(5, 7)),
+    d: Number(date.slice(8, 10)),
+  };
 }
 
 /**
@@ -65,7 +71,7 @@ export function dayOutcome(
     const night = facts.sleepStore.get(def.userId, date);
     if (!night) return "none";
     if (night.bedtimeMissedAt || night.state === "late" || night.state === "missed") return "late";
-    return nowMs >= Date.parse(night.bedtimeAt) + 12 * 60 * MINUTE_MS ? "on_time" : "none";
+    return nowMs >= Date.parse(night.bedtimeAt) + NIGHT_SPAN_MS ? "on_time" : "none";
   }
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const { y, mo, d } = dayParts(date);

@@ -57,7 +57,15 @@ async function setup(settings: Record<string, unknown> = {}) {
       payload: { routineId: "lunch" },
     });
   };
-  return { app, wakeStore, sleepStore, list, marks, checkin, setNow: (i: string) => void (clock = i) };
+  return {
+    app,
+    wakeStore,
+    sleepStore,
+    list,
+    marks,
+    checkin,
+    setNow: (i: string) => void (clock = i),
+  };
 }
 
 const LUNCH_COMMIT = { "routine.meals.level": "commit" };
@@ -67,7 +75,13 @@ describe("week strip on GET /routines", () => {
     const { list } = await setup();
     const r = (await list())[0]!;
     expect(r.week.map((w: any) => w.date)).toEqual([
-      "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29",
+      "2026-11-23",
+      "2026-11-24",
+      "2026-11-25",
+      "2026-11-26",
+      "2026-11-27",
+      "2026-11-28",
+      "2026-11-29",
     ]);
   });
 
@@ -99,11 +113,23 @@ describe("week strip on GET /routines", () => {
       "routine.wake.level": "commit",
       "routine.wake_grace_minutes": 10,
     });
-    const put = (day: string, wakeAt: string, receivedAt: string | null, grade: any, state: any) => {
+    const put = (
+      day: string,
+      wakeAt: string,
+      receivedAt: string | null,
+      grade: any,
+      state: any,
+    ) => {
       const c: WakeChallenge = {
-        challengeId: `c-${day}`, userId: "u1", wakeAt, sentAt: wakeAt, challengeKey: "k",
+        challengeId: `c-${day}`,
+        userId: "u1",
+        wakeAt,
+        sentAt: wakeAt,
+        challengeKey: "k",
         windowEndsAt: new Date(Date.parse(wakeAt) + 30 * 60_000).toISOString(),
-        state, receivedAt, grade,
+        state,
+        receivedAt,
+        grade,
       };
       wakeStore.put(c);
       wakeStore.putDay("u1", day, c.challengeId);
@@ -119,13 +145,45 @@ describe("week strip on GET /routines", () => {
     const { sleepStore, marks } = await setup({ "routine.sleep.level": "commit" });
     const night = (nightDate: string, extra: object) =>
       sleepStore.put({
-        userId: "u1", nightDate, state: "sleeping", bedtimeAt: `${nightDate}T15:00:00.000Z`,
-        remindedAt: null, ...extra,
+        userId: "u1",
+        nightDate,
+        state: "sleeping",
+        bedtimeAt: `${nightDate}T15:00:00.000Z`,
+        remindedAt: null,
+        ...extra,
       });
     night("2026-11-23", {});
     night("2026-11-24", { bedtimeMissedAt: "2026-11-24T16:00:00.000Z" });
     const m = await marks("sleep");
     expect(m.slice(0, 2)).toEqual(["kept", "late"]);
     expect(m[3]).toBe("none");
+  });
+
+  it("marks a check-in exactly at the deadline kept and one minute after late", async () => {
+    // Lunch window ends 13:30 local; grace default applies, so read it back from the routine.
+    const { list, checkin } = await setup(LUNCH_COMMIT);
+    const grace = (await list()).find((r) => r.id === "lunch")!.commit.graceMinutes as number;
+    const deadline = Date.parse("2026-11-23T06:30:00.000Z") + grace * 60_000;
+    await checkin(new Date(deadline).toISOString());
+    await checkin(new Date(deadline + 24 * 3600_000 + 60_000).toISOString());
+    const m = (await list()).find((r) => r.id === "lunch")!.week.map((w: any) => w.mark);
+    expect(m.slice(0, 2)).toEqual(["kept", "late"]);
+  });
+
+  it("marks a graded failed wake photo late", async () => {
+    const { wakeStore, marks } = await setup({ "routine.wake.level": "commit" });
+    wakeStore.put({
+      challengeId: "f1",
+      userId: "u1",
+      wakeAt: "2026-11-22T23:00:00.000Z",
+      sentAt: "2026-11-22T23:00:00.000Z",
+      challengeKey: "k",
+      windowEndsAt: "2026-11-22T23:30:00.000Z",
+      state: "graded",
+      receivedAt: "2026-11-22T23:02:00.000Z",
+      grade: "fail",
+    });
+    wakeStore.putDay("u1", "2026-11-23", "f1");
+    expect((await marks("wake"))[0]).toBe("late");
   });
 });

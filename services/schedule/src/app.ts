@@ -1194,7 +1194,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       commit: { method: c.method, graceMinutes: c.graceMinutes, faultWeight: c.weight },
     };
     routineDefs.put(def);
-    return { ok: true, data: { routine: routineView(routineDeps.store, def, raw, at, weekFacts()) } };
+    return {
+      ok: true,
+      data: { routine: routineView(routineDeps.store, def, raw, at, weekFacts()) },
+    };
   });
   app.put("/routines/:id", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1230,7 +1233,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     }
     routineDefs.put(def);
     const fresh = await routineDeps.readSettings(userId);
-    return { ok: true, data: { routine: routineView(routineDeps.store, def, fresh, at, weekFacts()) } };
+    return {
+      ok: true,
+      data: { routine: routineView(routineDeps.store, def, fresh, at, weekFacts()) },
+    };
   });
   /** A routine below `commit` goes at once; a committed one stays until next week (lowering rule). */
   app.delete("/routines/:id", async (req, reply) => {
