@@ -788,11 +788,11 @@ Regions, top to bottom: heading "Messages" (`vi` "Tin nhắn") with the filter g
 | Send a sticker (shown on the right, the bot answers) | none | no route takes a sticker | ai, notify | Q (Q-B) |
 | Companion bubble | `POST /api/ai/remarks` with `screen: "inbox"`, no facts | `RemarkRequestSchema`, `RemarkResponseSchema` | ai | R (B-108): the demo remark provider has no `inbox` sentence |
 | Loading and error states (not drawn) | same as the thread | none | web | LOCAL; inside the conversation area, as To do: one muted line, and one `role="alert"` line with retry; a failed send keeps the draft and shows an alert line above the composer |
-| Demo seed of the artboard values | `pnpm demo:reset` | none | dev-runner | F (B-109) |
+| Demo seed of the artboard values | `pnpm demo:reset` | none | dev-runner | DONE (B-109) |
 
 Route-contract test (`services/gateway/test/route-contract.test.ts`): `GET /api/notify/inbox` (sample with `items: []` only) and `POST /api/notify/questions/answer` validate; `POST /api/chat/message` is a forward-only entry; `GET /api/notify/commands/suggest` has its full schema entry (B-106). The builder's PR must add one full inbox sample item with an open question and give `POST /api/chat/message` its request and response schemas.
 
-Demo seed today (`apps/dev-runner/src/main.ts`): only the budget category question of the open unknown 40.000 ₫ expense reaches the inbox (the seeded `ask.budget_category` is replayed when the runner is up, so its `createdAt` is the start time, not 08:05). The 06:32 wake-up, the 07:00 morning digest, the 08:05 user message and the 08:50 late-task reminder are not seeded.
+Demo seed (`apps/dev-runner/src/demo-inbox.ts`, B-109): the 06:32 wake-up, the 07:00 morning digest, the 08:05 user message and the 08:50 late-task reminder are added to the notify inbox; the budget category question is replayed with the notify clock pinned to 08:05 and narrowed to the three drawn categories; every bot message is marked as delivered to Telegram.
 
 ## To do (`/todo`)
 

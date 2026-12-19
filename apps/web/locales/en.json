@@ -1878,5 +1878,8 @@
   "budget.unusual.loading": "Loading unusual transactions...",
   "budget.unusual.empty": "No unusual transactions to handle.",
   "budget.unusual.error": "Could not load unusual transactions.",
-  "budget.unusual.retry": "Try again"
+  "budget.unusual.retry": "Try again",
+  "notify.demo.wake_up": "Honey, you woke up at {time}. I graded your photo.",
+  "notify.demo.morning_digest": "Honey, you have {count} tasks today, a deep work block at {time} and {amount} left this week.",
+  "notify.demo.task_late": "Honey, {task} is {minutes} minutes late."
 }

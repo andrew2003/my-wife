@@ -1878,5 +1878,8 @@
   "budget.unusual.loading": "Đang tải giao dịch bất thường...",
   "budget.unusual.empty": "Không có giao dịch bất thường nào cần xử lý.",
   "budget.unusual.error": "Chưa tải được giao dịch bất thường.",
-  "budget.unusual.retry": "Thử lại"
+  "budget.unusual.retry": "Thử lại",
+  "notify.demo.wake_up": "Anh yêu dậy lúc {time} rồi nha, em chấm ảnh xong rồi.",
+  "notify.demo.morning_digest": "Hôm nay anh có {count} việc, khối làm việc sâu lúc {time}, tuần này còn {amount}.",
+  "notify.demo.task_late": "Anh ơi, việc {task} trễ {minutes} phút rồi."
 }
