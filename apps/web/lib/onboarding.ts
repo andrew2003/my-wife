@@ -2,8 +2,6 @@ import {
   GetSettingsResponseSchema,
   SETTINGS,
   SetupProgressResponseSchema,
-  type BudgetCategory,
-  type BudgetCycle,
   type CompleteOnboardingStepRequestSchema,
   type OnboardingStepSchema,
   type SettingKey,
@@ -115,7 +113,7 @@ const STEP_ITEMS: Record<number, readonly OnboardingStep[]> = {
   1: ["tour"],
   2: ["qa_templates"],
   3: ["connect_channel", "llm_key", "time_zone", "notifications_camera_install", "do_not_disturb"],
-  4: ["receipt_email_commitment", "forwarding_confirmation", "mail_forwarding"],
+  4: ["receipt_email_commitment", "bank_accounts", "forwarding_confirmation", "mail_forwarding"],
   5: ["sign_contract"],
 };
 const STEP_NUMBERS = [1, 2, 3, 4, 5] as const;
@@ -241,35 +239,4 @@ export async function submitQuestions(
   return (await completeStep("qa_templates", skipped, doFetch))
     ? { ok: true }
     : { ok: false, errorKey: "onboarding.error.save" };
-}
-
-/** What `GET /budget/sample-cycle` returns, as far as the contract summary shows it. */
-export interface SampleCycle {
-  cycle: Pick<BudgetCycle, "id" | "weeks" | "firstDay">;
-  categories: Pick<BudgetCategory, "id" | "name" | "shortCode" | "cycleLimitVnd">[];
-}
-
-export interface SampleCycleDeps {
-  fetch?: FetchLike;
-  sleep?: (ms: number) => Promise<void>;
-  /** How many times the draft is read while budget generates it from the step event. */
-  attempts?: number;
-}
-
-const DEFAULT_ATTEMPTS = 8;
-const RETRY_DELAY_MS = 1000;
-
-/** The first cycle draft the contract is signed for. */
-export async function loadSampleCycle(deps: SampleCycleDeps = {}): Promise<SampleCycle | null> {
-  const doFetch = deps.fetch ?? fetch;
-  const sleep = deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
-  for (let i = 0; i < (deps.attempts ?? DEFAULT_ATTEMPTS); i++) {
-    if (i > 0) await sleep(RETRY_DELAY_MS);
-    const body = (await read(doFetch, "/api/budget/sample-cycle")) as {
-      ok?: boolean;
-      data?: SampleCycle;
-    } | null;
-    if (body?.ok && body.data) return body.data;
-  }
-  return null;
 }

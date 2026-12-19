@@ -1,13 +1,10 @@
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "../components/app-shell";
 import { artDirectory } from "../lib/art";
 import { guardRedirect, SETUP_PATH } from "../lib/auth-guard";
-import { resolveGatewayUrl } from "../lib/gateway-url.mjs";
 import { translate } from "../lib/i18n";
 import { getRequestContext, getRequestLocale } from "../lib/request-context";
-import { fetchContractSigned, SESSION_COOKIE } from "../lib/session";
 import { DEFAULT_SKIN, themeColors } from "../lib/theme";
 import "./fonts.css";
 import "./tokens.css";
@@ -49,14 +46,7 @@ export const dynamic = "force-dynamic";
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const { locale, user, appearance, path } = await getRequestContext();
-  const signed =
-    user?.state === "onboarding"
-      ? await fetchContractSigned(
-          (await cookies()).get(SESSION_COOKIE)?.value,
-          resolveGatewayUrl(process.env),
-        )
-      : false;
-  const target = guardRedirect(path, user, signed);
+  const target = guardRedirect(path, user);
   if (target) redirect(target);
   // First-time setup has its own header and aside, and is always navy (Q-0025).
   const shell = path === SETUP_PATH ? null : user;

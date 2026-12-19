@@ -29,6 +29,7 @@ const base: OnboardingWizardViewProps = {
   alert: null,
   contract: null,
   connections: null,
+  mail: null,
   onStep: noop,
   onLanguage: noop,
   onChange: noop,
@@ -169,7 +170,6 @@ describe.each(["vi", "en"] as const)("setup screen (%s)", (locale) => {
   it("step 3: the connections card, then Back and Continue, with no Skip", () => {
     const html = render({ step: 3, connections: createElement("p", null, "CONNECT") });
     inOrder(html, ["<section", "CONNECT", t("onboarding.back"), t("onboarding.continue")]);
-    expect(html).not.toContain(t("onboarding.comingSoon"));
     expect(button(html, t("onboarding.skip"))).toBeUndefined();
   });
 
@@ -179,13 +179,16 @@ describe.each(["vi", "en"] as const)("setup screen (%s)", (locale) => {
     expect(button(html, t("onboarding.continue"))).toBeUndefined();
   });
 
-  it("step 4: coming soon, required items left, Continue not blocked", () => {
-    const html = render({ step: 4, missingLeft: 2 });
-    expect(html).toContain(t("onboarding.comingSoon"));
-    expect(html).toContain(t("onboarding.requiredLeft").replace("{count}", "2"));
-    expect(button(html, t("onboarding.continue"))).toBeDefined();
+  it("step 4: the bank mail card, then Back, with no Skip", () => {
+    const html = render({ step: 4, mail: createElement("p", null, "MAIL") });
+    inOrder(html, ["<section", "MAIL", t("onboarding.back"), t("onboarding.continue")]);
     expect(button(html, t("onboarding.skip"))).toBeUndefined();
-    expect(button(html, t("onboarding.back"))).toBeDefined();
+  });
+
+  it("step 4: hides Continue while a required item is open", () => {
+    const html = render({ step: 4, missingLeft: 2 });
+    expect(html).toContain(t("onboarding.requiredLeft").replace("{count}", "2"));
+    expect(button(html, t("onboarding.continue"))).toBeUndefined();
   });
 
   it("step 5: the contract sits inside the section, with Back only", () => {

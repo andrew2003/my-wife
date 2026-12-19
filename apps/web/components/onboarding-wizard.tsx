@@ -2,12 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { signContract } from "../lib/contract";
 import { translate, type Locale } from "../lib/i18n";
 import {
   completeStep,
   doneSteps,
-  loadSampleCycle,
   loadSetup,
   missingCount,
   pickLanguage,
@@ -17,7 +15,6 @@ import {
   submitQuestions,
   type FormValues,
   type QuestionKey,
-  type SampleCycle,
   type SettingValues,
   type SetupProgress,
 } from "../lib/onboarding";
@@ -25,14 +22,15 @@ import { formatVnd } from "../lib/money-input";
 import { readCalendarReturn } from "../lib/onboarding-connect";
 import { LOCALE_COOKIE } from "../lib/session";
 import type { Mode } from "../lib/theme";
-import { ContractSigningView } from "./contract-signing-view";
 import {
   OnboardingWizardView,
   type SetupPending,
   type SetupStatus,
 } from "./onboarding-wizard-view";
-import { ScreenState, stateKeys } from "./screen-state";
 import { SetupConnectionsView } from "./setup-connections-view";
+import { SetupMailView } from "./setup-mail-view";
+import { SetupSignScreen } from "./setup-sign-screen";
+import { useBankMail } from "./use-bank-mail";
 import { useConnections } from "./use-connections";
 
 interface Failure {
@@ -101,6 +99,14 @@ export function OnboardingWizard(props: {
     googleReturn,
   });
 
+  const mail = useBankMail({
+    active: status === "ready" && step === 4,
+    email: props.email,
+    items: progress?.items ?? [],
+    firstBank: values["budget.first_account_bank"],
+    refresh,
+  });
+
   const open = (next: number) => {
     if (pending) return;
     setFailure(null);
@@ -167,7 +173,15 @@ export function OnboardingWizard(props: {
       email={props.email}
       mode={props.mode}
       artAvailable={props.artAvailable}
-      status={status === "ready" && step === 3 ? connections.status : status}
+      status={
+        status !== "ready"
+          ? status
+          : step === 3
+            ? connections.status
+            : step === 4
+              ? mail.status
+              : status
+      }
       step={step}
       done={doneSteps(progress?.items ?? [])}
       missingLeft={missingCount(step, progress?.missing ?? [])}
@@ -187,73 +201,17 @@ export function OnboardingWizard(props: {
       connections={
         connections.view ? <SetupConnectionsView locale={locale} {...connections.view} /> : null
       }
-      contract={step === 5 ? <Commitment locale={locale} /> : null}
+      mail={mail.view ? <SetupMailView locale={locale} {...mail.view} /> : null}
+      contract={step === 5 ? <SetupSignScreen locale={locale} /> : null}
       onStep={open}
       onLanguage={(next) => void language(next)}
       onChange={(key, value) => setForm((f) => ({ ...f, [key]: value }))}
       onBack={() => open(step - 1)}
       onSkip={() => void leave("skip")}
       onContinue={() => void leave("continue")}
-      onRetry={() => void (status === "error" ? load() : connections.retry())}
-    />
-  );
-}
-
-/** Step 5: the contract of the first cycle draft, then Home. */
-function Commitment({ locale }: { locale: Locale }) {
-  // Undefined while the draft is read, null when there is none.
-  const [draft, setDraft] = useState<SampleCycle | null | undefined>(undefined);
-  const [attempt, setAttempt] = useState(0);
-  const [agreed, setAgreed] = useState(false);
-  const [signing, setSigning] = useState(false);
-  const [errorKey, setErrorKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    setDraft(undefined);
-    void loadSampleCycle().then((found) => {
-      if (live) setDraft(found);
-    });
-    return () => {
-      live = false;
-    };
-  }, [attempt]);
-
-  const keys = stateKeys("contract.page", { error: "contract.error.no_cycle" });
-  if (draft === undefined) return <ScreenState locale={locale} kind="loading" keys={keys} />;
-  if (draft === null) {
-    return (
-      <ScreenState
-        locale={locale}
-        kind="error"
-        keys={keys}
-        onRetry={() => setAttempt((n) => n + 1)}
-      />
-    );
-  }
-
-  const sign = async () => {
-    setErrorKey(null);
-    setSigning(true);
-    const result = await signContract(draft.cycle.id);
-    if (result.ok) {
-      // A full load, so the layout puts the app shell back around Home.
-      window.location.assign("/");
-      return;
-    }
-    setSigning(false);
-    setErrorKey(result.errorKey);
-  };
-
-  return (
-    <ContractSigningView
-      locale={locale}
-      budget={draft}
-      agreed={agreed}
-      busy={signing}
-      errorKey={errorKey}
-      onAgreeChange={setAgreed}
-      onSign={() => void sign()}
+      onRetry={() =>
+        void (status === "error" ? load() : step === 4 ? mail.retry() : connections.retry())
+      }
     />
   );
 }

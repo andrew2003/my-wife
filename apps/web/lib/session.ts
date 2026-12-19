@@ -1,4 +1,4 @@
-import { SetupProgressResponseSchema, UserSchema } from "@my-wife/contracts";
+import { UserSchema } from "@my-wife/contracts";
 import type { z } from "zod";
 
 export const SESSION_COOKIE = "mw_session";
@@ -42,24 +42,4 @@ export async function fetchCurrentUser(
 ): Promise<CurrentUser | null> {
   if (!token) return null;
   return (await fetchSession(token, gatewayUrl, doFetch)).user;
-}
-
-/** Whether the commitment contract of an account in setup is signed; false when unknown. */
-export async function fetchContractSigned(
-  token: string | undefined,
-  gatewayUrl: string,
-  doFetch: FetchLike = fetch,
-): Promise<boolean> {
-  try {
-    const res = await doFetch(`${gatewayUrl}/api/onboarding/progress`, {
-      headers: token ? { cookie: `${SESSION_COOKIE}=${token}` } : {},
-      cache: "no-store",
-    });
-    if (!res.ok) return false;
-    const body = SetupProgressResponseSchema.safeParse(await res.json());
-    if (!body.success || !body.data.ok) return false;
-    return body.data.data.items.some((i) => i.step === "sign_contract" && i.status === "done");
-  } catch {
-    return false;
-  }
 }

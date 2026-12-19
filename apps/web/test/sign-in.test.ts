@@ -1,5 +1,4 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { fetchContractSigned } from "../lib/session";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createElement } from "react";
@@ -208,33 +207,11 @@ describe("where a visitor may be", () => {
     expect(guardRedirect(path, user)).toBe(target);
   });
 
-  it.each([
-    ["/", null],
-    ["/budget", null],
-    ["/onboarding", "/"],
-    ["/login", "/"],
-  ])(
-    "treats a signed account still in setup like an active one while setup is interim: %s",
-    (path, target) => {
-      const user = { ...active, state: "onboarding" as const };
-      expect(guardRedirect(path, user, true)).toBe(target);
-    },
-  );
-
-  it.each([
-    ["done", 200, true],
-    ["pending", 200, false],
-    ["done", 502, false],
-  ])("reads the signed contract from progress (%s, %i)", async (status, code, expected) => {
-    const calls: string[] = [];
-    const doFetch = async (url: string) => {
-      calls.push(url);
-      const items = [{ step: "sign_contract", status, checked: false, required: true }];
-      const data = { state: "onboarding", items, resumeStep: null, missing: [] };
-      return new Response(JSON.stringify({ ok: true, data }), { status: code });
-    };
-    expect(await fetchContractSigned("t", "http://gw", doFetch)).toBe(expected);
-    expect(calls).toEqual(["http://gw/api/onboarding/progress"]);
+  it("keeps a signed account in setup until setup is finished", () => {
+    const user = { ...active, state: "onboarding" as const };
+    expect(guardRedirect("/", user)).toBe("/onboarding");
+    expect(guardRedirect("/onboarding", user)).toBeNull();
+    expect(guardRedirect("/login", user)).toBe("/onboarding");
   });
 
   it("the middleware passes the path on and overrides a client header", () => {

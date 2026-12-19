@@ -4,7 +4,6 @@ import type { z } from "zod";
 import {
   buildAnswers,
   doneSteps,
-  loadSampleCycle,
   loadSetup,
   missingCount,
   pickLanguage,
@@ -159,6 +158,7 @@ describe("resume step and done numbers", () => {
     "notifications_camera_install",
     "do_not_disturb",
     "receipt_email_commitment",
+    "bank_accounts",
     "forwarding_confirmation",
     "mail_forwarding",
     "sign_contract",
@@ -174,6 +174,7 @@ describe("resume step and done numbers", () => {
     // Identity would answer `mail_forwarding` here.
     ["step 3 not continued", progress("do_not_disturb", "mail_forwarding", "sign_contract"), 3],
     ["bank mail open", progress("mail_forwarding", "sign_contract"), 4],
+    ["the bank accounts open", progress("bank_accounts", "sign_contract"), 4],
     ["the receipt commitment open", progress("receipt_email_commitment", "sign_contract"), 4],
     ["forwarding not confirmed", progress("forwarding_confirmation", "sign_contract"), 4],
     ["only the contract open", progress("sign_contract"), 5],
@@ -212,6 +213,7 @@ describe("resume step and done numbers", () => {
         item("notifications_camera_install", "done", true),
         item("time_zone", "done", true),
         item("receipt_email_commitment", "done", false),
+        item("bank_accounts", "done", true),
         item("forwarding_confirmation", "done", false),
         item("mail_forwarding", "done", true),
         item("do_not_disturb", "done", false),
@@ -225,9 +227,15 @@ describe("resume step and done numbers", () => {
   });
 
   it("counts the required items left in a step", () => {
-    const missing = ["llm_key", "connect_channel", "mail_forwarding", "sign_contract"] as const;
+    const missing = [
+      "llm_key",
+      "connect_channel",
+      "bank_accounts",
+      "mail_forwarding",
+      "sign_contract",
+    ] as const;
     expect(missingCount(3, [...missing])).toBe(2);
-    expect(missingCount(4, [...missing])).toBe(1);
+    expect(missingCount(4, [...missing])).toBe(2);
     expect(missingCount(1, [...missing])).toBe(0);
   });
 });
@@ -350,27 +358,5 @@ describe("loadSetup", () => {
 
   it.each(Object.keys(ok))("fails when %s is unreachable", async (key) => {
     expect(await loadSetup(gateway({ ...ok, [key]: () => json(502, {}) }).f)).toBeNull();
-  });
-});
-
-describe("loadSampleCycle", () => {
-  const data = { cycle: { id: "c", weeks: 4, firstDay: "2026-12-17" }, categories: [] };
-
-  it("waits for the draft to be generated", async () => {
-    let n = 0;
-    const g = gateway({
-      "GET /api/budget/sample-cycle": () =>
-        ++n < 3 ? json(404, { ok: false }) : json(200, { ok: true, data }),
-    });
-    const sleep = vitest.fn(async () => {});
-    expect(await loadSampleCycle({ fetch: g.f, sleep })).toEqual(data);
-    expect(sleep).toHaveBeenCalledTimes(2);
-  });
-
-  it("gives up after the attempts", async () => {
-    const g = gateway({ "GET /api/budget/sample-cycle": () => json(404, { ok: false }) });
-    const found = await loadSampleCycle({ fetch: g.f, sleep: async () => {}, attempts: 3 });
-    expect(found).toBeNull();
-    expect(g.calls).toHaveLength(3);
   });
 });

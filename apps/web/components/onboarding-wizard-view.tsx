@@ -29,6 +29,8 @@ export interface OnboardingWizardViewProps {
   alert: string | null;
   /** Content of step 3. */
   connections: ReactNode;
+  /** Content of step 4. */
+  mail: ReactNode;
   /** Content of step 5. */
   contract: ReactNode;
   onStep: (step: number) => void;
@@ -68,9 +70,8 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
   const current = STEPS[step - 1] ?? STEPS[0];
   const tag = (required: boolean) =>
     t(required ? "onboarding.tag.required" : "onboarding.tag.optional");
-  // Shown on steps 3 and 4. Step 4 has no screen yet (issue 667), so only step 3 holds Continue.
-  const itemsLeft = props.missingLeft > 0 && (step === 3 || step === 4);
-  const blocked = itemsLeft && step === 3;
+  // Steps 3 and 4 hold Continue while a required item of theirs is open.
+  const blocked = props.missingLeft > 0 && (step === 3 || step === 4);
 
   return (
     <div className="setup">
@@ -136,12 +137,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                 {step === 1 ? <LanguageAndTour {...props} /> : null}
                 {step === 2 ? <Questions {...props} /> : null}
                 {step === 3 ? props.connections : null}
-                {step === 4 ? (
-                  <div className="setup-step">
-                    <h2>{t(current.labelKey)}</h2>
-                    <p className="setup-muted">{t("onboarding.comingSoon")}</p>
-                  </div>
-                ) : null}
+                {step === 4 ? props.mail : null}
                 {step === 5 ? <div className="setup-step">{props.contract}</div> : null}
                 {props.alert ? (
                   <p className="setup-alert" role="alert">
@@ -155,7 +151,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                     </button>
                   ) : null}
                   <span className="setup-spacer" />
-                  {itemsLeft ? (
+                  {blocked ? (
                     <span className="setup-left" role="status">
                       {t("onboarding.requiredLeft", { count: props.missingLeft })}
                     </span>

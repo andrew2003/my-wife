@@ -3,13 +3,32 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
-import { ContractSigningView } from "../components/contract-signing-view";
-import { signContract } from "../lib/contract";
-import type { SampleCycle } from "../lib/onboarding";
+import { SetupSignView, type SetupSignViewProps } from "../components/setup-sign-view";
+import { loadSigningCycle, signContract } from "../lib/contract";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+const contract = {
+  id: "k1",
+  cycleId: "cycle-1",
+  version: 1,
+  signedAt: "2026-12-19T00:00:00.000Z",
+  summary: {
+    budgetRules: {},
+    supervisionWindows: [],
+    thresholds: [],
+    weeklyCapVnd: 0,
+    commitRoutines: [],
+    penaltySavingsUnlock: { kind: "goal", value: "g" },
+  },
+};
+const answers: Record<string, () => Response> = {
+  "/api/contracts/sign": () => json(200, { ok: true, data: { contract } }),
+  "/api/onboarding/steps": () =>
+    json(200, { ok: true, data: { step: "sign_contract", skipped: false } }),
+  "/api/onboarding/finish": () => json(200, { ok: true, data: { state: "active" } }),
+};
 function gateway(overrides: Record<string, () => Response> = {}) {
   const calls: { url: string; method: string; body?: unknown }[] = [];
   const f = async (url: string, init?: RequestInit) => {
@@ -18,85 +37,130 @@ function gateway(overrides: Record<string, () => Response> = {}) {
       method: init?.method ?? "GET",
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
     });
-    if (overrides[url]) return overrides[url]!();
-    return json(200, { ok: true, data: {} });
+    return (overrides[url] ?? answers[url])?.() ?? json(500, {});
   };
-  return { f: f as never, calls };
+  return { f, calls };
 }
 
 describe("signContract", () => {
-  it("signs the contract for the cycle, then marks onboarding complete", async () => {
+  it("signs, records the step, then finishes setup", async () => {
     const g = gateway();
-    const result = await signContract("cycle-1", { fetch: g.f });
-    expect(result).toEqual({ ok: true });
+    expect(await signContract("cycle-1", { fetch: g.f })).toEqual({ ok: true });
     expect(g.calls.map((c) => [c.method, c.url, c.body])).toEqual([
       ["POST", "/api/contracts/sign", { cycleId: "cycle-1" }],
       ["POST", "/api/onboarding/steps", { step: "sign_contract", skipped: false }],
+      ["POST", "/api/onboarding/finish", undefined],
     ]);
   });
 
-  it("does not complete onboarding when signing fails", async () => {
-    const g = gateway({ "/api/contracts/sign": () => json(500, { ok: false }) });
-    const result = await signContract("cycle-1", { fetch: g.f });
-    expect(result).toEqual({ ok: false, errorKey: "contract.error.sign" });
-    expect(g.calls).toHaveLength(1);
+  it.each([
+    ["/api/contracts/sign", "onboarding.sign.error.sign", 1],
+    ["/api/onboarding/steps", "onboarding.sign.error.finish", 2],
+    ["/api/onboarding/finish", "onboarding.sign.error.finish", 3],
+  ])("stops when %s fails", async (url, errorKey, calls) => {
+    const g = gateway({ [url]: () => json(500, { ok: false }) });
+    expect(await signContract("cycle-1", { fetch: g.f })).toEqual({ ok: false, errorKey });
+    expect(g.calls).toHaveLength(calls);
   });
 
-  it("reports a step failure so the user can retry (a repeat sign is idempotent)", async () => {
-    const g = gateway({ "/api/onboarding/steps": () => json(500, { ok: false }) });
+  it("names the items setup is still missing", async () => {
+    const error = { code: "identity.setup_incomplete", missing: ["llm_key", "bank_accounts"] };
+    const g = gateway({ "/api/onboarding/finish": () => json(409, { ok: false, error }) });
     expect(await signContract("cycle-1", { fetch: g.f })).toEqual({
       ok: false,
-      errorKey: "contract.error.complete",
+      errorKey: "onboarding.sign.error.incomplete",
+      missing: ["llm_key", "bank_accounts"],
     });
-  });
-
-  it("fails without a cycle id and calls nothing", async () => {
-    const g = gateway();
-    expect(await signContract(undefined, { fetch: g.f })).toEqual({
-      ok: false,
-      errorKey: "contract.error.no_cycle",
-    });
-    expect(g.calls).toHaveLength(0);
   });
 });
 
-describe("ContractSigningView", () => {
-  const budget: SampleCycle = {
-    cycle: { id: "cycle-1", weeks: 4, firstDay: "2026-11-26" },
-    categories: [{ id: "c1", name: "Food", shortCode: "AN", cycleLimitVnd: 2_700_000 }],
+describe("loadSigningCycle", () => {
+  const cycleGateway = (status: number, body: unknown) =>
+    gateway({ "/api/budget/overview": () => json(status, body) });
+
+  it("reads the cycle from the overview, never the sample cycle", async () => {
+    const data = {
+      cycle: {
+        id: "0190a0a0-0000-7000-8000-000000000001",
+        sequence: 1,
+        weeks: 4,
+        firstDay: "2026-12-19",
+        state: "draft",
+        openedAt: null,
+        closedAt: null,
+        commitmentId: null,
+      },
+      weekIndex: 1,
+      cycleTotalVnd: 0,
+      weekLimitVnd: 0,
+      weekSpentVnd: 0,
+      cycleSpentVnd: 0,
+      cycleRemainingVnd: 0,
+      todaySpentVnd: 0,
+      todayInVnd: 0,
+      weekInVnd: 0,
+      cycleInVnd: 0,
+      bankAccounts: [],
+      categories: [],
+      transactions: [],
+      anomalies: [],
+    };
+    const g = cycleGateway(200, { ok: true, data });
+    expect(await loadSigningCycle({ fetch: g.f })).toEqual({ ok: true, cycleId: data.cycle.id });
+    expect(g.calls.map((c) => c.url)).toEqual(["/api/budget/overview"]);
+  });
+
+  it.each([
+    [404, "budget.cycle_not_found", "onboarding.sign.error.noCycle"],
+    [502, "gateway.unavailable", "onboarding.sign.error"],
+  ])("is an error state on %i %s", async (status, code, errorKey) => {
+    const g = cycleGateway(status, { ok: false, error: { code } });
+    expect(await loadSigningCycle({ fetch: g.f })).toEqual({ ok: false, errorKey });
+  });
+});
+
+describe.each(["vi", "en"] as const)("setup step 5 (%s)", (locale) => {
+  const catalog = (locale === "vi" ? vi : en) as Record<string, string>;
+  const t = (key: string) => {
+    expect(catalog, key).toHaveProperty([key]);
+    return renderToStaticMarkup(createElement("i", null, catalog[key])).slice(3, -4);
   };
-  const view = (props: Record<string, unknown>) =>
+  const view = (props: Partial<SetupSignViewProps> = {}) =>
     renderToStaticMarkup(
-      createElement(ContractSigningView, {
-        locale: "vi",
-        budget,
+      createElement(SetupSignView, {
+        locale,
         agreed: false,
         busy: false,
-        errorKey: null,
-        onAgreeChange: () => {},
+        alert: null,
+        onToggle: () => {},
         onSign: () => {},
         ...props,
-      } as never),
+      }),
     );
 
-  it("summarizes the contract and keeps Sign disabled until the user agrees", () => {
-    const html = view({});
-    expect(html).toContain(vi["contract.title"]);
-    expect(html).toContain("Food");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*Ký/);
-    expect(view({ agreed: true })).not.toMatch(/<button[^>]*disabled=""/);
+  it("shows five terms and the toggle, and no Sign button before agreeing", () => {
+    const html = view();
+    expect(html).toContain(t("onboarding.sign.title"));
+    for (const n of [1, 2, 3, 4, 5]) expect(html).toContain(t(`onboarding.sign.term${n}`));
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain(t("onboarding.sign.agree"));
+    expect(html).not.toContain(t("onboarding.sign.action"));
   });
 
-  it("shows signing and error states, in both locales", () => {
-    expect(view({ busy: true })).toContain(vi["contract.signing"]);
-    expect(view({ errorKey: "contract.error.sign", locale: "en" })).toContain(
-      en["contract.error.sign"],
-    );
+  it("offers Sign once agreed, and says what went wrong", () => {
+    const html = view({ agreed: true, alert: { key: "onboarding.sign.error.sign" } });
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain(t("onboarding.sign.agreed"));
+    expect(html).toContain(t("onboarding.sign.action"));
+    expect(html).toContain(t("onboarding.sign.error.sign"));
   });
 
-  it("has every contract key in both locales", () => {
-    const keys = Object.keys(en).filter((k) => k.startsWith("contract."));
-    expect(keys.length).toBeGreaterThan(8);
-    for (const k of keys) expect(vi).toHaveProperty([k]);
+  it("names the missing items", () => {
+    const html = view({
+      agreed: true,
+      alert: { key: "onboarding.sign.error.incomplete", missing: ["llm_key", "bank_accounts"] },
+    });
+    expect(html).toContain(catalog["onboarding.sign.missing.llm_key"]!);
+    expect(html).toContain(catalog["onboarding.sign.missing.bank_accounts"]!);
   });
 });
