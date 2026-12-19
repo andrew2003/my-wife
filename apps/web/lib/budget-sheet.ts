@@ -372,9 +372,9 @@ export function accountOptions(data: SheetData): { value: string; label: string 
   });
 }
 
-/** A cycle whose plan is fixed: a running one, or one that is closing or closed. */
+/** A cycle whose plan is fixed: a signed or running one, or one that is closing or closed. */
 export const isLocked = (data: SheetData): boolean =>
-  data.readOnly || data.cycle.state === "running";
+  data.readOnly || data.cycle.state === "running" || data.cycle.signedAt !== undefined;
 
 const DAY_MS = 86_400_000;
 const addDays = (day: string, days: number): string =>

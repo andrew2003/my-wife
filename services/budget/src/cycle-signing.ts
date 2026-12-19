@@ -4,7 +4,7 @@
  * bank account and locks the draft until the contract is stored. A signed draft is then approved
  * as soon as the previous cycle is closed. Time is a parameter.
  */
-import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
+import type { AccountUnconfirmedDetails, EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { createCycleApprover } from "./approval";
 import { claimEarlyFundings, owedEarlyFundings } from "./early-funding";
 import { announceOpened, openWhenFunded } from "./funding";
@@ -21,7 +21,7 @@ export type SignRefusal =
   | { code: "budget.cycle_not_found"; details?: undefined }
   | { code: "budget.terms_unavailable"; details?: undefined }
   | { code: "budget.plan_invalid"; details: { problems: PlanProblem[] } }
-  | { code: "budget.account_unconfirmed"; details: { accountIds: string[] } };
+  | { code: "budget.account_unconfirmed"; details: AccountUnconfirmedDetails };
 
 /**
  * Pure: why a draft must not be signed. Unconfirmed bank mail has its own refusal, which also

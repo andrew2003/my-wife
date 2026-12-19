@@ -139,7 +139,7 @@ export function AccountsPanel(props: AccountsPanelProps) {
     const memo = props.memos.find((m) => m.bankAccountId === key)?.memo ?? "";
     const set = (field: AccountField) => (value: string) => props.onField(key, field, value);
     return (
-      <div key={key} className="bsheet-account">
+      <div key={key} id={`bsheet-account-${key}`} className="bsheet-account">
         <div className="bsheet-account-head">
           <span className="bsheet-account-name">
             <span>{title}</span>
@@ -326,7 +326,7 @@ export function TransfersPanel(props: TransfersPanelProps) {
   const { locale, sheet } = props;
   const t = (key: string, params?: Record<string, string | number>) =>
     translate(locale, key, params);
-  const unsigned = sheet.cycle.state === "draft";
+  const unsigned = sheet.cycle.state === "draft" && !sheet.cycle.signedAt;
   const rows = props.rows.filter((r) => r.requiredVnd > 0);
   const allFunded = rows.every((r) => r.funded);
   const pill = unsigned ? "unsigned" : allFunded ? "funded" : "waiting";
@@ -394,7 +394,7 @@ export function TransfersPanel(props: TransfersPanelProps) {
           })}
         </ScrollArea>
       ) : null}
-      <span role="status" className="bsheet-check bsheet-start" data-ok={pill === "funded"}>
+      <span role="status" className="bsheet-check bsheet-start" data-ok={pill !== "unsigned"}>
         {t(`${F}.pill.${pill}`)}
       </span>
     </section>

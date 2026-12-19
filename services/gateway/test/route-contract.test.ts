@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
+  AccountUnconfirmedDetailsSchema,
   ActionItemsResponseSchema,
   DeleteMemoryResponseSchema,
   ListMemoriesResponseSchema,
@@ -140,6 +141,7 @@ import {
   StartTaskResponseSchema,
   DayOffRequestSchema,
   FinishSetupResponseSchema,
+  SignContractRequestSchema,
   SignContractResponseSchema,
   DeleteTimetableRowResponseSchema,
   DayTimetableResponseSchema,
@@ -197,7 +199,7 @@ type WebRoute = {
    */
   request?: { schema: Schema; body: object; also?: object[] };
   /** Contract refusals: status and `error` body the service answers with. */
-  errors?: { status: number; error: object }[];
+  errors?: { status: number; error: object; details?: Schema }[];
   /** The service answers 204 without a body, so there is no response schema. */
   noContent?: true;
 };
@@ -1303,6 +1305,23 @@ const WEB_ROUTES: WebRoute[] = [
     fixedCostsNote: null,
     tabs: { categories: [SHEET_ROW] },
   }),
+  r("GET", "/api/budget/sheet?cycle=next", "budget", BudgetSheetResponseSchema, {
+    cycle: {
+      id: "c2",
+      state: "draft",
+      firstDay: "2026-12-14",
+      lastDay: "2027-01-10",
+      weeks: 4,
+      weekIndex: null,
+      totalVnd: 10_000_000,
+      weekSplit: "even",
+      weekLimitsVnd: [2_500_000, 2_500_000, 2_500_000, 2_500_000],
+      signedAt: "2026-12-10T01:00:00.000Z",
+    },
+    readOnly: false,
+    fixedCostsNote: null,
+    tabs: { categories: [] },
+  }),
   r("GET", "/api/budget/sheet?tab=accounts", "budget", BudgetSheetAccountsResponseSchema, {
     cycle: { id: "c1", state: "running", firstDay: "2026-11-16" },
     readOnly: false,
@@ -1508,22 +1527,37 @@ const WEB_ROUTES: WebRoute[] = [
     weeklyCapVnd: 200000,
     penaltySavingsUnlock: { kind: "goal", value: "goal-1" },
   }),
-  r("POST", "/api/contracts/sign", "rules", SignContractResponseSchema, {
-    contract: {
-      id: "33333333-3333-4333-8333-333333333333",
-      cycleId: "22222222-2222-4222-8222-222222222222",
-      version: 1,
-      signedAt: "2026-11-16T01:00:00.000Z",
-      summary: {
-        budgetRules: {},
-        supervisionWindows: [],
-        thresholds: [{ points: 3, amountVnd: 50000 }],
-        weeklyCapVnd: 200000,
-        commitRoutines: [],
-        penaltySavingsUnlock: { kind: "goal", value: "goal-1" },
+  {
+    ...r("POST", "/api/contracts/sign", "rules", SignContractResponseSchema, {
+      contract: {
+        id: "33333333-3333-4333-8333-333333333333",
+        cycleId: "22222222-2222-4222-8222-222222222222",
+        version: 1,
+        signedAt: "2026-11-16T01:00:00.000Z",
+        summary: {
+          budgetRules: {},
+          supervisionWindows: [],
+          thresholds: [{ points: 3, amountVnd: 50000 }],
+          weeklyCapVnd: 200000,
+          commitRoutines: [],
+          penaltySavingsUnlock: { kind: "goal", value: "goal-1" },
+        },
       },
+    }),
+    request: {
+      schema: SignContractRequestSchema,
+      body: { cycleId: "22222222-2222-4222-8222-222222222222" },
     },
-  }),
+    errors: [
+      { status: 409, error: { code: "budget.plan_invalid", details: { problems: [] } } },
+      {
+        status: 409,
+        error: { code: "budget.account_unconfirmed", details: { accountIds: ["a1"] } },
+        details: AccountUnconfirmedDetailsSchema,
+      },
+      { status: 503, error: { code: "budget.terms_unavailable" } },
+    ],
+  },
   r("GET", "/api/faults", "rules", ListFaultsResponseSchema, {
     faults: [faultEntry],
     nextCursor: null,
@@ -1590,6 +1624,8 @@ const WEB_ROUTES: WebRoute[] = [
     penalties: [],
     suspendedTotalVnd: 0,
   }),
+  // The data map names the path; the web always adds `points` and `cycle`.
+  r("GET", "/api/penalties/preview", "rules"),
   r("GET", "/api/penalties/preview?points=7", "rules", PenaltyPreviewResponseSchema, {
     tierPoints: 6,
     penaltyVnd: 100_000,
@@ -2006,6 +2042,10 @@ describe("web route contract (docs/web-data-map.md)", () => {
         expect(res.statusCode, name).toBe(refusal.status);
         const parsed = route.schema!.safeParse(res.json());
         expect(parsed.success, `${name}: ${parsed.error?.message ?? ""}`).toBe(true);
+        if (refusal.details) {
+          const details = refusal.details.safeParse(res.json().error.details);
+          expect(details.success, `${name}: ${details.error?.message ?? ""}`).toBe(true);
+        }
       }
     },
   );

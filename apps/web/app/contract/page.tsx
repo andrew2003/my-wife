@@ -1,15 +1,8 @@
-import { ContractPageScreen } from "../../components/contract-page-screen";
-import { translate } from "../../lib/i18n";
-import { getRequestContext } from "../../lib/request-context";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function ContractPage() {
-  const { locale } = await getRequestContext();
-  return (
-    <main>
-      <h1>{translate(locale, "nav.contract")}</h1>
-      <ContractPageScreen locale={locale} />
-    </main>
-  );
+/** The commitment is read and signed on the budget sheet; the old address leads there. */
+export default function ContractPage(): never {
+  return redirect("/budget/sheet?tab=rules&cycle=next");
 }

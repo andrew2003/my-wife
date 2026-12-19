@@ -312,7 +312,7 @@ describe("derived values", () => {
     ["account_mail_unconfirmed", { account: "Bills" }, "“Bills” has no bank email set up"],
     ["penalty_tiers_missing", {}, "no penalty tier yet"],
     ["penalty_tier_points_invalid", { tier: 1 }, "tier 1: fault points must be 1 or more"],
-    ["penalty_tier_amount_invalid", { tier: 2 }, "tier 2: the penalty must be above zero"],
+    ["penalty_tier_amount_invalid", { tier: 2 }, "tier 2: the penalty must be greater than 0"],
     [
       "penalty_tier_points_not_ascending",
       { tier: 3, previous: 2 },
@@ -321,12 +321,12 @@ describe("derived values", () => {
     [
       "penalty_tier_amount_descending",
       { tier: 3, previous: 2 },
-      "tier 3 cannot charge less than tier 2",
+      "tier 3 must not penalise less than tier 2",
     ],
-    ["weekly_cap_zero", {}, "cap must be above zero"],
-    ["reward_streak_invalid", {}, "must be 1 day or more"],
-    ["reward_amount_zero", {}, "reward unlocked must be above zero"],
-    ["penalty_savings_unlock_missing", {}, "No unlock condition is set"],
+    ["weekly_cap_zero", {}, "cap must be greater than 0"],
+    ["reward_streak_invalid", {}, "must be at least 1 day"],
+    ["reward_amount_zero", {}, "reward unlocked must be greater than 0"],
+    ["penalty_savings_unlock_missing", {}, "opening the penalty savings fund is missing"],
   ] as const)("words the problem %s", (code, params, expected) => {
     const problem: PlanProblem = {
       code,

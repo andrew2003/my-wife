@@ -747,17 +747,41 @@ Route-contract test: covers `GET /api/budget/funding` (and `?cycle=next`) with `
 
 #### Rewards and penalties, signing (MW-283, #681)
 
-Not re-checked yet; rows as mapped at `7c6da6d`.
+Mapped against `main` at `aa6e8f4` (2026-12-19). Artboards `BudgetSheetRules` (reference `BudgetSheetRules-<width>-<locale>.png`, "This cycle", locked) and `BudgetSheet` (runner, `tab` state `rules`, "Next cycle" locked, open and signed; the gold signing box on "Next cycle" under every tab). Values on "This cycle" are the signed terms of the running cycle. Values on "Next cycle" are the terms the next signature will store.
+
+"Rewards and penalties" panel: one header row with the title "Rewards and penalties" and, on the right, the status line plus one button:
+- "This cycle": late ink "This cycle's commitment is signed, so it cannot be edited." and the primary button "Edit for the next cycle" (it switches to `cycle=next&tab=rules`).
+- "Next cycle", unsigned: muted "Locked." with "Edit", or "Open for editing. Press Lock when done." with "Lock" (`aria-pressed`, primary while open). It is one toggle for the whole tab.
+- "Next cycle", signed: late "The commitment is signed; it can no longer be edited." and no button.
+
+Then, in order:
+- the soft box "How it is calculated" with an ordered list of six lines (locale text);
+- the heading "Penalty tiers by fault points in a week" and one row per tier (max width 520 px, two columns), each with "From fault points" and "Penalty (₫)" numeric fields;
+- four label/hint rows (max 660 px, grid `1fr 200px`, bottom rule), each with one numeric field: "Weekly penalty cap (₫)", "Extra penalty for early withdrawal from the fund (%)", "Clean streak needed for a reward (days)", "Reward unlocked (₫)";
+- the heading "When the penalty savings fund opens" and a muted paragraph;
+- the chip group "How the fund opens" ("When the fund reaches an amount" / "On a fixed date", `aria-pressed`) with one field: "Opens when the fund reaches (₫)" (numeric) or "Opens on" (`type=date`);
+- the heading "Penalty deduction order" and a muted paragraph;
+- one row per Want category (max 520 px): number badge, name, "Move up" and "Move down" (44 px round);
+- the gold box "Try it: how many fault points in the week?" with a numeric field and the `role="status"` result sentence.
+
+Every field, chip and arrow is disabled while the tab is locked. The calculator stays enabled.
+
+Gold signing box (only on "Next cycle", after the panel of any tab): the heading "Sign the commitment for the next cycle"; one of three notes (every check matches / "Cannot sign yet: N things to fix in the checks box above." / signed); and the primary button "Sign the commitment and build the transfer list". When a check fails or the cycle is signed, the same text is a dashed, disabled button (`aria-disabled`).
+
+A signed next cycle also locks "Cycle and weeks" and "Categories" the way a running cycle is locked (Q-CC A).
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| Rewards and penalties: tiers, weekly cap, deduction order, reward streak and amount | `GET`/`PUT /api/settings` | keys `fault.thresholds`, `penalty.weekly_cap_vnd`, `penalty.want_deduction_order`, `reward.clean_streak_days`, `reward.unlock_amount_vnd` | identity | OK |
-| Rewards and penalties: locked for a signed cycle, "Edit for next cycle" | `GET /api/contracts/status` | wrapper local | rules | C |
-| Unlock condition of the penalty savings fund | none (not a setting key; held by budget and the contract) | `CommitmentContractSchema.summary.penaltySavingsUnlock` read only | budget, rules | R for edit (gap B-28) |
-| "Try: how many fault points?" calculator | none | none | rules | R (gap B-29); the web may not compute a penalty |
-| Checks box: problems of the rules tab | `GET /api/budget/plan/checks` | local `PlanChecks` | budget | C (gap B-79) |
-| Rule terms of the viewed cycle (signed values, or what signing would store) and edits of the next cycle (#1330, replaces `/api/settings` for these rows) | `GET /api/settings/rule-terms?cycle=current\|next`, `PUT /api/settings/rule-terms` | `RuleTermsResponseSchema`, `UpdateRuleTermRequestSchema` | identity | OK |
-| Draft and sign the next cycle | `POST /api/budget/cycles/next-draft`, `POST /api/contracts/sign` | next-draft request and response local; `SignContractRequestSchema` | budget, rules | C, OK |
+| The eight values of the panel (tiers, cap, extra %, streak, reward, unlock condition, deduction order, signed state) on both cycles | `GET /api/settings/rule-terms?cycle=current\|next` | `RuleTermsResponseSchema` `signed`, `terms` | identity | OK (MW-543; demo unlock is a date, L-16 a) |
+| Edit of a value of the next cycle | `PUT /api/settings/rule-terms` | `UpdateRuleTermRequestSchema`; refusals `identity.invalid_setting`, `identity.no_next_draft`, `identity.signed_cycle_locked`, shown under the field | identity | OK |
+| Want rows: names, in order | `GET /api/budget/sheet`, `GET /api/budget/sheet?cycle=next` | `tabs.categories` cells `priority` = `want`, `name`; order `terms.deductionOrder` | budget | DERIVED; on an unsigned next cycle a Want category the order does not list follows it, as on the artboard |
+| Edit / Lock of the tab | none | none | web | LOCAL |
+| Calculator: tier reached, penalty, paid, carried over, first category | `GET /api/penalties/preview?points=&cycle=current\|next` | `PenaltyPreviewResponseSchema`; the cap in the sentence is `terms.weeklyCapVnd`, the name from the sheet; starts at 7 points (L-16 c) | rules | OK (MW-544) |
+| Checks box: rules-tab problems | `GET /api/budget/plan/checks`, `GET /api/budget/plan/checks?cycle=next` | `PlanChecksResponseSchema`, `link.tab` = `rules` | budget | OK (MW-544) |
+| Signed state of the next cycle | `GET /api/budget/sheet?cycle=next` | `cycle.signedAt` | budget | OK (MW-545) |
+| Sign the commitment | `POST /api/contracts/sign` | `SignContractRequestSchema` / `SignContractResponseSchema`; refusals `budget.plan_invalid` (checks read again), `budget.account_unconfirmed` (`details.accountIds`, one link per account to `tab=accounts`, L-16 h) | rules, budget | OK (MW-545) |
+| Transfer list opened after signing (L-16 f) | `GET /api/budget/funding?cycle=next` | `BudgetFundingResponseSchema` with QR payloads (Q-CB A) | budget | OK (MW-545) |
+| Loading, error with retry | the reads above | `stateKeys("budget.sheet")` | web | OK |
 
 ## Routines (`/routines`)
 
@@ -955,7 +979,7 @@ Section `contract`, one card: heading "Commitment for cycle {firstDay} – {last
 | Row "Focus monitoring windows": "Deep work block 09:00 – 10:30 from Monday to Saturday, camera analysed on the device only." | `GET /api/timetable-rows`, `GET /api/settings` | `TimetableRowsResponseSchema` rows with `monitored` true: `name`, `start`, `end`, `repeatDays` (a run of days reads "from … to …", other sets list the days); key `monitor.supervision_level` (`full` gives the camera clause, other levels a variant) | schedule, identity | OK, DERIVED; one clause per monitored row, joined; none gives a variant line |
 | Row "Routines at Commit level": "Wake up 06:30, confirmed by photo, 15 minutes of grace." | `GET /api/routines` | `ListRoutinesResponseSchema` `routines[]` with `level` `commit`: `name` (null: locale name by `kind`), `time`, `commit.method` (one phrase per `RoutineCheckinMethodSchema` value), `commit.graceMinutes` | schedule | OK; demo wake-up 06:30 at `commit`, photo, grace 15; none gives a variant line |
 | Links "Edit in the Budget sheet" (budget, accounts) | navigation `/budget/sheet?tab=cycle`, `/budget/sheet?tab=accounts` (L-11 keys) | none | web | OK; the tab opens once #679 and #680 land |
-| Links "Edit in Rewards and penalties" (tiers, order, reward, unlock) | navigation `/budget/sheet?tab=rules` | none | web | OK; the tab opens once #681 lands |
+| Links "Edit in Rewards and penalties" (tiers, order, reward, unlock) | navigation `/budget/sheet?tab=rules` | none | web | OK |
 | Link "Edit in Schedule" (monitoring windows) | navigation `/schedule/timetable` (the one place that edits `monitored`; the artboard points at Schedule) | none | web | L-14 |
 | Link "Edit in Routines" | navigation `/routines` | none | web | OK |
 | Which values the rows show (signed snapshot or values in force) | see the rows | `CommitmentContractSchema.summary` holds only thresholds, cap and unlock; `budgetRules`, `supervisionWindows`, `commitRoutines` are stored empty (`stubContractSummary`) | rules | Decided (Q-BW, Option A): each row shows the value in force from its owning service; tiers, cap and unlock come from the contract |
@@ -963,7 +987,7 @@ Section `contract`, one card: heading "Commitment for cycle {firstDay} – {last
 | Section loading and error | `GET /api/contracts/status` pending or failed | none | web | LOCAL (`ScreenState`) |
 | Companion bubble | none | the fixed sentence `settings.companion` (Q-M) | web | LOCAL |
 
-Old screen: `/contract` (`app/contract/page.tsx`, `components/contract-page-*.tsx`, `lib/contract-page.ts`, which redeclares a rewards shape) is not on the canvas and would be a second place for the commitment; it redirects to `/settings?section=contract` and the nav item `nav.contract` in `lib/nav.ts` goes (60-web rule 1). Both moved from MW-289 to MW-283 (lead decision): `/contract` is still the only screen that signs a later cycle, so it stays, with its nav item, until the budget sheet can sign.
+Old screen: `/contract` is not on the canvas and was a second place for the commitment. Since MW-283 it redirects to `/budget/sheet?tab=rules&cycle=next`; its components, `lib/contract-page.ts` and the nav item `nav.contract` are removed (L-16 g).
 
 Route-contract test (`services/gateway/test/route-contract.test.ts`): covers `GET`/`PUT /api/settings`, `GET /api/contracts/status`, `GET /api/budget/sheet` (also `?tab=accounts`), `GET /api/rewards`, `GET /api/timetable-rows`, `GET /api/routines`, `GET /api/push/public-key`, `POST` and `DELETE /api/push/subscriptions`.
 
@@ -1123,8 +1147,8 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-25 | Closed. #640 added `GET /budget/history/weeks`, `/cycles` (paged) and `/budget/history/export`; #1167 (#1163) and ADR 0098 added their contract schemas and route-contract entries, the last day, trial flag and clean weeks of a cycle, the cycle sequence of a week, fault points and the fault-tier penalty from rules, and the per-category breakdown | budget history | budget, rules, contracts |
 | B-26 | Budget sheet has no cycle and weeks section (re-checked at `594229a` for MW-281, #679). The record holds `plan` (`totalVnd`, `weekSplit`, `weekLimitsVnd`, `services/budget/src/cycle-plan.ts`) but `GET /budget/sheet` does not return it, nor `cycle.weeks`, `cycle.sequence` or the current `weekIndex`. Needed: the plan in the sheet response with an editable flag per field; write routes for the cycle total, the split mode and one hand-entered week limit, the week capped in the service by what is left of the total (`capManualWeekLimit`), the response giving the stored value and whether it was capped; "move the rest to the last week"; a plan in `manual` mode may sum below the total while it is edited (today `buildWeekLimits` throws unless the sum equals it) and the checks list the difference (B-79); a running cycle refuses with `locked_cell` and `offer: "next_cycle"` (Q-AS) | budget sheet | budget, contracts |
 | B-27 | Sheet edits only allow category `name` and `cycleLimitVnd` (re-checked at `594229a` for #679). Needed: edit `shortCode` (upper case A to Z and 0 to 9, at most 4, unique in the cycle, not `RESERVED_SHORT_CODES`), `priority` (`PrioritySchema`), `kind`, the managing account (`bankAccountId` of an account of the same cycle; the categories tab must return it, not only the name); add a category (defaults as the artboard: "New category", `want`, `variable`, no code, 0 ₫, no account) and delete one, in `draft` and `awaiting_funds` only; cap a new `cycleLimitVnd` by the room left in the total and say so in the response; "split the remaining amount evenly over the categories" as a service operation (the web may not split money); every write audited | budget sheet | budget, contracts |
-| B-28 | No route to read or edit the unlock condition of the penalty savings fund | budget sheet | budget, rules |
-| B-29 | No "try a point total" calculation route for the penalty tiers | budget sheet | rules |
+| B-28 | Closed by MW-283 (#681): the unlock condition is read and edited through `/api/settings/rule-terms` (MW-543) | budget sheet | budget, rules |
+| B-29 | Closed by MW-283 (#681): `GET /api/penalties/preview` (MW-544) | budget sheet | rules |
 | B-30 | Routines are a fixed starter set (sleep, wake, breakfast, lunch, dinner) built from settings (re-checked at `d50bb00` for MW-284, #682). Needed: routines stored per user with `id`, `kind` (`RoutineKindSchema`, `custom` for a user routine), `name` (null for a starter routine, named by kind in the locale files), one local `time`, `leadMinutes`, `level`, and commit settings `method` (`photo_challenge`, `button`, `web_activity`), `graceMinutes`, `faultWeight` stored and returned at every level, so "Edit" can set them before Commit; create (name, time, initial level `remind`, `track` or `commit`), update, delete; the starter values come from the current settings on first read; a delete of a routine at `commit` follows the lowering rule (it stays until next week); `routine.commit.<routine>` either becomes a registry key or moves into the store (ADR) | routines | schedule, identity, contracts |
 | B-31 | No per-day history for the routine week strip. Needed: for each routine, the seven local days of the running week (from `calendar.week_start_day`) with a mark decided by code (`kept`, `late`, `none`; meaning Q-BF) from the recorded check-ins, wake photos and bedtime facts | routines | schedule, contracts |
 | B-32 | Closed by #1267 (ADR 0117) for the contract, the internal `POST /thread/entries` and quick-reply answers; the callers in ai and the chat adapters are B-110. The inbox does not hold the user's side of the conversation (re-checked at `61b36cf` for MW-285, #683). Needed (contracts ADR): an author (`bot`, `user`) and, for a user message, its text and origin channel (`web`, `telegram`, `discord`) on `InboxItemSchema`; `POST /chat/message` and the chat adapters record the user's text and the bot's reply (a `reply` kind) in notify's inbox; the answer of a quick reply is recorded as the user's message with the owner's confirmation as the reply. Sticker messages follow Q-B | messages | notify, ai, contracts |

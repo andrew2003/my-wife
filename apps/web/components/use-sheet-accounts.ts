@@ -38,7 +38,7 @@ export function useSheetAccounts(deps: {
   cycle: CycleKey;
   tab: SheetTab;
   sheet: SheetData | null;
-  write: (field: string, send: () => Promise<WriteOutcome>) => void;
+  write: (field: string, send: () => Promise<WriteOutcome>) => unknown;
   openRows: ReadonlySet<string>;
   setOpenRows: (update: (prev: ReadonlySet<string>) => ReadonlySet<string>) => void;
   setErrorKey: (key: string | null) => void;

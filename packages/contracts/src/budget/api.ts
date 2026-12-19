@@ -168,6 +168,10 @@ export const BudgetFundingResponseSchema = okOrError(
 );
 export type BudgetFundingResponse = z.infer<typeof BudgetFundingResponseSchema>;
 
+/** `details` of `budget.account_unconfirmed`: the accounts without confirmed mail (ADR 0130). */
+export const AccountUnconfirmedDetailsSchema = z.object({ accountIds: z.array(IdSchema) });
+export type AccountUnconfirmedDetails = z.infer<typeof AccountUnconfirmedDetailsSchema>;
+
 /** A bank account as the `/budget/accounts` routes answer it (ADR 0089). */
 export const BankAccountViewSchema = PublicBankAccountSchema.extend({
   /** Funding code of the draft cycle for this account; absent without a draft cycle. */
