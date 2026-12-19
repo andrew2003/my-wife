@@ -234,7 +234,7 @@ export function buildOverview(
       // No `expense`: it may be money in, and there is no category to choose.
       ...unbookedHeldReceipts(record).map((h) => ({
         id: `held-${h.receiptId}`,
-        kind: "unknown_receipt" as const,
+        kind: h.failed ? ("receipt_failed" as const) : ("unknown_receipt" as const),
         subjectRef: `receipt:${h.receiptId}`,
       })),
     ],
