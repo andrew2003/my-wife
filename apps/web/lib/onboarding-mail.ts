@@ -474,8 +474,8 @@ export interface TestRow {
   last4: string;
   state: BankMailTestState;
   hint?: BankMailTestHint;
-  /** The account's funding code, when the memo of the test mail carries it. */
-  code?: string;
+  /** Untrusted email text; shown as plain text only. */
+  memo?: string;
   dkim: boolean;
 }
 
@@ -487,7 +487,6 @@ export function testRows(
   return drafts.flatMap((d) => {
     if (!d.id) return [];
     const s = settings.find((x) => x.bankAccountId === d.id);
-    const code = recognisedCode(s?.testReadMemo, d.fundingCode);
     return [
       {
         key: d.key,
@@ -496,7 +495,7 @@ export function testRows(
         last4: d.maskedNumber.slice(-4),
         state: s?.testState ?? "never_tested",
         ...(s?.testHint ? { hint: s.testHint } : {}),
-        ...(code ? { code } : {}),
+        ...(s?.testReadMemo ? { memo: s.testReadMemo } : {}),
         dkim: s?.dkimVerified === true,
       },
     ];

@@ -351,10 +351,11 @@ function TestTask({ props, t }: { props: SetupMailViewProps; t: Translate }) {
             <ResultRow
               key={row.key}
               label={rowName(row, t)}
-              value={t(`onboarding.mail.result.${row.code ? "row" : "rowNoCode"}`, {
-                last4: row.last4,
-                code: row.code ?? "",
-              })}
+              value={
+                row.memo
+                  ? t("onboarding.mail.result.row", { last4: row.last4, memo: row.memo })
+                  : `•••• ${row.last4}`
+              }
             />
           ))}
           {rows.every((r) => r.dkim) ? (

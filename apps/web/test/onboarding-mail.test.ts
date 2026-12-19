@@ -290,7 +290,7 @@ describe("testRows", () => {
         bank: "Vietcombank",
         last4: "1111",
         state: "read",
-        code: "MW-F-C1-TP",
+        memo: "MW-F-C1-TP <b>made-up</b> transfer",
         dkim: true,
       },
       {

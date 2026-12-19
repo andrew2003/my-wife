@@ -248,28 +248,36 @@ describe.each(["vi", "en"] as const)("setup step 4 (%s)", (locale) => {
     expect(html).not.toContain(t("onboarding.mail.result.title"));
   });
 
-  it("shows the result box when every account was read, with the recognised code", () => {
-    const html = render({
+  const result = (memo: string | undefined) =>
+    render({
       drafts: saved,
       current: "a1",
       done: { commit: true, accounts: true, forwarding: true, test: true },
-      settings: [read("a1", { testReadMemo: "<img src=x>" }), read("a2")],
+      settings: [read("a1", { testReadMemo: memo }), read("a2")],
     });
+  const row = (last4: string, memo: string) =>
+    t("onboarding.mail.result.row").replace("{last4}", last4).replace("{memo}", memo);
+
+  it("shows the result box when every account was read, with the whole memo as plain text", () => {
+    const html = result("<img src=x> made-up test transfer");
     inOrder(html, [
       t("onboarding.mail.result.title"),
       "Vietcombank",
-      "1111",
-      "2222",
-      "MW-F-C1-CT",
+      row("1111", "&lt;img src=x&gt; made-up test transfer"),
+      row("2222", "MW-F-C1-CT made-up test transfer"),
       t("onboarding.mail.result.dkim"),
       t("onboarding.mail.result.valid"),
       t("onboarding.mail.result.saved"),
       t("onboarding.mail.result.savedValue"),
     ]);
-    // Only the code of the account is shown, never the rest of the email text.
-    expect(html).not.toContain("made-up test transfer");
-    expect(html).not.toContain("img src");
+    expect(html).not.toContain("<img");
     expect(button(html, "onboarding.mail.test.action")).toBeUndefined();
+  });
+
+  it("shows no empty quotes for a test mail without a memo", () => {
+    const html = result(undefined);
+    expect(html).toContain("<span>•••• 1111</span>");
+    expect(html).not.toContain("“”");
   });
 });
 
