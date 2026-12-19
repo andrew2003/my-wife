@@ -110,6 +110,7 @@ export function BudgetSheetScreen({
       const outcome = await writeCategory(req, which, {
         totalVnd: totals(before).totalVnd,
         rows: categoryLines(before),
+        locale,
       });
       // A new row starts open.
       const added = outcome.addedId;

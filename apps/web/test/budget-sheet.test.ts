@@ -327,7 +327,7 @@ describe("writes", () => {
         data: { stored, capped, requested: stored, cycle: d.cycle, rows: d.categories },
       }),
     );
-  const before = { totalVnd: 10_000_000, rows: categoryLines(data()) };
+  const before = { totalVnd: 10_000_000, rows: categoryLines(data()), locale: "en" as const };
 
   it("says what was kept when a week limit is capped, counting later weeks too", async () => {
     const weekLimitsVnd = [1_000_000, 3_000_000, 2_000_000, 4_000_000];
@@ -366,6 +366,18 @@ describe("writes", () => {
     expect(spread.note!.params).toEqual({ amount: "500.000 ₫", count: 2 });
     const added = await writeCategory({ action: "add" }, "current", before, applied(id(7), false));
     expect(added.addedId).toBe(id(7));
+  });
+  it("sends the user's locale with an added category, for its default name", async () => {
+    const doFetch = applied(id(7), false);
+    const vietnamese = { ...before, locale: "vi" as const };
+    await writeCategory({ action: "add" }, "current", vietnamese, doFetch);
+    await writeCategory({ action: "add" }, "next", before, doFetch);
+    await writeCategory({ action: "spreadRemaining" }, "next", before, doFetch);
+    expect(doFetch.mock.calls.map((c) => c[0])).toEqual([
+      "/api/budget/sheet/categories?locale=vi",
+      "/api/budget/sheet/categories?cycle=next&locale=en",
+      "/api/budget/sheet/categories?cycle=next",
+    ]);
   });
   it.each([
     ["budget.locked_cell", "budget.sheet.error.locked_cell"],

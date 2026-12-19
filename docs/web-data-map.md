@@ -693,7 +693,7 @@ Regions in order (shell, every tab): back link "Budget" (chevron) to `/budget`; 
 | Account select options "Spending account · Vietcombank" | `GET /api/budget/sheet?tab=accounts` | `tabs.accounts[].entityId`, cells `name`, `bankBin`; bank name from `BANKS` in `packages/contracts/src/budget/banks.ts` by BIN (name alone when the BIN is not listed) | budget | OK, DERIVED (lookup) |
 | "Edit" / "Lock" per row | none (opens and closes the row) | none | web | LOCAL (60-web rule 3) |
 | Edit name, code, priority, kind, amount, managing account | `POST /api/budget/sheet/categories` (`CategoryWriteRequestSchema`, `CategoryWriteResponseSchema`) | `action` `set`; amount capped by the service (`stored`, `capped`) | budget | OK |
-| "Add category", "Delete" | `POST /api/budget/sheet/categories` (`CategoryWriteRequestSchema`, `CategoryWriteResponseSchema`) | `action` `add` (`stored` is the new id, opened by the web), `delete` | budget | OK |
+| "Add category", "Delete" | `POST /api/budget/sheet/categories` (`CategoryWriteRequestSchema`, `CategoryWriteResponseSchema`) | `action` `add` (`stored` is the new id, opened by the web; the query `locale=vi|en` names the new category in the user's language, the server language without it), `delete` | budget | OK |
 | "Split the remaining … evenly over the categories" | `POST /api/budget/sheet/categories` (`CategoryWriteRequestSchema`, `CategoryWriteResponseSchema`) | `action` `spreadRemaining`; `stored` | budget | OK |
 | Category check pill | same as the tile | sum of `cycleLimitVnd` against `totalVnd` | budget | DERIVED |
 | Help lines, labels, select option names | locale text | none | web | OK |

@@ -15,6 +15,7 @@ import {
   type Priority,
 } from "@my-wife/contracts";
 import { z } from "zod";
+import type { Locale } from "./i18n";
 import { formatVnd } from "./money-input";
 
 type CategoryKind = z.infer<typeof CategoryKindSchema>;
@@ -257,11 +258,15 @@ export async function writeCycle(
 export async function writeCategory(
   req: CategoryWriteRequest,
   cycle: CycleKey,
-  before: { totalVnd: number; rows: CategoryLine[] },
+  before: { totalVnd: number; rows: CategoryLine[]; locale: Locale },
   doFetch: FetchLike = fetch,
 ): Promise<WriteOutcome & { addedId?: string }> {
   try {
-    const res = await post(`/api/budget/sheet/categories${query(cycle, "?")}`, req, doFetch);
+    // The service names an added category, so it has to know the language the user reads.
+    const locale = req.action === "add" ? `locale=${before.locale}` : "";
+    const params = [query(cycle, "?").slice(1), locale].filter(Boolean).join("&");
+    const url = `/api/budget/sheet/categories${params && `?${params}`}`;
+    const res = await post(url, req, doFetch);
     if (!res.ok) return failed(await errorCode(res));
     const parsed = CategoryWriteResponseSchema.safeParse(await res.json());
     if (!parsed.success || !parsed.data.ok) return failed(null);
