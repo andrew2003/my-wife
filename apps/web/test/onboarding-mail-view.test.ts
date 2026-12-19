@@ -276,7 +276,8 @@ describe.each(["vi", "en"] as const)("setup step 4 (%s)", (locale) => {
 
   it("shows no empty quotes for a test mail without a memo", () => {
     const html = result(undefined);
-    expect(html).toContain("<span>•••• 1111</span>");
+    const noMemo = t("onboarding.mail.result.rowNoMemo").replace("{last4}", "1111");
+    expect(html).toContain(`<span>${noMemo}</span>`);
     expect(html).not.toContain("“”");
   });
 });

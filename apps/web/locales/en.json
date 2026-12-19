@@ -337,6 +337,7 @@
   "onboarding.mail.test.hint.check_sender": "Check the bank email address in task 2.",
   "onboarding.mail.result.title": "I can read the test transaction.",
   "onboarding.mail.result.row": "•••• {last4} · test email read, code recognised: “{memo}”",
+  "onboarding.mail.result.rowNoMemo": "•••• {last4} · test email read",
   "onboarding.mail.result.dkim": "Bank signature (DKIM)",
   "onboarding.mail.result.valid": "Valid",
   "onboarding.mail.result.saved": "Saved to the system",
