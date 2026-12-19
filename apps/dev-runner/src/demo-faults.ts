@@ -145,8 +145,9 @@ const FAULTS: readonly FaultSpec[] = [
   {
     weeksBack: 3,
     day: 5,
-    at: "06:52",
-    block: { title: TEXT.wakeUp, expected: "06:30", actual: "06:52" },
+    // No wake-up photo came (Q-BH): the routine fault the Routines screen names.
+    at: "06:45",
+    block: { title: TEXT.wakeUp, expected: "06:30", actual: null },
     type: "wake_late",
     state: "final",
     reason: TEXT.lateNight,
