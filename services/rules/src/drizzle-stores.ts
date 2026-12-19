@@ -461,13 +461,15 @@ function contractStore({ asUser }: Scope): ContractStore {
         .limit(1);
       return row;
     });
+  const allSigned = (userId: string) =>
+    asUser(userId, async (tx) => {
+      const rows = await tx.select().from(contract).where(eq(contract.userId, userId));
+      return rows.map((r) => r.contract);
+    });
   return {
     findSigned: async (userId, cycleId) => (await latest(userId, cycleId))?.contract,
-    newestSigned: (userId) =>
-      asUser(userId, async (tx) => {
-        const rows = await tx.select().from(contract).where(eq(contract.userId, userId));
-        return newestOf(rows.map((r) => r.contract));
-      }),
+    newestSigned: async (userId) => newestOf(await allSigned(userId)),
+    allSigned,
     findTerms: async (userId, cycleId) => (await latest(userId, cycleId))?.terms ?? undefined,
     latestVersion: async (userId, cycleId) => (await latest(userId, cycleId))?.version ?? 0,
     claimOwedEvent: (userId, cycleId) =>

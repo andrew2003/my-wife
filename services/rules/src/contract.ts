@@ -39,6 +39,8 @@ export interface ContractStore {
   findSigned(userId: string, cycleId: string): Awaitable<CommitmentContract | undefined>;
   /** The contract the user signed last, whatever its cycle. */
   newestSigned(userId: string): Awaitable<CommitmentContract | undefined>;
+  /** Every signed contract of the user, whether or not its cycle has opened. */
+  allSigned(userId: string): Awaitable<readonly CommitmentContract[]>;
   /** Atomically claims the owed event of the contract; undefined if none is owed or it is claimed. */
   claimOwedEvent(userId: string, cycleId: string): Awaitable<CommitmentContract | undefined>;
   releaseEventClaim(userId: string, contractId: string): Awaitable<void>;
@@ -62,7 +64,10 @@ export class InMemoryContractStore implements ContractStore {
     return this.latest(userId, cycleId)?.contract;
   }
   newestSigned(userId: string) {
-    return newestOf(this.rows.filter((r) => r.userId === userId).map((r) => r.contract));
+    return newestOf(this.allSigned(userId));
+  }
+  allSigned(userId: string) {
+    return this.rows.filter((r) => r.userId === userId).map((r) => r.contract);
   }
   // Synchronous check-and-set: no await between the test and the write.
   claimOwedEvent(userId: string, cycleId: string) {
