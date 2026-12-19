@@ -18,7 +18,10 @@ import {
   type WriteOutcome,
 } from "../lib/budget-sheet";
 import type { Locale } from "../lib/i18n";
+import { AccountsPanel, TransfersPanel } from "./budget-sheet-accounts-view";
 import { BudgetSheetView, type BudgetSheetStatus } from "./budget-sheet-view";
+import { ScreenState, stateKeys } from "./screen-state";
+import { useSheetAccounts } from "./use-sheet-accounts";
 
 /** Loads the sheet of the chosen cycle and sends each edit to the budget service. */
 export function BudgetSheetScreen({
@@ -118,8 +121,67 @@ export function BudgetSheetScreen({
       return outcome;
     });
 
+  const accounts = useSheetAccounts({
+    locale,
+    cycle,
+    tab,
+    sheet: data,
+    write,
+    openRows,
+    setOpenRows,
+    setErrorKey,
+    setNote,
+  });
+
+  const accountsPanel = () => {
+    if (!data) return null;
+    if (!accounts.data) {
+      return (
+        <ScreenState
+          locale={locale}
+          kind={accounts.status === "error" ? "error" : "loading"}
+          keys={stateKeys("budget.sheet")}
+          onRetry={accounts.onRetry}
+          height="24rem"
+        />
+      );
+    }
+    const list = accounts.data;
+    return tab === "transfers" ? (
+      <TransfersPanel
+        locale={locale}
+        sheet={data}
+        cycle={cycle}
+        accounts={list.accounts}
+        rows={list.funding}
+        hidden={accounts.hidden}
+        onToggleQr={accounts.onToggleQr}
+      />
+    ) : (
+      <AccountsPanel
+        locale={locale}
+        sheet={data}
+        accounts={list.accounts}
+        settings={list.settings}
+        address={list.address}
+        memos={list.funding}
+        drafts={accounts.drafts}
+        edits={accounts.edits}
+        openRows={openRows}
+        busy={pending > 0}
+        onToggle={accounts.onToggle}
+        onField={accounts.onField}
+        onDelete={accounts.onDelete}
+        onTest={accounts.onTest}
+        onAdd={accounts.onAdd}
+      />
+    );
+  };
+  const panel = accountsPanel();
+
   return (
     <BudgetSheetView
+      panels={{ accounts: panel, transfers: panel }}
       locale={locale}
       status={status}
       tab={tab}

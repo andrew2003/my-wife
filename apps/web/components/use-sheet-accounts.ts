@@ -1,0 +1,251 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CycleKey, Message, SheetData, SheetTab, WriteOutcome } from "../lib/budget-sheet";
+import {
+  accountProblem,
+  deleteAccount,
+  fieldErrorKey,
+  fieldsOf,
+  loadAccountData,
+  NEW_FIELDS,
+  saveAccount,
+  testAccount,
+  type AccountData,
+  type AccountField,
+  type AccountFields,
+} from "../lib/budget-sheet-accounts";
+import { translate, type Locale } from "../lib/i18n";
+import type { AccountDraftCard } from "./budget-sheet-accounts-view";
+
+/** Seconds between reads while a test mail is awaited. */
+const POLL_SECONDS = 15;
+
+type Edits = Record<string, Partial<AccountFields>>;
+
+/**
+ * The accounts and transfer rows of the viewed cycle, and what the user typed that budget does
+ * not hold yet. Writes go through the sheet's queue, which reads the sheet again after each.
+ */
+export function useSheetAccounts(deps: {
+  locale: Locale;
+  cycle: CycleKey;
+  tab: SheetTab;
+  sheet: SheetData | null;
+  write: (field: string, send: () => Promise<WriteOutcome>) => void;
+  openRows: ReadonlySet<string>;
+  setOpenRows: (update: (prev: ReadonlySet<string>) => ReadonlySet<string>) => void;
+  setErrorKey: (key: string | null) => void;
+  setNote: (note: Message) => void;
+}) {
+  const { locale, cycle, tab, sheet, setErrorKey } = deps;
+  const active = tab === "accounts" || tab === "transfers";
+  const [loaded, setLoaded] = useState<{ cycle: CycleKey; data: AccountData | null } | null>(null);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const [, setVersion] = useState(0);
+  const redraw = () => setVersion((v) => v + 1);
+  // Refs, so that a queued write sends what is typed when it runs.
+  const edits = useRef<Edits>({});
+  const drafts = useRef<AccountDraftCard[]>([]);
+  const data = useRef<AccountData | null>(null);
+  /** Draft cards budget has stored since, by their key. */
+  const created = useRef<Record<string, string>>({});
+  /** Cards whose last write budget refused. */
+  const refused = useRef(new Set<string>());
+  const added = useRef(0);
+  const seq = useRef(0);
+  const latest = useRef(deps);
+  latest.current = deps;
+
+  const reload = useCallback(async () => {
+    const mine = ++seq.current;
+    const next = await loadAccountData(cycle);
+    if (mine !== seq.current) return;
+    const read = next?.settings.find(
+      (s) =>
+        s.testState === "read" &&
+        data.current?.settings.some(
+          (o) => o.bankAccountId === s.bankAccountId && o.testState === "waiting",
+        ),
+    );
+    const name = next?.accounts.find((a) => a.id === read?.bankAccountId)?.name;
+    if (name)
+      latest.current.setNote({ key: "budget.sheet.accounts.note.test_read", params: { name } });
+    data.current = next;
+    setLoaded({ cycle, data: next });
+  }, [cycle]);
+
+  useEffect(() => {
+    if (active) void reload();
+  }, [active, reload, sheet]);
+
+  const current = loaded?.cycle === cycle ? loaded.data : null;
+  const waiting = current?.settings.some((s) => s.testState === "waiting") ?? false;
+  useEffect(() => {
+    if (!active || !waiting) return;
+    const timer = setInterval(() => void reload(), POLL_SECONDS * 1000);
+    return () => clearInterval(timer);
+  }, [active, waiting, reload]);
+
+  const storedOf = (id: string) => data.current?.accounts.find((a) => a.id === id);
+  const draftOf = (key: string) => drafts.current.find((d) => d.key === key);
+  const resolve = (key: string) => created.current[key] ?? key;
+
+  /** The values of a card as the user sees them. */
+  const shownFields = (key: string): AccountFields | null => {
+    const draft = draftOf(key);
+    if (draft) return draft.fields;
+    const stored = storedOf(key);
+    return stored ? { ...fieldsOf(stored), ...edits.current[key] } : null;
+  };
+
+  const dropDraft = (key: string) => {
+    drafts.current = drafts.current.filter((d) => d.key !== key);
+  };
+  const rename = (from: string, to: string) =>
+    deps.setOpenRows((prev) => {
+      const next = new Set(prev);
+      if (next.delete(from)) next.add(to);
+      return next;
+    });
+
+  const save = (cardKey: string) =>
+    deps.write(cardKey, async () => {
+      const key = resolve(cardKey);
+      const draft = draftOf(key);
+      const fields = shownFields(key);
+      const stored = storedOf(key);
+      const nothing = { note: null, errorKey: null };
+      if (!fields || (!draft && !edits.current[key]) || accountProblem(stored, fields)) {
+        return nothing;
+      }
+      const result = await saveAccount(stored, fields);
+      await reload();
+      if (!result.stored) {
+        refused.current.add(key);
+        return { note: null, errorKey: result.errorKey };
+      }
+      const id = result.accountId!;
+      refused.current.delete(key);
+      // What was typed while the write ran stays, and goes out with the next one.
+      const now = shownFields(key) ?? fields;
+      const rest = Object.fromEntries(
+        Object.entries(now).filter(([f, v]) => v !== fields[f as AccountField]),
+      ) as Partial<AccountFields>;
+      delete edits.current[key];
+      if (Object.keys(rest).length > 0) edits.current[id] = rest;
+      if (draft) {
+        dropDraft(key);
+        created.current[key] = id;
+        rename(key, id);
+      }
+      redraw();
+      return { note: null, errorKey: result.errorKey };
+    });
+
+  const onField = (cardKey: string, field: AccountField, value: string) => {
+    const key = resolve(cardKey);
+    const stored = storedOf(key);
+    const draft = draftOf(key);
+    if (draft) {
+      draft.fields = { ...draft.fields, [field]: value };
+    } else if (stored) {
+      const next: Partial<AccountFields> = { ...edits.current[key], [field]: value };
+      if (value === fieldsOf(stored)[field]) delete next[field];
+      if (Object.keys(next).length > 0) edits.current[key] = next;
+      else delete edits.current[key];
+    }
+    refused.current.delete(key);
+    redraw();
+    const fields = shownFields(key);
+    if (!fields) return;
+    const problem = accountProblem(stored, fields);
+    setErrorKey(problem === field ? fieldErrorKey(field) : null);
+    if (!problem) save(key);
+  };
+
+  const onToggle = (cardKey: string) => {
+    const key = resolve(cardKey);
+    if (deps.openRows.has(key)) {
+      const fields = shownFields(key);
+      const draft = draftOf(key);
+      const problem =
+        fields && (draft || edits.current[key]) ? accountProblem(storedOf(key), fields) : null;
+      // An unsaved card stays open and says why.
+      if (problem) return setErrorKey(fieldErrorKey(problem));
+      if (draft) return save(key);
+      if (refused.current.has(key)) {
+        delete edits.current[key];
+        refused.current.delete(key);
+        setErrorKey(null);
+      }
+    }
+    deps.setOpenRows((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
+
+  const onDelete = (key: string) => {
+    if (draftOf(key)) {
+      dropDraft(key);
+      setErrorKey(null);
+      redraw();
+      return;
+    }
+    deps.write(key, async () => {
+      const errorKey = await deleteAccount(key);
+      if (!errorKey) delete edits.current[key];
+      await reload();
+      return { note: null, errorKey };
+    });
+  };
+
+  const onTest = (key: string) =>
+    deps.write(key, async () => {
+      const fields = shownFields(key);
+      const stored = storedOf(key);
+      if (!fields || !stored) return { note: null, errorKey: null };
+      // A test reads what budget holds, so typed values have to be saved first.
+      const problem = edits.current[key] ? accountProblem(stored, fields) : null;
+      if (problem) return { note: null, errorKey: fieldErrorKey(problem) };
+      const setting = data.current?.settings.find((s) => s.bankAccountId === key);
+      const errorKey = await testAccount(key, stored.mailSender, setting);
+      await reload();
+      return { note: null, errorKey };
+    });
+
+  const onAdd = () => {
+    const key = `new-${++added.current}`;
+    const name = translate(locale, "budget.sheet.accounts.new_name");
+    drafts.current = [...drafts.current, { key, fields: { ...NEW_FIELDS, name } }];
+    deps.setOpenRows((prev) => new Set(prev).add(key));
+    redraw();
+  };
+
+  const onToggleQr = (accountId: string) =>
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(accountId)) next.add(accountId);
+      return next;
+    });
+
+  return {
+    status: loaded?.cycle !== cycle ? "loading" : loaded.data ? "ready" : "error",
+    data: current,
+    drafts: drafts.current,
+    edits: edits.current,
+    hidden,
+    onField,
+    onToggle,
+    onDelete,
+    onTest,
+    onAdd,
+    onToggleQr,
+    onRetry: () => {
+      setLoaded(null);
+      void reload();
+    },
+  } as const;
+}

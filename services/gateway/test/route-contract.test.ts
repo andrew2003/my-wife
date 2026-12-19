@@ -1247,6 +1247,18 @@ const WEB_ROUTES: WebRoute[] = [
       ],
     },
   }),
+  r(
+    "GET",
+    "/api/budget/sheet?tab=accounts&cycle=next",
+    "budget",
+    BudgetSheetAccountsResponseSchema,
+    {
+      cycle: { id: "c2", state: "draft", firstDay: "2026-12-14" },
+      readOnly: false,
+      fixedCostsNote: null,
+      tabs: { accounts: [] },
+    },
+  ),
   r("POST", "/api/budget/sheet/cells", "budget", BudgetSheetCellEditResponseSchema, {
     status: "applied",
     stored: 3_000_000,
