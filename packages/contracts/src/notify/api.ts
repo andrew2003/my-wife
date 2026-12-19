@@ -14,7 +14,9 @@ import {
   OutboundMessageSchema,
 } from "./entities";
 import {
+  DigestKindSchema,
   InboxAuthorSchema,
+  InboxDeliverySchema,
   InboxOriginSchema,
   MessageClassSchema,
   MessageTopicSchema,
@@ -58,6 +60,14 @@ export const InboxQuerySchema = z.object({
   cursor: z.string().optional(),
   limit: z.number().int().positive().max(100).default(50),
 });
+/** The answer to a question item (ADR 0119). */
+export const InboxAnswerSchema = z.object({
+  value: z.string().min(1),
+  /** Literal label of the chosen option. */
+  label: z.string().min(1),
+  /** Where the answer came from. */
+  channel: InboxOriginSchema,
+});
 export const InboxItemSchema = z.object({
   id: IdSchema,
   class: MessageClassSchema,
@@ -73,6 +83,12 @@ export const InboxItemSchema = z.object({
   text: z.string().nullable().default(null),
   /** Where a user message was written; null for a bot item. */
   origin: InboxOriginSchema.nullable().default(null),
+  /** ADR 0119: where a bot message reached the user; null for a user message. */
+  delivery: InboxDeliverySchema.nullable().default(null),
+  /** ADR 0119: `morning` or `evening` for a digest item, otherwise null. */
+  digestKind: DigestKindSchema.nullable().default(null),
+  /** ADR 0119: the answer of an answered question, otherwise null. */
+  answer: InboxAnswerSchema.nullable().default(null),
 });
 export const InboxResponseSchema = okOrError(
   z.object({ items: z.array(InboxItemSchema), nextCursor: z.string().nullable() }),

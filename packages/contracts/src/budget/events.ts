@@ -17,6 +17,8 @@ const txnRef = z.object({ transactionId: IdSchema, cycleId: IdSchema });
 export const QuestionOptionRefSchema = z.object({
   value: z.string().min(1),
   labelKey: z.string().min(1),
+  /** Literal text to show (ADR 0119); budget may send the category name here. */
+  label: z.string().min(1).optional(),
 });
 /** Shared by every `ask.*` event; notify turns it into a question with buttons. */
 export const AskPayloadSchema = z.object({

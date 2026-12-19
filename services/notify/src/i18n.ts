@@ -11,3 +11,20 @@ export function renderMessage(ref: MessageRef, locale: Locale): string {
     name in ref.params ? String(ref.params[name]) : whole,
   );
 }
+
+/**
+ * Literal text of a quick-reply option (ADR 0119): the sender's `label`, else the text of
+ * `labelKey` when it is a notify locale key, else `labelKey` itself (user data such as a
+ * category name, shown as entered).
+ */
+export function optionLabel(
+  option: { labelKey: string; label?: string | undefined },
+  locale: Locale,
+): string {
+  return (
+    option.label ??
+    CATALOGS[locale][option.labelKey] ??
+    CATALOGS.en[option.labelKey] ??
+    option.labelKey
+  );
+}

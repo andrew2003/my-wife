@@ -63,6 +63,7 @@ export interface QuestionServiceDeps {
   /** Called once, after the first accepted answer was announced (the thread records it). */
   onAnswered?: (answer: {
     userId: string;
+    questionId: string;
     value: string;
     answeredAt: string;
     origin: "web" | "telegram" | "discord";
@@ -207,6 +208,7 @@ export class QuestionService {
     try {
       await this.deps.onAnswered?.({
         userId,
+        questionId,
         value,
         answeredAt,
         origin: via === "web" ? "web" : (context?.channel ?? "telegram"),

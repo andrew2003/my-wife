@@ -48,3 +48,6 @@ export type ActionItemKind = z.infer<typeof ActionItemKindSchema>;
 export const InboxAuthorSchema = z.enum(["bot", "user"]);
 /** Where the user wrote a message: the site or a linked chat (ADR 0117). */
 export const InboxOriginSchema = z.enum(["web", "telegram", "discord"]);
+
+/** Where a bot message reached the user; `inbox` means only the site, after a failed delivery (ADR 0119). */
+export const InboxDeliverySchema = z.enum(["telegram", "discord", "inbox"]);
