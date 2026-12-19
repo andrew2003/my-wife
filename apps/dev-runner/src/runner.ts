@@ -45,6 +45,7 @@ import {
 import {
   channelSecretKey,
   createActionItemService,
+  createActionItemSettingsReader,
   createAiCommandSource,
   createApp as notify,
   createChannelServices,
@@ -351,7 +352,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         // Action items live in memory; digests are not delivered in this runner.
         const actionItems = createActionItemService({
           now: () => actionItemClock ?? (opts.schedule?.now ?? (() => new Date()))(),
-          settings: { get: async () => ({}) },
+          // Identity starts before notify; its URL is read per request.
+          settings: { get: (userId) => createActionItemSettingsReader(urls.identity)(userId) },
           sendDigest: async () => {},
         });
         actionItemService = actionItems;

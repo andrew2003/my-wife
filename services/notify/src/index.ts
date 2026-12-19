@@ -33,6 +33,7 @@ export {
   type ActionItemService,
   type ActionItemStore,
 } from "./action-items/action-item-service";
+export { createActionItemSettingsReader } from "./action-items/settings";
 export { buildTodoDigestMessage, renderTodoDigest } from "./action-items/digest-message";
 export {
   createDiscordBotService,

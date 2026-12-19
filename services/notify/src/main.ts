@@ -25,16 +25,20 @@ const database = secretKey ? createDb(config.databaseUrl) : undefined;
 if (database) await migrate(database.db);
 // The digest is sent through the app (inbox and linked chat), which is built after the service.
 let deliverDigest: (userId: string, message: OutboundMessage) => Promise<void> = async () => {};
+const actionItemSettings = {
+  get: createActionItemSettingsReader(
+    process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
+  ),
+};
 const actionItems = createActionItemService({
   store: database && createDrizzleActionItemStore(database.db),
   now: () => new Date(),
-  settings: {
-    get: createActionItemSettingsReader(
-      process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
+  settings: actionItemSettings,
+  sendDigest: async (userId, items, slot) =>
+    deliverDigest(
+      userId,
+      buildTodoDigestMessage(userId, items, config.uiLanguage, new Date(), slot),
     ),
-  },
-  sendDigest: async (userId, items) =>
-    deliverDigest(userId, buildTodoDigestMessage(userId, items, config.uiLanguage, new Date())),
 });
 const channels =
   secretKey && database
@@ -97,8 +101,9 @@ const questionExpiry = questionStore
 const digestRunner = createActionItemDigestRunner({
   now: () => new Date(),
   userIds: () => actionItems.userIds(),
-  settings: { get: async () => ({}) },
-  runDigest: (userId) => actionItems.runDigest(userId),
+  settings: actionItemSettings,
+  runDigest: (userId, slot) => actionItems.runDigest(userId, slot),
+  log: { error: (details, message) => app.log.error(details, message) },
 });
 const digestJob = database
   ? startQuestionExpiryScheduler({

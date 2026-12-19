@@ -27,7 +27,7 @@ export interface ActionItemServiceDeps {
   now: () => Date;
   settings: { get(userId: string): Promise<ActionItemSettings> };
   /** Sends one digest message that lists the given items. */
-  sendDigest: (userId: string, items: ActionItem[]) => Promise<void>;
+  sendDigest: (userId: string, items: ActionItem[], slot?: string) => Promise<void>;
   /** Where items and their facts live; in memory when absent. */
   store?: ActionItemStore;
 }
@@ -64,7 +64,7 @@ export interface ActionItemService {
    * `notify.todo_digest_enabled` is off.
    * Returns the number of items sent.
    */
-  runDigest(userId: string): Promise<number>;
+  runDigest(userId: string, slot?: string): Promise<number>;
   /** Users with action items, for the scheduled digest. */
   userIds(): Promise<string[]>;
 }
@@ -228,7 +228,7 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
 
     userIds: () => store.userIds(),
 
-    async runDigest(userId) {
+    async runDigest(userId, slot) {
       const open = (await store.list(userId)).filter((r) => r.resolvedAt === null);
       if (open.length === 0) return 0;
       const { due, inWindow } = pending(await deps.settings.get(userId), open);
@@ -236,6 +236,7 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
       await deps.sendDigest(
         userId,
         due.map((t) => t.item),
+        slot,
       );
       for (const t of due) {
         // An item first messaged already inside the window counts as reminded too.
