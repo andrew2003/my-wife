@@ -1,46 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { loadTimeZone } from "../lib/budget-overview";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type UIEvent } from "react";
 import {
   defaultExpressionSettings,
   loadExpressions,
   type ExpressionSettings,
 } from "../lib/expressions";
+import { useState } from "react";
 import type { Locale } from "../lib/i18n";
-import {
-  answerInboxQuestion,
-  applyAnswered,
-  loadInbox,
-  loadReadIds,
-  saveReadIds,
-  type InboxFilter,
-  type InboxItem,
-} from "../lib/inbox";
-import { InboxView, type InboxStatus } from "./inbox-view";
+import { chronological } from "../lib/inbox";
+import { ThreadStore, defaultThreadDeps } from "../lib/inbox-thread";
+import type { Mode } from "../lib/theme";
+import { InboxView } from "./inbox-view";
 
-/** Loads the inbox, keeps read state on this device and sends replies. */
-export function InboxScreen({ locale, artAvailable }: { locale: Locale; artAvailable: boolean }) {
-  const [status, setStatus] = useState<InboxStatus>("loading");
-  const [items, setItems] = useState<InboxItem[]>([]);
-  const [filter, setFilter] = useState<InboxFilter>({});
-  const [timeZone, setTimeZone] = useState("UTC");
-  const [readIds, setReadIds] = useState<Set<string>>(new Set());
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [replyError, setReplyError] = useState(false);
+/** Distance from the top, in pixels, at which older messages are read. */
+const OLDER_THRESHOLD = 48;
+
+/** Draws the thread kept by `ThreadStore` and keeps its scroll position. */
+export function InboxScreen({
+  locale,
+  artAvailable,
+  mode,
+}: {
+  locale: Locale;
+  artAvailable: boolean;
+  mode?: Mode;
+}) {
+  const store = useMemo(() => new ThreadStore(defaultThreadDeps(locale)), [locale]);
+  const s = useSyncExternalStore(store.subscribe, store.getState, store.getState);
   const [expressions, setExpressions] = useState<ExpressionSettings>(defaultExpressionSettings);
+  const threadRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async (next: InboxFilter) => {
-    setStatus("loading");
-    const [res, zone] = await Promise.all([loadInbox(next), loadTimeZone()]);
-    setTimeZone(zone);
-    setItems(res.status === "ready" ? res.items : []);
-    setStatus(res.status);
-  }, []);
-
-  useEffect(() => {
-    setReadIds(loadReadIds(window.localStorage));
-  }, []);
   useEffect(() => {
     // A failed read keeps the default set, so stickers still show.
     void loadExpressions().then((res) => {
@@ -48,44 +38,54 @@ export function InboxScreen({ locale, artAvailable }: { locale: Locale; artAvail
     });
   }, []);
   useEffect(() => {
-    void load(filter);
-  }, [load, filter]);
+    void store.load("all", false);
+  }, [store]);
 
-  const markRead = (id: string) => {
-    const next = new Set(readIds).add(id);
-    setReadIds(next);
-    saveReadIds(window.localStorage, next);
-  };
+  // Open at the newest message, and keep the reader's place when older messages arrive above.
+  useEffect(() => {
+    const plan = s.scroll;
+    const el = threadRef.current;
+    if (!plan || !el) return;
+    el.scrollTop = plan.kind === "bottom" ? el.scrollHeight : el.scrollHeight - plan.height;
+    store.scrolled();
+  }, [s.scroll, s.items, s.status, store]);
 
-  const answer = async (questionId: string, value: string) => {
-    setBusyId(questionId);
-    setReplyError(false);
-    const res = await answerInboxQuestion(questionId, value);
-    setBusyId(null);
-    if (res.status === "error") setReplyError(true);
-    else if (res.accepted) {
-      // The message updates in place: no reload, no flash of the loading state.
-      setItems((prev) => applyAnswered(prev, questionId, value));
-    } else await load(filter);
+  const onThreadScroll = (event: UIEvent<HTMLDivElement>) => {
+    if (event.currentTarget.scrollTop <= OLDER_THRESHOLD) {
+      void store.loadOlder(event.currentTarget.scrollHeight);
+    }
   };
 
   return (
     <InboxView
       locale={locale}
-      status={status}
-      items={items}
-      readIds={readIds}
-      now={new Date()}
-      timeZone={timeZone}
-      filter={filter}
-      busyId={busyId}
-      replyError={replyError}
+      status={s.status}
+      items={chronological(s.items)}
+      filter={s.filter}
+      now={s.now}
+      timeZone={s.timeZone}
+      busyId={s.busyId}
+      loadingOlder={s.loadingOlder}
+      draft={s.draft}
+      commands={s.commands}
+      stickersOpen={s.stickersOpen}
+      sending={s.sending}
+      replyError={s.replyError}
+      sendError={s.sendError}
+      refreshError={s.refreshError}
       expressions={expressions}
       artAvailable={artAvailable}
-      onFilter={setFilter}
-      onRefresh={() => void load(filter)}
-      onMarkRead={markRead}
-      onAnswer={(id, value) => void answer(id, value)}
+      {...(mode ? { mode } : {})}
+      threadRef={threadRef}
+      onThreadScroll={onThreadScroll}
+      onFilter={(filter) => void store.load(filter, false)}
+      onRetry={() => void store.load(s.filter, s.status === "ready")}
+      onAnswer={(id, value) => void store.answer(id, value)}
+      onDraft={(next) => void store.setDraft(next)}
+      onPickCommand={(name) => void store.setDraft(`/${name} `)}
+      onToggleStickers={() => store.toggleStickers()}
+      onSticker={(sticker) => void store.sendSticker(sticker)}
+      onSend={() => void store.sendDraft()}
     />
   );
 }

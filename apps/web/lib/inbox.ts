@@ -1,37 +1,30 @@
 import {
   AnswerQuestionResponseSchema,
+  ChatMessageResponseSchema,
+  CommandSuggestResponseSchema,
   InboxItemSchema,
   InboxResponseSchema,
+  type CommandSuggestion,
+  type MessageTopic,
   type QuestionState,
+  type Sticker,
 } from "@my-wife/contracts";
 import type { z } from "zod";
-import { resolveExpression, type ExpressionSettings, type ExpressionState } from "./expressions";
+import {
+  expressionArtKey,
+  resolveExpression,
+  type ExpressionKey,
+  type ExpressionSettings,
+  type ExpressionState,
+} from "./expressions";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 
-export interface InboxFilter {
-  service?: string;
-  state?: QuestionState;
-}
-
-export type InboxResult =
-  { status: "ready"; items: InboxItem[] } | { status: "empty" } | { status: "error" };
-
 export type AnswerResult = { status: "answered"; accepted: boolean } | { status: "error" };
 
 const OPEN_STATES: readonly QuestionState[] = ["created", "delivered", "delivered_inbox_only"];
-
-/**
- * The contract has no read flag, so read state is kept per device in the
- * browser. A question that is no longer open needs no attention, so it counts
- * as read.
- */
-export function isRead(item: InboxItem, readIds: ReadonlySet<string>): boolean {
-  if (readIds.has(item.id)) return true;
-  return item.question !== null && !OPEN_STATES.includes(item.question.state);
-}
 
 /** Buttons are usable only for an open question that has not expired. */
 export function canAnswer(item: InboxItem, now: Date): boolean {
@@ -62,32 +55,117 @@ export function inboxStickerKey(item: InboxItem, now: Date, settings: Expression
   return resolveExpression(settings, inboxExpressionState(item, now));
 }
 
-/** Returns the items with one question marked answered; the input is not changed. */
-export function applyAnswered(items: InboxItem[], questionId: string, _value: string): InboxItem[] {
-  return items.map((item) =>
-    item.question?.id === questionId
-      ? { ...item, question: { ...item.question, state: "answered" as const } }
-      : item,
-  );
+/** The five filters of the Messages heading; `all` sends no filter. */
+export const INBOX_FILTERS = ["all", "task", "money", "routine", "ask"] as const;
+export type InboxFilter = (typeof INBOX_FILTERS)[number];
+
+/** Items per page; older pages come on scroll. */
+export const INBOX_PAGE_SIZE = 50;
+
+/** The four stickers of a set, in the order of the picker. */
+export const STICKERS: readonly Sticker[] = ["bear_hug", "cheer", "puzzled", "sleepy"];
+
+/** The expression of the active set that draws each sticker. */
+const STICKER_EXPRESSION: Readonly<Record<Sticker, ExpressionKey>> = {
+  bear_hug: "love",
+  cheer: "joy",
+  puzzled: "ask",
+  sleepy: "sleep",
+};
+
+/** Art key of a sticker in the active expression set (the sticker button uses the bear hug). */
+export function stickerArtKey(settings: ExpressionSettings, sticker: Sticker): string {
+  return expressionArtKey(settings.set, STICKER_EXPRESSION[sticker]);
 }
 
-/** Reads the inbox through the gateway, newest first. */
-export async function loadInbox(
+/** A question the user can still answer; the service decides when one expires (ADR 0118). */
+export function isOpenQuestion(item: InboxItem): boolean {
+  return item.question !== null && OPEN_STATES.includes(item.question.state);
+}
+
+/**
+ * The expression state of a bot message, decided in code (Q-BS): an open question asks for an
+ * answer, urgent and timed messages greet, a digest is news, a reply or an answered question is done.
+ */
+export function messageExpressionState(item: InboxItem): ExpressionState {
+  if (isOpenQuestion(item)) return "needs_answer";
+  if (item.question?.state === "answered" || item.class === "reply") return "task_done";
+  if (item.class === "urgent" || item.class === "timed") return "greeting";
+  return "news";
+}
+
+export function messageExpressionKey(item: InboxItem, settings: ExpressionSettings): string {
+  return resolveExpression(settings, messageExpressionState(item));
+}
+
+/** The reply notify records after a quick reply is drawn green, as on the artboard. */
+export const ANSWER_CONFIRMED_KEY = "notify.thread.answer_confirmed";
+
+/** Day of an instant in the user's time zone, `YYYY-MM-DD`. */
+export function localDay(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(iso));
+}
+
+/** Time of an instant in the user's time zone, `HH:MM`. */
+export function localTime(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(new Date(iso));
+}
+
+/**
+ * Oldest first, as a conversation reads. The service returns the newest first, so the list is
+ * reversed before a stable sort: items with the same instant keep the order the service gave.
+ */
+export function chronological(items: readonly InboxItem[]): InboxItem[] {
+  return [...items].reverse().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/** Option value to the literal label of every question in the thread. */
+export function optionLabels(items: readonly InboxItem[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const item of items) {
+    for (const option of item.question?.options ?? [])
+      labels.set(option.value, option.label ?? option.labelKey);
+  }
+  return labels;
+}
+
+/** One value of a filter as the query of `GET /api/notify/inbox`. */
+export function filterQuery(filter: InboxFilter): Record<string, string> {
+  if (filter === "all") return {};
+  if (filter === "ask") return { awaitingAnswer: "true" };
+  return { topic: filter satisfies MessageTopic };
+}
+
+export interface InboxPage {
+  items: InboxItem[];
+  nextCursor: string | null;
+}
+export type InboxPageResult = ({ status: "ready" } & InboxPage) | { status: "error" };
+
+/** Reads one page of the thread through the gateway, newest first. */
+export async function loadInboxPage(
   filter: InboxFilter,
+  cursor: string | null = null,
   doFetch: FetchLike = fetch,
-): Promise<InboxResult> {
-  const params = new URLSearchParams();
-  if (filter.service) params.set("service", filter.service);
-  if (filter.state) params.set("state", filter.state);
+): Promise<InboxPageResult> {
+  const params = new URLSearchParams({ limit: String(INBOX_PAGE_SIZE), ...filterQuery(filter) });
+  if (cursor) params.set("cursor", cursor);
   try {
     const res = await doFetch(`/api/notify/inbox?${params.toString()}`, { cache: "no-store" });
     if (!res.ok) return { status: "error" };
     const parsed = InboxResponseSchema.safeParse(await res.json());
     if (!parsed.success || !parsed.data.ok) return { status: "error" };
-    const items = [...parsed.data.data.items].sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt),
-    );
-    return items.length === 0 ? { status: "empty" } : { status: "ready", items };
+    return { status: "ready", ...parsed.data.data };
   } catch {
     return { status: "error" };
   }
@@ -114,22 +192,52 @@ export async function answerInboxQuestion(
   }
 }
 
-const STORAGE_KEY = "inbox.read_ids";
+/** What the user sends: free text or a command, or a sticker. */
+export type OutgoingMessage = { text: string } | { sticker: Sticker };
 
-export function loadReadIds(storage: Pick<Storage, "getItem"> | undefined): Set<string> {
+/** Sends a message or a sticker to the bot; the bot's reply is read back from the thread. */
+export async function sendChatMessage(
+  message: OutgoingMessage,
+  doFetch: FetchLike = fetch,
+): Promise<{ ok: boolean }> {
   try {
-    const raw = storage?.getItem(STORAGE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(parsed) ? parsed.filter((v) => typeof v === "string") : []);
+    const res = await doFetch("/api/chat/message", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(message),
+    });
+    if (!res.ok) return { ok: false };
+    const parsed = ChatMessageResponseSchema.safeParse(await res.json());
+    return { ok: parsed.success && parsed.data.ok };
   } catch {
-    return new Set();
+    return { ok: false };
   }
 }
 
-export function saveReadIds(storage: Pick<Storage, "setItem"> | undefined, ids: Set<string>): void {
+/** Autocomplete only for `/` plus letters and no space, as the service does. */
+export function isCommandDraft(draft: string): boolean {
+  return /^\/[a-z0-9_]*$/i.test(draft);
+}
+
+export type SuggestResult = { status: "ready"; items: CommandSuggestion[] } | { status: "error" };
+
+/** Reads the commands that match a draft such as `/ta`, in the order the service returns them. */
+export async function loadCommandSuggestions(
+  draft: string,
+  locale: string,
+  doFetch: FetchLike = fetch,
+): Promise<SuggestResult> {
   try {
-    storage?.setItem(STORAGE_KEY, JSON.stringify([...ids]));
+    const params = new URLSearchParams({ q: draft, locale });
+    const res = await doFetch(`/api/notify/commands/suggest?${params.toString()}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return { status: "error" };
+    const parsed = CommandSuggestResponseSchema.safeParse(await res.json());
+    return parsed.success
+      ? { status: "ready", items: parsed.data.data.items }
+      : { status: "error" };
   } catch {
-    // Storage may be full or blocked; read state then lasts for this visit only.
+    return { status: "error" };
   }
 }
