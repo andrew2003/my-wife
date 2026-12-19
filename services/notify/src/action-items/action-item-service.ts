@@ -20,6 +20,8 @@ export interface ActionItemSettings {
   eveningDigestTime?: string;
   /** `notify.todo_digest_enabled`; defaults to the registry default. */
   todoDigestEnabled?: boolean;
+  /** `notify.delivery_retries`: how often a failed digest is tried again. */
+  deliveryRetries?: number;
 }
 
 export interface ActionItemServiceDeps {

@@ -241,8 +241,13 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   // A bot message sent by notify itself (the action item digest): recorded in the inbox, then
   // sent to the linked chat when there is one. Never throws for a missing chat.
   app.decorate("deliverOutbound", async (userId: string, message: OutboundMessage) => {
-    // A retried message keeps its id, so it is listed once.
-    if (!(await inbox.list(userId)).some((e) => e.message.id === message.id)) {
+    // A retried message keeps its id, so it is listed once, with what the retry says and in its
+    // first place.
+    const listed = (await inbox.list(userId)).find((e) => e.message.id === message.id);
+    if (listed) {
+      const { createdAt } = listed.message;
+      await inbox.patch(userId, message.id, { message: { ...message, createdAt } });
+    } else {
       await inbox.add(userId, { message, pendingDigest: false });
     }
     await deliverToChat(userId, message);

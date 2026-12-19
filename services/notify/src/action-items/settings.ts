@@ -10,6 +10,7 @@ const FIELDS: Record<keyof ActionItemSettings, SettingKey> = {
   morningDigestTime: "notify.morning_digest_time",
   eveningDigestTime: "notify.evening_digest_time",
   todoDigestEnabled: "notify.todo_digest_enabled",
+  deliveryRetries: "notify.delivery_retries",
 };
 
 /**

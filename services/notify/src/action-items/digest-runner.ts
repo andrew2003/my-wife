@@ -1,5 +1,7 @@
 import { SETTINGS } from "@my-wife/contracts";
+import { DEFAULT_RETRY_BACKOFF_SECONDS } from "../dispatch/dispatcher";
 import type { ActionItemSettings } from "./action-item-service";
+import { errorDetails } from "./error-details";
 
 export interface ActionItemDigestRunnerDeps {
   /** Time is a parameter so the digest times can be simulated. */
@@ -40,14 +42,22 @@ function localParts(at: Date, timeZone: string) {
  * `notify.morning_digest_time` and `notify.evening_digest_time`, once that time has been reached.
  * When several are due at once (late start) only one digest is sent. A repeat after a restart is
  * harmless: items already messaged are skipped by the digest rule. A failed digest is tried again
- * on the next run of the same local day. Run `run` from a timer.
+ * with a growing wait, at most `notify.delivery_retries` times and only on the same local day; then
+ * it is given up and its items stay for the next digest. Run `run` from a timer.
  */
 export function createActionItemDigestRunner(deps: ActionItemDigestRunnerDeps) {
   /** Local date of the last run, per user and digest. */
   const runs = new Map<string, string>();
+  /** The digest waiting for a retry, per user. */
+  const failures = new Map<string, { slot: string; attempts: number; nextAt: number }>();
   return {
     async run(): Promise<void> {
       for (const userId of await deps.userIds()) {
+        let tried: { slot: string; kinds: string[]; date: string; retries: number } | undefined;
+        const markDone = (kinds: string[], date: string) => {
+          for (const kind of kinds) runs.set(`${userId}:${kind}`, date);
+          failures.delete(userId);
+        };
         try {
           const settings = await deps.settings.get(userId);
           const timeZone = settings.timeZone ?? SETTINGS["calendar.time_zone"].default;
@@ -67,13 +77,35 @@ export function createActionItemDigestRunner(deps: ActionItemDigestRunnerDeps) {
               minutes >= minutesOfDay(time) && runs.get(`${userId}:${digest}`) !== date,
           );
           if (due.length === 0) continue;
-          await deps.runDigest(userId, `${date}-${due.at(-1)![0]}`);
-          for (const [digest] of due) runs.set(`${userId}:${digest}`, date);
+          const slot = `${date}-${due.at(-1)![0]}`;
+          const failed = failures.get(userId);
+          if (failed?.slot === slot && deps.now().getTime() < failed.nextAt) continue;
+          const kinds = due.map(([kind]) => kind);
+          const retries = settings.deliveryRetries ?? SETTINGS["notify.delivery_retries"].default;
+          tried = { slot, kinds, date, retries };
+          await deps.runDigest(userId, slot);
+          markDone(kinds, date);
         } catch (err) {
-          // One user's failure must not stop the others. The slot stays unmarked, so the next
-          // run tries it again. Only the error name is logged: a chat error may carry a token.
-          const reason = err instanceof Error ? err.name : "unknown";
-          deps.log?.error({ userId, reason }, "action item digest failed");
+          // One user's failure must not stop the others.
+          const details = { userId, ...errorDetails(err) };
+          // Without the settings nothing was tried; the next run reads them again.
+          if (!tried) {
+            deps.log?.error(details, "action item digest failed");
+            continue;
+          }
+          const { slot, kinds, date, retries } = tried;
+          const failed = failures.get(userId);
+          const attempt = (failed?.slot === slot ? failed.attempts : 0) + 1;
+          const gaveUp = attempt > retries;
+          if (gaveUp) {
+            markDone(kinds, date);
+          } else {
+            const backoff = DEFAULT_RETRY_BACKOFF_SECONDS;
+            const delay = backoff[Math.min(attempt, backoff.length) - 1]!;
+            const nextAt = deps.now().getTime() + delay * 1000;
+            failures.set(userId, { slot, attempts: attempt, nextAt });
+          }
+          deps.log?.error({ ...details, slot, attempt, gaveUp }, "action item digest failed");
         }
       }
     },
