@@ -62,7 +62,7 @@ describe("section menu", () => {
     }
   });
   it("shows the coming-soon text in a card for a section that is not built yet", () => {
-    for (const id of ["time", "contract", "model", "channels", "privacy"] as const) {
+    for (const id of ["model", "channels", "privacy"] as const) {
       const html = render({ section: id });
       expect(html).toContain(en["settings.coming_soon"]);
       expect(html).toContain('class="settings-card"');
