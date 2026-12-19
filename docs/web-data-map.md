@@ -915,29 +915,31 @@ Rows checked against `main` at `59f1531`. Section `cmd` of the `Settings` artboa
 
 No artboard. Q-0014 point 9 was answered K for the AI memory editor: keep it and draw it with canvas components only (`docs/decisions.md`, 2026-12-15). Spec 30 section 1, layer 2: the user views, edits and deletes the structured memories, facts with a source and a date. Spec 60 names no place for it (Q-BU). Proposed placement (Q-BU option A): a ninth section "Memory" of `/settings` (`/settings?section=memory`) after "Model and key". The parity gate then compares the shell, the section menu, the companion and the card with the `Settings` artboard, and the rows with the canvas components listed here. Rows checked against `main` at `d529142`.
 
+Gateway paths: the web calls `/api/ai/*`, which the gateway forwards to ai with the prefix stripped, so the ai paths below are named without the prefix. They join `WEB_ROUTES` of the route-contract test only once B-113 lands.
+
 Components (no new pattern): one section card with its heading and a hint on the right, like the "Forms of address" card. Inside it is a bounded scroll area holding the list. Each row is a locked row: the fact sits in a `.mw-in` text input that is disabled while locked, then come the source chip (the kind-chip style of "Your commands"), the date, "Edit" (it becomes "Lock") and "Delete" (disabled while locked). States use `ScreenState` for loading and error, one muted line inside the card when the list is empty, and the Q-O alert line with "Try again" under the card heading when a save fails.
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
 | Section menu entry "Memory" and the open section | none | none | web | LOCAL; Q-BU |
-| Which rows are listed | `GET /api/ai/memories` | needs `ListMemoriesResponseSchema` with `data.memories[]` of `MemorySchema`; confirmed facts only (`user_answer`, `tool_call`, `user_edit`), never `model_proposal` or `summary` | ai | R (B-113) |
+| Which rows are listed | `GET /memories` (ai) | needs `ListMemoriesResponseSchema` with `data.memories[]` of `MemorySchema`; confirmed facts only (`user_answer`, `tool_call`, `user_edit`), never `model_proposal` or `summary` | ai | R (B-113) |
 | Row order | same | newest first, the order `MemoryStore.list` already uses | ai | R (B-113) |
 | Fact text of a row | same | `MemorySchema.fact` | ai | R (B-113) |
 | Source chip ("From your answer", "From a tool", "Edited by you") | same | `MemorySchema.source`; the text comes from the locale key `memory.source.<value>` | ai | R (B-113), then DERIVED |
 | Date of a row | same | `MemorySchema.createdAt`, shown as `dd/mm/yyyy` in `calendar.time_zone` | ai | R (B-113), then DERIVED; Q-BV for the date after an edit |
 | Longest fact the input accepts | same | needs `data.limits.maxFactLength` (today the service-local `AI_MEMORY_MAX_FACT_LENGTH`, default 300, is not exposed) | ai | R (B-113); the web hard-codes no limit |
-| Edit a fact (open the row, change the text, "Lock" saves) | `PUT /api/ai/memories/:id` | needs `UpdateMemoryRequestSchema` `{ fact }` and a response that carries the updated `MemorySchema`; refusals as `ApiErrorSchema` codes (blank, too long, duplicate, `not_found`); publishes `memory.updated` | ai | R (B-113) |
-| Delete a fact (only while the row is open) | `DELETE /api/ai/memories/:id` | route exists and publishes `memory.deleted`; the reply `{ ok, data: {} }` and the 404 `{ ok: false, error: "not_found" }` have no schema | ai | C (B-113) |
+| Edit a fact (open the row, change the text, "Lock" saves) | `PUT /memories/:id` (ai) | needs `UpdateMemoryRequestSchema` `{ fact }` and a response that carries the updated `MemorySchema`; refusals as `ApiErrorSchema` codes (blank, too long, duplicate, `not_found`); publishes `memory.updated` | ai | R (B-113) |
+| Delete a fact (only while the row is open) | `DELETE /memories/:id` (ai) | route exists and publishes `memory.deleted`; the reply `{ ok, data: {} }` and the 404 `{ ok: false, error: "not_found" }` have no schema | ai | C (B-113) |
 | Memories survive a restart of `ai` | none | `InMemoryMemoryStore` only (decision MW-009; persistence is #241) | ai | B-113 |
 | Add a memory | none | spec 30 gives the web view, edit and delete only; a memory is written from a confirmed answer or `/remember` in chat | web | not shown (L-13) |
 | Empty list | none | `data.memories` is empty | web | LOCAL text that names `/remember` |
 | A save or delete that fails | the write route's error | the row keeps its saved text and the Q-O alert line shows the reason (locale keys `memory.error.<code>`) | web | LOCAL |
-| Whole section loading and error | `GET /api/ai/memories` pending or failed | none | web | LOCAL (`ScreenState`) |
+| Whole section loading and error | `GET /memories` (ai) pending or failed | none | web | LOCAL (`ScreenState`) |
 | Companion bubble | none | the fixed sentence `settings.companion` (Q-M) | web | LOCAL |
 
 Demo seed: `ai` seeds no memory today (B-114). Proposed seed for the demo user: made-up Vietnamese user content, all dated before `DEMO_NOW` (28/11 09:35) and listed newest first. (1) "Cà phê ở quán đầu ngõ là ăn ngoài (AN)", `user_answer`, 26/11. (2) "Anh hay trễ khối code buổi chiều", `user_answer`, 24/11. (3) "Anh không ăn hành", `user_edit`, 21/11. (4) "Tiền nhà trả vào ngày 5 hằng tháng", `user_answer`, 18/11. One `model_proposal` row and one `summary` row are also seeded to prove that neither is listed. No bank account number appears in a fact.
 
-Route-contract test (`services/gateway/test/route-contract.test.ts`): once B-113 lands, `GET /api/ai/memories`, `PUT /api/ai/memories/:id` and `DELETE /api/ai/memories/:id` validate against their new schemas. The builder adds nothing before that.
+Route-contract test (`services/gateway/test/route-contract.test.ts`): once B-113 lands, `GET /memories` (ai), `PUT /memories/:id` (ai) and `DELETE /memories/:id` (ai) validate against their new schemas. The builder adds nothing before that.
 
 ## Contract and route problems that cut across screens
 
