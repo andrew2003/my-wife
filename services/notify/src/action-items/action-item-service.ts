@@ -18,6 +18,8 @@ export interface ActionItemSettings {
   morningDigestTime?: string;
   /** `notify.evening_digest_time`; defaults to the registry default. */
   eveningDigestTime?: string;
+  /** `notify.todo_digest_enabled`; defaults to the registry default. */
+  todoDigestEnabled?: boolean;
 }
 
 export interface ActionItemServiceDeps {
@@ -58,7 +60,8 @@ export interface ActionItemService {
   markMessaged(userId: string, ref: ActionItemRef): Promise<boolean>;
   /**
    * The digest rule: sends one digest of the items not yet messaged (plus those whose due time
-   * came within the reminder window and were not reminded); nothing when there are none.
+   * came within the reminder window and were not reminded); nothing when there are none or
+   * `notify.todo_digest_enabled` is off.
    * Returns the number of items sent.
    */
   runDigest(userId: string): Promise<number>;
@@ -117,19 +120,24 @@ const localDay = (at: Date, timeZone: string) =>
 export function createActionItemService(deps: ActionItemServiceDeps): ActionItemService {
   const store = deps.store ?? new InMemoryActionItemStore();
 
+  /** Settings for what does not send: an unreadable value falls back to the default. */
+  const settingsOrDefaults = (userId: string): Promise<ActionItemSettings> =>
+    deps.settings.get(userId).catch(() => ({}));
+
   /** The digest rule (spec 31 section 4): the rows the next digest would mention. */
-  async function pending(userId: string, rows: StoredActionItem[]) {
-    const settings = await deps.settings.get(userId);
+  function pending(settings: ActionItemSettings, rows: StoredActionItem[]) {
+    const enabled = settings.todoDigestEnabled ?? SETTINGS["notify.todo_digest_enabled"].default;
     const windowMs =
       (settings.dueReminderHours ?? SETTINGS["notify.todo_due_reminder_hours"].default) * HOUR_MS;
     const nowMs = deps.now().getTime();
     const inWindow = (t: StoredActionItem) =>
       t.item.dueAt !== null && Date.parse(t.item.dueAt) - nowMs <= windowMs;
     const due = rows.filter((t) => {
+      if (!enabled) return false;
       if (!t.messaged) return true;
       return !t.dueReminded && inWindow(t);
     });
-    return { due, inWindow, settings };
+    return { due, inWindow };
   }
 
   return {
@@ -178,7 +186,8 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
     async view(userId) {
       const rows = await store.list(userId);
       const open = rows.filter((r) => r.resolvedAt === null);
-      const { due, settings } = await pending(userId, open);
+      const settings = await settingsOrDefaults(userId);
+      const { due } = pending(settings, open);
       const dueKeys = new Set(due.map((r) => r.key));
       const timeZone = settings.timeZone ?? SETTINGS["calendar.time_zone"].default;
       const today = localDay(deps.now(), timeZone);
@@ -206,7 +215,7 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
       const key = keyOf(ref);
       const row = (await store.list(userId)).find((r) => r.key === key && r.resolvedAt === null);
       if (!row) return false;
-      const { inWindow } = await pending(userId, []);
+      const { inWindow } = pending(await settingsOrDefaults(userId), []);
       await store.put(userId, {
         ...row,
         messaged: true,
@@ -222,7 +231,7 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
     async runDigest(userId) {
       const open = (await store.list(userId)).filter((r) => r.resolvedAt === null);
       if (open.length === 0) return 0;
-      const { due, inWindow } = await pending(userId, open);
+      const { due, inWindow } = pending(await deps.settings.get(userId), open);
       if (due.length === 0) return 0;
       await deps.sendDigest(
         userId,

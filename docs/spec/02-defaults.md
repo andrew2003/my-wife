@@ -169,6 +169,7 @@ Conventions: `key` is `<domain>.<name>` in `snake_case`. Money is integer VND. D
 | `notify.delivery_retries` | 3 | admin | notify |
 | `notify.inbox_retention_days` | 180 | admin | notify |
 | `notify.todo_due_reminder_hours` | 24 | user | notify |
+| `notify.todo_digest_enabled` | `true` | user | notify |
 | `ai.daily_token_cap` | 200000 | user | ai |
 | `ai.persona_strictness` | 3 (scale 1 to 5) | user | ai |
 | `ai.recent_messages_kept` | 20 | user | ai |

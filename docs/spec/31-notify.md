@@ -55,7 +55,7 @@ A reply is idempotent: the second tap on a button of an answered question change
 | `task_late` | a task block of today is over and its task is not done, cancelled, carried or on leave |
 | `calendar_not_connected` | a calendar the user chose to sync has no connection |
 
-Digest rule: the bot sends an action-item digest only when the list is not empty, at the digest times, and never repeats an item it has already sent a message about (an item is mentioned again only when its `due_at` comes within `notify.todo_due_reminder_hours`).
+Digest rule: the bot sends an action-item digest only when the list is not empty, at the digest times, and never repeats an item it has already sent a message about (an item is mentioned again only when its `due_at` comes within `notify.todo_due_reminder_hours`). The user can switch this digest off with `notify.todo_digest_enabled` (default on); the items stay on the list and are mentioned by the first digest after it is switched on again.
 
 ## 5. Web push
 

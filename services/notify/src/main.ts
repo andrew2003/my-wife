@@ -5,6 +5,7 @@ import { createDrizzleActionItemStore } from "./action-items/drizzle-action-item
 import { buildTodoDigestMessage } from "./action-items/digest-message";
 import { createActionItemDigestRunner } from "./action-items/digest-runner";
 import { createActionItemService } from "./action-items/action-item-service";
+import { createActionItemSettingsReader } from "./action-items/settings";
 import { createApp, SERVICE_NAME } from "./app";
 import { createAiCommandSource } from "./commands/ai-source";
 import { createDrizzleChannelStores } from "./channels/drizzle-channel-store";
@@ -27,7 +28,11 @@ let deliverDigest: (userId: string, message: OutboundMessage) => Promise<void> =
 const actionItems = createActionItemService({
   store: database && createDrizzleActionItemStore(database.db),
   now: () => new Date(),
-  settings: { get: async () => ({}) },
+  settings: {
+    get: createActionItemSettingsReader(
+      process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
+    ),
+  },
   sendDigest: async (userId, items) =>
     deliverDigest(userId, buildTodoDigestMessage(userId, items, config.uiLanguage, new Date())),
 });
