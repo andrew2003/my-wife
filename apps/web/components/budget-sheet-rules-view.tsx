@@ -213,7 +213,6 @@ export function RulesPanel(props: RulesPanelProps) {
             {...(mode === "goal" ? { clean: digitsOnly } : {})}
             disabled={locked}
             onCommit={(text) => {
-              if (text === "") return;
               term("unlock", {
                 term: "unlock",
                 value:

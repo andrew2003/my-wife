@@ -509,6 +509,20 @@ describe("TransfersPanel", () => {
     expect(next).not.toContain("QR code</button>");
   });
 
+  it("colours the pill of a built list and not of an unbuilt one", () => {
+    const pill = (html: string) =>
+      /class="bsheet-check bsheet-start" data-ok="(\w+)"/.exec(html)?.[1];
+    const rows = [funding({ funded: false })];
+    const draft = { ...sheet, cycle: { ...sheet.cycle, state: "draft" as const } };
+    const signed = {
+      ...draft,
+      cycle: { ...draft.cycle, signedAt: "2026-12-10T01:00:00.000Z" },
+    };
+    expect(pill(transfers({ rows, cycle: "next", sheet: signed }))).toBe("true");
+    expect(pill(transfers({ rows, cycle: "next", sheet: draft }))).toBe("false");
+    expect(pill(transfers({ rows }))).toBe("true");
+  });
+
   it("draws the QR toggle as an outline button that still says whether it is pressed", () => {
     expect(transfers()).toMatch(/class="bsheet-btn2 bsheet-qr-btn" aria-pressed="true"/);
     const css = readFileSync(new URL("../app/budget-sheet.css", import.meta.url), "utf8");

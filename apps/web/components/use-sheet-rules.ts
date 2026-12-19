@@ -11,6 +11,7 @@ import {
 } from "../lib/budget-sheet";
 import {
   DEFAULT_TRY_POINTS,
+  keptRefusal,
   loadPreview,
   loadRuleTerms,
   ruleRequest,
@@ -142,11 +143,11 @@ export function useSheetRules(deps: {
     },
     onChange,
     onSign,
-    /** Messages belong to the tab and cycle they were made on. */
-    reset: () => {
+    /** Field messages belong to their tab; the signing refusal to its cycle. */
+    reset: (nextCycle: CycleKey) => {
       setFieldError(null);
       setUnlockMode(null);
-      setRefusal(null);
+      setRefusal((was) => keptRefusal(was, cycle, nextCycle));
     },
   } as const;
 }

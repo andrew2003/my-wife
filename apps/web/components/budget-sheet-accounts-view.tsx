@@ -394,7 +394,7 @@ export function TransfersPanel(props: TransfersPanelProps) {
           })}
         </ScrollArea>
       ) : null}
-      <span role="status" className="bsheet-check bsheet-start" data-ok={pill === "funded"}>
+      <span role="status" className="bsheet-check bsheet-start" data-ok={pill !== "unsigned"}>
         {t(`${F}.pill.${pill}`)}
       </span>
     </section>

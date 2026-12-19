@@ -10,7 +10,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import en from "../locales/en.json";
-import { BudgetSheetView, type BudgetSheetViewProps } from "../components/budget-sheet-view";
+import {
+  BudgetSheetView,
+  TextField,
+  type BudgetSheetViewProps,
+} from "../components/budget-sheet-view";
 import {
   RulesPanel,
   SignBox,
@@ -21,6 +25,7 @@ import { isLocked, type CategoryLine, type SheetData } from "../lib/budget-sheet
 import {
   loadPreview,
   loadRuleTerms,
+  keptRefusal,
   previewMessages,
   ruleRequest,
   signCycle,
@@ -267,7 +272,7 @@ describe("the calculator", () => {
         ),
       ),
     ).toBe(
-      "7 fault points: tier reached at 6 points, penalty 100.000 ₫. The weekly cap is 60.000 ₫ so this week you pay 60.000 ₫, left: 40.000 ₫ carries over to the next week.",
+      "7 fault points: tier reached at 6 points, penalty 100.000 ₫. The weekly cap is 60.000 ₫ so this week you pay 60.000 ₫, and 40.000 ₫ carries over to the next week.",
     );
     const none = { tierPoints: null, penaltyVnd: 0, paidVnd: 0, carriedVnd: 0 };
     expect(say(previewMessages({ ...none, firstCategoryId: null }, 1, 200_000, null), "vi")).toBe(
@@ -410,5 +415,37 @@ describe("signing box", () => {
     expect(html).toContain('href="/budget/sheet?tab=accounts&amp;cycle=next"');
     expect(html).toContain("Penalty account");
     expect(sign({ refusal: { status: "failed" } })).toContain(en["budget.sheet.sign.error.failed"]);
+  });
+});
+
+describe("leaving a field or a tab", () => {
+  const blur = (props: { numeric?: boolean; type?: "date" | "text" }, typed: string) => {
+    const onCommit = vi.fn();
+    const input = TextField({
+      value: "2027-03-31",
+      revision: 0,
+      disabled: false,
+      onCommit,
+      ...props,
+    }) as unknown as { props: { onBlur: (e: unknown) => void } };
+    const target = { value: typed };
+    input.props.onBlur({ currentTarget: target });
+    return { shown: target.value, onCommit };
+  };
+
+  it("restores the stored value of a cleared date or number", () => {
+    for (const props of [{ type: "date" as const }, { numeric: true }]) {
+      const cleared = blur(props, "");
+      expect(cleared.shown).toBe("2027-03-31");
+      expect(cleared.onCommit).not.toHaveBeenCalled();
+    }
+    expect(blur({ type: "date" }, "2027-04-01").onCommit).toHaveBeenCalledWith("2027-04-01");
+    expect(blur({}, "").onCommit).toHaveBeenCalledWith("");
+  });
+
+  it("keeps the signing refusal until the cycle changes", () => {
+    const refusal = { status: "unconfirmed" as const, accountIds: [id(20), id(21)] };
+    expect(keptRefusal(refusal, "next", "next")).toBe(refusal);
+    expect(keptRefusal(refusal, "next", "current")).toBeNull();
   });
 });

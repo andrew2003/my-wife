@@ -1,4 +1,5 @@
 import {
+  AccountUnconfirmedDetailsSchema,
   PenaltyPreviewResponseSchema,
   RuleTermsResponseSchema,
   SignContractResponseSchema,
@@ -87,9 +88,16 @@ export type SignOutcome = { status: "signed" } | SignRefusal;
 const Unconfirmed = z.object({
   error: z.object({
     code: z.literal("budget.account_unconfirmed"),
-    details: z.object({ accountIds: z.array(z.string()) }),
+    details: AccountUnconfirmedDetailsSchema,
   }),
 });
+
+/** A refused signature stays on screen while its cycle does, whichever tab is shown. */
+export const keptRefusal = (
+  refusal: SignRefusal | null,
+  from: CycleKey,
+  to: CycleKey,
+): SignRefusal | null => (from === to ? refusal : null);
 
 export async function signCycle(cycleId: string, doFetch: FetchLike = fetch): Promise<SignOutcome> {
   const request: z.infer<typeof SignContractRequestSchema> = { cycleId };

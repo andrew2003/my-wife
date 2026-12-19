@@ -1421,7 +1421,7 @@
   "budget.sheet.rules.try.none": "{points} fault points: no tier reached, no penalty.",
   "budget.sheet.rules.try.reached": "{points} fault points: tier reached at {tier} points, penalty {amount}",
   "budget.sheet.rules.try.under_cap": ". Under the cap, so you pay the full {paid}.",
-  "budget.sheet.rules.try.over_cap": ". The weekly cap is {cap} so this week you pay {paid}, left: {carried} carries over to the next week.",
+  "budget.sheet.rules.try.over_cap": ". The weekly cap is {cap} so this week you pay {paid}, and {carried} carries over to the next week.",
   "budget.sheet.rules.try.category": " Deducted from the category {category} first.",
   "budget.sheet.rules.error.invalid": "That value is not valid.",
   "budget.sheet.rules.error.signed": "The commitment is signed; it can no longer be edited.",

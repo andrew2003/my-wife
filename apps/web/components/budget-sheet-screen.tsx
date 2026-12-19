@@ -80,7 +80,7 @@ export function BudgetSheetScreen({
   );
 
   const show = (nextTab: SheetTab, nextCycle: CycleKey) => {
-    rules.reset();
+    rules.reset(nextCycle);
     setNote(null);
     setErrorKey(null);
     setTab(nextTab);

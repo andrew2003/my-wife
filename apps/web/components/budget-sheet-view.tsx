@@ -92,8 +92,8 @@ export function TextField(props: {
       onKeyDown={blurOnEnter}
       onBlur={(e) => {
         const typed = e.currentTarget.value;
-        // An emptied number is not a 0: the stored value comes back.
-        if (props.numeric && typed === "") e.currentTarget.value = value;
+        // An emptied number is not a 0 and no date is not a date: the stored value comes back.
+        if (typed === "" && (props.numeric || props.type === "date")) e.currentTarget.value = value;
         else if (typed !== value) props.onCommit(typed);
       }}
     />
