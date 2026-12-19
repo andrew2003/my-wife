@@ -42,8 +42,11 @@ export interface DemoInboxDeps {
   /** The simulated time; every message time is today relative to it. */
   now: Date;
   locale: Locale;
-  /** Name of the late task, read from the seeded schedule item (see `readLateTaskName`). */
-  lateTask: string;
+  /**
+   * Name of the late task, read from the seeded schedule item (see `readLateTaskName`). Without
+   * one (no block of today is over yet) there is no late-task message.
+   */
+  lateTask: string | undefined;
 }
 
 /** Time of the unknown 40.000 ₫ expense question, stamped when the bot asked (08:05). */
@@ -90,22 +93,26 @@ export async function seedDemoInbox(deps: DemoInboxDeps): Promise<void> {
       },
       at(7, 0),
     ),
-    bot(
-      {
-        id: "demo-inbox-task-late",
-        class: "timed",
-        message: {
-          key: "notify.demo.task_late",
-          params: {
-            task: lateTask,
-            minutes: 20,
-          },
-        },
-        sourceService: "schedule",
-        topic: "task",
-      },
-      at(8, 50),
-    ),
+    ...(lateTask === undefined
+      ? []
+      : [
+          bot(
+            {
+              id: "demo-inbox-task-late",
+              class: "timed",
+              message: {
+                key: "notify.demo.task_late",
+                params: {
+                  task: lateTask,
+                  minutes: 20,
+                },
+              },
+              sourceService: "schedule",
+              topic: "task",
+            },
+            at(8, 50),
+          ),
+        ]),
   ];
   for (const message of botMessages) {
     await inbox.add(userId, { message, pendingDigest: false, delivery: "telegram" });
@@ -162,12 +169,17 @@ export function narrowDemoQuestion(event: EventEnvelope): EventEnvelope {
   return options.length === 0 ? event : { ...event, payload: { ...payload, options } };
 }
 
-/** The name of the task the schedule service reported late, from the open action items. */
-export async function readLateTaskName(notifyUrl: string, userId: string): Promise<string> {
+/**
+ * The name of the task the schedule service reported late, from the open action items; undefined
+ * when none is late, as just after midnight.
+ */
+export async function readLateTaskName(
+  notifyUrl: string,
+  userId: string,
+): Promise<string | undefined> {
   const res = await fetch(`${notifyUrl}/action-items`, { headers: { "x-user-id": userId } });
   const body = ActionItemsResponseSchema.parse(await res.json());
   const item = body.ok ? body.data.items.find((i) => i.kind === "task_late") : undefined;
   const task = item?.title.params?.task;
-  if (typeof task !== "string") throw new Error("the demo has no late task to message about");
-  return task;
+  return typeof task === "string" ? task : undefined;
 }

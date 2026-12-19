@@ -23,19 +23,26 @@ test("the countdown of a hidden tab stays within one second of the server clock"
   context,
 }) => {
   let plannedEndMs = 0;
+  // The server clock runs at a fixed distance from the browser's (`DEMO_CLOCK_START`).
+  let serverOffsetMs = 0;
 
   await test.step("a task is planned for today and its session is started", async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    // The server's day: 09:35 local is the same date in UTC.
+    const today = process.env.E2E_CLOCK_START!.slice(0, 10);
     const created = await context.request.post(`${WEB_URL}/api/tasks`, {
       data: { title: "Hidden tab task", day: today, kind: "desk", monitoringProfile: "none" },
     });
     expect(created.status()).toBe(200);
     const taskId = (await created.json()).data.task.id as string;
+    const before = Date.now();
     const started = await context.request.post(`${WEB_URL}/api/sessions/start`, {
       data: { taskId, durationMinutes: 5 },
     });
+    const after = Date.now();
     expect(started.status()).toBe(200);
-    plannedEndMs = Date.parse((await started.json()).data.session.plannedEndAt);
+    const { session } = (await started.json()).data;
+    plannedEndMs = Date.parse(session.plannedEndAt);
+    serverOffsetMs = Date.parse(session.serverNow) - (before + after) / 2;
   });
 
   const timer = () => page.getByRole("timer", { name: text("countdown.label") });
@@ -45,15 +52,15 @@ test("the countdown of a hidden tab stays within one second of the server clock"
    */
   const drift = () =>
     page.evaluate(
-      ({ endMs, label }) => {
+      ({ endMs, offsetMs, label }) => {
         const el = document.querySelector(`[role="timer"][aria-label="${label}"]`);
         // The timer holds the time and, under it, the clock note.
         const time = /\d+(?::\d{2})+/.exec(el?.textContent ?? "")?.[0] ?? "";
         const parts = time.split(":").map(Number);
         const shown = parts.reduce((total, part) => total * 60 + part, 0);
-        return shown - Math.ceil((endMs - Date.now()) / 1000);
+        return shown - Math.ceil((endMs - (Date.now() + offsetMs)) / 1000);
       },
-      { endMs: plannedEndMs, label: text("countdown.label") },
+      { endMs: plannedEndMs, offsetMs: serverOffsetMs, label: text("countdown.label") },
     );
 
   // A background tab loses timer ticks. Headless Chromium throttles nothing, so the page is

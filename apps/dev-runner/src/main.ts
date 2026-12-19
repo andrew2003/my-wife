@@ -53,6 +53,7 @@ import {
   seedDemoInbox,
 } from "./demo-inbox";
 import { createDemoBankMail } from "./demo-bank-mail";
+import { demoClockFromEnv } from "./demo-clock";
 import { seedDemoData } from "./demo-data";
 import { seedDemoWantDeductionOrder } from "./demo-want-order";
 import { withDemoRewardCategory } from "./demo-faults";
@@ -71,6 +72,8 @@ const config = loadConfig({
   ...demoConfigEnv(process.env),
 });
 const store = createMemoryStore();
+// Lets a test start the whole runner beside a running one.
+const ephemeralPorts = process.env.DEV_RUNNER_EPHEMERAL_PORTS === "1";
 // Throws at startup when misconfigured; does nothing unless E2E_SEED_SESSION=1.
 await seedE2eSession({ env: process.env, store, secret: config.sessionSecret, now: new Date() });
 // Throws at startup in production; does nothing unless DEMO_LOGIN=1 (#292).
@@ -79,6 +82,7 @@ const demoLogin = await prepareDemoLogin({
   store,
   secret: config.sessionSecret,
   now: new Date(),
+  ...(ephemeralPorts ? { port: 0 } : {}),
 });
 // The demo user gets data behind every read path, so each screen answers 200 after /demo-login.
 const budgetStore = new MemorySampleBudgetStore();
@@ -91,11 +95,11 @@ const scheduleStores: ScheduleDemoStores = {
   ledger: createMemoryLedgerStore(),
   timetableRows: createTimetableRows(),
 };
-// DEMO_NOW pins the simulated time, as for `pnpm demo:reset`, so the sample week reads as on the canvas.
-const demoNow = process.env.DEMO_NOW ? new Date(process.env.DEMO_NOW) : undefined;
-if (demoNow && Number.isNaN(demoNow.getTime()))
-  throw new Error("DEMO_NOW must be an ISO 8601 date-time");
-const now = () => demoNow ?? new Date();
+// DEMO_NOW pins the simulated time, as for `pnpm demo:reset`; DEMO_CLOCK_START starts a running one.
+const demoClock = demoClockFromEnv(process.env);
+const now = () => demoClock.now();
+// True when a simulated time is set; the services then read it instead of their own clock.
+const demoNow = demoClock.mode !== "real";
 const sleepStore = createDemoSleepStore();
 const receiptStore = new MemoryIngestStore();
 const bankMailStore = new MemoryBankMailStore();
@@ -181,12 +185,16 @@ const demoFakes = await startDemoFakes({
   env: process.env,
   notifyUrl: () => runner.urls.notify,
   now: notifyClock.now,
+  ...(ephemeralPorts ? { port: 0 } : {}),
   deliverTestReceipt: demoBank && (() => demoBank.deliverTestReceipts(DEMO_BANK_MAIL_USER_ID)),
 });
 const demoInbox = new InMemoryInbox();
 const demoMemories = new InMemoryMemoryStore();
 const runner: Runner = await startAll(config, {
   deps: { nats },
+  ephemeralPorts,
+  // A running simulated clock is monitor's too; with a pinned one it stays on the real clock.
+  ...(demoClock.mode === "shifted" ? { monitor: { now } } : {}),
   identity: { store },
   budget: { store: budgetStore, weeklyMenuStore: menuStore, ...(demoNow ? { now } : {}) },
   schedule: {
@@ -245,9 +253,9 @@ const sessionEndTimer = setInterval(() => {
       console.error(JSON.stringify({ msg: "session end failed", error: String(err) })),
     );
 }, 5_000);
-// As in monitor's main.ts; monitor runs on the real clock here.
+// As in monitor's main.ts; monitor runs on the real clock here unless the simulated one runs.
 const monitorJobs = startMonitorJobs(runner.monitorJobs, {
-  now: () => new Date(),
+  now: demoClock.mode === "shifted" ? now : () => new Date(),
   log: {
     warn: (details, msg) => console.warn(JSON.stringify({ msg, ...details })),
     error: (details, msg) =>
