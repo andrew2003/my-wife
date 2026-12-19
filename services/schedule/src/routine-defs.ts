@@ -3,6 +3,7 @@ import { SETTINGS, WeekdaySchema } from "@my-wife/contracts";
 import type { RoutineCheckinMethod } from "@my-wife/contracts";
 import { resolveCommitSettings } from "./routine-commit";
 import { zoneParts, zoneSetting } from "./review";
+import { weekMarks, type WeekFacts } from "./routine-week";
 import {
   buildStarterRoutines,
   effectiveLevel,
@@ -180,12 +181,13 @@ export function localDate(now: Date, raw: Record<string, unknown>): string {
   return `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
 }
 
-/** The card of one routine at `at`. The week strip and the streak come with B-31 (marks: none). */
+/** The card of one routine at `at`. The week strip is decided by code from `facts`; without them every mark is none. */
 export function routineView(
   store: RoutineStore,
   def: RoutineDef,
   raw: Record<string, unknown>,
   at: Date,
+  facts?: WeekFacts,
 ) {
   const starter = buildStarterRoutines(raw).find((r) => r.id === def.id);
   const base = { id: def.id, kind: def.kind, level: starter ? starter.level : def.level };
@@ -207,7 +209,9 @@ export function routineView(
       weight: def.commit.faultWeight,
     },
     pendingChange: pending ? { to: pending.to, effectiveFrom: pending.effectiveFrom } : null,
-    week: weekDates(at, raw).map((date) => ({ date, mark: "none" as const })),
+    week: facts
+      ? weekMarks(facts, def, level, raw, weekDates(at, raw), at)
+      : weekDates(at, raw).map((date) => ({ date, mark: "none" as const })),
     streak: 0,
   };
 }
