@@ -230,7 +230,10 @@ describe.skipIf(!url)("budget ledger (PostgreSQL)", () => {
           await tx.execute(sql`DELETE FROM budget.ledger_audit`);
         }),
       ),
-    ).rejects.toThrow(/permission denied/);
+    ).rejects.toMatchObject({
+      // Drizzle wraps the driver error: PostgreSQL's SQLSTATE and message are on the cause.
+      cause: { code: "42501", message: "permission denied for table ledger_audit" },
+    });
     const visible = await admin((db) =>
       db.transaction(async (tx) => {
         await tx.execute(sql.raw("SET LOCAL ROLE budget_app"));
