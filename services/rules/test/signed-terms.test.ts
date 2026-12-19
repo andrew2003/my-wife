@@ -34,17 +34,22 @@ const EDITED: Values = {
   unlockVnd: 900_000,
 };
 
-async function setup(options: { sign: boolean }) {
+async function setup(options: { sign: boolean; budgetWeeks?: number }) {
   let clock = new Date("2026-11-16T01:00:00.000Z");
   let current = SIGNED;
   let cycleWeeks = 4;
   const events: EventEnvelope[] = [];
   const penaltyStore = new InMemoryPenaltyStore();
+  const contractStore = new InMemoryContractStore();
   const app = await createApp(loadConfig({ SESSION_SECRET: "s".repeat(32), LOG_LEVEL: "silent" }), {
     now: () => clock,
-    contractStore: new InMemoryContractStore(),
+    contractStore,
     penaltyStore,
     publish: (e) => void events.push(e),
+    readSignedCycleWeeks: async () => {
+      if (options.budgetWeeks === 0) throw new Error("budget down");
+      return options.budgetWeeks;
+    },
     readCycleSettings: async () => ({ cycleWeeks, timeZone: "Asia/Ho_Chi_Minh" }),
     readPenaltySettings: async () => ({
       needMode: current.needMode,
@@ -82,6 +87,7 @@ async function setup(options: { sign: boolean }) {
   return {
     app,
     headers,
+    contractStore,
     async signEarlierCycle() {
       const cycleId = "22222222-2222-4222-8222-222222222229";
       const opened = { cycleId, sequence: 1, firstDay: "2026-09-21" };
@@ -135,6 +141,17 @@ const rows = [
   { name: "a signed cycle keeps the signed values", sign: true, use: SIGNED },
   { name: "an unsigned cycle follows the settings", sign: false, use: EDITED },
 ];
+
+describe("cycle length recorded at signing", () => {
+  it.each([
+    { name: "that of the cycle budget holds, not the current setting", budgetWeeks: 6, weeks: 6 },
+    { name: "the setting when budget does not hold the cycle", budgetWeeks: undefined, weeks: 4 },
+    { name: "the setting when budget cannot be read", budgetWeeks: 0, weeks: 4 },
+  ])("is $name", async ({ budgetWeeks, weeks }) => {
+    const t = await setup({ sign: true, budgetWeeks });
+    expect(t.contractStore.findTerms(USER, CYCLE)).toMatchObject({ cycleWeeks: weeks });
+  });
+});
 
 describe("computations that run after the settings were edited", () => {
   it.each(rows)("overspend penalty: $name", async ({ sign, use }) => {

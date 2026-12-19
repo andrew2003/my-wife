@@ -169,7 +169,7 @@ export type ContractServiceDeps = {
   /** A failed read throws: a signed contract is immutable, so nothing is stored on a guess. */
   buildSummary?: (userId: string, cycleId: string) => Awaitable<ContractSummary>;
   /** A failed read throws, as for the summary. */
-  buildTerms?: (userId: string) => Awaitable<SignedTerms>;
+  buildTerms?: (userId: string, cycleId: string) => Awaitable<SignedTerms>;
   onPublishError?: (err: unknown) => void;
 };
 
@@ -216,7 +216,7 @@ export function createContractService(deps: ContractServiceDeps) {
       signedAt: deps.now().toISOString(),
       summary: await buildSummary(userId, cycleId),
     };
-    const terms = await deps.buildTerms?.(userId);
+    const terms = await deps.buildTerms?.(userId, cycleId);
     // Another request signed meanwhile: answer with its contract.
     if (!(await deps.store.save(userId, contract, terms))) return sign(userId, cycleId);
     const claimed = await deps.store.claimOwedEvent(userId, cycleId);

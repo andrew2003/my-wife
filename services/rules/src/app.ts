@@ -176,6 +176,8 @@ export type RulesDeps = ServiceDeps & {
   readWeekCalendar?: (userId: string) => Promise<{ timeZone: string; weekStartDay: Weekday }>;
   /** `budget.cycle_weeks` and `calendar.time_zone` of the user; registry defaults when absent. */
   readCycleSettings?: (userId: string) => Promise<{ cycleWeeks: number; timeZone: string }>;
+  /** Length of the budget cycle being signed; undefined when budget does not hold it. */
+  readSignedCycleWeeks?: (userId: string, cycleId: string) => Promise<number | undefined>;
 };
 
 declare module "fastify" {
@@ -218,13 +220,25 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
           : undefined;
       return buildContractSummary({ settings, defaultUnlock });
     },
-    buildTerms: async (userId) => {
+    buildTerms: async (userId, cycleId) => {
       const now = (deps.now ?? (() => new Date()))();
       const penalty = (await deps.readPenaltySettings?.(userId)) ?? DEFAULT_PENALTY_SETTINGS;
       const reward = (await deps.readRewardSettings?.(userId, now)) ?? DEFAULT_REWARD_SETTINGS;
-      const cycle = await deps.readCycleSettings?.(userId);
+      // The length of the cycle being signed; the setting only shapes cycles drafted later.
+      // Signing does not depend on this read: without it the setting stands in.
+      const drafted = await deps.readSignedCycleWeeks?.(userId, cycleId).catch((err: unknown) => {
+        app.log.warn(
+          { err: err instanceof Error ? err.message : "unknown" },
+          "cycle length unavailable at signing; the setting is recorded",
+        );
+        return undefined;
+      });
+      const cycleWeeks =
+        drafted ??
+        (await deps.readCycleSettings?.(userId))?.cycleWeeks ??
+        SETTINGS["budget.cycle_weeks"].default;
       return {
-        cycleWeeks: cycle?.cycleWeeks ?? SETTINGS["budget.cycle_weeks"].default,
+        cycleWeeks,
         needMode: penalty.needMode,
         overspendPercent: penalty.overspendPercent,
         wantDeductionOrder: penalty.wantDeductionOrder ?? [],
