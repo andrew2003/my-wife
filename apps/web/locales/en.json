@@ -1497,6 +1497,8 @@
   "settings.contract.tier.one": "{points} point: {amount}",
   "settings.contract.tier.other": "{points} points: {amount}",
   "settings.contract.tiers": "{list}. Cap {cap} per week.",
+  "settings.contract.tiers_unrecorded": "The penalty tiers and cap were not recorded.",
+  "settings.contract.unlock.unrecorded": "The opening condition was not recorded.",
   "settings.contract.order": "{names}. Need categories are never deducted.",
   "settings.contract.order.want": "Want categories, from top to bottom. Need categories are never deducted.",
   "settings.contract.reward.category": "After {days} clean days, {amount} is unlocked for the first Want category.",

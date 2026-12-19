@@ -219,6 +219,8 @@ export function commitmentModel(data: CommitmentData, locale: Locale): Commitmen
 
   const tiers = () => {
     if (!rules) return null;
+    // A signed summary without tiers holds no cap either; current settings are not signed values.
+    if (contract.state === "signed" && rules.thresholds.length === 0) return t("tiers_unrecorded");
     const list = [...rules.thresholds]
       .sort((a, b) => a.points - b.points)
       .map((tier) =>
@@ -257,7 +259,9 @@ export function commitmentModel(data: CommitmentData, locale: Locale): Commitmen
         : kind === "goal" && /^\d+$/.test(value)
           ? formatVnd(Number(value))
           : value;
-    return `${t(`unlock.${kind}`, { value: shown })} ${t("unlock.early", {
+    const unrecorded = contract.state === "signed" && kind === "goal" && !/^\d+$/.test(value);
+    const condition = unrecorded ? t("unlock.unrecorded") : t(`unlock.${kind}`, { value: shown });
+    return `${condition} ${t("unlock.early", {
       percent: setting(settings, "penalty.withdrawal_extra_percent"),
     })}`;
   };

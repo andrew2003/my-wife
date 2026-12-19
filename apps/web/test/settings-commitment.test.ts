@@ -182,6 +182,32 @@ describe("commitment model", () => {
     expect(model.rows[2]?.text).toBe("2 points: 10.000 ₫. Cap 90.000 ₫ per week.");
     expect(model.rows[5]?.text).toContain("first cycle after the trial");
   });
+  it("says not recorded for what a signed contract does not hold", () => {
+    const stub: CommitmentData = {
+      ...data,
+      contract: {
+        ...signed,
+        thresholds: [],
+        weeklyCapVnd: 0,
+        penaltySavingsUnlock: { kind: "goal", value: "stub" },
+      },
+      settings: {
+        ...data.settings,
+        "fault.thresholds": [{ points: 2, amountVnd: 10000 }],
+        "penalty.weekly_cap_vnd": 90000,
+      },
+    };
+    for (const locale of ["en", "vi"] as const) {
+      const out = texts(stub, locale);
+      const dict = locale === "en" ? en : vi;
+      expect(out[2]).toBe(dict["settings.contract.tiers_unrecorded"]);
+      expect(out[5]).toContain(dict["settings.contract.unlock.unrecorded"]);
+      expect(out[5]).not.toContain("stub");
+    }
+    expect(texts(stub)[5]).toBe(
+      "The opening condition was not recorded. Early withdrawal must be repaid plus 10%.",
+    );
+  });
   it("shows one muted line and no rows without a cycle", () => {
     const model = commitmentModel({ ...data, contract: null }, "en");
     expect(model.rows).toEqual([]);

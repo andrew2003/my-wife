@@ -1497,6 +1497,8 @@
   "settings.contract.tier.one": "{points} điểm: {amount}",
   "settings.contract.tier.other": "{points} điểm: {amount}",
   "settings.contract.tiers": "{list}. Trần {cap} mỗi tuần.",
+  "settings.contract.tiers_unrecorded": "Bậc phạt và trần phạt chưa được ghi lại.",
+  "settings.contract.unlock.unrecorded": "Điều kiện mở quỹ chưa được ghi lại.",
   "settings.contract.order": "{names}. Không trừ hạng mục Cần.",
   "settings.contract.order.want": "Các hạng mục Muốn, từ trên xuống. Không trừ hạng mục Cần.",
   "settings.contract.reward.category": "Đủ {days} ngày sạch thì mở {amount} cho hạng mục Muốn đứng đầu.",
