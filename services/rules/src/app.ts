@@ -17,7 +17,14 @@ import {
   type CycleContractStore,
 } from "./cycle-contract";
 import { nextWeekStart, type Weekday } from "./rule-change";
-import { createContractService, InMemoryContractStore, type ContractStore } from "./contract";
+import {
+  buildContractSummary,
+  createContractService,
+  InMemoryContractStore,
+  type ContractSettings,
+  type ContractStore,
+  type ContractSummary,
+} from "./contract";
 import {
   createEvidenceService,
   InMemoryEvidenceStore,
@@ -107,6 +114,12 @@ function parseAnswerBody(raw: unknown): AnswerFaultBody | null {
 export type RulesDeps = ServiceDeps & {
   publish?: (event: EventEnvelope) => void | Promise<void>;
   contractStore?: ContractStore;
+  /** Tiers, weekly cap and unlock setting recorded at signing; registry defaults when absent. */
+  readContractSettings?: (userId: string) => Promise<ContractSettings>;
+  /** The default unlock date of penalty savings (budget); unrecorded when absent. */
+  readDefaultSavingsUnlock?: (
+    userId: string,
+  ) => Promise<ContractSummary["penaltySavingsUnlock"] | undefined>;
   now?: () => Date;
   trialStore?: TrialStore;
   penaltyStore?: PenaltyStore;
@@ -190,6 +203,19 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     store: contractStore,
     publish: deps.publish,
     now: deps.now ?? (() => new Date()),
+    buildSummary: async (userId) => {
+      const settings = (await deps.readContractSettings?.(userId)) ?? {
+        thresholds: SETTINGS["fault.thresholds"].default,
+        weeklyCapVnd: SETTINGS["penalty.weekly_cap_vnd"].default,
+        unlock: SETTINGS["contract.penalty_savings_unlock"].default,
+      };
+      // Only the default condition needs budget; a chosen date or goal stands on its own.
+      const defaultUnlock =
+        typeof settings.unlock === "string"
+          ? await deps.readDefaultSavingsUnlock?.(userId)
+          : undefined;
+      return buildContractSummary({ settings, defaultUnlock });
+    },
     onPublishError: (err) =>
       app.log.error(
         { err: err instanceof Error ? err.message : "unknown" },

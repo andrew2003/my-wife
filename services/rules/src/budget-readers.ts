@@ -6,7 +6,9 @@
  * queued: a made-up code or an empty want list would be wrong money data. A cycle budget answers
  * 404 for throws `CycleNotFoundError`, which no retry can fix, so the event is set aside at once.
  */
+import { CommitmentContractSchema } from "@my-wife/contracts";
 import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
+import type { ContractSummary } from "./contract";
 import type { PenaltyServiceDeps } from "./penalty";
 import { normalizeMemo } from "./penalty";
 
@@ -49,6 +51,13 @@ export type BudgetReaders = Required<
     userId: string,
     categoryIds: readonly string[],
   ) => Promise<Record<string, string>>;
+  /**
+   * The unlock date `budget` set for the user's penalty savings by default (`GET
+   * /budget/sample-cycle`); undefined when budget has no cycle or holds no date.
+   */
+  readDefaultSavingsUnlock: (
+    userId: string,
+  ) => Promise<ContractSummary["penaltySavingsUnlock"] | undefined>;
 };
 
 export function createBudgetReaders(opts: {
@@ -115,6 +124,26 @@ export function createBudgetReaders(opts: {
     return body?.ok && body.data ? body.data : null;
   }
   return {
+    readDefaultSavingsUnlock: async (userId) => {
+      const res = await fetchWithPolicy(
+        `${opts.budgetUrl()}/budget/sample-cycle`,
+        { headers: { "x-user-id": userId } },
+        { idempotent: true, fetchFn: opts.fetchFn },
+      );
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { penaltySavingsUnlock?: unknown };
+        error?: { code?: string };
+      } | null;
+      if (res.status === 404 && body?.error?.code === "budget.cycle_not_found") return undefined;
+      if (!res.ok || !body?.ok || !body.data) {
+        throw new Error(`budget cycle unavailable (${res.status})`);
+      }
+      const found = body.data.penaltySavingsUnlock;
+      return found === undefined
+        ? undefined
+        : CommitmentContractSchema.shape.summary.shape.penaltySavingsUnlock.parse(found);
+    },
     readCategoryNames: async (userId, categoryIds) => {
       const names: Record<string, string> = {};
       const missing = () => categoryIds.filter((id) => !(id in names));

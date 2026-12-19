@@ -19,6 +19,7 @@ import {
   answerHint,
   canSendAnswer,
   catalogueRows,
+  currentRules,
   emptyDraft,
   faultCard,
   filterCount,
@@ -594,6 +595,67 @@ describe("derived rows", () => {
     );
     expect(reward.percent).toBe(71);
     expect(words("en", reward.unlocked[0]!.text)).toBe("Reward unlocked on 22/11 (14 clean days)");
+  });
+});
+
+describe("signed rules that were never recorded", () => {
+  const signed: ContractStatus = {
+    cycleId: ID(30),
+    contractRequired: false,
+    looseningLockedUntil: null,
+    state: "signed",
+    contractId: ID(31),
+    signedAt: "2026-11-16T02:00:00.000Z",
+    thresholds: [{ points: 3, amountVnd: 50_000 }],
+    weeklyCapVnd: 200_000,
+    penaltySavingsUnlock: { kind: "goal", value: "5000000" },
+  };
+  const current = currentRules({});
+  const rows = [
+    {
+      name: "a recorded summary, with the goal amount formatted",
+      over: {},
+      en: ["3 points: 50.000 ₫", "200.000 ₫", "When the goal is reached: 5.000.000 ₫"],
+      vi: ["3 điểm: 50.000 ₫", "200.000 ₫", "Khi đạt mục tiêu: 5.000.000 ₫"],
+    },
+    {
+      name: "a placeholder contract",
+      over: {
+        thresholds: [],
+        weeklyCapVnd: 0,
+        penaltySavingsUnlock: { kind: "goal" as const, value: "stub" },
+      },
+      en: ["Not recorded", "Not recorded", "Not recorded"],
+      vi: ["Chưa được ghi lại", "Chưa được ghi lại", "Chưa được ghi lại"],
+    },
+    {
+      name: "tiers and cap recorded but no unlock",
+      over: { penaltySavingsUnlock: { kind: "goal" as const, value: "stub" } },
+      en: ["3 points: 50.000 ₫", "200.000 ₫", "Not recorded"],
+      vi: ["3 điểm: 50.000 ₫", "200.000 ₫", "Chưa được ghi lại"],
+    },
+    {
+      name: "a recorded unlock date",
+      over: { penaltySavingsUnlock: { kind: "maturity_date" as const, value: "2027-03-31" } },
+      en: ["3 points: 50.000 ₫", "200.000 ₫", "On 31/03/2027"],
+      vi: ["3 điểm: 50.000 ₫", "200.000 ₫", "Vào 31/03/2027"],
+    },
+  ];
+  it.each(rows)("shows $name", ({ over, ...expected }) => {
+    const { lines } = ruleLines({ ...signed, ...over }, current, [], {}, ZONE);
+    for (const locale of ["en", "vi"] as const) {
+      const shown = [lines[0]!, lines[1]!, lines[3]!].map((l) =>
+        l.value.map((v) => renderText((k, p) => translate(locale, k, p), v)).join(" · "),
+      );
+      expect(shown).toEqual(expected[locale]);
+    }
+  });
+
+  it("keeps an unsigned cycle's goal setting as the settings format it", () => {
+    const values = { "contract.penalty_savings_unlock": { goalAmountVnd: 5_000_000 } };
+    const { lines } = ruleLines(null, currentRules(values), [], {}, ZONE);
+    expect(lines[3]!.value[0]!.params).toEqual({ value: "5.000.000 ₫" });
+    expect(lines[3]!.value[0]!.key).toBe("budget.penalties.rules.unlock.goal");
   });
 });
 

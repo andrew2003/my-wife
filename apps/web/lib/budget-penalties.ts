@@ -717,6 +717,17 @@ export function ruleLines(
   const thresholds = signed ? signed.thresholds : current.thresholds;
   const cap = signed ? signed.weeklyCapVnd : current.weeklyCapVnd;
   const unlock = signed ? signed.penaltySavingsUnlock : current.unlock;
+  // A signed summary without tiers holds no cap either; a signed goal is VND digits, so anything
+  // else is a placeholder. Current settings are never shown as signed values.
+  const noTiers = signed !== null && thresholds.length === 0;
+  const noUnlock = signed !== null && unlock.kind === "goal" && !/^\d+$/.test(unlock.value);
+  const unrecorded: Text[] = [{ key: "budget.penalties.rules.unrecorded" }];
+  const unlockValue =
+    unlock.kind === "maturity_date"
+      ? isoToDmy(unlock.value)
+      : signed && unlock.kind === "goal"
+        ? formatVnd(Number(unlock.value))
+        : unlock.value;
   return {
     chip: signed
       ? {
@@ -728,16 +739,20 @@ export function ruleLines(
     lines: [
       {
         label: { key: "budget.penalties.rules.tiers" },
-        value: [...thresholds]
-          .sort((a, b) => a.points - b.points)
-          .map((t) => ({
-            key: "budget.penalties.rules.tier",
-            params: { points: t.points, amount: formatVnd(t.amountVnd) },
-          })),
+        value: noTiers
+          ? unrecorded
+          : [...thresholds]
+              .sort((a, b) => a.points - b.points)
+              .map((t) => ({
+                key: "budget.penalties.rules.tier",
+                params: { points: t.points, amount: formatVnd(t.amountVnd) },
+              })),
       },
       {
         label: { key: "budget.penalties.rules.cap" },
-        value: [{ key: "budget.penalties.rules.plain", params: { value: formatVnd(cap) } }],
+        value: noTiers
+          ? unrecorded
+          : [{ key: "budget.penalties.rules.plain", params: { value: formatVnd(cap) } }],
       },
       {
         label: { key: "budget.penalties.rules.deducted" },
@@ -753,14 +768,14 @@ export function ruleLines(
       },
       {
         label: { key: "budget.penalties.rules.unlock" },
-        value: [
-          {
-            key: `budget.penalties.rules.unlock.${unlock.kind}`,
-            params: {
-              value: unlock.kind === "maturity_date" ? isoToDmy(unlock.value) : unlock.value,
-            },
-          },
-        ],
+        value: noUnlock
+          ? unrecorded
+          : [
+              {
+                key: `budget.penalties.rules.unlock.${unlock.kind}`,
+                params: { value: unlockValue },
+              },
+            ],
       },
     ],
   };

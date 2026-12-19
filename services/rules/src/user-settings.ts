@@ -5,6 +5,7 @@
  */
 import { SETTINGS, type SettingKey } from "@my-wife/contracts";
 import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
+import type { ContractSettings } from "./contract";
 import type { PenaltySettings } from "./penalty";
 import type { RewardSettings } from "./reward";
 import type { TrialSettings } from "./trial";
@@ -18,6 +19,8 @@ export type UserSettingsReaders = {
   readRewardSettings: (userId: string, at: Date) => Promise<RewardSettings>;
   readTrialSettings: (userId: string) => Promise<TrialSettings>;
   readCycleSettings: (userId: string) => Promise<{ cycleWeeks: number; timeZone: string }>;
+  /** The values a commitment contract records, from one read so they belong together. */
+  readContractSettings: (userId: string) => Promise<ContractSettings>;
 };
 
 export function createUserSettingsReaders(opts: {
@@ -69,6 +72,14 @@ export function createUserSettingsReaders(opts: {
       return {
         thresholds: pick(all, "fault.thresholds"),
         weeklyCapVnd: pick(all, "penalty.weekly_cap_vnd"),
+      };
+    },
+    readContractSettings: async (userId) => {
+      const all = await values(userId);
+      return {
+        thresholds: pick(all, "fault.thresholds"),
+        weeklyCapVnd: pick(all, "penalty.weekly_cap_vnd"),
+        unlock: pick(all, "contract.penalty_savings_unlock"),
       };
     },
     readRewardSettings: async (userId) => {

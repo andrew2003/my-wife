@@ -1955,6 +1955,7 @@
   "budget.penalties.rules.unlock.maturity_date": "On {value}",
   "budget.penalties.rules.unlock.goal": "When the goal is reached: {value}",
   "budget.penalties.rules.unlock.end_of_first_cycle_after_trial": "At the end of the first cycle after the trial",
+  "budget.penalties.rules.unrecorded": "Not recorded",
   "budget.penalties.rules.edit": "Edit rewards and penalties in the budget sheet",
   "budget.penalties.reward.title": "Reward",
   "budget.penalties.reward.sentence": "Clean streak: {streak} of {next} days. At {next} days you unlock another {amount} for the {category} category.",
