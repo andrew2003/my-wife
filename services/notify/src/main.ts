@@ -1,6 +1,7 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { connectNats, createDb, subject } from "@my-wife/service-kit";
+import { createDrizzleActionItemStore } from "./action-items/drizzle-action-item-store";
 import { createActionItemService } from "./action-items/action-item-service";
 import { createApp, SERVICE_NAME } from "./app";
 import { createDrizzleChannelStores } from "./channels/drizzle-channel-store";
@@ -14,17 +15,18 @@ import { startQuestionExpiryScheduler } from "./questions/expiry-scheduler";
 
 const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
-// Delivery is deferred: main.ts has no dispatcher or persistent store yet, so the digest
-// is not sent from here; the dispatcher accepts `runActionItemDigest` once it is built.
-const actionItems = createActionItemService({
-  now: () => new Date(),
-  settings: { get: async () => ({}) },
-  sendDigest: async () => {},
-});
 // Chat bots need the key that seals their tokens; without it the channel routes are not mounted.
 const secretKey = channelSecretKey(config.secretsMasterKey);
 const database = secretKey ? createDb(config.databaseUrl) : undefined;
 if (database) await migrate(database.db);
+// Delivery is deferred: main.ts has no dispatcher or persistent store yet, so the digest
+// is not sent from here; the dispatcher accepts `runActionItemDigest` once it is built.
+const actionItems = createActionItemService({
+  store: database && createDrizzleActionItemStore(database.db),
+  now: () => new Date(),
+  settings: { get: async () => ({}) },
+  sendDigest: async () => {},
+});
 const channels =
   secretKey && database
     ? createChannelServices({

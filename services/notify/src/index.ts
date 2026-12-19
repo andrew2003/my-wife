@@ -28,7 +28,9 @@ export {
 } from "./channels/telegram-bots";
 export {
   createActionItemService,
+  InMemoryActionItemStore,
   type ActionItemService,
+  type ActionItemStore,
 } from "./action-items/action-item-service";
 export { buildTodoDigestMessage, renderTodoDigest } from "./action-items/digest-message";
 export {
