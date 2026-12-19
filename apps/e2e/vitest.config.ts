@@ -13,6 +13,7 @@ export default defineConfig({
       "tests/routines-extended.spec.ts",
       "tests/ai-extended.spec.ts",
       "tests/onboarding-extended.spec.ts",
+      "support/server-env.test.ts",
     ],
     maxWorkers: 1,
     fileParallelism: false,
