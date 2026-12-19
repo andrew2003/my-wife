@@ -148,4 +148,27 @@ describe("rule terms per cycle in the dev runner", () => {
     });
     expect((await s.terms("current")).terms).toEqual({ ...pending, deductionOrder: order });
   });
+
+  it("serves the plan checks and the penalty preview from the terms of each cycle", async () => {
+    const s = await setup();
+    await s.call(`${runner!.urls.budget}/budget/cycles/next-draft`, "POST", {});
+    await s.write("weeklyCapVnd", 0);
+    const problems = async (query: string) =>
+      (await s.call(`${runner!.urls.budget}/budget/plan/checks${query}`)).data.problems.map(
+        (p: { code: string }) => p.code,
+      );
+    expect(await problems("?cycle=next")).toContain("weekly_cap_zero");
+    expect(await problems("")).not.toContain("weekly_cap_zero");
+
+    await s.write("tiers", [{ points: 4, amountVnd: 60_000 }]);
+    const preview = async (cycle: string) =>
+      (await s.call(`${runner!.urls.rules}/penalties/preview?points=12&cycle=${cycle}`)).data;
+    expect(await preview("next")).toMatchObject({
+      tierPoints: 4,
+      penaltyVnd: 60_000,
+      paidVnd: 0,
+      carriedVnd: 60_000,
+    });
+    expect(await preview("current")).toMatchObject({ tierPoints: 12, paidVnd: 50_000 });
+  });
 });

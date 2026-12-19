@@ -12,6 +12,7 @@ import { createApp as ai } from "@my-wife/ai";
 import {
   createApp as budget,
   createReceiptReader,
+  createRuleTermsReader,
   createReceiptStateReader,
   createRejectionCheck,
   createSettingsReader as createBudgetSettingsReader,
@@ -444,6 +445,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         const withPublish: BudgetDeps = {
           ...deps,
           readSettings: opts.budget?.readSettings ?? stored,
+          readRuleTerms:
+            opts.budget?.readRuleTerms ??
+            createRuleTermsReader({ identityUrl: () => urls.identity }),
           // Rules starts after budget; its URL is read per request.
           readWeekFaults:
             opts.budget?.readWeekFaults ?? createWeekFaultReader({ rulesUrl: () => urls.rules }),
@@ -469,6 +473,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           applyPendingTerms:
             opts.rules?.applyPendingTerms ??
             createUserSettingsReaders({ identityUrl: () => urls.identity }).applyPendingTerms,
+          readRuleTerms:
+            opts.rules?.readRuleTerms ??
+            createUserSettingsReaders({ identityUrl: () => urls.identity }).readRuleTerms,
           readDefaultSavingsUnlock:
             opts.rules?.readDefaultSavingsUnlock ??
             createBudgetReaders({ budgetUrl: () => urls.budget }).readDefaultSavingsUnlock,
