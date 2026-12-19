@@ -22,7 +22,7 @@ async function setup() {
       id: QID,
       sourceService: "budget",
       kind: "budget_category",
-      options: [{ value: "food", labelKey: "Food" }],
+      options: [{ value: "food", labelKey: "Food", label: "Eating" }],
       expiresAt: "2026-12-02T00:00:00.000Z",
       state: "delivered",
     },
@@ -149,11 +149,12 @@ describe("answering a quick reply", () => {
     const thread = body.data.items.filter((i) => i.class === "reply");
     expect(thread).toHaveLength(2);
     const [confirm, answer] = thread;
-    expect(answer).toMatchObject({ author: "user", text: "food", origin: "web" });
+    expect(answer).toMatchObject({ author: "user", text: "Eating", origin: "web", topic: "money" });
     expect(confirm).toMatchObject({
       author: "bot",
       messageKey: "notify.thread.answer_confirmed",
-      params: { value: "food" },
+      params: { value: "food", label: "Eating" },
+      topic: "money",
     });
   });
 });

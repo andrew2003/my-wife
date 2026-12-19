@@ -202,14 +202,21 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       await inbox.patch(userId, `${QUESTION_MESSAGE_PREFIX}${questionId}`, {
         answer: { value, channel: origin },
       });
+      const record = await questionStore.get(questionId);
+      const option = record?.question.options.find((o) => o.value === value);
+      const label = option ? optionLabel(option, config.uiLanguage) : value;
+      const topic = topicOf({
+        sourceService: record?.question.sourceService ?? "notify",
+      } as OutboundMessage);
       const at = Date.parse(answeredAt);
       const stamp = Number.isNaN(at) ? new Date() : new Date(at);
       const id = randomUUID();
       await recordThread(userId, {
         id: `thread-answer-${id}`,
         author: "user",
-        text: value,
+        text: label,
         origin,
+        topic,
         createdAt: stamp.toISOString(),
       });
       await recordThread(userId, {
@@ -218,7 +225,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         text: "",
         createdAt: new Date(stamp.getTime() + 1).toISOString(),
         key: "notify.thread.answer_confirmed",
-        params: { value },
+        params: { value, label },
+        topic,
       });
     },
   });

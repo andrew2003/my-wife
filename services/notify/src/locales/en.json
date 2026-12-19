@@ -40,5 +40,5 @@
   "notify.discord.received": "Received.",
   "notify.thread.user": "{text}",
   "notify.thread.reply": "{text}",
-  "notify.thread.answer_confirmed": "Done, I noted {value}."
+  "notify.thread.answer_confirmed": "Done, I noted {label}."
 }
