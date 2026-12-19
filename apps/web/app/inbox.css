@@ -1,0 +1,302 @@
+/* Messages, the `Inbox` artboard. Colours come from the design tokens, so every skin and mode
+   follows. Every flex child may shrink so 390 px never scrolls sideways; the conversation and the
+   command list scroll inside their own areas. */
+.shell-body:has(.inbox) > .shell-content {
+  padding: 16px 0 32px;
+}
+@media (min-width: 1100px) {
+  .shell-body:has(.inbox) > .shell-content {
+    padding-top: 24px;
+  }
+  .shell-body:has(.inbox) .companion-panel {
+    padding-top: 24px;
+  }
+}
+.inbox {
+  --inbox-card: color-mix(in srgb, var(--mw-color-surface) 80%, transparent);
+  --inbox-line2: color-mix(in srgb, var(--mw-color-text) 22%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  max-width: 1020px;
+  margin: 0 auto;
+}
+.inbox *,
+.inbox *::before,
+.inbox *::after {
+  box-sizing: border-box;
+}
+.inbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.inbox-title {
+  margin: 0;
+  color: var(--mw-color-primary);
+  font-family: var(--mw-font-title);
+  font-size: 36px;
+  font-weight: 600;
+}
+.inbox-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inbox-filter,
+.inbox-pill {
+  min-height: var(--mw-touch-min);
+  padding: 0 16px;
+  border: 1px solid var(--inbox-line2);
+  border-radius: 999px;
+  background: var(--mw-color-surface);
+  color: var(--mw-color-primary);
+  font: 600 13px var(--mw-font-ui);
+  cursor: pointer;
+}
+.inbox-filter[aria-pressed="true"] {
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.inbox-pill:disabled,
+.inbox-send:disabled,
+.inbox-sticker-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.inbox-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 26px;
+  background: var(--inbox-card);
+}
+.inbox-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 470px;
+  max-height: 470px;
+  overflow-y: scroll;
+  padding-right: 8px;
+}
+.inbox-day {
+  align-self: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.inbox-row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.inbox-hers {
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 10px;
+  max-width: 78%;
+}
+.inbox-hers-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.inbox-mine,
+.inbox-sticker-row {
+  align-self: flex-end;
+  align-items: flex-end;
+  gap: 4px;
+}
+.inbox-mine {
+  max-width: 70%;
+}
+.inbox-chibi {
+  display: inline-flex;
+  flex: none;
+  aspect-ratio: 1;
+}
+.inbox-chibi .mascot-art,
+.inbox-chibi .fallback-art {
+  width: auto;
+  height: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.inbox-bubble {
+  padding: 12px 16px;
+  border-radius: 20px 20px 20px 6px;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-text);
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.inbox-bubble-mine {
+  border-radius: 20px 20px 6px 20px;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.inbox-bubble-good {
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.inbox-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inbox-meta {
+  color: var(--mw-color-muted);
+  font-size: 11px;
+}
+.inbox-empty,
+.inbox-note {
+  align-self: center;
+  margin: 0;
+  padding: 14px 18px;
+  border-radius: 18px;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-muted);
+  font-size: 14px;
+}
+.inbox-note-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--mw-color-danger);
+}
+.inbox-alert {
+  margin: 0;
+  color: var(--mw-color-danger);
+  font-size: 13px;
+}
+.inbox-commands {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 190px;
+  overflow-y: scroll;
+  padding: 8px;
+  border: 1px solid var(--inbox-line2);
+  border-radius: 18px;
+  background: var(--mw-color-surface);
+}
+.inbox-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: var(--mw-touch-min);
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--mw-color-text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.inbox-command-name {
+  color: var(--mw-color-primary);
+  font-size: 14px;
+  font-weight: 700;
+}
+.inbox-command-text {
+  color: var(--mw-color-muted);
+  font-size: 13px;
+}
+.inbox-stickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--inbox-line2);
+  border-radius: 18px;
+  background: var(--mw-color-surface);
+}
+.inbox-sticker-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  padding: 4px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 16px;
+  background: var(--mw-color-soft);
+  cursor: pointer;
+}
+.inbox-composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.inbox-sticker-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 4px;
+  border: 1px solid var(--inbox-line2);
+  border-radius: 999px;
+  background: var(--mw-color-surface);
+  cursor: pointer;
+}
+.inbox-input-label {
+  display: flex;
+  flex: 1;
+  min-width: 180px;
+}
+.inbox-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.inbox-input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0 18px;
+  border: 1px solid var(--inbox-line2);
+  border-radius: 999px;
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font: 400 15px var(--mw-font-ui);
+}
+.inbox-send {
+  height: 48px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+  font: 600 14px var(--mw-font-ui);
+  cursor: pointer;
+}
+.inbox-help {
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+@media (max-width: 820px) {
+  .inbox-card {
+    padding: 16px;
+    border-radius: 20px;
+  }
+}

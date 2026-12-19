@@ -4,15 +4,19 @@ import { describe, expect, it, vi as mock } from "vitest";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
 import { InboxView } from "../components/inbox-view";
-import { DEFAULT_EXPRESSION_SET, defaultExpressionSettings } from "../lib/expressions";
+import { defaultExpressionSettings } from "../lib/expressions";
 import {
   answerInboxQuestion,
-  applyAnswered,
   canAnswer,
-  inboxExpressionState,
+  chronological,
+  filterQuery,
   inboxStickerKey,
-  isRead,
-  loadInbox,
+  isCommandDraft,
+  loadCommandSuggestions,
+  loadInboxPage,
+  messageExpressionState,
+  sendChatMessage,
+  stickerArtKey,
 } from "../lib/inbox";
 import { NAV_ITEMS } from "../lib/nav";
 
@@ -25,279 +29,483 @@ const question = (over: Record<string, unknown> = {}) => ({
   sourceService: "budget",
   kind: "budget_category",
   options: [
-    { value: "food", labelKey: "category.food" },
-    { value: "fun", labelKey: "category.fun" },
+    { value: "cat-food", label: "Food", labelKey: "category.x" },
+    { value: "cat-move", label: "Transport", labelKey: "category.x" },
+    { value: "cat-out", label: "Eating out and coffee", labelKey: "category.x" },
   ],
   expiresAt: "2026-12-01T00:00:00.000Z",
   state: "delivered",
   ...over,
 });
-const items = [
-  {
-    id: "11111111-1111-4111-8111-111111111111",
-    class: "digest",
-    messageKey: "inbox.test.hello",
-    params: { name: "An" },
-    question: null,
-    createdAt: "2026-11-27T01:00:00.000Z",
-  },
-  {
-    id: "33333333-3333-4333-8333-333333333333",
-    class: "question",
-    messageKey: "inbox.test.ask",
-    params: {},
-    question: question(),
-    createdAt: "2026-11-27T02:00:00.000Z",
-  },
-  {
-    id: "44444444-4444-4444-8444-444444444444",
-    class: "question",
-    messageKey: "inbox.test.ask",
-    params: {},
-    question: question({ id: "55555555-5555-4555-8555-555555555555", state: "answered" }),
-    createdAt: "2026-11-27T03:00:00.000Z",
-  },
-];
-const now = new Date("2026-11-27T10:00:00.000Z");
+const base = {
+  question: null,
+  params: {},
+  topic: "other",
+  author: "bot",
+  text: null,
+  origin: null,
+  delivery: null,
+  digestKind: null,
+  answer: null,
+  sticker: null,
+};
+const item = (over: Record<string, unknown>) => ({ ...base, ...over });
+// The artboard thread, in the user's zone (UTC+7): 06:32, 07:00, 08:05 (user), 08:05, 08:50.
+const wake = item({
+  id: "00000971-0000-4000-8000-000000000000",
+  class: "urgent",
+  messageKey: "notify.demo.wake_up",
+  params: { occurredAt: "2026-12-19T23:31:00.000Z" },
+  createdAt: "2026-12-19T23:32:00.000Z",
+  delivery: "telegram",
+});
+const digest = item({
+  id: "00000972-0000-4000-8000-000000000000",
+  class: "digest",
+  digestKind: "morning",
+  messageKey: "notify.digest.morning",
+  params: { count: 6, occurredAt: "2026-12-20T02:00:00.000Z", amountVnd: 2_240_000 },
+  createdAt: "2026-12-20T00:00:00.000Z",
+  delivery: "telegram",
+});
+const mine = item({
+  id: "00000973-0000-4000-8000-000000000000",
+  class: "reply",
+  messageKey: "notify.thread.user",
+  author: "user",
+  text: "Honey, I just transferred 40k and forgot the code.",
+  origin: "web",
+  createdAt: "2026-12-20T01:05:00.000Z",
+});
+const ask = item({
+  id: "00000974-0000-4000-8000-000000000000",
+  class: "question",
+  messageKey: "notify.question.budget_category",
+  params: { amountVnd: 40_000, occurredAt: "2026-12-20T01:02:00.000Z" },
+  question: question(),
+  createdAt: "2026-12-20T01:05:30.000Z",
+  delivery: "telegram",
+  topic: "money",
+});
+const late = item({
+  id: "00000975-0000-4000-8000-000000000000",
+  class: "timed",
+  messageKey: "notify.demo.task_late",
+  params: { task: "Review the week plan", minutes: 20 },
+  createdAt: "2026-12-20T01:50:00.000Z",
+  delivery: "telegram",
+});
+const thread = [wake, digest, mine, ask, late];
+const now = new Date("2026-12-20T02:36:00.000Z");
 
-describe("inbox loading", () => {
-  it("lists items from the gateway and passes filters", async () => {
+describe("loading the thread", () => {
+  it("asks for a page and parses it through the contract", async () => {
     const f = mock.fn(async (_url: string) =>
-      json(200, { ok: true, data: { items, nextCursor: null } }),
+      json(200, { ok: true, data: { items: thread, nextCursor: "next" } }),
     );
-    const res = await loadInbox({ service: "budget", state: "delivered" }, f);
+    const res = await loadInboxPage("all", null, f);
     expect(res.status).toBe("ready");
+    if (res.status === "ready") expect(res.nextCursor).toBe("next");
     const url = String(f.mock.calls[0]![0]);
     expect(url).toContain("/api/notify/inbox?");
-    expect(url).toContain("service=budget");
-    expect(url).toContain("state=delivered");
+    expect(url).toContain("limit=50");
+    expect(url).not.toContain("topic=");
   });
-  it("is empty without items and error on failure or bad shape", async () => {
-    const empty = await loadInbox({}, async () =>
+  it("sends the cursor for an older page", async () => {
+    const f = mock.fn(async (_url: string) =>
       json(200, { ok: true, data: { items: [], nextCursor: null } }),
     );
-    expect(empty.status).toBe("empty");
-    expect((await loadInbox({}, async () => json(500, {}))).status).toBe("error");
-    expect((await loadInbox({}, async () => json(200, { nope: 1 }))).status).toBe("error");
-    const thrown = await loadInbox({}, async () => {
+    await loadInboxPage("money", "abc", f);
+    const url = String(f.mock.calls[0]![0]);
+    expect(url).toContain("cursor=abc");
+    expect(url).toContain("topic=money");
+  });
+  it("maps each filter to its query", () => {
+    expect(filterQuery("all")).toEqual({});
+    expect(filterQuery("task")).toEqual({ topic: "task" });
+    expect(filterQuery("money")).toEqual({ topic: "money" });
+    expect(filterQuery("routine")).toEqual({ topic: "routine" });
+    expect(filterQuery("ask")).toEqual({ awaitingAnswer: "true" });
+  });
+  it("is an error on failure, a bad shape or a thrown request", async () => {
+    expect((await loadInboxPage("all", null, async () => json(500, {}))).status).toBe("error");
+    expect((await loadInboxPage("all", null, async () => json(200, { nope: 1 }))).status).toBe(
+      "error",
+    );
+    const thrown = await loadInboxPage("all", null, async () => {
       throw new Error("x");
     });
     expect(thrown.status).toBe("error");
   });
+  it("reads the thread oldest first", () => {
+    const ids = chronological([late, wake, ask] as never).map((i) => i.id);
+    expect(ids).toEqual([
+      "00000971-0000-4000-8000-000000000000",
+      "00000974-0000-4000-8000-000000000000",
+      "00000975-0000-4000-8000-000000000000",
+    ]);
+  });
 });
 
-describe("read state and actions", () => {
-  it("an item is read when opened or when its question is closed", () => {
-    const seen = new Set(["11111111-1111-4111-8111-111111111111"]);
-    expect(isRead(items[0] as never, seen)).toBe(true);
-    expect(isRead(items[1] as never, seen)).toBe(false);
-    expect(isRead(items[2] as never, seen)).toBe(true);
-  });
-  it("only an open, unexpired question can be answered", () => {
-    expect(canAnswer(items[1] as never, now)).toBe(true);
-    expect(canAnswer(items[2] as never, now)).toBe(false);
-    expect(canAnswer(items[0] as never, now)).toBe(false);
-    expect(canAnswer(items[1] as never, new Date("2026-12-02T00:00:00.000Z"))).toBe(false);
-  });
+describe("answers, messages and stickers", () => {
   it("posts the chosen value and reports acceptance", async () => {
     const f = mock.fn(async (_url: string, _init?: RequestInit) =>
       json(200, { ok: true, data: { state: "answered", accepted: true } }),
     );
-    expect(await answerInboxQuestion(QID, "food", f)).toEqual({
+    expect(await answerInboxQuestion(QID, "cat-food", f)).toEqual({
       status: "answered",
       accepted: true,
     });
     const [url, init] = f.mock.calls[0]!;
     expect(url).toBe("/api/notify/questions/answer");
-    expect(JSON.parse(String(init?.body))).toEqual({ questionId: QID, value: "food" });
+    expect(JSON.parse(String(init?.body))).toEqual({ questionId: QID, value: "cat-food" });
   });
-  it("reports a failed reply and an already answered question", async () => {
-    expect(await answerInboxQuestion(QID, "food", async () => json(500, {}))).toEqual({
+  it("reports a failed reply and an answer given elsewhere", async () => {
+    expect(await answerInboxQuestion(QID, "x", async () => json(500, {}))).toEqual({
       status: "error",
     });
     const f = async () => json(200, { ok: true, data: { state: "answered", accepted: false } });
-    expect(await answerInboxQuestion(QID, "food", f)).toEqual({
-      status: "answered",
-      accepted: false,
-    });
+    expect(await answerInboxQuestion(QID, "x", f)).toEqual({ status: "answered", accepted: false });
+  });
+  const chatOk = {
+    ok: true,
+    data: { messageId: QID, reply: { text: "Hi" }, pendingConfirmations: [], degraded: false },
+  };
+  it("sends text to the chat route", async () => {
+    const f = mock.fn(async (_url: string, _init?: RequestInit) => json(200, chatOk));
+    expect(await sendChatMessage({ text: "/today" }, f)).toEqual({ ok: true });
+    const [url, init] = f.mock.calls[0]!;
+    expect(url).toBe("/api/chat/message");
+    expect(JSON.parse(String(init?.body))).toEqual({ text: "/today" });
+  });
+  it("sends a sticker instead of text", async () => {
+    const f = mock.fn(async (_url: string, _init?: RequestInit) => json(200, chatOk));
+    await sendChatMessage({ sticker: "bear_hug" }, f);
+    expect(JSON.parse(String(f.mock.calls[0]![1]?.body))).toEqual({ sticker: "bear_hug" });
+  });
+  it("reports a failed send", async () => {
+    expect(await sendChatMessage({ text: "x" }, async () => json(502, {}))).toEqual({ ok: false });
+    expect(
+      await sendChatMessage({ text: "x" }, async () => {
+        throw new Error("down");
+      }),
+    ).toEqual({ ok: false });
+  });
+  it("draws the four stickers from the active expression set", () => {
+    const chibi = defaultExpressionSettings();
+    expect(
+      (["bear_hug", "cheer", "puzzled", "sleepy"] as const).map((s) => stickerArtKey(chibi, s)),
+    ).toEqual(["chibi-love", "chibi-joy", "chibi-ask", "chibi-sleep"]);
+    expect(stickerArtKey({ ...chibi, set: "silver_face" }, "cheer")).toBe("silver-face-joy");
   });
 });
 
-const render = (props: Record<string, unknown>) =>
-  renderToStaticMarkup(
-    createElement(InboxView, {
-      locale: "en",
-      status: "ready",
-      items,
-      readIds: new Set<string>(),
-      now,
-      timeZone: "Asia/Ho_Chi_Minh",
-      filter: {},
-      busyId: null,
-      replyError: false,
-      onFilter: () => {},
-      onRefresh: () => {},
-      onMarkRead: () => {},
-      onAnswer: () => {},
-      expressions: defaultExpressionSettings(),
-      artAvailable: true,
-      ...props,
-    } as never),
-  );
-
-describe("inbox view", () => {
-  it("lists messages with read state and answer buttons", () => {
-    const html = render({ readIds: new Set(["11111111-1111-4111-8111-111111111111"]) });
-    expect(html).toContain(en["inbox.state.read"]);
-    expect(html).toContain(en["inbox.state.unread"]);
-    expect(html).toContain(en["inbox.mark_read"]);
-    expect(html).toContain("<button");
-    expect(html).toContain(en["inbox.question.answered"]);
+describe("command autocomplete", () => {
+  it("suggests only for a slash and letters without a space", () => {
+    expect(isCommandDraft("/")).toBe(true);
+    expect(isCommandDraft("/ta")).toBe(true);
+    expect(isCommandDraft("/task ")).toBe(false);
+    expect(isCommandDraft("task")).toBe(false);
+    expect(isCommandDraft("")).toBe(false);
   });
-  it("renders in Vietnamese", () => {
-    expect(render({ locale: "vi" })).toContain(vi["inbox.state.unread"]);
-  });
-  it("has loading, empty and error states", () => {
-    expect(render({ status: "loading" })).toContain(en["inbox.loading"]);
-    expect(render({ status: "empty", items: [] })).toContain(en["inbox.empty"]);
-    const err = render({ status: "error", items: [] });
-    expect(err).toContain(en["inbox.error"]);
-    expect(err).toContain(en["inbox.retry"]);
-  });
-  it("shows a reply error", () => {
-    expect(render({ replyError: true })).toContain(en["inbox.error.reply"]);
-  });
-});
-
-describe("inbox navigation and locales", () => {
-  it("is in the navigation with labels in both locales", () => {
-    expect(NAV_ITEMS.some((i) => i.href === "/inbox")).toBe(true);
-    expect(en).toHaveProperty(["nav.inbox"]);
-    expect(vi).toHaveProperty(["nav.inbox"]);
-  });
-});
-
-describe("stickers from the active set", () => {
-  it("maps a message to an expression state", () => {
-    expect(inboxExpressionState(items[0] as never, now)).toBe("news");
-    expect(inboxExpressionState(items[1] as never, now)).toBe("needs_answer");
-    expect(inboxExpressionState(items[2] as never, now)).toBe("task_done");
-    expect(inboxExpressionState({ ...items[0], class: "urgent" } as never, now)).toBe(
-      "fault_penalty",
+  it("reads the suggestions for the draft and the locale", async () => {
+    const f = mock.fn(async (_url: string) =>
+      json(200, {
+        ok: true,
+        data: { items: [{ name: "task", description: "Add a task to the schedule" }] },
+      }),
     );
-    expect(inboxExpressionState({ ...items[0], class: "timed" } as never, now)).toBe("greeting");
-  });
-  it("uses the active set and the user mapping", () => {
-    const settings = defaultExpressionSettings();
-    expect(inboxStickerKey(items[1] as never, now, settings)).toBe(`${DEFAULT_EXPRESSION_SET}-ask`);
-    const blue = {
-      set: "blue_face" as const,
-      map: { ...settings.map, needs_answer: "love" as const },
-    };
-    expect(inboxStickerKey(items[1] as never, now, blue)).toBe("blue-face-love");
-  });
-  it("renders one sticker per message from the active set", () => {
-    const html = render({});
-    expect(html.match(/class="mascot-art"/g)?.length).toBe(items.length);
-    expect(html).toContain("chibi-ask");
-    expect(html).toContain("chibi-surprise");
-    const silver = render({
-      expressions: { set: "silver_face", map: defaultExpressionSettings().map },
+    const res = await loadCommandSuggestions("/ta", "en", f);
+    expect(res).toEqual({
+      status: "ready",
+      items: [{ name: "task", description: "Add a task to the schedule" }],
     });
-    expect(silver).toContain("silver-face-ask");
+    const url = String(f.mock.calls[0]![0]);
+    expect(url).toContain("/api/notify/commands/suggest?");
+    expect(url).toContain("q=%2Fta");
+    expect(url).toContain("locale=en");
+    expect((await loadCommandSuggestions("/", "en", async () => json(500, {}))).status).toBe(
+      "error",
+    );
+  });
+});
+
+const props = (over: Record<string, unknown> = {}) => ({
+  locale: "en",
+  status: "ready",
+  items: chronological(thread as never),
+  filter: "all",
+  now,
+  timeZone: "Asia/Ho_Chi_Minh",
+  busyId: null,
+  loadingOlder: false,
+  draft: "",
+  commands: [],
+  stickersOpen: false,
+  sending: false,
+  replyError: false,
+  sendError: false,
+  expressions: defaultExpressionSettings(),
+  artAvailable: true,
+  onFilter: () => {},
+  onRetry: () => {},
+  onAnswer: () => {},
+  onDraft: () => {},
+  onPickCommand: () => {},
+  onToggleStickers: () => {},
+  onSticker: () => {},
+  onSend: () => {},
+  ...over,
+});
+const render = (over: Record<string, unknown> = {}) =>
+  renderToStaticMarkup(createElement(InboxView, props(over) as never));
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"');
+
+describe("the artboard regions", () => {
+  const html = render();
+  const t = text(html);
+  it("has the heading and the five filter pills, the first pressed", () => {
+    expect(html).toContain("<h1");
+    expect(t).toContain("Messages");
+    expect(html).toContain('role="group" aria-label="Filter messages"');
+    for (const label of ["All", "Task reminders", "Money", "Routines", "Waiting for your answer"]) {
+      expect(t).toContain(label);
+    }
+    expect(html.match(/aria-pressed="true"/g)?.length).toBe(1);
+    expect(html.match(/aria-pressed="false"/g)?.length).toBe(4);
+    expect(html.indexOf('aria-pressed="true"')).toBeLessThan(html.indexOf("Task reminders"));
+  });
+  it("bounds the conversation in its own focusable scroll area", () => {
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('aria-label="Conversation, scroll for older messages"');
+  });
+  it("shows the day chip and the messages in the user's zone", () => {
+    expect(t).toContain("Today");
+    expect(t).toContain(
+      "Good morning, honey. You woke up at 06:31 sharp, I have graded the photo.",
+    );
+    expect(t).toContain(
+      "You have 6 tasks today, deep work block at 09:00. You have 2.240.000 ₫ left this week.",
+    );
+    expect(t).toContain(
+      "I see the 40.000 ₫ expense at 08:02. Which category should it go into, dear?",
+    );
+  });
+  it("words the meta line of every kind of message", () => {
+    expect(t).toContain("06:32 · Urgent, sent at once · sent to Telegram");
+    expect(t).toContain("07:00 · Morning digest · sent to Telegram");
+    expect(t).toContain("08:05 · sent from the site");
+    expect(t).toContain(
+      "08:05 · Question, waiting for your answer · sent to Telegram · not answered",
+    );
+    expect(t).toContain("08:50 · Timed reminder · sent to Telegram");
+  });
+  it("puts her messages on the left and the user's on the right", () => {
+    expect(html.match(/inbox-hers"/g)?.length).toBe(4);
+    expect(html.match(/inbox-mine"/g)?.length).toBe(1);
+    expect(html).toContain("inbox-bubble-mine");
+  });
+  it("shows quick replies under the open question only", () => {
+    expect(html.match(/class="inbox-pill"/g)?.length).toBe(3);
+    expect(t).toContain("Food Transport Eating out and coffee");
+  });
+  it("has the composer and the help line", () => {
+    expect(html).toContain('aria-label="Send a sticker"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('placeholder="Message your wife, or type / to use a command"');
+    expect(t).toContain("Message");
+    expect(t).toContain("Send");
+    expect(t).toContain(en["inbox.help"]);
+    expect(html).not.toContain('role="listbox"');
+    expect(html).not.toContain("Choose a sticker");
+  });
+});
+
+describe("answered question and the thread after it", () => {
+  const answered = item({
+    ...ask,
+    question: question({ state: "answered" }),
+    answer: { value: "cat-food", label: "Food", channel: "web" },
+  });
+  const youSaid = item({
+    id: "00000981-0000-4000-8000-000000000000",
+    class: "reply",
+    messageKey: "notify.thread.user",
+    author: "user",
+    text: "cat-food",
+    origin: "web",
+    createdAt: "2026-12-20T02:30:00.000Z",
+  });
+  const confirmed = item({
+    id: "00000982-0000-4000-8000-000000000000",
+    class: "reply",
+    messageKey: "notify.thread.answer_confirmed",
+    params: { value: "cat-food", label: "Food", amountVnd: 40000 },
+    createdAt: "2026-12-20T02:30:05.000Z",
+  });
+  const t = text(render({ items: chronological([answered, youSaid, confirmed] as never) }));
+  it("shows the answer in the meta line and no quick reply", () => {
+    expect(t).toContain("you answered: Food");
+    expect(t).not.toContain("not answered");
+    expect(render({ items: [answered] })).not.toContain('class="inbox-pill"');
+  });
+  it("shows the user's choice and the confirmation by label, never by id", () => {
+    expect(t).toContain("Food");
+    expect(t).toContain("Done! I booked 40.000 ₫ under Food. Next time please add the code.");
+    expect(t).not.toContain("cat-food");
+    expect(render({ items: [answered, confirmed] })).toContain("inbox-bubble-good");
+    const plain = item({ ...confirmed, id: "x", params: { value: "cat-food", label: "Food" } });
+    expect(text(render({ items: [plain] }))).toContain("Done, I noted Food.");
+  });
+});
+
+describe("user entries and stickers", () => {
+  it("shows a reply's free text and the origin", () => {
+    const reply = item({
+      id: "00000991-0000-4000-8000-000000000000",
+      class: "reply",
+      messageKey: "notify.thread.reply",
+      text: "Cheer up, dear.",
+      createdAt: "2026-12-20T02:31:00.000Z",
+    });
+    const t = text(render({ items: [reply] }));
+    expect(t).toContain("Cheer up, dear.");
+    expect(t).toContain("02:31".replace("02", "09") + " · Reply");
+    const tg = item({ ...mine, id: "00000992-0000-4000-8000-000000000000", origin: "telegram" });
+    expect(text(render({ items: [tg] }))).toContain("sent from Telegram");
+  });
+  it("draws a sent sticker on the right at 96 px from the active set", () => {
+    const sticker = item({
+      ...mine,
+      id: "00000993-0000-4000-8000-000000000000",
+      sticker: "sleepy",
+      text: "sleepy",
+    });
+    const html = render({ items: [sticker] });
+    expect(html).toContain("inbox-sticker-row");
+    expect(html).toContain("height:96px");
+    expect(html).toContain("chibi-sleep");
+    expect(html).not.toContain("inbox-bubble-mine");
+    expect(text(html)).toContain("08:05 · sent from the site".replace("08:05", "08:05"));
+  });
+  it("shows the delivery of a message that stayed in the inbox", () => {
+    const only = item({ ...late, id: "00000994-0000-4000-8000-000000000000", delivery: "inbox" });
+    expect(text(render({ items: [only] }))).toContain("shown here only");
+  });
+});
+
+describe("expressions of her messages", () => {
+  it("follows the accepted rule", () => {
+    expect(messageExpressionState(wake as never)).toBe("greeting");
+    expect(messageExpressionState(late as never)).toBe("greeting");
+    expect(messageExpressionState(digest as never)).toBe("news");
+    expect(messageExpressionState(ask as never)).toBe("needs_answer");
+    expect(
+      messageExpressionState({ ...ask, question: question({ state: "answered" }) } as never),
+    ).toBe("task_done");
+    expect(messageExpressionState({ ...late, class: "reply" } as never)).toBe("task_done");
+  });
+  it("draws each message at 84 px with the user's mapping", () => {
+    const html = render();
+    expect(html).toContain("height:84px");
+    expect(html).toContain("chibi-greet");
+    expect(html).toContain("chibi-ask");
+    expect(
+      render({ expressions: { set: "silver_face", map: defaultExpressionSettings().map } }),
+    ).toContain("silver-face-greet");
   });
   it("falls back to original art without a private art directory", () => {
     const html = render({ artAvailable: false });
     expect(html).toContain("fallback-art");
     expect(html).not.toContain("mascot-art");
   });
-});
-
-describe("inline answers", () => {
-  it("shows answer chips inline for an open question only", () => {
-    const html = render({});
-    expect(html.match(/data-answer-option/g)?.length).toBe(2);
-  });
-  it("marks the question answered in place and keeps the chosen value", () => {
-    const next = applyAnswered(items as never, QID, "food");
-    const updated = next.find((i) => i.question?.id === QID)!;
-    expect(updated.question?.state).toBe("answered");
-    expect(canAnswer(updated, now)).toBe(false);
-    expect(isRead(updated, new Set())).toBe(true);
-    expect(next).toHaveLength(items.length);
-    expect(items[1]!.question!.state).toBe("delivered");
-  });
-  it("looks the same after a tap and after a reload", () => {
-    const tapped = applyAnswered(items as never, QID, "food");
-    const reloaded = items.map((i) =>
-      i.question?.id === QID ? { ...i, question: { ...i.question, state: "answered" } } : i,
-    );
-    expect(render({ items: tapped })).toBe(render({ items: reloaded }));
-  });
-  it("renders a friendly empty state with art and a skeleton while loading", () => {
-    const empty = render({ status: "empty", items: [] });
-    expect(empty).toContain(en["inbox.empty"]);
-    expect(empty).toContain("mascot-art");
-    expect(render({ status: "loading" })).toContain("mw-skeleton");
-  });
-  it("has the new keys in both locales", () => {
-    for (const key of ["inbox.sticker_alt", "inbox.error.title"]) {
-      expect(en).toHaveProperty([key]);
-      expect(vi).toHaveProperty([key]);
-    }
+  it("keeps the dashboard's sticker rule", () => {
+    const open = { ...ask, question: question({ expiresAt: "2027-01-01T00:00:00.000Z" }) };
+    expect(canAnswer(open as never, now)).toBe(true);
+    expect(inboxStickerKey(open as never, now, defaultExpressionSettings())).toBe("chibi-ask");
   });
 });
 
-describe("chat question texts and category labels", () => {
-  const budgetItem = {
-    id: "33333333-3333-4333-8333-333333333333",
-    class: "question",
-    messageKey: "notify.question.budget_category",
-    params: { amountVnd: 40000, occurredAt: "2026-12-01T01:02:00.000Z", anomalyId: "a1" },
-    question: question({
-      options: [
-        { value: "cat-uuid-1", labelKey: "Ăn uống" },
-        { value: "cat-uuid-2", labelKey: "Food & drinks" },
-      ],
-    }),
-    createdAt: "2026-11-30T00:00:00.000Z",
-  };
-  it("has a text for every question kind in both locales", () => {
-    for (const kind of [
-      "budget_category",
-      "routine_checkin",
-      "carry_over",
-      "supervision_taper",
-      "other",
-    ]) {
-      expect(en).toHaveProperty([`notify.question.${kind}`]);
-      expect(vi).toHaveProperty([`notify.question.${kind}`]);
+describe("command listbox and sticker picker", () => {
+  const commands = [
+    { name: "task", description: "Add a task to the schedule" },
+    { name: "spend", description: "Record a cash expense" },
+  ];
+  it("shows the listbox while the draft is a slash and letters", () => {
+    const html = render({ draft: "/t", commands });
+    expect(html).toContain('role="listbox" aria-label="Command suggestions"');
+    expect(html.match(/role="option"/g)?.length).toBe(2);
+    expect(text(html)).toContain("/task Add a task to the schedule");
+  });
+  it("hides it after a space or without matches", () => {
+    expect(render({ draft: "/task x", commands })).not.toContain("listbox");
+    expect(render({ draft: "/zzz", commands: [] })).not.toContain("listbox");
+  });
+  it("opens the picker with four named stickers", () => {
+    const html = render({ stickersOpen: true });
+    expect(html).toContain('role="group" aria-label="Choose a sticker"');
+    for (const name of ["Bear hug", "Cheering", "Puzzled", "Sleepy"]) {
+      expect(html).toContain(`aria-label="${name} sticker"`);
     }
+    expect(html).toContain('aria-expanded="true"');
   });
-  it.each(["en", "vi"] as const)("shows the question text in %s", (locale) => {
-    const html = render({ locale, items: [budgetItem] });
-    const dict = locale === "en" ? en : vi;
-    expect(html).not.toContain(dict["inbox.message_unavailable"]);
-    expect(html).toContain(dict["notify.question.budget_category"].split("{")[0]!.trim());
+});
+
+describe("loading, empty and error states", () => {
+  it("shows one muted placeholder line while loading, named for screen readers", () => {
+    const html = render({ status: "loading", items: [] });
+    expect(html).toContain("mw-skeleton");
+    expect(html).toContain(`aria-label="${en["inbox.loading"]}"`);
   });
-  it("shows a category name given as a plain label, not its id", () => {
-    const html = render({ items: [budgetItem] });
-    expect(html).toContain("Ăn uống");
-    expect(html).toContain("Food &amp; drinks");
-    expect(html).not.toContain(">cat-uuid-1<");
-  });
-  it("still falls back to the value for an unknown locale key", () => {
-    const html = render({});
-    expect(html).toContain(">food<");
-  });
-  it("words the budget question as on the artboard, in the user's time zone", () => {
-    const e = render({ items: [budgetItem] });
-    expect(e).toContain(
-      "I see the 40.000 ₫ expense at 08:02. Which category should it go into, dear?",
+  it("shows the empty line of a section", () => {
+    expect(text(render({ items: [], filter: "money" }))).toContain(
+      "No messages in this section yet.",
     );
-    const v = render({ locale: "vi", items: [budgetItem] });
-    expect(v).toContain(
-      "Em thấy khoản 40.000 ₫ lúc 08:02 rồi. Mình xếp vào hạng mục nào hả chồng?",
+  });
+  it("shows an alert with retry when the thread did not load", () => {
+    const html = render({ status: "error", items: [] });
+    expect(html).toContain('role="alert"');
+    expect(text(html)).toContain(`${en["inbox.error"]} ${en["inbox.retry"]}`);
+  });
+  it("shows a failed quick reply and a failed send above the composer", () => {
+    expect(text(render({ replyError: true }))).toContain(en["inbox.error.reply"]);
+    const html = render({ sendError: true, draft: "hello" });
+    expect(text(html)).toContain(en["inbox.error.send"]);
+    expect(html).toContain('value="hello"');
+  });
+});
+
+describe("locales and navigation", () => {
+  it("is in the navigation with labels in both locales", () => {
+    expect(NAV_ITEMS.some((i) => i.href === "/inbox")).toBe(true);
+    expect(en).toHaveProperty(["nav.inbox"]);
+    expect(vi).toHaveProperty(["nav.inbox"]);
+  });
+  it("has every key of the screen in both locales", () => {
+    const keys = Object.keys(en).filter(
+      (k) => k.startsWith("inbox.") || k.startsWith("notify.thread.answer_confirmed"),
     );
+    expect(keys.length).toBeGreaterThan(30);
+    for (const key of keys) expect(vi).toHaveProperty([key]);
+  });
+  it("renders the artboard wording in Vietnamese", () => {
+    const t = text(render({ locale: "vi" }));
+    expect(t).toContain("Tin nhắn");
+    expect(t).toContain("Hôm nay");
+    expect(t).toContain("06:32 · Khẩn, gửi ngay · đã gửi Telegram");
+    expect(t).toContain("Chào buổi sáng anh yêu. Anh dậy đúng 06:31 luôn, em chấm ảnh rồi nha.");
+    expect(t).toContain("chưa trả lời");
+    expect(t).toContain("Gửi em");
+    expect(render({ locale: "vi" })).toContain(
+      'placeholder="Nhắn cho vợ yêu, hoặc gõ / để dùng lệnh"',
+    );
+  });
+  it("leaves no Vietnamese in English", () => {
+    expect(text(render())).not.toMatch(/[ăâêôơưđ]/i);
   });
 });
