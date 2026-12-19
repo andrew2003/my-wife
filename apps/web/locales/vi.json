@@ -1955,6 +1955,7 @@
   "budget.penalties.rules.unlock.maturity_date": "Vào {value}",
   "budget.penalties.rules.unlock.goal": "Khi đạt mục tiêu: {value}",
   "budget.penalties.rules.unlock.end_of_first_cycle_after_trial": "Vào cuối chu kỳ đầu tiên sau thời gian thử",
+  "budget.penalties.rules.unrecorded": "Chưa được ghi lại",
   "budget.penalties.rules.edit": "Sửa thưởng và phạt trong bảng ngân sách",
   "budget.penalties.reward.title": "Phần thưởng",
   "budget.penalties.reward.sentence": "Chuỗi ngày sạch: {streak} trên {next} ngày. Đủ {next} ngày anh được mở thêm {amount} cho hạng mục {category}.",
