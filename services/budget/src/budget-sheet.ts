@@ -8,6 +8,7 @@ import type { PlanEdit, SampleBudgetRecord, SampleBudgetStore } from "./onboardi
 import { weeklyLimitsForRecord } from "./cycle-plan";
 import { effectiveAllocation } from "./surplus";
 import { buildCycleSection } from "./cycle-sheet";
+import { isSignedDraft } from "./signed-draft";
 import { nextDraftView, type SheetCycleSelector } from "./next-cycle-sheet";
 
 /** The five per-cycle tabs of the budget sheet (ADR 0015, spec 41-sync). */
@@ -44,11 +45,12 @@ const cycleIsPast = (record: SampleBudgetRecord): boolean =>
   record.cycle.state === "closing" || record.cycle.state === "closed";
 
 /**
- * The amounts of a running cycle are fixed (spec 10 sections 2 and 3, logged decision): a
- * category amount may change while the cycle is a draft or waiting for funds, never after it
- * opened. A change then belongs to the next cycle.
+ * The amounts of a running cycle or a signed draft are fixed (spec 10 sections 2 and 3, Q-CC): a
+ * category amount may change while the cycle is an unsigned draft or waiting for funds. After a
+ * cycle opened, a change belongs to the next one.
  */
-const amountsAreFixed = (record: SampleBudgetRecord): boolean => record.cycle.state === "running";
+const amountsAreFixed = (record: SampleBudgetRecord): boolean =>
+  record.cycle.state === "running" || isSignedDraft(record, record.cycle);
 
 const penaltyId = (cycleId: string, categoryId: string) => `penalty:${cycleId}:${categoryId}`;
 
@@ -250,8 +252,11 @@ export async function applyBudgetCellEdit(
   }
   if (field === "cycleLimitVnd") {
     if (!isVnd(value)) return reject("validation_failed");
-    if (amountsAreFixed(record))
-      return { status: "rejected", reason: "locked_cell", offer: "next_cycle" };
+    if (amountsAreFixed(record)) {
+      return record.cycle.state === "draft"
+        ? reject("locked_cell")
+        : { status: "rejected", reason: "locked_cell", offer: "next_cycle" };
+    }
     return finish(
       store,
       userId,
@@ -274,7 +279,7 @@ async function finish(
   edit: PlanEdit,
   at: Date,
 ): Promise<BudgetEditResult> {
-  return (await store.applyPlanEdit(userId, edit, at)) === "applied"
-    ? { status: "applied" }
-    : { status: "not_found" };
+  const result = await store.applyPlanEdit(userId, edit, at);
+  if (result === "locked") return { status: "rejected", reason: "locked_cell" };
+  return result === "applied" ? { status: "applied" } : { status: "not_found" };
 }

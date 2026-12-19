@@ -66,6 +66,7 @@ import {
 import {
   createApp as rules,
   createBudgetReaders,
+  createSigningGate,
   createFaultSettingsReader,
   createUserSettingsReaders,
   type RulesDeps,
@@ -482,6 +483,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           readSignedCycleWeeks:
             opts.rules?.readSignedCycleWeeks ??
             createBudgetReaders({ budgetUrl: () => urls.budget }).readSignedCycleWeeks,
+          // Budget checks the plan before a cycle is signed (ADR 0129).
+          signingGate:
+            opts.rules?.signingGate ?? createSigningGate({ budgetUrl: () => urls.budget }),
           publish: publishVia(opts.rules?.publish),
         };
         deps = withPublish;

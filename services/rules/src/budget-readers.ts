@@ -8,7 +8,7 @@
  */
 import { CommitmentContractSchema } from "@my-wife/contracts";
 import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
-import type { ContractSummary } from "./contract";
+import type { ContractSummary, SigningGate } from "./contract";
 import type { PenaltyServiceDeps } from "./penalty";
 import { normalizeMemo } from "./penalty";
 
@@ -229,6 +229,50 @@ export function createBudgetReaders(opts: {
           (normalizeMemo(a.code) === wanted ||
             (/^\d+$/.test(wanted) && a.accountNumberMasked.replace(/\D/g, "").endsWith(wanted))),
       );
+    },
+  };
+}
+
+/**
+ * Budget's plan and account checks around a signature (`/internal/cycle-sign`, ADR 0129). Kept
+ * apart from the readers: it is the one call to budget that changes something there.
+ */
+export function createSigningGate(opts: {
+  budgetUrl: () => string;
+  fetchFn?: FetchPolicy["fetchFn"];
+}): SigningGate {
+  async function cycleSign(userId: string, step: "begin" | "end", payload: object) {
+    // Never retried: every `begin` that budget accepts takes its own lock.
+    const res = await fetchWithPolicy(
+      `${opts.budgetUrl()}/internal/cycle-sign/${step}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-user-id": userId },
+        body: JSON.stringify(payload),
+      },
+      { fetchFn: opts.fetchFn },
+    );
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: { code?: string; details?: Record<string, unknown> };
+    } | null;
+    return { status: res.status, body };
+  }
+  return {
+    begin: async (userId, cycleId) => {
+      const { status, body } = await cycleSign(userId, "begin", { cycleId });
+      if (status === 200 && body?.ok) return undefined;
+      const { code, details } = body?.error ?? {};
+      if (!code?.startsWith("budget."))
+        throw new Error(`budget sign check unavailable (${status})`);
+      return { status, code, ...(details ? { details } : {}) };
+    },
+    end: async (userId, cycleId, contract) => {
+      const { status, body } = await cycleSign(userId, "end", {
+        cycleId,
+        contract: contract ?? null,
+      });
+      if (status !== 200 || !body?.ok) throw new Error(`budget sign report failed (${status})`);
     },
   };
 }

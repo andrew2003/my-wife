@@ -71,21 +71,25 @@ function netUnbookedVnd(
 
 /** Confirmed funding receipts as ledger rows (ADR 0063); they never touch a category. */
 function fundingTransactions(record: SampleBudgetRecord) {
-  return record.fundings.map((f) => ({
-    id: `funding-${f.receiptId}`,
-    receiptId: f.receiptId,
-    bankAccountId: f.bankAccountId,
-    direction: "in" as const,
-    amountVnd: f.amountVnd,
-    occurredAt: f.occurredAt,
-    memo: f.memo,
-    counterparty: f.counterparty,
-    transactionType: "cycle_funding" as const,
-    reconciliationResult: "matched" as const,
-    categoryId: null,
-    cycleId: f.cycleId,
-    fundingCode: f.fundingCode,
-  }));
+  // Money held for the signed next cycle belongs to it, not to the running one (Q-CB).
+  const held = record.nextDraft?.cycle.id;
+  return record.fundings
+    .filter((f) => f.cycleId !== held)
+    .map((f) => ({
+      id: `funding-${f.receiptId}`,
+      receiptId: f.receiptId,
+      bankAccountId: f.bankAccountId,
+      direction: "in" as const,
+      amountVnd: f.amountVnd,
+      occurredAt: f.occurredAt,
+      memo: f.memo,
+      counterparty: f.counterparty,
+      transactionType: "cycle_funding" as const,
+      reconciliationResult: "matched" as const,
+      categoryId: null,
+      cycleId: f.cycleId,
+      fundingCode: f.fundingCode,
+    }));
 }
 
 /**

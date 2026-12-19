@@ -14,6 +14,7 @@ import {
 import { maskAccountNumber } from "./bank-accounts";
 import type { AuditRecord, SampleBudgetRecord } from "./onboarding";
 import { RESERVED_SHORT_CODES } from "./transfer-codes";
+import { isFrozenDraft } from "./signed-draft";
 
 export type AccountChangeError =
   | "cycle_not_found"
@@ -76,9 +77,12 @@ function replaceCategories(record: SampleBudgetRecord, at: Date): void {
     });
     return next;
   };
-  // The categories of an approved cycle are fixed; only drafts move (spec 10 section 3).
-  if (record.cycle.state === "draft") record.categories = place(record.categories);
-  if (record.nextDraft) record.nextDraft.categories = place(record.nextDraft.categories);
+  // The categories of an approved or signed cycle are fixed; only open drafts move.
+  if (record.cycle.state === "draft" && !isFrozenDraft(record, record.cycle, at)) {
+    record.categories = place(record.categories);
+  }
+  const next = record.nextDraft;
+  if (next && !isFrozenDraft(record, next.cycle, at)) next.categories = place(next.categories);
 }
 
 const entry = (
@@ -96,6 +100,16 @@ const allCategories = (record: SampleBudgetRecord) => [
 /** Whether a category of the current cycle holds the account; the next draft does not count. */
 const currentHolds = (record: SampleBudgetRecord, accountId: string): boolean =>
   record.categories.some((c) => c.bankAccountId === accountId);
+
+/** Whether a signed draft holds the account, so its funding code and placement are fixed. */
+function signedHolds(record: SampleBudgetRecord, accountId: string, at: Date): boolean {
+  const { cycle, categories, nextDraft } = record;
+  return [{ cycle, categories }, ...(nextDraft ? [nextDraft] : [])].some(
+    (draft) =>
+      isFrozenDraft(record, draft.cycle, at) &&
+      draft.categories.some((c) => c.bankAccountId === accountId),
+  );
+}
 
 /** A BIN is known when it is in the bank list of ADR 0075. */
 const isKnownBin = (bin: string): boolean => BANKS.some((b) => b.bin === bin);
@@ -188,6 +202,10 @@ export function updateAccount(
   }
   const changed = FIELDS.filter((f) => next[f] !== account[f]);
   if (changed.length === 0) return { ok: true, account };
+  if (signedHolds(record, accountId, at)) {
+    const fixed = changed.find((f) => f === "code" || f === "kind");
+    if (fixed) return fail("account_locked", fixed);
+  }
   if (currentHolds(record, accountId)) {
     const { state } = record.cycle;
     if (changed.includes("kind") && state !== "draft") return fail("account_locked", "kind");
@@ -219,7 +237,9 @@ export function deleteAccount(
   const account = record.accounts.find((a) => a.id === accountId);
   if (!account) return fail("account_not_found");
   // Categories of the next draft are not approved yet: they fall back to another account below.
-  if (currentHolds(record, accountId)) return fail("account_holds_categories");
+  if (currentHolds(record, accountId) || signedHolds(record, accountId, at)) {
+    return fail("account_holds_categories");
+  }
   const inUse = [...record.transactions, ...record.fundings, ...record.pendingLegs].some(
     (r) => r.bankAccountId === accountId,
   );

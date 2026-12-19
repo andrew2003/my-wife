@@ -36,6 +36,8 @@ async function setup() {
   } as EventEnvelope);
   const record = (await store.find(USER))!;
   record.cycle.state = "running";
+  // A cycle is signed only with confirmed bank mail (MW-545).
+  for (const account of record.accounts) account.emailNotificationsConfirmed = true;
   const readers = createUserSettingsReaders({ identityUrl: () => runner!.urls.identity });
   runner = await startAll(config, {
     ephemeralPorts: true,

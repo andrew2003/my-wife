@@ -64,7 +64,8 @@ export function applyCategoryWrite(
   const { state } = record.cycle;
   if (state === "closing" || state === "closed") return reject("past_week");
   const running = planIsLocked(record);
-  const lockedNextCycle = () => reject("locked_cell", "next_cycle");
+  // A signed draft is itself the next cycle: there is nothing further to offer (Q-CC).
+  const lockedNextCycle = () => reject("locked_cell", state === "draft" ? undefined : "next_cycle");
   const plan = planOf(record, ctx.roundingVnd);
   const current = record.categories;
 

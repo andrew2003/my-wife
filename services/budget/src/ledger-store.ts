@@ -41,6 +41,8 @@ type Write =
   | "confirmAccountEmail"
   | "recordTestReceipt"
   | "recordSignedContract"
+  | "startSigning"
+  | "endSigning"
   | "approveDraft"
   | "markFundsAnnounced"
   | "createNextDraft"
@@ -161,6 +163,9 @@ export function createPersistentBudgetStore(repository: LedgerRepository): Sampl
     confirmAccountEmail: write("confirmAccountEmail"),
     recordTestReceipt: write("recordTestReceipt"),
     recordSignedContract: write("recordSignedContract"),
+    startSigning: write("startSigning"),
+    endSigning: write("endSigning"),
+    listSettleUsers: async () => over(await repository.readAll()).listSettleUsers(),
     approveDraft: write("approveDraft"),
     markFundsAnnounced: write("markFundsAnnounced"),
     createNextDraft: write("createNextDraft"),

@@ -55,6 +55,7 @@ import {
   isEndedCycle,
 } from "./late-spend";
 import { promoteNextDraft, type PastCycle } from "./promote-cycle";
+import { isFrozenDraft, isSignedDraft } from "./signed-draft";
 
 export interface AuditRecord {
   at: string;
@@ -68,6 +69,7 @@ export interface AuditRecord {
     | "account_updated"
     | "account_deleted"
     | "category_account_changed"
+    | "cycle_signed"
     | "cycle_approved"
     | "account_funded"
     | "funding_source_matched"
@@ -137,6 +139,10 @@ export interface SampleBudgetRecord {
   announced: boolean;
   /** `contract.signed` events received for the user (rules owns the contract itself). */
   signedContracts: { contractId: string; cycleId: string }[];
+  /** When each contract of `signedContracts` was signed, by contract id. */
+  signedTimes?: Record<string, string>;
+  /** A signature being stored by `rules`; the draft is locked until it ends or `until`. */
+  signing?: { cycleId: string; until: string; pending: number };
   /** False until `cycle.funds_requested` was published, so a failed publish is retried. */
   fundsAnnounced: boolean;
   /** Verified incoming receipts that count as funding of an account (MW-021). */
@@ -348,8 +354,23 @@ export interface SampleBudgetStore {
     at: Date,
     receiptId: string,
   ): Promise<boolean>;
-  /** Remembers a `contract.signed` event; a repeat is a no-op. */
-  recordSignedContract(userId: string, contractId: string, cycleId: string): Promise<void>;
+  /** Remembers a signed contract, with an audit record; a repeat is a no-op. */
+  recordSignedContract(
+    userId: string,
+    contractId: string,
+    cycleId: string,
+    signedAt?: string,
+  ): Promise<void>;
+  /** Locks the draft `cycleId` until `endSigning` or `until`, while its contract is stored. */
+  startSigning(userId: string, cycleId: string, until: string): Promise<void>;
+  /** Ends one `startSigning`; with a contract it records the signature in the same step. */
+  endSigning(
+    userId: string,
+    cycleId: string,
+    contract: { id: string; signedAt: string } | undefined,
+  ): Promise<void>;
+  /** Users with a signed cycle that still has to be approved or, funded early, opened. */
+  listSettleUsers(): Promise<string[]>;
   /**
    * Atomically moves the user's cycle from `draft` to `awaiting_funds`, stores the commitment
    * and writes an audit record. For the next draft of a `closed` cycle it also makes that draft
@@ -469,7 +490,11 @@ export interface SampleBudgetStore {
     at: Date,
   ): Promise<"recorded" | "not_running">;
   /** Applies a plan-cell edit and writes one audit record with the old and new value. */
-  applyPlanEdit(userId: string, edit: PlanEdit, at: Date): Promise<"applied" | "not_found">;
+  applyPlanEdit(
+    userId: string,
+    edit: PlanEdit,
+    at: Date,
+  ): Promise<"applied" | "not_found" | "locked">;
   /**
    * Stores the planned items of one week with an audit record. A week already published is
    * `already_published` and changes nothing; a cycle that is not `running` is `not_running`.
@@ -698,6 +723,12 @@ export const createStoreClaims = () => ({
 });
 export type StoreClaims = ReturnType<typeof createStoreClaims>;
 
+/** A category name is not part of the signed terms; everything else of the plan is. */
+const changesSignedTerms = (edit: PlanEdit): boolean =>
+  edit.kind === "cycle_plan" ||
+  edit.kind === "category_limit" ||
+  edit.kind === "categories_changed";
+
 export class MemorySampleBudgetStore implements SampleBudgetStore {
   constructor(
     private readonly records = new Map<string, SampleBudgetRecord>(),
@@ -772,9 +803,17 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   async applyPlanEdit(userId: string, edit: PlanEdit, at: Date) {
     const record = this.records.get(userId);
     if (!record) return "not_found" as const;
-    if (edit.scope !== "next") return this.applyPlanEditTo(record, userId, edit, at);
+    if (edit.scope !== "next") {
+      if (changesSignedTerms(edit) && isFrozenDraft(record, record.cycle, at)) {
+        return "locked" as const;
+      }
+      return this.applyPlanEditTo(record, userId, edit, at);
+    }
     const draft = record.nextDraft;
     if (!draft) return "not_found" as const;
+    if (changesSignedTerms(edit) && isFrozenDraft(record, draft.cycle, at)) {
+      return "locked" as const;
+    }
     // The draft's plan and categories stand in for the record's while the edit runs (synchronous),
     // so one code path edits both and writes the same audit records.
     const kept = { categories: record.categories, plan: record.plan };
@@ -860,12 +899,58 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     return true;
   }
 
-  async recordSignedContract(userId: string, contractId: string, cycleId: string) {
+  async recordSignedContract(
+    userId: string,
+    contractId: string,
+    cycleId: string,
+    signedAt?: string,
+  ) {
     const r = this.records.get(userId);
-    const same = (c: { contractId: string; cycleId: string }) =>
-      c.contractId === contractId && c.cycleId === cycleId;
-    if (!r || r.signedContracts.some(same)) return;
+    if (!r) return;
+    // The event time stands in until `rules` reports the contract's own.
+    if (signedAt) (r.signedTimes ??= {})[contractId] ??= signedAt;
+    if (r.signedContracts.some((c) => c.contractId === contractId && c.cycleId === cycleId)) return;
     r.signedContracts.push({ contractId, cycleId });
+    r.audit.push({
+      at: signedAt ?? new Date(0).toISOString(),
+      userId,
+      action: "cycle_signed",
+      detail: { cycleId, contractId },
+    });
+  }
+
+  async startSigning(userId: string, cycleId: string, until: string) {
+    const r = this.records.get(userId);
+    if (!r) return;
+    const pending = r.signing?.cycleId === cycleId ? r.signing.pending : 0;
+    r.signing = { cycleId, until, pending: pending + 1 };
+  }
+
+  async endSigning(
+    userId: string,
+    cycleId: string,
+    contract: { id: string; signedAt: string } | undefined,
+  ) {
+    if (contract) {
+      await this.recordSignedContract(userId, contract.id, cycleId, contract.signedAt);
+    }
+    const r = this.records.get(userId);
+    if (r?.signing?.cycleId !== cycleId) return;
+    r.signing.pending -= 1;
+    if (r.signing.pending <= 0) delete r.signing;
+  }
+
+  async listSettleUsers() {
+    return [...this.records.values()]
+      .filter((r) => {
+        const { cycle, nextDraft } = r;
+        if (isSignedDraft(r, cycle)) return true;
+        if (cycle.state === "closed") return !!nextDraft && isSignedDraft(r, nextDraft.cycle);
+        const early = r.fundings.some((f) => f.cycleId === cycle.id);
+        if (cycle.state === "awaiting_funds") return !r.fundsAnnounced || early;
+        return cycle.state === "running" && !r.openedAnnounced && early;
+      })
+      .map((r) => r.userId);
   }
 
   async createNextDraft(userId: string, draft: NextCycleDraft, at: Date) {
@@ -919,12 +1004,21 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     at: Date,
   ) {
     const r = this.records.get(userId);
-    if (!r || r.cycle.id !== cycleId || r.cycle.state !== "awaiting_funds") {
+    // The signed next cycle takes its money early (Q-CB); it counts when it becomes current.
+    const next = r?.nextDraft?.cycle;
+    const early = !!r && next?.id === cycleId && isSignedDraft(r, next);
+    if (!r || (!early && (r.cycle.id !== cycleId || r.cycle.state !== "awaiting_funds"))) {
       return "not_awaiting" as const;
     }
-    if (r.fundings.some((f) => f.bankTransactionRef === funding.bankTransactionRef)) {
+    const sameRef = (x: { bankTransactionRef: string }) =>
+      x.bankTransactionRef === funding.bankTransactionRef;
+    // Before the signature the receipt may have been booked as a transfer or a refund: that
+    // booking stands, or the same money would be counted twice.
+    if (r.fundings.some(sameRef) || (early && r.transactions.some(sameRef))) {
       return "duplicate" as const;
     }
+    // A leg held for its pair is this funding now, so it must not pair again.
+    r.pendingLegs = r.pendingLegs.filter((l) => !sameRef(l));
     r.fundings.push({ ...funding, cycleId });
     r.audit.push({
       at: at.toISOString(),

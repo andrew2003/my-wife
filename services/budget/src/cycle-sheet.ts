@@ -2,6 +2,7 @@ import type { BudgetSheetCycle, CycleWriteRequest } from "@my-wife/contracts";
 import { buildWeekLimits, capManualWeekLimit, type CyclePlan } from "./cycle-plan";
 import { weekIndexIn } from "./cycle-week";
 import type { SampleBudgetRecord } from "./onboarding";
+import { isSignedDraft, signedAtOf } from "./signed-draft";
 
 const DAY_MS = 86_400_000;
 
@@ -40,7 +41,9 @@ export function buildCycleSection(
 ): BudgetSheetCycle {
   const { cycle } = record;
   const plan = planOf(record, roundingVnd);
+  const signedAt = signedAtOf(record, cycle.id);
   return {
+    ...(signedAt ? { signedAt } : {}),
     id: cycle.id,
     state: cycle.state,
     firstDay: cycle.firstDay,
@@ -53,8 +56,14 @@ export function buildCycleSection(
   };
 }
 
-/** Plan fields change only while a cycle is a draft or waits for funds (Q-0033, spec 10). */
-export const planIsLocked = (record: Pick<SampleBudgetRecord, "cycle">): boolean =>
+/**
+ * Plan fields change only while a cycle is an unsigned draft or waits for funds (Q-0033, Q-CC,
+ * spec 10).
+ */
+export const planIsLocked = (
+  record: Pick<SampleBudgetRecord, "cycle"> & Partial<Pick<SampleBudgetRecord, "signedContracts">>,
+): boolean =>
+  isSignedDraft(record, record.cycle) ||
   record.cycle.state === "running" ||
   record.cycle.state === "closing" ||
   record.cycle.state === "closed";

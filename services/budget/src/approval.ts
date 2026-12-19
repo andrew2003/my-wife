@@ -48,7 +48,7 @@ export function createContractSignedHandler(deps: { store: SampleBudgetStore }) 
   return async function onContractSigned(event: EventEnvelope): Promise<void> {
     if (event.type !== "contract.signed") return;
     const { contractId, cycleId } = (event as EventEnvelope<"contract.signed">).payload;
-    await deps.store.recordSignedContract(event.userId, contractId, cycleId);
+    await deps.store.recordSignedContract(event.userId, contractId, cycleId, event.occurredAt);
   };
 }
 

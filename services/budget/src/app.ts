@@ -6,6 +6,7 @@ import {
   AnswerBalanceGapRequestSchema,
   AnswerUnknownExpenseRequestSchema,
   ApprovePlanRequestSchema,
+  SignContractRequestSchema,
   CategoryCorrectionRequestSchema,
   CategoryWriteRequestSchema,
   CellEditRequestSchema,
@@ -28,6 +29,8 @@ import { createParsedReceiptKeeper, createReceiptFailedHandler } from "./held-re
 import { createRefundTransferHandler } from "./refund-wiring";
 import { buildFundRequests, createContractSignedHandler, createCycleApprover } from "./approval";
 import { createFundingHandler } from "./funding";
+import { createCycleSigning } from "./cycle-signing";
+import { isSignedDraft } from "./signed-draft";
 import { createNextCycleDrafter } from "./next-cycle";
 import { buildTransferQr, type TransferQrOptions } from "./transfer-qr";
 import { createTransactionHandler, toleranceFromSettings } from "./transactions";
@@ -244,16 +247,25 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     readSettings: deps.readSettings,
     onError: (err, eventId) => app.log.error({ err, eventId }, "week close failed"),
   });
-  app.decorate(
-    "runDueCycleCloses",
-    createDueCycleCloses({
-      store,
-      newId: randomUUID,
-      publish: deps.publish ?? (() => undefined),
-      readSettings: deps.readSettings,
-      onError: (err) => app.log.error({ err }, "cycle close failed"),
-    }),
-  );
+  const runCycleCloses = createDueCycleCloses({
+    store,
+    newId: randomUUID,
+    publish: deps.publish ?? (() => undefined),
+    readSettings: deps.readSettings,
+    onError: (err) => app.log.error({ err }, "cycle close failed"),
+  });
+  const signing = createCycleSigning({
+    store,
+    now,
+    publish: deps.publish ?? (() => undefined),
+    readSettings: deps.readSettings,
+    readRuleTerms: deps.readRuleTerms,
+    warn: (message, fields) => app.log.warn(fields, message),
+  });
+  app.decorate("runDueCycleCloses", async (at: Date) => {
+    await runCycleCloses(at);
+    await signing.settleAll();
+  });
   const debtCloseDeps = {
     store,
     publish: deps.publish ?? (() => undefined),
@@ -333,7 +345,11 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     const { categoryId, transactionId } = result;
     return { ok: true, data: { anomalyId: id, categoryId, transactionId } };
   });
-  app.decorate("onContractSigned", createContractSignedHandler({ store }));
+  const recordSigned = createContractSignedHandler({ store });
+  app.decorate("onContractSigned", async (event: EventEnvelope) => {
+    await recordSigned(event);
+    if (event.type === "contract.signed") await signing.settle(event.userId);
+  });
   app.decorate(
     "onWeekClosed",
     createWeekClosedHandler({
@@ -607,6 +623,59 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     "budget.contract_not_signed": 409,
     "budget.account_unconfirmed": 409,
     "budget.plan_invalid": 409,
+  }; // Internal (not behind the gateway): `rules` asks before it stores a contract (MW-545).
+  app.post("/internal/cycle-sign/begin", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const body = SignContractRequestSchema.safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const refusal = await signing.begin(userId, body.data.cycleId);
+    if (!refusal) return { ok: true, data: {} };
+    const status =
+      refusal.code === "budget.cycle_not_found"
+        ? 404
+        : refusal.code === "budget.terms_unavailable"
+          ? 503
+          : 409;
+    return reply.code(status).send({ ok: false, error: refusal });
+  });
+  app.post("/internal/cycle-sign/end", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const { cycleId, contract } = (req.body ?? {}) as {
+      cycleId?: unknown;
+      contract?: { id?: unknown; signedAt?: unknown } | null;
+    };
+    const { id, signedAt } = contract ?? {};
+    const valid = typeof id === "string" && typeof signedAt === "string";
+    if (typeof cycleId !== "string" || (contract && !valid)) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    await signing.end(userId, cycleId, valid ? { id, signedAt } : undefined);
+    return { ok: true, data: {} };
+  });
+
+  const approvedAnswer = async (
+    userId: string,
+    { cycleId, commitmentId }: { cycleId: string; commitmentId: string },
+  ) => {
+    const record = await store.find(userId);
+    const cycle = record?.cycle;
+    const approved = cycle?.state === "awaiting_funds" || cycle?.state === "running";
+    if (!record || !approved || !record.fundsAnnounced) return undefined;
+    if (cycle.id !== cycleId || cycle.commitmentId !== commitmentId) return undefined;
+    const transfers = buildFundRequests({
+      sequence: cycle.sequence,
+      accounts: record.accounts,
+      categories: record.categories,
+    });
+    return { ok: true, data: { cycle, transfers } };
   };
   // The gateway has verified the session and forwards the user id (see decisions.md).
   app.post("/budget/cycles/approve", async (req, reply) => {
@@ -619,6 +688,11 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
     const result = await approveCycle({ userId, ...body.data });
+    // Signing approves on its own (MW-545): asking again for the same contract is not an error.
+    if (!result.ok && result.error.code === "budget.cycle_not_draft") {
+      const done = await approvedAnswer(userId, body.data);
+      if (done) return done;
+    }
     if (!result.ok) return reply.code(STATUS[result.error.code] ?? 400).send(result);
     return result;
   });
@@ -918,17 +992,19 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       return reply.code(status).send({ ok: false, error: { code: result.error } });
     }
     const at = now();
-    if (
-      (await store.applyPlanEdit(
-        userId,
-        {
-          kind: "cycle_plan",
-          plan: result.plan,
-          ...(selector === "next" ? { scope: "next" as const } : {}),
-        },
-        at,
-      )) !== "applied"
-    ) {
+    const written = await store.applyPlanEdit(
+      userId,
+      {
+        kind: "cycle_plan",
+        plan: result.plan,
+        ...(selector === "next" ? { scope: "next" as const } : {}),
+      },
+      at,
+    );
+    if (written === "locked") {
+      return reply.code(409).send({ ok: false, error: { code: "budget.plan_locked" } });
+    }
+    if (written !== "applied") {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
     const savedFound = await store.find(userId);
@@ -990,13 +1066,15 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       });
     }
     const at = now();
-    if (
-      (await store.applyPlanEdit(
-        userId,
-        selector === "next" ? { ...outcome.edit, scope: "next" } : outcome.edit,
-        at,
-      )) !== "applied"
-    ) {
+    const written = await store.applyPlanEdit(
+      userId,
+      selector === "next" ? { ...outcome.edit, scope: "next" } : outcome.edit,
+      at,
+    );
+    if (written === "locked") {
+      return reply.code(409).send({ ok: false, error: { code: "budget.plan_locked" } });
+    }
+    if (written !== "applied") {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
     const savedFound = await store.find(userId);
@@ -1116,6 +1194,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       categories: record.categories,
     });
     const accounts: FundingAccount[] = [];
+    const unsigned = next && !isSignedDraft(record, record.cycle);
     for (const t of transfers) {
       const account = record.accounts.find((a) => a.id === t.bankAccountId)!;
       const row = {
@@ -1126,7 +1205,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         memo: t.memo,
       };
       // The amounts of an unsigned next cycle are not final: nothing is funded and no QR (Q-CA).
-      if (next) {
+      if (unsigned) {
         accounts.push({ ...row, funded: false });
         continue;
       }
@@ -1173,7 +1252,7 @@ declare module "fastify" {
     onReceiptFailed: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `notify.reply_received`; books the answered anomaly. */
     onReplyReceived: (event: EventEnvelope) => Promise<void>;
-    /** Consumer of `contract.signed`; records the contract the approval guard checks. */
+    /** Consumer of `contract.signed`; records the signature and approves what is due. */
     onContractSigned: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `week.closed`; detects overspending once per week, when the week has ended. */
     onWeekClosed: (event: EventEnvelope) => Promise<void>;

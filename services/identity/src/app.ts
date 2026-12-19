@@ -96,6 +96,7 @@ import {
   type RuleContext,
   type SignedCycleTerms,
 } from "./rule-terms";
+import { createSigningLock } from "./signing-lock";
 import { hashToken, newToken, signSession, verifySession } from "./tokens";
 import { TIME_ZONE_SWITCH_KEY, isValidTimeZone, planTimeZoneChange } from "./time-zone";
 
@@ -496,6 +497,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
 
   // One change of a user's pending terms at a time: each is a read, then a write.
   const termsQueues = new Map<string, Promise<unknown>>();
+  const signingLock = createSigningLock(now);
+
   function inTermsQueue<T>(userId: string, task: () => Promise<T>): Promise<T> {
     const run = (termsQueues.get(userId) ?? Promise.resolve()).then(task);
     const settled = run.catch(() => undefined);
@@ -598,6 +601,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     try {
       // Checked in the queue: a write that waited must see a signature made meanwhile.
       const stored = await inTermsQueue(userId, async () => {
+        // A signature being stored right now counts as one already made.
+        if (signingLock.holds(userId, next.cycleId)) return false;
         if (await sources.signedOf(next.cycleId)) return false;
         const pending = await readPending(userId);
         await savePending(userId, pending, {
@@ -636,7 +641,10 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       ? signingValues(
           live,
           // After the writes already accepted, so a signature never misses one.
-          await inTermsQueue(userId, () => readPending(userId)),
+          await inTermsQueue(userId, async () => {
+            if (cycle.cycleId === context.next?.cycleId) signingLock.hold(userId, cycle.cycleId);
+            return readPending(userId);
+          }),
           cycle,
           context.categoryOrigins,
         )

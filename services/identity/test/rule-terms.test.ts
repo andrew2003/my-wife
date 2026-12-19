@@ -413,3 +413,19 @@ describe("pending terms of the next cycle", () => {
     expect((await s.signingValues("unknown"))["penalty.want_deduction_order"]).toEqual([A2, A1]);
   });
 });
+
+describe("writes while the next cycle is being signed", () => {
+  it("refuses a term once rules has read the settings it signs with", async () => {
+    const s = await setup();
+    await s.signingValues(NEXT);
+    const res = await s.write("weeklyCapVnd", 300_000);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("identity.signed_cycle_locked");
+  });
+
+  it("keeps the draft writable when the current cycle is read", async () => {
+    const s = await setup();
+    await s.signingValues(CURRENT);
+    expect((await s.write("weeklyCapVnd", 300_000)).statusCode).toBe(200);
+  });
+});

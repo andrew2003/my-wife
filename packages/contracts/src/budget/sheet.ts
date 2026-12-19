@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IdSchema, IsoDateSchema, NonNegativeVndSchema, okOrError } from "../common";
+import { IdSchema, IsoDateSchema, IsoDateTimeSchema, NonNegativeVndSchema, okOrError } from "../common";
 import { CellValueSchema } from "../sync/api";
 import { CellRejectReasonSchema } from "../sync/enums";
 import { CycleStateSchema } from "./enums";
@@ -21,6 +21,8 @@ export const BudgetSheetCycleSchema = z.object({
   weekSplit: WeekSplitModeSchema,
   /** One limit per week; empty while no plan exists. */
   weekLimitsVnd: z.array(NonNegativeVndSchema),
+  /** When this cycle was signed; absent while it is unsigned (ADR 0129). */
+  signedAt: IsoDateTimeSchema.optional(),
 });
 export type BudgetSheetCycle = z.infer<typeof BudgetSheetCycleSchema>;
 
