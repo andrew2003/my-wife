@@ -17,6 +17,7 @@ import "./routines.css";
 import "./focus.css";
 import "./home.css";
 import "./budget.css";
+import "./budget-sheet.css";
 import "./inbox.css";
 import "./settings.css";
 import "./signin.css";

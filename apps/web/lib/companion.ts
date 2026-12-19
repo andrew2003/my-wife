@@ -5,14 +5,15 @@ import type { Skin } from "./theme";
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 /**
- * The dashboard has its own character, the focus session must stay quiet and the timetable
- * artboard draws no companion.
+ * The dashboard has its own character, the focus session must stay quiet and the timetable and
+ * budget sheet artboards draw no companion.
  */
 const NO_PANEL_ROUTES: readonly string[] = [
   "/",
   "/monitor",
   "/schedule/focus",
   "/schedule/timetable",
+  "/budget/sheet",
 ];
 
 export function showsCompanion(pathname: string): boolean {
