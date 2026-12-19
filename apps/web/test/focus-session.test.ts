@@ -9,6 +9,7 @@ import en from "../locales/en.json";
 import vi_ from "../locales/vi.json";
 import {
   analysisHeld,
+  signalRows,
   blockPercent,
   giveReason,
   loadFocusSession,
@@ -445,5 +446,38 @@ describe("a reload of a paused or on-break session", () => {
   it("shows a reloaded pause as the paused state", async () => {
     const s = await reload({ remainingSeconds: 900, pause: PAUSE, monitoringPaused: true });
     expect(focusState({ session: s, away: false })).toBe("paused");
+  });
+});
+
+describe("signal rows while the analysis is held", () => {
+  const live = {
+    running: true,
+    cameraRunning: true,
+    modelReady: true,
+    presence: "present" as const,
+  };
+  it("shows both rows as not measured for a reloaded paused session", async () => {
+    const f = vi.fn(async () =>
+      json(200, viewBody({ remainingSeconds: 900, pause: PAUSE, monitoringPaused: true })),
+    );
+    const s = (await loadFocusSession(SID, { now: () => START }, f))!;
+    expect(signalRows({ ...live, held: analysisHeld(s, 900), tabVisible: true })).toEqual({
+      presence: "unknown",
+      tabOpen: "unknown",
+    });
+  });
+  it("shows both rows as not measured for a session on break", async () => {
+    const f = vi.fn(async () => json(200, viewBody({ phase: "break", remainingSeconds: 0 })));
+    const s = (await loadFocusSession(SID, { now: () => START }, f))!;
+    expect(signalRows({ ...live, held: analysisHeld(s, 0), tabVisible: true })).toEqual({
+      presence: "unknown",
+      tabOpen: "unknown",
+    });
+  });
+  it("measures both rows while the analysis runs", () => {
+    expect(signalRows({ ...live, held: false, tabVisible: false })).toEqual({
+      presence: "yes",
+      tabOpen: "no",
+    });
   });
 });

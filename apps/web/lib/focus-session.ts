@@ -53,6 +53,25 @@ export function analysisHeld(session: FocusSession, remainingSeconds: number): b
   );
 }
 
+type Signal = "unknown" | "yes" | "no";
+
+/** The "present" and "work tab open" rows: not measured (unknown) while the analysis is held. */
+export function signalRows(input: {
+  running: boolean;
+  held: boolean;
+  cameraRunning: boolean;
+  modelReady: boolean;
+  presence: "present" | "away";
+  tabVisible: boolean;
+}): { presence: Signal; tabOpen: Signal } {
+  if (!input.running || input.held) return { presence: "unknown", tabOpen: "unknown" };
+  const camLive = input.cameraRunning && input.modelReady;
+  return {
+    presence: !camLive ? "unknown" : input.presence === "present" ? "yes" : "no",
+    tabOpen: input.tabVisible ? "yes" : "no",
+  };
+}
+
 /** Share of the work time still to run, from 1 to 0; pauses do not count. */
 export function ringFraction(remainingSeconds: number, durationMinutes: number): number {
   return Math.min(1, Math.max(0, remainingSeconds / (durationMinutes * 60)));
