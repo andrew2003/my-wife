@@ -60,8 +60,7 @@ describe("memory view", () => {
   });
   it("an open row shows the draft in an enabled input, Lock and an enabled Delete", () => {
     const html = render({ open: { a: "Likes coffee" } });
-    expect(html).toContain('value="Likes coffee"');
-    expect(html).toContain('maxLength="300"');
+    expect(html).toMatch(/<textarea[^>]*maxLength="300"[^>]*>Likes coffee<\/textarea>/);
     expect(html).toContain(`>${en["memory.row.lock"]}<`);
     expect(html).toContain('data-locked="false"');
     expect(html).toContain('data-locked="true"');
@@ -117,5 +116,15 @@ describe("memory view retry", () => {
     expect(html).not.toContain("mw-in");
     expect(html.indexOf("settings-card-head")).toBeLessThan(html.indexOf(en["memory.hint"]));
     expect(html).toMatch(/<\/div><span class="settings-note">/);
+  });
+});
+
+describe("memory fact field", () => {
+  it("is a one-row textarea so a long fact wraps instead of being cut off", () => {
+    const long = "x ".repeat(150).trim();
+    const html = render({ memories: [{ ...memories[0]!, fact: long }] });
+    expect(html).toMatch(/<textarea[^>]*rows="1"[^>]*disabled=""[^>]*>/);
+    expect(html).not.toMatch(/<input[^>]*memory-fact/);
+    expect(html).toContain(long);
   });
 });

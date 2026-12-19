@@ -99,14 +99,14 @@ export function MemoryView(props: MemoryViewProps) {
               onToggle={() => (locked ? actions.onEdit(memory) : actions.onLock(memory))}
               onDelete={() => actions.onDelete(memory)}
             >
-              <input
-                type="text"
+              <textarea
+                rows={1}
                 className="settings-input memory-fact"
                 aria-label={t("memory.row.fact")}
                 maxLength={props.maxFactLength}
                 disabled={locked || busy === memory.id}
                 value={locked ? memory.fact : draft}
-                onChange={(e) => actions.onDraft(memory.id, e.target.value)}
+                onChange={(e) => actions.onDraft(memory.id, e.target.value.replace(/\n/g, " "))}
               />
               <span className="cmd-chip">{t(`memory.source.${memory.source}`)}</span>
               <span className="memory-date">
