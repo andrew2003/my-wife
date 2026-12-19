@@ -136,7 +136,6 @@ describe("ContractPageView", () => {
     );
     expect(keys.length).toBeGreaterThan(6);
     for (const k of keys) expect(vi).toHaveProperty([k]);
-    // The commitment moved to Settings (MW-289): the old address redirects and has no nav item.
-    expect(NAV_ITEMS.some((n) => n.href === "/contract")).toBe(false);
+    expect(NAV_ITEMS.some((n) => n.href === "/contract")).toBe(true);
   });
 });

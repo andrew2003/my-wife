@@ -927,7 +927,7 @@ Section `contract`, one card: heading "Commitment for cycle {firstDay} – {last
 | Section loading and error | `GET /api/contracts/status` pending or failed | none | web | LOCAL (`ScreenState`) |
 | Companion bubble | none | the fixed sentence `settings.companion` (Q-M) | web | LOCAL |
 
-Old screen: `/contract` (`app/contract/page.tsx`, `components/contract-page-*.tsx`, `lib/contract-page.ts`, which redeclares a rewards shape) is not on the canvas and would be a second place for the commitment; it redirects to `/settings?section=contract` in the same PR and the nav item `nav.contract` in `lib/nav.ts` goes (60-web rule 1).
+Old screen: `/contract` (`app/contract/page.tsx`, `components/contract-page-*.tsx`, `lib/contract-page.ts`, which redeclares a rewards shape) is not on the canvas and would be a second place for the commitment; it redirects to `/settings?section=contract` and the nav item `nav.contract` in `lib/nav.ts` goes (60-web rule 1). Both moved from MW-289 to MW-283 (lead decision): `/contract` is still the only screen that signs a later cycle, so it stays, with its nav item, until the budget sheet can sign.
 
 Route-contract test (`services/gateway/test/route-contract.test.ts`): covers `GET`/`PUT /api/settings`, `GET /api/contracts/status`, `GET /api/budget/sheet` (also `?tab=accounts`), `GET /api/rewards`, `GET /api/timetable-rows`, `GET /api/routines`, `GET /api/push/public-key`, `POST` and `DELETE /api/push/subscriptions`.
 
