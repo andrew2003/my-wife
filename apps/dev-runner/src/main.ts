@@ -39,6 +39,7 @@ import {
   seedDemoSheetsLink,
 } from "@my-wife/sync";
 import { aiDemoOptions } from "./ai-options";
+import { createDemoSleepStore, seedDemoRoutineCards, seedDemoRoutineFacts } from "./demo-routines";
 import { seedDemoActionItems } from "./demo-action-items";
 import { createDemoBankMail } from "./demo-bank-mail";
 import { seedDemoData } from "./demo-data";
@@ -84,6 +85,7 @@ const demoNow = process.env.DEMO_NOW ? new Date(process.env.DEMO_NOW) : undefine
 if (demoNow && Number.isNaN(demoNow.getTime()))
   throw new Error("DEMO_NOW must be an ISO 8601 date-time");
 const now = () => demoNow ?? new Date();
+const sleepStore = createDemoSleepStore();
 const receiptStore = new MemoryIngestStore();
 const penaltyStore = new InMemoryPenaltyStore();
 const weeklyPenaltyStore = new InMemoryWeeklyPenaltyStore();
@@ -113,6 +115,12 @@ if (demoLogin) {
     publish: (event) => {
       if (event.type.startsWith("ask.")) seededAsks.push(event);
     },
+  });
+  seedDemoRoutineFacts({
+    wake: scheduleStores.wake,
+    sleep: sleepStore,
+    userId: DEMO_USER_ID,
+    now: now(),
   });
   await seedDemoWantDeductionOrder({
     settings: store,
@@ -169,6 +177,7 @@ const runner: Runner = await startAll(config, {
     sessionStore: scheduleStores.sessions,
     wakeStore: scheduleStores.wake,
     routineStore: scheduleStores.routines,
+    sleepStore,
     ledgerStore: scheduleStores.ledger,
     timetableRows: scheduleStores.timetableRows,
     ...(demoNow ? { now } : {}),
@@ -261,6 +270,11 @@ if (demoLogin) {
       now: now(),
     });
   }
+  await seedDemoRoutineCards({
+    scheduleUrl: runner.urls.schedule,
+    userId: DEMO_USER_ID,
+    locale: config.uiLanguage,
+  });
   await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
   await publishConnectionsSetup(runner, now());
 }

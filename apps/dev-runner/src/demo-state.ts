@@ -6,6 +6,7 @@ import { buildSampleBudget, DEMO_BUDGET_TEMPLATE } from "@my-wife/budget";
 import type { IdentityStore } from "@my-wife/identity";
 import { DEMO_SCHEDULE_SETTINGS } from "@my-wife/schedule";
 import { DEMO_FAULT_SETTINGS } from "./demo-faults";
+import { DEMO_ROUTINE_SETTINGS } from "./demo-routines";
 
 /** Fixed ids make the reset repeatable: the same demo user is rewritten, never duplicated. */
 export const DEMO_USER_ID = "0190a0a0-0000-7000-8000-0000000000d1";
@@ -113,6 +114,7 @@ export function buildDemoState(now: Date): DemoState {
   const settings: Partial<Record<SettingKey, unknown>> = {
     "notify.channel": "telegram",
     ...DEMO_SCHEDULE_SETTINGS,
+    ...DEMO_ROUTINE_SETTINGS,
     ...DEMO_FAULT_SETTINGS,
   };
   const weeks = SETTINGS["budget.cycle_weeks"].default as number;
@@ -146,10 +148,10 @@ export function buildDemoState(now: Date): DemoState {
     routines: [
       {
         key: "wake",
-        level: SETTINGS["routine.wake.level"].default as string,
+        level: (settings["routine.wake.level"] ?? SETTINGS["routine.wake.level"].default) as string,
         time: wake,
       },
-      { key: "bedtime", level: "remind", time: sleep },
+      { key: "bedtime", level: DEMO_ROUTINE_SETTINGS["routine.sleep.level"], time: sleep },
     ],
     channels: [
       { kind: "telegram", role: "primary", emulated: true, externalId: "demo-telegram-chat" },
