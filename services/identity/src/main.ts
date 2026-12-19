@@ -5,12 +5,13 @@ import { createPersistentStores } from "./drizzle-store";
 import { createGoogleSignInFromEnv } from "./google-sign-in";
 import { migrate } from "./migrate";
 import { createSetupChecks } from "./setup-checks";
+import { createSignedCycleLockReader } from "./signed-cycle-lock";
 
 const config = loadConfig(process.env);
 // Throws when the fake provider is requested in production, so the service never starts.
 const googleSignIn = createGoogleSignInFromEnv(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
-const serviceUrl = (envName: string, service: "notify" | "ai" | "budget" | "ingest") =>
+const serviceUrl = (envName: string, service: "notify" | "ai" | "budget" | "ingest" | "rules") =>
   process.env[envName] ?? `http://localhost:${servicePort(service)}`;
 const { db, close } = createDb(config.databaseUrl);
 // Apply pending SQL migrations (drizzle/*.sql) before serving; each runs once.
@@ -26,6 +27,9 @@ const app = await createApp(config, {
     aiUrl: () => serviceUrl("AI_URL", "ai"),
     budgetUrl: () => serviceUrl("BUDGET_URL", "budget"),
     ingestUrl: () => serviceUrl("INGEST_URL", "ingest"),
+  }),
+  signedCycleLock: createSignedCycleLockReader({
+    rulesUrl: () => serviceUrl("RULES_URL", "rules"),
   }),
   webUrl: process.env.WEB_URL,
   bootstrapAdminEmail: process.env.ADMIN_EMAIL,

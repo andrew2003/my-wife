@@ -58,6 +58,11 @@ export type BudgetReaders = Required<
   readDefaultSavingsUnlock: (
     userId: string,
   ) => Promise<ContractSummary["penaltySavingsUnlock"] | undefined>;
+  /**
+   * Length of a cycle, the next draft included (`GET /budget/cycles/:id`); undefined when budget
+   * does not hold the cycle.
+   */
+  readSignedCycleWeeks: (userId: string, cycleId: string) => Promise<number | undefined>;
 };
 
 export function createBudgetReaders(opts: {
@@ -124,6 +129,24 @@ export function createBudgetReaders(opts: {
     return body?.ok && body.data ? body.data : null;
   }
   return {
+    readSignedCycleWeeks: async (userId, cycleId) => {
+      const res = await fetchWithPolicy(
+        `${opts.budgetUrl()}/budget/cycles/${encodeURIComponent(cycleId)}`,
+        { headers: { "x-user-id": userId } },
+        { idempotent: true, fetchFn: opts.fetchFn },
+      );
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { cycle?: { weeks?: unknown } };
+        error?: { code?: string };
+      } | null;
+      if (res.status === 404 && body?.error?.code === "budget.cycle_not_found") return undefined;
+      const weeks = res.ok && body?.ok ? body.data?.cycle?.weeks : undefined;
+      if (typeof weeks !== "number" || !Number.isSafeInteger(weeks) || weeks < 1) {
+        throw new Error(`budget cycle unavailable (${res.status})`);
+      }
+      return weeks;
+    },
     readDefaultSavingsUnlock: async (userId) => {
       const res = await fetchWithPolicy(
         `${opts.budgetUrl()}/budget/sample-cycle`,

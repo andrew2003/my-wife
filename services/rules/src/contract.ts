@@ -11,9 +11,24 @@ import type { Awaitable } from "./keyed-queue";
 export type CommitmentContract = (typeof CommitmentContractSchema)["_output"];
 export type ContractSummary = CommitmentContract["summary"];
 
+/**
+ * What a signed cycle is computed with beyond the contract summary: the rewards and penalties
+ * settings in force at signing and the cycle length. Internal to `rules`.
+ */
+export type SignedTerms = {
+  cycleWeeks: number;
+  needMode: (typeof SETTINGS)["penalty.need_overspend_mode"]["default"];
+  overspendPercent: number;
+  wantDeductionOrder: readonly string[];
+  withdrawalExtraPercent: number;
+  cleanStreakDays: number;
+  unlockAmountVnd: number;
+};
+
 type StoredContract = {
   userId: string;
   contract: CommitmentContract;
+  terms?: SignedTerms;
   /** Set once contract.signed was published; null means the event is still owed. */
   eventPublishedAt: string | null;
   /** True while one caller is publishing; guards against a concurrent second publish. */
@@ -22,13 +37,21 @@ type StoredContract = {
 
 export interface ContractStore {
   findSigned(userId: string, cycleId: string): Awaitable<CommitmentContract | undefined>;
+  /** The contract the user signed last, whatever its cycle. */
+  newestSigned(userId: string): Awaitable<CommitmentContract | undefined>;
   /** Atomically claims the owed event of the contract; undefined if none is owed or it is claimed. */
   claimOwedEvent(userId: string, cycleId: string): Awaitable<CommitmentContract | undefined>;
   releaseEventClaim(userId: string, contractId: string): Awaitable<void>;
   latestVersion(userId: string, cycleId: string): Awaitable<number>;
   /** Inserts unless the cycle already has this version; returns whether it did. */
-  save(userId: string, contract: CommitmentContract): Awaitable<boolean>;
+  save(userId: string, contract: CommitmentContract, terms?: SignedTerms): Awaitable<boolean>;
+  /** Terms of the cycle's signed contract; undefined when none were recorded. */
+  findTerms(userId: string, cycleId: string): Awaitable<SignedTerms | undefined>;
   markEventPublished(userId: string, contractId: string, at: string): Awaitable<void>;
+}
+
+export function newestOf(contracts: readonly CommitmentContract[]): CommitmentContract | undefined {
+  return [...contracts].sort((a, b) => Date.parse(b.signedAt) - Date.parse(a.signedAt))[0];
 }
 
 /** Signed contracts are immutable: the store has no update, only save and a publish marker. */
@@ -37,6 +60,9 @@ export class InMemoryContractStore implements ContractStore {
 
   findSigned(userId: string, cycleId: string) {
     return this.latest(userId, cycleId)?.contract;
+  }
+  newestSigned(userId: string) {
+    return newestOf(this.rows.filter((r) => r.userId === userId).map((r) => r.contract));
   }
   // Synchronous check-and-set: no await between the test and the write.
   claimOwedEvent(userId: string, cycleId: string) {
@@ -52,11 +78,15 @@ export class InMemoryContractStore implements ContractStore {
   latestVersion(userId: string, cycleId: string) {
     return this.latest(userId, cycleId)?.contract.version ?? 0;
   }
-  save(userId: string, contract: CommitmentContract) {
+  findTerms(userId: string, cycleId: string) {
+    return this.latest(userId, cycleId)?.terms;
+  }
+  save(userId: string, contract: CommitmentContract, terms?: SignedTerms) {
     if (this.latestVersion(userId, contract.cycleId) >= contract.version) return false;
     this.rows.push({
       userId,
       contract: Object.freeze(contract),
+      terms: terms && Object.freeze({ ...terms }),
       eventPublishedAt: null,
       eventClaimed: false,
     });
@@ -138,6 +168,8 @@ export type ContractServiceDeps = {
   newId?: () => string;
   /** A failed read throws: a signed contract is immutable, so nothing is stored on a guess. */
   buildSummary?: (userId: string, cycleId: string) => Awaitable<ContractSummary>;
+  /** A failed read throws, as for the summary. */
+  buildTerms?: (userId: string, cycleId: string) => Awaitable<SignedTerms>;
   onPublishError?: (err: unknown) => void;
 };
 
@@ -184,8 +216,9 @@ export function createContractService(deps: ContractServiceDeps) {
       signedAt: deps.now().toISOString(),
       summary: await buildSummary(userId, cycleId),
     };
+    const terms = await deps.buildTerms?.(userId, cycleId);
     // Another request signed meanwhile: answer with its contract.
-    if (!(await deps.store.save(userId, contract))) return sign(userId, cycleId);
+    if (!(await deps.store.save(userId, contract, terms))) return sign(userId, cycleId);
     const claimed = await deps.store.claimOwedEvent(userId, cycleId);
     if (claimed) await emit(userId, claimed);
     return { contract, alreadySigned: false };

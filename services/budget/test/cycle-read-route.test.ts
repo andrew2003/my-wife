@@ -103,6 +103,22 @@ describe("GET /budget/cycles/:cycleId", () => {
     expect(parsed.data.categories.map((c) => c.category.id)).not.toContain("old-cat");
   });
 
+  it("reads the next draft, so its length is known when it is signed", async () => {
+    const { store, record } = await withPastCycle();
+    record.nextDraft = {
+      cycle: { ...record.cycle, id: "cycle-next", sequence: 9, weeks: 6, state: "draft" },
+      categories: record.categories.map((c) => ({ ...c })),
+      announced: true,
+    };
+    const app = await createApp(config, { store, now: () => NOW });
+    const res = await app.inject({ method: "GET", url: "/budget/cycles/cycle-next", headers });
+    expect(res.statusCode).toBe(200);
+    const parsed = BudgetCycleReadResponseSchema.parse(res.json());
+    if (!parsed.ok) throw new Error("expected ok");
+    expect(parsed.data.cycle).toMatchObject({ id: "cycle-next", weeks: 6 });
+    expect(parsed.data.categories.every((c) => c.cycleSpentVnd === 0)).toBe(true);
+  });
+
   it("answers a typed 404 for an unknown cycle, a cycle of nobody, or a user with no budget", async () => {
     const { store } = await withPastCycle();
     const app = await createApp(config, { store, now: () => NOW });

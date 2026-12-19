@@ -251,3 +251,26 @@ describe("readCategoryNames", () => {
     expect(r.urls).toEqual([]);
   });
 });
+
+describe("readSignedCycleWeeks", () => {
+  const found = (weeks: unknown) => ({ ok: true, data: { cycle: { id: CYCLE, weeks } } });
+
+  it("reads the length of the named cycle", async () => {
+    const r = readers(found(6));
+    expect(await r.readSignedCycleWeeks("u1", CYCLE)).toBe(6);
+    expect(r.calls).toEqual([{ url: `http://budget:4002/budget/cycles/${CYCLE}`, user: "u1" }]);
+  });
+
+  it("is unknown for a cycle budget does not hold", async () => {
+    const r = readers({ ok: false, error: { code: "budget.cycle_not_found" } }, 404);
+    expect(await r.readSignedCycleWeeks("u1", CYCLE)).toBeUndefined();
+  });
+
+  it.each([
+    ["budget fails", { ok: false }, 500],
+    ["the length is missing", found(undefined), 200],
+    ["the length is not a whole number of weeks", found(0), 200],
+  ])("throws when %s", async (_name, body, status) => {
+    await expect(readers(body, status).readSignedCycleWeeks("u1", CYCLE)).rejects.toThrow();
+  });
+});

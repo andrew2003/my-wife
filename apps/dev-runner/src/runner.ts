@@ -19,7 +19,12 @@ import {
   type BudgetDeps,
 } from "@my-wife/budget";
 import { createApp as gateway } from "@my-wife/gateway";
-import { createApp as identity, createSetupChecks, type IdentityDeps } from "@my-wife/identity";
+import {
+  createApp as identity,
+  createSetupChecks,
+  createSignedCycleLockReader,
+  type IdentityDeps,
+} from "@my-wife/identity";
 import {
   createApp as ingest,
   createRuntimeDeps,
@@ -296,6 +301,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       case "cycle.opened":
         jobs.push(to("rules", () => post(`${urls.rules}/events/cycle-opened`, event, "rules")));
         break;
+      case "cycle.closed":
+        jobs.push(to("rules", () => post(`${urls.rules}/events/cycle-closed`, event, "rules")));
+        break;
       case "fault.detected":
         jobs.push(to("rules", () => post(`${urls.rules}/events/fault-detected`, event, "rules")));
         break;
@@ -410,6 +418,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
             }),
             ...opts.identity?.checks,
           },
+          // Rules starts after identity; its URL is read per request.
+          signedCycleLock:
+            opts.identity?.signedCycleLock ??
+            createSignedCycleLockReader({ rulesUrl: () => urls.rules }),
           publish: publishVia(own),
         };
         deps = withPublish;
@@ -450,6 +462,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           readDefaultSavingsUnlock:
             opts.rules?.readDefaultSavingsUnlock ??
             createBudgetReaders({ budgetUrl: () => urls.budget }).readDefaultSavingsUnlock,
+          readSignedCycleWeeks:
+            opts.rules?.readSignedCycleWeeks ??
+            createBudgetReaders({ budgetUrl: () => urls.budget }).readSignedCycleWeeks,
           publish: publishVia(opts.rules?.publish),
         };
         deps = withPublish;

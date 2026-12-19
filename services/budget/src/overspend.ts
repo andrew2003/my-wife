@@ -147,6 +147,14 @@ export function effectiveWeeklyLimit(
   return Math.max(0, baseLimitVnd - deducted);
 }
 
+/** The user's `penalty.need_overspend_mode`; an invalid value falls back to the default. */
+export function needModeFrom(settings: Partial<Record<SettingKey, unknown>>): NeedOverspendMode {
+  const mode = settings["penalty.need_overspend_mode"];
+  return mode === "warn_only" || mode === "penalize"
+    ? mode
+    : SETTINGS["penalty.need_overspend_mode"].default;
+}
+
 /** The user's deduction percent (`penalty.overspend_percent`); an invalid value falls back to the default. */
 export function percentFrom(settings: Partial<Record<SettingKey, unknown>>): number {
   const value = settings["penalty.overspend_percent"];

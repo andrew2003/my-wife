@@ -238,6 +238,66 @@ describe("a purchase of the last week whose mail arrives after the close", () =>
     expect(parts(now)).toBe(now.totalVnd);
   });
 
+  const terms: {
+    name: string;
+    priority?: "need";
+    atClose: Settings;
+    later: Settings;
+    deductionVnd: number;
+  }[] = [
+    {
+      name: "percent lowered after the close",
+      atClose: { "penalty.overspend_percent": 100 },
+      later: { "penalty.overspend_percent": 10 },
+      deductionVnd: 200_000,
+    },
+    {
+      name: "percent raised after the close",
+      atClose: { "penalty.overspend_percent": 50 },
+      later: { "penalty.overspend_percent": 100 },
+      deductionVnd: 100_000,
+    },
+    {
+      name: "need mode switched to warn only after the close",
+      priority: "need",
+      atClose: { "penalty.need_overspend_mode": "penalize" },
+      later: { "penalty.need_overspend_mode": "warn_only" },
+      deductionVnd: 200_000,
+    },
+    {
+      name: "need mode switched to penalize after the close",
+      priority: "need",
+      atClose: { "penalty.need_overspend_mode": "warn_only" },
+      later: { "penalty.need_overspend_mode": "penalize" },
+      deductionVnd: 0,
+    },
+  ];
+
+  it.each(terms)("keeps the terms of the close: $name", async (c) => {
+    const settings: Settings = { ...c.atClose };
+    const s = await setup(settings);
+    const r = await running(s);
+    if (c.priority) food(r).priority = c.priority;
+    await close(s);
+    Object.assign(settings, c.later);
+
+    await deliver(s, mail("late", 1_200_000, LAST_WEEK));
+
+    expect(r.penaltyDebts.reduce((sum, d) => sum + d.amountVnd, 0)).toBe(c.deductionVnd);
+    expect(buildHistory(r, 1_000).weeks[0]).toMatchObject({ penaltyVnd: c.deductionVnd });
+  });
+
+  it("a cycle closed before its terms were kept follows the settings", async () => {
+    const settings: Settings = {};
+    const s = await setup(settings);
+    const r = await running(s);
+    await close(s);
+    delete r.cycleCloses[0]!.overspendTerms;
+    settings["penalty.overspend_percent"] = 10;
+    await deliver(s, mail("late", 1_200_000, LAST_WEEK));
+    expect(r.penaltyDebts.reduce((sum, d) => sum + d.amountVnd, 0)).toBe(20_000);
+  });
+
   it("an earlier week: the deduction moves to the following week", async () => {
     const s = await setup();
     const r = await running(s);

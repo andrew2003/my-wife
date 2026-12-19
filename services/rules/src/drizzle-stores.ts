@@ -7,7 +7,12 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { bigint, customType, integer, jsonb, text, timestamp } from "drizzle-orm/pg-core";
 import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 import { createDb, serviceSchema } from "@my-wife/service-kit";
-import type { CommitmentContract, ContractStore } from "./contract";
+import {
+  newestOf,
+  type CommitmentContract,
+  type ContractStore,
+  type SignedTerms,
+} from "./contract";
 import type { CycleContractStore } from "./cycle-contract";
 import { createDrizzleFaultStore } from "./drizzle-faults";
 import { createScope, type Tx } from "./drizzle-scope";
@@ -71,12 +76,18 @@ const contract = schema.table("contract", {
   cycleId: text("cycle_id").notNull(),
   version: integer("version").notNull(),
   contract: jsonb("contract").$type<CommitmentContract>().notNull(),
+  terms: jsonb("terms").$type<SignedTerms>(),
   eventPublishedAt: at("event_published_at"),
 });
 
 const openedCycle = schema.table("opened_cycle", {
   userId: text("user_id").notNull(),
   firstDay: text("first_day").notNull(),
+  cycleId: text("cycle_id").notNull(),
+});
+
+const closedCycle = schema.table("closed_cycle", {
+  userId: text("user_id").notNull(),
   cycleId: text("cycle_id").notNull(),
 });
 
@@ -452,6 +463,12 @@ function contractStore({ asUser }: Scope): ContractStore {
     });
   return {
     findSigned: async (userId, cycleId) => (await latest(userId, cycleId))?.contract,
+    newestSigned: (userId) =>
+      asUser(userId, async (tx) => {
+        const rows = await tx.select().from(contract).where(eq(contract.userId, userId));
+        return newestOf(rows.map((r) => r.contract));
+      }),
+    findTerms: async (userId, cycleId) => (await latest(userId, cycleId))?.terms ?? undefined,
     latestVersion: async (userId, cycleId) => (await latest(userId, cycleId))?.version ?? 0,
     claimOwedEvent: (userId, cycleId) =>
       claims.claim(userId, async () => {
@@ -459,7 +476,7 @@ function contractStore({ asUser }: Scope): ContractStore {
         return row && row.eventPublishedAt === null ? row.contract : undefined;
       }),
     releaseEventClaim: (userId, id) => claims.release(userId, id),
-    save: (userId, signed) =>
+    save: (userId, signed, terms) =>
       asUser(userId, async (tx) => {
         const rows = await tx
           .insert(contract)
@@ -469,6 +486,7 @@ function contractStore({ asUser }: Scope): ContractStore {
             cycleId: signed.cycleId,
             version: signed.version,
             contract: signed,
+            terms,
           })
           .onConflictDoNothing()
           .returning({ id: contract.id });
@@ -507,6 +525,19 @@ function cycleContractStore({ asUser }: Scope): CycleContractStore {
           .onConflictDoNothing(),
       );
     },
+    async markClosed(userId, cycleId) {
+      await asUser(userId, (tx) =>
+        tx.insert(closedCycle).values({ userId, cycleId }).onConflictDoNothing(),
+      );
+    },
+    isClosed: (userId, cycleId) =>
+      asUser(userId, async (tx) => {
+        const rows = await tx
+          .select()
+          .from(closedCycle)
+          .where(and(eq(closedCycle.userId, userId), eq(closedCycle.cycleId, cycleId)));
+        return rows.length > 0;
+      }),
   };
 }
 

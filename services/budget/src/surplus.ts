@@ -9,7 +9,14 @@ import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { contingencyBalanceOf, CONTINGENCY_SHORT_CODE } from "./exceptions";
 import { hasOpenUnknownExpense } from "./deadline-allocation";
 import { getCategoryBalances } from "./transactions";
-import { settleLastWeekExcess, type PenaltyDebt, type SettleExcess } from "./overspend";
+import {
+  needModeFrom,
+  percentFrom,
+  settleLastWeekExcess,
+  type PenaltyDebt,
+  type SettleExcess,
+} from "./overspend";
+import type { RecomputeOptions } from "./over-limit";
 
 /** The surplus split of a closed cycle with the flags of its two events. */
 export interface CycleCloseRecord {
@@ -28,11 +35,18 @@ export interface CycleCloseRecord {
   /** The percentages of the close; absent on older records. */
   shares?: SurplusShares;
   /**
+   * The overspend percent and need mode in force at the close; late bookings of the cycle use
+   * them, so that its deductions agree with the penalties. Absent on older records.
+   */
+  overspendTerms?: OverspendTerms;
+  /**
    * Lower splits caused by spending booked after the close, oldest first. `allocation` is never
    * edited; the last correction replaces it.
    */
   corrections?: { at: string; transactionId: string; allocation: SurplusAllocation }[];
 }
+
+export type OverspendTerms = Pick<RecomputeOptions, "needMode" | "deductionPercent">;
 
 export interface SurplusShares {
   savingsPercent: number;
@@ -198,7 +212,9 @@ export function createCycleCloser(deps: CycleCloserDeps) {
     if (hasOpenUnknownExpense(record)) {
       return { ok: false, error: { code: "budget.cycle_has_open_unknown" } };
     }
-    const cfg = surplusSettings((await deps.readSettings?.(userId)) ?? {});
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const cfg = surplusSettings(settings);
+    const terms = { needMode: needModeFrom(settings), deductionPercent: percentFrom(settings) };
     // Computed inside the atomic close, so spending booked meanwhile is not allocated.
     const allocate: AllocateSurplus = (current) => {
       const totalVnd = surplusTotalVnd(current);
@@ -219,10 +235,19 @@ export function createCycleCloser(deps: CycleCloserDeps) {
         refs(current.categories),
         found ?? (current.nextDraft && refs(current.nextDraft.categories)),
       );
-    const stored = await deps.store.closeCycle(userId, cycleId, allocate, deps.now(), settle, {
+    const shares = {
       savingsPercent: cfg.savingsPercent,
       futurePurchasesPercent: cfg.futurePurchasesPercent,
-    });
+    };
+    const stored = await deps.store.closeCycle(
+      userId,
+      cycleId,
+      allocate,
+      deps.now(),
+      settle,
+      shares,
+      terms,
+    );
     if (stored === "not_closing") return { ok: false, error: { code: "budget.cycle_not_closing" } };
     const announced = await announce(userId, cycleId);
     return { ok: true, data: announced! };

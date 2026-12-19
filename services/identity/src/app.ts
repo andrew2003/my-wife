@@ -79,6 +79,7 @@ import {
 import { SKIP_FORBIDDEN_STEPS, buildSetupProgress, type SetupFacts } from "./setup-progress";
 import { createSenderMapStore, type SenderMapEntry, type SenderMapStore } from "./sender-map";
 import { encryptSecret, parseKeyring } from "./secrets-crypto";
+import { isSignedSettingKey, type SignedCycleLock } from "./signed-cycle-lock";
 import { hashToken, newToken, signSession, verifySession } from "./tokens";
 import { TIME_ZONE_SWITCH_KEY, isValidTimeZone, planTimeZoneChange } from "./time-zone";
 
@@ -104,6 +105,8 @@ export type IdentityDeps = ServiceDeps & {
   consentTextVersions?: Partial<Record<ConsentKind, number>>;
   /** Real checks owned by other services (linked channel, verified forwarding). */
   checks?: ChecklistChecks;
+  /** Whether a signed contract locks the user's signed settings (`rules`). Without it none is. */
+  signedCycleLock?: SignedCycleLock;
   /** Time is a parameter so tests can simulate it. */
   now?: () => Date;
   /** Overrides of admin settings; defaults come from the contracts registry. */
@@ -474,6 +477,24 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       return fail(reply, 400, "identity.invalid_setting");
     const current = await readSettings(userId);
     const before = current[key];
+    if (
+      deps.signedCycleLock &&
+      isSignedSettingKey(key) &&
+      JSON.stringify(before) !== JSON.stringify(checked.data)
+    ) {
+      let locked: boolean;
+      try {
+        locked = await deps.signedCycleLock(userId);
+      } catch (err) {
+        // Not saving is the safe side: a signed value must not change on a guess.
+        req.log.warn({ err }, "signed cycle lock unavailable");
+        return fail(reply, 503, "identity.lock_unavailable");
+      }
+      if (locked)
+        return fail(reply, 409, "identity.signed_cycle_locked", {
+          details: { reason: "signed_cycle_locked", offer: "next_cycle" },
+        });
+    }
     const at = now().toISOString();
     // A zone change keeps every clock time. The running week closes at the instant it already
     // had; the new zone applies from the next week (spec 40 section 2).
