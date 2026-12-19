@@ -12,6 +12,7 @@ import {
   type Locale,
   PushSubscriptionRequestSchema,
   SyncActionItemsRequestSchema,
+  UnsubscribeSchema,
   type CommandDefinition,
   EVENT_SCHEMA_VERSION,
   type EventEnvelope,
@@ -116,8 +117,6 @@ function confirmHandler(confirm: (userId: string, code: string) => Promise<void>
     return { ok: true, data: { linked: true } };
   };
 }
-
-const UnsubscribeSchema = PushSubscriptionRequestSchema.pick({ endpoint: true });
 
 /** Factory used by main.ts, the dev runner and tests; no process-level globals (ADR 0007). */
 export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
