@@ -282,6 +282,10 @@
   line-height: 1.5;
 }
 .settings-contract-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
   font-size: 13px;
   color: var(--mw-color-muted);
 }

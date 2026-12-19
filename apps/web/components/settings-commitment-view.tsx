@@ -52,17 +52,10 @@ export function SettingsCommitmentView({
                   <span className="settings-contract-label">{row.label}</span>
                   {row.text === null ? (
                     <span className="settings-contract-failed">
-                      {t("settings.contract.row_failed")}{" "}
-                      {/* A link, not a button: the card itself stays read-only. */}
-                      <a
-                        href="/settings?section=contract"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          onRefresh();
-                        }}
-                      >
+                      {t("settings.contract.row_failed")}
+                      <button type="button" className="settings-alert-retry" onClick={onRefresh}>
                         {t("settings.retry")}
-                      </a>
+                      </button>
                     </span>
                   ) : (
                     <span className="settings-contract-value">{row.text}</span>

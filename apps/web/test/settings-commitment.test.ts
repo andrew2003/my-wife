@@ -285,6 +285,7 @@ describe("commitment view", () => {
     const html = render({ data: { ...data, accountKinds: null } });
     expect(html).toContain(en["settings.contract.row_failed"]);
     expect(html).toContain(en["settings.retry"]);
+    expect(html).toMatch(/<button type="button" class="settings-alert-retry">/);
   });
   it("has loading, error and no-cycle states", () => {
     expect(render({ status: "loading", data: null })).toContain(en["settings.loading"]);
