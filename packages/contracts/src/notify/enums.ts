@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const MessageClassSchema = z.enum(["urgent", "timed", "question", "digest"]);
+export const MessageClassSchema = z.enum(["urgent", "timed", "question", "digest", "reply"]);
 export type MessageClass = z.infer<typeof MessageClassSchema>;
 export const QuestionStateSchema = z.enum([
   "created",
@@ -38,3 +38,8 @@ export const ActionItemKindSchema = z.enum([
   "calendar_not_connected",
 ]);
 export type ActionItemKind = z.infer<typeof ActionItemKindSchema>;
+
+/** Who wrote an inbox item (ADR 0117). */
+export const InboxAuthorSchema = z.enum(["bot", "user"]);
+/** Where the user wrote a message: the site or a linked chat (ADR 0117). */
+export const InboxOriginSchema = z.enum(["web", "telegram", "discord"]);
