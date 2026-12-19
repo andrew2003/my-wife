@@ -55,7 +55,13 @@ import {
   type PushService,
   webhookBaseUrl,
 } from "@my-wife/notify";
-import { createApp as rules, createFaultSettingsReader, type RulesDeps } from "@my-wife/rules";
+import {
+  createApp as rules,
+  createBudgetReaders,
+  createFaultSettingsReader,
+  createUserSettingsReaders,
+  type RulesDeps,
+} from "@my-wife/rules";
 import {
   createActionItemPublisher,
   createApp as schedule,
@@ -437,6 +443,13 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           readFaultSettings:
             opts.rules?.readFaultSettings ??
             createFaultSettingsReader({ identityUrl: () => urls.identity }),
+          // A signed contract records the user's own values; budget's URL is read per request.
+          readContractSettings:
+            opts.rules?.readContractSettings ??
+            createUserSettingsReaders({ identityUrl: () => urls.identity }).readContractSettings,
+          readDefaultSavingsUnlock:
+            opts.rules?.readDefaultSavingsUnlock ??
+            createBudgetReaders({ budgetUrl: () => urls.budget }).readDefaultSavingsUnlock,
           publish: publishVia(opts.rules?.publish),
         };
         deps = withPublish;

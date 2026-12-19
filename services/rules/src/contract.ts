@@ -4,6 +4,7 @@ import {
   type CommitmentContractSchema,
   type EventEnvelope,
   type EventPayload,
+  type SETTINGS,
 } from "@my-wife/contracts";
 import type { Awaitable } from "./keyed-queue";
 
@@ -72,7 +73,7 @@ export class InMemoryContractStore implements ContractStore {
   }
 }
 
-/** M1 stub: real content (budget rules, windows, thresholds) is filled in by later issues. */
+/** A summary with nothing recorded; readers show "not recorded" for its empty parts. */
 export function stubContractSummary(): ContractSummary {
   return {
     budgetRules: {},
@@ -84,12 +85,45 @@ export function stubContractSummary(): ContractSummary {
   };
 }
 
+export type ContractSettings = {
+  thresholds: ContractSummary["thresholds"];
+  weeklyCapVnd: number;
+  /** The `contract.penalty_savings_unlock` setting. */
+  unlock: (typeof SETTINGS)["contract.penalty_savings_unlock"]["default"];
+};
+
+/**
+ * Pure: the values in force at signing, copied so that nothing changed later reaches the signed
+ * summary. The default unlock (end of the first cycle after the trial) is the date `budget`
+ * holds; without one the condition stays unrecorded.
+ */
+export function buildContractSummary(input: {
+  settings: ContractSettings;
+  defaultUnlock?: ContractSummary["penaltySavingsUnlock"];
+}): ContractSummary {
+  const { thresholds, weeklyCapVnd, unlock } = input.settings;
+  const empty = stubContractSummary();
+  const chosen: ContractSummary["penaltySavingsUnlock"] =
+    typeof unlock === "string"
+      ? (input.defaultUnlock ?? empty.penaltySavingsUnlock)
+      : "date" in unlock
+        ? { kind: "maturity_date", value: unlock.date }
+        : { kind: "goal", value: String(unlock.goalAmountVnd) };
+  return {
+    ...empty,
+    thresholds: thresholds.map((tier) => ({ ...tier })),
+    weeklyCapVnd,
+    penaltySavingsUnlock: { ...chosen },
+  };
+}
+
 export type ContractServiceDeps = {
   store: ContractStore;
   publish?: (event: EventEnvelope) => void | Promise<void>;
   now: () => Date;
   newId?: () => string;
-  buildSummary?: (userId: string, cycleId: string) => ContractSummary;
+  /** A failed read throws: a signed contract is immutable, so nothing is stored on a guess. */
+  buildSummary?: (userId: string, cycleId: string) => Awaitable<ContractSummary>;
   onPublishError?: (err: unknown) => void;
 };
 
@@ -134,7 +168,7 @@ export function createContractService(deps: ContractServiceDeps) {
       cycleId,
       version: (await deps.store.latestVersion(userId, cycleId)) + 1,
       signedAt: deps.now().toISOString(),
-      summary: buildSummary(userId, cycleId),
+      summary: await buildSummary(userId, cycleId),
     };
     // Another request signed meanwhile: answer with its contract.
     if (!(await deps.store.save(userId, contract))) return sign(userId, cycleId);
