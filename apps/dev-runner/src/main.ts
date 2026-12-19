@@ -40,7 +40,16 @@ import {
 } from "@my-wife/sync";
 import { aiDemoOptions } from "./ai-options";
 import { createDemoSleepStore, seedDemoRoutineCards, seedDemoRoutineFacts } from "./demo-routines";
+import { InMemoryInbox } from "@my-wife/notify";
 import { seedDemoActionItems } from "./demo-action-items";
+import {
+  createDemoNotifyClock,
+  DEMO_QUESTION_TIME,
+  localTimeToday,
+  narrowDemoQuestion,
+  readLateTaskName,
+  seedDemoInbox,
+} from "./demo-inbox";
 import { createDemoBankMail } from "./demo-bank-mail";
 import { seedDemoData } from "./demo-data";
 import { seedDemoWantDeductionOrder } from "./demo-want-order";
@@ -168,6 +177,8 @@ const demoFakes = await startDemoFakes({
   notifyUrl: () => runner.urls.notify,
   deliverTestReceipt: demoBank && (() => demoBank.deliverTestReceipts(DEMO_BANK_MAIL_USER_ID)),
 });
+const demoInbox = new InMemoryInbox();
+const notifyClock = createDemoNotifyClock(now);
 const runner: Runner = await startAll(config, {
   deps: { nats },
   identity: { store },
@@ -210,10 +221,16 @@ const runner: Runner = await startAll(config, {
   ingest: { store: receiptStore, ...demoBank?.ingest },
   sync: { links: syncLinks, coordinator: calendar, chosenProviders, apple: appleCredentials, now },
   ai: aiDemoOptions(process.env),
-  notify: demoFakes?.notify,
+  notify: { ...demoFakes?.notify, inbox: demoInbox, now: notifyClock.now },
 });
 notifyAt.url = runner.urls.notify;
-for (const event of seededAsks) await runner.publish(event);
+// The seeded budget question is stamped 08:05, when the bot asked, not with the start time.
+for (const event of seededAsks) {
+  await notifyClock.at(
+    localTimeToday(now(), DEMO_QUESTION_TIME.hour, DEMO_QUESTION_TIME.minute),
+    () => runner.publish(narrowDemoQuestion(event)),
+  );
+}
 // As in schedule's main.ts: an ended work session is announced, which also ends its monitoring.
 const sessionEndTimer = setInterval(() => {
   runner
@@ -276,6 +293,13 @@ if (demoLogin) {
     locale: config.uiLanguage,
   });
   await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
+  await seedDemoInbox({
+    inbox: demoInbox,
+    userId: DEMO_USER_ID,
+    now: now(),
+    locale: config.uiLanguage,
+    lateTask: await readLateTaskName(runner.urls.notify, DEMO_USER_ID),
+  });
   await publishConnectionsSetup(runner, now());
 }
 if (demoFakes && demoBank) {

@@ -49,6 +49,7 @@ import {
   createApp as notify,
   createChannelServices,
   createPushFromEnv,
+  type InMemoryInbox,
   InMemoryPushStore,
   type PushService,
   webhookBaseUrl,
@@ -168,6 +169,8 @@ export type RunnerOptions = {
     discordBaseUrl?: string;
     now?: () => Date;
     push?: PushService;
+    /** A shared inbox, so the demo seed can add messages the services do not send yet. */
+    inbox?: InMemoryInbox;
   };
   /**
    * The ingest webhook and the forwarding routes are always mounted, wired as in ingest's
@@ -377,6 +380,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           ...channels,
           push,
           actionItems,
+          ...(opts.notify?.inbox ? { inbox: opts.notify.inbox } : {}),
           // The ai service is started later; its URL is read per request.
           commandSource: createAiCommandSource(() => urls.ai),
           publish: deliver,
