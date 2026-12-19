@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DEMO_LOGIN_URL } from "../support/env";
 import { text } from "../support/locale";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const VI = JSON.parse(
   readFileSync(new URL("../../web/locales/vi.json", import.meta.url), "utf8"),
@@ -9,10 +9,10 @@ const VI = JSON.parse(
 
 /**
  * Scenario 1: an account that has not finished setup signs in, picks its language, skips the
- * tour, answers step 2, and signs the contract of the generated draft. Step 4 has no screen yet
- * (issue 667). The dev runner seeds the account in Vietnamese (#905).
+ * tour, answers step 2, and is refused at the commitment while steps 3 and 4 are open. The last
+ * scenario below completes step 4 and signs. The dev runner seeds the account in Vietnamese (#905).
  */
-test("onboarding: language, tour, schedule and budget form, contract", async ({ page }) => {
+test("onboarding: language, tour, schedule and budget form, early signature", async ({ page }) => {
   const next = () => page.getByRole("button", { name: text("onboarding.continue"), exact: true });
   const stepButton = (n: 1 | 2 | 5) =>
     page
@@ -90,18 +90,45 @@ test("onboarding: language, tour, schedule and budget form, contract", async ({ 
       .toContain("06:30");
   });
 
-  await test.step("signing the commitment contract opens Home", async () => {
+  await test.step("signing with steps 3 and 4 open names them and keeps the account", async () => {
     await stepButton(5).click();
-    const contract = page.getByRole("region", { name: text("contract.title") });
-    await expect(contract).toBeVisible({ timeout: 30_000 });
-    const sign = contract.getByRole("button", { name: text("contract.sign") });
-    await expect(sign).toBeDisabled();
-    await contract.getByLabel(text("contract.agree")).check();
-    await sign.click();
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(text("home.title"));
+    await signCommitment(page);
+    const refusal = page.getByRole("alert").filter({
+      hasText: text("onboarding.sign.error.incomplete").split("{items}")[0]!,
+    });
+    await expect(refusal).toBeVisible({ timeout: 30_000 });
+    for (const item of [
+      "connect_channel",
+      "llm_key",
+      "receipt_email_commitment",
+      "bank_accounts",
+      "forwarding_confirmation",
+      "mail_forwarding",
+    ]) {
+      await expect(refusal).toContainText(text(`onboarding.sign.missing.${item}`));
+    }
+    await expect(page).toHaveURL(/\/onboarding$/);
+    await page.goto("/budget");
+    await expect(page).toHaveURL(/\/onboarding$/);
   });
 });
+
+/** Ticks the five commitment lines of step 5; the signature is offered only after that. */
+async function signCommitment(page: Page) {
+  await expect(
+    page.getByRole("heading", { level: 2, name: text("onboarding.sign.title") }),
+  ).toBeVisible({ timeout: 30_000 });
+  for (const n of [1, 2, 3, 4, 5]) {
+    await expect(page.getByText(text(`onboarding.sign.term${n}`))).toBeVisible();
+  }
+  const sign = page.getByRole("button", { name: text("onboarding.sign.action"), exact: true });
+  await expect(sign).toHaveCount(0);
+  await page.getByRole("button", { name: text("onboarding.sign.agree"), exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: text("onboarding.sign.agreed"), exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await sign.click();
+}
 
 /** The made-up values of the demo seed (README, "To see first-time setup"). */
 const DEMO_KEY = "sk-ant-demo-made-up-key";
@@ -175,8 +202,109 @@ test.describe("onboarding step 3", () => {
     await test.step("Continue opens step 4", async () => {
       await next().click();
       await expect(
-        page.getByRole("heading", { level: 2, name: text("onboarding.step.4") }),
+        page.getByRole("heading", { level: 2, name: text("onboarding.mail.title") }),
       ).toBeVisible();
     });
+  });
+});
+
+/** The made-up bank values of step 4 (README, "To see first-time setup"). */
+const DEMO_FORWARDING_ADDRESS = "u-7f3k9@in.mywife.example";
+const DEMO_CONFIRMATION_CODE = "482913771";
+const DEMO_BANK_SENDER = "alerts@bank.example.test";
+const DEMO_BANK_BIN = "970436";
+const DEMO_ACCOUNTS = [
+  { kind: "penalty_savings", name: "Demo penalty", code: "PS", number: "9990001111" },
+  { kind: "spending", name: "Demo spending", code: "SP", number: "9990002222" },
+] as const;
+
+test("onboarding: bank mail, consent, commitment signature", async ({ page }) => {
+  // Two account saves and the wait for two test mails.
+  test.setTimeout(90_000);
+  const t = (key: string) => text(`onboarding.mail.${key}`);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const next = () => button(text("onboarding.continue"));
+  const task = (key: string) =>
+    page.locator(".setup-task").filter({ has: page.getByText(t(`${key}.title`), { exact: true }) });
+
+  await test.step("the third demo account opens at step 4", async () => {
+    await page.goto(`${DEMO_LOGIN_URL}/demo-login/bank-mail`);
+    await expect(page).toHaveURL(/\/onboarding$/);
+    const saved = await page.request.put("/api/profile/locale", { data: { locale: "en" } });
+    expect(saved.ok()).toBe(true);
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 2, name: t("title") })).toBeVisible();
+    await expect(next()).toHaveCount(0);
+  });
+
+  await test.step("committing the receipt email records the consent", async () => {
+    await button(t("commit.press")).click();
+    await expect(button(t("commit.done"))).toHaveAttribute("aria-pressed", "true");
+    await expect(task("commit")).toHaveAttribute("data-done", "true");
+    await expect(next()).toHaveCount(0);
+  });
+
+  await test.step("a penalty savings and a spending account are declared", async () => {
+    const tabs = page.getByRole("group", { name: t("accounts.tabs") });
+    for (const [i, account] of DEMO_ACCOUNTS.entries()) {
+      await tabs
+        .getByRole("button", { name: t("accounts.tab").split("{n}")[0] + String(i + 1) })
+        .click();
+      await expect(page.locator('select[name="kind"]')).toHaveValue(account.kind);
+      await page.locator('select[name="bank"]').selectOption(DEMO_BANK_BIN);
+      const values = {
+        name: account.name,
+        code: account.code,
+        number: account.number,
+        holder: "NGUYEN VAN MAU",
+        sender: DEMO_BANK_SENDER,
+        subject: "Balance change",
+      };
+      for (const [field, value] of Object.entries(values)) {
+        await page.locator(`input[name="${field}"]`).fill(value);
+      }
+      // Leaving the last field saves the account, then its mail settings.
+      const stored = page.waitForResponse(
+        (res) =>
+          res.url().includes("/api/ingest/bank-mail-settings/") && res.request().method() === "PUT",
+      );
+      await page.locator('input[name="subject"]').blur();
+      expect((await stored).ok()).toBe(true);
+    }
+    await expect(page.getByText(t("accounts.status.complete"))).toBeVisible();
+    await expect(task("accounts")).toHaveAttribute("data-done", "true");
+    await expect(next()).toHaveCount(0);
+  });
+
+  await test.step("the Gmail forwarding is confirmed with the code that arrived", async () => {
+    await expect(page.getByText(DEMO_FORWARDING_ADDRESS)).toBeVisible();
+    await expect(
+      page.getByText(t("forward.code").replace("{code}", DEMO_CONFIRMATION_CODE)),
+    ).toBeVisible();
+    await button(t("forward.confirm")).click();
+    await expect(task("forward")).toHaveAttribute("data-done", "true");
+    await expect(next()).toHaveCount(0);
+  });
+
+  await test.step("the test mail of each account is read", async () => {
+    await button(t("test.action")).click();
+    await expect(page.locator('.setup-test-state[data-state="waiting"]')).toHaveCount(2);
+    const sent = await page.request.get(`${DEMO_BOTS_URL}/bank/test-receipt`);
+    expect(await sent.json()).toEqual({ delivered: 2 });
+    await expect(page.getByText(t("result.title"))).toBeVisible({ timeout: 30_000 });
+    for (const { number } of DEMO_ACCOUNTS) {
+      await expect(page.getByText(`•••• ${number.slice(-4)} · `)).toBeVisible();
+    }
+    await expect(page.getByText(t("result.valid"), { exact: true })).toBeVisible();
+    await expect(task("test")).toHaveAttribute("data-done", "true");
+  });
+
+  await test.step("signing the commitment opens Home and ends setup", async () => {
+    await next().click();
+    await signCommitment(page);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(text("home.title"));
+    await page.goto("/onboarding");
+    await expect(page).toHaveURL(/\/$/);
   });
 });
