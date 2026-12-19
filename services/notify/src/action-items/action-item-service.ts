@@ -14,6 +14,10 @@ export interface ActionItemSettings {
   dueReminderHours?: number;
   /** `calendar.time_zone`; defaults to the registry default. */
   timeZone?: string;
+  /** `notify.morning_digest_time`; defaults to the registry default. */
+  morningDigestTime?: string;
+  /** `notify.evening_digest_time`; defaults to the registry default. */
+  eveningDigestTime?: string;
 }
 
 export interface ActionItemServiceDeps {
@@ -58,6 +62,8 @@ export interface ActionItemService {
    * Returns the number of items sent.
    */
   runDigest(userId: string): Promise<number>;
+  /** Users with action items, for the scheduled digest. */
+  userIds(): Promise<string[]>;
 }
 
 export interface StoredActionItem {
@@ -76,6 +82,8 @@ export interface ActionItemStore {
   list(userId: string): Promise<StoredActionItem[]>;
   put(userId: string, record: StoredActionItem): Promise<void>;
   remove(userId: string, key: string): Promise<void>;
+  /** Users that have at least one row; for the scheduled digest. */
+  userIds(): Promise<string[]>;
 }
 
 export class InMemoryActionItemStore implements ActionItemStore {
@@ -90,6 +98,9 @@ export class InMemoryActionItemStore implements ActionItemStore {
   }
   async remove(userId: string, key: string) {
     this.byUser.get(userId)?.delete(key);
+  }
+  async userIds() {
+    return [...this.byUser.entries()].filter(([, rows]) => rows.size > 0).map(([id]) => id);
   }
 }
 
@@ -205,6 +216,8 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
       });
       return true;
     },
+
+    userIds: () => store.userIds(),
 
     async runDigest(userId) {
       const open = (await store.list(userId)).filter((r) => r.resolvedAt === null);

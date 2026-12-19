@@ -71,6 +71,15 @@ export function createDrizzleActionItemStore(db: NodePgDatabase): ActionItemStor
           }),
       );
     },
+    async userIds() {
+      // The sweep policy (migration 0004) lets this one read run without a user.
+      const rows = await db.transaction(async (tx) => {
+        await tx.execute(sql.raw("SET LOCAL ROLE notify_app"));
+        await tx.execute(sql`SELECT set_config('app.job', 'sweep', true)`);
+        return tx.selectDistinct({ userId: actionItemTable.userId }).from(actionItemTable);
+      });
+      return rows.map((r) => r.userId);
+    },
     async remove(userId, key) {
       await asUser(userId, (tx) =>
         tx

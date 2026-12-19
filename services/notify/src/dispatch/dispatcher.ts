@@ -135,6 +135,8 @@ export interface DispatcherDeps {
   publish: (event: DispatchEvent) => Promise<void>;
   /** Runs the action-item digest rule when a digest time arrives (once per digest run). */
   runActionItemDigest?: (userId: string) => Promise<unknown>;
+  /** Called after a message reached the chat channel, for example to stamp an action item. */
+  onDelivered?: (userId: string, message: OutboundMessage) => Promise<void>;
   /** Seconds before each retry (last value repeats). */
   retryBackoffSeconds?: readonly number[];
 }
@@ -204,12 +206,18 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
   async function attempt(userId: string, message: OutboundMessage, made: number): Promise<void> {
     const settings = await deps.settings.get(userId);
     const maxRetries = settings.deliveryRetries ?? SETTINGS["notify.delivery_retries"].default;
+    let delivered = false;
     try {
       await deps.deliver(userId, message);
-      retries.delete(message.id);
-      return;
+      delivered = true;
     } catch {
       // Chat delivery failed: the inbox entry keeps the message visible.
+    }
+    if (delivered) {
+      retries.delete(message.id);
+      // A failing hook must not turn a delivered message into a retry.
+      await deps.onDelivered?.(userId, message).catch(() => {});
+      return;
     }
     const attempts = made + 1;
     if (attempts - 1 < maxRetries) {

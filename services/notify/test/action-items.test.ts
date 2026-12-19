@@ -224,7 +224,7 @@ describe("digest message wiring", () => {
     });
     await items.sync(USER, "rules", [item("a"), item("b")]);
     await dispatcher.runDigests([USER]);
-    expect(delivered).toEqual(["You have 2 things to do. Open the To do list to see them."]);
+    expect(delivered).toEqual(["Honey, you still have 2 things to handle on the site."]);
   });
 
   it("does not run the digest inside quiet hours or before the digest time", async () => {
