@@ -8,6 +8,7 @@ import {
   WEB_PORT,
   WEB_URL,
 } from "./support/env";
+import { e2eServerEnv } from "./support/server-env";
 
 const root = new URL("../..", import.meta.url).pathname;
 
@@ -53,7 +54,7 @@ export default defineConfig({
       url: "http://127.0.0.1:4000/health",
       reuseExistingServer: false,
       timeout: 60_000,
-      env: {
+      env: e2eServerEnv(process.env, {
         DATABASE_URL,
         NATS_SUBJECT_PREFIX,
         LOG_LEVEL: "warn",
@@ -62,7 +63,7 @@ export default defineConfig({
         DEMO_LOGIN: "1",
         WEB_URL,
         SESSION_SECRET: "e2e-only-secret-e2e-only-secret-0000",
-      },
+      }),
     },
     {
       // Production build, built by scripts/run.mjs before the run.
