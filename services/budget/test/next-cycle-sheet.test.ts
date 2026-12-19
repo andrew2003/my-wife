@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import { type EventEnvelope } from "@my-wife/contracts";
+import {
+  NextCycleDraftResponseSchema,
+  PlanChecksResponseSchema,
+  type EventEnvelope,
+} from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
 import { nextCycleFirstDay } from "../src/next-cycle";
@@ -202,5 +206,58 @@ describe("writes with cycle=next", () => {
       expect(res.statusCode).toBe(404);
       expect(res.json().error.code).toBe("budget.no_next_draft");
     }
+  });
+});
+
+describe("GET /budget/plan/checks?cycle=next", () => {
+  const checks = (app: Awaited<ReturnType<typeof setup>>["app"], query = "") =>
+    app.inject({ method: "GET", url: `/budget/plan/checks${query}`, headers });
+
+  it("returns the draft's own problems, not those of the current plan", async () => {
+    const { record, app } = await setup(true);
+    record.nextDraft!.categories[0]!.name = "";
+    const next = await checks(app, "?cycle=next");
+    expect(next.statusCode).toBe(200);
+    expect(PlanChecksResponseSchema.parse(next.json())).toEqual(next.json());
+    expect(next.json().data.ok).toBe(false);
+    expect(next.json().data.problems).toEqual([
+      expect.objectContaining({
+        code: "category_name_empty",
+        link: { tab: "categories", entityId: record.nextDraft!.categories[0]!.id, field: "name" },
+      }),
+    ]);
+    for (const query of ["", "?cycle=current"]) {
+      const current = await checks(app, query);
+      expect(PlanChecksResponseSchema.parse(current.json())).toEqual(current.json());
+      expect(current.json().data).toEqual({ ok: true, problems: [] });
+    }
+  });
+
+  it("says no draft exists, and rejects an unknown selector", async () => {
+    const { app } = await setup(false);
+    const none = await checks(app, "?cycle=next");
+    expect(none.statusCode).toBe(404);
+    expect(none.json()).toEqual({ ok: false, error: { code: "budget.no_next_draft" } });
+    expect((await checks(app, "?cycle=later")).statusCode).toBe(400);
+  });
+});
+
+describe("POST /budget/cycles/next-draft", () => {
+  it("creates the draft in the first week and answers the contract schema", async () => {
+    const { record, app } = await setup(false);
+    const res = await app.inject({ method: "POST", url: "/budget/cycles/next-draft", headers });
+    expect(res.statusCode).toBe(200);
+    expect(NextCycleDraftResponseSchema.parse(res.json())).toEqual(res.json());
+    expect(res.json().data.cycle.sequence).toBe(record.cycle.sequence + 1);
+    const read = await app.inject({ method: "GET", url: "/budget/sheet?cycle=next", headers });
+    expect(read.statusCode).toBe(200);
+  });
+
+  it("answers the refusal in the contract schema", async () => {
+    const { record, app } = await setup(false);
+    record.cycle.state = "draft";
+    const res = await app.inject({ method: "POST", url: "/budget/cycles/next-draft", headers });
+    expect(res.statusCode).toBe(409);
+    expect(NextCycleDraftResponseSchema.parse(res.json())).toEqual(res.json());
   });
 });

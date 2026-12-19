@@ -6,7 +6,9 @@ import { canDraftNextCycle, createNextCycleDrafter, nextCycleFirstDay } from "..
 
 const START = new Date("2026-03-01T10:00:00Z");
 
-async function seeded(state: "draft" | "running" | "closing" | "closed" = "running") {
+async function seeded(
+  state: "draft" | "awaiting_funds" | "running" | "closing" | "closed" = "running",
+) {
   const store = new MemorySampleBudgetStore();
   let n = 0;
   const newId = () => `id-${++n}`;
@@ -48,20 +50,22 @@ async function seeded(state: "draft" | "running" | "closing" | "closed" = "runni
   };
 }
 
-// Cycle of 4 weeks from 2026-03-01: week 4 is 2026-03-22 to 2026-03-28.
+// Owner answer Q-0033 AT-A (#1325): a cycle that has started can be followed by a draft at any
+// time. Replaces the rule "only from the start of the last week of a running cycle".
 describe("canDraftNextCycle", () => {
-  const cases: [string, "draft" | "running" | "closing" | "closed", string, boolean][] = [
-    ["first week of a running cycle", "running", "2026-03-02T00:00:00Z", false],
-    ["third week of a running cycle", "running", "2026-03-21T16:59:59Z", false],
-    ["first instant of the last week", "running", "2026-03-21T17:00:00Z", true],
-    ["last day of the last week", "running", "2026-03-28T16:59:59Z", true],
-    ["a closing cycle", "closing", "2026-03-29T08:00:00Z", true],
-    ["a closed cycle", "closed", "2026-04-02T08:00:00Z", true],
-    ["a draft cycle", "draft", "2026-03-25T08:00:00Z", false],
-  ];
-  it.each(cases)("%s", async (_name, state, at, expected) => {
-    const s = await seeded(state);
-    expect(canDraftNextCycle(s.record, new Date(at))).toBe(expected);
+  const cases: [string, "draft" | "awaiting_funds" | "running" | "closing" | "closed", boolean][] =
+    [
+      ["a running cycle", "running", true],
+      ["a closing cycle", "closing", true],
+      ["a closed cycle", "closed", true],
+      ["a draft cycle", "draft", false],
+      // Its first day still moves when it opens late, so nothing can be dated after it yet.
+      ["a cycle awaiting funds", "awaiting_funds", false],
+    ];
+  it.each(cases)("%s", async (_name, state, expected) => {
+    const s = await seeded();
+    s.record.cycle.state = state;
+    expect(canDraftNextCycle(s.record)).toBe(expected);
   });
 });
 
@@ -72,7 +76,7 @@ describe("nextCycleFirstDay", () => {
   });
 });
 
-describe("draft the next cycle in the last week", () => {
+describe("draft the next cycle", () => {
   it("creates a draft with the next sequence and copied plan, and announces it once", async () => {
     const s = await seeded();
     s.setNow(new Date("2026-03-23T09:00:00Z"));
@@ -103,9 +107,25 @@ describe("draft the next cycle in the last week", () => {
     expect(s.record.audit.some((a) => a.action === "next_cycle_draft_created")).toBe(true);
   });
 
-  it("refuses before the last week and for an unknown user", async () => {
+  it.each([
+    ["before the first day", "2026-02-27T09:00:00Z"],
+    ["in the first week", "2026-03-02T09:00:00Z"],
+    ["in the second week", "2026-03-10T09:00:00Z"],
+  ])("creates the draft %s, and approval still waits for the close", async (_name, at) => {
     const s = await seeded();
-    s.setNow(new Date("2026-03-10T09:00:00Z"));
+    s.setNow(new Date(at));
+    const res = await s.drafter({ userId: "u1" });
+    expect(res.ok && res.data.cycle).toMatchObject({ firstDay: "2026-03-29", state: "draft" });
+    const id = s.store.get("u1")!.nextDraft!.cycle.id;
+    const approved = await s.approver({ userId: "u1", cycleId: id, commitmentId: "k2" });
+    expect(approved).toMatchObject({
+      ok: false,
+      error: { code: "budget.previous_cycle_not_closed" },
+    });
+  });
+
+  it("refuses while the current cycle has not opened and for an unknown user", async () => {
+    const s = await seeded("awaiting_funds");
     const early = await s.drafter({ userId: "u1" });
     expect(early).toEqual({ ok: false, error: { code: "budget.next_cycle_too_early" } });
     expect(s.store.get("u1")!.nextDraft).toBeUndefined();

@@ -78,20 +78,24 @@ describe("buildWeekLimits", () => {
   });
 });
 
+// Cap = total minus all other weeks, later ones included (#1325, BudgetSheet artboard).
 describe("capManualWeekLimit", () => {
   it.each([
-    { name: "within what is left", entered: 3_000_000, previous: [4_000_000], expected: 3_000_000 },
-    { name: "above what is left", entered: 7_000_000, previous: [4_000_000], expected: 6_000_000 },
-    { name: "first week above total", entered: 12_000_000, previous: [], expected: 10_000_000 },
-    { name: "nothing left", entered: 5, previous: [10_000_000], expected: 0 },
-    { name: "negative entry", entered: -5, previous: [], expected: 0 },
-  ])("$name", ({ entered, previous, expected }) => {
+    { name: "within what is left", entered: 3_000_000, others: [4_000_000], expected: 3_000_000 },
+    { name: "above what is left", entered: 7_000_000, others: [4_000_000], expected: 6_000_000 },
+    { name: "first week above total", entered: 12_000_000, others: [], expected: 10_000_000 },
+    {
+      name: "the other three weeks all count",
+      entered: 9_000_000,
+      others: [1_000_000, 2_000_000, 3_000_000],
+      expected: 4_000_000,
+    },
+    { name: "nothing left", entered: 5, others: [10_000_000], expected: 0 },
+    { name: "others above the total", entered: 5, others: [8_000_000, 3_000_000], expected: 0 },
+    { name: "negative entry", entered: -5, others: [], expected: 0 },
+  ])("$name", ({ entered, others, expected }) => {
     expect(
-      capManualWeekLimit({
-        totalVnd: 10_000_000,
-        previousLimitsVnd: previous,
-        enteredVnd: entered,
-      }),
+      capManualWeekLimit({ totalVnd: 10_000_000, otherLimitsVnd: others, enteredVnd: entered }),
     ).toBe(expected);
   });
 });

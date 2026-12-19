@@ -40,6 +40,10 @@ export const CreateCycleDraftResponseSchema = okOrError(
   }),
 );
 
+/** `POST /budget/cycles/next-draft`: the draft of the next cycle, new or already stored. */
+export const NextCycleDraftResponseSchema = okOrError(z.object({ cycle: BudgetCycleSchema }));
+export type NextCycleDraftResponse = z.infer<typeof NextCycleDraftResponseSchema>;
+
 export const UpsertCategoryRequestSchema = BudgetCategorySchema.omit({ id: true }).extend({
   id: IdSchema.optional(),
 });
