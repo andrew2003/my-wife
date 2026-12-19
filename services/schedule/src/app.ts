@@ -12,6 +12,8 @@ import {
   IsoDateTimeSchema,
   parseEvent,
   RecurrencePatternSchema,
+  CreateRoutineRequestSchema,
+  UpdateRoutineRequestSchema,
   RoutineLevelSchema,
   SETTINGS,
   SpecialModeKindSchema,
@@ -79,6 +81,18 @@ import {
   resolveCommitSettings,
   runMissedCheckinsJob,
 } from "./routine-commit";
+import {
+  createMemoryRoutineDefStore,
+  ensureRoutineDefs,
+  isStarter,
+  localDate,
+  newCustomRoutineId,
+  overlayRoutineSettings,
+  routineView,
+  shiftWindow,
+  type RoutineDef,
+  type RoutineDefStore,
+} from "./routine-defs";
 import { createMemoryHabitStore, runTaperingReview, type HabitStore } from "./routine-tapering";
 import {
   buildStarterRoutines,
@@ -86,7 +100,6 @@ import {
   cancelRoutineLevelChange,
   createMemoryRoutineStore,
   nextWeekStart,
-  pendingChange,
   effectiveLevel,
   runRoutineReminderJob,
   type MenuSource,
@@ -153,6 +166,8 @@ export type ScheduleDeps = ServiceDeps & {
   sleepStore?: SleepStore;
   /** Routine level changes and meal reminders storage port; in memory for now. */
   routineStore?: RoutineStore;
+  /** Per-user routines (name, time, lead, commit settings); in memory for now. */
+  routineDefStore?: RoutineDefStore;
   /** Regular-day flags for routine tapering; in memory for now. */
   habitStore?: HabitStore;
   /** How long a routine tapering proposal stays open; defaults to one week. */
@@ -213,7 +228,11 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     nats: deps.nats,
   });
   const now = deps.now ?? (() => new Date());
-  const readSettings = deps.readSettings ?? defaultReader;
+  const routineDefs = deps.routineDefStore ?? createMemoryRoutineDefStore();
+  const baseSettings = deps.readSettings ?? defaultReader;
+  /** The routines a user edited are laid over their settings (`routine.commit.<routine>` etc.). */
+  const readSettings = async (userId: string): Promise<Record<string, unknown>> =>
+    overlayRoutineSettings(await baseSettings(userId), routineDefs.list(userId));
   const ledgers = deps.ledgerStore ?? createMemoryLedgerStore();
   const plan: PlanDeps = {
     store: deps.planStore ?? createMemoryPlanStore(),
@@ -1123,9 +1142,11 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!cancelRoutineLevelChange(routineDeps, userId, routineId, now())) {
       return fail(reply, 404, "schedule.no_pending_change");
     }
+    const held = routineDefs.get(userId, routineId);
+    if (held?.deleteFrom) routineDefs.put({ ...held, deleteFrom: undefined });
     return { ok: true, data: { cancelled: true } };
   });
-  /** Routines with the level in force at `at` (default now). */
+  /** Routines with the level in force at `at` (default now); starters are seeded on first read. */
   app.get("/routines", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
@@ -1133,17 +1154,110 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const at = atRaw ? new Date(atRaw) : now();
     if (Number.isNaN(at.getTime())) return fail(reply, 400, "schedule.invalid_request");
     const raw = await routineDeps.readSettings(userId);
-    const routines = buildStarterRoutines(raw).map((r) => {
-      const level = effectiveLevel(routineDeps.store, userId, r, at);
-      const pending = pendingChange(routineDeps.store, userId, r.id, at);
-      return {
-        ...r,
-        level,
-        pendingChange: pending ? { to: pending.to, effectiveFrom: pending.effectiveFrom } : null,
-        commit: level === "commit" ? resolveCommitSettings(raw, r.id) : null,
-      };
+    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
+    const routines = defs.map((d) => routineView(routineDeps.store, d, raw, at));
+    return { ok: true, data: { today: localDate(at, raw), routines } };
+  });
+  /** Drops routines whose delayed deletion has taken effect. */
+  const purgeDeleted = (userId: string, defs: RoutineDef[], at: Date): RoutineDef[] =>
+    defs.filter((d) => {
+      if (d.deleteFrom && at.getTime() >= Date.parse(d.deleteFrom)) {
+        routineDefs.remove(userId, d.id);
+        routineDeps.store.deleteChange(userId, d.id);
+        return false;
+      }
+      return true;
     });
-    return { ok: true, data: { routines } };
+  app.post("/routines", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const body = CreateRoutineRequestSchema.safeParse(req.body ?? {});
+    if (!body.success) return fail(reply, 400, "schedule.invalid_request");
+    const at = now();
+    const raw = await routineDeps.readSettings(userId);
+    ensureRoutineDefs(routineDefs, userId, raw);
+    const c = resolveCommitSettings(raw, "custom");
+    const def: RoutineDef = {
+      userId,
+      id: newCustomRoutineId(),
+      kind: "custom",
+      name: body.data.name,
+      time: body.data.time,
+      leadMinutes: 0,
+      level: body.data.level,
+      commit: { method: c.method, graceMinutes: c.graceMinutes, faultWeight: c.weight },
+    };
+    routineDefs.put(def);
+    return { ok: true, data: { routine: routineView(routineDeps.store, def, raw, at) } };
+  });
+  app.put("/routines/:id", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const { id } = req.params as { id: string };
+    const body = UpdateRoutineRequestSchema.safeParse(req.body ?? {});
+    if (!body.success) return fail(reply, 400, "schedule.invalid_request");
+    const at = now();
+    const raw = await routineDeps.readSettings(userId);
+    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
+    const def = defs.find((d) => d.id === id);
+    if (!def) return fail(reply, 404, "schedule.routine_not_found");
+    const { name, time, leadMinutes, commit } = body.data;
+    if (name !== undefined) {
+      if (isStarter(def)) return fail(reply, 409, "schedule.starter_routine_unnamed");
+      def.name = name;
+    }
+    if (time !== undefined) {
+      if (def.window) {
+        const w = shiftWindow(def.window, time);
+        if (!w) return fail(reply, 400, "schedule.invalid_request");
+        def.window = w;
+      }
+      def.time = time;
+    }
+    if (leadMinutes !== undefined) def.leadMinutes = leadMinutes;
+    if (commit) {
+      def.commit = {
+        method: commit.method ?? def.commit.method,
+        graceMinutes: commit.graceMinutes ?? def.commit.graceMinutes,
+        faultWeight: commit.faultWeight ?? def.commit.faultWeight,
+      };
+    }
+    routineDefs.put(def);
+    const fresh = await routineDeps.readSettings(userId);
+    return { ok: true, data: { routine: routineView(routineDeps.store, def, fresh, at) } };
+  });
+  /** A routine below `commit` goes at once; a committed one stays until next week (lowering rule). */
+  app.delete("/routines/:id", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const { id } = req.params as { id: string };
+    const at = now();
+    const raw = await routineDeps.readSettings(userId);
+    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
+    const def = defs.find((d) => d.id === id);
+    if (!def) return fail(reply, 404, "schedule.routine_not_found");
+    if (isStarter(def)) return fail(reply, 409, "schedule.starter_routine");
+    const level = effectiveLevel(routineDeps.store, userId, def, at);
+    if (level !== "commit") {
+      routineDefs.remove(userId, id);
+      routineDeps.store.deleteChange(userId, id);
+      return { ok: true, data: { deleted: true, pendingChange: null } };
+    }
+    try {
+      const change = await changeRoutineLevel(
+        routineDeps,
+        userId,
+        { routineId: id, from: "commit", to: "off" },
+        at,
+      );
+      routineDefs.put({ ...def, deleteFrom: change.effectiveFrom });
+      return {
+        ok: true,
+        data: { deleted: false, pendingChange: { to: "off", effectiveFrom: change.effectiveFrom } },
+      };
+    } catch {
+      return fail(reply, 503, "schedule.publish_failed");
+    }
   });
   /** Called after the user saved a level; lowering from `commit` waits for next week. */
   app.post("/routines/level-changes", async (req, reply) => {
@@ -1167,6 +1281,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         { routineId: b.routineId, from: from.data, to: to.data },
         now(),
       );
+      const custom = routineDefs.get(userId, b.routineId);
+      if (custom?.kind === "custom") routineDefs.put({ ...custom, level: to.data });
       return { ok: true, data: { change } };
     } catch {
       return fail(reply, 503, "schedule.publish_failed");
