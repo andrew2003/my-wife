@@ -15,6 +15,10 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
   ActionItemsResponseSchema,
+  DeleteMemoryResponseSchema,
+  ListMemoriesResponseSchema,
+  UpdateMemoryRequestSchema,
+  UpdateMemoryResponseSchema,
   ActiveSessionResponseSchema,
   GetSessionResponseSchema,
   GiveReasonResponseSchema,
@@ -621,6 +625,29 @@ const WEB_ROUTES: WebRoute[] = [
   r("POST", "/api/ai/commands/custom/try", "ai", CustomCommandMutationResponseSchema, {}),
   r("PUT", "/api/ai/commands/custom/:name", "ai", CustomCommandMutationResponseSchema, {}),
   r("DELETE", "/api/ai/commands/custom/:name", "ai", CustomCommandMutationResponseSchema, {}),
+  r("GET", "/api/ai/memories", "ai", ListMemoriesResponseSchema, {
+    memories: [
+      {
+        id: "m1",
+        fact: "Likes green tea",
+        source: "user_edit",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
+    limits: { maxFactLength: 300 },
+  }),
+  {
+    ...r("PUT", "/api/ai/memories/:id", "ai", UpdateMemoryResponseSchema, {
+      memory: {
+        id: "m1",
+        fact: "Likes tea",
+        source: "user_edit",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+    }),
+    request: { schema: UpdateMemoryRequestSchema, body: { fact: "Likes tea" } },
+  },
+  r("DELETE", "/api/ai/memories/:id", "ai", DeleteMemoryResponseSchema, {}),
   r("GET", "/api/ai/commands/system", "ai", ListSystemCommandsResponseSchema, { commands: [] }),
   // notify
   r("GET", "/api/notify/action-items", "notify", ActionItemsResponseSchema, {

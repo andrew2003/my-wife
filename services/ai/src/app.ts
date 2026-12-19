@@ -1,6 +1,9 @@
 import { servicePort, type AppConfig } from "@my-wife/config";
 import {
   ListCustomCommandsResponseSchema,
+  ListMemoriesResponseSchema,
+  UpdateMemoryRequestSchema,
+  UpdateMemoryResponseSchema,
   ListCommandDefinitionsResponseSchema,
   ListSystemCommandsResponseSchema,
   ChatMessageRequestSchema,
@@ -18,6 +21,7 @@ import {
 } from "@my-wife/contracts";
 import { randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
+import type { FastifyReply } from "fastify";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { ChatService } from "./chat/chat-service";
 import {
@@ -77,6 +81,7 @@ import {
   loadMemoryLimits,
   loadSummaryMaxLength,
   MemoryService,
+  type MemoryRecord,
   type MemoryStore,
 } from "./memory";
 import { RemarkService, type RemarkFacts } from "./remarks";
@@ -122,6 +127,7 @@ export interface AiDeps extends ServiceDeps {
     name:
       | "ai.message_sent"
       | "memory.created"
+      | "memory.updated"
       | "memory.deleted"
       | "persona.updated"
       | "ai.photo_graded"
@@ -433,11 +439,41 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     ok: true,
     data: { summarised: await summaries.run(now()) },
   }));
+  const memoryStatus = { blank: 400, too_long: 400, duplicate: 409, not_found: 404 } as const;
+  const memoryError = (reply: FastifyReply, code: keyof typeof memoryStatus) =>
+    reply.code(memoryStatus[code]).send({ ok: false, error: { code: `ai.memory_${code}` } });
+  const toMemory = (r: MemoryRecord) => ({
+    id: r.id,
+    fact: r.fact,
+    source: r.source as "user_answer" | "tool_call" | "user_edit",
+    createdAt: r.createdAt.toISOString(),
+  });
+  // The memory editor: confirmed facts only; proposals and summaries are never shown.
+  app.get("/memories", async (req) =>
+    ListMemoriesResponseSchema.parse({
+      ok: true,
+      data: {
+        memories: (await memory.listConfirmed(userOf(req.headers["x-user-id"]))).map(toMemory),
+        limits: { maxFactLength: memory.maxFactLength },
+      },
+    }),
+  );
+  app.put<{ Params: { id: string } }>("/memories/:id", async (req, reply) => {
+    const parsed = UpdateMemoryRequestSchema.safeParse(req.body);
+    if (!parsed.success)
+      return reply.code(400).send({ ok: false, error: { code: "ai.invalid_request" } });
+    const result = await memory.edit(
+      userOf(req.headers["x-user-id"]),
+      req.params.id,
+      parsed.data.fact,
+    );
+    return result.ok
+      ? UpdateMemoryResponseSchema.parse({ ok: true, data: { memory: toMemory(result.memory) } })
+      : memoryError(reply, result.code);
+  });
   app.delete<{ Params: { id: string } }>("/memories/:id", async (req, reply) => {
     const deleted = await memory.delete(userOf(req.headers["x-user-id"]), req.params.id);
-    return deleted
-      ? { ok: true, data: {} }
-      : reply.code(404).send({ ok: false, error: "not_found" });
+    return deleted ? { ok: true, data: {} } : memoryError(reply, "not_found");
   });
   const userOf = (header: unknown) =>
     typeof header === "string" && header !== "" ? header : "local";
