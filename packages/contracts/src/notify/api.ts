@@ -157,6 +157,8 @@ export const PushSubscriptionRequestSchema = z.object({
   endpoint: z.string().url(),
   keys: z.object({ p256dh: z.string(), auth: z.string() }),
 });
+/** `DELETE /push/subscriptions`: the device to forget; answered with 204 and no body (ADR 0124). */
+export const UnsubscribeSchema = PushSubscriptionRequestSchema.pick({ endpoint: true });
 /** The answer names the stored subscription only; endpoint and keys are never returned. */
 export const PushSubscriptionResponseSchema = okOrError(z.object({ id: IdSchema }));
 /** The VAPID public key the browser subscribes with; the private key is never served (ADR 0069). */

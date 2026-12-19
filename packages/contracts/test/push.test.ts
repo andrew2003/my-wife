@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { PushPublicKeyResponseSchema, PushSubscriptionResponseSchema } from "../src";
+import {
+  PushPublicKeyResponseSchema,
+  PushSubscriptionResponseSchema,
+  UnsubscribeSchema,
+} from "../src";
 
 describe("web push route schemas", () => {
   it("accepts the public key, the saved id and the refusals", () => {
@@ -21,4 +25,18 @@ describe("web push route schemas", () => {
     });
     expect(JSON.stringify(parsed)).not.toContain("secret");
   });
+});
+
+describe("web push unsubscribe request (ADR 0124)", () => {
+  it("takes the endpoint only", () => {
+    const endpoint = "https://push.example.test/1";
+    expect(UnsubscribeSchema.parse({ endpoint, keys: { auth: "a" } })).toEqual({ endpoint });
+  });
+
+  it.each([{ body: {} }, { body: { endpoint: "not-a-url" } }, { body: null }])(
+    "rejects $body",
+    ({ body }) => {
+      expect(UnsubscribeSchema.safeParse(body).success).toBe(false);
+    },
+  );
 });

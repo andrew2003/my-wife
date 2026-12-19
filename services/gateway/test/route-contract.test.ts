@@ -138,6 +138,8 @@ import {
   UpdateSettingRequestSchema,
   UpdateSettingResponseSchema,
   PushPublicKeyResponseSchema,
+  BudgetSheetAccountsResponseSchema,
+  UnsubscribeSchema,
   PushSubscriptionRequestSchema,
   PushSubscriptionResponseSchema,
   BankMailSettingListResponseSchema,
@@ -180,6 +182,8 @@ type WebRoute = {
   request?: { schema: Schema; body: object; also?: object[] };
   /** Contract refusals: status and `error` body the service answers with. */
   errors?: { status: number; error: object }[];
+  /** The service answers 204 without a body, so there is no response schema. */
+  noContent?: true;
 };
 
 const user = {
@@ -821,6 +825,11 @@ const WEB_ROUTES: WebRoute[] = [
     },
     errors: [{ status: 400, error: { code: "notify.invalid_subscription" } }],
   },
+  {
+    ...r("DELETE", "/api/push/subscriptions", "notify"),
+    request: { schema: UnsubscribeSchema, body: { endpoint: "https://push.example.test/1" } },
+    noContent: true,
+  },
   // ingest
   r("GET", "/api/ingest/bank-mail-settings", "ingest", BankMailSettingListResponseSchema, {
     settings: [BANK_MAIL_SETTING],
@@ -1200,6 +1209,21 @@ const WEB_ROUTES: WebRoute[] = [
     readOnly: false,
     fixedCostsNote: null,
     tabs: { categories: [SHEET_ROW] },
+  }),
+  r("GET", "/api/budget/sheet?tab=accounts", "budget", BudgetSheetAccountsResponseSchema, {
+    cycle: { id: "c1", state: "running", firstDay: "2026-11-16" },
+    readOnly: false,
+    fixedCostsNote: null,
+    tabs: {
+      accounts: [
+        {
+          entityId: "acc-1",
+          cells: [{ field: "kind", value: "spending", editable: false }],
+          categories: [{ id: "cat-1", name: "Food" }],
+          cycleAmountVnd: 1_500_000,
+        },
+      ],
+    },
   }),
   r("POST", "/api/budget/sheet/cells", "budget", BudgetSheetCellEditResponseSchema, {
     status: "applied",
@@ -1614,7 +1638,7 @@ function serves(service: Service, method: Method, upstreamPath: string): boolean
 type Call = { url: string; method: string; body: unknown };
 type Refusal = NonNullable<WebRoute["errors"]>[number];
 
-function build(fixture?: unknown, refusal?: Refusal) {
+function build(fixture?: unknown, refusal?: Refusal, noContent?: boolean) {
   const calls: Call[] = [];
   const fetchFn = (async (url: string, init: RequestInit = {}) => {
     const json = (status: number, body: unknown) =>
@@ -1627,6 +1651,7 @@ function build(fixture?: unknown, refusal?: Refusal) {
     const body = init.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
     calls.push({ url, method: init.method ?? "GET", body });
     if (refusal) return json(refusal.status, { ok: false, error: refusal.error });
+    if (noContent) return new Response(null, { status: 204 });
     return json(200, { ok: true, data: fixture ?? {} });
   }) as unknown as typeof fetch;
   const names: Service[] = [
@@ -1657,13 +1682,15 @@ function build(fixture?: unknown, refusal?: Refusal) {
 
 /** Drives one route through the gateway and reports where it went. */
 async function probe(route: WebRoute, refusal?: Refusal) {
-  const { app, calls } = build(route.fixture, refusal);
+  const { app, calls } = build(route.fixture, refusal, route.noContent);
   const res = await app.inject({
     method: route.method,
     url: sample(route.path),
     headers: { cookie: "mw_session=good" },
     payload:
-      route.method === "GET" || route.method === "DELETE" ? undefined : (route.request?.body ?? {}),
+      route.method === "GET" || (route.method === "DELETE" && !route.request)
+        ? undefined
+        : (route.request?.body ?? {}),
   });
   await app.close();
   const call = calls[0];
@@ -1672,6 +1699,7 @@ async function probe(route: WebRoute, refusal?: Refusal) {
     res,
     service: upstream?.hostname as Service | undefined,
     upstreamPath: upstream?.pathname,
+    upstreamQuery: upstream?.search,
     forwarded: call?.body,
   };
 }
@@ -1736,6 +1764,22 @@ describe("web route contract (docs/web-data-map.md)", () => {
       }
     },
   );
+
+  it.each(
+    working.filter((route) => route.noContent).map((route) => [keyOf(route), route] as const),
+  )("answers 204 without a body: %s", async (name, route) => {
+    const { res } = await probe(route);
+    expect(res.statusCode, name).toBe(204);
+    expect(res.body, name).toBe("");
+  });
+
+  it.each(
+    working.filter((route) => route.path.includes("?")).map((route) => [keyOf(route), route]),
+  )("forwards the query string: %s", async (_name, route) => {
+    const { path } = route as WebRoute;
+    const { upstreamQuery } = await probe(route as WebRoute);
+    expect(upstreamQuery).toBe(path.slice(path.indexOf("?")));
+  });
 
   it.each(Object.entries(KNOWN_GAPS))("known gap still missing: %s (%s)", async (name, gap) => {
     const route = WEB_ROUTES.find((candidate) => keyOf(candidate) === name);
