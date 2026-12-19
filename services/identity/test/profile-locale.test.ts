@@ -67,3 +67,28 @@ describe("PUT /profile/locale", () => {
     expect(unknown.statusCode).toBe(404);
   });
 });
+
+describe("GET /profile/locale", () => {
+  it("returns the language saved in the profile", async () => {
+    const { app, store } = setup();
+    await store.insertUser({ ...user, locale: "en" });
+    const res = await app.inject({
+      method: "GET",
+      url: "/profile/locale",
+      headers: { "x-user-id": "u1" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, data: { locale: "en" } });
+  });
+
+  it("rejects a call without a user and an unknown user", async () => {
+    const { app } = setup();
+    expect((await app.inject({ method: "GET", url: "/profile/locale" })).statusCode).toBe(401);
+    const res = await app.inject({
+      method: "GET",
+      url: "/profile/locale",
+      headers: { "x-user-id": "ghost" },
+    });
+    expect(res.statusCode).toBe(404);
+  });
+});
