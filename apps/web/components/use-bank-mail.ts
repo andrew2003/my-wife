@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BankMailSetting } from "@my-wife/contracts";
 import {
+  ADDED_KEY,
   commitReceiptEmail,
+  dropEmptyTab,
   initialDrafts,
   loadBankMail,
-  mailDone,
   needsSaving,
   newDraft,
   readCode,
@@ -14,6 +15,7 @@ import {
   recordStatement,
   saveAccount,
   startAccountTest,
+  tasksDone,
   type AccountDraft,
   type DraftField,
 } from "../lib/onboarding-mail";
@@ -168,7 +170,7 @@ export function useBankMail({ active, email, items, firstBank, refresh }: UseBan
     });
   };
 
-  const done = mailDone(items);
+  const done = tasksDone(items, state?.drafts);
   const waitingTest = state?.settings.some((s) => s.testState === "waiting") ?? false;
   const waitingCode = !!state?.forwardingSent && state.code === null && !done.forwarding;
 
@@ -233,10 +235,19 @@ export function useBankMail({ active, email, items, firstBank, refresh }: UseBan
     email,
     done,
     onCommit: () => void commit(),
-    onPick: (key) => update((s) => ({ ...s, current: key })),
+    onPick: (key) =>
+      update((s) => ({
+        ...s,
+        current: key,
+        drafts: key === s.current ? s.drafts : dropEmptyTab(s.drafts, s.current),
+      })),
     onAdd: () => {
-      const key = `added-${++added.current}`;
-      update((s) => ({ ...s, current: key, drafts: [...s.drafts, newDraft(key, "spending")] }));
+      const key = `${ADDED_KEY}${++added.current}`;
+      update((s) => ({
+        ...s,
+        current: key,
+        drafts: [...dropEmptyTab(s.drafts, s.current), newDraft(key, "spending")],
+      }));
     },
     onChange: (field: DraftField, value: string) =>
       update((s) => {
@@ -262,6 +273,8 @@ export function useBankMail({ active, email, items, firstBank, refresh }: UseBan
   return {
     status: view ? status : status === "error" ? status : ("loading" as const),
     view,
+    /** The tabs as they are now; undefined until step 4 has read them. */
+    drafts: state?.drafts,
     retry: load,
   };
 }

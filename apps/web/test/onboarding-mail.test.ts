@@ -6,6 +6,11 @@ import {
   commitReceiptEmail,
   draftFilled,
   draftProblem,
+  dropEmptyTab,
+  groupedCode,
+  itemsLeft,
+  recognisedCode,
+  tasksDone,
   initialDrafts,
   loadBankMail,
   mailDone,
@@ -271,7 +276,11 @@ describe("testRows", () => {
       "",
     );
     const rows = testRows(drafts, [
-      setting({ testState: "read", dkimVerified: true, testReadMemo: "<b>MW TP</b>" }),
+      setting({
+        testState: "read",
+        dkimVerified: true,
+        testReadMemo: "MW-F-C1-TP <b>made-up</b> transfer",
+      }),
       setting({ bankAccountId: "a2", testState: "failed", testHint: "check_sender" }),
     ]);
     expect(rows).toEqual([
@@ -281,7 +290,7 @@ describe("testRows", () => {
         bank: "Vietcombank",
         last4: "1111",
         state: "read",
-        memo: "<b>MW TP</b>",
+        code: "MW-F-C1-TP",
         dkim: true,
       },
       {
@@ -391,5 +400,58 @@ describe("commitReceiptEmail", () => {
       ok: false,
       errorKey: "onboarding.error.save",
     });
+  });
+});
+
+describe("recognisedCode", () => {
+  it.each([
+    ["MW-F-C01-TP made-up test transfer", "MW-F-C01-TP"],
+    ["CK mwfc01tp chuyen tien", "MW-F-C01-TP"],
+    ["ref MW F C01 TP.", "MW-F-C01-TP"],
+    ["MW-F-C01-TPX other", undefined],
+    ["no code here", undefined],
+    [undefined, undefined],
+  ])("takes only the account code from %s", (memo, code) => {
+    expect(recognisedCode(memo, "MW-F-C01-TP")).toBe(code);
+  });
+
+  it("finds nothing without an issued code", () => {
+    expect(recognisedCode("MW-F-C01-TP", "")).toBeUndefined();
+  });
+});
+
+describe("groupedCode", () => {
+  it.each([
+    ["482913771", "482 913 771"],
+    ["482 913 771", "482 913 771"],
+    ["12345", "12 345"],
+  ])("groups %s", (raw, shown) => expect(groupedCode(raw)).toBe(shown));
+});
+
+describe("extra tabs", () => {
+  const items: Items = [{ step: "bank_accounts", status: "done", checked: true, required: true }];
+  const full = [filled(), filled({ key: "d2", kind: "spending", code: "CT" })];
+  const extra = newDraft("added-1", "spending");
+
+  it("keeps task 2 open while any listed tab is incomplete", () => {
+    expect(tasksDone(items, full).accounts).toBe(true);
+    expect(tasksDone(items, [...full, extra]).accounts).toBe(false);
+  });
+
+  it("counts that task among the items left, once", () => {
+    expect(itemsLeft([], [...full, extra])).toBe(1);
+    expect(itemsLeft(["mail_forwarding"], [...full, extra])).toBe(2);
+    expect(itemsLeft(["bank_accounts"], [...full, extra])).toBe(1);
+    expect(itemsLeft(["sign_contract"], full)).toBe(0);
+    expect(itemsLeft(["mail_forwarding"], undefined)).toBe(1);
+  });
+
+  it("drops an unsaved all-empty extra tab that is left, and no other", () => {
+    const all = [...full, extra];
+    expect(dropEmptyTab(all, "added-1")).toEqual(full);
+    expect(dropEmptyTab([newDraft("new-spending", "spending")], "new-spending")).toHaveLength(1);
+    expect(dropEmptyTab([...full, { ...extra, holder: "A" }], "added-1")).toHaveLength(3);
+    expect(dropEmptyTab([...full, { ...extra, id: "a9" }], "added-1")).toHaveLength(3);
+    expect(dropEmptyTab(all, "d1")).toHaveLength(3);
   });
 });

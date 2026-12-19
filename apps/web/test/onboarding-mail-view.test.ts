@@ -68,7 +68,13 @@ const account = (over: Partial<BankAccountView>): BankAccountView => ({
 const saved = initialDrafts(
   [
     account({}),
-    account({ id: "a2", kind: "spending", code: "CT", accountNumberMasked: "******2222" }),
+    account({
+      id: "a2",
+      kind: "spending",
+      code: "CT",
+      accountNumberMasked: "******2222",
+      fundingCode: "MW-F-C1-CT",
+    }),
   ],
   "",
 );
@@ -81,7 +87,7 @@ const read = (id: string, over: Partial<BankMailSetting> = {}): BankMailSetting 
   expectMail: true,
   testState: "read",
   dkimVerified: true,
-  testReadMemo: "MW TP",
+  testReadMemo: "MW-F-C1-CT made-up test transfer",
   ...over,
 });
 
@@ -194,16 +200,20 @@ describe.each(["vi", "en"] as const)("setup step 4 (%s)", (locale) => {
     expect(invalid[0]![0]).toContain('name="sender"');
   });
 
-  it("shows the Gmail code once the address is added, or the wait for it", () => {
+  it("shows the Gmail code only after the address is said to be added", () => {
+    const start = render({ code: "482913771" });
+    expect(start).not.toContain("482 913 771");
+    expect(button(start, "onboarding.mail.forward.sent")).toBeDefined();
+    expect(button(start, "onboarding.mail.forward.confirm")).toBeUndefined();
     const waiting = render({ forwardingSent: true });
     expect(waiting).toContain(t("onboarding.mail.forward.waiting"));
     expect(button(waiting, "onboarding.mail.forward.sent")).toBeUndefined();
-    const html = render({ forwardingSent: true, code: "482 913 771" });
+    const html = render({ forwardingSent: true, code: "482913771" });
     expect(html).toContain(t("onboarding.mail.forward.code").replace("{code}", "482 913 771"));
     expect(button(html, "onboarding.mail.forward.confirm")).toBeDefined();
     const done = render({
       forwardingSent: true,
-      code: "482 913 771",
+      code: "482913771",
       done: { ...base.done, forwarding: true },
     });
     expect(done).not.toContain("482 913 771");
@@ -238,7 +248,7 @@ describe.each(["vi", "en"] as const)("setup step 4 (%s)", (locale) => {
     expect(html).not.toContain(t("onboarding.mail.result.title"));
   });
 
-  it("shows the result box when every account was read, with the memo as plain text", () => {
+  it("shows the result box when every account was read, with the recognised code", () => {
     const html = render({
       drafts: saved,
       current: "a1",
@@ -249,15 +259,27 @@ describe.each(["vi", "en"] as const)("setup step 4 (%s)", (locale) => {
       t("onboarding.mail.result.title"),
       "Vietcombank",
       "1111",
-      "&lt;img src=x&gt;",
       "2222",
-      "MW TP",
+      "MW-F-C1-CT",
       t("onboarding.mail.result.dkim"),
       t("onboarding.mail.result.valid"),
       t("onboarding.mail.result.saved"),
       t("onboarding.mail.result.savedValue"),
     ]);
-    expect(html).not.toContain("<img");
+    // Only the code of the account is shown, never the rest of the email text.
+    expect(html).not.toContain("made-up test transfer");
+    expect(html).not.toContain("img src");
     expect(button(html, "onboarding.mail.test.action")).toBeUndefined();
+  });
+});
+
+describe("artboard wording", () => {
+  it("keeps the English of the artboard and the approved Vietnamese consent line", () => {
+    expect(en["onboarding.mail.commit.done"]).toBe("You have committed");
+    expect(en["onboarding.mail.accounts.missing"]).toBe("incomplete");
+    expect(en["onboarding.sign.agreed"]).toBe("You have read and agreed");
+    expect(vi["onboarding.mail.commit.consent"]).toBe(
+      "Bấm cam kết nghĩa là bạn đồng ý để trợ lý nhận email ngân hàng được chuyển tiếp và đọc thông tin giao dịch.",
+    );
   });
 });

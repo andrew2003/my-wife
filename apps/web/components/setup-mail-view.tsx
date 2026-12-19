@@ -5,6 +5,7 @@ import {
   accountStatus,
   draftFilled,
   draftProblem,
+  groupedCode,
   OTHER_BANK,
   testRows,
   type AccountDraft,
@@ -248,7 +249,7 @@ function AccountsTask({ props, t }: { props: SetupMailViewProps; t: Translate })
 
 function ForwardingTask({ props, t }: { props: SetupMailViewProps; t: Translate }) {
   const done = props.done.forwarding;
-  const sent = props.forwardingSent || props.code !== null;
+  const sent = props.forwardingSent;
   return (
     <Task title={t("onboarding.mail.forward.title")} done={done}>
       <div className="setup-connect-info">
@@ -278,7 +279,7 @@ function ForwardingTask({ props, t }: { props: SetupMailViewProps; t: Translate 
           <span className="setup-connect-stage2-text">
             {props.code === null
               ? t("onboarding.mail.forward.waiting")
-              : t("onboarding.mail.forward.code", { code: props.code })}
+              : t("onboarding.mail.forward.code", { code: groupedCode(props.code) })}
           </span>
           {/* Stays when the code has expired, after the user may already have entered it. */}
           <button
@@ -350,9 +351,9 @@ function TestTask({ props, t }: { props: SetupMailViewProps; t: Translate }) {
             <ResultRow
               key={row.key}
               label={rowName(row, t)}
-              value={t(`onboarding.mail.result.${row.memo ? "row" : "rowNoMemo"}`, {
+              value={t(`onboarding.mail.result.${row.code ? "row" : "rowNoCode"}`, {
                 last4: row.last4,
-                memo: row.memo ?? "",
+                code: row.code ?? "",
               })}
             />
           ))}

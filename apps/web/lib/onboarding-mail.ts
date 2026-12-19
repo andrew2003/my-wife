@@ -20,7 +20,7 @@ import {
   type SaveBankMailSettingRequestSchema,
 } from "@my-wife/contracts";
 import type { z } from "zod";
-import type { OnboardingStep, SetupProgress } from "./onboarding";
+import { missingCount, type OnboardingStep, type SetupProgress } from "./onboarding";
 import { CONSENT_TEXT_VERSION } from "./privacy";
 
 /** First-time setup step 4 (bank mail): drafts of the accounts, checks and gateway calls. */
@@ -62,6 +62,9 @@ export interface Alert {
   key: string;
   field?: DraftField;
 }
+
+/** Keys of the tabs the user adds start with this. */
+export const ADDED_KEY = "added-";
 
 /** The kinds first-time setup asks for, in the order of the first two tabs. */
 const REQUIRED_KINDS = ["penalty_savings", "spending"] as const;
@@ -403,6 +406,38 @@ export interface MailDone {
   test: boolean;
 }
 
+/** Whether a tab added with "+ Add account" holds nothing and budget has not stored it. */
+function isEmptyExtra(d: AccountDraft): boolean {
+  const typed = [d.bankName, d.name, d.code, d.number, d.holder, d.sender, d.subject];
+  return d.id === null && d.key.startsWith(ADDED_KEY) && typed.every((v) => v.trim() === "");
+}
+
+/** The tabs after the one of `left` is left: an unused extra tab goes, having no delete control. */
+export function dropEmptyTab(drafts: readonly AccountDraft[], left: string): AccountDraft[] {
+  return drafts.filter((d) => d.key !== left || !isEmptyExtra(d));
+}
+
+const hasOpenTab = (drafts: readonly AccountDraft[] | undefined) =>
+  drafts?.some((d) => !draftFilled(d)) ?? false;
+
+/** The rings as drawn: the accounts task also waits for every listed tab to be complete. */
+export function tasksDone(
+  items: SetupProgress["items"],
+  drafts: readonly AccountDraft[] | undefined,
+): MailDone {
+  const done = mailDone(items);
+  return { ...done, accounts: done.accounts && !hasOpenTab(drafts) };
+}
+
+/** The required items left in step 4, with the accounts task reopened by an incomplete tab. */
+export function itemsLeft(
+  missing: readonly OnboardingStep[],
+  drafts: readonly AccountDraft[] | undefined,
+): number {
+  const reopened = hasOpenTab(drafts) && !missing.includes("bank_accounts");
+  return missingCount(4, missing) + (reopened ? 1 : 0);
+}
+
 /** The rings of the four tasks. */
 export function mailDone(items: SetupProgress["items"]): MailDone {
   const done = (step: OnboardingStep) =>
@@ -415,6 +450,23 @@ export function mailDone(items: SetupProgress["items"]): MailDone {
   };
 }
 
+/**
+ * The funding code of the account as recognised in the memo of the test mail. Banks change case
+ * and drop or replace the separators. The memo is untrusted email text, so only the issued code
+ * itself is ever shown.
+ */
+export function recognisedCode(memo: string | undefined, fundingCode: string): string | undefined {
+  const parts = fundingCode.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  if (!memo || parts.length === 0) return undefined;
+  const pattern = `(?<![A-Za-z0-9])${parts.join("[^A-Za-z0-9]?")}(?![A-Za-z0-9])`;
+  return new RegExp(pattern, "i").test(memo) ? fundingCode : undefined;
+}
+
+/** A confirmation code of digits only, in groups of three from the right. */
+export function groupedCode(code: string): string {
+  return /^\d+$/.test(code) ? code.replace(/\B(?=(\d{3})+$)/g, " ") : code;
+}
+
 export interface TestRow {
   key: string;
   kind: AccountKind;
@@ -422,8 +474,8 @@ export interface TestRow {
   last4: string;
   state: BankMailTestState;
   hint?: BankMailTestHint;
-  /** Untrusted email text; shown as plain text only. */
-  memo?: string;
+  /** The account's funding code, when the memo of the test mail carries it. */
+  code?: string;
   dkim: boolean;
 }
 
@@ -435,6 +487,7 @@ export function testRows(
   return drafts.flatMap((d) => {
     if (!d.id) return [];
     const s = settings.find((x) => x.bankAccountId === d.id);
+    const code = recognisedCode(s?.testReadMemo, d.fundingCode);
     return [
       {
         key: d.key,
@@ -443,7 +496,7 @@ export function testRows(
         last4: d.maskedNumber.slice(-4),
         state: s?.testState ?? "never_tested",
         ...(s?.testHint ? { hint: s.testHint } : {}),
-        ...(s?.testReadMemo ? { memo: s.testReadMemo } : {}),
+        ...(code ? { code } : {}),
         dkim: s?.dkimVerified === true,
       },
     ];

@@ -19,6 +19,7 @@ import {
   type SetupProgress,
 } from "../lib/onboarding";
 import { formatVnd } from "../lib/money-input";
+import { itemsLeft } from "../lib/onboarding-mail";
 import { readCalendarReturn } from "../lib/onboarding-connect";
 import { LOCALE_COOKIE } from "../lib/session";
 import type { Mode } from "../lib/theme";
@@ -184,7 +185,11 @@ export function OnboardingWizard(props: {
       }
       step={step}
       done={doneSteps(progress?.items ?? [])}
-      missingLeft={missingCount(step, progress?.missing ?? [])}
+      missingLeft={
+        step === 4
+          ? itemsLeft(progress?.missing ?? [], mail.drafts)
+          : missingCount(step, progress?.missing ?? [])
+      }
       form={form}
       placeholders={{
         cycleTotal: defaultTotal === null ? "" : formatVnd(defaultTotal),
