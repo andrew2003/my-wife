@@ -4,6 +4,7 @@ import {
   CommandRouteErrorResponseSchema,
   CustomCommandMutationResponseSchema,
   ListCustomCommandsResponseSchema,
+  ListCommandDefinitionsResponseSchema,
   ListSystemCommandsResponseSchema,
   SETTINGS,
 } from "@my-wife/contracts";
@@ -229,5 +230,23 @@ describe("failed settings reads never overwrite commands", () => {
       async () => new Response("{}", { status: 503 }),
     );
     await expect(read("u1")).rejects.toThrow();
+  });
+});
+
+describe("GET /commands/definitions (B-106)", () => {
+  it("lists built-ins and the user's own commands in registry order", async () => {
+    const app = await start(fakeIdentity());
+    await app.inject({ method: "POST", url: "/commands/custom", payload: eli5 });
+    const res = await app.inject({ method: "GET", url: "/commands/definitions" });
+    const body = ListCommandDefinitionsResponseSchema.parse(res.json());
+    const names = body.data.commands.map((c) => c.name);
+    expect(names).toContain("help");
+    expect(names).toContain("eli5");
+    expect(names.indexOf("help")).toBeLessThan(names.indexOf("eli5"));
+    expect(body.data.commands.find((c) => c.name === "help")).toMatchObject({
+      builtin: true,
+      enabled: true,
+      descriptionKey: "commands.desc.help",
+    });
   });
 });
