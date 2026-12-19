@@ -99,23 +99,29 @@ const EXERCISE: Text = { vi: "Tập thể dục", en: "Exercise" };
 const EXERCISE_TIME = "17:30";
 const EXERCISE_LEAD_MINUTES = 10;
 const WAKE_FAULT_WEIGHT = 1;
+/** Every card but wake-up shows no grace on the artboard. */
+const NO_GRACE = { commit: { graceMinutes: 0 } };
 const MEAL_TIMES = { lunch: "12:00", dinner: "19:00" } as const;
 
 /**
  * Gives the routine cards their artboard values through the schedule routes: the starter routines
- * are seeded on the first read, then lunch and dinner times, the wake fault weight and the
- * user's Exercise routine (created at remind, then lowered to off) are set. Idempotent.
+ * are seeded on the first read and breakfast, which the artboard does not draw, is deleted. Then
+ * lunch and dinner times, the wake fault weight, no grace for the other cards and the user's
+ * Exercise routine (created at remind, then lowered to off) are set. Idempotent.
  */
 export async function seedDemoRoutineCards(deps: {
   scheduleUrl: string;
   userId: string;
   locale: "vi" | "en";
 }): Promise<void> {
-  const headers = { "x-user-id": deps.userId, "content-type": "application/json" };
   const call = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
     const res = await fetch(`${deps.scheduleUrl}${path}`, {
       method,
-      headers,
+      // A JSON content type with no body (DELETE) is refused by the server.
+      headers: {
+        "x-user-id": deps.userId,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!res.ok) throw new Error(`demo seed: ${method} ${path} ${res.status}`);
@@ -124,11 +130,15 @@ export async function seedDemoRoutineCards(deps: {
   type Card = { id: string; name: string | null; kind: string; time: string; leadMinutes: number };
   const list = () => call<{ routines: Card[] }>("GET", "/routines").then((d) => d.routines);
   const cards = await list();
+  if (cards.some((c) => c.id === "breakfast")) await call("DELETE", "/routines/breakfast");
   for (const [id, time] of Object.entries(MEAL_TIMES)) {
     if (cards.find((c) => c.id === id)?.time !== time)
       await call("PUT", `/routines/${id}`, { time });
   }
   await call("PUT", "/routines/wake", { commit: { faultWeight: WAKE_FAULT_WEIGHT } });
+  for (const id of ["sleep", ...Object.keys(MEAL_TIMES)]) {
+    await call("PUT", `/routines/${id}`, NO_GRACE);
+  }
   if (!cards.some((c) => c.kind === "custom")) {
     const created = await call<{ routine: Card }>("POST", "/routines", {
       name: EXERCISE[deps.locale],
@@ -136,7 +146,7 @@ export async function seedDemoRoutineCards(deps: {
       level: "remind",
     });
     const id = created.routine.id;
-    await call("PUT", `/routines/${id}`, { leadMinutes: EXERCISE_LEAD_MINUTES });
+    await call("PUT", `/routines/${id}`, { leadMinutes: EXERCISE_LEAD_MINUTES, ...NO_GRACE });
     await call("POST", "/routines/level-changes", { routineId: id, from: "remind", to: "off" });
   }
 }

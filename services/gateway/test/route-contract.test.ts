@@ -116,6 +116,11 @@ import {
   CalendarStatusResponseSchema,
   CurrentWeekResponseSchema,
   CancelRoutineLevelChangeResponseSchema,
+  CreateRoutineRequestSchema,
+  CreateRoutineResponseSchema,
+  UpdateRoutineRequestSchema,
+  UpdateRoutineResponseSchema,
+  DeleteRoutineResponseSchema,
   ChangeRoutineLevelRequestSchema,
   ChangeRoutineLevelResponseSchema,
   ListRoutinesResponseSchema,
@@ -498,6 +503,27 @@ const ruleTermsView = {
     deductionOrder: ["44444444-4444-4444-8444-444444444444"],
     unlock: { kind: "maturity_date", date: "2027-03-31" },
   },
+};
+
+const customRoutine = {
+  id: "custom_0123456789ab",
+  kind: "custom",
+  name: "Exercise",
+  time: "17:30",
+  leadMinutes: 10,
+  level: "off",
+  commit: { method: "button", graceMinutes: 0, faultWeight: 1 },
+  pendingChange: null,
+  week: [
+    "2026-11-23",
+    "2026-11-24",
+    "2026-11-25",
+    "2026-11-26",
+    "2026-11-27",
+    "2026-11-28",
+    "2026-11-29",
+  ].map((date) => ({ date, mark: "none" })),
+  streak: 0,
 };
 
 const WEB_ROUTES: WebRoute[] = [
@@ -1762,6 +1788,28 @@ const WEB_ROUTES: WebRoute[] = [
     }),
     request: { schema: RecordRoutineCheckinRequestSchema, body: { routineId: "lunch" } },
   },
+  {
+    ...r("POST", "/api/routines", "schedule", CreateRoutineResponseSchema, {
+      routine: customRoutine,
+    }),
+    request: {
+      schema: CreateRoutineRequestSchema,
+      body: { name: "Exercise", time: "17:30", level: "remind" },
+    },
+  },
+  {
+    ...r("PUT", "/api/routines/:id", "schedule", UpdateRoutineResponseSchema, {
+      routine: customRoutine,
+    }),
+    request: {
+      schema: UpdateRoutineRequestSchema,
+      body: { time: "17:30", leadMinutes: 10, commit: { graceMinutes: 0 } },
+    },
+  },
+  r("DELETE", "/api/routines/:id", "schedule", DeleteRoutineResponseSchema, {
+    deleted: false,
+    pendingChange: { to: "off", effectiveFrom: "2026-11-29T17:00:00.000Z" },
+  }),
 ];
 
 /**

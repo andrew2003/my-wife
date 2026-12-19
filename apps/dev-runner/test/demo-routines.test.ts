@@ -100,6 +100,21 @@ describe("demo seed of the Routines artboard", () => {
     await runner?.stop();
   });
 
+  it("lists the cards in the canvas order, breakfast deleted", () => {
+    expect(order.map((id) => cards[id]!.name ?? id)).toEqual([
+      "wake",
+      "sleep",
+      "lunch",
+      "dinner",
+      "Exercise",
+    ]);
+  });
+
+  it("gives bedtime, the meals and Exercise no grace", () => {
+    const grace = order.slice(1).map((id) => cards[id]!.commit.graceMinutes);
+    expect(grace).toEqual([0, 0, 0, 0]);
+  });
+
   const marks = (id: string) => cards[id]!.week.map((d) => d.mark);
 
   it("puts wake-up at commit with a photo challenge, 15 minutes of grace and weight 1", () => {

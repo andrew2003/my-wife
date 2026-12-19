@@ -6,7 +6,9 @@ import {
   UpdateRoutineResponseSchema,
   type EventEnvelope,
 } from "@my-wife/contracts";
-import { createApp } from "../src/index";
+import { createApp, createMemoryRoutineStore } from "../src/index";
+import { overlayRoutineSettings } from "../src/routine-defs";
+import { buildStarterRoutines, effectiveLevel } from "../src/routines";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const H = { "x-user-id": "u1" };
@@ -14,13 +16,18 @@ const H2 = { "x-user-id": "u2" };
 // 2026-11-25 is a Wednesday; the default week starts on Monday, so next week starts 2026-11-30.
 const NEXT_WEEK = "2026-11-29T17:00:00.000Z";
 
-async function setup(settings: Record<string, unknown> = {}, nowIso = "2026-11-25T03:00:00.000Z") {
+async function setup(
+  settings: Record<string, unknown> = {},
+  nowIso = "2026-11-25T03:00:00.000Z",
+  routineStore = createMemoryRoutineStore(),
+) {
   const events: EventEnvelope[] = [];
   let clock = nowIso;
   const app = await createApp(config, {
     publish: (e: EventEnvelope) => void events.push(e),
     readSettings: async () => settings,
     now: () => new Date(clock),
+    routineStore,
   });
   const list = async (headers = H, at?: string) =>
     (
@@ -220,13 +227,247 @@ describe("delete", () => {
     expect(later.find((r) => r.id === id)).toMatchObject({ level: "commit", pendingChange: null });
   });
 
-  it("refuses to delete a starter routine and an unknown one", async () => {
+  it("returns 404 for an unknown routine", async () => {
     const { app } = await setup();
-    const starter = await app.inject({ method: "DELETE", url: "/routines/wake", headers: H });
-    expect(starter.statusCode).toBe(409);
-    expect(starter.json().error.code).toBe("schedule.starter_routine");
     const none = await app.inject({ method: "DELETE", url: "/routines/nope", headers: H });
     expect(none.statusCode).toBe(404);
+  });
+});
+
+describe("delete a starter routine", () => {
+  const starter = (id: string, level: "off" | "commit") =>
+    ({ id, kind: id === "wake" ? "wake" : "meal", level }) as const;
+
+  it("hides one below commit at once and does not seed it again", async () => {
+    const { app, list } = await setup();
+    await list();
+    const res = await app.inject({ method: "DELETE", url: "/routines/breakfast", headers: H });
+    expect(res.statusCode).toBe(200);
+    expect(DeleteRoutineResponseSchema.parse(res.json())).toEqual({
+      ok: true,
+      data: { deleted: true, pendingChange: null },
+    });
+    expect((await list()).map((r) => r.id)).not.toContain("breakfast");
+    expect((await list(H, NEXT_WEEK)).map((r) => r.id)).not.toContain("breakfast");
+    // The other user keeps the routine.
+    expect((await list(H2)).map((r) => r.id)).toContain("breakfast");
+  });
+
+  it("is not seeded again when every starter is deleted", async () => {
+    const { app, list } = await setup();
+    for (const r of await list()) {
+      await app.inject({ method: "DELETE", url: `/routines/${r.id}`, headers: H });
+    }
+    expect(await list()).toEqual([]);
+  });
+
+  it("answers 404 for changes to a deleted starter", async () => {
+    const { app, events, list } = await setup();
+    await list();
+    await app.inject({ method: "DELETE", url: "/routines/breakfast", headers: H });
+    const calls = [
+      { method: "DELETE" as const, url: "/routines/breakfast" },
+      { method: "PUT" as const, url: "/routines/breakfast", payload: { time: "07:00" } },
+      {
+        method: "POST" as const,
+        url: "/routines/level-changes",
+        payload: { routineId: "breakfast", from: "off", to: "commit" },
+      },
+    ];
+    for (const call of calls) {
+      expect((await app.inject({ ...call, headers: H })).statusCode).toBe(404);
+    }
+    expect(events).toEqual([]);
+  });
+
+  it("puts its level at off and keeps its other settings", () => {
+    const def = {
+      userId: "u1",
+      id: "breakfast",
+      kind: "meal" as const,
+      name: null,
+      time: "07:00",
+      leadMinutes: 0,
+      level: "track" as const,
+      commit: { method: "button" as const, graceMinutes: 5, faultWeight: 2 },
+      window: { from: "07:00", to: "08:30", durationMinutes: 20 },
+      deleteFrom: "2026-11-25T03:00:00.000Z",
+    };
+    const raw = overlayRoutineSettings(
+      { "routine.meals.level": "track" },
+      [def],
+      new Date("2026-11-25T03:00:00.000Z"),
+    );
+    expect(buildStarterRoutines(raw).find((r) => r.id === "breakfast")!.level).toBe("off");
+    expect(buildStarterRoutines(raw).find((r) => r.id === "lunch")!.level).toBe("track");
+    expect(raw["routine.meal.breakfast_window"]).toEqual(def.window);
+    expect(raw["routine.commit.breakfast"]).toEqual({
+      method: "button",
+      grace_minutes: 5,
+      fault_weight: 2,
+    });
+  });
+
+  it("keeps a committed one until next week, then hides it and holds it at off", async () => {
+    const store = createMemoryRoutineStore();
+    const { app, list, setNow } = await setup({ "routine.wake.level": "commit" }, undefined, store);
+    await list();
+    const res = await app.inject({ method: "DELETE", url: "/routines/wake", headers: H });
+    expect(res.json().data).toEqual({
+      deleted: false,
+      pendingChange: { to: "off", effectiveFrom: NEXT_WEEK },
+    });
+    const card = (await list()).find((r) => r.id === "wake")!;
+    expect(card).toMatchObject({ level: "commit", pendingChange: { to: "off" } });
+    // The level in force follows the instant asked for, whatever the settings still say.
+    const level = (at: string) =>
+      effectiveLevel(store, "u1", starter("wake", "commit"), new Date(at));
+    expect(level("2026-11-29T16:59:59.000Z")).toBe("commit");
+    expect(level(NEXT_WEEK)).toBe("off");
+    setNow(NEXT_WEEK);
+    expect((await list()).map((r) => r.id)).not.toContain("wake");
+    expect(level(NEXT_WEEK)).toBe("off");
+  });
+
+  it("keeps a committed one when the deletion is cancelled", async () => {
+    const { app, list } = await setup({ "routine.wake.level": "commit" });
+    await list();
+    await app.inject({ method: "DELETE", url: "/routines/wake", headers: H });
+    const cancel = await app.inject({
+      method: "DELETE",
+      url: "/routines/level-changes/wake",
+      headers: H,
+    });
+    expect(cancel.statusCode).toBe(200);
+    expect((await list(H, NEXT_WEEK)).find((r) => r.id === "wake")).toMatchObject({
+      level: "commit",
+      pendingChange: null,
+    });
+  });
+
+  it("drops the deletion when the user picks another level while it is pending", async () => {
+    const { app, list } = await setup({ "routine.wake.level": "commit" });
+    await list();
+    await app.inject({ method: "DELETE", url: "/routines/wake", headers: H });
+    await app.inject({
+      method: "POST",
+      url: "/routines/level-changes",
+      headers: H,
+      payload: { routineId: "wake", from: "commit", to: "track" },
+    });
+    expect((await list(H, NEXT_WEEK)).map((r) => r.id)).toContain("wake");
+  });
+
+  it("stays a deletion when off is chosen again while it is pending", async () => {
+    const { app, list } = await setup({ "routine.wake.level": "commit" });
+    await list();
+    await app.inject({ method: "DELETE", url: "/routines/wake", headers: H });
+    await app.inject({
+      method: "POST",
+      url: "/routines/level-changes",
+      headers: H,
+      payload: { routineId: "wake", from: "commit", to: "off" },
+    });
+    expect((await list(H, NEXT_WEEK)).map((r) => r.id)).not.toContain("wake");
+  });
+});
+
+describe("delete a starter whose saved level changed after seeding", () => {
+  /** What the web does: saves the level in the settings, then reports the change. */
+  async function seeded(seedLevel: string) {
+    const settings: Record<string, unknown> = { "routine.wake.level": seedLevel };
+    const ctx = await setup(settings);
+    await ctx.list();
+    const change = async (from: string, to: string) => {
+      settings["routine.wake.level"] = to;
+      await ctx.app.inject({
+        method: "POST",
+        url: "/routines/level-changes",
+        headers: H,
+        payload: { routineId: "wake", from, to },
+      });
+    };
+    const remove = async () =>
+      (await ctx.app.inject({ method: "DELETE", url: "/routines/wake", headers: H })).json().data;
+    const cancel = () =>
+      ctx.app.inject({ method: "DELETE", url: "/routines/level-changes/wake", headers: H });
+    const wake = async (at?: string) => (await ctx.list(H, at)).find((r) => r.id === "wake");
+    return { ...ctx, change, remove, cancel, wake };
+  }
+  const pendingOff = { deleted: false, pendingChange: { to: "off", effectiveFrom: NEXT_WEEK } };
+
+  it("waits for next week when seeded below commit and raised since", async () => {
+    const { change, remove, wake } = await seeded("remind");
+    await change("remind", "commit");
+    expect(await remove()).toEqual(pendingOff);
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: { to: "off" } });
+  });
+
+  it("goes at once when seeded at commit and the lowering has taken effect", async () => {
+    const { change, remove, wake, setNow } = await seeded("commit");
+    await change("commit", "track");
+    setNow(NEXT_WEEK);
+    expect(await remove()).toEqual({ deleted: true, pendingChange: null });
+    expect(await wake()).toBeUndefined();
+  });
+
+  it("waits for next week while that lowering is still pending", async () => {
+    const { change, remove, wake } = await seeded("commit");
+    await change("commit", "track");
+    expect(await remove()).toEqual(pendingOff);
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: { to: "off" } });
+  });
+
+  it("stays at commit when the deletion of a pending lowering is cancelled", async () => {
+    const { change, remove, cancel, wake } = await seeded("commit");
+    await change("commit", "track");
+    await remove();
+    expect((await cancel()).statusCode).toBe(200);
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: null });
+  });
+
+  it("stays at commit after a cancelled lowering, then a cancelled deletion", async () => {
+    const { change, remove, cancel, wake } = await seeded("commit");
+    await change("commit", "track");
+    await cancel();
+    expect(await remove()).toEqual(pendingOff);
+    await cancel();
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: null });
+    expect(await wake(NEXT_WEEK)).toMatchObject({ level: "commit" });
+    // And once more: nothing is lost by repeating it.
+    expect(await remove()).toEqual(pendingOff);
+    await cancel();
+    expect(await wake()).toMatchObject({ level: "commit" });
+  });
+
+  it("follows a level saved after the cancellations", async () => {
+    const { change, remove, cancel, wake } = await seeded("commit");
+    await change("commit", "track");
+    await cancel();
+    await remove();
+    await cancel();
+    await change("commit", "commit");
+    expect(await wake()).toMatchObject({ level: "commit", pendingChange: null });
+    await change("commit", "remind");
+    expect(await wake(NEXT_WEEK)).toMatchObject({ level: "remind" });
+  });
+});
+
+describe("order of the list", () => {
+  it("is wake up, go to bed, the meals, then own routines as created", async () => {
+    const { list, create } = await setup();
+    await create({ name: "Exercise", time: "05:00", level: "track" });
+    await create({ name: "Reading", time: "04:00", level: "track" });
+    const rows = await list();
+    expect(rows.map((r) => r.name ?? r.id)).toEqual([
+      "wake",
+      "sleep",
+      "breakfast",
+      "lunch",
+      "dinner",
+      "Exercise",
+      "Reading",
+    ]);
   });
 });
 
