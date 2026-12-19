@@ -56,9 +56,17 @@ test("identity receives the Google sign-in settings", () => {
 
 test("only identity and sync (calendar link, ADR 0067) receive the Google client secret", () => {
   const services = config(BASE, signIn);
-  for (const [name, service] of Object.entries(services)) {
-    if (name === "identity" || name === "sync") continue;
-    assert.equal(service.environment?.GOOGLE_CLIENT_SECRET, undefined, name);
+  const receivers = Object.entries(services)
+    .filter(([, service]) => service.environment?.GOOGLE_CLIENT_SECRET !== undefined)
+    .map(([name]) => name)
+    .sort();
+  assert.deepEqual(receivers, ["identity", "sync"]);
+  for (const name of receivers) {
+    assert.equal(
+      services[name].environment.GOOGLE_CLIENT_SECRET,
+      signIn.GOOGLE_CLIENT_SECRET,
+      name,
+    );
   }
 });
 
