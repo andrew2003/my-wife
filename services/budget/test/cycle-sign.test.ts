@@ -86,6 +86,7 @@ async function setup() {
     memo: string,
     amountVnd: number,
     direction: "in" | "out" = "in",
+    counterparty: string | null = null,
   ) =>
     app.onReceiptParsed({
       id: `ev-${ref}`,
@@ -100,7 +101,7 @@ async function setup() {
         direction,
         amountVnd,
         currency: "VND",
-        counterparty: null,
+        counterparty,
         memo,
         occurredAt: clock.at.toISOString(),
         source: "email",
@@ -504,7 +505,7 @@ describe("a next-cycle code that arrived before the signature and is delivered a
     return { ...s, next, into, out };
   }
 
-  it("keeps a booked transfer as it is and publishes what is still owed", async () => {
+  it("counts a booked transfer once and publishes what is still owed", async () => {
     const s = await unsigned();
     await s.out();
     s.fail.type = "txn.recorded";
@@ -513,7 +514,7 @@ describe("a next-cycle code that arrived before the signature and is delivered a
     await s.sign(s.next.cycle.id, "c2");
     s.fail.type = "";
     await s.into();
-    expect(s.record().fundings).toEqual([]);
+    expect(s.record().fundings.map((f) => f.bankTransactionRef)).toEqual(["IN"]);
     expect(s.record().transactions).toHaveLength(2);
     expect(s.record().transactions.every((t) => t.announced)).toBe(true);
     expect(s.types().filter((t) => t === "txn.recorded")).toHaveLength(2);
@@ -531,5 +532,212 @@ describe("a next-cycle code that arrived before the signature and is delivered a
     expect(s.record().transactions).toEqual([]);
     expect(s.record().pendingLegs).toEqual([]);
     expect(s.record().fundings[0]).toMatchObject({ sourceLegRef: "OUT" });
+  });
+});
+
+describe("money that arrived before the signature (#1340)", () => {
+  const AMOUNT = 100_000;
+
+  async function early() {
+    const s = await setup();
+    const next = await s.running();
+    const target = s.record().accounts.find((a) => a.id === next.categories[0]!.bankAccountId)!;
+    const source = s.record().accounts.find((a) => a.id !== target.id)!;
+    const memo = `MW-F-C02-${target.code}`;
+    const into = (ref = "IN") => s.receipt(ref, target.code, memo, AMOUNT);
+    const out = (ref = "OUT", note = memo) => s.receipt(ref, source.code, note, AMOUNT, "out");
+    const overview = async () => (await s.get("/budget/overview")).data;
+    const funded = () => s.record().audit.filter((a) => a.action === "account_funded");
+    return { ...s, next, target, source, memo, into, out, overview, funded };
+  }
+  type Early = Awaited<ReturnType<typeof early>>;
+
+  const ARRIVALS: {
+    name: string;
+    arrive: (s: Early) => Promise<void>;
+    booked: number;
+    sourceLegRef?: string;
+  }[] = [
+    { name: "held as a leg", arrive: async (s) => s.into(), booked: 0 },
+    {
+      name: "held, then delivered twice",
+      arrive: async (s) => {
+        await s.into();
+        await s.into();
+      },
+      booked: 0,
+    },
+    {
+      name: "booked as a transfer, sending leg first",
+      arrive: async (s) => {
+        await s.out();
+        await s.into();
+      },
+      booked: 2,
+      sourceLegRef: "OUT",
+    },
+    {
+      name: "booked as a transfer, money first",
+      arrive: async (s) => {
+        await s.into();
+        await s.out();
+      },
+      booked: 2,
+      sourceLegRef: "OUT",
+    },
+    {
+      name: "kept while the running cycle is closing",
+      arrive: async (s) => {
+        s.record().cycle.state = "closing";
+        await s.into();
+        expect(s.record().heldReceipts).toHaveLength(1);
+      },
+      booked: 0,
+    },
+    {
+      name: "sending leg held, money kept while the running cycle is closing",
+      arrive: async (s) => {
+        await s.out();
+        s.record().cycle.state = "closing";
+        await s.into();
+      },
+      booked: 0,
+      sourceLegRef: "OUT",
+    },
+  ];
+
+  it.each(ARRIVALS)("counts once when the cycle is signed: $name", async (c) => {
+    const s = await early();
+    await c.arrive(s);
+    const before = await s.overview();
+    const transactions = structuredClone(s.record().transactions);
+    expect(transactions).toHaveLength(c.booked);
+    expect(s.record().fundings).toEqual([]);
+
+    await s.sign(s.next.cycle.id, "c2");
+    expect(s.record().fundings).toHaveLength(1);
+    const after = await s.overview();
+    // A repeated end call, a repeated run and a redelivery change nothing.
+    await s.end(s.next.cycle.id, "c2");
+    await s.app.runDueCycleCloses(s.clock.at);
+    await s.into();
+
+    expect(s.record().fundings).toHaveLength(1);
+    expect(s.record().fundings[0]).toMatchObject({
+      bankTransactionRef: "IN",
+      cycleId: s.next.cycle.id,
+      bankAccountId: s.target.id,
+      amountVnd: AMOUNT,
+      fundingCode: s.memo,
+    });
+    expect(s.record().fundings[0]!.sourceLegRef).toBe(c.sourceLegRef);
+    expect(s.record().transactions).toEqual(transactions);
+    expect(s.record().pendingLegs).toEqual([]);
+    expect(s.funded()).toHaveLength(1);
+    const booked = transactions.find((t) => t.bankTransactionRef === "IN");
+    expect(s.funded()[0]!.detail.bookedTransactionId).toBe(booked?.id);
+
+    expect(after.categories).toEqual(before.categories);
+    expect(after.transactions).toEqual(before.transactions);
+    expect(after).toMatchObject({
+      cycleSpentVnd: before.cycleSpentVnd,
+      cycleInVnd: before.cycleInVnd,
+    });
+    expect(s.record().overspends).toEqual([]);
+    expect(s.record().penaltyDebts).toEqual([]);
+  });
+
+  it("counts when the signature is learned from the event alone", async () => {
+    const s = await early();
+    await s.into();
+    await s.app.onContractSigned({
+      id: "signed",
+      type: "contract.signed",
+      occurredAt: s.clock.at.toISOString(),
+      userId: "u1",
+      schemaVersion: 1,
+      payload: { contractId: "c2", cycleId: s.next.cycle.id },
+    } as unknown as EventEnvelope);
+    expect(s.record().fundings.map((f) => f.bankTransactionRef)).toEqual(["IN"]);
+  });
+
+  it("is picked up by a later run when the signing call did not finish", async () => {
+    const s = await early();
+    await s.into();
+    await s.store.recordSignedContract("u1", "c2", s.next.cycle.id, s.clock.at.toISOString());
+    await s.app.runDueCycleCloses(s.clock.at);
+    expect(s.record().fundings.map((f) => f.bankTransactionRef)).toEqual(["IN"]);
+  });
+
+  it("leaves a second sending payment of the same amount out of the funding", async () => {
+    const s = await early();
+    await s.out();
+    await s.into();
+    await s.sign(s.next.cycle.id, "c2");
+    await s.out("OTHER", "rent");
+    expect(s.record().fundings[0]!.sourceLegRef).toBe("OUT");
+    expect(s.record().pendingLegs.map((l) => l.bankTransactionRef)).toEqual(["OTHER"]);
+  });
+
+  it("opens the next cycle with it once, after the close", async () => {
+    const s = await early();
+    const owed = (await s.get("/budget/funding?cycle=next")).data.accounts.filter(
+      (a: { requiredVnd: number }) => a.requiredVnd > 0,
+    ) as { code: string; requiredVnd: number; memo: string }[];
+    for (const [i, row] of owed.entries()) {
+      await s.receipt(`E${i}`, row.code, row.memo, row.requiredVnd);
+    }
+    await s.sign(s.next.cycle.id, "c2");
+    s.clock.at = AFTER;
+    await s.app.runDueCycleCloses(AFTER);
+    await s.app.runDueCycleCloses(AFTER);
+    expect(s.record().cycle).toMatchObject({ id: s.next.cycle.id, state: "running" });
+    expect(s.types().filter((t) => t === "cycle.opened")).toHaveLength(1);
+    expect(s.record().fundings).toHaveLength(owed.length);
+    expect((await s.overview()).cycleInVnd).toBe(owed.reduce((sum, r) => sum + r.requiredVnd, 0));
+  });
+
+  it("is not taken as a refund of the running cycle", async () => {
+    const s = await early();
+    const category = s.record().categories[0]!;
+    const paying = s.record().accounts.find((a) => a.id === category.bankAccountId)!;
+    await s.receipt("BUY", paying.code, category.shortCode, AMOUNT, "out", "SHOP");
+    const before = await s.overview();
+    await s.receipt("IN", s.target.code, s.memo, AMOUNT, "in", "SHOP");
+    expect((await s.overview()).categories).toEqual(before.categories);
+    expect(s.record().transactions.map((t) => t.bankTransactionRef)).toEqual(["BUY"]);
+    await s.sign(s.next.cycle.id, "c2");
+    expect(s.record().fundings.map((f) => f.bankTransactionRef)).toEqual(["IN"]);
+  });
+
+  it.each([
+    ["another cycle's code", "MW-F-C09-", AMOUNT, "in"],
+    ["no code", "salary ", AMOUNT, "in"],
+    ["money going out", "MW-F-C02-", AMOUNT, "out"],
+  ] as const)("does not count %s", async (_name, prefix, amount, direction) => {
+    const s = await early();
+    await s.receipt("X", s.target.code, `${prefix}${s.target.code}`, amount, direction);
+    await s.sign(s.next.cycle.id, "c2");
+    expect(s.record().fundings).toEqual([]);
+  });
+
+  it("counts for a first cycle signed after the money arrived", async () => {
+    const s = await setup();
+    s.confirm();
+    const cycleId = s.record().cycle.id;
+    const { accounts, categories } = s.record();
+    const owed = accounts.flatMap((account) => {
+      const requiredVnd = categories
+        .filter((c) => c.bankAccountId === account.id)
+        .reduce((sum, c) => sum + c.cycleLimitVnd, 0);
+      const memo = `MW-F-C01-${account.code}`;
+      return requiredVnd > 0 ? [{ code: account.code, requiredVnd, memo }] : [];
+    });
+    for (const [i, row] of owed.entries()) {
+      await s.receipt(`E${i}`, row.code, row.memo, row.requiredVnd);
+    }
+    await s.sign(cycleId, "c1");
+    expect(s.record().cycle.state).toBe("running");
+    expect(s.record().fundings).toHaveLength(owed.length);
   });
 });

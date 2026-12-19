@@ -3,6 +3,7 @@
  * a refund naming the bank reference of the purchase, and linked to it once that is booked, so the
  * category is restored. Integer VND only.
  */
+import { isNextCycleMoney } from "./early-funding";
 import type { AnomalyRecord } from "./unknown-spend";
 import type { SampleBudgetRecord } from "./onboarding";
 import { findRefundOriginal, splitRefund, type RefundCandidate } from "./refunds";
@@ -124,7 +125,7 @@ export function netHeldReversals(
   // A cycle that is no longer running takes only the purchases of its own cycle (spec 10, #1082).
   if (record.cycle.state !== "running" && purchase.cycleId !== record.cycle.id) return;
   const held = record.pendingLegs
-    .filter((l) => l.direction === "in" && l.amountVnd > 0)
+    .filter((l) => l.direction === "in" && l.amountVnd > 0 && !isNextCycleMoney(record, l))
     .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
   for (const leg of held) {
     const found = findRefundOriginal(

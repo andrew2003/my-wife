@@ -6,6 +6,7 @@
  */
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { createCycleApprover } from "./approval";
+import { claimEarlyFundings, owedEarlyFundings } from "./early-funding";
 import { announceOpened, openWhenFunded } from "./funding";
 import { nextDraftView } from "./next-cycle-sheet";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
@@ -51,6 +52,8 @@ export interface CycleSigningDeps {
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
   readRuleTerms?: (userId: string, cycle: "current" | "next") => Promise<CheckedRuleTerms>;
   warn?: (message: string, fields: Record<string, unknown>) => void;
+  /** Runs after money was recorded as funding, as it changes what the accounts should hold. */
+  onClaimed?: (userId: string) => Promise<unknown>;
 }
 
 export function createCycleSigning(deps: CycleSigningDeps) {
@@ -98,7 +101,13 @@ export function createCycleSigning(deps: CycleSigningDeps) {
     }
   }
 
+  /** Money that arrived before the signature counts now (MW-550). */
+  async function claim(userId: string): Promise<void> {
+    if (await claimEarlyFundings(deps, userId)) await deps.onClaimed?.(userId);
+  }
+
   async function settleNow(userId: string): Promise<void> {
+    await claim(userId);
     const record = await deps.store.find(userId);
     if (!record) return;
     const { cycle, nextDraft } = record;
@@ -124,6 +133,8 @@ export function createCycleSigning(deps: CycleSigningDeps) {
         return;
       }
     }
+    // The approval may just have made the cycle await its money.
+    await claim(userId);
     const after = await deps.store.find(userId);
     if (!after?.fundings.some((f) => f.cycleId === after.cycle.id)) return;
     // Money sent early (Q-CB) may already cover the approved cycle.
@@ -143,6 +154,12 @@ export function createCycleSigning(deps: CycleSigningDeps) {
       if (tails.get(userId) === tail) tails.delete(userId);
     });
     return next;
+  }
+
+  /** Settles only when a receipt that was just kept turns out to be owed as funding. */
+  async function settleEarly(userId: string): Promise<void> {
+    const record = await deps.store.find(userId);
+    if (record && owedEarlyFundings(record).length > 0) await settle(userId);
   }
 
   /** After `rules` stored the contract, or gave up (`contract` undefined). */
@@ -170,5 +187,5 @@ export function createCycleSigning(deps: CycleSigningDeps) {
     }
   }
 
-  return { begin, end, settle, settleAll };
+  return { begin, end, settle, settleEarly, settleAll };
 }
