@@ -122,6 +122,8 @@ test("the countdown of a hidden tab stays within one second of the server clock"
     await expect(page.getByText(text("focus.block.unmonitored")).first()).toBeVisible();
     await expect(page.getByText(text("focus.block.monitored"))).toHaveCount(0);
     await expect(page.locator("video, .focus-camera-slot")).toHaveCount(0);
+    await expect(page.getByText(text("focus.log.session_started_no_camera"))).toBeVisible();
+    await expect(page.getByText(text("monitor.log.session_started"))).toHaveCount(0);
     expect(Math.abs(await drift())).toBeLessThanOrEqual(ONE_SECOND);
   });
 
