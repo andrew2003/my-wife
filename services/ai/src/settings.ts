@@ -1,3 +1,5 @@
+import type { Locale } from "@my-wife/contracts";
+
 /**
  * Reads the user's effective settings from identity (`GET /settings` with `x-user-id`).
  * Returns an empty object on any failure so callers fall back to registry defaults.
@@ -58,5 +60,27 @@ export function createStrictSettingsReader(
     const values = body.data?.values;
     if (!body.ok || !values || typeof values !== "object") throw new Error("settings read invalid");
     return values as Record<string, unknown>;
+  };
+}
+
+/** Reads the user's profile language from identity (`GET /profile/locale` with `x-user-id`). */
+export function createLocaleReader(
+  identityUrl: string,
+  fetchFn: typeof fetch = fetch,
+  timeoutMs = 3000,
+): (userId: string) => Promise<Locale | null> {
+  return async (userId) => {
+    try {
+      const res = await fetchFn(`${identityUrl}/profile/locale`, {
+        headers: { "x-user-id": userId },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { ok?: boolean; data?: { locale?: unknown } };
+      const locale = body.data?.locale;
+      return body.ok && (locale === "vi" || locale === "en") ? locale : null;
+    } catch {
+      return null;
+    }
   };
 }
