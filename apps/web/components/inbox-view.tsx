@@ -43,6 +43,8 @@ export interface InboxViewProps {
   replyError: boolean;
   /** A send failed; the draft is kept. */
   sendError: boolean;
+  /** Reading the thread again failed; the thread on screen is kept. */
+  refreshError?: boolean;
   expressions: ExpressionSettings;
   artAvailable: boolean;
   mode?: Mode;
@@ -256,6 +258,14 @@ export function InboxView(props: InboxViewProps) {
         >
           {conversation}
         </div>
+        {props.refreshError ? (
+          <p role="alert" className="inbox-alert">
+            {t("inbox.error.refresh")}{" "}
+            <button type="button" className="inbox-pill" onClick={props.onRetry}>
+              {t("inbox.retry")}
+            </button>
+          </p>
+        ) : null}
         {props.replyError ? (
           <p role="alert" className="inbox-alert">
             {t("inbox.error.reply")}

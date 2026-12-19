@@ -671,6 +671,7 @@
   "inbox.error.reply": "Không gửi được câu trả lời. Vui lòng thử lại.",
   "inbox.retry": "Thử lại",
   "inbox.message_unavailable": "Chưa hiển thị được tin nhắn này.",
+  "inbox.error.refresh": "Không làm mới được tin nhắn. Nội dung đang hiện có thể đã cũ.",
   "inbox.error.send": "Không gửi được tin nhắn. Vui lòng thử lại.",
   "inbox.filters.label": "Lọc tin nhắn",
   "inbox.filter.task": "Nhắc việc",

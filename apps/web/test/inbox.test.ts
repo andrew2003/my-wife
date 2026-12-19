@@ -18,6 +18,7 @@ import {
   sendChatMessage,
   stickerArtKey,
 } from "../lib/inbox";
+import { ThreadStore, defaultThreadDeps } from "../lib/inbox-thread";
 import { NAV_ITEMS } from "../lib/nav";
 
 const json = (status: number, body: unknown) =>
@@ -49,7 +50,8 @@ const base = {
   answer: null,
   sticker: null,
 };
-const item = (over: Record<string, unknown>) => ({ ...base, ...over });
+const item = (over: Record<string, unknown>) =>
+  ({ ...base, ...over }) as typeof base & { id: string };
 // The artboard thread, in the user's zone (UTC+7): 06:32, 07:00, 08:05 (user), 08:05, 08:50.
 const wake = item({
   id: "00000971-0000-4000-8000-000000000000",
@@ -507,5 +509,185 @@ describe("locales and navigation", () => {
   });
   it("leaves no Vietnamese in English", () => {
     expect(text(render())).not.toMatch(/[ăâêôơưđ]/i);
+  });
+});
+
+describe("chat question texts", () => {
+  it("has a text for every question kind in both locales", () => {
+    for (const kind of [
+      "budget_category",
+      "routine_checkin",
+      "carry_over",
+      "supervision_taper",
+      "other",
+    ]) {
+      expect(en).toHaveProperty([`notify.question.${kind}`]);
+      expect(vi).toHaveProperty([`notify.question.${kind}`]);
+    }
+  });
+  it.each(["en", "vi"] as const)(
+    "shows the budget question in %s without the fallback",
+    (locale) => {
+      const html = render({ locale, items: [ask] });
+      const dict = locale === "en" ? en : vi;
+      expect(html).not.toContain(dict["inbox.message_unavailable"]);
+      expect(html).toContain(dict["notify.question.budget_category"].split("{")[0]!.trim());
+    },
+  );
+});
+
+describe("a failed reload keeps the thread", () => {
+  it("shows an alert line with retry next to the thread", () => {
+    const html = render({ refreshError: true });
+    expect(html).toContain("inbox-chat");
+    expect(text(html)).toContain(en["inbox.error.refresh"]);
+  });
+});
+
+const page = (items: unknown[], nextCursor: string | null = null) =>
+  ({ status: "ready", items, nextCursor }) as never;
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const deferred = <T>() => {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+};
+const makeDeps = (over: Record<string, unknown> = {}) => ({
+  ...defaultThreadDeps("en"),
+  loadPage: mock.fn(async () => page([wake])),
+  loadZone: async () => "Asia/Ho_Chi_Minh",
+  answer: mock.fn(async () => ({ status: "answered", accepted: true }) as never),
+  send: mock.fn(async () => ({ ok: true })),
+  suggest: mock.fn(async () => ({ status: "ready", items: [] }) as never),
+  clock: () => now,
+  ...over,
+});
+
+describe("thread store", () => {
+  it("keeps the draft when a send fails and does not re-read", async () => {
+    const deps = makeDeps({ send: mock.fn(async () => ({ ok: false })) });
+    const store = new ThreadStore(deps as never);
+    await store.load("all", false);
+    await store.setDraft("hello");
+    await store.sendDraft();
+    expect(store.getState().draft).toBe("hello");
+    expect(store.getState().sendError).toBe(true);
+    expect(deps.loadPage).toHaveBeenCalledTimes(1);
+  });
+  it("re-reads the thread after every successful write", async () => {
+    const deps = makeDeps();
+    const store = new ThreadStore(deps as never);
+    await store.load("money", false);
+    await store.setDraft("hello");
+    await store.sendDraft();
+    expect(store.getState().draft).toBe("");
+    expect(deps.loadPage).toHaveBeenCalledTimes(2);
+    await store.sendSticker("cheer");
+    expect(deps.loadPage).toHaveBeenCalledTimes(3);
+    await store.answer(QID, "cat-food");
+    expect(deps.loadPage).toHaveBeenCalledTimes(4);
+    // The same filter is read each time.
+    expect((deps.loadPage.mock.calls as unknown as string[][]).map((c) => c[0])).toEqual([
+      "money",
+      "money",
+      "money",
+      "money",
+    ]);
+  });
+  it("does not re-read after a failed quick reply", async () => {
+    const deps = makeDeps({ answer: mock.fn(async () => ({ status: "error" }) as never) });
+    const store = new ThreadStore(deps as never);
+    await store.load("all", false);
+    await store.answer(QID, "x");
+    expect(store.getState().replyError).toBe(true);
+    expect(deps.loadPage).toHaveBeenCalledTimes(1);
+  });
+  it("keeps the thread and raises the alert when a quiet reload fails", async () => {
+    const results = [page([wake, late]), { status: "error" }];
+    const deps = makeDeps({ loadPage: mock.fn(async () => results.shift() as never) });
+    const store = new ThreadStore(deps as never);
+    await store.load("all", false);
+    await store.send({ text: "hi" });
+    const s = store.getState();
+    expect(s.items).toHaveLength(2);
+    expect(s.status).toBe("ready");
+    expect(s.refreshError).toBe(true);
+  });
+  it("shows the error state when the first read fails", async () => {
+    const store = new ThreadStore(
+      makeDeps({ loadPage: async () => ({ status: "error" }) }) as never,
+    );
+    await store.load("all", false);
+    expect(store.getState().status).toBe("error");
+  });
+  it("lets the newer read win when the filter changes", async () => {
+    const slow = deferred<unknown>();
+    const deps = makeDeps({
+      loadPage: mock.fn((filter: string) =>
+        filter === "task" ? (slow.promise as never) : Promise.resolve(page([digest])),
+      ),
+    });
+    const store = new ThreadStore(deps as never);
+    const first = store.load("task", false);
+    await store.load("money", false);
+    slow.resolve(page([wake]));
+    await first;
+    expect(store.getState().filter).toBe("money");
+    expect(store.getState().items.map((i) => i.id)).toEqual([digest.id]);
+  });
+  it("appends older pages without duplicates and keeps the scroll place", async () => {
+    const results = [page([late, ask], "c1"), page([ask, mine], null)];
+    const deps = makeDeps({ loadPage: mock.fn(async () => results.shift() as never) });
+    const store = new ThreadStore(deps as never);
+    await store.load("all", false);
+    await store.loadOlder(900);
+    const s = store.getState();
+    expect(s.items.map((i) => i.id)).toEqual([late.id, ask.id, mine.id]);
+    expect(s.nextCursor).toBeNull();
+    expect(s.scroll).toEqual({ kind: "keep", height: 900 });
+    await store.loadOlder(900);
+    expect(deps.loadPage).toHaveBeenCalledTimes(2);
+  });
+  it("drops an older page that arrives after the filter changed", async () => {
+    const older = deferred<unknown>();
+    const calls: (string | null)[] = [];
+    const deps = makeDeps({
+      loadPage: mock.fn((filter: string, cursor: string | null = null) => {
+        calls.push(cursor);
+        if (cursor) return older.promise as never;
+        return Promise.resolve(
+          page(filter === "all" ? [late] : [digest], filter === "all" ? "c1" : null),
+        );
+      }),
+    });
+    const store = new ThreadStore(deps as never);
+    await store.load("all", false);
+    const pending = store.loadOlder(500);
+    await store.load("money", false);
+    older.resolve(page([wake], "c2"));
+    await pending;
+    const s = store.getState();
+    expect(s.items.map((i) => i.id)).toEqual([digest.id]);
+    expect(s.nextCursor).toBeNull();
+    expect(s.loadingOlder).toBe(false);
+  });
+  it("applies only the latest command suggestions", async () => {
+    const early = deferred<unknown>();
+    const deps = makeDeps({
+      suggest: mock.fn((draft: string) =>
+        draft === "/t"
+          ? (early.promise as never)
+          : Promise.resolve({ status: "ready", items: [{ name: "task", description: "d" }] }),
+      ),
+    });
+    const store = new ThreadStore(deps as never);
+    const first = store.setDraft("/t");
+    await store.setDraft("/ta");
+    early.resolve({ status: "ready", items: [{ name: "today", description: "x" }] });
+    await first;
+    await flush();
+    expect(store.getState().commands.map((c) => c.name)).toEqual(["task"]);
+    await store.setDraft("hello");
+    expect(store.getState().commands).toEqual([]);
   });
 });

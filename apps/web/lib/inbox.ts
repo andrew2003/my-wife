@@ -130,7 +130,8 @@ export function chronological(items: readonly InboxItem[]): InboxItem[] {
 export function optionLabels(items: readonly InboxItem[]): Map<string, string> {
   const labels = new Map<string, string>();
   for (const item of items) {
-    for (const option of item.question?.options ?? []) labels.set(option.value, option.label ?? option.labelKey);
+    for (const option of item.question?.options ?? [])
+      labels.set(option.value, option.label ?? option.labelKey);
   }
   return labels;
 }

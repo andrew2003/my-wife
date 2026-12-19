@@ -671,6 +671,7 @@
   "inbox.error.reply": "Could not send your answer. Please try again.",
   "inbox.retry": "Try again",
   "inbox.message_unavailable": "This message cannot be shown in your language.",
+  "inbox.error.refresh": "Could not refresh your messages. What you see may be out of date.",
   "inbox.error.send": "Could not send your message. Please try again.",
   "inbox.filters.label": "Filter messages",
   "inbox.filter.task": "Task reminders",
