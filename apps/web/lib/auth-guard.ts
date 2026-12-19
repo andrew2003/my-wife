@@ -7,17 +7,12 @@ export const SETUP_PATH = "/onboarding";
 
 /**
  * Where this visitor must go instead of `path`, or null to render it. An active account never sees
- * setup again, and an account still in setup stays on it. While step 4 has no screen
- * (issue 667) no account can finish, so one with `contractSigned` counts as active.
+ * setup again, and an account still in setup stays on it.
  */
-export function guardRedirect(
-  path: string | undefined,
-  user: CurrentUser | null,
-  contractSigned = false,
-): string | null {
+export function guardRedirect(path: string | undefined, user: CurrentUser | null): string | null {
   if (!user) return path === LOGIN_PATH ? null : LOGIN_PATH;
-  const inSetup = user.state === "onboarding" && !contractSigned;
+  const inSetup = user.state === "onboarding";
   if (path === LOGIN_PATH) return inSetup ? SETUP_PATH : "/";
-  if (path === SETUP_PATH) return user.state === "active" || contractSigned ? "/" : null;
+  if (path === SETUP_PATH) return user.state === "active" ? "/" : null;
   return path !== undefined && inSetup ? SETUP_PATH : null;
 }

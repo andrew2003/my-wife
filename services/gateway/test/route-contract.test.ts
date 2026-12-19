@@ -125,6 +125,8 @@ import {
   StartTaskRequestSchema,
   StartTaskResponseSchema,
   DayOffRequestSchema,
+  FinishSetupResponseSchema,
+  SignContractResponseSchema,
   DeleteTimetableRowResponseSchema,
   DayTimetableResponseSchema,
   DaysOffResponseSchema,
@@ -570,7 +572,17 @@ const WEB_ROUTES: WebRoute[] = [
     },
     errors: [{ status: 400, error: { code: "identity.invalid_setting" } }],
   },
-  r("POST", "/api/onboarding/finish", "identity"),
+  {
+    ...r("POST", "/api/onboarding/finish", "identity", FinishSetupResponseSchema, {
+      state: "active",
+    }),
+    errors: [
+      {
+        status: 409,
+        error: { code: "identity.setup_incomplete", missing: ["llm_key", "bank_accounts"] },
+      },
+    ],
+  },
   r("GET", "/api/auth/google", "identity"),
   r("GET", "/api/auth/google/callback", "identity"),
   r("POST", "/api/auth/sign-out", "identity"),
@@ -1314,7 +1326,22 @@ const WEB_ROUTES: WebRoute[] = [
     weeklyCapVnd: 200000,
     penaltySavingsUnlock: { kind: "goal", value: "goal-1" },
   }),
-  r("POST", "/api/contracts/sign", "rules"),
+  r("POST", "/api/contracts/sign", "rules", SignContractResponseSchema, {
+    contract: {
+      id: "33333333-3333-4333-8333-333333333333",
+      cycleId: "22222222-2222-4222-8222-222222222222",
+      version: 1,
+      signedAt: "2026-11-16T01:00:00.000Z",
+      summary: {
+        budgetRules: {},
+        supervisionWindows: [],
+        thresholds: [{ points: 3, amountVnd: 50000 }],
+        weeklyCapVnd: 200000,
+        commitRoutines: [],
+        penaltySavingsUnlock: { kind: "goal", value: "goal-1" },
+      },
+    },
+  }),
   r("GET", "/api/faults", "rules", ListFaultsResponseSchema, {
     faults: [faultEntry],
     nextCursor: null,

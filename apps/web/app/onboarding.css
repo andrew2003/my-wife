@@ -543,23 +543,210 @@
 .setup-connect-preview[hidden] {
   display: none;
 }
-/* Step 5 keeps the contract summary until issue 667 draws it. */
-.setup .contract h2 {
-  margin-top: 0;
+/* Steps 4 and 5. */
+.setup-mail {
+  gap: 12px;
 }
-.setup .onboarding-field {
+.setup-intro {
+  margin: 0;
+  color: var(--mw-color-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.setup-task {
   display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 20px;
+  background: var(--setup-row);
 }
-.setup .onboarding-actions {
+.setup-task-head {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
 }
-.setup .contract .button {
-  min-height: 48px;
-  padding: 0 22px;
+.setup-task-head .setup-connect-title {
+  font-weight: 700;
+}
+.setup-task[data-done] > .setup-task-head > .setup-connect-ring {
+  border-color: var(--mw-color-ok);
+  background: var(--mw-color-ok);
+  color: var(--mw-color-knob);
+}
+.setup-task-text {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.setup-toggle,
+.setup-action,
+.setup-add,
+.setup-sign {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid var(--setup-line);
   border-radius: var(--mw-radius-control);
+  background: var(--mw-color-surface);
+  color: var(--mw-color-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+.setup-toggle {
+  padding: 0 18px;
+}
+.setup-toggle[aria-pressed="true"] {
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.setup-action,
+.setup-sign {
+  border-color: transparent;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.setup-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.setup-add {
+  padding: 0 16px;
+  border-style: dashed;
+  background: transparent;
+  font-size: 13px;
+}
+.setup-status {
+  color: var(--mw-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.setup-shared {
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.setup-select,
+.setup-account-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.setup-select {
+  max-width: 360px;
+}
+.setup-account-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  align-items: end;
+  gap: 12px;
+}
+.setup-select select,
+.setup-account-fields input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--setup-line);
+  border-radius: 16px;
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font-size: 15px;
+  font-weight: 500;
+}
+.setup-select [aria-invalid="true"],
+.setup-account-fields [aria-invalid="true"] {
+  border-color: var(--mw-color-danger);
+}
+.setup-gmail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+  list-style: decimal;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.setup-done-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.setup-result {
+  gap: 8px;
+}
+.setup-result-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+.setup-result-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+.setup-result-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.setup-result-row > span:last-child {
+  font-weight: 600;
+  text-align: right;
+}
+.setup-test-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.setup-test-state[data-state="failed"] {
+  color: var(--mw-color-danger);
+}
+.setup-test-hint {
+  flex: 1 1 100%;
+}
+.setup-term {
+  display: flex;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 18px;
+  background: var(--setup-row);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.setup-term-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: var(--mw-color-gold);
+}
+.setup-agree {
+  min-height: 48px;
+}
+.setup-sign {
+  min-height: 52px;
+  padding: 0 28px;
+  font-size: 16px;
+  box-shadow: 0 10px 24px rgb(11 16 41 / 0.22);
 }
 .setup-aside {
   display: flex;
