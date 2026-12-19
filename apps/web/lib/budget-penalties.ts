@@ -177,7 +177,7 @@ export interface CurrentRules {
   unlock: { kind: "maturity_date" | "goal" | "end_of_first_cycle_after_trial"; value: string };
 }
 
-function currentRules(values: Record<string, unknown>): CurrentRules {
+export function currentRules(values: Record<string, unknown>): CurrentRules {
   const cap = values["penalty.weekly_cap_vnd"];
   const tiers = SETTINGS["fault.thresholds"].schema.safeParse(values["fault.thresholds"]);
   const unlockSetting = SETTINGS["contract.penalty_savings_unlock"];

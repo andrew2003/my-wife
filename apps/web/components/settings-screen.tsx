@@ -24,6 +24,8 @@ import { DEFAULT_MODE, type Mode, type Skin } from "../lib/theme";
 import { useArt } from "./art-context";
 import { CommandsScreen } from "./commands-screen";
 import { MemoryScreen } from "./memory-screen";
+import { SettingsCommitmentScreen } from "./settings-commitment-screen";
+import { SettingsTimeScreen } from "./settings-time-screen";
 import {
   SettingsView,
   type SettingsActions,
@@ -197,6 +199,8 @@ export function SettingsScreen({
       mode={mode}
       commands={<CommandsScreen locale={locale} />}
       memory={<MemoryScreen locale={locale} />}
+      time={<SettingsTimeScreen locale={locale} />}
+      contract={<SettingsCommitmentScreen locale={locale} />}
       actions={actions}
     />
   );

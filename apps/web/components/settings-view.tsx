@@ -74,6 +74,10 @@ export interface SettingsViewProps {
   mode: Mode;
   /** The chat commands section; it loads and saves on its own. */
   commands?: ReactNode;
+  /** The time zone and quiet hours section; it loads and saves on its own. */
+  time?: ReactNode;
+  /** The commitment section; it only reads. */
+  contract?: ReactNode;
   /** The memory section; it loads and saves on its own. */
   memory?: ReactNode;
   actions: SettingsActions;
@@ -414,6 +418,8 @@ export function SettingsView(props: SettingsViewProps) {
   let body;
   if (section === "cmd") body = props.commands;
   else if (section === "memory") body = props.memory;
+  else if (section === "time") body = props.time;
+  else if (section === "contract") body = props.contract;
   else if (!built) body = <ComingSoon locale={locale} section={section} />;
   else if (status === "loading")
     body = <ScreenState locale={locale} kind="loading" keys={SETTINGS_STATE_KEYS} height="16rem" />;
