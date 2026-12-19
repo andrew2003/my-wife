@@ -47,7 +47,11 @@ type Opened = { cycleId: string; sequence: number; firstDay: string };
 const FIRST: Opened = { cycleId: CYCLE1, sequence: 1, firstDay: "2026-11-02" };
 const SECOND: Opened = { cycleId: CYCLE2, sequence: 2, firstDay: "2026-11-30" };
 
-function setup(input: { signed: [string, string, string, number][]; opened?: Opened[] }) {
+function setup(input: {
+  signed: [string, string, string, number][];
+  opened?: Opened[];
+  now?: string;
+}) {
   const contractStore = new InMemoryContractStore();
   const cycleContractStore = new InMemoryCycleContractStore();
   const penaltyStore = new InMemoryPenaltyStore();
@@ -63,7 +67,7 @@ function setup(input: { signed: [string, string, string, number][]; opened?: Ope
     contractStore,
     cycleContractStore,
     penaltyStore,
-    now: () => new Date(NOW),
+    now: () => new Date(input.now ?? NOW),
   });
   const deliver = (occurredAt: string) =>
     app.inject({
@@ -142,8 +146,17 @@ describe("a withdrawal after signing, before the signed cycle is opened", () => 
       at: "2026-12-01T02:00:00.000Z",
       expected: { amountVnd: 1_200_000, contractId: C1 },
     },
-  ])("$name", async ({ signed, opened, at, expected }) => {
-    const t = setup({ signed, opened });
+    {
+      // The newest signature belongs to an earlier started cycle, not to a cycle still to come.
+      name: "a later cycle opened unsigned and is over",
+      signed: [first],
+      opened: [FIRST, SECOND],
+      at: "2027-01-05T02:00:00.000Z",
+      now: "2027-01-10T03:00:00.000Z",
+      expected: { amountVnd: 1_200_000, contractId: null },
+    },
+  ])("$name", async ({ signed, opened, at, now, expected }) => {
+    const t = setup({ signed, opened, now });
     const res = await t.deliver(at);
     expect(res.json().data).toMatchObject({ status: "due", amountVnd: expected.amountVnd });
     expect(t.penaltyStore.list(USER)).toMatchObject([expected]);

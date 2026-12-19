@@ -238,8 +238,8 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
     /**
      * Contract in force at `at` when no opened cycle covers that instant (none has started yet, or
      * the last started one is over): the one signed last by `at`, whose `cycle.opened` may still
-     * be to come. Undefined inside a cycle, and when the newest signature is that of the last
-     * started cycle; `signedTermsAt` and `contractIdAt` answer then. A cycle opened later starts
+     * be to come. Undefined inside a cycle, and when the newest signature is that of a cycle
+     * already started; `signedTermsAt` and `contractIdAt` answer then. A cycle opened later starts
      * after `at`, so a late report gets the same answer as an on-time one.
      */
     async signedOutsideCyclesAt(
@@ -247,9 +247,10 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
       at: Date,
     ): Promise<{ contractId: string; terms: SignedTerms | undefined } | undefined> {
       const { cycleWeeks, timeZone } = await deps.readSettings(userId);
-      const started = (await deps.store.history(userId))
-        .filter((c) => localMidnight(c.firstDay, timeZone, 0).getTime() <= at.getTime())
-        .at(-1);
+      const startedCycles = (await deps.store.history(userId)).filter(
+        (c) => localMidnight(c.firstDay, timeZone, 0).getTime() <= at.getTime(),
+      );
+      const started = startedCycles.at(-1);
       if (started) {
         const terms = await deps.contracts.findTerms(userId, started.cycleId);
         const end = nextCycleStart(started.firstDay, terms?.cycleWeeks ?? cycleWeeks, timeZone);
@@ -260,7 +261,7 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
           (c) => Date.parse(c.signedAt) <= at.getTime(),
         ),
       );
-      if (!contract || contract.cycleId === started?.cycleId) return undefined;
+      if (!contract || startedCycles.some((c) => c.cycleId === contract.cycleId)) return undefined;
       return {
         contractId: contract.id,
         terms: await deps.contracts.findTerms(userId, contract.cycleId),
