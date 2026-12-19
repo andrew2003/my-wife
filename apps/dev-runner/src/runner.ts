@@ -19,7 +19,12 @@ import {
   type BudgetDeps,
 } from "@my-wife/budget";
 import { createApp as gateway } from "@my-wife/gateway";
-import { createApp as identity, createSetupChecks, type IdentityDeps } from "@my-wife/identity";
+import {
+  createApp as identity,
+  createSetupChecks,
+  createSignedCycleLockReader,
+  type IdentityDeps,
+} from "@my-wife/identity";
 import {
   createApp as ingest,
   createRuntimeDeps,
@@ -410,6 +415,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
             }),
             ...opts.identity?.checks,
           },
+          // Rules starts after identity; its URL is read per request.
+          signedCycleLock:
+            opts.identity?.signedCycleLock ??
+            createSignedCycleLockReader({ rulesUrl: () => urls.rules }),
           publish: publishVia(own),
         };
         deps = withPublish;
