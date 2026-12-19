@@ -2,6 +2,7 @@ import {
   BudgetOverviewResponseSchema,
   CompleteOnboardingStepResponseSchema,
   FinishSetupResponseSchema,
+  SetupProgressResponseSchema,
   SignContractResponseSchema,
   type CompleteOnboardingStepRequestSchema,
   type SignContractRequestSchema,
@@ -44,21 +45,30 @@ export async function loadSigningCycle(deps: { fetch?: FetchLike } = {}): Promis
 export type SignResult = { ok: true } | { ok: false; errorKey: string; missing?: OnboardingStep[] };
 
 /**
- * Signs the contract of the cycle, records the step and finishes setup. Signing is idempotent in
- * the rules service, so a retry after a later failure is safe.
+ * Signs the contract of the cycle, records the step and finishes setup. Nothing is signed while
+ * another required item is open: signing starts the trial, so the account must be able to finish.
+ * Signing is idempotent in the rules service, so a retry after a later failure is safe.
  */
 export async function signContract(
   cycleId: string,
   deps: { fetch?: FetchLike } = {},
 ): Promise<SignResult> {
   const doFetch = deps.fetch ?? fetch;
+  const notSigned = { ok: false, errorKey: "onboarding.sign.error.sign" } as const;
+  // Read now, not from the screen: items may have changed since it was opened.
+  const progress = SetupProgressResponseSchema.safeParse(
+    await request(doFetch, "/api/onboarding/progress", { cache: "no-store" }),
+  );
+  if (!progress.success || !progress.data.ok) return notSigned;
+  const open = progress.data.data.missing.filter((step) => step !== "sign_contract");
+  if (open.length > 0) {
+    return { ok: false, errorKey: "onboarding.sign.error.incomplete", missing: open };
+  }
   const signBody: z.infer<typeof SignContractRequestSchema> = { cycleId };
   const signed = SignContractResponseSchema.safeParse(
     await request(doFetch, "/api/contracts/sign", post(signBody)),
   );
-  if (!signed.success || !signed.data.ok) {
-    return { ok: false, errorKey: "onboarding.sign.error.sign" };
-  }
+  if (!signed.success || !signed.data.ok) return notSigned;
   const failed = { ok: false, errorKey: "onboarding.sign.error.finish" } as const;
   const stepBody: z.infer<typeof CompleteOnboardingStepRequestSchema> = {
     step: "sign_contract",

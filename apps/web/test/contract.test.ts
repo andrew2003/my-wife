@@ -23,7 +23,13 @@ const contract = {
     penaltySavingsUnlock: { kind: "goal", value: "g" },
   },
 };
+const progress = (missing: string[]) => () =>
+  json(200, {
+    ok: true,
+    data: { state: "onboarding", items: [], resumeStep: null, missing },
+  });
 const answers: Record<string, () => Response> = {
+  "/api/onboarding/progress": progress(["sign_contract"]),
   "/api/contracts/sign": () => json(200, { ok: true, data: { contract } }),
   "/api/onboarding/steps": () =>
     json(200, { ok: true, data: { step: "sign_contract", skipped: false } }),
@@ -43,10 +49,11 @@ function gateway(overrides: Record<string, () => Response> = {}) {
 }
 
 describe("signContract", () => {
-  it("signs, records the step, then finishes setup", async () => {
+  it("signs, records the step, then finishes setup, once only the contract is open", async () => {
     const g = gateway();
     expect(await signContract("cycle-1", { fetch: g.f })).toEqual({ ok: true });
     expect(g.calls.map((c) => [c.method, c.url, c.body])).toEqual([
+      ["GET", "/api/onboarding/progress", undefined],
       ["POST", "/api/contracts/sign", { cycleId: "cycle-1" }],
       ["POST", "/api/onboarding/steps", { step: "sign_contract", skipped: false }],
       ["POST", "/api/onboarding/finish", undefined],
@@ -54,16 +61,29 @@ describe("signContract", () => {
   });
 
   it.each([
-    ["/api/contracts/sign", "onboarding.sign.error.sign", 1],
-    ["/api/onboarding/steps", "onboarding.sign.error.finish", 2],
-    ["/api/onboarding/finish", "onboarding.sign.error.finish", 3],
+    ["/api/onboarding/progress", "onboarding.sign.error.sign", 1],
+    ["/api/contracts/sign", "onboarding.sign.error.sign", 2],
+    ["/api/onboarding/steps", "onboarding.sign.error.finish", 3],
+    ["/api/onboarding/finish", "onboarding.sign.error.finish", 4],
   ])("stops when %s fails", async (url, errorKey, calls) => {
     const g = gateway({ [url]: () => json(500, { ok: false }) });
     expect(await signContract("cycle-1", { fetch: g.f })).toEqual({ ok: false, errorKey });
     expect(g.calls).toHaveLength(calls);
   });
 
-  it("names the items setup is still missing", async () => {
+  it("signs nothing while another required item is open, and names them", async () => {
+    const g = gateway({
+      "/api/onboarding/progress": progress(["llm_key", "sign_contract", "bank_accounts"]),
+    });
+    expect(await signContract("cycle-1", { fetch: g.f })).toEqual({
+      ok: false,
+      errorKey: "onboarding.sign.error.incomplete",
+      missing: ["llm_key", "bank_accounts"],
+    });
+    expect(g.calls.map((c) => c.url)).toEqual(["/api/onboarding/progress"]);
+  });
+
+  it("names the items finishing still misses", async () => {
     const error = { code: "identity.setup_incomplete", missing: ["llm_key", "bank_accounts"] };
     const g = gateway({ "/api/onboarding/finish": () => json(409, { ok: false, error }) });
     expect(await signContract("cycle-1", { fetch: g.f })).toEqual({
