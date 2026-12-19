@@ -176,3 +176,49 @@ describe("demo remark provider, inbox screen", () => {
     expect(data).toEqual({ text, source: "model" });
   });
 });
+
+describe("demo remark of the routines screen", () => {
+  const facts = { wakeStreak: 5, bedtimeReminder: "22:30" };
+
+  it.each([
+    ["vi", "Anh dậy đúng giờ 5 ngày liền rồi đó. Tối nay 22:30 em nhắc chồng yêu đi ngủ nha."],
+    [
+      "en",
+      "You have woken up on time 5 days in a row. Tonight at 22:30 I will remind you to go to bed, honey.",
+    ],
+  ])("answers in %s with the canvas sentence", async (locale, text) => {
+    const data = await ask({ screen: "routines", facts, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+
+  it.each([
+    ["vi", "Anh dậy đúng giờ 1 ngày liền rồi đó. Tối nay 21:45 em nhắc chồng yêu đi ngủ nha."],
+    [
+      "en",
+      "You have woken up on time 1 day in a row. Tonight at 21:45 I will remind you to go to bed, honey.",
+    ],
+  ])("takes the numbers from the facts in %s", async (locale, text) => {
+    const other = { wakeStreak: 1, bedtimeReminder: "21:45" };
+    const data = await ask({ screen: "routines", facts: other, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+
+  it.each([
+    ["vi", "Tối nay 22:30 em nhắc chồng yêu đi ngủ nha."],
+    ["en", "Tonight at 22:30 I will remind you to go to bed, honey."],
+  ])("does not praise an empty streak in %s", async (locale, text) => {
+    const data = await ask({ screen: "routines", facts: { ...facts, wakeStreak: 0 }, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+
+  it.each([
+    ["a missing streak", { bedtimeReminder: "22:30" }],
+    ["a missing reminder", { wakeStreak: 5 }],
+    ["a fractional streak", { ...facts, wakeStreak: 5.5 }],
+    ["a negative streak", { ...facts, wakeStreak: -1 }],
+    ["a reminder that is not a time", { ...facts, bedtimeReminder: "tonight" }],
+  ])("returns the localized fallback for %s", async (_n, bad) => {
+    const data = await ask({ screen: "routines", facts: bad, locale: "vi" });
+    expect(data).toEqual({ text: "Em ở đây với anh nè.", source: "fallback" });
+  });
+});
