@@ -1,0 +1,213 @@
+import { randomUUID } from "node:crypto";
+import { SETTINGS, WeekdaySchema } from "@my-wife/contracts";
+import type { RoutineCheckinMethod } from "@my-wife/contracts";
+import { resolveCommitSettings } from "./routine-commit";
+import { zoneParts, zoneSetting } from "./review";
+import {
+  buildStarterRoutines,
+  effectiveLevel,
+  pendingChange,
+  type RoutineKind,
+  type RoutineLevel,
+  type RoutineStore,
+} from "./routines";
+
+const DAY_MS = 24 * 60 * 60_000;
+const WEEKDAYS = WeekdaySchema.options as readonly string[];
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export interface RoutineCommitDef {
+  method: RoutineCheckinMethod;
+  graceMinutes: number;
+  faultWeight: number;
+}
+
+/**
+ * One routine of one user. The store is the source of truth for name, time, lead and commit
+ * settings once a user has read their routines. The level of a starter routine stays in the
+ * settings (it is changed through the level-changes route); a custom routine keeps it here.
+ */
+export interface RoutineDef {
+  userId: string;
+  id: string;
+  kind: RoutineKind;
+  /** Null for a starter routine; the web names it by kind from the locale files. */
+  name: string | null;
+  /** Local `HH:MM`. */
+  time: string;
+  leadMinutes: number;
+  /** Custom routines only; starters read the level from the settings. */
+  level: RoutineLevel;
+  commit: RoutineCommitDef;
+  /** Meals only: the window; its start follows `time`. */
+  window?: { from: string; to: string; durationMinutes: number };
+  /** A deletion of a committed routine: it disappears from this instant (ISO, UTC). */
+  deleteFrom?: string;
+}
+
+/** Port: the Drizzle store replaces the in-memory one without touching the logic. */
+export interface RoutineDefStore {
+  list(userId: string): RoutineDef[];
+  get(userId: string, id: string): RoutineDef | undefined;
+  put(def: RoutineDef): void;
+  remove(userId: string, id: string): void;
+}
+
+export function createMemoryRoutineDefStore(): RoutineDefStore {
+  const byUser = new Map<string, Map<string, RoutineDef>>();
+  const mine = (u: string) => {
+    let m = byUser.get(u);
+    if (!m) byUser.set(u, (m = new Map()));
+    return m;
+  };
+  return {
+    list: (u) => [...mine(u).values()].map((d) => ({ ...d })),
+    get: (u, id) => {
+      const d = mine(u).get(id);
+      return d ? { ...d } : undefined;
+    },
+    put: (d) => void mine(d.userId).set(d.id, { ...d }),
+    remove: (u, id) => void mine(u).delete(id),
+  };
+}
+
+const minutesOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+const timeOf = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+
+/** Moves a meal window to start at `time`, keeping its length; null when it would pass midnight. */
+export function shiftWindow(
+  w: { from: string; to: string; durationMinutes: number },
+  time: string,
+): { from: string; to: string; durationMinutes: number } | null {
+  const end = minutesOf(time) + (minutesOf(w.to) - minutesOf(w.from));
+  return end > 23 * 60 + 59 ? null : { ...w, from: time, to: timeOf(end) };
+}
+
+const num = (raw: Record<string, unknown>, key: keyof typeof SETTINGS): number => {
+  const v = raw[key];
+  return typeof v === "number" && Number.isInteger(v) && v >= 0
+    ? v
+    : (SETTINGS[key].default as number);
+};
+
+/** The starter routines with their values from the current settings (first read of a user). */
+export function seedRoutineDefs(userId: string, raw: Record<string, unknown>): RoutineDef[] {
+  return buildStarterRoutines(raw).map((r) => {
+    const c = resolveCommitSettings(raw, r.id);
+    const time =
+      r.id === "wake"
+        ? String(raw["routine.wake.time"] ?? SETTINGS["routine.wake.time"].default)
+        : r.id === "sleep"
+          ? String(raw["routine.sleep.start"] ?? SETTINGS["routine.sleep.start"].default)
+          : (r.window?.from ?? "00:00");
+    return {
+      userId,
+      id: r.id,
+      kind: r.kind,
+      name: null,
+      time,
+      leadMinutes: r.id === "sleep" ? num(raw, "routine.bedtime_lead_minutes") : 0,
+      level: r.level,
+      commit: { method: c.method, graceMinutes: c.graceMinutes, faultWeight: c.weight },
+      ...(r.window ? { window: r.window } : {}),
+    };
+  });
+}
+
+/** Reads the routines of a user, seeding the starter set from the settings on the first read. */
+export function ensureRoutineDefs(
+  store: RoutineDefStore,
+  userId: string,
+  raw: Record<string, unknown>,
+): RoutineDef[] {
+  const existing = store.list(userId);
+  if (existing.length > 0) return existing;
+  const seeded = seedRoutineDefs(userId, raw);
+  for (const d of seeded) store.put(d);
+  return seeded;
+}
+
+export const isStarter = (def: RoutineDef) => def.kind !== "custom";
+
+export function newCustomRoutineId(): string {
+  return `custom_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+}
+
+/**
+ * The stored values laid over the settings, so every consumer that reads settings (wake, sleep,
+ * missed check-ins, meal windows) sees what the user edited. `routine.commit.<routine>` lives
+ * in the store (decision of MW-503); the settings key is read only as the seed.
+ */
+export function overlayRoutineSettings(
+  raw: Record<string, unknown>,
+  defs: readonly RoutineDef[],
+): Record<string, unknown> {
+  if (defs.length === 0) return raw;
+  const out: Record<string, unknown> = { ...raw };
+  for (const d of defs) {
+    out[`routine.commit.${d.id}`] = {
+      method: d.commit.method,
+      grace_minutes: d.commit.graceMinutes,
+      fault_weight: d.commit.faultWeight,
+    };
+    if (d.id === "wake") out["routine.wake.time"] = d.time;
+    if (d.id === "sleep") {
+      out["routine.sleep.start"] = d.time;
+      out["routine.bedtime_lead_minutes"] = d.leadMinutes;
+    }
+    if (d.window && d.kind === "meal") out[`routine.meal.${d.id}_window`] = d.window;
+  }
+  return out;
+}
+
+/** The seven local dates of the running week, from `calendar.week_start_day`. */
+export function weekDates(now: Date, raw: Record<string, unknown>): string[] {
+  const zone = zoneSetting(raw["calendar.time_zone"]);
+  const parsed = WeekdaySchema.safeParse(raw["calendar.week_start_day"]);
+  const startDay = parsed.success
+    ? parsed.data
+    : (SETTINGS["calendar.week_start_day"].default as string);
+  const p = zoneParts(now.getTime(), zone);
+  const back = (WEEKDAYS.indexOf(p.weekday) - WEEKDAYS.indexOf(startDay) + 7) % 7;
+  const first = Date.UTC(p.y, p.mo - 1, p.d) - back * DAY_MS;
+  return Array.from({ length: 7 }, (_, i) =>
+    new Date(first + i * DAY_MS).toISOString().slice(0, 10),
+  );
+}
+
+export function localDate(now: Date, raw: Record<string, unknown>): string {
+  const p = zoneParts(now.getTime(), zoneSetting(raw["calendar.time_zone"]));
+  return `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+}
+
+/** The card of one routine at `at`. The week strip and the streak come with B-31 (marks: none). */
+export function routineView(
+  store: RoutineStore,
+  def: RoutineDef,
+  raw: Record<string, unknown>,
+  at: Date,
+) {
+  const starter = buildStarterRoutines(raw).find((r) => r.id === def.id);
+  const base = { id: def.id, kind: def.kind, level: starter ? starter.level : def.level };
+  const level = effectiveLevel(store, def.userId, base, at);
+  const pending = pendingChange(store, def.userId, def.id, at);
+  return {
+    id: def.id,
+    kind: def.kind,
+    name: def.name,
+    time: def.time,
+    leadMinutes: def.leadMinutes,
+    level,
+    ...(def.window ? { window: def.window } : {}),
+    commit: {
+      method: def.commit.method,
+      graceMinutes: def.commit.graceMinutes,
+      faultWeight: def.commit.faultWeight,
+      /** Same value as `faultWeight`, kept for the earlier response shape. */
+      weight: def.commit.faultWeight,
+    },
+    pendingChange: pending ? { to: pending.to, effectiveFrom: pending.effectiveFrom } : null,
+    week: weekDates(at, raw).map((date) => ({ date, mark: "none" as const })),
+    streak: 0,
+  };
+}
