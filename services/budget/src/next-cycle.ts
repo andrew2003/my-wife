@@ -1,13 +1,6 @@
-import {
-  SETTINGS,
-  type BudgetCycle,
-  type EventEnvelope,
-  type SettingKey,
-} from "@my-wife/contracts";
+import type { BudgetCycle, EventEnvelope } from "@my-wife/contracts";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { placeDraftCategories } from "./account-changes";
-import { currentWeekIndex } from "./cycle-week";
-import { localDate, timeZoneFrom } from "./onboarding";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
@@ -24,20 +17,14 @@ export function nextCycleFirstDay(firstDay: string, weeks: number): string {
 }
 
 /**
- * Pure: whether the user may draft the next cycle at `now` (spec 10 section 3). A `running`
- * cycle allows it from the start of its last week; a `closing` or `closed` cycle always does. A
- * `draft` or `awaiting_funds` cycle is not yet a cycle to follow.
+ * Pure: whether the user may draft the next cycle (spec 10 section 3, owner answer Q-0033 AT-A):
+ * at any time once the current cycle has opened. A `draft` cycle is itself still the one to
+ * prepare, and the first day of an `awaiting_funds` cycle still moves when it opens late, so a
+ * draft made then would be dated wrongly. Approval waits for the close (see the approver).
  */
-export function canDraftNextCycle(
-  record: Pick<SampleBudgetRecord, "cycle">,
-  now: Date,
-  timeZone: string = SETTINGS["calendar.time_zone"].default,
-): boolean {
-  const { cycle } = record;
-  if (cycle.state === "closing" || cycle.state === "closed") return true;
-  if (cycle.state !== "running") return false;
-  const started = localDate(now, timeZone) >= cycle.firstDay;
-  return started && currentWeekIndex(cycle.firstDay, cycle.weeks, now, timeZone) === cycle.weeks;
+export function canDraftNextCycle(record: Pick<SampleBudgetRecord, "cycle">): boolean {
+  const { state } = record.cycle;
+  return state === "running" || state === "closing" || state === "closed";
 }
 
 export interface NextCycleDeps {
@@ -45,8 +32,6 @@ export interface NextCycleDeps {
   now: () => Date;
   newId: () => string;
   publish: (event: EventEnvelope) => void | Promise<void>;
-  /** Reads the user's settings; missing or invalid keys fall back to registry defaults. */
-  readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
 }
 
 /**
@@ -78,8 +63,7 @@ export function createNextCycleDrafter(deps: NextCycleDeps) {
 
     let next = record.nextDraft;
     if (!next) {
-      const settings = (await deps.readSettings?.(input.userId)) ?? {};
-      if (!canDraftNextCycle(record, at, timeZoneFrom(settings))) {
+      if (!canDraftNextCycle(record)) {
         return { ok: false, error: { code: "budget.next_cycle_too_early" } };
       }
       const cycle: BudgetCycle = {

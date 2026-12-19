@@ -107,6 +107,31 @@ describe("applyCycleWrite: week limit cap", () => {
     ["first week over the total is capped", 1, 12_000_000, 10_000_000, true],
     ["zero is allowed", 3, 0, 0, false],
   ];
+  it.each<[string, number[], number, number, number, boolean]>([
+    // name, limits before, week index, entered, stored, capped
+    ["later weeks count", [0, 2_000_000, 3_000_000, 1_000_000], 1, 9_000_000, 4_000_000, true],
+    [
+      "both sides count",
+      [2_500_000, 2_500_000, 2_500_000, 2_500_000],
+      2,
+      3_000_000,
+      2_500_000,
+      true,
+    ],
+    ["lowering a middle week", [2_500_000, 2_500_000, 2_500_000, 2_500_000], 2, 0, 0, false],
+  ])("%s", (_n, limits, weekIndex, entered, stored, capped) => {
+    const r = ok(
+      applyCycleWrite(plan("manual", limits, 10_000_000), 1000, {
+        field: "weekLimitVnd",
+        weekIndex,
+        value: entered,
+      }),
+    );
+    const expected = [...limits];
+    expected[weekIndex - 1] = stored;
+    expect(r.plan.weekLimitsVnd).toEqual(expected);
+    expect(r).toMatchObject({ stored, capped, requested: entered });
+  });
   it.each(rows)("%s", (_n, weekIndex, entered, stored, capped) => {
     const r = ok(
       applyCycleWrite(before, 1000, { field: "weekLimitVnd", weekIndex, value: entered }),
@@ -245,6 +270,10 @@ describe("routes", () => {
     expect((await write(app, { field: "weekSplit", value: "manual" })).statusCode).toBe(200);
     const record = (await store.find("u1"))!;
     const total = record.plan!.totalVnd;
+    // Every other week counts against the cap (#1325), so free the later weeks first.
+    for (let weekIndex = 2; weekIndex <= record.cycle.weeks; weekIndex++) {
+      await write(app, { field: "weekLimitVnd", weekIndex, value: 0 });
+    }
     await write(app, { field: "weekLimitVnd", weekIndex: 1, value: total - 1000 });
     const res = await write(app, { field: "weekLimitVnd", weekIndex: 2, value: total });
     expect(res.statusCode).toBe(200);

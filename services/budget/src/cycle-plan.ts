@@ -49,15 +49,15 @@ export function buildWeekLimits(input: WeekLimitsInput): number[] {
 }
 
 /**
- * Caps one hand-entered week limit by what is left of the cycle total after the earlier weeks.
- * A negative entry becomes 0.
+ * Caps one hand-entered week limit by what is left of the cycle total after the other weeks
+ * (spec 10 section 2; BudgetSheet artboard). A negative entry becomes 0.
  */
 export function capManualWeekLimit(input: {
   totalVnd: number;
-  previousLimitsVnd: readonly number[];
+  otherLimitsVnd: readonly number[];
   enteredVnd: number;
 }): number {
-  const used = input.previousLimitsVnd.reduce((a, b) => a + b, 0);
+  const used = input.otherLimitsVnd.reduce((a, b) => a + b, 0);
   const left = Math.max(0, input.totalVnd - used);
   return Math.min(Math.max(0, input.enteredVnd), left);
 }

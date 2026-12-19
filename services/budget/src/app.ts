@@ -622,7 +622,6 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     now,
     newId: () => randomUUID(),
     publish: deps.publish ?? (() => undefined),
-    readSettings: deps.readSettings,
   });
   app.post("/budget/cycles/next-draft", async (req, reply) => {
     const userId = req.headers["x-user-id"];
@@ -636,18 +635,24 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     return result;
   });
-  // The checks box: every problem of the draft plan with a link to its field.
+  // The checks box: every problem of the plan of the selected cycle with a link to its field.
   app.get("/budget/plan/checks", async (req, reply) => {
     const userId = req.headers["x-user-id"];
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const record = await store.find(userId);
-    if (!record) {
+    const selector = parseCycleSelector((req.query as { cycle?: unknown }).cycle);
+    if (!selector) {
+      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+    }
+    const found = await store.find(userId);
+    if (!found) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
+    const record = selector === "next" ? nextDraftView(found) : found;
+    if (!record) return reply.code(404).send({ ok: false, error: { code: NO_NEXT_DRAFT } });
     const checks = validatePlan(record);
-    return { ok: true, data: { canSign: checks.ok, problems: checks.problems } };
+    return { ok: true, data: { ok: checks.ok, problems: checks.problems } };
   });
   const publishPlan = createPlanPublisher({
     store,

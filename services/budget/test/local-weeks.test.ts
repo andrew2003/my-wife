@@ -3,7 +3,6 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { buildBudgetSheet } from "../src/budget-sheet";
 import { createExceptionClaimer } from "../src/exceptions";
 import { buildHistory } from "../src/history";
-import { canDraftNextCycle } from "../src/next-cycle";
 import { createOnboardingHandler, MemorySampleBudgetStore } from "../src/onboarding";
 import { createTransactionReclassifier } from "../src/over-limit";
 import { buildOverview } from "../src/overview";
@@ -181,14 +180,6 @@ describe("a spend belongs to the week of its local date", () => {
     const sheet = buildBudgetSheet(s.record, new Date(WEEK_2_EARLY), ROUNDING, "categories", HCM);
     const row = sheet.tabs.categories!.find((r) => r.entityId === s.gt.id)!;
     expect(row.cells.find((c) => c.field === "weeklyLimitVnd")!.value).toBe(90_000);
-  });
-
-  it.each<[string, string, boolean]>([
-    ["Sunday 23:59 before the last week", "2026-03-22T16:59:59.999Z", false],
-    ["Monday 00:00 of the last week", "2026-03-22T17:00:00.000Z", true],
-  ])("next cycle draft: %s", async (_name, at, allowed) => {
-    const s = await seeded();
-    expect(canDraftNextCycle(s.record, new Date(at), HCM)).toBe(allowed);
   });
 
   it("a written-off receivable is booked on the last local day of the closing week", async () => {

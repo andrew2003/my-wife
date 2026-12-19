@@ -312,7 +312,7 @@ describe("a plan with a problem cannot be signed", () => {
     expect((await store.find("u1"))!.cycle.state).toBe("awaiting_funds");
   });
 
-  it("GET /budget/plan/checks reports canSign false with problems", async () => {
+  it("GET /budget/plan/checks reports ok false with problems", async () => {
     const { store, record } = await draft();
     record.categories[0]!.cycleLimitVnd += 1;
     const app = await createApp(config, { store, now: () => NOW });
@@ -323,7 +323,7 @@ describe("a plan with a problem cannot be signed", () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body.data.canSign).toBe(false);
+    expect(body.data.ok).toBe(false);
     expect(body.data.problems).toHaveLength(1);
     expect(body.data.problems[0].link).toMatchObject({ tab: "categories", entityId: null });
   });
