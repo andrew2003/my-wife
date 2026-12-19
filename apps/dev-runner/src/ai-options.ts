@@ -1,5 +1,5 @@
 import { createDemoRemarkProvider } from "@my-wife/ai";
-import type { createApp, LlmProvider } from "@my-wife/ai";
+import type { createApp, LlmProvider, MemoryStore } from "@my-wife/ai";
 import { DEMO_LLM_API_KEY, DEMO_LLM_MODELS } from "./demo-values";
 
 type ModelCatalog = NonNullable<NonNullable<Parameters<typeof createApp>[1]>["modelCatalog"]>;
@@ -17,16 +17,21 @@ const demoModelCatalog: ModelCatalog = {
  * canvas sample `/hop`, a provider that answers companion remarks with the canvas sentences, and
  * a model list for the made-up API key.
  */
-export function aiDemoOptions(env: NodeJS.ProcessEnv): {
+export function aiDemoOptions(
+  env: NodeJS.ProcessEnv,
+  memoryStore?: MemoryStore,
+): {
   seedSampleCommands?: true;
   provider?: LlmProvider;
   modelCatalog?: ModelCatalog;
+  memoryStore?: MemoryStore;
 } {
   return env.DEMO_LOGIN === "1"
     ? {
         seedSampleCommands: true,
         provider: createDemoRemarkProvider(),
         modelCatalog: demoModelCatalog,
+        ...(memoryStore ? { memoryStore } : {}),
       }
     : {};
 }

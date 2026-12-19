@@ -38,7 +38,9 @@ import {
   seedDemoCalendar,
   seedDemoSheetsLink,
 } from "@my-wife/sync";
+import { InMemoryMemoryStore } from "@my-wife/ai";
 import { aiDemoOptions } from "./ai-options";
+import { seedDemoMemories } from "./demo-memories";
 import { createDemoSleepStore, seedDemoRoutineCards, seedDemoRoutineFacts } from "./demo-routines";
 import { InMemoryInbox } from "@my-wife/notify";
 import { seedDemoActionItems } from "./demo-action-items";
@@ -178,6 +180,7 @@ const demoFakes = await startDemoFakes({
   deliverTestReceipt: demoBank && (() => demoBank.deliverTestReceipts(DEMO_BANK_MAIL_USER_ID)),
 });
 const demoInbox = new InMemoryInbox();
+const demoMemories = new InMemoryMemoryStore();
 const notifyClock = createDemoNotifyClock(now);
 const runner: Runner = await startAll(config, {
   deps: { nats },
@@ -220,7 +223,7 @@ const runner: Runner = await startAll(config, {
   },
   ingest: { store: receiptStore, ...demoBank?.ingest },
   sync: { links: syncLinks, coordinator: calendar, chosenProviders, apple: appleCredentials, now },
-  ai: aiDemoOptions(process.env),
+  ai: aiDemoOptions(process.env, demoMemories),
   notify: { ...demoFakes?.notify, inbox: demoInbox, now: notifyClock.now },
 });
 notifyAt.url = runner.urls.notify;
@@ -293,6 +296,12 @@ if (demoLogin) {
     locale: config.uiLanguage,
   });
   await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
+  await seedDemoMemories({
+    store: demoMemories,
+    userId: DEMO_USER_ID,
+    now: now(),
+    locale: config.uiLanguage,
+  });
   await seedDemoInbox({
     inbox: demoInbox,
     userId: DEMO_USER_ID,
