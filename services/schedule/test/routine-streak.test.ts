@@ -52,9 +52,9 @@ async function setup(level: string) {
     wakeStore.putDay("u1", day, c.challengeId);
   };
   const streak = async () =>
-    (await app.inject({ method: "GET", url: "/routines", headers: H })).json().data.routines.find(
-      (r: any) => r.id === "wake",
-    ).streak as number;
+    (await app.inject({ method: "GET", url: "/routines", headers: H }))
+      .json()
+      .data.routines.find((r: any) => r.id === "wake").streak as number;
   return { put, streak, setNow: (i: string) => void (clock = i) };
 }
 
