@@ -157,3 +157,25 @@ describe("demo messages of the Inbox artboard (B-109)", () => {
     expect(bot.map((i) => i.delivery)).toEqual(Array(4).fill("telegram"));
   });
 });
+
+describe("demo messages when no task is late yet (#1341)", () => {
+  let runner: Runner;
+
+  afterAll(async () => {
+    await runner?.stop();
+  });
+
+  it("leaves the late-task message out instead of failing", async () => {
+    const inbox = new InMemoryInbox();
+    runner = await startAll(config, { ephemeralPorts: true, notify: { inbox, now: () => NOW } });
+    const lateTask = await readLateTaskName(runner.urls.notify, DEMO_USER_ID);
+    expect(lateTask).toBeUndefined();
+    await seedDemoInbox({ inbox, userId: DEMO_USER_ID, now: NOW, locale: "vi", lateTask });
+    const ids = (await inbox.list(DEMO_USER_ID)).map((entry) => entry.message.id).sort();
+    expect(ids).toEqual([
+      "demo-inbox-morning-digest",
+      "demo-inbox-user-message",
+      "demo-inbox-wake-up",
+    ]);
+  });
+});

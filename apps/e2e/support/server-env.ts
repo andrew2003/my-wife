@@ -10,6 +10,7 @@ export function e2eServerEnv(
   _shell: Record<string, string | undefined>,
   settings: Record<string, string> = {},
 ): Record<string, string> {
-  const blank = Object.fromEntries(GOOGLE_CLIENT_ENV_KEYS.map((key) => [key, ""]));
+  // DEMO_NOW from the shell would freeze the server clock and break the countdown.
+  const blank = Object.fromEntries([...GOOGLE_CLIENT_ENV_KEYS, "DEMO_NOW"].map((key) => [key, ""]));
   return { ...settings, ...blank };
 }

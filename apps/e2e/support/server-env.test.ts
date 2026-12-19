@@ -20,6 +20,10 @@ describe("e2eServerEnv", () => {
     expect(e2eServerEnv({}).GOOGLE_CLIENT_ID).toBe("");
   });
 
+  it("never passes on a pinned demo clock", () => {
+    expect(e2eServerEnv({ DEMO_NOW: "2026-11-28T02:35:00Z" }).DEMO_NOW).toBe("");
+  });
+
   it("keeps the other server settings", () => {
     const env = e2eServerEnv({}, { LOG_LEVEL: "warn" });
     expect(env.LOG_LEVEL).toBe("warn");
