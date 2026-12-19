@@ -32,6 +32,6 @@
   "budget.plan_check.penalty_savings_manages_category": "Tài khoản tiết kiệm tiền phạt {account} đang quản lý một danh mục.",
   "budget.plan_check.bank_account_missing": "Chưa có tài khoản ngân hàng nào.",
   "budget.plan_check.penalty_savings_account_missing": "Chưa có tài khoản “Tiết kiệm phạt” để nhận tiền phạt.",
-  "budget.plan_check.account_mail_unconfirmed": "“{account}” chưa xác nhận được email báo giao dịch, nên em chưa đối chiếu được biên lai của tài khoản này.",
+  "budget.plan_check.account_mail_unconfirmed": "“{account}” chưa thiết lập email báo giao dịch, nên em chưa đối chiếu được biên lai của tài khoản này.",
   "budget.sheet.new_category": "Hạng mục mới"
 }
