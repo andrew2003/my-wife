@@ -1,4 +1,10 @@
-import type { ChatChannel, CommandSuggestion, CommandDefinition, CommandMenuEntry, Locale } from "@my-wife/contracts";
+import type {
+  ChatChannel,
+  CommandSuggestion,
+  CommandDefinition,
+  CommandMenuEntry,
+  Locale,
+} from "@my-wife/contracts";
 import { renderMessage } from "../i18n";
 
 /** Telegram allows 256 characters per menu description (the contract limit). */
