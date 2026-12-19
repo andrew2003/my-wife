@@ -13,7 +13,7 @@ Contract (additive only), in `packages/contracts/src/ai/api.ts`:
 - `ListMemoriesResponseSchema`: `data.memories[]` (`MemorySchema`) and `data.limits.maxFactLength`.
 - `UpdateMemoryRequestSchema` (`fact`) and `UpdateMemoryResponseSchema` (`data.memory`).
 - `DeleteMemoryResponseSchema`.
-- Error codes (`ApiErrorSchema`): `ai.memory_blank` and `ai.memory_too_long` (400), `ai.memory_duplicate` (409), `ai.memory_not_found` (404).
+- Error codes: `ApiErrorSchema.code` is a free string, so the contract does not enumerate them. By convention (documented here and in the schema comments) the routes use `ai.memory_blank` and `ai.memory_too_long` (400), `ai.memory_duplicate` (409), `ai.memory_not_found` (404) and `ai.invalid_request` (400, body is not `{ fact: string }`). No error enum is added to the contract.
 - `MemorySchema` is unchanged: an edit sets `source` to `user_edit` and keeps `createdAt`; no field is added.
 
 Services:
