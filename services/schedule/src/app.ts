@@ -84,6 +84,8 @@ import {
 import {
   createMemoryRoutineDefStore,
   ensureRoutineDefs,
+  isDeleted,
+  orderRoutines,
   isStarter,
   localDate,
   newCustomRoutineId,
@@ -232,7 +234,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const baseSettings = deps.readSettings ?? defaultReader;
   /** The routines a user edited are laid over their settings (`routine.commit.<routine>` etc.). */
   const readSettings = async (userId: string): Promise<Record<string, unknown>> =>
-    overlayRoutineSettings(await baseSettings(userId), routineDefs.list(userId));
+    overlayRoutineSettings(await baseSettings(userId), routineDefs.list(userId), now());
   const ledgers = deps.ledgerStore ?? createMemoryLedgerStore();
   const plan: PlanDeps = {
     store: deps.planStore ?? createMemoryPlanStore(),
@@ -1161,18 +1163,20 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (Number.isNaN(at.getTime())) return fail(reply, 400, "schedule.invalid_request");
     const raw = await routineDeps.readSettings(userId);
     const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
-    const routines = defs.map((d) => routineView(routineDeps.store, d, raw, at, weekFacts()));
+    const routines = orderRoutines(defs).map((d) =>
+      routineView(routineDeps.store, d, raw, at, weekFacts()),
+    );
     return { ok: true, data: { today: localDate(at, raw), routines } };
   });
-  /** Drops routines whose delayed deletion has taken effect. */
+  /** The routines still shown at `at`; deleted own routines are dropped from the store. */
   const purgeDeleted = (userId: string, defs: RoutineDef[], at: Date): RoutineDef[] =>
     defs.filter((d) => {
-      if (d.deleteFrom && at.getTime() >= Date.parse(d.deleteFrom)) {
+      if (!isDeleted(d, at)) return true;
+      if (!isStarter(d)) {
         routineDefs.remove(userId, d.id);
         routineDeps.store.deleteChange(userId, d.id);
-        return false;
       }
-      return true;
+      return false;
     });
   app.post("/routines", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1238,7 +1242,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       data: { routine: routineView(routineDeps.store, def, fresh, at, weekFacts()) },
     };
   });
-  /** A routine below `commit` goes at once; a committed one stays until next week (lowering rule). */
+  /**
+   * A routine below `commit` goes at once; a committed one stays until next week (lowering
+   * rule). Starters are only hidden, so they are not seeded again.
+   */
   app.delete("/routines/:id", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
@@ -1248,10 +1255,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
-    if (isStarter(def)) return fail(reply, 409, "schedule.starter_routine");
     const level = effectiveLevel(routineDeps.store, userId, def, at);
     if (level !== "commit") {
-      routineDefs.remove(userId, id);
+      if (isStarter(def)) routineDefs.put({ ...def, deleteFrom: at.toISOString() });
+      else routineDefs.remove(userId, id);
       routineDeps.store.deleteChange(userId, id);
       return { ok: true, data: { deleted: true, pendingChange: null } };
     }
@@ -1259,7 +1266,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       const change = await changeRoutineLevel(
         routineDeps,
         userId,
-        { routineId: id, from: "commit", to: "off" },
+        { routineId: id, from: "commit", to: "off", deletion: true },
         at,
       );
       routineDefs.put({ ...def, deleteFrom: change.effectiveFrom });
@@ -1286,6 +1293,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     ) {
       return fail(reply, 400, "schedule.invalid_request");
     }
+    const held = routineDefs.get(userId, b.routineId);
+    if (held && isDeleted(held, now())) return fail(reply, 404, "schedule.routine_not_found");
     try {
       const change = await changeRoutineLevel(
         routineDeps,
@@ -1293,8 +1302,15 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         { routineId: b.routineId, from: from.data, to: to.data },
         now(),
       );
-      const custom = routineDefs.get(userId, b.routineId);
-      if (custom?.kind === "custom") routineDefs.put({ ...custom, level: to.data });
+      if (held) {
+        // Choosing a level other than `off` withdraws a pending deletion.
+        const { deleteFrom, ...kept } = held;
+        routineDefs.put({
+          ...kept,
+          ...(deleteFrom && to.data === "off" ? { deleteFrom } : {}),
+          ...(held.kind === "custom" ? { level: to.data } : {}),
+        });
+      }
       return { ok: true, data: { change } };
     } catch {
       return fail(reply, 503, "schedule.publish_failed");

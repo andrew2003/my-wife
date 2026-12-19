@@ -119,6 +119,8 @@ export interface LevelChange {
   from: RoutineLevel;
   to: RoutineLevel;
   effectiveFrom: string;
+  /** The lowering deletes the routine: from `effectiveFrom` it is `off` whatever the settings say. */
+  deletion?: boolean;
   /** The user cancelled the lowering: `from` stays in force and nothing is pending. */
   cancelled?: boolean;
 }
@@ -180,6 +182,7 @@ export function effectiveLevel(
   // level (for example restoring `commit`) ends it.
   if (change?.cancelled) return routine.level === change.to ? change.from : routine.level;
   if (change && now.getTime() < Date.parse(change.effectiveFrom)) return change.from;
+  if (change?.deletion) return "off";
   return routine.level;
 }
 
@@ -213,7 +216,7 @@ const kindOf = (routineId: string): RoutineKind =>
 export async function changeRoutineLevel(
   deps: RoutineDeps,
   userId: string,
-  input: { routineId: string; from: RoutineLevel; to: RoutineLevel },
+  input: { routineId: string; from: RoutineLevel; to: RoutineLevel; deletion?: boolean },
   now: Date,
 ): Promise<LevelChange> {
   const raw = await deps.readSettings(userId);
@@ -234,6 +237,8 @@ export async function changeRoutineLevel(
     from,
     to: input.to,
     effectiveFrom,
+    // A pending deletion stays one until another level than `off` is chosen.
+    ...(input.deletion || (inForce?.deletion && input.to === "off") ? { deletion: true } : {}),
   };
   await deps.plan.publish({
     id: `routine-level-changed-${userId}-${input.routineId}-${now.getTime()}`,

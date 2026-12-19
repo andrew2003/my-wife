@@ -42,7 +42,11 @@ export interface RoutineDef {
   commit: RoutineCommitDef;
   /** Meals only: the window; its start follows `time`. */
   window?: { from: string; to: string; durationMinutes: number };
-  /** A deletion of a committed routine: it disappears from this instant (ISO, UTC). */
+  /**
+   * The routine is deleted from this instant (ISO, UTC): at once, or next week when it was at
+   * `commit`. A custom routine is then removed; a starter is kept hidden with its settings, so
+   * it is never seeded again.
+   */
   deleteFrom?: string;
 }
 
@@ -130,6 +134,18 @@ export function ensureRoutineDefs(
 
 export const isStarter = (def: RoutineDef) => def.kind !== "custom";
 
+export const isDeleted = (def: RoutineDef, at: Date) =>
+  def.deleteFrom !== undefined && at.getTime() >= Date.parse(def.deleteFrom);
+
+/** Order of the starter routines on the Routines screen; own routines follow as created. */
+const STARTER_ORDER: readonly string[] = ["wake", "sleep", "breakfast", "lunch", "dinner"];
+
+export function orderRoutines(defs: readonly RoutineDef[]): RoutineDef[] {
+  const rank = (d: RoutineDef) =>
+    isStarter(d) ? STARTER_ORDER.indexOf(d.id) : STARTER_ORDER.length;
+  return [...defs].sort((a, b) => rank(a) - rank(b));
+}
+
 export function newCustomRoutineId(): string {
   return `custom_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 }
@@ -137,15 +153,18 @@ export function newCustomRoutineId(): string {
 /**
  * The stored values laid over the settings, so every consumer that reads settings (wake, sleep,
  * missed check-ins, meal windows) sees what the user edited. `routine.commit.<routine>` lives
- * in the store (decision of MW-503); the settings key is read only as the seed.
+ * in the store (decision of MW-503); the settings key is read only as the seed. A starter
+ * deleted by `now` reads as level `off`.
  */
 export function overlayRoutineSettings(
   raw: Record<string, unknown>,
   defs: readonly RoutineDef[],
+  now: Date,
 ): Record<string, unknown> {
   if (defs.length === 0) return raw;
   const out: Record<string, unknown> = { ...raw };
   for (const d of defs) {
+    if (isStarter(d) && isDeleted(d, now)) out[`routine.${d.id}.level`] = "off";
     out[`routine.commit.${d.id}`] = {
       method: d.commit.method,
       grace_minutes: d.commit.graceMinutes,
