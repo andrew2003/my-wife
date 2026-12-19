@@ -1,7 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { servicePort, type AppConfig } from "@my-wife/config";
-import { SERVICE_NAMES, type EventEnvelope, type ServiceName } from "@my-wife/contracts";
+import {
+  SERVICE_NAMES,
+  type ActionItemKind,
+  type EventEnvelope,
+  type ServiceName,
+} from "@my-wife/contracts";
 import type { CreateApp, ServiceDeps } from "@my-wife/service-kit";
 import { createApp as ai } from "@my-wife/ai";
 import {
@@ -103,6 +108,15 @@ export type Runner = {
   runTrialJob(now: Date): Promise<void>;
   /** Publishes the late-task action items with an injected `now`. */
   runActionItemJob(now: Date): Promise<void>;
+  /**
+   * Records that the bot messaged the user separately about an open action item, at `at`
+   * (the seed backdates it; notify stamps the service clock otherwise). False when none is open.
+   */
+  markActionItemMessaged(
+    userId: string,
+    ref: { ownerService: ServiceName; kind: ActionItemKind; ref: string },
+    at: Date,
+  ): Promise<boolean>;
   /** Ends due work sessions with an injected `now`. */
   runSessionJob(now: Date): Promise<void>;
   /** Advances the bedtime state machines with an injected `now`. */
@@ -191,6 +205,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
   const urls = {} as Record<ServiceName, string>;
   let trialJob: ((now: Date) => Promise<void>) | undefined;
   let actionItemJob: ((now: Date) => Promise<unknown>) | undefined;
+  let actionItemService: ReturnType<typeof createActionItemService> | undefined;
+  /** When set, the action items of notify read this time instead of the service clock. */
+  let actionItemClock: Date | undefined;
   let sessionJob: ((now: Date) => Promise<unknown>) | undefined;
   let sleepJob: ((now: Date) => Promise<unknown>) | undefined;
   let budgetApp: BudgetApp | undefined;
@@ -327,10 +344,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       if (name === "notify") {
         // Action items live in memory; digests are not delivered in this runner.
         const actionItems = createActionItemService({
-          now: opts.schedule?.now ?? (() => new Date()),
+          now: () => actionItemClock ?? (opts.schedule?.now ?? (() => new Date()))(),
           settings: { get: async () => ({}) },
           sendDigest: async () => {},
         });
+        actionItemService = actionItems;
         // In memory, so a random key is enough when none is configured.
         const secretKey = channelSecretKey(config.secretsMasterKey) ?? randomBytes(32);
         // Without VAPID keys in the environment the push routes answer an error code.
@@ -562,6 +580,15 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     },
     runActionItemJob: async (now) => {
       await actionItemJob?.(now);
+    },
+    markActionItemMessaged: async (userId, ref, at) => {
+      if (!actionItemService) return false;
+      actionItemClock = at;
+      try {
+        return await actionItemService.markMessaged(userId, ref);
+      } finally {
+        actionItemClock = undefined;
+      }
     },
     runSessionJob: async (now) => {
       await sessionJob?.(now);
