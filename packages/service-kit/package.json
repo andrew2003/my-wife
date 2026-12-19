@@ -17,7 +17,7 @@
     "@my-wife/config": "workspace:*",
     "@my-wife/contracts": "workspace:*",
     "drizzle-orm": "^0.45.2",
-    "fastify": "^5.2.0",
+    "fastify": "^5.12.9",
     "nats": "^2.28.0",
     "pg": "^8.13.0",
     "pino": "^9.6.0"
