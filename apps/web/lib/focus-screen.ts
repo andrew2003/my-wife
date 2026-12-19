@@ -9,9 +9,15 @@ import {
   type ReasonKindSchema,
 } from "@my-wife/contracts";
 import type { z } from "zod";
+import { loadChecklist, utcDate } from "./checklist";
 import { systemClock, type Clock } from "./countdown";
 import { localDayAndTime } from "./dashboard";
-import { toFocusSession, type FocusSession } from "./focus-session";
+import {
+  findRunningSession,
+  loadFocusSession,
+  toFocusSession,
+  type FocusSession,
+} from "./focus-session";
 import { translate, type Locale } from "./i18n";
 import { loadDay, safeZone, type DayBlock } from "./schedule-screen";
 
@@ -119,12 +125,15 @@ export function cameraView(input: {
   reduced: boolean;
   live: boolean;
   presence: "unknown" | "yes" | "no";
+  /** The task has no monitoring, so the note names that and not a reduced level. */
+  unmonitored?: boolean;
 }): CameraView {
   const off: CameraView = {
     chip: "focus.camera.off",
     note: "focus.camera.note.idle",
     tone: "neutral",
   };
+  if (input.unmonitored) return { ...off, note: "focus.block.unmonitored" };
   if (input.reduced) return { ...off, note: "focus.block.reduced" };
   if (input.state === "ended" || input.state === "paused" || input.state === "break") {
     return { chip: "focus.camera.paused", note: "focus.camera.note.paused", tone: "neutral" };
@@ -252,6 +261,82 @@ export async function loadFocusBlock(
       ended: picked.ended,
     },
   };
+}
+
+/** The card of a task that is not a block of today (planned outside the timetable). */
+async function loadTaskBlock(
+  session: FocusSession,
+  now: Date,
+  settings: FocusSettings,
+  doFetch: FetchLike,
+): Promise<Extract<BlockResult, { status: "ready" }> | null> {
+  // Checklist days are UTC dates, timetable days dates in the user's zone: read both.
+  for (const day of new Set([utcDate(now), localDayAndTime(now, settings.timeZone).day])) {
+    const list = await loadChecklist(day, doFetch);
+    const task = list.tasks.find((t) => t.id === session.taskId);
+    if (!task) continue;
+    const open = task.state === "planned" || task.state === "in_progress";
+    return {
+      status: "ready",
+      startAllowed: open,
+      block: {
+        title: task.title,
+        range: "",
+        taskId: task.id,
+        monitored: task.monitoringProfile !== "none",
+        pomodoroIndex: session.pomodoroIndex,
+        pomodoroCount: session.pomodoroCount,
+        ended: !open,
+      },
+    };
+  }
+  return null;
+}
+
+export type FocusTarget =
+  | (Extract<BlockResult, { status: "ready" }> & { session: FocusSession | null })
+  | { status: "empty" }
+  | { status: "error" };
+
+/**
+ * What the screen follows. A named session or task comes first. A screen opened without either
+ * shows the running session, whether or not its task is monitored; else the block of the hour.
+ */
+export async function loadFocusTarget(
+  link: { sessionId: string; taskId: string | null },
+  now: Date,
+  settings: FocusSettings,
+  doFetch: FetchLike = fetch,
+): Promise<FocusTarget> {
+  const read = (id: string) => loadFocusSession(id, systemClock, doFetch);
+  let session: FocusSession | null = null;
+  if (link.sessionId !== "") {
+    session = await read(link.sessionId);
+    if (!session) return { status: "error" };
+  }
+  let found = await loadFocusBlock(session?.taskId ?? link.taskId, now, settings, doFetch);
+  if (found.status === "error") return found;
+  if (!session) {
+    const blockTask = found.status === "ready" ? found.block.taskId : null;
+    // null looks through every task in progress today; a link that names a task keeps to it.
+    const asked = link.taskId ? [link.taskId, blockTask] : [blockTask, null];
+    for (const taskId of new Set(asked)) {
+      const running = await findRunningSession(taskId, now, doFetch);
+      if (running.status === "error") return { status: "error" };
+      if (running.status === "found") {
+        session = await read(running.sessionId);
+        if (!session) return { status: "error" };
+        break;
+      }
+    }
+  }
+  if (session && (found.status !== "ready" || found.block.taskId !== session.taskId)) {
+    // The session may belong to another block of today than the one picked above.
+    const other = await loadFocusBlock(session.taskId, now, settings, doFetch);
+    if (other.status === "ready" && other.block.taskId === session.taskId) found = other;
+    else found = (await loadTaskBlock(session, now, settings, doFetch)) ?? found;
+  }
+  return found.status === "ready" ? { ...found, session } : found;
 }
 
 // ---------------------------------------------------------------------------------------------

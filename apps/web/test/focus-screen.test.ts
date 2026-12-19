@@ -17,6 +17,7 @@ import {
   focusState,
   frozenRemaining,
   loadFocusBlock,
+  loadFocusTarget,
   loadFocusSettings,
   loadSummary,
   logLine,
@@ -494,7 +495,88 @@ const props = (over: Record<string, unknown> = {}) => ({
 const render = (over: Record<string, unknown> = {}) =>
   renderToStaticMarkup(createElement(FocusSessionView, props(over) as never));
 
+describe("loadFocusTarget: which block and running session the screen follows", () => {
+  const settings = { timeZone: "UTC", supervision: "full", workMinutes: 25, breakMinutes: 5 };
+  const OTHER = "0190a0a0-0000-7000-8000-0000000000aa";
+  const sessionView = (taskId: string) => ({
+    id: SID,
+    taskId,
+    startedAt: new Date(NOW).toISOString(),
+    durationMinutes: 25,
+    endedAt: null,
+    plannedEndAt: new Date(NOW + 25 * 60_000).toISOString(),
+    remainingSeconds: 25 * 60,
+    phase: "work",
+    monitoringPaused: false,
+    break: null,
+    pause: null,
+    pomodoroIndex: 1,
+    pomodoroCount: 1,
+    stopReason: null,
+    serverNow: new Date(NOW).toISOString(),
+  });
+  /** A day with `blocks`, one checklist task per entry of `tasks` and a session on `running`. */
+  const server = (blocks: unknown[], tasks: object[], running: string | null) =>
+    vi.fn(async (url: string) => {
+      const u = new URL(url, "http://web");
+      if (u.pathname.startsWith("/api/timetable-rows/day/")) return json(200, dayBody(blocks));
+      if (u.pathname === "/api/checklist") return json(200, { ok: true, data: { tasks } });
+      if (u.pathname === "/api/settings") {
+        return json(200, { ok: true, data: { values: { "calendar.time_zone": "UTC" } } });
+      }
+      const asked = u.pathname === "/api/sessions/active" ? u.searchParams.get("taskId") : running;
+      return running && asked === running
+        ? json(200, { ok: true, data: { session: sessionView(running) } })
+        : json(404, { ok: false, error: { code: "schedule.session_not_found" } });
+    });
+  const own = { id: OTHER, title: "Read the report", state: "in_progress" };
+  const load = (f: ReturnType<typeof server>, sessionId = "", taskId: string | null = null) =>
+    loadFocusTarget({ sessionId, taskId }, new Date(NOW), settings, f);
+
+  it("shows the running session of an unmonitored task that is no block of today", async () => {
+    for (const blocks of [[], [block()]]) {
+      const f = server(blocks, [{ ...own, monitoringProfile: "none" }], OTHER);
+      expect(await load(f)).toMatchObject({
+        status: "ready",
+        session: { id: SID, taskId: OTHER },
+        startAllowed: true,
+        block: { taskId: OTHER, title: "Read the report", range: "", monitored: false },
+      });
+    }
+  });
+  it("shows the same for a session or a task named by the link", async () => {
+    const f = () => server([block()], [{ ...own, monitoringProfile: "none" }], OTHER);
+    for (const got of [await load(f(), SID), await load(f(), "", OTHER)]) {
+      expect(got).toMatchObject({ block: { taskId: OTHER }, session: { id: SID } });
+    }
+  });
+  it("shows an unmonitored block of today while its session runs", async () => {
+    const free = block({ name: "Free", monitored: false }, { id: OTHER, state: "in_progress" });
+    const f = server([block(), free], [own], OTHER);
+    expect(await load(f)).toMatchObject({ block: { title: "Free", monitored: false } });
+  });
+  it("keeps the block of the hour when nothing runs, and is empty without one", async () => {
+    expect(await load(server([block()], [], null))).toMatchObject({
+      status: "ready",
+      session: null,
+      block: { taskId: TASK, monitored: true },
+    });
+    expect(await load(server([], [], null))).toEqual({ status: "empty" });
+  });
+  it("is an error for a session that cannot be read", async () => {
+    expect(await load(server([block()], [], null), SID)).toEqual({ status: "error" });
+  });
+});
+
 describe("FocusSessionView", () => {
+  it("says an unmonitored task has no camera and never claims it is monitored", () => {
+    const block = { ...baseBlock, range: "", monitored: false };
+    const html = render({ state: "focusing", block });
+    expect(html).toContain(en["focus.block.unmonitored"]);
+    expect(html).not.toContain(en["focus.block.monitored"]);
+    expect(html).not.toContain(en["focus.block.reduced"]);
+    expect(html).not.toContain(en["focus.camera.note.idle"]);
+  });
   it("draws the three regions in artboard order with its own header", () => {
     const html = render();
     const at = (s: string) => html.indexOf(s);

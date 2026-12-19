@@ -1497,6 +1497,7 @@
   "focus.block.label": "Current block",
   "focus.block.monitored": "monitored by the on-device camera",
   "focus.block.reduced": "Reduced monitoring: no camera",
+  "focus.block.unmonitored": "Not monitored: no camera",
   "focus.fault_points": "Fault points this session",
   "focus.summary_unavailable": "The session summary could not be loaded.",
   "focus.log.title": "Session log",

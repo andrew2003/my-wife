@@ -1497,6 +1497,7 @@
   "focus.block.label": "Khối đang làm",
   "focus.block.monitored": "giám sát bằng camera trên máy",
   "focus.block.reduced": "Giám sát giảm: không dùng camera",
+  "focus.block.unmonitored": "Không giám sát: không dùng camera",
   "focus.fault_points": "Điểm lỗi phiên này",
   "focus.summary_unavailable": "Chưa tải được tóm tắt phiên.",
   "focus.log.title": "Nhật ký phiên",
