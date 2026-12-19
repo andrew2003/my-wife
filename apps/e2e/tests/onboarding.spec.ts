@@ -210,7 +210,7 @@ test.describe("onboarding step 3", () => {
 
 /** The made-up bank values of step 4 (README, "To see first-time setup"). */
 const DEMO_FORWARDING_ADDRESS = "u-7f3k9@in.mywife.example";
-const DEMO_CONFIRMATION_CODE = "482913771";
+const DEMO_CONFIRMATION_CODE = "482 913 771";
 const DEMO_BANK_SENDER = "alerts@bank.example.test";
 const DEMO_BANK_BIN = "970436";
 const DEMO_ACCOUNTS = [
@@ -278,6 +278,8 @@ test("onboarding: bank mail, consent, commitment signature", async ({ page }) =>
 
   await test.step("the Gmail forwarding is confirmed with the code that arrived", async () => {
     await expect(page.getByText(DEMO_FORWARDING_ADDRESS)).toBeVisible();
+    await expect(button(t("forward.confirm"))).toHaveCount(0);
+    await button(t("forward.sent")).click();
     await expect(
       page.getByText(t("forward.code").replace("{code}", DEMO_CONFIRMATION_CODE)),
     ).toBeVisible();
