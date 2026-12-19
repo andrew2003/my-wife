@@ -1,0 +1,101 @@
+import { zoneParts, zoneSetting, zonedInstant } from "./review";
+import type { RoutineDef } from "./routine-defs";
+import type { RoutineLevel, RoutineStore } from "./routines";
+import type { SleepStore } from "./sleep";
+import type { WakeStore } from "./wake";
+
+const MINUTE_MS = 60_000;
+
+export type WeekMark = "kept" | "late" | "none";
+
+/** What the recorded facts say about one routine on one local day. */
+export type DayOutcome = "on_time" | "late" | "none";
+
+/**
+ * Mark of one chip of the routine week strip (Q-BF, option A). Green (`kept`) is on time, amber
+ * (`late`) is late or missed, grey (`none`) is not due, not yet come, or the routine is `off` or
+ * `remind` (nothing is recorded there). Pure; the caller passes `today` (the user's local day).
+ */
+export function markRoutineDay(input: {
+  level: RoutineLevel;
+  date: string;
+  today: string;
+  outcome: DayOutcome;
+}): WeekMark {
+  if (input.level !== "track" && input.level !== "commit") return "none";
+  if (input.date > input.today) return "none";
+  return input.outcome === "on_time" ? "kept" : input.outcome === "late" ? "late" : "none";
+}
+
+/** Stores the marks are read from. */
+export interface WeekFacts {
+  routineStore: RoutineStore;
+  wakeStore: WakeStore;
+  sleepStore: SleepStore;
+}
+
+function dayParts(date: string) {
+  return { y: Number(date.slice(0, 4)), mo: Number(date.slice(5, 7)), d: Number(date.slice(8, 10)) };
+}
+
+/**
+ * Outcome of one routine on one local day, from hard facts only: the wake photo grade, the
+ * bedtime-missed fact of the night, or the check-in time against the deadline (window end, or the
+ * routine time, plus the grace). A deadline that has not passed without a check-in is `none`.
+ */
+export function dayOutcome(
+  facts: WeekFacts,
+  def: RoutineDef,
+  raw: Record<string, unknown>,
+  date: string,
+  now: Date,
+): DayOutcome {
+  const nowMs = now.getTime();
+  const grace = def.commit.graceMinutes * MINUTE_MS;
+  if (def.id === "wake") {
+    const c = facts.wakeStore.forDay(def.userId, date);
+    if (!c) return "none";
+    if (c.state === "graded" && c.grade === "pass" && c.receivedAt) {
+      return Date.parse(c.receivedAt) - Date.parse(c.wakeAt) <= grace ? "on_time" : "late";
+    }
+    if (c.state === "graded" || nowMs >= Date.parse(c.windowEndsAt)) return "late";
+    return "none";
+  }
+  if (def.id === "sleep") {
+    const night = facts.sleepStore.get(def.userId, date);
+    if (!night) return "none";
+    if (night.bedtimeMissedAt || night.state === "late" || night.state === "missed") return "late";
+    return nowMs >= Date.parse(night.bedtimeAt) + 12 * 60 * MINUTE_MS ? "on_time" : "none";
+  }
+  const zone = zoneSetting(raw["calendar.time_zone"]);
+  const { y, mo, d } = dayParts(date);
+  const end = def.window?.to ?? def.time;
+  const deadline =
+    zonedInstant(y, mo, d, Number(end.slice(0, 2)), Number(end.slice(3, 5)), zone) + grace;
+  const at = facts.routineStore.getCheckin(def.userId, def.id, date);
+  if (at) return Date.parse(at) <= deadline ? "on_time" : "late";
+  return nowMs > deadline ? "late" : "none";
+}
+
+/** The seven marks of the strip for one routine. `dates` are the local days of the week. */
+export function weekMarks(
+  facts: WeekFacts,
+  def: RoutineDef,
+  level: RoutineLevel,
+  raw: Record<string, unknown>,
+  dates: readonly string[],
+  now: Date,
+): Array<{ date: string; mark: WeekMark }> {
+  const p = zoneParts(now.getTime(), zoneSetting(raw["calendar.time_zone"]));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+  return dates.map((date) => ({
+    date,
+    mark: markRoutineDay({
+      level,
+      date,
+      today,
+      outcome: date > today ? "none" : dayOutcome(facts, def, raw, date, now),
+    }),
+  }));
+}

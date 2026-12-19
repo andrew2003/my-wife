@@ -1146,6 +1146,12 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (held?.deleteFrom) routineDefs.put({ ...held, deleteFrom: undefined });
     return { ok: true, data: { cancelled: true } };
   });
+  /** Hard facts behind the week strip marks; the stores exist by the time a request runs. */
+  const weekFacts = () => ({
+    routineStore: routineDeps.store,
+    wakeStore: wakeDeps.store,
+    sleepStore: sleepDeps.store,
+  });
   /** Routines with the level in force at `at` (default now); starters are seeded on first read. */
   app.get("/routines", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1155,7 +1161,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (Number.isNaN(at.getTime())) return fail(reply, 400, "schedule.invalid_request");
     const raw = await routineDeps.readSettings(userId);
     const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
-    const routines = defs.map((d) => routineView(routineDeps.store, d, raw, at));
+    const routines = defs.map((d) => routineView(routineDeps.store, d, raw, at, weekFacts()));
     return { ok: true, data: { today: localDate(at, raw), routines } };
   });
   /** Drops routines whose delayed deletion has taken effect. */
@@ -1188,7 +1194,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       commit: { method: c.method, graceMinutes: c.graceMinutes, faultWeight: c.weight },
     };
     routineDefs.put(def);
-    return { ok: true, data: { routine: routineView(routineDeps.store, def, raw, at) } };
+    return { ok: true, data: { routine: routineView(routineDeps.store, def, raw, at, weekFacts()) } };
   });
   app.put("/routines/:id", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1224,7 +1230,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     }
     routineDefs.put(def);
     const fresh = await routineDeps.readSettings(userId);
-    return { ok: true, data: { routine: routineView(routineDeps.store, def, fresh, at) } };
+    return { ok: true, data: { routine: routineView(routineDeps.store, def, fresh, at, weekFacts()) } };
   });
   /** A routine below `commit` goes at once; a committed one stays until next week (lowering rule). */
   app.delete("/routines/:id", async (req, reply) => {
