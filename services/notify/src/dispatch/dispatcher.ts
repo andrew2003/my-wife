@@ -49,7 +49,8 @@ export interface InboxEntry {
 }
 
 /** Facts learned after a message was added. */
-export type InboxEntryPatch = Pick<InboxEntry, "delivery" | "answer">;
+export type InboxEntryPatch = Pick<InboxEntry, "delivery" | "answer"> &
+  Partial<Pick<InboxEntry, "message">>;
 
 /** Every message of every class is recorded here, even if chat delivery fails. */
 export interface Inbox {
