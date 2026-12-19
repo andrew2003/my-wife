@@ -414,6 +414,167 @@ describe("pending terms of the next cycle", () => {
   });
 });
 
+const A3 = "0190a0a0-0000-7000-8000-0000000000a3";
+const B3 = "0190a0a0-0000-7000-8000-0000000000b3";
+const C1 = "0190a0a0-0000-7000-8000-0000000000c1";
+const C2 = "0190a0a0-0000-7000-8000-0000000000c2";
+const C3 = "0190a0a0-0000-7000-8000-0000000000c3";
+const AFTER = "0190a0a0-0000-7000-8000-00000000c003";
+
+const wantsOf = (pairs: [string, string][]) => pairs.map(([id, originId]) => ({ id, originId }));
+
+/** The draft keeps A1 and A2 (as B1, B2) and may add A3, new in the draft, as B3. */
+const DRAFTS = {
+  unchanged: wantsOf([
+    [B1, A1],
+    [B2, A2],
+  ]),
+  added: wantsOf([
+    [B1, A1],
+    [B2, A2],
+    [B3, A3],
+  ]),
+  removed: wantsOf([[B2, A2]]),
+  replaced: wantsOf([
+    [B2, A2],
+    [B3, A3],
+  ]),
+};
+
+async function withDraft(draft: keyof typeof DRAFTS) {
+  const s = await setup();
+  s.context.next = { cycleId: NEXT, sequence: 5, wants: DRAFTS[draft] };
+  s.context.categoryOrigins[B3] = A3;
+  return s;
+}
+
+const chooseOrder = (s: Awaited<ReturnType<typeof setup>>, order: string[]) =>
+  s.store.saveSetting("u1", "penalty.want_deduction_order", order, {
+    id: "x",
+    userId: "u1",
+    actorId: "u1",
+    key: "penalty.want_deduction_order",
+    before: [],
+    after: order,
+    at: "2026-12-19T00:00:00.000Z",
+  });
+
+describe("deduction order of the next draft", () => {
+  /** Name, draft, order in the settings, order written for the draft, shown, signed. */
+  const CASES: [string, keyof typeof DRAFTS, string[], string[] | null, string[], string[]][] = [
+    ["appends an added category", "added", [A2, A1], null, [B2, B1, B3], [B2, B1, B3]],
+    ["drops a removed category", "removed", [A2, A1], null, [B2], [B2]],
+    ["drops and appends at once", "replaced", [A2, A1], null, [B2, B3], [B2, B3]],
+    ["keeps an unchanged chosen order", "unchanged", [A2, A1], null, [B2, B1], [B2, B1]],
+    ["keeps a category left out on purpose", "added", [A2], null, [B2, B3], [B2, B3]],
+    ["appends when every listed one is gone", "replaced", [A1], null, [B3], [B3]],
+    [
+      "appends to an order written for the draft",
+      "added",
+      [],
+      [B2, B1],
+      [B2, B1, B3],
+      [B2, B1, B3],
+    ],
+    ["signs the want list when none is chosen", "added", [], null, [B1, B2, B3], []],
+  ];
+
+  it.each(CASES)("%s", async (_name, draft, live, written, shown, signed) => {
+    const s = await withDraft(draft);
+    await chooseOrder(s, live);
+    if (written) {
+      // Written before the category was added.
+      s.context.next!.wants = DRAFTS.unchanged;
+      expect((await s.write("deductionOrder", written)).statusCode).toBe(200);
+      s.context.next!.wants = DRAFTS[draft];
+    }
+    expect((await s.terms("next")).terms.deductionOrder).toEqual(shown);
+    expect((await s.signingValues(NEXT))["penalty.want_deduction_order"]).toEqual(signed);
+  });
+
+  it("does not append to the order of the current cycle", async () => {
+    const s = await withDraft("added");
+    await chooseOrder(s, [A2]);
+    expect((await s.signingValues(CURRENT))["penalty.want_deduction_order"]).toEqual([A2]);
+  });
+});
+
+describe("the signed complete order once its cycle is current", () => {
+  async function openSigned(live: string[], signedOrder: string[]) {
+    const s = await withDraft("added");
+    await chooseOrder(s, live);
+    s.signed[NEXT] = { ...SIGNED, terms: { ...SIGNED.terms!, wantDeductionOrder: signedOrder } };
+    s.context.current = s.context.next;
+    s.context.next = null;
+    await s.apply(NEXT);
+    return s;
+  }
+  const orderOf = async (s: Awaited<ReturnType<typeof setup>>) =>
+    (await s.store.getSettingOverrides("u1"))["penalty.want_deduction_order"];
+
+  it("becomes the setting, with one audit record, and the following draft keeps it", async () => {
+    const s = await openSigned([A2, A1], [B2, B1, B3]);
+    expect(await orderOf(s)).toEqual([B2, B1, B3]);
+    expect(await s.store.listSettingAudit("u1")).toHaveLength(2);
+    expect(s.events.map((e) => e.type)).toEqual(["user.updated"]);
+    await s.apply(NEXT);
+    expect(await s.store.listSettingAudit("u1")).toHaveLength(2);
+
+    s.context.next = {
+      cycleId: AFTER,
+      sequence: 6,
+      wants: wantsOf([
+        [C1, A1],
+        [C2, A2],
+        [C3, A3],
+      ]),
+    };
+    Object.assign(s.context.categoryOrigins, { [C1]: A1, [C2]: A2, [C3]: A3 });
+    expect((await s.terms("next")).terms.deductionOrder).toEqual([C2, C1, C3]);
+  });
+
+  it("keeps an order written for a later draft while due and grown values are applied", async () => {
+    const s = await withDraft("added");
+    await chooseOrder(s, [A2, A1]);
+    await s.write("cleanStreakDays", 21);
+    const opened = s.context.next!;
+    const later = {
+      cycleId: AFTER,
+      sequence: 6,
+      wants: wantsOf([
+        [C1, A1],
+        [C2, A2],
+        [C3, A3],
+      ]),
+    };
+    Object.assign(s.context.categoryOrigins, { [C1]: A1, [C2]: A2, [C3]: A3 });
+    s.context.next = later;
+    expect((await s.write("deductionOrder", [C3, C1, C2])).statusCode).toBe(200);
+
+    s.signed[NEXT] = {
+      ...SIGNED,
+      terms: { ...SIGNED.terms!, cleanStreakDays: 21, wantDeductionOrder: [B2, B1, B3] },
+    };
+    s.context.current = opened;
+    await s.apply(NEXT);
+
+    const stored = await s.store.getSettingOverrides("u1");
+    expect(stored["reward.clean_streak_days"]).toBe(21);
+    expect(stored["penalty.want_deduction_order"]).toEqual([B2, B1, B3]);
+    expect((await s.terms("next")).terms.deductionOrder).toEqual([C3, C1, C2]);
+  });
+
+  it.each([
+    ["no order was chosen", [], [B2, B1, B3]],
+    ["nothing was added", [A2, A1], [B2, B1]],
+    ["the chosen order differs from the signed one", [A1, A2], [B2, B1, B3]],
+  ])("leaves the setting alone when %s", async (_name, live, signedOrder) => {
+    const s = await openSigned(live, signedOrder);
+    expect(await orderOf(s)).toEqual(live);
+    expect(await s.store.listSettingAudit("u1")).toHaveLength(1);
+  });
+});
+
 describe("writes while the next cycle is being signed", () => {
   it("refuses a term once rules has read the settings it signs with", async () => {
     const s = await setup();

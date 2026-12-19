@@ -86,6 +86,7 @@ import { isSignedSettingKey, type SignedCycleLock } from "./signed-cycle-lock";
 import {
   NEXT_TERMS_KEY,
   TERM_KEYS,
+  extendsOrder,
   pendingFor,
   pendingValue,
   pendingView,
@@ -555,9 +556,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       signed && cycle
         ? signedView(signed, live, cycle)
         : pendingView(
-            cycle
-              ? signingValues(live, await readPending(userId), cycle, context.categoryOrigins)
-              : live,
+            cycle ? signingValues(live, await readPending(userId), cycle, context) : live,
             cycle,
             context.penaltySavingsUnlock,
           );
@@ -646,7 +645,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
             return readPending(userId);
           }),
           cycle,
-          context.categoryOrigins,
+          context,
         )
       : live;
     return { ok: true, data: { values } };
@@ -654,7 +653,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
 
   /**
    * Internal: once the signed cycle is the current one, the values written for it become the
-   * settings in force, as signed. Safe to repeat; anything else changes nothing.
+   * settings in force, as signed. So does a deduction order the signature only added to. Safe to repeat; anything else changes nothing.
    */
   app.post("/internal/rule-terms/apply", async (req, reply) => {
     const userId = callerId(req.headers);
@@ -669,25 +668,35 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const changedKeys = await inTermsQueue(userId, async () => {
       const pending = await readPending(userId);
       const due = pendingFor(pending, current.sequence);
-      if (due.length === 0) return [];
       const live = await readSettings(userId);
-      const signedWith = signingValues(live, pending, current, sources.context.categoryOrigins);
+      const orderKey = TERM_KEYS.deductionOrder;
+      const keys = due.map(([key]) => key);
+      // Without this the next draft would read an added category as left out on purpose.
+      const grown =
+        !keys.includes(orderKey) &&
+        extendsOrder(
+          live[orderKey] as string[],
+          signed.terms?.wantDeductionOrder ?? [],
+          sources.context.categoryOrigins,
+        );
+      if (grown) keys.push(orderKey);
+      if (keys.length === 0) return [];
+      const signedWith = signingValues(live, pending, current, sources.context);
       const rest = { ...pending };
-      const changes = due.flatMap(([key]) => {
-        delete rest[key];
+      // Only what was due is taken: a grown order may sit next to one written for a later draft.
+      for (const [key] of due) delete rest[key];
+      const changes = keys.flatMap((key) => {
         const value = signedSettingValue(signed, key) ?? signedWith[key];
         if (JSON.stringify(live[key]) === JSON.stringify(value)) return [];
         return [{ key, value, audit: auditOf(userId, key, live[key], value) }];
       });
       // One transaction: the settings and the emptied pending values change together.
-      await store.saveSettings(userId, [
-        ...changes,
-        {
-          key: NEXT_TERMS_KEY,
-          value: rest,
-          audit: auditOf(userId, NEXT_TERMS_KEY, pending, rest),
-        },
-      ]);
+      const emptied = {
+        key: NEXT_TERMS_KEY,
+        value: rest,
+        audit: auditOf(userId, NEXT_TERMS_KEY, pending, rest),
+      };
+      await store.saveSettings(userId, due.length > 0 ? [...changes, emptied] : changes);
       return changes.map((c) => c.key);
     });
     if (changedKeys.length > 0) await emit("user.updated", userId, { changedKeys });

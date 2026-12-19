@@ -75,7 +75,7 @@ export function pendingFor(pending: PendingTerms, sequence: number): [SettingKey
 
 /**
  * Pure: the listed categories, and only those, as ids of `cycle` (MW-074). Empty keeps "derive
- * from the want list".
+ * from the want list". Removed categories are dropped.
  */
 function orderIds(listedOrigins: readonly string[], cycle: CycleRef): string[] {
   return listedOrigins.flatMap((origin) => {
@@ -84,21 +84,49 @@ function orderIds(listedOrigins: readonly string[], cycle: CycleRef): string[] {
   });
 }
 
+/**
+ * Pure: a chosen order with the `want` categories added after the current cycle appended, in their
+ * own order (MW-552). A category of the current cycle that is not listed was left out on purpose.
+ * An empty order stays empty: it already stands for the whole want list.
+ */
+function withAdded(chosen: readonly string[], cycle: CycleRef, current: CycleRef | null): string[] {
+  if (chosen.length === 0 || !current || current.cycleId === cycle.cycleId) return [...chosen];
+  const known = new Set([...chosen, ...current.wants.map((w) => w.originId)]);
+  return [...chosen, ...cycle.wants.map((w) => w.originId).filter((origin) => !known.has(origin))];
+}
+
 /** Pure: the settings the signature of `cycle` stores, from the settings in force and pending. */
 export function signingValues(
   live: Values,
   pending: PendingTerms,
   cycle: CycleRef,
-  categoryOrigins: RuleContext["categoryOrigins"],
+  context: Pick<RuleContext, "current" | "categoryOrigins">,
 ): Values {
   const values = { ...live };
-  let origins = (live[ORDER_KEY] as string[]).flatMap((id) => categoryOrigins[id] ?? []);
+  let origins = (live[ORDER_KEY] as string[]).flatMap((id) => context.categoryOrigins[id] ?? []);
   for (const [key, value] of pendingFor(pending, cycle.sequence)) {
     if (key === ORDER_KEY) origins = value as string[];
     else values[key] = value;
   }
-  values[ORDER_KEY] = orderIds(origins, cycle);
+  values[ORDER_KEY] = orderIds(withAdded(origins, cycle, context.current), cycle);
   return values;
+}
+
+/**
+ * Pure: true when the signed order is the order in force with categories added to it, and nothing
+ * else moved. Ids are compared by origin, because they are new in every cycle.
+ */
+export function extendsOrder(
+  live: readonly string[],
+  signed: readonly string[],
+  categoryOrigins: RuleContext["categoryOrigins"],
+): boolean {
+  const originsOf = (ids: readonly string[]) => ids.flatMap((id) => categoryOrigins[id] ?? []);
+  const before = originsOf(live);
+  const after = originsOf(signed);
+  if (before.length === 0 || after.every((origin) => before.includes(origin))) return false;
+  const kept = before.filter((origin) => after.includes(origin));
+  return after.filter((origin) => before.includes(origin)).join() === kept.join();
 }
 
 function fromStoredUnlock(unlock: Unlock | undefined): RuleTermsUnlock | null {
