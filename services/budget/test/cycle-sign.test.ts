@@ -40,10 +40,14 @@ async function setup() {
   const clock = { at: START };
   const published: EventEnvelope[] = [];
   const terms: { value: CheckedRuleTerms; down: boolean } = { value: TERMS, down: false };
+  const fail = { type: "" };
   const app = await createApp(config, {
     store,
     now: () => clock.at,
-    publish: (e) => void published.push(e),
+    publish: (e) => {
+      if (e.type === fail.type) throw new Error("bus down");
+      published.push(e);
+    },
     readRuleTerms: async () => {
       if (terms.down) throw new Error("identity down");
       return terms.value;
@@ -112,6 +116,7 @@ async function setup() {
     published,
     types,
     terms,
+    fail,
     post,
     get,
     confirm,
@@ -485,4 +490,46 @@ describe("funding a signed next cycle early (Q-CB)", () => {
       expect(s.record().fundings[0]).toMatchObject({ sourceLegRef: "OUT" });
     },
   );
+});
+
+describe("a next-cycle code that arrived before the signature and is delivered again", () => {
+  async function unsigned() {
+    const s = await setup();
+    const next = await s.running();
+    const target = s.record().accounts.find((a) => a.id === next.categories[0]!.bankAccountId)!;
+    const source = s.record().accounts.find((a) => a.id !== target.id)!;
+    const memo = `MW-F-C02-${target.code}`;
+    const into = () => s.receipt("IN", target.code, memo, 100_000);
+    const out = () => s.receipt("OUT", source.code, memo, 100_000, "out");
+    return { ...s, next, into, out };
+  }
+
+  it("keeps a booked transfer as it is and publishes what is still owed", async () => {
+    const s = await unsigned();
+    await s.out();
+    s.fail.type = "txn.recorded";
+    await expect(s.into()).rejects.toThrow("bus down");
+    expect(s.record().transactions).toHaveLength(2);
+    await s.sign(s.next.cycle.id, "c2");
+    s.fail.type = "";
+    await s.into();
+    expect(s.record().fundings).toEqual([]);
+    expect(s.record().transactions).toHaveLength(2);
+    expect(s.record().transactions.every((t) => t.announced)).toBe(true);
+    expect(s.types().filter((t) => t === "txn.recorded")).toHaveLength(2);
+  });
+
+  it("takes a held leg over, so it cannot pair again", async () => {
+    const s = await unsigned();
+    await s.into();
+    expect(s.record().pendingLegs.map((l) => l.bankTransactionRef)).toEqual(["IN"]);
+    await s.sign(s.next.cycle.id, "c2");
+    await s.into();
+    expect(s.record().fundings.map((f) => f.bankTransactionRef)).toEqual(["IN"]);
+    expect(s.record().pendingLegs).toEqual([]);
+    await s.out();
+    expect(s.record().transactions).toEqual([]);
+    expect(s.record().pendingLegs).toEqual([]);
+    expect(s.record().fundings[0]).toMatchObject({ sourceLegRef: "OUT" });
+  });
 });

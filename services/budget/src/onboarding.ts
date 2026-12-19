@@ -1010,9 +1010,15 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (!r || (!early && (r.cycle.id !== cycleId || r.cycle.state !== "awaiting_funds"))) {
       return "not_awaiting" as const;
     }
-    if (r.fundings.some((f) => f.bankTransactionRef === funding.bankTransactionRef)) {
+    const sameRef = (x: { bankTransactionRef: string }) =>
+      x.bankTransactionRef === funding.bankTransactionRef;
+    // Before the signature the receipt may have been booked as a transfer or a refund: that
+    // booking stands, or the same money would be counted twice.
+    if (r.fundings.some(sameRef) || (early && r.transactions.some(sameRef))) {
       return "duplicate" as const;
     }
+    // A leg held for its pair is this funding now, so it must not pair again.
+    r.pendingLegs = r.pendingLegs.filter((l) => !sameRef(l));
     r.fundings.push({ ...funding, cycleId });
     r.audit.push({
       at: at.toISOString(),
