@@ -45,6 +45,7 @@ import {
 import {
   channelSecretKey,
   createActionItemService,
+  createAiCommandSource,
   createApp as notify,
   createChannelServices,
   createPushFromEnv,
@@ -376,6 +377,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           ...channels,
           push,
           actionItems,
+          // The ai service is started later; its URL is read per request.
+          commandSource: createAiCommandSource(() => urls.ai),
           publish: deliver,
           now: opts.notify?.now ?? opts.schedule?.now,
         } as ServiceDeps;

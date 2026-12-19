@@ -13,6 +13,7 @@ export {
   type PushStore,
 } from "./push/push-service";
 export { createPushFromEnv } from "./push/wiring";
+export { createAiCommandSource } from "./commands/ai-source";
 export {
   menuEntries,
   registerCommandMenus,

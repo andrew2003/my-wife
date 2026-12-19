@@ -59,6 +59,7 @@ import {
   ConfirmChannelResponseSchema,
   ConnectDiscordBotRequestSchema,
   ConnectDiscordBotResponseSchema,
+  CommandSuggestResponseSchema,
   ConnectTelegramBotRequestSchema,
   ConnectTelegramBotResponseSchema,
   DiscordChannelStatusResponseSchema,
@@ -633,7 +634,9 @@ const WEB_ROUTES: WebRoute[] = [
     state: "answered",
     accepted: true,
   }),
-  r("GET", "/api/notify/commands/suggest", "notify"),
+  r("GET", "/api/notify/commands/suggest", "notify", CommandSuggestResponseSchema, {
+    items: [{ name: "task", matchedAs: "viec", description: "Add a task." }],
+  }),
   r("GET", "/api/notify/channels/telegram", "notify", TelegramChannelStatusResponseSchema, {
     connected: false,
     linked: false,

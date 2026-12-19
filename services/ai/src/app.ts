@@ -1,6 +1,7 @@
 import { servicePort, type AppConfig } from "@my-wife/config";
 import {
   ListCustomCommandsResponseSchema,
+  ListCommandDefinitionsResponseSchema,
   ListSystemCommandsResponseSchema,
   ChatMessageRequestSchema,
   ChatMessageResponseSchema,
@@ -738,6 +739,14 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         return reply.code(404).send({ ok: false, error: "not_found" });
       return commandError(error, reply);
     }
+  });
+  // The user's whole registry in order, for the notify service's chat autocomplete.
+  app.get("/commands/definitions", async (req) => {
+    const registry = await customCommands.registry(userOf(req.headers["x-user-id"]));
+    return ListCommandDefinitionsResponseSchema.parse({
+      ok: true,
+      data: { commands: registry.list().map((e) => e.def) },
+    });
   });
   // The shipped system commands with their group and whether the user's overrides keep them on.
   app.get("/commands/system", async (req) => {
