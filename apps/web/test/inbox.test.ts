@@ -139,6 +139,13 @@ describe("loading the thread", () => {
     });
     expect(thrown.status).toBe("error");
   });
+  it("keeps the service order for items with the same instant", () => {
+    // The service sends the newest first: the question was stored after the user's message.
+    const sameTime = "2026-12-20T01:05:00.000Z";
+    const q = { ...ask, createdAt: sameTime };
+    const u = { ...mine, createdAt: sameTime };
+    expect(chronological([q, u, wake] as never).map((i) => i.id)).toEqual([wake.id, u.id, q.id]);
+  });
   it("reads the thread oldest first", () => {
     const ids = chronological([late, wake, ask] as never).map((i) => i.id);
     expect(ids).toEqual([

@@ -295,6 +295,13 @@
   line-height: 1.5;
 }
 @media (max-width: 820px) {
+  .inbox-title {
+    font-size: 28px;
+  }
+  .inbox-hers,
+  .inbox-mine {
+    max-width: 92%;
+  }
   .inbox-card {
     padding: 16px;
     border-radius: 20px;

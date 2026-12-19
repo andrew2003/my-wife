@@ -121,9 +121,12 @@ export function localTime(iso: string, timeZone: string): string {
   }).format(new Date(iso));
 }
 
-/** Oldest first, as a conversation reads; the service returns the newest first. */
+/**
+ * Oldest first, as a conversation reads. The service returns the newest first, so the list is
+ * reversed before a stable sort: items with the same instant keep the order the service gave.
+ */
 export function chronological(items: readonly InboxItem[]): InboxItem[] {
-  return [...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return [...items].reverse().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 /** Option value to the literal label of every question in the thread. */
