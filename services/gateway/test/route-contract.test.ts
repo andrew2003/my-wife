@@ -140,6 +140,7 @@ import {
   StartTaskResponseSchema,
   DayOffRequestSchema,
   FinishSetupResponseSchema,
+  SignContractRequestSchema,
   SignContractResponseSchema,
   DeleteTimetableRowResponseSchema,
   DayTimetableResponseSchema,
@@ -1303,6 +1304,23 @@ const WEB_ROUTES: WebRoute[] = [
     fixedCostsNote: null,
     tabs: { categories: [SHEET_ROW] },
   }),
+  r("GET", "/api/budget/sheet?cycle=next", "budget", BudgetSheetResponseSchema, {
+    cycle: {
+      id: "c2",
+      state: "draft",
+      firstDay: "2026-12-14",
+      lastDay: "2027-01-10",
+      weeks: 4,
+      weekIndex: null,
+      totalVnd: 10_000_000,
+      weekSplit: "even",
+      weekLimitsVnd: [2_500_000, 2_500_000, 2_500_000, 2_500_000],
+      signedAt: "2026-12-10T01:00:00.000Z",
+    },
+    readOnly: false,
+    fixedCostsNote: null,
+    tabs: { categories: [] },
+  }),
   r("GET", "/api/budget/sheet?tab=accounts", "budget", BudgetSheetAccountsResponseSchema, {
     cycle: { id: "c1", state: "running", firstDay: "2026-11-16" },
     readOnly: false,
@@ -1508,22 +1526,36 @@ const WEB_ROUTES: WebRoute[] = [
     weeklyCapVnd: 200000,
     penaltySavingsUnlock: { kind: "goal", value: "goal-1" },
   }),
-  r("POST", "/api/contracts/sign", "rules", SignContractResponseSchema, {
-    contract: {
-      id: "33333333-3333-4333-8333-333333333333",
-      cycleId: "22222222-2222-4222-8222-222222222222",
-      version: 1,
-      signedAt: "2026-11-16T01:00:00.000Z",
-      summary: {
-        budgetRules: {},
-        supervisionWindows: [],
-        thresholds: [{ points: 3, amountVnd: 50000 }],
-        weeklyCapVnd: 200000,
-        commitRoutines: [],
-        penaltySavingsUnlock: { kind: "goal", value: "goal-1" },
+  {
+    ...r("POST", "/api/contracts/sign", "rules", SignContractResponseSchema, {
+      contract: {
+        id: "33333333-3333-4333-8333-333333333333",
+        cycleId: "22222222-2222-4222-8222-222222222222",
+        version: 1,
+        signedAt: "2026-11-16T01:00:00.000Z",
+        summary: {
+          budgetRules: {},
+          supervisionWindows: [],
+          thresholds: [{ points: 3, amountVnd: 50000 }],
+          weeklyCapVnd: 200000,
+          commitRoutines: [],
+          penaltySavingsUnlock: { kind: "goal", value: "goal-1" },
+        },
       },
+    }),
+    request: {
+      schema: SignContractRequestSchema,
+      body: { cycleId: "22222222-2222-4222-8222-222222222222" },
     },
-  }),
+    errors: [
+      { status: 409, error: { code: "budget.plan_invalid", details: { problems: [] } } },
+      {
+        status: 409,
+        error: { code: "budget.account_unconfirmed", details: { accountIds: ["a1"] } },
+      },
+      { status: 503, error: { code: "budget.terms_unavailable" } },
+    ],
+  },
   r("GET", "/api/faults", "rules", ListFaultsResponseSchema, {
     faults: [faultEntry],
     nextCursor: null,
@@ -1590,6 +1622,8 @@ const WEB_ROUTES: WebRoute[] = [
     penalties: [],
     suspendedTotalVnd: 0,
   }),
+  // The data map names the path; the web always adds `points` and `cycle`.
+  r("GET", "/api/penalties/preview", "rules"),
   r("GET", "/api/penalties/preview?points=7", "rules", PenaltyPreviewResponseSchema, {
     tierPoints: 6,
     penaltyVnd: 100_000,
