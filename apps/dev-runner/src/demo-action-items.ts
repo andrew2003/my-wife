@@ -16,7 +16,7 @@ export interface DemoActionItemDeps {
 }
 
 /**
- * The open items of the Dashboard artboard. The late task and the unconnected calendar come
+ * The open items of the Dashboard and Notifications artboards (opened times of Q-BK option A). The late task and the unconnected calendar come
  * from their producers; the other services do not publish yet, so their items are written here.
  */
 export async function seedDemoActionItems(deps: DemoActionItemDeps): Promise<void> {
@@ -59,7 +59,7 @@ export async function seedDemoActionItems(deps: DemoActionItemDeps): Promise<voi
         // The cycle after the running one: four weeks from the Monday three weeks ahead.
         params: { fromDate: date(monday + 21), toDate: date(monday + 48) },
       },
-      openedAt: at(-1, 21, 10),
+      openedAt: at(-2, 21, 10),
       dueAt: null,
       link: "/budget/sheet",
     },
@@ -73,7 +73,7 @@ export async function seedDemoActionItems(deps: DemoActionItemDeps): Promise<voi
         key: "rules.action.penalty_due",
         params: { amountVnd: DEMO_PENALTY_VND, dueDate },
       },
-      openedAt: at(0, 7),
+      openedAt: at(-5, 0),
       // The last second of the due day, local time.
       dueAt: demoPenaltyDueAt(deps.now),
       link: "/penalties",
@@ -85,7 +85,7 @@ export async function seedDemoActionItems(deps: DemoActionItemDeps): Promise<voi
       ownerService: "identity",
       ref: "demo-setup-questions",
       title: { key: "identity.action.setup_questions", params: {} },
-      openedAt: at(-2, 9),
+      openedAt: at(-12, 9),
       dueAt: null,
       link: "/settings",
     },
@@ -93,7 +93,28 @@ export async function seedDemoActionItems(deps: DemoActionItemDeps): Promise<voi
   const calendarItems = await deps.calendar.openActionItems(deps.userId);
   await put(
     "sync",
-    calendarItems.map((item) => ({ ...item, openedAt: at(-1, 20) })),
+    calendarItems.map((item) => ({ ...item, openedAt: at(-8, 20) })),
   );
   await deps.runner.runActionItemJob(deps.now);
+
+  // The bot messaged about two items on its own; the other four wait for the next digest.
+  const view = await fetch(`${deps.runner.urls.notify}/action-items`, {
+    headers: { "x-user-id": deps.userId },
+  });
+  const body = (await view.json()) as { data?: { items: ActionItemReport[] } };
+  const find = (kind: ActionItemReport["kind"]) =>
+    body.data?.items.find((item) => item.kind === kind);
+  const messaged: [ActionItemReport["kind"], string][] = [
+    ["transaction_unassigned", at(0, 8, 5)],
+    ["task_late", at(0, 8, 50)],
+  ];
+  for (const [kind, time] of messaged) {
+    const item = find(kind);
+    if (!item) continue;
+    await deps.runner.markActionItemMessaged(
+      deps.userId,
+      { ownerService: item.ownerService, kind, ref: item.ref },
+      new Date(time),
+    );
+  }
 }
