@@ -147,7 +147,12 @@ export type WeeklyPenaltyServiceDeps = {
   faultStore: Pick<FaultStore, "list">;
   weeklyStore: WeeklyPenaltyStore;
   penalties: Pick<PenaltyService, "issueMonitoring">;
-  /** Thresholds and cap in force for the user; registry defaults when absent. */
+  /** Thresholds and cap signed for the week; they win over the current settings. */
+  readSignedTerms?: (
+    userId: string,
+    week: { firstDay: string; end: Date },
+  ) => Promise<WeeklyPenaltySettings | undefined>;
+  /** Thresholds and cap of the user's settings, for a week nothing was signed for. */
   readSettings?: (userId: string, at: Date) => Promise<WeeklyPenaltySettings>;
   /** `calendar.time_zone` of the user; the week is seven UTC days from `firstDay` when absent. */
   readTimeZone?: (userId: string) => Promise<string>;
@@ -214,7 +219,7 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
     /**
      * Consumes `week.closed`: waits until every fault of the user's week is `final`, then sums
      * the points of the faults (outcomes `accepted` and `waived_system` do not count), computes the penalty with the
-     * thresholds, the cap and the carried debt, stores the computation, and issues one
+     * signed (else current) thresholds and cap and the carried debt, stores the computation, and issues one
      * `monitoring` ledger entry when the amount is above zero. Once per (user, week): a
      * redelivery returns the stored result and only completes an event still owed.
      */
@@ -247,9 +252,11 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
         await issue(userId, existing, now);
         return view((await deps.weeklyStore.find(userId, p.weekId))!, true);
       }
-      const settings = await readSettings(userId, now);
       const zone = await deps.readTimeZone?.(userId);
       const { from, to } = zone ? userWeekWindow(p.firstDay, zone) : weekWindow(p.firstDay);
+      const settings =
+        (await deps.readSignedTerms?.(userId, { firstDay: p.firstDay, end: to })) ??
+        (await readSettings(userId, now));
       const inWeek = (await deps.faultStore.list(userId)).filter((f) => {
         const t = Date.parse(f.occurredAt);
         return t >= from.getTime() && t < to.getTime();
