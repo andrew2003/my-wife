@@ -354,6 +354,14 @@ export type PenaltyServiceDeps = {
   signedTermsOfCycle?: (userId: string, cycleId: string) => Promise<SignedTerms | undefined>;
   signedTermsAt?: (userId: string, at: Date) => Promise<SignedTerms | undefined>;
   /**
+   * The signed contract in force at an instant no opened cycle covers; when it answers, its id
+   * and terms date a withdrawal entry instead of `contractIdAt` and `signedTermsAt`.
+   */
+  signedOutsideCyclesAt?: (
+    userId: string,
+    at: Date,
+  ) => Promise<{ contractId: string; terms: SignedTerms | undefined } | undefined>;
+  /**
    * Resolves the `MW-PH-C<seq>W<week>-<category>` payment code. The cycle sequence and the
    * category short code live in `budget`; without a resolver a deterministic code is built
    * from the ids.
@@ -1071,7 +1079,9 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       return repeated(existing);
     }
     const settings = await readSettings(userId);
-    const signed = await deps.signedTermsAt?.(userId, factTime(event.occurredAt, now));
+    const factAt = factTime(event.occurredAt, now);
+    const outside = await deps.signedOutsideCyclesAt?.(userId, factAt);
+    const signed = outside ? outside.terms : await deps.signedTermsAt?.(userId, factAt);
     const extraPercent =
       signed?.withdrawalExtraPercent ??
       settings.withdrawalExtraPercent ??
@@ -1105,7 +1115,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       sourceKey,
       auditRefs: [],
       issuedAt: now.toISOString(),
-      contractId: (await deps.contractIdAt?.(userId, at)) ?? null,
+      contractId: outside?.contractId ?? (await deps.contractIdAt?.(userId, at)) ?? null,
       flagged: true,
     };
     const audit: PenaltyAuditRecord = {

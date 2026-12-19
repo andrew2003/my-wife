@@ -267,6 +267,21 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     await second.stop();
   });
 
+  it("penalises a withdrawal under a stored contract whose cycle never opened", async () => {
+    const user = `unopened-${run}`;
+    const first = await boot();
+    const { contract } = await first.post("/contracts/sign", { cycleId: CYCLE }, user);
+    await first.stop();
+
+    const second = await boot();
+    await second.post("/events/penalty-savings-withdrawal", withdrawal(user));
+    expect(await second.penalties(user)).toMatchObject([
+      { source: "withdrawal", contractId: contract.id },
+    ]);
+    expect(await second.stores.contractStore.allSigned(`${user}-other`)).toEqual([]);
+    await second.stop();
+  });
+
   it("locks the signed settings from the stored contracts, per user", async () => {
     const user = `lock-${run}`;
     const first = await boot();

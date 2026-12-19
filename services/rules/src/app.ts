@@ -390,6 +390,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     firstSignedAt: (userId) => cycleContracts.firstSignedAt(userId),
     signedTermsOfCycle: (userId, cycleId) => cycleContracts.signedTermsOfCycle(userId, cycleId),
     signedTermsAt: (userId, at) => cycleContracts.signedTermsAt(userId, at),
+    signedOutsideCyclesAt: (userId, at) => cycleContracts.signedOutsideCyclesAt(userId, at),
     publish: deps.publish,
     readSettings: deps.readPenaltySettings,
     resolveTransferCode: deps.resolveTransferCode,

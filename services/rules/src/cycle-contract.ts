@@ -2,6 +2,7 @@ import type { ContractStatus } from "@my-wife/contracts";
 import { localMidnight } from "./rule-change";
 import {
   isPlaceholderSummary,
+  newestOf,
   type CommitmentContract,
   type ContractStore,
   type SignedTerms,
@@ -235,17 +236,45 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
       return undefined;
     },
     /**
+     * Contract in force at `at` when no opened cycle covers that instant (none has started yet, or
+     * the last started one is over): the one signed last by `at`, whose `cycle.opened` may still
+     * be to come. Undefined inside a cycle, and when the newest signature is that of the last
+     * started cycle; `signedTermsAt` and `contractIdAt` answer then. A cycle opened later starts
+     * after `at`, so a late report gets the same answer as an on-time one.
+     */
+    async signedOutsideCyclesAt(
+      userId: string,
+      at: Date,
+    ): Promise<{ contractId: string; terms: SignedTerms | undefined } | undefined> {
+      const { cycleWeeks, timeZone } = await deps.readSettings(userId);
+      const started = (await deps.store.history(userId))
+        .filter((c) => localMidnight(c.firstDay, timeZone, 0).getTime() <= at.getTime())
+        .at(-1);
+      if (started) {
+        const terms = await deps.contracts.findTerms(userId, started.cycleId);
+        const end = nextCycleStart(started.firstDay, terms?.cycleWeeks ?? cycleWeeks, timeZone);
+        if (at.getTime() < end.getTime()) return undefined;
+      }
+      const contract = newestOf(
+        (await deps.contracts.allSigned(userId)).filter(
+          (c) => Date.parse(c.signedAt) <= at.getTime(),
+        ),
+      );
+      if (!contract || contract.cycleId === started?.cycleId) return undefined;
+      return {
+        contractId: contract.id,
+        terms: await deps.contracts.findTerms(userId, contract.cycleId),
+      };
+    },
+    /**
      * Instant the user signed their first contract (the earliest across all cycles); undefined
      * while none is signed. A withdrawal before it is not penalised (spec 12 section 4).
      */
     async firstSignedAt(userId: string): Promise<Date | undefined> {
-      let first: number | undefined;
-      for (const cycle of await deps.store.history(userId)) {
-        const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
-        const at = contract ? Date.parse(contract.signedAt) : Number.NaN;
-        if (!Number.isNaN(at) && (first === undefined || at < first)) first = at;
-      }
-      return first === undefined ? undefined : new Date(first);
+      const times = (await deps.contracts.allSigned(userId))
+        .map((c) => Date.parse(c.signedAt))
+        .filter((t) => !Number.isNaN(t));
+      return times.length === 0 ? undefined : new Date(Math.min(...times));
     },
     /** Instant until which loosening is locked for the user, if a cycle is open. */
     async looseningLockedUntil(userId: string, now: Date): Promise<string | undefined> {
