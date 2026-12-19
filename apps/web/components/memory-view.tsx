@@ -1,5 +1,5 @@
 import type { Memory } from "@my-wife/contracts";
-import { formatMemoryDate, isValidationCode } from "../lib/memory";
+import { formatMemoryDate, isRetryable } from "../lib/memory";
 import { translate, type Locale } from "../lib/i18n";
 import { ScreenState, stateKeys } from "./screen-state";
 import { LockedRow, ScrollArea } from "./ui";
@@ -62,12 +62,12 @@ export function MemoryView(props: MemoryViewProps) {
     );
   return (
     <section className="settings-card" aria-labelledby="memory-title">
-      <div className="settings-card-head">
+      <div className="cmd-head">
         <h2 id="memory-title" className="settings-card-title">
           {t("memory.title")}
         </h2>
-        <span className="settings-note">{t("memory.hint")}</span>
       </div>
+      <span className="settings-note">{t("memory.hint")}</span>
       {alert !== null ? (
         <p role="alert" className="settings-alert">
           <span>
@@ -77,11 +77,11 @@ export function MemoryView(props: MemoryViewProps) {
                 : "memory.error.failed",
             )}
           </span>
-          {isValidationCode(alert) ? null : (
+          {isRetryable(alert) ? (
             <button type="button" className="settings-alert-retry" onClick={actions.onRetry}>
               {t("memory.retry")}
             </button>
-          )}
+          ) : null}
         </p>
       ) : null}
       <ScrollArea label={t("memory.list_label")} maxHeight="420px" className="cmd-list">
@@ -101,7 +101,7 @@ export function MemoryView(props: MemoryViewProps) {
             >
               <input
                 type="text"
-                className="mw-in settings-input memory-fact"
+                className="settings-input memory-fact"
                 aria-label={t("memory.row.fact")}
                 maxLength={props.maxFactLength}
                 disabled={locked || busy === memory.id}

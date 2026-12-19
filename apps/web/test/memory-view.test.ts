@@ -106,3 +106,17 @@ describe("memory view validation alert", () => {
     expect(html).not.toContain(en["memory.retry"]);
   });
 });
+
+describe("memory view retry", () => {
+  it("shows Try again only for a failed write", () => {
+    expect(render({ alert: "failed" })).toContain(en["memory.retry"]);
+    for (const code of ["memory_duplicate", "memory_not_found", "memory_blank"])
+      expect(render({ alert: code })).not.toContain(en["memory.retry"]);
+  });
+  it("puts the hint under the head as a full-width note, and uses no mw-in class", () => {
+    const html = render();
+    expect(html).not.toContain("mw-in");
+    expect(html.indexOf("settings-card-head")).toBeLessThan(html.indexOf(en["memory.hint"]));
+    expect(html).toMatch(/<\/div><span class="settings-note">/);
+  });
+});

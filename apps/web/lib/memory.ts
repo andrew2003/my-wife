@@ -89,9 +89,8 @@ export function formatMemoryDate(iso: string, timeZone: string): string {
   return `${of("day")}/${of("month")}/${of("year")}`;
 }
 
-/** Refusals found before any call: there is nothing to retry. */
-export const isValidationCode = (code: string): boolean =>
-  code === "memory_blank" || code === "memory_too_long";
+/** Only a write that failed (network or unexpected error) can be tried again. */
+export const isRetryable = (code: string): boolean => code === "failed";
 
 /**
  * Runs one write at a time and remembers it for "Try again". A second call while one is

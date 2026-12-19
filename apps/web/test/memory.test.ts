@@ -4,7 +4,7 @@ import {
   createWriteGuard,
   deleteMemory,
   formatMemoryDate,
-  isValidationCode,
+  isRetryable,
   loadMemories,
   saveMemory,
 } from "../lib/memory";
@@ -165,10 +165,10 @@ describe("createWriteGuard", () => {
   });
 });
 
-describe("isValidationCode", () => {
-  it("is true only for the two local checks", () => {
-    expect(isValidationCode("memory_blank")).toBe(true);
-    expect(isValidationCode("memory_too_long")).toBe(true);
-    expect(isValidationCode("memory_duplicate")).toBe(false);
+describe("isRetryable", () => {
+  it("is true only for a write that failed, not for a refusal", () => {
+    expect(isRetryable("failed")).toBe(true);
+    for (const code of ["memory_blank", "memory_too_long", "memory_duplicate", "memory_not_found"])
+      expect(isRetryable(code)).toBe(false);
   });
 });

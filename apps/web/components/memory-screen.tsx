@@ -53,6 +53,7 @@ export function MemoryScreen({ locale }: { locale: Locale }) {
         await load();
       } else {
         setAlert(result.error ?? "failed");
+        if (result.error === "memory_not_found") await load();
       }
       setBusy(null);
       return result.ok;
