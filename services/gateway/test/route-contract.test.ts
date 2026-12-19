@@ -49,6 +49,10 @@ import {
   BudgetSheetResponseSchema,
   CategoryCorrectionRequestSchema,
   CategoryCorrectionResponseSchema,
+  CategoryWriteRequestSchema,
+  CategoryWriteResponseSchema,
+  CycleWriteRequestSchema,
+  CycleWriteResponseSchema,
   OverLimitResponseSchema,
   ReceiptViewResponseSchema,
   AnswerBalanceGapRequestSchema,
@@ -1243,6 +1247,40 @@ const WEB_ROUTES: WebRoute[] = [
     capped: true,
     requested: 4_000_000,
   }),
+  {
+    ...r("POST", "/api/budget/sheet/cycle", "budget", CycleWriteResponseSchema, {
+      stored: 2_500_000,
+      capped: true,
+      requested: 3_000_000,
+      cycle: SHEET_CYCLE,
+    }),
+    request: {
+      schema: CycleWriteRequestSchema,
+      body: { field: "weekLimitVnd", weekIndex: 2, value: 3_000_000 },
+      also: [
+        { field: "totalVnd", value: 10_000_000 },
+        { field: "weekSplit", value: "manual" },
+        { field: "moveRest", weekIndex: 4 },
+      ],
+    },
+  },
+  {
+    ...r("POST", "/api/budget/sheet/categories", "budget", CategoryWriteResponseSchema, {
+      stored: 3_000_000,
+      capped: true,
+      requested: 4_000_000,
+      rows: [SHEET_ROW],
+    }),
+    request: {
+      schema: CategoryWriteRequestSchema,
+      body: { action: "set", entityId: "cat-1", field: "cycleLimitVnd", value: 4_000_000 },
+      also: [
+        { action: "add" },
+        { action: "delete", entityId: "cat-1" },
+        { action: "spreadRemaining" },
+      ],
+    },
+  },
   r("GET", "/api/budget/transfers", "budget"),
   r("POST", "/api/budget/cycles/next-draft", "budget"),
   r("POST", "/api/budget/balance-snapshots", "budget"),
