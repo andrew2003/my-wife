@@ -189,6 +189,13 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
   it("keeps the trial and its suspended penalties, and settles them once", async () => {
     const user = `trial-${run}`;
     const first = await boot();
+    // As in production: the contract is stored before `contract.signed` goes out. A withdrawal
+    // with no stored signed contract is not penalised.
+    await first.post(
+      "/events/cycle-opened",
+      event(user, "cycle.opened", { cycleId: CYCLE, sequence: 1, firstDay: "2026-11-23" }),
+    );
+    await first.post("/contracts/sign", { cycleId: CYCLE }, user);
     await first.post("/events/contract-signed", signed(user));
     await first.post("/events/overspend-detected", overspend(user));
     await first.post("/events/penalty-savings-withdrawal", withdrawal(user));
