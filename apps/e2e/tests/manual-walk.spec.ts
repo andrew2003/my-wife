@@ -42,7 +42,12 @@ base(
       await opens(page, "/budget", vi("budget.title"));
       await opens(page, "/budget/funding", vi("funding.title"));
       await opens(page, "/inbox", vi("inbox.title"));
-      await opens(page, "/anomalies", vi("anomalies.title"));
+      // Unusual transactions are a tab of the budget screen; the old address leads there.
+      await opens(page, "/anomalies", vi("budget.title"));
+      await expect(page).toHaveURL(/\/budget\?tab=unusual$/);
+      await expect(page.getByRole("tab", { selected: true })).toContainText(
+        vi("budget.overview.tabs.unusual"),
+      );
       await opens(page, "/budget?tab=debts", vi("budget.title"));
       for (const path of ["/penalties", "/cycle-close"]) {
         const res = await page.goto(path);
@@ -53,7 +58,9 @@ base(
 
     await base.step("3: the time screens open without an error", async () => {
       await opens(page, "/schedule?tab=today", vi("schedule.title"));
-      await opens(page, "/monitor", vi("monitor.title"));
+      // The focus screen moved to /schedule/focus; the old address leads there.
+      await opens(page, "/monitor", vi("focus.title"));
+      await expect(page).toHaveURL(/\/schedule\/focus$/);
       for (const path of ["/schedule", "/schedule/calendar", "/schedule?tab=review", "/faults"]) {
         const res = await page.goto(path);
         expect(res?.status(), path).toBeLessThan(400);

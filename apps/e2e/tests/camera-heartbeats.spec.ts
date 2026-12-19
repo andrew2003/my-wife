@@ -1,4 +1,8 @@
-import { HeartbeatRequestSchema, SessionViewSchema } from "@my-wife/contracts";
+import {
+  DayTimetableResponseSchema,
+  HeartbeatRequestSchema,
+  SessionViewSchema,
+} from "@my-wife/contracts";
 import { expect, test } from "../support/signed-in";
 
 const SESSION_ID = "0190a0a0-0000-7000-8000-000000000001";
@@ -26,6 +30,40 @@ function runningSession(now: number) {
   return session.data;
 }
 
+/** Today's timetable holding the session's task as a monitored block that is running. */
+function monitoredDay(date: string) {
+  return DayTimetableResponseSchema.parse({
+    ok: true,
+    data: {
+      date,
+      dayOff: false,
+      blocks: [
+        {
+          id: "0190a0a0-0000-7000-8000-000000000003",
+          start: "09:00",
+          end: "10:30",
+          name: "Camera block",
+          type: "task",
+          displayType: "work",
+          monitored: true,
+          repeatDays: ["monday"],
+          locked: false,
+          pendingChange: null,
+          occurrence: {
+            id: TASK_ID,
+            state: "in_progress",
+            startsAt: `${date}T02:00:00.000Z`,
+            endsAt: `${date}T03:30:00.000Z`,
+            minutesLate: null,
+            leaveReason: null,
+            routine: null,
+          },
+        },
+      ],
+    },
+  });
+}
+
 test("fake camera: heartbeats only, CPU delegate, no frame leaves the page", async ({ page }) => {
   const heartbeats: Buffer[] = [];
   const others: { type: string; body: Buffer | null }[] = [];
@@ -43,6 +81,15 @@ test("fake camera: heartbeats only, CPU delegate, no frame leaves the page", asy
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ ok: true, data: { session } }),
+      });
+      return;
+    }
+    const day = /^\/api\/timetable-rows\/day\/(.+)$/.exec(new URL(req.url()).pathname)?.[1];
+    if (req.method() === "GET" && day) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(monitoredDay(day)),
       });
       return;
     }
