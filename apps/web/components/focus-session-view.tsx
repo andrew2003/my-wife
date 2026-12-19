@@ -87,9 +87,15 @@ export function FocusSessionView(props: FocusSessionViewProps) {
   const awayKey = state === "away" && urgent?.signal ? `focus.away.${urgent.signal}` : null;
   const chipText = t(awayKey ?? view.chip);
   const reduced = props.reducedMonitoring;
-  const live = props.cameraLive === true && !reduced;
-  const cam = cameraView({ state, reduced, live, presence: props.presence });
+  const unmonitored = props.block?.monitored === false;
+  const noCamera = reduced || unmonitored;
+  const live = props.cameraLive === true && !noCamera;
+  const cam = cameraView({ state, reduced, unmonitored, live, presence: props.presence });
   const ready = status === "ready";
+
+  const blockLine = [props.block?.range, noCamera ? "" : t("focus.block.monitored")]
+    .filter(Boolean)
+    .join(" · ");
 
   const actionLabel = (id: ActionId) => t(`focus.action.${id}`);
   const primary: ActionId[] = state === "focusing" || state === "away" ? ["finish"] : [];
@@ -159,12 +165,13 @@ export function FocusSessionView(props: FocusSessionViewProps) {
               <>
                 <span className="focus-label">{t("focus.block.label")}</span>
                 <span className="focus-block-title">{props.block.title}</span>
-                <span className="focus-label focus-label-plain">
-                  {props.block.range}
-                  {reduced ? "" : ` · ${t("focus.block.monitored")}`}
-                </span>
-                {reduced ? (
-                  <span className="focus-label focus-label-plain">{t("focus.block.reduced")}</span>
+                {blockLine ? (
+                  <span className="focus-label focus-label-plain">{blockLine}</span>
+                ) : null}
+                {noCamera ? (
+                  <span className="focus-label focus-label-plain">
+                    {t(unmonitored ? "focus.block.unmonitored" : "focus.block.reduced")}
+                  </span>
                 ) : null}
                 <div className="focus-pomodoro">
                   <span>{t("focus.pomodoro")}</span>

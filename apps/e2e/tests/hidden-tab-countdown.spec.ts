@@ -10,10 +10,9 @@ import { expect, test } from "../support/signed-in";
  */
 const ONE_SECOND = 1;
 
-/** Parses "mm:ss" or "h:mm:ss" into seconds. */
+/** Parses the first "mm:ss" or "h:mm:ss" of a text into seconds. */
 function seconds(display: string): number {
-  return display
-    .trim()
+  return (/\d+(?::\d{2})+/.exec(display)?.[0] ?? "")
     .split(":")
     .map(Number)
     .reduce((total, part) => total * 60 + part, 0);
@@ -48,7 +47,9 @@ test("the countdown of a hidden tab stays within one second of the server clock"
     page.evaluate(
       ({ endMs, label }) => {
         const el = document.querySelector(`[role="timer"][aria-label="${label}"]`);
-        const parts = (el?.textContent ?? "").trim().split(":").map(Number);
+        // The timer holds the time and, under it, the clock note.
+        const time = /\d+(?::\d{2})+/.exec(el?.textContent ?? "")?.[0] ?? "";
+        const parts = time.split(":").map(Number);
         const shown = parts.reduce((total, part) => total * 60 + part, 0);
         return shown - Math.ceil((endMs - Date.now()) / 1000);
       },
@@ -98,10 +99,31 @@ test("the countdown of a hidden tab stays within one second of the server clock"
       document.dispatchEvent(new Event("visibilitychange"));
     }, hidden);
 
+  // Counts every request for the camera: an unmonitored task must never make one.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __cameraRequests: number };
+    w.__cameraRequests = 0;
+    const devices = navigator.mediaDevices;
+    const getUserMedia = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = (constraints) => {
+      w.__cameraRequests += 1;
+      return getUserMedia(constraints);
+    };
+  });
+  const cameraRequests = () =>
+    page.evaluate(() => (window as unknown as { __cameraRequests: number }).__cameraRequests);
+
   await test.step("the visible countdown matches the server end time", async () => {
-    // The session countdown lives on the focus session screen; /schedule/today now redirects.
-    await page.goto("/monitor");
+    // The focus screen is opened without a task: it has to find the running session itself,
+    // although the task is not monitored and is no block of the timetable.
+    await page.goto("/schedule/focus");
     await expect(timer()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("Hidden tab task")).toBeVisible();
+    await expect(page.getByText(text("focus.block.unmonitored")).first()).toBeVisible();
+    await expect(page.getByText(text("focus.block.monitored"))).toHaveCount(0);
+    await expect(page.locator("video, .focus-camera-slot")).toHaveCount(0);
+    await expect(page.getByText(text("focus.log.session_started_no_camera"))).toBeVisible();
+    await expect(page.getByText(text("monitor.log.session_started"))).toHaveCount(0);
     expect(Math.abs(await drift())).toBeLessThanOrEqual(ONE_SECOND);
   });
 
@@ -132,5 +154,7 @@ test("the countdown of a hidden tab stays within one second of the server clock"
   await test.step("showing the tab again refreshes the display at once", async () => {
     await hide(false);
     expect(Math.abs(await drift())).toBeLessThanOrEqual(ONE_SECOND);
+    // Checked last, after the session has been on screen for the whole test.
+    expect(await cameraRequests()).toBe(0);
   });
 });

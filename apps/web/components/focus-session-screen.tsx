@@ -13,8 +13,8 @@ import {
   finishEarlyTask,
   focusState,
   frozenRemaining,
-  loadFocusBlock,
   loadFocusSettings,
+  loadFocusTarget,
   loadSummary,
   logLine,
   startSession,
@@ -28,7 +28,6 @@ import { loadFocusSwitches, saveFocusSwitches, type FocusSwitches } from "../lib
 import {
   blockPercent,
   analysisHeld,
-  findRunningSession,
   giveReason,
   loadFocusSession,
   loadOpenTicket,
@@ -94,28 +93,15 @@ export function FocusSessionScreen(props: {
   const load = useCallback(async () => {
     const loaded = await loadFocusSettings();
     setSettings(loaded);
-    let current: FocusSession | null = null;
-    if (props.sessionId !== "") {
-      current = await loadFocusSession(props.sessionId);
-      if (!current) return setStatus("error");
-    }
-    const found = await loadFocusBlock(
-      current?.taskId ?? props.taskId ?? null,
+    const found = await loadFocusTarget(
+      { sessionId: props.sessionId, taskId: props.taskId ?? null },
       new Date(systemClock.now()),
       loaded,
     );
     if (found.status !== "ready") return setStatus(found.status);
-    if (!current) {
-      const running = await findRunningSession(found.block.taskId, new Date(systemClock.now()));
-      if (running.status === "error") return setStatus("error");
-      if (running.status === "found") {
-        current = await loadFocusSession(running.sessionId);
-        if (!current) return setStatus("error");
-      }
-    }
     setBlock(found.block);
     setStartAllowed(found.startAllowed);
-    setSession(current);
+    setSession(found.session);
     setStatus("ready");
   }, [props.sessionId, props.taskId]);
 
@@ -136,6 +122,7 @@ export function FocusSessionScreen(props: {
     return c.stop;
   }, [session, show]);
 
+  const unmonitored = block?.monitored === false;
   const readSummary = useCallback(
     async (id: string) => {
       const data = await loadSummary(id);
@@ -145,11 +132,11 @@ export function FocusSessionScreen(props: {
         distractions: data.distractionCount,
         faultPoints: data.faultPoints,
         log: data.log
-          .map((e) => logLine(e, locale, settings.timeZone, settings.breakMinutes))
+          .map((e) => logLine(e, locale, settings.timeZone, settings.breakMinutes, unmonitored))
           .reverse(),
       });
     },
-    [locale, settings],
+    [locale, settings, unmonitored],
   );
 
   const sessionId = session?.id ?? null;
@@ -373,9 +360,9 @@ export function FocusSessionScreen(props: {
       presence={rows.presence}
       tabOpen={rows.tabOpen}
       switches={switches}
-      cameraLive={camLive && !reduced}
+      cameraLive={camLive && !reduced && block?.monitored !== false}
       camera={
-        running && session && !reduced ? (
+        running && session && !reduced && block?.monitored !== false ? (
           <CameraMonitor
             embedded
             locale={locale}
