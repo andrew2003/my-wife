@@ -3,7 +3,7 @@ import { SETTINGS, WeekdaySchema } from "@my-wife/contracts";
 import type { RoutineCheckinMethod } from "@my-wife/contracts";
 import { resolveCommitSettings } from "./routine-commit";
 import { zoneParts, zoneSetting } from "./review";
-import { weekMarks, type WeekFacts } from "./routine-week";
+import { routineStreak, weekMarks, type WeekFacts } from "./routine-week";
 import {
   buildStarterRoutines,
   effectiveLevel,
@@ -212,6 +212,6 @@ export function routineView(
     week: facts
       ? weekMarks(facts, def, level, raw, weekDates(at, raw), at)
       : weekDates(at, raw).map((date) => ({ date, mark: "none" as const })),
-    streak: 0,
+    streak: facts ? routineStreak(facts, def, level, raw, at) : 0,
   };
 }
