@@ -27,6 +27,7 @@ import {
 import { loadFocusSwitches, saveFocusSwitches, type FocusSwitches } from "../lib/focus-switches";
 import {
   blockPercent,
+  analysisHeld,
   findRunningSession,
   giveReason,
   loadFocusSession,
@@ -375,7 +376,7 @@ export function FocusSessionScreen(props: {
             heartbeatEverySeconds={props.heartbeatEverySeconds}
             forcedDelegate={props.forcedDelegate}
             // The end of the work phase starts a break even before the session is read again.
-            paused={session.pause !== null || session.phase === "break" || remaining <= 0}
+            paused={analysisHeld(session, remaining)}
             onState={setCamera}
             onHeartbeat={(ok) => setConnection(ok ? "stable" : "unstable")}
           />

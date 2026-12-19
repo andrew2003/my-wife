@@ -76,6 +76,7 @@ const SESSION: FocusSession = {
   durationMinutes: 25,
   phase: "work",
   breakMinutes: 5,
+  monitoringPaused: false,
   pomodoroIndex: 1,
   pomodoroCount: 3,
   serverOffsetMs: 0,

@@ -35,6 +35,22 @@ export interface FocusSession extends SessionClock {
   phase: "work" | "break" | "done";
   /** Length of the break that follows the work phase, from the user's pomodoro settings. */
   breakMinutes: number;
+  /** The server's word that monitoring is paused; it survives a reload of the page. */
+  monitoringPaused: boolean;
+}
+
+/**
+ * True while no camera frame may be analysed: a user pause, a break, a server-side monitoring
+ * pause, or a work clock that is not known to have time left. Read from the server session, so a
+ * reloaded page starts held and stays held until the session says otherwise.
+ */
+export function analysisHeld(session: FocusSession, remainingSeconds: number): boolean {
+  return (
+    session.pause !== null ||
+    session.monitoringPaused ||
+    session.phase !== "work" ||
+    remainingSeconds <= 0
+  );
 }
 
 /** Share of the work time still to run, from 1 to 0; pauses do not count. */
@@ -122,6 +138,7 @@ export function toFocusSession(
     durationMinutes: view.durationMinutes,
     phase: view.phase,
     breakMinutes: Math.round(breakMs / 60_000),
+    monitoringPaused: view.monitoringPaused,
     ...sessionClock(view, beforeMs, afterMs),
   };
 }
