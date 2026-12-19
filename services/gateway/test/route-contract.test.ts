@@ -56,6 +56,7 @@ import {
   ConfirmTemplateResponseSchema,
   ConfirmTemplateRequestSchema,
   PlanChecksResponseSchema,
+  NextCycleDraftResponseSchema,
   ConsentGrantResponseSchema,
   ConsentListResponseSchema,
   ConsentRequestSchema,
@@ -1216,6 +1217,10 @@ const WEB_ROUTES: WebRoute[] = [
       },
     ],
   }),
+  r("GET", "/api/budget/plan/checks?cycle=next", "budget", PlanChecksResponseSchema, {
+    ok: true,
+    problems: [],
+  }),
   r("GET", "/api/budget/sheet", "budget", BudgetSheetResponseSchema, {
     cycle: SHEET_CYCLE,
     readOnly: false,
@@ -1244,7 +1249,18 @@ const WEB_ROUTES: WebRoute[] = [
     requested: 4_000_000,
   }),
   r("GET", "/api/budget/transfers", "budget"),
-  r("POST", "/api/budget/cycles/next-draft", "budget"),
+  r("POST", "/api/budget/cycles/next-draft", "budget", NextCycleDraftResponseSchema, {
+    cycle: {
+      id: "c2",
+      sequence: 2,
+      weeks: 4,
+      firstDay: "2026-12-14",
+      state: "draft",
+      openedAt: null,
+      closedAt: null,
+      commitmentId: null,
+    },
+  }),
   r("POST", "/api/budget/balance-snapshots", "budget"),
   {
     ...r(
