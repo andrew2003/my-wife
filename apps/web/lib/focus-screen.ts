@@ -283,7 +283,7 @@ async function loadTaskBlock(
         title: task.title,
         range: "",
         taskId: task.id,
-        monitored: task.monitoringProfile !== "none",
+        monitored: task.monitoringProfile === "camera",
         pomodoroIndex: session.pomodoroIndex,
         pomodoroCount: session.pomodoroCount,
         ended: !open,
@@ -334,7 +334,12 @@ export async function loadFocusTarget(
     // The session may belong to another block of today than the one picked above.
     const other = await loadFocusBlock(session.taskId, now, settings, doFetch);
     if (other.status === "ready" && other.block.taskId === session.taskId) found = other;
-    else found = (await loadTaskBlock(session, now, settings, doFetch)) ?? found;
+    else {
+      const own = await loadTaskBlock(session, now, settings, doFetch);
+      // Another block must never stand in for the task the session belongs to.
+      if (!own) return { status: "error" };
+      found = own;
+    }
   }
   return found.status === "ready" ? { ...found, session } : found;
 }

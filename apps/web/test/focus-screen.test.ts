@@ -563,6 +563,28 @@ describe("loadFocusTarget: which block and running session the screen follows", 
     });
     expect(await load(server([], [], null))).toEqual({ status: "empty" });
   });
+  it.each([
+    ["camera", true],
+    ["checklist_only", false],
+    ["offline_checkin", false],
+    ["none", false],
+  ])("monitors a task outside the timetable with profile %s: %s", async (profile, monitored) => {
+    const f = server([], [{ ...own, monitoringProfile: profile }], OTHER);
+    expect(await load(f)).toMatchObject({ status: "ready", block: { monitored } });
+  });
+  it("never shows another block over a session whose task cannot be matched", async () => {
+    const absent = () => server([block()], [], OTHER);
+    const unreadable = () => {
+      const ok = absent();
+      return vi.fn(async (url: string) =>
+        url.startsWith("/api/checklist") ? json(500, {}) : ok(url),
+      );
+    };
+    for (const f of [absent, unreadable]) {
+      expect(await load(f(), SID)).toEqual({ status: "error" });
+      expect(await load(f(), "", OTHER)).toEqual({ status: "error" });
+    }
+  });
   it("is an error for a session that cannot be read", async () => {
     expect(await load(server([block()], [], null), SID)).toEqual({ status: "error" });
   });
