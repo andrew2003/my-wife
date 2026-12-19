@@ -34,8 +34,11 @@ const actionItems = createActionItemService({
   store: database && createDrizzleActionItemStore(database.db),
   now: () => new Date(),
   settings: actionItemSettings,
-  sendDigest: async (userId, items) =>
-    deliverDigest(userId, buildTodoDigestMessage(userId, items, config.uiLanguage, new Date())),
+  sendDigest: async (userId, items, slot) =>
+    deliverDigest(
+      userId,
+      buildTodoDigestMessage(userId, items, config.uiLanguage, new Date(), slot),
+    ),
 });
 const channels =
   secretKey && database
@@ -99,7 +102,8 @@ const digestRunner = createActionItemDigestRunner({
   now: () => new Date(),
   userIds: () => actionItems.userIds(),
   settings: actionItemSettings,
-  runDigest: (userId) => actionItems.runDigest(userId),
+  runDigest: (userId, slot) => actionItems.runDigest(userId, slot),
+  log: { error: (details, message) => app.log.error(details, message) },
 });
 const digestJob = database
   ? startQuestionExpiryScheduler({

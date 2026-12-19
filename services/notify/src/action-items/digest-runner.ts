@@ -8,7 +8,9 @@ export interface ActionItemDigestRunnerDeps {
   userIds: () => Promise<string[]>;
   settings: { get(userId: string): Promise<ActionItemSettings> };
   /** The digest rule of the action item service. */
-  runDigest: (userId: string) => Promise<unknown>;
+  /** `slot` names the digest (local date and morning or evening); a retry repeats it. */
+  runDigest: (userId: string, slot: string) => Promise<unknown>;
+  log?: { error: (details: object, message: string) => void };
 }
 
 const minutesOfDay = (time: string) => {
@@ -37,7 +39,8 @@ function localParts(at: Date, timeZone: string) {
  * Runs the action item digest once per user and local day for each of
  * `notify.morning_digest_time` and `notify.evening_digest_time`, once that time has been reached.
  * When several are due at once (late start) only one digest is sent. A repeat after a restart is
- * harmless: items already messaged are skipped by the digest rule. Run `run` from a timer.
+ * harmless: items already messaged are skipped by the digest rule. A failed digest is tried again
+ * on the next run of the same local day. Run `run` from a timer.
  */
 export function createActionItemDigestRunner(deps: ActionItemDigestRunnerDeps) {
   /** Local date of the last run, per user and digest. */
@@ -64,11 +67,13 @@ export function createActionItemDigestRunner(deps: ActionItemDigestRunnerDeps) {
               minutes >= minutesOfDay(time) && runs.get(`${userId}:${digest}`) !== date,
           );
           if (due.length === 0) continue;
+          await deps.runDigest(userId, `${date}-${due.at(-1)![0]}`);
           for (const [digest] of due) runs.set(`${userId}:${digest}`, date);
-          await deps.runDigest(userId);
-        } catch {
-          // One user's failure must not stop the others; the next tick retries nothing for
-          // this day, but the items stay unmessaged and the next digest time picks them up.
+        } catch (err) {
+          // One user's failure must not stop the others. The slot stays unmarked, so the next
+          // run tries it again. Only the error name is logged: a chat error may carry a token.
+          const reason = err instanceof Error ? err.name : "unknown";
+          deps.log?.error({ userId, reason }, "action item digest failed");
         }
       }
     },

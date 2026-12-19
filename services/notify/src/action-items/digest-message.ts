@@ -7,9 +7,10 @@ export function buildTodoDigestMessage(
   items: ActionItem[],
   locale: Locale,
   now: Date,
+  slot?: string,
 ): OutboundMessage {
   return {
-    id: `todo-digest-${userId}-${now.toISOString()}`,
+    id: `todo-digest-${userId}-${slot ?? now.toISOString()}`,
     class: "digest",
     message: { key: "notify.todo_digest", params: { count: items.length } },
     locale,
