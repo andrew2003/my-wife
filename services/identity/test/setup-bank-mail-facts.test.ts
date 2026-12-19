@@ -8,6 +8,7 @@ import {
   type PublicBankAccount,
 } from "@my-wife/contracts";
 import { createApp, createMemoryStore, createSetupChecks } from "../src/index";
+import { createSenderMapStore, type SenderMapStore } from "../src/sender-map";
 
 const NOW = new Date("2026-01-01T00:00:00Z");
 const SENDER = "alerts@bank.example";
@@ -54,6 +55,9 @@ type World = {
   settings: BankMailSetting[];
   budget?: "down" | "error" | "garbage";
   ingest?: "down" | "error" | "garbage";
+  /** Addresses of the admin sender map; the bank of `SENDER` when left out. */
+  mapped?: string[];
+  senderMap?: "down";
 };
 const READY: World = {
   accounts: [account("pen", "penalty_savings"), account("spend", "spending")],
@@ -81,6 +85,15 @@ function setup(world: World) {
     ingestUrl: () => "http://ingest",
     fetch: fetchFn,
   });
+  const senderMapStore = createSenderMapStore();
+  for (const [i, senderAddress] of (world.mapped ?? [SENDER]).entries())
+    void senderMapStore.save({ senderKey: `bank_${i}`, senderAddress, dkimDomain: "bank.example" });
+  const downStore: SenderMapStore = {
+    ...senderMapStore,
+    list: async () => {
+      throw new Error("database down");
+    },
+  };
   const app = createApp(
     loadConfig({
       SESSION_SECRET: "s".repeat(32),
@@ -91,6 +104,7 @@ function setup(world: World) {
       store: createMemoryStore(),
       now: () => NOW,
       publish: () => {},
+      senderMapStore: world.senderMap === "down" ? downStore : senderMapStore,
       googleVerifier: async (t) => ({ email: t }),
       checks: { ...checks, channelLinked: async () => true, llmKeyValid: async () => true },
     },
@@ -207,6 +221,9 @@ describe("bank mail setup facts", () => {
       BOTH,
     ],
     ["no mail sender", spendWith({ mailSender: "" }), BOTH],
+    ["a sender outside the admin map", spendWith({ mailSender: "me@else.example" }), BOTH],
+    ["a sender removed from the admin map", { ...READY, mapped: [] }, BOTH],
+    ["a sender map that cannot be read", { ...READY, senderMap: "down" }, BOTH],
     ["a blank subject keyword", spendWith({ mailSubjectKeyword: " " }), BOTH],
     ["no four account digits", spendWith({ accountNumberMasked: "***" }), BOTH],
     ["no test setting", { ...READY, settings: [read("pen")] }, TEST],
@@ -230,6 +247,11 @@ describe("bank mail setup facts", () => {
 
   it("matches the sender without regard to case", async () => {
     const { finished } = await outcome(spendTest({ senderAddress: SENDER.toUpperCase() }));
+    expect(finished.statusCode).toBe(200);
+  });
+
+  it("finds an account sender in the map without regard to case or spaces", async () => {
+    const { finished } = await outcome(spendWith({ mailSender: ` ${SENDER.toUpperCase()} ` }));
     expect(finished.statusCode).toBe(200);
   });
 

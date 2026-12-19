@@ -145,6 +145,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     logStream: deps.logStream,
   });
   const store = deps.store ?? createMemoryStore();
+  const senderMap = deps.senderMapStore ?? createSenderMapStore();
   const now = deps.now ?? (() => new Date());
   const setting = (key: SettingKey): number =>
     deps.settings?.[key] ?? (SETTINGS[key].default as number);
@@ -267,8 +268,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const [channel, llmKey, accounts, forwarding, camera] = await Promise.all([
       runCheck(deps.checks?.channelLinked, userId),
       runCheck(deps.checks?.llmKeyValid, userId),
-      runCheck(deps.checks?.bankAccountsComplete, userId),
-      runCheck(deps.checks?.forwardingVerified, userId),
+      runCheck(withMappedSenders(deps.checks?.bankAccountsComplete), userId),
+      runCheck(withMappedSenders(deps.checks?.forwardingVerified), userId),
       consentStatus(userId, "camera"),
     ]);
     return {
@@ -278,6 +279,18 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       mail_forwarding: forwarding,
       notifications_camera_install: camera.granted,
     };
+  }
+
+  /** A check that also needs the admin sender map; an unreadable map leaves it unchecked. */
+  function withMappedSenders(check: ChecklistChecks["bankAccountsComplete"]) {
+    return (
+      check &&
+      (async (userId: string) =>
+        check(
+          userId,
+          (await senderMap.list()).map((e) => e.senderAddress),
+        ))
+    );
   }
 
   async function setupView(userId: string) {
@@ -1325,8 +1338,6 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       .map(featureDisabledNoticeKey);
     return { ok: true, data: { flags, notices } };
   });
-
-  const senderMap = deps.senderMapStore ?? createSenderMapStore();
 
   /** Read by ingest and by users choosing their bank; any identified caller. */
   app.get("/sender-map", async (req, reply) => {
