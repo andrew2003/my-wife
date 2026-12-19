@@ -21,8 +21,8 @@ const cycleRef = (cycleId: string, sequence: number, ids: [string, string]) => (
   cycleId,
   sequence,
   wants: [
-    { id: ids[0], shortCode: "AN" },
-    { id: ids[1], shortCode: "GT" },
+    { id: ids[0], originId: A1 },
+    { id: ids[1], originId: A2 },
   ],
 });
 
@@ -56,6 +56,10 @@ async function setup(
     contextError?: boolean;
     unlockDate?: boolean;
     locked?: boolean;
+    signedRead?: (
+      cycleId: string,
+      signed: Record<string, SignedCycleTerms>,
+    ) => Promise<SignedCycleTerms | null>;
   } = {},
 ) {
   const store = createMemoryStore();
@@ -64,7 +68,7 @@ async function setup(
   const context: RuleContext = {
     current: cycleRef(CURRENT, 4, [A1, A2]),
     next: opts.draft === false ? null : cycleRef(NEXT, 5, [B1, B2]),
-    categoryCodes: { [A1]: "AN", [A2]: "GT", [B1]: "AN", [B2]: "GT" },
+    categoryOrigins: { [A1]: A1, [A2]: A2, [B1]: A1, [B2]: A2 },
     ...(opts.unlockDate === false
       ? {}
       : { penaltySavingsUnlock: { kind: "maturity_date" as const, value: "2027-03-31" } }),
@@ -77,7 +81,8 @@ async function setup(
       if (opts.contextError) throw new Error("budget down");
       return context;
     },
-    signedTerms: async (_userId, cycleId) => signed[cycleId] ?? null,
+    signedTerms: async (_userId, cycleId) =>
+      opts.signedRead ? opts.signedRead(cycleId, signed) : (signed[cycleId] ?? null),
   });
   const read = async (cycle: string) => {
     const res = await app.inject({
@@ -209,8 +214,8 @@ describe("GET /settings/rule-terms", () => {
 
   it.each([
     ["no stored order", [], [B1, B2]],
-    ["a partial order", [A2], [B2, B1]],
-  ])("lists every draft want category with %s", async (_name, stored, expected) => {
+    ["a partial order, listed categories only", [A2], [B2]],
+  ])("lists the draft want categories for %s", async (_name, stored, expected) => {
     const { terms, store } = await setup();
     await store.saveSetting("u1", "penalty.want_deduction_order", stored, {
       id: "x",
@@ -305,6 +310,32 @@ describe("PUT /settings/rule-terms", () => {
     const res = await s.write("cleanStreakDays", 21);
     expect(res.statusCode).toBe(404);
     expect(res.json().error.code).toBe("identity.no_next_draft");
+  });
+
+  it("refuses a write that waited while the draft was signed", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let draftChecks = 0;
+    const s = await setup({
+      signedRead: async (cycleId, signed) => {
+        // The first write holds the queue while the second one arrives.
+        if (cycleId === NEXT && ++draftChecks === 1) await held;
+        return signed[cycleId] ?? null;
+      },
+    });
+    const first = s.write("cleanStreakDays", 21);
+    const second = s.write("rewardAmountVnd", 300_000);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    s.signed[NEXT] = SIGNED;
+    release();
+    await first;
+    expect((await second).statusCode).toBe(409);
+  });
+
+  it("signs only the listed categories of a partial order", async () => {
+    const s = await setup();
+    expect((await s.write("deductionOrder", [B2])).statusCode).toBe(200);
+    expect((await s.signingValues(NEXT))["penalty.want_deduction_order"]).toEqual([B2]);
   });
 
   it("keeps both of two writes made at once", async () => {

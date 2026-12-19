@@ -35,15 +35,15 @@ export type CycleRef = {
   cycleId: string;
   sequence: number;
   /** The `want` categories of the cycle in their own order. */
-  wants: { id: string; shortCode: string }[];
+  wants: { id: string; originId: string }[];
 };
 
 /** What `budget` knows about the current and drafted cycle (`GET /internal/rule-context`). */
 export type RuleContext = {
   current: CycleRef | null;
   next: CycleRef | null;
-  /** Short code of every category id of any cycle; codes survive the copy into a new cycle. */
-  categoryCodes: Record<string, string>;
+  /** First ancestor of every category id; it survives the copy into a cycle and a code edit. */
+  categoryOrigins: Record<string, string>;
   penaltySavingsUnlock?: Unlock;
 };
 
@@ -74,16 +74,14 @@ export function pendingFor(pending: PendingTerms, sequence: number): [SettingKey
 }
 
 /**
- * Pure: the listed categories as ids of `cycle`, then its other `want` categories. Empty when
- * nothing listed, which keeps "derive from the want list" (spec 12 section 3).
+ * Pure: the listed categories, and only those, as ids of `cycle` (MW-074). Empty keeps "derive
+ * from the want list".
  */
-function orderIds(listedCodes: readonly string[], cycle: CycleRef): string[] {
-  const listed = listedCodes.flatMap((code) => {
-    const found = cycle.wants.find((w) => w.shortCode === code);
+function orderIds(listedOrigins: readonly string[], cycle: CycleRef): string[] {
+  return listedOrigins.flatMap((origin) => {
+    const found = cycle.wants.find((w) => w.originId === origin);
     return found ? [found.id] : [];
   });
-  if (listed.length === 0) return [];
-  return [...new Set([...listed, ...cycle.wants.map((w) => w.id)])];
 }
 
 /** Pure: the settings the signature of `cycle` stores, from the settings in force and pending. */
@@ -91,15 +89,15 @@ export function signingValues(
   live: Values,
   pending: PendingTerms,
   cycle: CycleRef,
-  categoryCodes: RuleContext["categoryCodes"],
+  categoryOrigins: RuleContext["categoryOrigins"],
 ): Values {
   const values = { ...live };
-  let codes = (live[ORDER_KEY] as string[]).flatMap((id) => categoryCodes[id] ?? []);
+  let origins = (live[ORDER_KEY] as string[]).flatMap((id) => categoryOrigins[id] ?? []);
   for (const [key, value] of pendingFor(pending, cycle.sequence)) {
-    if (key === ORDER_KEY) codes = value as string[];
+    if (key === ORDER_KEY) origins = value as string[];
     else values[key] = value;
   }
-  values[ORDER_KEY] = orderIds(codes, cycle);
+  values[ORDER_KEY] = orderIds(origins, cycle);
   return values;
 }
 
@@ -165,7 +163,7 @@ export function signedView(signed: SignedCycleTerms, values: Values, cycle: Cycl
 
 /**
  * Pure: the value to keep for a written term, in the shape of its setting (the order as category
- * short codes). Undefined when the order is not a list of distinct draft `want` categories.
+ * origins). Undefined when the order is not a list of distinct draft `want` categories.
  */
 export function pendingValue(request: UpdateRuleTermRequest, next: CycleRef): unknown {
   if (request.term === "unlock") {
@@ -174,8 +172,8 @@ export function pendingValue(request: UpdateRuleTermRequest, next: CycleRef): un
   }
   if (request.term !== "deductionOrder") return request.value;
   if (new Set(request.value).size !== request.value.length) return undefined;
-  const codes = request.value.map((id) => next.wants.find((w) => w.id === id)?.shortCode);
-  return codes.includes(undefined) ? undefined : codes;
+  const origins = request.value.map((id) => next.wants.find((w) => w.id === id)?.originId);
+  return origins.includes(undefined) ? undefined : origins;
 }
 
 /** The setting value a signed cycle holds for a key; undefined when the contract has none. */

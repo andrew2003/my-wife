@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
@@ -9,13 +10,12 @@ const NOW = new Date("2026-03-05T10:00:00Z");
 
 async function setup() {
   const store = new MemorySampleBudgetStore();
-  let n = 0;
   await createOnboardingHandler({
     sampleAccounts: true,
     store,
     locale: "en",
     now: () => NOW,
-    newId: () => `id-${++n}`,
+    newId: randomUUID,
     publish: () => undefined,
   })({
     id: "e0",
@@ -35,7 +35,26 @@ async function setup() {
     });
     return res.json().data;
   };
-  return { record, read };
+  const draft = async () => {
+    record.cycle.state = "running";
+    const res = await app.inject({
+      method: "POST",
+      url: "/budget/cycles/next-draft",
+      headers: { "x-user-id": "u1" },
+      payload: {},
+    });
+    expect(res.statusCode).toBe(200);
+  };
+  const setCode = async (entityId: string, value: string) => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/budget/sheet/categories?cycle=next",
+      headers: { "x-user-id": "u1" },
+      payload: { action: "set", entityId, field: "shortCode", value },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+  };
+  return { record, read, draft, setCode };
 }
 
 describe("GET /internal/rule-context", () => {
@@ -54,20 +73,67 @@ describe("GET /internal/rule-context", () => {
     expect(data.current).toEqual({
       cycleId: record.cycle.id,
       sequence: record.cycle.sequence,
-      wants: wants.map((c) => ({ id: c.id, shortCode: c.shortCode })),
+      wants: wants.map((c) => ({ id: c.id, originId: c.id })),
     });
     expect(data.next).toEqual({
       cycleId: "next-cycle",
       sequence: record.cycle.sequence + 1,
-      wants: wants.map((c) => ({ id: `n-${c.id}`, shortCode: c.shortCode })),
+      wants: wants.map((c) => ({ id: `n-${c.id}`, originId: c.id })),
     });
-    expect(data.categoryCodes[`n-${wants[0]!.id}`]).toBe(wants[0]!.shortCode);
-    expect(data.categoryCodes[wants[0]!.id]).toBe(wants[0]!.shortCode);
+    expect(data.categoryOrigins[`n-${wants[0]!.id}`]).toBe(wants[0]!.id);
+    expect(data.categoryOrigins[wants[0]!.id]).toBe(wants[0]!.id);
     expect(data.penaltySavingsUnlock).toEqual(record.penaltySavingsUnlock);
+  });
+
+  it.each([
+    ["a renamed code", (a: string) => [[a, "NEW"]]],
+    [
+      "two swapped codes",
+      (a: string, b: string, codeA: string, codeB: string) => [
+        [a, "TMP"],
+        [b, codeA],
+        [a, codeB],
+      ],
+    ],
+  ])("keeps each draft category's origin after %s", async (_name, edits) => {
+    const { record, read, draft, setCode } = await setup();
+    await draft();
+    const before = await read();
+    const [a, b] = before.next.wants;
+    const codeOf = async (id: string) =>
+      (await read()).next.wants.find((w: { id: string }) => w.id === id);
+    const current = before.current.wants;
+    const codes: Record<string, string> = Object.fromEntries(
+      record.nextDraft!.categories.map((c) => [c.id, c.shortCode]),
+    );
+    for (const [id, code] of edits(a.id, b.id, codes[a.id]!, codes[b.id]!)) {
+      await setCode(id!, code!);
+    }
+    expect(await codeOf(a.id)).toMatchObject({ originId: current[0].id });
+    expect(await codeOf(b.id)).toMatchObject({ originId: current[1].id });
+  });
+
+  it("links cycles copied before origins were recorded by their short codes", async () => {
+    const { record, read } = await setup();
+    const copy = (prefix: string) =>
+      record.categories.map((c) => ({ ...c, id: `${prefix}-${c.id}` }));
+    const first = record.categories;
+    record.pastCycles = [{ cycle: record.cycle, categories: first } as never];
+    record.categories = copy("p");
+    record.nextDraft = {
+      cycle: { ...record.cycle, id: "next-cycle" },
+      categories: record.categories.map((c) => ({ ...c, id: `n-${c.id}`, originId: c.id })),
+      announced: true,
+    };
+    const data = await read();
+    for (const c of first) {
+      expect(data.categoryOrigins[`p-${c.id}`]).toBe(c.id);
+      expect(data.categoryOrigins[`n-p-${c.id}`]).toBe(c.id);
+    }
   });
 
   it("answers empty for a user without a budget", async () => {
     const { read } = await setup();
-    expect(await read("nobody")).toEqual({ current: null, next: null, categoryCodes: {} });
+    expect(await read("nobody")).toEqual({ current: null, next: null, categoryOrigins: {} });
   });
 });

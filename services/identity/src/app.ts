@@ -553,7 +553,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
         ? signedView(signed, live, cycle)
         : pendingView(
             cycle
-              ? signingValues(live, await readPending(userId), cycle, context.categoryCodes)
+              ? signingValues(live, await readPending(userId), cycle, context.categoryOrigins)
               : live,
             cycle,
             context.penaltySavingsUnlock,
@@ -592,21 +592,24 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const { next } = sources.context;
     if (!next) return fail(reply, 404, "identity.no_next_draft");
     const value = pendingValue(body.data, next);
-    // The order is kept as short codes, so only the other values have the shape of the setting.
+    // The order is kept as category origins, so only the other values have the shape of the setting.
     if (value === undefined || (body.data.term !== "deductionOrder" && !validSetting(key, value)))
       return fail(reply, 400, "identity.invalid_setting");
     try {
-      if (await sources.signedOf(next.cycleId))
-        return fail(reply, 409, "identity.signed_cycle_locked", {
-          details: { reason: "signed_cycle_locked" },
-        });
-      await inTermsQueue(userId, async () => {
+      // Checked in the queue: a write that waited must see a signature made meanwhile.
+      const stored = await inTermsQueue(userId, async () => {
+        if (await sources.signedOf(next.cycleId)) return false;
         const pending = await readPending(userId);
         await savePending(userId, pending, {
           ...pending,
           [key]: { value, sequence: next.sequence },
         });
+        return true;
       });
+      if (!stored)
+        return fail(reply, 409, "identity.signed_cycle_locked", {
+          details: { reason: "signed_cycle_locked" },
+        });
       return { ok: true, data: await termsView(userId, "next", sources) };
     } catch (err) {
       req.log.warn({ err: (err as Error).message }, "rule terms unavailable");
@@ -630,7 +633,13 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     }
     const cycle = [context.current, context.next].find((c) => c?.cycleId === cycleId);
     const values = cycle
-      ? signingValues(live, await readPending(userId), cycle, context.categoryCodes)
+      ? signingValues(
+          live,
+          // After the writes already accepted, so a signature never misses one.
+          await inTermsQueue(userId, () => readPending(userId)),
+          cycle,
+          context.categoryOrigins,
+        )
       : live;
     return { ok: true, data: { values } };
   });
@@ -654,7 +663,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       const due = pendingFor(pending, current.sequence);
       if (due.length === 0) return [];
       const live = await readSettings(userId);
-      const signedWith = signingValues(live, pending, current, sources.context.categoryCodes);
+      const signedWith = signingValues(live, pending, current, sources.context.categoryOrigins);
       const rest = { ...pending };
       const changes = due.flatMap(([key]) => {
         delete rest[key];

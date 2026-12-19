@@ -109,6 +109,19 @@ describe("rule terms per cycle in the dev runner", () => {
     const order = theirs.map((c) => c.id).reverse();
     for (const [term, value] of CHANGES) await s.write(term, value);
     await s.write("deductionOrder", order);
+    const [a, b] = theirs.map((c) => ({ id: c.id, code: c.shortCode }));
+    for (const [entityId, value] of [
+      [a!.id, "TMP"],
+      [b!.id, a!.code],
+      [a!.id, b!.code],
+    ]) {
+      await s.call(`${runner!.urls.budget}/budget/sheet/categories?cycle=next`, "POST", {
+        action: "set",
+        entityId,
+        field: "shortCode",
+        value,
+      });
+    }
     expect(await s.terms("current")).toEqual(signed);
     const pending = Object.fromEntries(CHANGES);
     expect((await s.terms("next")).terms).toEqual({ ...pending, deductionOrder: order });
