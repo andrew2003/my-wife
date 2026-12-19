@@ -105,3 +105,46 @@ export function weekMarks(
     }),
   }));
 }
+
+/** How many local days back the streak looks; a longer streak is shown as this many. */
+export const STREAK_LOOKBACK_DAYS = 366;
+
+/**
+ * Consecutive on-time days from stored outcomes, newest first (index 0 is today). Today still
+ * undecided (`none`) does not break the streak, it is skipped; any other day that is not on time
+ * ends it. Pure.
+ */
+export function countStreak(newestFirst: readonly DayOutcome[]): number {
+  let i = newestFirst[0] === "none" ? 1 : 0;
+  let n = 0;
+  while (i < newestFirst.length && newestFirst[i] === "on_time") {
+    n++;
+    i++;
+  }
+  return n;
+}
+
+/**
+ * Consecutive kept days of one routine up to `now`, from the same facts as the week strip. Only
+ * `track` and `commit` record anything; at other levels the streak is 0.
+ */
+export function routineStreak(
+  facts: WeekFacts,
+  def: RoutineDef,
+  level: RoutineLevel,
+  raw: Record<string, unknown>,
+  now: Date,
+): number {
+  if (level !== "track" && level !== "commit") return 0;
+  const p = zoneParts(now.getTime(), zoneSetting(raw["calendar.time_zone"]));
+  const base = Date.UTC(p.y, p.mo - 1, p.d);
+  const outcomes: DayOutcome[] = [];
+  for (let k = 0; k < STREAK_LOOKBACK_DAYS; k++) {
+    const date = new Date(base - k * 86_400_000).toISOString().slice(0, 10);
+    const o = dayOutcome(facts, def, raw, date, now);
+    outcomes.push(o);
+    if (k > 0 && o !== "on_time") break;
+    if (k === 0 && o === "late") break;
+  }
+  return countStreak(outcomes);
+}
