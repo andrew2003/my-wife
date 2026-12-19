@@ -412,6 +412,15 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return typeof id === "string" && id ? id : null;
   };
 
+  /** Internal read of the profile language; ai uses it to reply in the user's language. */
+  app.get("/profile/locale", async (req, reply) => {
+    const userId = callerId(req.headers);
+    if (!userId) return fail(reply, 401, "identity.unauthenticated");
+    const user = await store.findUserById(userId);
+    if (!user) return fail(reply, 404, "identity.user_not_found");
+    return { ok: true, data: { locale: user.locale } };
+  });
+
   /** The profile language (vi or en); the web switch and chat commands write it here. */
   app.put("/profile/locale", async (req, reply) => {
     const userId = callerId(req.headers);

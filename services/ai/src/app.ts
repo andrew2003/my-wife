@@ -7,6 +7,7 @@ import {
   CommandSettingsSchema,
   CustomCommandInputSchema,
   type CommandSettings,
+  type Locale,
   DegradedStatusSchema,
   RemarkRequestSchema,
   ReplaceCustomCommandRequestSchema,
@@ -77,7 +78,12 @@ import {
   type MemoryStore,
 } from "./memory";
 import { RemarkService, type RemarkFacts } from "./remarks";
-import { createSettingsReader, createSettingsWriter, createStrictSettingsReader } from "./settings";
+import {
+  createLocaleReader,
+  createSettingsReader,
+  createSettingsWriter,
+  createStrictSettingsReader,
+} from "./settings";
 import { InMemoryAuditLog, ToolExecutor, type ToolBackends } from "./tools";
 import {
   createVisionModel,
@@ -133,6 +139,8 @@ export interface AiDeps extends ServiceDeps {
   conversationStore?: ConversationStore;
   /** Effective user settings (identity `GET /settings`); defaults to an HTTP reader. */
   readSettings?: (userId: string) => Promise<Record<string, unknown>>;
+  /** The user's profile language (identity `GET /profile/locale`); null when unknown. */
+  readLocale?: (userId: string) => Promise<Locale | null>;
   challengeStore?: ChallengeStore;
   /** Encrypted failing wake photos kept until the appeal window ends; in memory for now. */
   failedPhotoStore?: FailedPhotoStore;
@@ -202,6 +210,10 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   const publish = deps.publish ?? (async () => {});
   const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
   const readSettings = deps.readSettings ?? createSettingsReader(identityUrl);
+  const readLocale = deps.readLocale ?? createLocaleReader(identityUrl);
+  /** The user's own language; any failure falls back to the deployment default. */
+  const localeOf = async (userId: string): Promise<Locale> =>
+    (await readLocale(userId).catch(() => null)) ?? config.uiLanguage;
   const memoryStore = deps.memoryStore ?? new InMemoryMemoryStore();
   const conversations = deps.conversationStore ?? new InMemoryConversationStore();
   const provider = deps.provider ?? createProvider();
@@ -763,13 +775,14 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     // The gateway sets x-user-id; a missing header is the single local user.
     const header = req.headers["x-user-id"];
     const userId = typeof header === "string" && header !== "" ? header : "local";
+    const locale = await localeOf(userId);
     let commandResult: Awaited<ReturnType<typeof commands.handle>>;
     try {
       commandResult = await commands.handle({
         channel: "web",
         userId,
         text: parsed.data.text,
-        locale: config.uiLanguage,
+        locale: locale,
       });
     } catch (error) {
       app.log.warn(
@@ -786,14 +799,13 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         ok: true,
         data: {
           messageId: randomUUID(),
-          reply: { text: renderMessage(commandResult.reply, config.uiLanguage) },
+          reply: { text: renderMessage(commandResult.reply, locale) },
           pendingConfirmations: [],
           degraded: false,
         },
       });
-    const result = await chat.handleMessage(parsed.data.text, config.uiLanguage, userId);
-    const text =
-      "key" in result.reply ? renderMessage(result.reply, config.uiLanguage) : result.reply.text;
+    const result = await chat.handleMessage(parsed.data.text, locale, userId);
+    const text = "key" in result.reply ? renderMessage(result.reply, locale) : result.reply.text;
     return ChatMessageResponseSchema.parse({ ok: true, data: { ...result, reply: { text } } });
   });
   return app;
