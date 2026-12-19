@@ -7,7 +7,13 @@ import {
   LocaleSchema,
   ServiceNameSchema,
 } from "../common";
-import { ActionItemKindSchema, MessageClassSchema, QuestionKindSchema, QuestionStateSchema } from "./enums";
+import {
+  ActionItemKindSchema,
+  MessageClassSchema,
+  MessageTopicSchema,
+  QuestionKindSchema,
+  QuestionStateSchema,
+} from "./enums";
 
 export const QuestionOptionSchema = z.object({
   /** Stable value; owners match on it, never on display text. */
@@ -42,6 +48,8 @@ export const OutboundMessageSchema = z.object({
   isWakeUp: z.boolean().default(false),
   /** The action item this message is about; notify stamps `messagedAt` on it when delivered. */
   actionItem: ActionItemLinkSchema.optional(),
+  /** Topic for the inbox filters; when absent notify derives it from the sender (ADR 0118). */
+  topic: MessageTopicSchema.optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type OutboundMessage = z.infer<typeof OutboundMessageSchema>;

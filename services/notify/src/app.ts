@@ -14,8 +14,11 @@ import {
   type CommandDefinition,
   EVENT_SCHEMA_VERSION,
   type EventEnvelope,
+  AWAITING_ANSWER_STATES,
+  type MessageTopic,
   type OutboundMessage,
 } from "@my-wife/contracts";
+import { topicOf } from "./topic";
 import type { ActionItemService } from "./action-items/action-item-service";
 import { suggestCommands } from "./commands/menu";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
@@ -112,6 +115,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       author: "bot" | "user";
       text: string;
       origin?: "web" | "telegram" | "discord";
+      topic?: MessageTopic;
       createdAt: string;
       key?: string;
       params?: Record<string, string | number | boolean>;
@@ -132,6 +136,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         locale: config.uiLanguage,
         sourceService: "notify",
         isWakeUp: false,
+        ...(entry.topic ? { topic: entry.topic } : {}),
         createdAt: entry.createdAt,
       },
     });
@@ -290,6 +295,12 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         accept: async (entry) => {
           if (q.service !== undefined && entry.message.sourceService !== q.service) return false;
           if (q.class !== undefined && entry.message.class !== q.class) return false;
+          if (q.topic !== undefined && topicOf(entry.message) !== q.topic) return false;
+          if (q.awaitingAnswer !== undefined) {
+            const state = (await questionOf(userId, entry))?.state;
+            const open = state !== undefined && AWAITING_ANSWER_STATES.includes(state as never);
+            if (open !== q.awaitingAnswer) return false;
+          }
           if (q.state !== undefined && (await questionOf(userId, entry))?.state !== q.state) {
             return false;
           }
@@ -307,6 +318,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
           author: entry.thread?.author ?? ("bot" as const),
           text: entry.thread?.text || null,
           origin: entry.thread?.origin ?? null,
+          topic: topicOf(entry.message),
         })),
       );
       const last = page.items[page.items.length - 1];

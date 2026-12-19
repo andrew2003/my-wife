@@ -38,6 +38,12 @@ type App = Awaited<ReturnType<typeof setup>>["app"];
 const get = (app: App, url: string, user: string | null = USER) =>
   app.inject({ method: "GET", url, headers: user ? { "x-user-id": user } : {} });
 
+function parseInbox(raw: unknown) {
+  const parsed = InboxResponseSchema.parse(raw);
+  if (!parsed.ok) throw new Error("expected an ok response");
+  return parsed;
+}
+
 describe("GET /inbox", () => {
   it("requires the forwarded user id", async () => {
     expect((await get((await setup(1)).app, "/inbox", null)).statusCode).toBe(401);
@@ -57,7 +63,7 @@ describe("GET /inbox", () => {
     const { app } = await setup(3);
     const res = await get(app, "/inbox");
     expect(res.statusCode).toBe(200);
-    const body = InboxResponseSchema.parse(res.json());
+    const body = parseInbox(res.json());
     if (!body.ok) throw new Error("expected ok");
     expect(body.data.items).toHaveLength(3);
     expect(body.data.items.map((i) => i.id)).not.toContain("m900");
@@ -86,7 +92,7 @@ describe("GET /inbox", () => {
       pendingDigest: false,
     });
     const body = (await get(app, "/inbox?state=delivered")).json();
-    expect(InboxResponseSchema.parse(body)).toMatchObject({ ok: true });
+    expect(parseInbox(body)).toMatchObject({ ok: true });
     expect(body.data.items[0].question.id).toBe("q1");
     expect((await get(app, "/inbox?state=answered")).json().data.items).toHaveLength(0);
     expect((await get(app, "/inbox?service=schedule")).json().data.items).toHaveLength(0);
@@ -125,5 +131,117 @@ describe("GET /inbox", () => {
     const page = await inbox.page(USER, { limit: 5, after: null });
     expect(page.items).toHaveLength(5);
     expect(page.next).not.toBeNull();
+  });
+});
+
+describe("GET /inbox topic and awaitingAnswer filters", () => {
+  const cases: Array<[string, Partial<OutboundMessage>, string]> = [
+    ["explicit topic wins", { sourceService: "budget", topic: "routine" }, "routine"],
+    [
+      "wake-up is a routine",
+      { sourceService: "schedule", isWakeUp: true, class: "urgent" },
+      "routine",
+    ],
+    ["digest is a task", { sourceService: "notify", class: "digest" }, "task"],
+    ["schedule is a task", { sourceService: "schedule", class: "timed" }, "task"],
+    ["monitor is a task", { sourceService: "monitor", class: "urgent" }, "task"],
+    ["budget is money", { sourceService: "budget", class: "timed" }, "money"],
+    ["ingest is money", { sourceService: "ingest", class: "timed" }, "money"],
+    ["rules is money", { sourceService: "rules", class: "urgent" }, "money"],
+    ["identity is other", { sourceService: "identity", class: "timed" }, "other"],
+  ];
+  it.each(cases)("topic rule: %s", async (_n, over, topic) => {
+    const inbox = new InMemoryInbox();
+    await inbox.add(USER, { message: message(1, over), pendingDigest: false });
+    const app = createApp(config, { inbox, questionStore: new InMemoryQuestionStore() });
+    const body = parseInbox((await get(app, "/inbox")).json());
+    expect(body.data.items[0]!.topic).toBe(topic);
+    const hit = parseInbox((await get(app, `/inbox?topic=${topic}`)).json());
+    expect(hit.data.items).toHaveLength(1);
+    const other = topic === "task" ? "money" : "task";
+    const miss = parseInbox((await get(app, `/inbox?topic=${other}`)).json());
+    expect(miss.data.items).toHaveLength(0);
+  });
+
+  it("pages with a cursor under the topic filter", async () => {
+    const inbox = new InMemoryInbox();
+    for (let n = 1; n <= 9; n++) {
+      await inbox.add(USER, {
+        message: message(n, { class: "timed", sourceService: n % 3 === 0 ? "budget" : "schedule" }),
+        pendingDigest: false,
+      });
+    }
+    const app = createApp(config, { inbox, questionStore: new InMemoryQuestionStore() });
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const url: string = `/inbox?topic=task&limit=2${cursor ? `&cursor=${cursor}` : ""}`;
+      const page = parseInbox((await get(app, url)).json());
+      seen.push(...page.data.items.map((i) => i.id));
+      cursor = page.data.nextCursor;
+    } while (cursor);
+    expect(seen.sort()).toEqual(["m1", "m2", "m4", "m5", "m7", "m8"]);
+  });
+
+  it("awaitingAnswer keeps open questions only, with paging", async () => {
+    const inbox = new InMemoryInbox();
+    const questions = new InMemoryQuestionStore();
+    const states = [
+      "created",
+      "delivered",
+      "delivered_inbox_only",
+      "answered",
+      "expired",
+      "cancelled",
+      "delivered",
+      "created",
+    ] as const;
+    for (const [i, state] of states.entries()) {
+      const n = i + 1;
+      questions.create({
+        userId: USER,
+        question: {
+          id: `q${n}`,
+          sourceService: "budget",
+          kind: "budget_category",
+          options: [{ value: "food", labelKey: "o.food" }],
+          expiresAt: "2026-12-01T00:00:00.000Z",
+          state,
+        },
+      });
+      await inbox.add(USER, {
+        message: message(n, { id: `question-q${n}`, class: "question", sourceService: "budget" }),
+        pendingDigest: false,
+      });
+    }
+    await inbox.add(USER, { message: message(9), pendingDigest: false });
+    const app = createApp(config, { inbox, questionStore: questions });
+    const ids = async (query: string) => {
+      const out: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const url: string = `/inbox?${query}&limit=2${cursor ? `&cursor=${cursor}` : ""}`;
+        const page = parseInbox((await get(app, url)).json());
+        out.push(...page.data.items.map((i) => i.id));
+        cursor = page.data.nextCursor;
+      } while (cursor);
+      return out.sort();
+    };
+    expect(await ids("awaitingAnswer=true")).toEqual([
+      "question-q1",
+      "question-q2",
+      "question-q3",
+      "question-q7",
+      "question-q8",
+    ]);
+    expect(await ids("awaitingAnswer=false")).toEqual([
+      "m9",
+      "question-q4",
+      "question-q5",
+      "question-q6",
+    ]);
+    expect(await ids("awaitingAnswer=true&topic=money")).toHaveLength(5);
+    expect((await get(app, "/inbox?awaitingAnswer=maybe")).statusCode).toBe(400);
+    expect((await get(app, "/inbox?topic=nope")).statusCode).toBe(400);
   });
 });
