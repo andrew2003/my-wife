@@ -1,4 +1,9 @@
-import type { EventEnvelope, Locale, OutboundMessage } from "@my-wife/contracts";
+import {
+  ActionItemsResponseSchema,
+  type EventEnvelope,
+  Locale,
+  OutboundMessage,
+} from "@my-wife/contracts";
 import type { InMemoryInbox } from "@my-wife/notify";
 
 /** The demo user keeps the default zone, Asia/Ho_Chi_Minh, which has no daylight saving. */
@@ -37,6 +42,8 @@ export interface DemoInboxDeps {
   /** The simulated time; every message time is today relative to it. */
   now: Date;
   locale: Locale;
+  /** Name of the late task, read from the seeded schedule item (see `readLateTaskName`). */
+  lateTask: string;
 }
 
 /** Time of the unknown 40.000 ₫ expense question, stamped when the bot asked (08:05). */
@@ -49,7 +56,7 @@ export const DEMO_QUESTION_TIME = { hour: 8, minute: 5 } as const;
  * message counts as delivered to Telegram, as on the canvas.
  */
 export async function seedDemoInbox(deps: DemoInboxDeps): Promise<void> {
-  const { inbox, userId, now, locale } = deps;
+  const { inbox, userId, now, locale, lateTask } = deps;
   const at = (hour: number, minute: number) => localTimeToday(now, hour, minute);
   const base = {
     locale,
@@ -76,7 +83,7 @@ export async function seedDemoInbox(deps: DemoInboxDeps): Promise<void> {
         id: "demo-inbox-morning-digest",
         class: "digest",
         message: {
-          key: "notify.demo.morning_digest",
+          key: "notify.digest.morning",
           params: { count: 6, occurredAt: at(9, 0).toISOString(), amountVnd: 2_240_000 },
         },
         sourceService: "notify",
@@ -90,7 +97,7 @@ export async function seedDemoInbox(deps: DemoInboxDeps): Promise<void> {
         message: {
           key: "notify.demo.task_late",
           params: {
-            task: locale === "vi" ? "Xem lại kế hoạch tuần" : "Review the weekly plan",
+            task: lateTask,
             minutes: 20,
           },
         },
@@ -112,7 +119,7 @@ export async function seedDemoInbox(deps: DemoInboxDeps): Promise<void> {
       origin: "web",
       text:
         locale === "vi"
-          ? "Em ơi, anh vừa chuyển 40k mà quên ghi mã rồi."
+          ? "Em ơi, anh vừa chuyển 40k mà quên ghi mã."
           : "Honey, I just transferred 40k and forgot the code.",
     },
     message: {
@@ -153,4 +160,14 @@ export function narrowDemoQuestion(event: EventEnvelope): EventEnvelope {
   const payload = event.payload as { options: { labelKey: string }[] };
   const options = payload.options.filter((o) => ARTBOARD_OPTIONS.has(o.labelKey));
   return options.length === 0 ? event : { ...event, payload: { ...payload, options } };
+}
+
+/** The name of the task the schedule service reported late, from the open action items. */
+export async function readLateTaskName(notifyUrl: string, userId: string): Promise<string> {
+  const res = await fetch(`${notifyUrl}/action-items`, { headers: { "x-user-id": userId } });
+  const body = ActionItemsResponseSchema.parse(await res.json());
+  const item = body.ok ? body.data.items.find((i) => i.kind === "task_late") : undefined;
+  const task = item?.title.params?.task;
+  if (typeof task !== "string") throw new Error("the demo has no late task to message about");
+  return task;
 }

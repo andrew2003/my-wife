@@ -47,6 +47,7 @@ import {
   DEMO_QUESTION_TIME,
   localTimeToday,
   narrowDemoQuestion,
+  readLateTaskName,
   seedDemoInbox,
 } from "./demo-inbox";
 import { createDemoBankMail } from "./demo-bank-mail";
@@ -297,6 +298,7 @@ if (demoLogin) {
     userId: DEMO_USER_ID,
     now: now(),
     locale: config.uiLanguage,
+    lateTask: await readLateTaskName(runner.urls.notify, DEMO_USER_ID),
   });
   await publishConnectionsSetup(runner, now());
 }

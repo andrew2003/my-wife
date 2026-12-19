@@ -13,7 +13,12 @@ import {
   createTimetableRows,
   type ScheduleDemoStores,
 } from "@my-wife/schedule";
-import { createDemoNotifyClock, narrowDemoQuestion, seedDemoInbox } from "../src/demo-inbox";
+import {
+  createDemoNotifyClock,
+  narrowDemoQuestion,
+  readLateTaskName,
+  seedDemoInbox,
+} from "../src/demo-inbox";
 import { seedDemoData } from "../src/demo-data";
 import { DEMO_USER_ID } from "../src/demo-state";
 import { startAll, type Runner } from "../src/runner";
@@ -64,7 +69,34 @@ describe("demo messages of the Inbox artboard (B-109)", () => {
       await clock.at(new Date("2026-11-28T01:05:00.000Z"), () =>
         runner.publish(narrowDemoQuestion(event)),
       );
-    await seedDemoInbox({ inbox, userId: DEMO_USER_ID, now: NOW, locale: "vi" });
+    await fetch(`${runner.urls.notify}/action-items`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-user-id": DEMO_USER_ID },
+      body: JSON.stringify({
+        ownerService: "schedule",
+        items: [
+          {
+            kind: "task_late",
+            ownerService: "schedule",
+            ref: "demo-late",
+            title: {
+              key: "schedule.action.task_late",
+              params: { task: "Xem lại kế hoạch tuần", minutes: 20 },
+            },
+            openedAt: "2026-11-28T01:50:00.000Z",
+            dueAt: null,
+            link: "/schedule",
+          },
+        ],
+      }),
+    });
+    await seedDemoInbox({
+      inbox,
+      userId: DEMO_USER_ID,
+      now: NOW,
+      locale: "vi",
+      lateTask: await readLateTaskName(runner.urls.notify, DEMO_USER_ID),
+    });
     const res = await fetch(`${runner.urls.notify}/inbox?limit=50`, {
       headers: { "x-user-id": DEMO_USER_ID },
     });
@@ -95,7 +127,8 @@ describe("demo messages of the Inbox artboard (B-109)", () => {
       params: { occurredAt: "2026-11-27T23:31:00.000Z" },
     });
     expect(byClass("digest")[0]).toMatchObject({
-      messageKey: "notify.demo.morning_digest",
+      messageKey: "notify.digest.morning",
+      digestKind: "morning",
       params: { count: 6, amountVnd: 2_240_000, occurredAt: "2026-11-28T02:00:00.000Z" },
     });
     expect(byClass("timed")[0]).toMatchObject({
@@ -103,7 +136,7 @@ describe("demo messages of the Inbox artboard (B-109)", () => {
       params: { task: "Xem lại kế hoạch tuần", minutes: 20 },
     });
     expect(items.find((i) => i.author === "user")).toMatchObject({
-      text: "Em ơi, anh vừa chuyển 40k mà quên ghi mã rồi.",
+      text: "Em ơi, anh vừa chuyển 40k mà quên ghi mã.",
       origin: "web",
     });
   });
