@@ -10,7 +10,7 @@ The routines routes and `GET /wake/today` return service-local types, so the web
 
 New file `packages/contracts/src/schedule/routines.ts`, exported from the schedule index. No existing schema changes.
 
-- `RoutineViewSchema`: `id`, `kind` (`RoutineKindSchema`, `custom` for a user routine), `name` (null for a starter routine), `time` (local `HH:MM`), `leadMinutes`, `level`, `commit` (`method` photo_challenge | button | web_activity, `graceMinutes`, `faultWeight`; returned at every level), `pendingChange` (`to`, `effectiveFrom`) or null, `week` (seven `{ date, mark }`, mark `kept` | `late` | `none`, meaning Q-BF, decided by code) and `streak` (consecutive kept days).
+- `RoutineViewSchema`: `id`, `kind` (`RoutineKindSchema`, `custom` for a user routine), `name` (null for a starter routine), `time` (local `HH:MM`), `leadMinutes`, `level`, `commit` (`method` photo_challenge | button | web_activity, `graceMinutes`, `faultWeight`; returned at every level), `pendingChange` (`to`, `effectiveFrom`) or null, `week` (seven `{ date, mark }`, mark `kept` | `late` | `none`, meaning Q-BF, decided by code: `kept` is on time, `late` is late or missed, `none` is not due, not yet come, or the level is off or remind) and `streak` (consecutive kept days).
 - `GET /routines`: `{ today, routines }`; `today` is the local day of the service clock (as ADR 0113).
 - `POST /routines/level-changes`: request `{ routineId, from, to }` (what the route parses today), response `{ change }`. `DELETE /routines/level-changes/:routineId`: `{ cancelled: true }`.
 - `POST /routines/checkins`: request `{ routineId }`, response `{ recorded }`.
