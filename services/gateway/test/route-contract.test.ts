@@ -621,8 +621,12 @@ const WEB_ROUTES: WebRoute[] = [
         urgent: true,
         dueAt: "2026-11-30T16:59:59.000Z",
         link: "/penalties",
+        messagedAt: "2026-11-28T01:05:00.000Z",
+        inNextDigest: false,
       },
     ],
+    doneTodayCount: 1,
+    nextDigest: { itemCount: 2, message: { key: "notify.todo_digest", params: { count: 2 } } },
   }),
   r("GET", "/api/notify/inbox", "notify", InboxResponseSchema, { items: [], nextCursor: null }),
   r("POST", "/api/notify/questions/answer", "notify", AnswerQuestionResponseSchema, {

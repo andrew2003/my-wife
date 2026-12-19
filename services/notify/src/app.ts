@@ -242,7 +242,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       const userId = userOf(req.headers["x-user-id"]);
       if (!userId)
         return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
-      return { ok: true, data: { items: await actionItems.list(userId) } };
+      return { ok: true, data: await actionItems.view(userId) };
     });
     app.put("/action-items", async (req, reply) => {
       const userId = userOf(req.headers["x-user-id"]);

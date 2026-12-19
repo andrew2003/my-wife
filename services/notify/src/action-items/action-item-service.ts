@@ -3,6 +3,8 @@ import {
   type ActionItem,
   type ActionItemKind,
   type ActionItemReport,
+  type ActionItemView,
+  type NextDigest,
   type ServiceName,
 } from "@my-wife/contracts";
 
@@ -10,6 +12,8 @@ import {
 export interface ActionItemSettings {
   /** `notify.todo_due_reminder_hours`; defaults to the registry default. */
   dueReminderHours?: number;
+  /** `calendar.time_zone`; defaults to the registry default. */
+  timeZone?: string;
 }
 
 export interface ActionItemServiceDeps {
@@ -18,12 +22,36 @@ export interface ActionItemServiceDeps {
   settings: { get(userId: string): Promise<ActionItemSettings> };
   /** Sends one digest message that lists the given items. */
   sendDigest: (userId: string, items: ActionItem[]) => Promise<void>;
+  /** Where items and their facts live; in memory when absent. */
+  store?: ActionItemStore;
+}
+
+/** The identity of one item. */
+export interface ActionItemRef {
+  ownerService: ServiceName;
+  kind: ActionItemKind;
+  ref: string;
+}
+
+/** What the To do screen reads. */
+export interface ActionItemsView {
+  items: ActionItemView[];
+  doneTodayCount: number;
+  nextDigest: NextDigest | null;
 }
 
 export interface ActionItemService {
   /** Replaces the owner's complete set; items it no longer reports are resolved and gone. */
   sync(userId: string, ownerService: ServiceName, items: ActionItemReport[]): Promise<void>;
+  /** Open items only. */
   list(userId: string): Promise<ActionItem[]>;
+  /** Open items with the messaged facts, the done-today count and the next digest preview. */
+  view(userId: string): Promise<ActionItemsView>;
+  /**
+   * Records a separate bot message about an open item at the current time. It counts as a mention
+   * for the digest rule. Returns false when no such open item exists.
+   */
+  markMessaged(userId: string, ref: ActionItemRef): Promise<boolean>;
   /**
    * The digest rule: sends one digest of the items not yet messaged (plus those whose due time
    * came within the reminder window and were not reminded); nothing when there are none.
@@ -32,64 +60,156 @@ export interface ActionItemService {
   runDigest(userId: string): Promise<number>;
 }
 
-interface Tracked {
+export interface StoredActionItem {
+  key: string;
   item: ActionItem;
+  /** A message (digest or separate) already mentioned the item. */
   messaged: boolean;
   dueReminded: boolean;
+  messagedAt: string | null;
+  /** Set when the owner stops reporting the item; the row is kept for the done-today count. */
+  resolvedAt: string | null;
+}
+
+export interface ActionItemStore {
+  /** Every row of the user, open and resolved, in insertion order. */
+  list(userId: string): Promise<StoredActionItem[]>;
+  put(userId: string, record: StoredActionItem): Promise<void>;
+  remove(userId: string, key: string): Promise<void>;
+}
+
+export class InMemoryActionItemStore implements ActionItemStore {
+  private readonly byUser = new Map<string, Map<string, StoredActionItem>>();
+  async list(userId: string) {
+    return [...(this.byUser.get(userId)?.values() ?? [])].map((r) => ({ ...r }));
+  }
+  async put(userId: string, record: StoredActionItem) {
+    let rows = this.byUser.get(userId);
+    if (!rows) this.byUser.set(userId, (rows = new Map()));
+    rows.set(record.key, { ...record });
+  }
+  async remove(userId: string, key: string) {
+    this.byUser.get(userId)?.delete(key);
+  }
 }
 
 const HOUR_MS = 3_600_000;
+/** Resolved rows are only needed for the done-today count. */
+const RESOLVED_KEEP_MS = 48 * HOUR_MS;
 /** Everything on the list waits for the user; leftover optional setup is not pressing (ADR 0058). */
 const isUrgentByDefault = (kind: ActionItemKind) => kind !== "setup_incomplete";
-const keyOf = (item: ActionItemReport) => `${item.ownerService}:${item.kind}:${item.ref}`;
+const keyOf = (item: { ownerService: string; kind: string; ref: string }) =>
+  `${item.ownerService}:${item.kind}:${item.ref}`;
+const localDay = (at: Date, timeZone: string) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone }).format(at);
 
 export function createActionItemService(deps: ActionItemServiceDeps): ActionItemService {
-  const byUser = new Map<string, Map<string, Tracked>>();
-  const itemsOf = (userId: string) => {
-    let items = byUser.get(userId);
-    if (!items) byUser.set(userId, (items = new Map()));
-    return items;
-  };
+  const store = deps.store ?? new InMemoryActionItemStore();
+
+  /** The digest rule (spec 31 section 4): the rows the next digest would mention. */
+  async function pending(userId: string, rows: StoredActionItem[]) {
+    const settings = await deps.settings.get(userId);
+    const windowMs =
+      (settings.dueReminderHours ?? SETTINGS["notify.todo_due_reminder_hours"].default) * HOUR_MS;
+    const nowMs = deps.now().getTime();
+    const inWindow = (t: StoredActionItem) =>
+      t.item.dueAt !== null && Date.parse(t.item.dueAt) - nowMs <= windowMs;
+    const due = rows.filter((t) => {
+      if (!t.messaged) return true;
+      return !t.dueReminded && inWindow(t);
+    });
+    return { due, inWindow, settings };
+  }
 
   return {
     async sync(userId, ownerService, items) {
       if (items.some((i) => i.ownerService !== ownerService)) {
         throw new Error("action item owner mismatch");
       }
-      const tracked = itemsOf(userId);
+      const nowIso = deps.now().toISOString();
+      const nowMs = deps.now().getTime();
+      const rows = new Map((await store.list(userId)).map((r) => [r.key, r]));
       const next = new Map(items.map((i) => [keyOf(i), i]));
-      for (const [key, entry] of tracked) {
-        if (entry.item.ownerService === ownerService && !next.has(key)) tracked.delete(key);
+      for (const [key, row] of rows) {
+        if (row.item.ownerService !== ownerService || next.has(key)) continue;
+        if (row.resolvedAt === null) {
+          await store.put(userId, { ...row, resolvedAt: nowIso });
+        } else if (nowMs - Date.parse(row.resolvedAt) > RESOLVED_KEEP_MS) {
+          await store.remove(userId, key);
+        }
       }
       for (const [key, item] of next) {
-        const known = tracked.get(key);
+        const prior = rows.get(key);
+        // An item whose condition returned after it was resolved is new.
+        const known = prior && prior.resolvedAt === null ? prior : undefined;
         // A changed due time restarts the reminder; the first message is never repeated.
         const dueReminded = known && known.item.dueAt === item.dueAt ? known.dueReminded : false;
         const open: ActionItem = {
           ...item,
-          openedAt: item.openedAt ?? known?.item.openedAt ?? deps.now().toISOString(),
+          openedAt: item.openedAt ?? known?.item.openedAt ?? nowIso,
           urgent: item.urgent ?? isUrgentByDefault(item.kind),
         };
-        tracked.set(key, { item: open, messaged: known?.messaged ?? false, dueReminded });
+        await store.put(userId, {
+          key,
+          item: open,
+          messaged: known?.messaged ?? false,
+          dueReminded,
+          messagedAt: known?.messagedAt ?? null,
+          resolvedAt: null,
+        });
       }
     },
 
     async list(userId) {
-      return [...itemsOf(userId).values()].map((t) => t.item);
+      return (await store.list(userId)).filter((r) => r.resolvedAt === null).map((r) => r.item);
+    },
+
+    async view(userId) {
+      const rows = await store.list(userId);
+      const open = rows.filter((r) => r.resolvedAt === null);
+      const { due, settings } = await pending(userId, open);
+      const dueKeys = new Set(due.map((r) => r.key));
+      const timeZone = settings.timeZone ?? SETTINGS["calendar.time_zone"].default;
+      const today = localDay(deps.now(), timeZone);
+      const doneTodayCount = rows.filter(
+        (r) => r.resolvedAt !== null && localDay(new Date(r.resolvedAt), timeZone) === today,
+      ).length;
+      return {
+        items: open.map((r) => ({
+          ...r.item,
+          messagedAt: r.messagedAt,
+          inNextDigest: dueKeys.has(r.key),
+        })),
+        doneTodayCount,
+        nextDigest:
+          due.length === 0
+            ? null
+            : {
+                itemCount: due.length,
+                message: { key: "notify.todo_digest", params: { count: due.length } },
+              },
+      };
+    },
+
+    async markMessaged(userId, ref) {
+      const key = keyOf(ref);
+      const row = (await store.list(userId)).find((r) => r.key === key && r.resolvedAt === null);
+      if (!row) return false;
+      const { inWindow } = await pending(userId, []);
+      await store.put(userId, {
+        ...row,
+        messaged: true,
+        // A first message already inside the window counts as the reminder too.
+        dueReminded: row.dueReminded || inWindow(row),
+        messagedAt: deps.now().toISOString(),
+      });
+      return true;
     },
 
     async runDigest(userId) {
-      const tracked = [...itemsOf(userId).values()];
-      if (tracked.length === 0) return 0;
-      const settings = await deps.settings.get(userId);
-      const windowMs =
-        (settings.dueReminderHours ?? SETTINGS["notify.todo_due_reminder_hours"].default) * HOUR_MS;
-      const nowMs = deps.now().getTime();
-      const due = tracked.filter((t) => {
-        if (!t.messaged) return true;
-        if (t.dueReminded || t.item.dueAt === null) return false;
-        return Date.parse(t.item.dueAt) - nowMs <= windowMs;
-      });
+      const open = (await store.list(userId)).filter((r) => r.resolvedAt === null);
+      if (open.length === 0) return 0;
+      const { due, inWindow } = await pending(userId, open);
       if (due.length === 0) return 0;
       await deps.sendDigest(
         userId,
@@ -97,11 +217,11 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
       );
       for (const t of due) {
         // An item first messaged already inside the window counts as reminded too.
-        t.messaged = true;
-        t.dueReminded =
-          t.item.dueAt !== null && Date.parse(t.item.dueAt) - nowMs <= windowMs
-            ? true
-            : t.dueReminded;
+        await store.put(userId, {
+          ...t,
+          messaged: true,
+          dueReminded: t.dueReminded || inWindow(t),
+        });
       }
       return due.length;
     },

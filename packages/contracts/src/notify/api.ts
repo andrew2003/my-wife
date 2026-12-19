@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ChannelKindSchema, IdSchema, IsoDateTimeSchema, okOrError } from "../common";
+import { ChannelKindSchema, IdSchema, IsoDateTimeSchema, MessageRefSchema, okOrError } from "../common";
 import { ActionItemSchema, ActionItemReportSchema, QuestionSchema, ChannelLinkSchema, OutboundMessageSchema } from "./entities";
 import { MessageClassSchema, QuestionStateSchema } from "./enums";
 
@@ -87,4 +87,27 @@ export const SyncActionItemsRequestSchema = z.object({
   ownerService: ActionItemSchema.shape.ownerService,
   items: z.array(ActionItemReportSchema).max(500),
 });
-export const ActionItemsResponseSchema = okOrError(z.object({ items: z.array(ActionItemSchema) }));
+/** An open item as the To do screen reads it (ADR 0115). Defaults keep older payloads valid. */
+export const ActionItemViewSchema = ActionItemSchema.extend({
+  /** When the bot last messaged about this item on its own; null when it never did. */
+  messagedAt: IsoDateTimeSchema.nullable().default(null),
+  /** True when the next digest would mention the item (spec 31 section 4), decided by notify. */
+  inNextDigest: z.boolean().default(false),
+});
+export type ActionItemView = z.infer<typeof ActionItemViewSchema>;
+
+export const NextDigestSchema = z.object({
+  itemCount: z.number().int().positive(),
+  message: MessageRefSchema,
+});
+export type NextDigest = z.infer<typeof NextDigestSchema>;
+
+export const ActionItemsResponseSchema = okOrError(
+  z.object({
+    items: z.array(ActionItemViewSchema),
+    /** Items resolved since local midnight in `calendar.time_zone`. */
+    doneTodayCount: z.number().int().nonnegative().default(0),
+    /** The digest that would be sent now; null when nothing would be sent. */
+    nextDigest: NextDigestSchema.nullable().default(null),
+  }),
+);
