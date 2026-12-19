@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { loadTimeZone } from "../lib/budget-overview";
+import { clearRemarkFacts, publishRemarkFacts } from "../lib/companion-facts";
 import type { Locale } from "../lib/i18n";
 import { loadWakeToday, type WakeCardState } from "../lib/wake";
 import {
   loadRoutines,
+  loadRoutinesRemarkFacts,
   loadRoutineWeek,
   saveRoutineSetting,
   type RoutineSettingKey,
@@ -47,6 +49,19 @@ export function RoutinesScreen({ locale, kind }: { locale: Locale; kind: "levels
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The companion remark of the levels screen; read again after a reload or a saved change.
+  useEffect(() => {
+    if (kind !== "levels" || status === "loading") return;
+    let cancelled = false;
+    void loadRoutinesRemarkFacts().then((facts) => {
+      if (!cancelled) publishRemarkFacts("routines", facts);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, status, data]);
+  useEffect(() => () => clearRemarkFacts("routines"), []);
 
   const onChange = async (key: RoutineSettingKey, value: string | number) => {
     setSaveState("saving");
