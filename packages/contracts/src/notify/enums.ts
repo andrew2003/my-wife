@@ -2,6 +2,11 @@ import { z } from "zod";
 
 export const MessageClassSchema = z.enum(["urgent", "timed", "question", "digest", "reply"]);
 export type MessageClass = z.infer<typeof MessageClassSchema>;
+/** Topic of a message in the inbox, decided by the sender (ADR 0118). `other` shows only under All. */
+export const MessageTopicSchema = z.enum(["task", "money", "routine", "other"]);
+export type MessageTopic = z.infer<typeof MessageTopicSchema>;
+/** Question states that count as an open question the user can still answer. */
+export const AWAITING_ANSWER_STATES = ["created", "delivered", "delivered_inbox_only"] as const;
 export const QuestionStateSchema = z.enum([
   "created",
   "delivered",

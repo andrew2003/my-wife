@@ -1,21 +1,46 @@
 import { z } from "zod";
-import { ChannelKindSchema, IdSchema, IsoDateTimeSchema, MessageRefSchema, okOrError } from "../common";
-import { ActionItemSchema, ActionItemReportSchema, QuestionSchema, ChannelLinkSchema, OutboundMessageSchema } from "./entities";
-import { InboxAuthorSchema, InboxOriginSchema, MessageClassSchema, QuestionStateSchema } from "./enums";
+import {
+  ChannelKindSchema,
+  IdSchema,
+  IsoDateTimeSchema,
+  MessageRefSchema,
+  okOrError,
+} from "../common";
+import {
+  ActionItemSchema,
+  ActionItemReportSchema,
+  QuestionSchema,
+  ChannelLinkSchema,
+  OutboundMessageSchema,
+} from "./entities";
+import {
+  InboxAuthorSchema,
+  InboxOriginSchema,
+  MessageClassSchema,
+  MessageTopicSchema,
+  QuestionStateSchema,
+} from "./enums";
 
 export const SendMessageRequestSchema = OutboundMessageSchema.omit({ id: true, createdAt: true });
 export const SendMessageResponseSchema = okOrError(
   z.object({ messageId: IdSchema, deferredToDigest: z.boolean() }),
 );
 
-export const CreateQuestionRequestSchema = QuestionSchema.omit({ id: true, state: true, expiresAt: true }).extend({
+export const CreateQuestionRequestSchema = QuestionSchema.omit({
+  id: true,
+  state: true,
+  expiresAt: true,
+}).extend({
   questionId: IdSchema,
   expiresAt: IsoDateTimeSchema.optional(),
   subjectRef: z.string().min(1),
 });
 
 /** Reply from the web inbox; chat replies arrive through the adapter. Idempotent. */
-export const AnswerQuestionRequestSchema = z.object({ questionId: IdSchema, value: z.string().min(1) });
+export const AnswerQuestionRequestSchema = z.object({
+  questionId: IdSchema,
+  value: z.string().min(1),
+});
 export const AnswerQuestionResponseSchema = okOrError(
   z.object({ state: QuestionStateSchema, accepted: z.boolean() }),
 );
@@ -24,6 +49,12 @@ export const InboxQuerySchema = z.object({
   service: z.string().optional(),
   state: QuestionStateSchema.optional(),
   class: MessageClassSchema.optional(),
+  /** ADR 0118: only messages of this topic. */
+  topic: MessageTopicSchema.optional(),
+  /** ADR 0118: `true` keeps only open questions (created, delivered, delivered_inbox_only). */
+  awaitingAnswer: z
+    .preprocess((v) => (v === "true" ? true : v === "false" ? false : v), z.boolean())
+    .optional(),
   cursor: z.string().optional(),
   limit: z.number().int().positive().max(100).default(50),
 });
@@ -34,6 +65,8 @@ export const InboxItemSchema = z.object({
   params: z.record(z.union([z.string(), z.number(), z.boolean()])),
   question: QuestionSchema.nullable(),
   createdAt: IsoDateTimeSchema,
+  /** ADR 0118: decided by the sender; `other` is shown only under All. */
+  topic: MessageTopicSchema.default("other"),
   /** ADR 0117: the user's own messages and the bot's replies are part of the thread. */
   author: InboxAuthorSchema.default("bot"),
   /** Free text of a user message or a bot reply; null for every other item. */
@@ -55,6 +88,7 @@ export const RecordThreadEntryRequestSchema = z
     author: InboxAuthorSchema,
     text: z.string().min(1).max(4000),
     origin: InboxOriginSchema.optional(),
+    topic: MessageTopicSchema.optional(),
     createdAt: IsoDateTimeSchema,
   })
   .refine((v) => (v.author === "user") === (v.origin !== undefined), {
@@ -75,7 +109,9 @@ export const ConnectTelegramBotRequestSchema = z.object({
   botToken: BotFieldSchema,
   botUsername: BotFieldSchema,
 });
-export const ConnectTelegramBotResponseSchema = okOrError(z.object({ botUsername: z.string().min(1) }));
+export const ConnectTelegramBotResponseSchema = okOrError(
+  z.object({ botUsername: z.string().min(1) }),
+);
 export const TelegramChannelStatusResponseSchema = okOrError(
   z.object({ connected: z.boolean(), linked: z.boolean(), botUsername: z.string().nullable() }),
 );
