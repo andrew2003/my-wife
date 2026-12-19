@@ -42,6 +42,8 @@
   "commands.help": "Các lệnh:\n{list}",
   "commands.unknown": "Em chưa biết lệnh đó. Gửi /help để xem danh sách nhé.",
   "commands.disabled": "Lệnh đó đang bị tắt trong cài đặt của anh.",
+  "chat.sticker_sleepy": "Buồn ngủ rồi hả anh? Xong khối này rồi nghỉ nhé.",
+  "chat.sticker_reply": "Hihi, em cũng tặng anh một cái nè.",
   "commands.not_available": "Lệnh đó chưa dùng được.",
   "commands.registry_invalid": "Cài đặt lệnh của anh đang có lỗi nên em tạm dừng các lệnh. Anh sửa trong cài đặt nhé.",
   "commands.status": "Chu kỳ {cycle}, tuần {week}. Việc hôm nay: {tasks}. Điểm lỗi tuần này: {faultPoints}. Đồng bộ: {sync}. Chế độ suy giảm: {degraded}.",

@@ -1,4 +1,4 @@
-import { notifyEvents, SETTINGS, type OutboundMessage, type TimeRange } from "@my-wife/contracts";
+import { notifyEvents, SETTINGS, type OutboundMessage, type Sticker, type TimeRange } from "@my-wife/contracts";
 
 type DeliveryChannel = (typeof notifyEvents)["notify.delivery_failed"]["_output"]["channel"];
 
@@ -29,7 +29,13 @@ export interface InboxEntry {
   /** Held for a digest and not yet batched into one. */
   pendingDigest: boolean;
   /** Set for a user message or a bot reply of the thread (ADR 0117). */
-  thread?: { author: "bot" | "user"; text: string; origin: "web" | "telegram" | "discord" | null };
+  thread?: {
+    author: "bot" | "user";
+    text: string;
+    origin: "web" | "telegram" | "discord" | null;
+    /** ADR 0121: set on a sticker message. */
+    sticker?: Sticker;
+  };
   /** Chat channel that accepted the message; absent means inbox only (ADR 0119). */
   delivery?: "telegram" | "discord";
   /** First accepted answer of a question message (ADR 0119). */

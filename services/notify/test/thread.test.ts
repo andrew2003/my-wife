@@ -187,3 +187,17 @@ describe("answering a quick reply", () => {
     expect(confirm).toMatchObject({ params: { value: "food", label: "Eating", amountVnd: 40000 } });
   });
 });
+
+describe("sticker thread entries (B-112)", () => {
+  it("stores the sticker and returns it on the inbox item", async () => {
+    const app = await setup();
+    const sticker = { ...userEntry, id: "s1", text: "cheer", sticker: "cheer" };
+    expect((await record(app, sticker)).statusCode).toBe(200);
+    expect((await record(app, { ...userEntry, id: "s2", sticker: "dance" })).statusCode).toBe(400);
+    const body = await inbox(app);
+    if (!body.ok) throw new Error("expected ok");
+    const items = body.data.items;
+    expect(items.find((i) => i.id === "s1")).toMatchObject({ sticker: "cheer", text: "cheer" });
+    expect(items.find((i) => i.id === "u1")?.sticker ?? null).toBeNull();
+  });
+});

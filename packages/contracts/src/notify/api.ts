@@ -21,6 +21,7 @@ import {
   MessageClassSchema,
   MessageTopicSchema,
   QuestionStateSchema,
+  StickerSchema,
 } from "./enums";
 
 export const SendMessageRequestSchema = OutboundMessageSchema.omit({ id: true, createdAt: true });
@@ -89,6 +90,8 @@ export const InboxItemSchema = z.object({
   digestKind: DigestKindSchema.nullable().default(null),
   /** ADR 0119: the answer of an answered question, otherwise null. */
   answer: InboxAnswerSchema.nullable().default(null),
+  /** ADR 0121: the sticker of a sticker message (its `text` is the sticker name), otherwise null. */
+  sticker: StickerSchema.nullable().default(null),
 });
 export const InboxResponseSchema = okOrError(
   z.object({ items: z.array(InboxItemSchema), nextCursor: z.string().nullable() }),
@@ -105,6 +108,8 @@ export const RecordThreadEntryRequestSchema = z
     text: z.string().min(1).max(4000),
     origin: InboxOriginSchema.optional(),
     topic: MessageTopicSchema.optional(),
+    /** ADR 0121: set on a sticker entry; `text` then carries the sticker name. */
+    sticker: StickerSchema.optional(),
     createdAt: IsoDateTimeSchema,
   })
   .refine((v) => (v.author === "user") === (v.origin !== undefined), {

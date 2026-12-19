@@ -18,6 +18,15 @@ async function setup(recordThreadEntry: (userId: string, entry: unknown) => Prom
     readLocale: async () => "en",
     recordThreadEntry,
   });
+  const postBody = async (payload: object) =>
+    (
+      await app.inject({
+        method: "POST",
+        url: "/chat/message",
+        headers: { "x-user-id": "u1" },
+        payload,
+      })
+    ).json();
   const post = async (text: string) =>
     (
       await app.inject({
@@ -27,7 +36,7 @@ async function setup(recordThreadEntry: (userId: string, entry: unknown) => Prom
         payload: { text },
       })
     ).json();
-  return post;
+  return Object.assign(post, { postBody, provider });
 }
 
 describe("POST /chat/message records the thread (B-110)", () => {
@@ -63,5 +72,33 @@ describe("POST /chat/message records the thread (B-110)", () => {
     const body = await post("hi there");
     expect(body.ok).toBe(true);
     expect(body.data.reply.text).toBe("hello back");
+  });
+});
+
+describe("POST /chat/message with a sticker (B-112)", () => {
+  it.each([
+    ["cheer", "Hehe, here is one for you too."],
+    ["bear_hug", "Hehe, here is one for you too."],
+    ["puzzled", "Hehe, here is one for you too."],
+    ["sleepy", "Sleepy already, dear? Finish this block and then rest."],
+  ])("records %s and answers without the model", async (sticker, expected) => {
+    const calls: unknown[] = [];
+    const post = await setup(async (_u, entry) => {
+      calls.push(entry);
+    });
+    const body = await post.postBody({ sticker });
+    expect(body.data.reply.text).toBe(expected);
+    const [user, bot] = calls.map((c) => RecordThreadEntryRequestSchema.parse(c));
+    expect(user).toMatchObject({ author: "user", origin: "web", sticker, text: sticker });
+    expect(bot).toMatchObject({ author: "bot", text: expected });
+    expect(bot?.sticker).toBeUndefined();
+    expect(post.provider.requests).toHaveLength(0);
+  });
+
+  it("refuses a body with both text and a sticker, or neither", async () => {
+    const post = await setup(async () => {});
+    expect((await post.postBody({ text: "hi", sticker: "cheer" })).ok).toBe(false);
+    expect((await post.postBody({})).ok).toBe(false);
+    expect((await post.postBody({ sticker: "dance" })).ok).toBe(false);
   });
 });
