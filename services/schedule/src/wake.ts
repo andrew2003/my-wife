@@ -30,6 +30,8 @@ export interface WakeChallenge {
   sentAt: string;
   /** Message key of the challenge text; ai grades the photo against it. */
   challengeKey: string;
+  /** Params of the challenge message, kept so the web can render the prompt. */
+  challengeParams?: Record<string, string | number>;
   windowEndsAt: string;
   state: WakeChallengeState;
   /** Send time of the latest photo accepted inside the window. */
@@ -175,6 +177,7 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
     wakeAt: new Date(wakeMs).toISOString(),
     sentAt: now.toISOString(),
     challengeKey: generated.key,
+    challengeParams: generated.params,
     windowEndsAt: new Date(nowMs + s.windowMinutes * MINUTE_MS).toISOString(),
     state: "sent",
     receivedAt: null,
@@ -373,6 +376,11 @@ function localTime(iso: string, zone: string): string {
   }).format(new Date(iso));
 }
 
+/** True when the photo came within the grace, compared in milliseconds (no flooring). */
+export function isWithinGrace(wakeAt: string, receivedAt: string, graceMinutes: number): boolean {
+  return Date.parse(receivedAt) - Date.parse(wakeAt) <= graceMinutes * MINUTE_MS;
+}
+
 export interface WakeView {
   challengeId: string;
   state: WakeChallengeState;
@@ -381,6 +389,12 @@ export interface WakeView {
   /** Set only for a passing photo: the send time of the accepted photo. */
   wakeTime: string | null;
   minutesLate: number | null;
+  /** The challenge prompt: message key and params, rendered by the web in the user's locale. */
+  messageKey: string;
+  params: Record<string, string | number>;
+  expiresAt: string;
+  /** Decided here from the wake time and the grace; null until a photo passes. */
+  onTime: boolean | null;
 }
 
 /** Today's wake challenge of the user (local day), for the web card; null before one was sent. */
@@ -394,17 +408,23 @@ export async function viewWakeToday(
   const c = deps.store.forDay(userId, `${t.y}-${pad(t.mo)}-${pad(t.d)}`);
   if (!c) return null;
   const passed = c.state === "graded" && c.grade === "pass" && c.receivedAt;
+  const minutesLate = passed
+    ? Math.max(
+        0,
+        Math.floor((Date.parse(c.receivedAt as string) - Date.parse(c.wakeAt)) / MINUTE_MS),
+      )
+    : null;
+  const grace = resolveCommitSettings(await deps.readSettings(userId), "wake").graceMinutes;
   return {
     challengeId: c.challengeId,
     state: c.state,
     grade: c.grade,
     wakeAt: c.wakeAt,
     wakeTime: passed ? c.receivedAt : null,
-    minutesLate: passed
-      ? Math.max(
-          0,
-          Math.floor((Date.parse(c.receivedAt as string) - Date.parse(c.wakeAt)) / MINUTE_MS),
-        )
-      : null,
+    minutesLate,
+    messageKey: c.challengeKey,
+    params: c.challengeParams ?? {},
+    expiresAt: c.windowEndsAt,
+    onTime: passed ? isWithinGrace(c.wakeAt, c.receivedAt as string, grace) : null,
   };
 }
