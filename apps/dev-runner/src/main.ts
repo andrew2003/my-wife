@@ -173,15 +173,16 @@ const demoBank = await createDemoBankMail({
   ingestUrl: () => runner.urls.ingest,
   budgetUrl: () => runner.urls.budget,
 });
+const notifyClock = createDemoNotifyClock(now);
 // The stand-in bots and push of the demo; does nothing unless DEMO_LOGIN=1.
 const demoFakes = await startDemoFakes({
   env: process.env,
   notifyUrl: () => runner.urls.notify,
+  now: notifyClock.now,
   deliverTestReceipt: demoBank && (() => demoBank.deliverTestReceipts(DEMO_BANK_MAIL_USER_ID)),
 });
 const demoInbox = new InMemoryInbox();
 const demoMemories = new InMemoryMemoryStore();
-const notifyClock = createDemoNotifyClock(now);
 const runner: Runner = await startAll(config, {
   deps: { nats },
   identity: { store },
