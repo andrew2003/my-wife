@@ -301,6 +301,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       case "cycle.opened":
         jobs.push(to("rules", () => post(`${urls.rules}/events/cycle-opened`, event, "rules")));
         break;
+      case "cycle.closed":
+        jobs.push(to("rules", () => post(`${urls.rules}/events/cycle-closed`, event, "rules")));
+        break;
       case "fault.detected":
         jobs.push(to("rules", () => post(`${urls.rules}/events/fault-detected`, event, "rules")));
         break;
