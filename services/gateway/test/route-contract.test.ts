@@ -99,6 +99,13 @@ import {
   StartLinkResponseSchema,
   CalendarStatusResponseSchema,
   CurrentWeekResponseSchema,
+  CancelRoutineLevelChangeResponseSchema,
+  ChangeRoutineLevelRequestSchema,
+  ChangeRoutineLevelResponseSchema,
+  ListRoutinesResponseSchema,
+  RecordRoutineCheckinRequestSchema,
+  RecordRoutineCheckinResponseSchema,
+  WakeTodayResponseSchema,
   CompleteTaskRequestSchema,
   CompleteTaskResponseSchema,
   CompleteOnboardingStepRequestSchema,
@@ -1290,7 +1297,7 @@ const WEB_ROUTES: WebRoute[] = [
   },
   r("POST", "/api/sessions/:id/pause", "schedule", PauseSessionResponseSchema, pausedSession),
   r("POST", "/api/sessions/:id/resume", "schedule", ResumeSessionResponseSchema, pausedSession),
-  r("GET", "/api/wake/today", "schedule"),
+  r("GET", "/api/wake/today", "schedule", WakeTodayResponseSchema, { wake: null }),
   r("GET", "/api/weeks/current", "schedule", CurrentWeekResponseSchema, {
     week: { id: "w1", firstDay: "2026-11-23", state: "active" },
   }),
@@ -1351,10 +1358,60 @@ const WEB_ROUTES: WebRoute[] = [
     ...r("DELETE", "/api/days-off/:date", "schedule", DaysOffResponseSchema, dates),
     errors: dayOffPast,
   },
-  r("GET", "/api/routines", "schedule"),
-  r("POST", "/api/routines/level-changes", "schedule"),
-  r("DELETE", "/api/routines/level-changes/:routineId", "schedule"),
-  r("POST", "/api/routines/checkins", "schedule"),
+  r("GET", "/api/routines", "schedule", ListRoutinesResponseSchema, {
+    today: "2026-11-27",
+    routines: [
+      {
+        id: "wake",
+        kind: "wake",
+        name: null,
+        time: "06:30",
+        leadMinutes: 0,
+        level: "commit",
+        commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
+        pendingChange: null,
+        week: [
+          "2026-11-23",
+          "2026-11-24",
+          "2026-11-25",
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-28",
+          "2026-11-29",
+        ].map((date, i) => ({ date, mark: i < 4 ? "kept" : "none" })),
+        streak: 4,
+      },
+    ],
+  }),
+  {
+    ...r("POST", "/api/routines/level-changes", "schedule", ChangeRoutineLevelResponseSchema, {
+      change: {
+        routineId: "wake",
+        from: "commit",
+        to: "track",
+        effectiveFrom: "2026-11-29T17:00:00.000Z",
+      },
+    }),
+    request: {
+      schema: ChangeRoutineLevelRequestSchema,
+      body: { routineId: "wake", from: "commit", to: "track" },
+    },
+  },
+  r(
+    "DELETE",
+    "/api/routines/level-changes/:routineId",
+    "schedule",
+    CancelRoutineLevelChangeResponseSchema,
+    {
+      cancelled: true,
+    },
+  ),
+  {
+    ...r("POST", "/api/routines/checkins", "schedule", RecordRoutineCheckinResponseSchema, {
+      recorded: true,
+    }),
+    request: { schema: RecordRoutineCheckinRequestSchema, body: { routineId: "lunch" } },
+  },
 ];
 
 /**
