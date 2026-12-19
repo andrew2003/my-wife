@@ -462,6 +462,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           readDefaultSavingsUnlock:
             opts.rules?.readDefaultSavingsUnlock ??
             createBudgetReaders({ budgetUrl: () => urls.budget }).readDefaultSavingsUnlock,
+          readSignedCycleWeeks:
+            opts.rules?.readSignedCycleWeeks ??
+            createBudgetReaders({ budgetUrl: () => urls.budget }).readSignedCycleWeeks,
           publish: publishVia(opts.rules?.publish),
         };
         deps = withPublish;
