@@ -1,7 +1,8 @@
 import type { ContractStatus } from "@my-wife/contracts";
 import { localMidnight } from "./rule-change";
-import type { ContractStore } from "./contract";
+import { isPlaceholderSummary, type ContractStore } from "./contract";
 import type { Awaitable } from "./keyed-queue";
+import type { SignedPenaltyTerms } from "./weekly-penalty";
 
 export type OpenedCycle = {
   cycleId: string;
@@ -126,6 +127,31 @@ export function createCycleContractService(deps: CycleContractServiceDeps) {
       if (!cycle) return null;
       const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
       return contract && Date.parse(contract.signedAt) <= at.getTime() ? contract.id : null;
+    },
+    /**
+     * Tiers and weekly cap signed for a week (spec 12 section 6): those of the newest cycle
+     * started by the week's first day that was signed before the week ended. A cycle not signed
+     * yet leaves the previous signed values in force. When no started cycle has any, a cycle
+     * starting inside the week supplies them. Undefined when nothing was ever recorded.
+     */
+    async signedPenaltyTerms(
+      userId: string,
+      week: { firstDay: string; end: Date },
+    ): Promise<SignedPenaltyTerms | undefined> {
+      const cycles = await deps.store.history(userId);
+      const nextWeek = new Date(Date.parse(week.firstDay) + 7 * 24 * 3_600_000)
+        .toISOString()
+        .slice(0, 10);
+      const started = cycles.filter((c) => c.firstDay <= week.firstDay).reverse();
+      const inside = cycles.filter((c) => c.firstDay > week.firstDay && c.firstDay < nextWeek);
+      for (const cycle of [...started, ...inside]) {
+        const contract = await deps.contracts.findSigned(userId, cycle.cycleId);
+        if (!contract || Date.parse(contract.signedAt) >= week.end.getTime()) continue;
+        if (isPlaceholderSummary(contract.summary)) continue;
+        const { thresholds, weeklyCapVnd } = contract.summary;
+        return { thresholds, weeklyCapVnd, contractId: contract.id };
+      }
+      return undefined;
     },
     /**
      * Instant the user signed their first contract (the earliest across all cycles); undefined

@@ -456,6 +456,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     faultStore,
     weeklyStore,
     penalties,
+    readSignedTerms: (userId, week) => cycleContracts.signedPenaltyTerms(userId, week),
     readSettings: deps.readWeeklyPenaltySettings,
     readTimeZone: readTimeZone,
     faultsDrained: deps.reasonsConsumedUpTo,
@@ -708,7 +709,12 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     const weekUnderReviewCount = inWeek.filter((f) => f.status === "under_review").length;
 
     const penalty =
-      (await deps.readWeeklyPenaltySettings?.(userId, now)) ?? DEFAULT_WEEKLY_PENALTY_SETTINGS;
+      (await cycleContracts.signedPenaltyTerms(userId, {
+        firstDay: week.firstDay,
+        end: week.to,
+      })) ??
+      (await deps.readWeeklyPenaltySettings?.(userId, now)) ??
+      DEFAULT_WEEKLY_PENALTY_SETTINGS;
     const thresholds = penalty.thresholds.filter(
       (t) => Number.isInteger(t.points) && t.points >= 0,
     );

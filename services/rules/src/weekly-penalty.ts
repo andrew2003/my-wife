@@ -8,6 +8,9 @@ export type WeeklyPenaltySettings = {
   weeklyCapVnd: number;
 };
 
+/** Terms taken from a signed contract, with the contract that holds them. */
+export type SignedPenaltyTerms = WeeklyPenaltySettings & { contractId: string };
+
 export const DEFAULT_WEEKLY_PENALTY_SETTINGS: WeeklyPenaltySettings = {
   thresholds: SETTINGS["fault.thresholds"].default,
   weeklyCapVnd: SETTINGS["penalty.weekly_cap_vnd"].default,

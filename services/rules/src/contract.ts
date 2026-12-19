@@ -85,6 +85,20 @@ export function stubContractSummary(): ContractSummary {
   };
 }
 
+/**
+ * Pure: whether the summary is the placeholder stored before signing recorded real values. Its
+ * empty tiers and zero cap were never agreed to, so they are not penalty terms.
+ */
+export function isPlaceholderSummary(summary: ContractSummary): boolean {
+  const unlock = summary.penaltySavingsUnlock;
+  return (
+    summary.thresholds.length === 0 &&
+    summary.weeklyCapVnd === 0 &&
+    unlock.kind === "goal" &&
+    unlock.value === "stub"
+  );
+}
+
 export type ContractSettings = {
   thresholds: ContractSummary["thresholds"];
   weeklyCapVnd: number;
