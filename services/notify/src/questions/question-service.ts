@@ -67,6 +67,8 @@ export interface QuestionServiceDeps {
     answeredAt: string;
     origin: "web" | "telegram" | "discord";
   }) => Promise<void>;
+  /** Receives an error that must not fail the call, such as a failed thread write. */
+  logError?: (err: unknown) => void;
 }
 
 const OPEN_STATES: QuestionState[] = ["delivered", "delivered_inbox_only"];
@@ -202,12 +204,17 @@ export class QuestionService {
       await this.deps.store.transition(questionId, ["answered"], question.state);
       throw err;
     }
-    await this.deps.onAnswered?.({
-      userId,
-      value,
-      answeredAt,
-      origin: via === "web" ? "web" : (context?.channel ?? "telegram"),
-    });
+    try {
+      await this.deps.onAnswered?.({
+        userId,
+        value,
+        answeredAt,
+        origin: via === "web" ? "web" : (context?.channel ?? "telegram"),
+      });
+    } catch (err) {
+      // The answer is already accepted and announced; a thread write must not undo it.
+      this.deps.logError?.(err);
+    }
     return true;
   }
 }

@@ -80,6 +80,27 @@ beforeEach(async () => {
 });
 afterEach(() => fake.stop());
 
+describe("an inbox write that fails after an accepted answer", () => {
+  it("is logged and does not fail the answer", async () => {
+    const logged: unknown[] = [];
+    const svc = new QuestionService({
+      store: new InMemoryQuestionStore(),
+      clock,
+      defaultLocale: "en",
+      publish: async (e) => void events.push(e),
+      deliver: async () => undefined,
+      onAnswered: async () => {
+        throw new Error("inbox down");
+      },
+      logError: (err) => void logged.push(err),
+    });
+    await svc.handleEvent(envelope("ask.budget_category", askPayload));
+    expect(await svc.answer("u1", "q1", "food", "web")).toBe(true);
+    expect(logged).toHaveLength(1);
+    expect(events.filter((e) => e.name === "notify.reply_received")).toHaveLength(1);
+  });
+});
+
 describe("questions with buttons", () => {
   it("sends one message with three buttons for an ask.* event", async () => {
     await questions.handleEvent(envelope("ask.budget_category", askPayload));
