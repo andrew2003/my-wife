@@ -290,7 +290,7 @@ describe("an incomplete plan", () => {
     } as EventEnvelope);
 
     const checks = (await call("GET", "/budget/plan/checks")).json().data;
-    expect(checks.canSign).toBe(false);
+    expect(checks.ok).toBe(false);
     expect(checks.problems.map((p: { code: string }) => p.code)).toContain(
       "category_without_account",
     );

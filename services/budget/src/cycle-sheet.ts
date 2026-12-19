@@ -73,7 +73,7 @@ const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b
 
 /**
  * Pure: applies one cycle write to a plan. The service, never the web, decides the cap:
- * a hand-entered week limit is capped by what is left of the total after the earlier weeks
+ * a hand-entered week limit is capped by what is left of the total after all other weeks
  * (`capManualWeekLimit`); an even split is rebuilt by `buildWeekLimits` with the rounding setting.
  */
 export function applyCycleWrite(
@@ -93,7 +93,8 @@ export function applyCycleWrite(
     const limits: number[] = [];
     for (const limit of plan.weekLimitsVnd) {
       limits.push(
-        capManualWeekLimit({ totalVnd: req.value, previousLimitsVnd: limits, enteredVnd: limit }),
+        // Cutting from the last week: each week yields only to the ones before it.
+        capManualWeekLimit({ totalVnd: req.value, otherLimitsVnd: limits, enteredVnd: limit }),
       );
     }
     return done({ ...plan, totalVnd: req.value, weekLimitsVnd: limits }, req.value);
@@ -109,7 +110,7 @@ export function applyCycleWrite(
   if (req.field === "weekLimitVnd") {
     const stored = capManualWeekLimit({
       totalVnd: plan.totalVnd,
-      previousLimitsVnd: limits.slice(0, index),
+      otherLimitsVnd: limits.filter((_, i) => i !== index),
       enteredVnd: req.value,
     });
     limits[index] = stored;
