@@ -418,3 +418,174 @@
   font-size: 12px;
   font-weight: 600;
 }
+
+/* Bank accounts and the transfer list */
+.bsheet .bsheet-accounts,
+.bsheet .bsheet-transfers {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 8px;
+}
+.bsheet .bsheet-accounts {
+  overflow-y: scroll;
+}
+.bsheet .bsheet-transfers {
+  gap: 10px;
+  padding-right: 4px;
+}
+.bsheet-account,
+.bsheet-transfer {
+  display: flex;
+  flex-shrink: 0;
+  min-width: 0;
+  border: 1px solid var(--mw-color-line);
+  background: var(--bsheet-row);
+}
+.bsheet-account {
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 20px;
+}
+.bsheet-account-head,
+.bsheet-transfer {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.bsheet-account-head {
+  display: flex;
+  gap: 10px;
+}
+.bsheet-account-name {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  font-weight: 700;
+}
+.bsheet-account-name > .bsheet-tiny,
+.bsheet-account-amount > .bsheet-tiny {
+  font-weight: 400;
+}
+.bsheet-account-amount {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.bsheet-btn2.bsheet-account-btn {
+  width: auto;
+  min-width: 84px;
+  padding: 0 14px;
+}
+.bsheet-fields,
+.bsheet-mail-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  align-items: end;
+  gap: 10px;
+}
+.bsheet-mail-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+}
+.bsheet-mail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--mw-color-soft);
+}
+.bsheet-mail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.bsheet-chipstate {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--mw-late-bg);
+  color: var(--mw-late-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.bsheet-chipstate[data-ok="true"] {
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.bsheet-start {
+  align-self: flex-start;
+}
+.bsheet-transfer {
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 18px;
+}
+.bsheet-qr {
+  flex-shrink: 0;
+  width: 168px;
+  height: 168px;
+  border-radius: 12px;
+  /* A QR code needs a white ground in every mode; this token is white in all of them. */
+  background: var(--mw-color-on-hero);
+}
+.bsheet-transfer-text {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bsheet-transfer-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.bsheet-memo {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.bsheet-transfer-amount {
+  min-width: 110px;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: right;
+}
+.bsheet-noqr {
+  max-width: 220px;
+  color: var(--mw-late-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+/* The artboard draws the QR toggle outlined whether the code is shown or not. */
+.bsheet-btn2.bsheet-qr-btn,
+.bsheet-btn2.bsheet-qr-btn[aria-pressed="true"] {
+  background: var(--mw-color-surface);
+  color: var(--mw-color-primary);
+}
+.bsheet-btn2.bsheet-qr-btn {
+  width: auto;
+  padding: 0 16px;
+}
+@media (max-width: 820px) {
+  .bsheet-transfer-amount {
+    min-width: 0;
+  }
+}

@@ -1,27 +1,9 @@
-import { BudgetCycleSchema } from "@my-wife/contracts";
+import { BudgetFundingResponseSchema, type FundingAccount } from "@my-wife/contracts";
 import qrcode from "qrcode-generator";
-import { z } from "zod";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-/**
- * One bank account of the cycle funding list. `memo` is the transfer code budget issued
- * (`cycle.funds_requested`); `funded` turns true once a verified receipt covers `requiredVnd`.
- */
-export const FundingAccountSchema = z.object({
-  bankAccountId: z.string().min(1),
-  name: z.string().min(1),
-  code: z.string().min(1),
-  requiredVnd: z.number().int().nonnegative(),
-  memo: z.string().min(1),
-  funded: z.boolean(),
-});
-export type FundingAccount = z.infer<typeof FundingAccountSchema>;
-
-const FundingResponseSchema = z.object({
-  ok: z.literal(true),
-  data: z.object({ cycle: BudgetCycleSchema, accounts: z.array(FundingAccountSchema) }),
-});
+export type { FundingAccount };
 
 export type FundingResult =
   { status: "ready"; accounts: FundingAccount[] } | { status: "empty" } | { status: "error" };
@@ -33,8 +15,8 @@ export async function loadFunding(doFetch: FetchLike = fetch): Promise<FundingRe
     // No cycle is waiting for funds.
     if (res.status === 404) return { status: "empty" };
     if (!res.ok) return { status: "error" };
-    const parsed = FundingResponseSchema.safeParse(await res.json());
-    if (!parsed.success) return { status: "error" };
+    const parsed = BudgetFundingResponseSchema.safeParse(await res.json());
+    if (!parsed.success || !parsed.data.ok) return { status: "error" };
     if (parsed.data.data.cycle.state !== "awaiting_funds") return { status: "empty" };
     return { status: "ready", accounts: parsed.data.data.accounts };
   } catch {
@@ -48,8 +30,8 @@ export async function loadTransferList(doFetch: FetchLike = fetch): Promise<Fund
     const res = await doFetch("/api/budget/funding", { cache: "no-store" });
     if (res.status === 404) return { status: "empty" };
     if (!res.ok) return { status: "error" };
-    const parsed = FundingResponseSchema.safeParse(await res.json());
-    if (!parsed.success) return { status: "error" };
+    const parsed = BudgetFundingResponseSchema.safeParse(await res.json());
+    if (!parsed.success || !parsed.data.ok) return { status: "error" };
     if (parsed.data.data.accounts.length === 0) return { status: "empty" };
     return { status: "ready", accounts: parsed.data.data.accounts };
   } catch {

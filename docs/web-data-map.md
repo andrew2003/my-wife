@@ -706,21 +706,56 @@ Demo seed for this part (gap B-80; today `services/budget/src/demo-seed.ts` hold
 
 Definition of done for the builder (MW-281, #679), to start only after the gaps and questions above are closed: artboard `BudgetSheet`, shell plus the tabs "Cycle and weeks" and "Categories", on "This cycle" and "Next cycle", compared with `BudgetSheet-<width>-<locale>.png` and the runner at 1440, 820 and 390 px, light and dark, the four skins, `vi` and `en`; states: even and manual split, a capped week (gold note), money left with "Put the remainder into week 4", a row locked and open, a capped amount, money left with the spread button, a problem in the checks box, a running cycle (Q-AS), the fixed-costs note (Q-AU), loading, empty and error. Routes: `GET /api/budget/sheet` (current and next cycle, B-78), the cycle and category write routes of B-26 and B-27, `POST /api/budget/sheet/cells`, `GET /api/budget/plan/checks`. Contract types only (the B-77 and B-79 schemas, `BudgetSheetAccountsResponse`, `CellEditRequest`, `CellEditResponse`, `Priority`, `CategoryKind`, `BANKS`). New locale keys in `vi` and `en` under `budget.sheet.*` (back link, title, cycle group label and pills, help line, hero tile, the three check tiles and their statuses, checks box title and line labels, tab names and track label, the gold notes, cycle panel title, total label, split group label and chips, both mode lines, week name, the three week tags, both week limit labels, week check texts, "Move the rest to week N", categories title and help line, table label and column names, priority and kind option names, "Choose an account", "Edit", "Lock", "Delete", "Add category", "New category", spread button, category check texts, code rule line, fixed-costs note, write refusals per code) and `stateKeys("budget.sheet")`; counts and dates come from `cycle.weeks` and `cycle.firstDay`, never a literal 4. The old `budgetsheet.*` keys and the five-tab grid of the current page are removed in the same PR.
 
-#### Bank accounts, transfer list, rewards and penalties, signing (MW-282, #680; MW-283, #681)
+#### Bank accounts and transfer list (MW-282, #680)
 
-Not re-checked for these issues yet; rows as mapped at `7c6da6d`.
+Mapped against `main` at `e589430` (2026-12-19); gaps B-123 to B-125 closed by #1328, Q-BZ and Q-CA answered A. Artboard `BudgetSheet`, tabs "Bank accounts" and "Transfer list" (no reference screenshot: the gate compares with the runner, `tab` state `accts` and `funds`). Both tabs look the same on "This cycle" and "Next cycle"; only the amounts, codes, chips and pill follow the selected cycle. Accounts are not locked in a running cycle (the artboard draws no status line); the service refuses what ADR 0076 forbids.
+
+"Bank accounts" panel: title "Bank accounts"; muted help paragraph; bounded list (max height 620 px, own scroll bar, `tabindex="0"`, label "Account list, scroll to see more") of one card per account: title "{name} · {bank} · {kind}" (bank left out when the BIN is not in `BANKS`, Q-0033 AW-A), muted line of managed category names or "Manages no category yet", right "Funded per cycle (calculated)" + VND, "Edit"/"Lock" (`aria-pressed`), "Delete" (late ink, disabled and faded while locked); a grid of six fields: Nickname, Account code, Account type select (Spending, Savings, Penalty savings), Bank select ("Choose a bank" + `BANKS`), Account number (numeric), Account holder name (upper case); a soft box "Bank email for this account" with the state chip ("Test email read" ok; "Test not sent yet" / "Not complete yet" late), three fields (sender address, subject keyword, "Sample transfer memo with a code"), the muted forwarding line with the user's address, and "I have sent a test transfer, read the email" only while not read and both mail fields are filled; under the list "Add account" and the pill "Total funded 10.000.000 ₫, matches the cycle total" (late: "…, does not match the cycle total …" or "N categories have no managing account").
+
+"Transfer list" panel: title "Transfer list · cycle 16/11 – 13/12"; muted help paragraph; bounded list (max height 420 px, own scroll bar, `tabindex="0"`, label "Transfer list, scroll to see more") of one row per account that receives money: QR 168 px on white (shown by default), "Transfer into {name}", muted "{bank} · account number {number} · {kind}", soft tag "Memo code: {code}", state chip, amount, "Hide QR code"/"Show QR code" (`aria-pressed`), or the late line "Bank or account number missing…" when there is no QR; under the list the pill ("All accounts are funded" / "List built, waiting for your transfers" / "The list is built after you sign the commitment").
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| Bank accounts: card per account with name, code, kind, bank, masked number, holder, categories it manages, amount per cycle | `GET /api/budget/sheet?tab=accounts` | `BudgetSheetAccountsResponseSchema` `tabs.accounts[]` cells, `categories`, `cycleAmountVnd` | budget | OK (#957, ADR 0080) |
-| Bank accounts: add, edit, delete | `GET`, `POST /api/budget/accounts`, `PUT`, `DELETE /api/budget/accounts/:id` | see B-05 (#949) | budget | to re-check for #680 |
-| Bank-mail settings per account: sender address, subject keyword, memo pattern, test state | `GET`/`PUT /api/ingest/bank-mail-settings/:accountId`, `POST .../test` | `BankMailSettingListResponseSchema`, `SaveBankMailSettingRequestSchema`, `BankMailSettingResponseSchema` | ingest | OK (ADR 0079) |
+| Account cards, in list order | `GET /api/budget/accounts` | `BankAccountListResponseSchema` `accounts[]` (`id`, `name`, `code`, `kind`, `bankBin`, `accountNumberMasked`, `holderName`, `mailSender`, `mailSubjectKeyword`, `emailNotificationsConfirmed`) | budget | OK |
+| Card title bank part, Bank select value | same | `bankBin` → `BANKS` (`packages/contracts/src/budget/banks.ts`); not listed → left out of the title (AW-A), select per L-15 (d) | contracts | DERIVED |
+| Managed categories line, "Funded per cycle (calculated)" | `GET /api/budget/sheet?tab=accounts` (`&cycle=next` on "Next cycle") | `BudgetSheetAccountsResponseSchema` `tabs.accounts[].categories[].name`, `cycleAmountVnd` (joined by `entityId`) | budget | OK |
+| Account number field and transfer-row number | `GET /api/budget/accounts` | `accountNumberMasked` only; the full number never leaves budget (ADR 0029) | budget | OK, masked (Q-BZ A) |
+| Edit / Lock | none | none | web | LOCAL (rule 3) |
+| Add account (local open draft card "New account" until valid), save, delete | `POST /api/budget/accounts`, `PUT /api/budget/accounts/:id` (whole body; no `accountNumber` keeps the stored one), `DELETE /api/budget/accounts/:id` | `CreateBankAccountRequestSchema`, `UpdateBankAccountRequestSchema`, `BankAccountResponseSchema`, `DeleteBankAccountResponseSchema`; refusals `budget.account_*` (400/404/409) shown as refusal lines | budget | OK |
+| Mail sender address (ingest is also written after a new bank or account number, so it tests again) | budget `PUT /api/budget/accounts/:id` `mailSender` and ingest `PUT /api/ingest/bank-mail-settings/:accountId` | `SaveBankMailSettingRequestSchema` `senderAddress`; 422 `unknown_sender` `details.field`; `BankMailSettingResponseSchema` | budget, ingest | OK (as setup step 4) |
+| Subject keyword | `PUT /api/budget/accounts/:id` | `mailSubjectKeyword` | budget | OK |
+| "Sample transfer memo with a code" (read-only, Q-0026 1C) | `GET /api/budget/funding` (`?cycle=next` on "Next cycle") | row `memo` of this account; empty with the placeholder when the account has no row | budget | OK |
+| Mail state chip | `GET /api/ingest/bank-mail-settings` + account fields | `BankMailSettingListResponseSchema` `testState`, `testHint`; `read` with `emailNotificationsConfirmed` false shows "Test not sent yet"; "Not complete yet" when `mailSender` or `mailSubjectKeyword` is empty; waiting/failed per L-15 (b) | ingest, budget | OK, DERIVED |
+| Forwarding line address | `GET /api/ingest/forwarding/address` | `ForwardingAddressResponseSchema` `address` | ingest | OK |
+| "I have sent a test transfer, read the email" | `POST /api/ingest/bank-mail-settings/:accountId/test` (after the setting is saved) | `BankMailSettingResponseSchema`; 404 `not_found` without a setting | ingest | OK |
+| Accounts pill | sheet accounts + sheet | sum of `cycleAmountVnd` against `cycle.totalVnd`; count of category cells `bankAccountId` naming no account | budget | DERIVED |
+| Checks box lines for the accounts tab | `GET /api/budget/plan/checks` (`?cycle=next`) | `PlanChecksResponseSchema` | budget | OK |
+| Transfer rows on "This cycle": name, code, amount, funded, QR | `GET /api/budget/funding` | `BudgetFundingResponseSchema` `accounts[]` (`bankAccountId`, `name`, `code`, `requiredVnd`, `memo`, `funded`, `qrPayload?`), ADR 0126; an unsigned current cycle answers 409 `budget.cycle_not_awaiting_funds`, shown as no rows | budget | OK |
+| Transfer rows on "Next cycle" (draft, unsigned) | `GET /api/budget/funding?cycle=next` | `BudgetFundingResponseSchema`, no `qrPayload` | budget | OK, no QR or toggle (Q-CA A) |
+| Row sub line bank, kind, number | `GET /api/budget/accounts` joined by `bankAccountId` | `bankBin` → `BANKS`, `kind`, `accountNumberMasked` | budget | DERIVED |
+| Rows with `requiredVnd` 0 are not listed | same | filter | web | DERIVED |
+| Chip: "Confirmed by receipt" (`funded`), "Waiting for your transfer" (not funded, cycle not `draft`), "Not built yet, waiting for the commitment" (cycle `draft`) | same | `funded`, `cycle.state` | budget | DERIVED |
+| Transfer pill | same | all `funded` / some not / `cycle.state` `draft` | budget | DERIVED |
+| QR image, alt text | same | `qrPayload` drawn with `qrcode-generator`, never built in the web | budget | OK |
+| Hide/Show QR | none | none | web | LOCAL |
+| Title "Transfer list · cycle …" | `GET /api/budget/sheet` | `cycle.firstDay`, `cycle.weeks` | budget | DERIVED |
+| Loading, error with retry, empty | the reads above | `stateKeys("budget.sheet")`; empty per L-15 (e) | web | OK |
+
+Not called: `GET /api/budget/transfers`. It lists per-category weekly planned items, answers 409 `budget.plan_not_signed` on the demo and has no schema, while the artboard lists one funding row per account.
+
+Route-contract test: covers `GET /api/budget/funding` (and `?cycle=next`) with `BudgetFundingResponseSchema`, `GET /api/budget/sheet?tab=accounts&cycle=next`, and the accounts, bank-mail and forwarding routes.
+
+#### Rewards and penalties, signing (MW-283, #681)
+
+Not re-checked yet; rows as mapped at `7c6da6d`.
+
+| Value or action | Gateway route | Contract schema and field | Service | Status |
+| --- | --- | --- | --- | --- |
 | Rewards and penalties: tiers, weekly cap, deduction order, reward streak and amount | `GET`/`PUT /api/settings` | keys `fault.thresholds`, `penalty.weekly_cap_vnd`, `penalty.want_deduction_order`, `reward.clean_streak_days`, `reward.unlock_amount_vnd` | identity | OK |
 | Rewards and penalties: locked for a signed cycle, "Edit for next cycle" | `GET /api/contracts/status` | wrapper local | rules | C |
 | Unlock condition of the penalty savings fund | none (not a setting key; held by budget and the contract) | `CommitmentContractSchema.summary.penaltySavingsUnlock` read only | budget, rules | R for edit (gap B-28) |
 | "Try: how many fault points?" calculator | none | none | rules | R (gap B-29); the web may not compute a penalty |
-| Transfer list: item, account, amount, tolerance, code, status, VietQR | `GET /api/budget/transfers` | local `PlannedTransferRow` incl. `qrPayload` | budget | C |
-| Checks box: problems of the accounts and rules tabs | `GET /api/budget/plan/checks` | local `PlanChecks` | budget | C (gap B-79) |
+| Checks box: problems of the rules tab | `GET /api/budget/plan/checks` | local `PlanChecks` | budget | C (gap B-79) |
 | Draft and sign the next cycle | `POST /api/budget/cycles/next-draft`, `POST /api/contracts/sign` | next-draft request and response local; `SignContractRequestSchema` | budget, rules | C, OK |
 
 ## Routines (`/routines`)

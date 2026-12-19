@@ -54,6 +54,8 @@ export interface BudgetSheetViewProps {
   onCycleWrite: (req: CycleWriteRequest, field: string) => void;
   onCategoryWrite: (req: CategoryWriteRequest, field: string) => void;
   onRetry: () => void;
+  /** The accounts and transfer panels, which hold their own data. */
+  panels?: Partial<Record<"accounts" | "transfers", React.ReactNode>>;
 }
 
 const blurOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -504,8 +506,15 @@ export function BudgetSheetView(props: BudgetSheetViewProps) {
     );
   };
 
-  // The accounts, rules and transfer panels belong to their own issues (MW-282, MW-283).
-  const panel = tab === "cycle" ? cyclePanel() : tab === "categories" ? categoriesPanel() : null;
+  // The rules panel belongs to its own issue (MW-283).
+  const panel =
+    tab === "cycle"
+      ? cyclePanel()
+      : tab === "categories"
+        ? categoriesPanel()
+        : tab === "rules"
+          ? null
+          : props.panels?.[tab];
 
   return shell(
     <>
