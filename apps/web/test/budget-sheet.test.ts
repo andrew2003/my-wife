@@ -180,23 +180,62 @@ describe("sheet reads", () => {
     expect((await loadSheet("current", all(500, "x"))).status).toBe("error");
     expect((await loadSheet("current", async () => json(200, {}))).status).toBe("error");
   });
-  it("drafts the next cycle when there is none, and says so when refused", async () => {
+  /** A budget service with no next draft, which refuses every read of one with a 404. */
+  const undrafted = (post = 200) => {
+    const calls: string[] = [];
     let drafted = false;
     const doFetch = async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
       if (init?.method === "POST") {
-        expect(url).toBe("/api/budget/cycles/next-draft");
+        if (post !== 200) return refusal(post, "x");
         drafted = true;
         return json(200, { ok: true, data: {} });
       }
       if (!drafted) return refusal(404, "budget.no_next_draft");
       return gateway(data())(url);
     };
-    expect((await openNextSheet(doFetch)).status).toBe("ready");
-    const refuse = async (_url: string, init?: RequestInit) =>
-      init?.method === "POST"
-        ? refusal(409, "budget.next_cycle_too_early")
-        : refusal(404, "budget.no_next_draft");
-    expect((await openNextSheet(refuse)).status).toBe("no_next");
+    return { calls, doFetch };
+  };
+  const ready = (state: SheetData["cycle"]["state"]) =>
+    ({ status: "ready", data: data({ cycle: cycle({ state }) }) }) as const;
+
+  it.each(["running", "closing", "closed"] as const)(
+    "drafts the next cycle of a %s one before it reads it, so that no read fails",
+    async (state) => {
+      const { calls, doFetch } = undrafted();
+      expect((await openNextSheet(ready(state), doFetch)).status).toBe("ready");
+      expect(calls).toEqual([
+        "POST /api/budget/cycles/next-draft",
+        "GET /api/budget/sheet?cycle=next",
+        "GET /api/budget/sheet?tab=accounts&cycle=next",
+      ]);
+    },
+  );
+  it.each(["draft", "awaiting_funds"] as const)(
+    "asks for nothing while the current cycle is %s, which cannot have a next draft",
+    async (state) => {
+      const { calls, doFetch } = undrafted(409);
+      expect(await openNextSheet(ready(state), doFetch)).toEqual({ status: "no_next" });
+      expect(calls).toEqual([]);
+    },
+  );
+  it.each(["empty", "error"] as const)(
+    "asks for nothing when the current cycle reads as %s",
+    async (status) => {
+      const { calls, doFetch } = undrafted();
+      expect(await openNextSheet({ status }, doFetch)).toEqual({ status });
+      expect(calls).toEqual([]);
+    },
+  );
+  it("says the next cycle is not drafted when the draft is refused", async () => {
+    const { doFetch } = undrafted(409);
+    expect(await openNextSheet(ready("running"), doFetch)).toEqual({ status: "no_next" });
+  });
+  it("shows a stored draft when drafting fails, and an error when there is none", async () => {
+    expect((await openNextSheet(ready("running"), undrafted(500).doFetch)).status).toBe("error");
+    const stored = async (url: string, init?: RequestInit) =>
+      init?.method === "POST" ? refusal(500, "x") : gateway(data())(url);
+    expect((await openNextSheet(ready("running"), stored)).status).toBe("ready");
   });
   it("reads the problem list of the checks route of the chosen cycle", async () => {
     const doFetch = vi.fn(async (_url: string) =>
@@ -232,9 +271,11 @@ describe("sheet reads", () => {
     expect(read.now.status).toBe("ready");
     expect(read.shown.status).toBe("ready");
     expect(read.problems).toEqual([]);
-    expect(calls.indexOf("GET /api/budget/plan/checks?cycle=next")).toBeGreaterThan(
-      calls.indexOf("POST /api/budget/cycles/next-draft"),
-    );
+    const drafting = calls.indexOf("POST /api/budget/cycles/next-draft");
+    expect(drafting).toBeGreaterThan(-1);
+    for (const url of ["sheet?cycle=next", "plan/checks?cycle=next"]) {
+      expect(calls.indexOf(`GET /api/budget/${url}`)).toBeGreaterThan(drafting);
+    }
     expect(calls).not.toContain("GET /api/budget/plan/checks");
   });
   it("reads the current cycle without drafting anything", async () => {
