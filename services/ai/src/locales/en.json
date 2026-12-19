@@ -35,6 +35,7 @@
   "ai.remark.budget.week": "You have only used {percent}% of this week's limit, well done.",
   "ai.remark.budget.unknown_one": "There is one {amount} ₫ expense I do not know where to put.",
   "ai.remark.budget.unknown_many": "There are {count} expenses, {amount} ₫ in total, that I do not know where to put.",
+  "ai.remark.todo": "I cannot do these for you. Once you handle one it disappears, and I stop reminding you.",
   "ai.remark.fallback": "I am right here with you.",
   "ai.remark.instruction": "Write one or two short encouraging sentences about the screen named in the request. The facts are the only numbers, times and amounts you may mention; copy them exactly and never calculate. Do not invent other numbers.",
   "commands.help": "Commands:\n{list}",
