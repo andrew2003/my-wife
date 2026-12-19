@@ -44,6 +44,9 @@ export const ActionItemKindSchema = z.enum([
 ]);
 export type ActionItemKind = z.infer<typeof ActionItemKindSchema>;
 
+/** ADR 0121: the stickers of the web picker; the art stays private in the web. */
+export const StickerSchema = z.enum(["bear_hug", "cheer", "puzzled", "sleepy"]);
+export type Sticker = z.infer<typeof StickerSchema>;
 /** Who wrote an inbox item (ADR 0117). */
 export const InboxAuthorSchema = z.enum(["bot", "user"]);
 /** Where the user wrote a message: the site or a linked chat (ADR 0117). */

@@ -42,6 +42,8 @@
   "commands.help": "Commands:\n{list}",
   "commands.unknown": "I do not know that command. Send /help to see the list.",
   "commands.disabled": "That command is turned off in your settings.",
+  "chat.sticker_sleepy": "Sleepy already, dear? Finish this block and then rest.",
+  "chat.sticker_reply": "Hehe, here is one for you too.",
   "commands.not_available": "That command is not available yet.",
   "commands.registry_invalid": "Your command settings have a problem, so commands are paused. Please fix them in settings.",
   "commands.status": "Cycle {cycle}, week {week}. Tasks today: {tasks}. Fault points this week: {faultPoints}. Sync: {sync}. Degraded mode: {degraded}.",

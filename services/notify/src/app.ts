@@ -17,6 +17,7 @@ import {
   type EventEnvelope,
   AWAITING_ANSWER_STATES,
   type MessageTopic,
+  type Sticker,
   type Question,
   type OutboundMessage,
 } from "@my-wife/contracts";
@@ -147,6 +148,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       text: string;
       origin?: "web" | "telegram" | "discord";
       topic?: MessageTopic;
+      sticker?: Sticker;
       createdAt: string;
       key?: string;
       params?: Record<string, string | number | boolean>;
@@ -155,7 +157,12 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     if ((await inbox.list(userId)).some((e) => e.message.id === entry.id)) return false;
     await inbox.add(userId, {
       pendingDigest: false,
-      thread: { author: entry.author, text: entry.text, origin: entry.origin ?? null },
+      thread: {
+        author: entry.author,
+        text: entry.text,
+        origin: entry.origin ?? null,
+        ...(entry.sticker ? { sticker: entry.sticker } : {}),
+      },
       message: {
         id: entry.id,
         class: "reply",
@@ -365,6 +372,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
           author: entry.thread?.author ?? ("bot" as const),
           text: entry.thread?.text || null,
           origin: entry.thread?.origin ?? null,
+          sticker: entry.thread?.sticker ?? null,
           topic: topicOf(entry.message),
           delivery: entry.thread ? null : (entry.delivery ?? ("inbox" as const)),
           digestKind: digestKindOf(entry.message),

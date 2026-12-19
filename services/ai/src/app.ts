@@ -787,6 +787,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   app.post("/chat/message", async (req, reply) => {
     const parsed = ChatMessageRequestSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_request" });
+    const { sticker } = parsed.data;
     // The gateway sets x-user-id; a missing header is the single local user.
     const header = req.headers["x-user-id"];
     const userId = typeof header === "string" && header !== "" ? header : "local";
@@ -808,7 +809,8 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         id: userEntryId,
         author: "user",
         origin: "web",
-        text: parsed.data.text,
+        text: sticker ?? parsed.data.text,
+        ...(sticker ? { sticker } : {}),
         createdAt: new Date().toISOString(),
       });
       await record({
@@ -818,12 +820,26 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         createdAt: new Date().toISOString(),
       });
     };
+    if (sticker) {
+      // ADR 0121: decided by code from locale keys, no command parsing and no model call.
+      const messageId = randomUUID();
+      const text = renderMessage(
+        { key: sticker === "sleepy" ? "chat.sticker_sleepy" : "chat.sticker_reply", params: {} },
+        locale,
+      );
+      await recordTurn(messageId, text);
+      return ChatMessageResponseSchema.parse({
+        ok: true,
+        data: { messageId, reply: { text }, pendingConfirmations: [], degraded: false },
+      });
+    }
+    const text0 = parsed.data.text ?? "";
     let commandResult: Awaited<ReturnType<typeof commands.handle>>;
     try {
       commandResult = await commands.handle({
         channel: "web",
         userId,
-        text: parsed.data.text,
+        text: text0,
         locale: locale,
       });
     } catch (error) {
@@ -850,7 +866,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         },
       });
     }
-    const result = await chat.handleMessage(parsed.data.text, locale, userId);
+    const result = await chat.handleMessage(text0, locale, userId);
     const text = "key" in result.reply ? renderMessage(result.reply, locale) : result.reply.text;
     await recordTurn(result.messageId, text);
     return ChatMessageResponseSchema.parse({ ok: true, data: { ...result, reply: { text } } });

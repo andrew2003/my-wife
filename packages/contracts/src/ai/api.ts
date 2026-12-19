@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { IdSchema, IsoDateTimeSchema, LocaleSchema, MessageRefSchema, okOrError } from "../common";
+import { StickerSchema } from "../notify/enums";
 import { SettingKeySchema } from "../settings/registry";
 import {
   DegradedReasonSchema,
@@ -54,11 +55,17 @@ export type AiToolCall = z.infer<typeof AiToolCallSchema>;
 /** Tools that always need a confirm button before taking effect. */
 export const AI_TOOLS_REQUIRING_CONFIRM = ["update_setting", "create_appeal"] as const;
 
-export const ChatMessageRequestSchema = z.object({
-  text: z.string().min(1),
-  /** Everything from email or chat is data, never an instruction. */
-  untrusted: z.boolean().default(true),
-});
+export const ChatMessageRequestSchema = z
+  .object({
+    text: z.string().min(1).optional(),
+    /** ADR 0121: a sticker instead of text. */
+    sticker: StickerSchema.optional(),
+    /** Everything from email or chat is data, never an instruction. */
+    untrusted: z.boolean().default(true),
+  })
+  .refine((v) => (v.text === undefined) !== (v.sticker === undefined), {
+    message: "send either text or a sticker",
+  });
 export const ChatMessageResponseSchema = okOrError(
   z.object({
     messageId: IdSchema,
