@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
+  AccountUnconfirmedDetailsSchema,
   ActionItemsResponseSchema,
   DeleteMemoryResponseSchema,
   ListMemoriesResponseSchema,
@@ -198,7 +199,7 @@ type WebRoute = {
    */
   request?: { schema: Schema; body: object; also?: object[] };
   /** Contract refusals: status and `error` body the service answers with. */
-  errors?: { status: number; error: object }[];
+  errors?: { status: number; error: object; details?: Schema }[];
   /** The service answers 204 without a body, so there is no response schema. */
   noContent?: true;
 };
@@ -1552,6 +1553,7 @@ const WEB_ROUTES: WebRoute[] = [
       {
         status: 409,
         error: { code: "budget.account_unconfirmed", details: { accountIds: ["a1"] } },
+        details: AccountUnconfirmedDetailsSchema,
       },
       { status: 503, error: { code: "budget.terms_unavailable" } },
     ],
@@ -2040,6 +2042,10 @@ describe("web route contract (docs/web-data-map.md)", () => {
         expect(res.statusCode, name).toBe(refusal.status);
         const parsed = route.schema!.safeParse(res.json());
         expect(parsed.success, `${name}: ${parsed.error?.message ?? ""}`).toBe(true);
+        if (refusal.details) {
+          const details = refusal.details.safeParse(res.json().error.details);
+          expect(details.success, `${name}: ${details.error?.message ?? ""}`).toBe(true);
+        }
       }
     },
   );
