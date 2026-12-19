@@ -14,6 +14,7 @@ import {
   demoBalanceSnapshots,
   demoHistoryWeekFaults,
   seedDemoBudget,
+  DEMO_MAIL_SENDER,
 } from "../src/demo-seed";
 import { withConfirmationRows } from "../src/confirmation-anomalies";
 import { buildOverview } from "../src/overview";
@@ -888,4 +889,38 @@ describe("demo template receipt short code (B-93)", () => {
     );
     expect(withAnomaly[0]!.receipt!.shortCode).toBe("AN");
   });
+});
+
+describe("demo bank mail of the budget sheet (MW-542)", () => {
+  /** Saturday 2026-11-28 09:35 in Asia/Ho_Chi_Minh, the clock of the canvas. */
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  it.each([
+    ["vi", "Biên lai chuyển tiền qua tài khoản", "Thông báo giao dịch", "Tiết kiệm phạt"],
+    ["en", "Transfer receipt", "Transaction notification", "Penalty savings"],
+  ] as const)(
+    "confirms the mail of the spending accounts only (%s)",
+    async (locale, ctSubject, hdSubject, penaltyName) => {
+      const store = new MemorySampleBudgetStore();
+      await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale });
+      const record = store.get(USER)!;
+      expect(
+        record.accounts.map((a) => [
+          a.code,
+          a.mailSender,
+          a.mailSubjectKeyword,
+          a.emailNotificationsConfirmed,
+        ]),
+      ).toEqual([
+        ["CT", DEMO_MAIL_SENDER, ctSubject, true],
+        ["HD", DEMO_MAIL_SENDER, hdSubject, true],
+        ["TP", "", "", false],
+      ]);
+      expect(record.accounts[2]!.name).toBe(penaltyName);
+      const confirmed = record.audit.filter((a) => a.action === "account_email_confirmed");
+      expect(confirmed.map((a) => a.detail.accountId)).toEqual(
+        record.accounts.slice(0, 2).map((a) => a.id),
+      );
+    },
+  );
 });

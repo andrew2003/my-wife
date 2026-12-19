@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import type { EventEnvelope } from "@my-wife/contracts";
+import { BudgetFundingResponseSchema, type EventEnvelope } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { createReceiptHandler } from "../src/accounts";
 import { createContractSignedHandler, createCycleApprover } from "../src/approval";
@@ -176,5 +176,66 @@ describe("GET /budget/funding", () => {
     const res = await app.inject({ method: "GET", url: "/budget/funding", headers });
     const row = res.json().data.accounts.find((a: Row) => a.bankAccountId === paid.bankAccountId);
     expect(row.funded).toBe(false);
+  });
+
+  async function withNextDraft() {
+    const seededState = await awaitingFunds();
+    seededState.record.cycle.state = "running";
+    const app = await createApp(config, { store: seededState.store, now: () => NOW });
+    const drafted = await app.inject({
+      method: "POST",
+      url: "/budget/cycles/next-draft",
+      headers,
+    });
+    expect(drafted.statusCode).toBe(200);
+    return { ...seededState, app };
+  }
+
+  it("lists the next draft with its memo, nothing funded and no QR", async () => {
+    const { store, app } = await withNextDraft();
+    const record = store.get("u1")!;
+    const draft = record.nextDraft!;
+    // Money of the current cycle never counts for the next one.
+    const res = await app.inject({ method: "GET", url: "/budget/funding?cycle=next", headers });
+    expect(res.statusCode).toBe(200);
+    const body = BudgetFundingResponseSchema.parse(res.json());
+    if (!body.ok) throw new Error("expected ok");
+    expect(body.data.cycle).toEqual(draft.cycle);
+    const holding = record.accounts.filter((a) =>
+      draft.categories.some((c) => c.bankAccountId === a.id),
+    );
+    expect(holding.length).toBeGreaterThan(0);
+    expect(body.data.accounts).toEqual(
+      holding.map((a) => ({
+        bankAccountId: a.id,
+        name: a.name,
+        code: a.code,
+        requiredVnd: draft.categories
+          .filter((c) => c.bankAccountId === a.id)
+          .reduce((sum, c) => sum + c.cycleLimitVnd, 0),
+        memo: `MW-F-C02-${a.code}`,
+        funded: false,
+      })),
+    );
+  });
+
+  it("answers the current cycle for cycle=current, as without it", async () => {
+    const { app } = await withNextDraft();
+    const get = async (url: string) => (await app.inject({ method: "GET", url, headers })).json();
+    const current = await get("/budget/funding?cycle=current");
+    expect(current).toEqual(await get("/budget/funding"));
+    expect(BudgetFundingResponseSchema.safeParse(current).success).toBe(true);
+  });
+
+  it.each([
+    ["next", 404, "budget.no_next_draft"],
+    ["later", 400, "invalid_request"],
+  ])("cycle=%s without a next draft answers %i", async (cycle, status, code) => {
+    const { store } = await awaitingFunds();
+    const app = await createApp(config, { store });
+    const url = `/budget/funding?cycle=${cycle}`;
+    const res = await app.inject({ method: "GET", url, headers });
+    expect(res.statusCode).toBe(status);
+    expect(res.json()).toMatchObject({ ok: false, error: { code } });
   });
 });

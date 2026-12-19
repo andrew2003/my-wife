@@ -215,6 +215,8 @@ describe("GET /budget/plan/checks?cycle=next", () => {
 
   it("returns the draft's own problems, not those of the current plan", async () => {
     const { record, app } = await setup(true);
+    // Accounts are shared by both cycles; their bank mail is confirmed.
+    for (const a of record.accounts) a.emailNotificationsConfirmed = true;
     record.nextDraft!.categories[0]!.name = "";
     const next = await checks(app, "?cycle=next");
     expect(next.statusCode).toBe(200);

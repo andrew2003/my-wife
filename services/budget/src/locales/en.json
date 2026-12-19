@@ -30,5 +30,8 @@
   "budget.plan_check.category_code_reserved": "Category {category} uses the reserved transfer code {code}.",
   "budget.plan_check.no_want_category": "There is no Want category, so penalties have nothing to deduct from.",
   "budget.plan_check.penalty_savings_manages_category": "The penalty savings account {account} manages a category.",
+  "budget.plan_check.bank_account_missing": "There is no bank account yet.",
+  "budget.plan_check.penalty_savings_account_missing": "There is no “Penalty savings” account to receive penalties.",
+  "budget.plan_check.account_mail_unconfirmed": "“{account}” has no confirmed transaction email yet, so its receipts cannot be checked.",
   "budget.sheet.new_category": "New category"
 }

@@ -27,7 +27,10 @@ async function draft() {
     schemaVersion: 1,
     payload: { step: "qa_templates", skipped: true },
   } as EventEnvelope);
-  return { store, record: (await store.find("u1"))! };
+  const record = (await store.find("u1"))!;
+  // A signable draft: the bank mail of every account is confirmed by a test receipt.
+  for (const a of record.accounts) a.emailNotificationsConfirmed = true;
+  return { store, record };
 }
 
 type Rec = Awaited<ReturnType<typeof draft>>["record"];
@@ -47,8 +50,8 @@ describe("validatePlan", () => {
       field: string;
       /** Index of the category the link must point to; omitted for a whole-section link. */
       category?: number;
-      /** Set to link to the penalty savings account instead of a category. */
-      account?: "penalty_savings";
+      /** Set to link to the account of this kind instead of a category. */
+      account?: "spending" | "penalty_savings";
     }[];
   }[] = [
     {
@@ -196,11 +199,34 @@ describe("validatePlan", () => {
       expected: [
         {
           code: "penalty_savings_manages_category",
-          tab: "accounts",
-          field: "categories",
-          account: "penalty_savings",
+          tab: "categories",
+          field: "account",
+          category: 0,
         },
       ],
+    },
+    {
+      name: "an account with a cycle amount whose bank mail is unconfirmed",
+      mutate: (r) => {
+        r.accounts.find((a) => a.kind === "spending")!.emailNotificationsConfirmed = false;
+      },
+      expected: [
+        {
+          code: "account_mail_unconfirmed",
+          tab: "accounts",
+          field: "mailSender",
+          account: "spending",
+        },
+      ],
+    },
+    {
+      name: "no penalty savings account",
+      mutate: (r) => {
+        const fund = r.categories.find((c) => c.key === "penalties")!;
+        fund.bankAccountId = r.accounts.find((a) => a.kind === "spending")!.id;
+        r.accounts = r.accounts.filter((a) => a.kind !== "penalty_savings");
+      },
+      expected: [{ code: "penalty_savings_account_missing", tab: "accounts", field: "kind" }],
     },
     {
       name: "a missing plan",
@@ -245,6 +271,38 @@ describe("validatePlan", () => {
     expect(fund.cycleLimitVnd).toBe(0);
     expect(fund.bankAccountId).toBe(account.id);
     expect(validatePlan(record)).toEqual({ ok: true, problems: [] });
+  });
+
+  it.each(["penalty_savings", "savings"] as const)(
+    "does not ask for confirmed mail on a %s account with no cycle amount",
+    async (kind) => {
+      const { record } = await draft();
+      const account = record.accounts.find((a) => a.kind === kind)!;
+      for (const c of record.categories) {
+        if (c.bankAccountId !== account.id || c.cycleLimitVnd === 0) continue;
+        c.bankAccountId = record.accounts.find((a) => a.kind === "spending")!.id;
+      }
+      account.emailNotificationsConfirmed = false;
+      expect(validatePlan(record)).toEqual({ ok: true, problems: [] });
+    },
+  );
+
+  it("names the unconfirmed account", async () => {
+    const { record } = await draft();
+    const account = record.accounts.find((a) => a.kind === "spending")!;
+    account.emailNotificationsConfirmed = false;
+    expect(validatePlan(record).problems.map((p) => p.params)).toEqual([{ account: account.name }]);
+  });
+
+  it("with no bank account reports that once, not also the missing penalty savings", async () => {
+    const { record } = await draft();
+    record.accounts = [];
+    const { problems } = validatePlan(record);
+    expect(problems.filter((p) => p.code === "bank_account_missing").map((p) => p.link)).toEqual([
+      { tab: "accounts", entityId: null, field: "kind" },
+    ]);
+    expect(problems.map((p) => p.code)).not.toContain("penalty_savings_account_missing");
+    expect(problems.map((p) => p.code)).not.toContain("account_mail_unconfirmed");
   });
 
   it("a total of zero lists the total, every week and every category at zero", async () => {
@@ -312,6 +370,28 @@ describe("a plan with a problem cannot be signed", () => {
     mutate(record);
     const res = await approveWith(record, store);
     expect(res).toMatchObject({ ok: false, error: { code: "budget.plan_invalid" } });
+    expect((await store.find("u1"))!.cycle.state).toBe("draft");
+  });
+
+  it("approval refuses a plan without a penalty savings account", async () => {
+    const { store, record } = await draft();
+    const spending = record.accounts.find((a) => a.kind === "spending")!;
+    record.categories.find((c) => c.key === "penalties")!.bankAccountId = spending.id;
+    record.accounts = record.accounts.filter((a) => a.kind !== "penalty_savings");
+    const res = await approveWith(record, store);
+    expect(res).toMatchObject({ ok: false, error: { code: "budget.plan_invalid" } });
+    expect((await store.find("u1"))!.cycle.state).toBe("draft");
+  });
+
+  it("approval keeps its own error when only the bank mail is unconfirmed", async () => {
+    const { store, record } = await draft();
+    const spending = record.accounts.find((a) => a.kind === "spending")!;
+    spending.emailNotificationsConfirmed = false;
+    const res = await approveWith(record, store);
+    expect(res).toMatchObject({
+      ok: false,
+      error: { code: "budget.account_unconfirmed", details: { accountIds: [spending.id] } },
+    });
     expect((await store.find("u1"))!.cycle.state).toBe("draft");
   });
 
