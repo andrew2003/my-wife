@@ -767,6 +767,86 @@ describe("seedDemoBudget unusual transactions (MW-493)", () => {
   });
 });
 
+describe("seedDemoBudget confirming the template first (MW-501)", () => {
+  const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
+
+  async function afterConfirmation() {
+    const store = new MemorySampleBudgetStore();
+    await seedDemoBudget({ store, userId: USER, now: () => CANVAS_NOW, locale: "en" });
+    const record = store.get(USER)!;
+    let confirmed = false;
+    const readReceiptState = async (_u: string, receiptId: string) => {
+      const held = record.heldReceipts?.find((h) => h.receiptId === receiptId);
+      return held?.facts && !confirmed
+        ? { state: "needs_confirmation" as const, facts: held.facts }
+        : undefined;
+    };
+    const app = await createApp(config, { store, now: () => CANVAS_NOW, readReceiptState });
+    for (const snapshot of demoBalanceSnapshots(record, CANVAS_NOW)) {
+      await app.inject({
+        method: "POST",
+        url: "/budget/balance-snapshots",
+        headers,
+        payload: snapshot,
+      });
+    }
+    const held = record.heldReceipts!.find((h) => h.receiptId === DEMO_TEMPLATE_RECEIPT_ID)!;
+    const facts = held.facts!;
+    // The user confirms the read: ingest publishes the facts in receipt.parsed.
+    confirmed = true;
+    await app.onReceiptParsed({
+      id: "e-confirm",
+      type: "receipt.parsed",
+      occurredAt: CANVAS_NOW.toISOString(),
+      userId: USER,
+      schemaVersion: 1,
+      payload: {
+        receiptId: held.receiptId,
+        bankTransactionRef: facts.bankTransactionRef,
+        bankAccountHint: facts.bankAccountHint,
+        direction: facts.direction,
+        amountVnd: facts.amountVnd,
+        currency: "VND",
+        occurredAt: facts.occurredAt,
+        memo: facts.memo,
+        counterparty: facts.counterparty,
+        templateFingerprint: "demo-template-layout",
+        sender: "demo",
+      },
+    } as never);
+    const overview = async () => {
+      const res = await app.inject({ method: "GET", url: "/budget/overview", headers });
+      const parsed = BudgetOverviewResponseSchema.parse(res.json());
+      if (!parsed.ok) throw new Error("expected ok");
+      return parsed.data;
+    };
+    return { app, record, overview };
+  }
+
+  it("still books the balance gap after the template was confirmed", async () => {
+    const { app, record, overview } = await afterConfirmation();
+    const gap = (await overview()).anomalies.find((a) => a.kind === "missing_receipt")!;
+    expect(gap.missingReceipt!.gapVnd).toBe(25_000);
+    const res = await app.inject({
+      method: "POST",
+      url: `/budget/anomalies/${gap.id}/balance-gap`,
+      headers,
+      payload: { target: "category", categoryId: gap.missingReceipt!.suggestedCategoryId },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(record.transactions.some((t) => t.bankTransactionRef.startsWith("balance-gap"))).toBe(
+      true,
+    );
+  });
+
+  it("lists no unmatched receipt anomaly for the confirmed template", async () => {
+    const { overview } = await afterConfirmation();
+    const ids = (await overview()).anomalies.map((a) => a.id);
+    expect(ids).not.toContain(`held-${DEMO_TEMPLATE_RECEIPT_ID}`);
+    expect(ids).not.toContain(`confirm-${DEMO_TEMPLATE_RECEIPT_ID}`);
+  });
+});
+
 describe("demo template receipt short code (B-93)", () => {
   const CANVAS_NOW = new Date("2026-11-28T02:35:00.000Z");
 
