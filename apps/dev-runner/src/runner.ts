@@ -23,6 +23,8 @@ import {
   createApp as identity,
   createSetupChecks,
   createSignedCycleLockReader,
+  createRuleContextReader,
+  createSignedTermsReader,
   type IdentityDeps,
 } from "@my-wife/identity";
 import {
@@ -422,6 +424,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           signedCycleLock:
             opts.identity?.signedCycleLock ??
             createSignedCycleLockReader({ rulesUrl: () => urls.rules }),
+          // Rule terms per cycle (ADR 0127); both services start after identity.
+          ruleContext:
+            opts.identity?.ruleContext ?? createRuleContextReader({ budgetUrl: () => urls.budget }),
+          signedTerms:
+            opts.identity?.signedTerms ?? createSignedTermsReader({ rulesUrl: () => urls.rules }),
           publish: publishVia(own),
         };
         deps = withPublish;
@@ -459,6 +466,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           readContractSettings:
             opts.rules?.readContractSettings ??
             createUserSettingsReaders({ identityUrl: () => urls.identity }).readContractSettings,
+          applyPendingTerms:
+            opts.rules?.applyPendingTerms ??
+            createUserSettingsReaders({ identityUrl: () => urls.identity }).applyPendingTerms,
           readDefaultSavingsUnlock:
             opts.rules?.readDefaultSavingsUnlock ??
             createBudgetReaders({ budgetUrl: () => urls.budget }).readDefaultSavingsUnlock,

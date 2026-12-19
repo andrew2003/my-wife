@@ -471,11 +471,11 @@ export async function seedDemoPenaltyDebts(deps: {
  * going to the Entertainment category of the running cycle (no setting holds a category yet).
  */
 export function withDemoRewardCategory(
-  read: (userId: string, at: Date) => Promise<RewardSettings>,
+  read: (userId: string, at: Date, cycleId?: string) => Promise<RewardSettings>,
   entertainmentId: (userId: string) => Promise<string | null>,
-): (userId: string, at: Date) => Promise<RewardSettings> {
-  return async (userId, at) => ({
-    ...(await read(userId, at)),
+): (userId: string, at: Date, cycleId?: string) => Promise<RewardSettings> {
+  return async (userId, at, cycleId) => ({
+    ...(await read(userId, at, cycleId)),
     categoryId: await entertainmentId(userId),
   });
 }

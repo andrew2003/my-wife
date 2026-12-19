@@ -24,6 +24,9 @@ import {
   type EventSubject,
   SETTING_KEYS,
   UpdateSettingRequestSchema,
+  RuleTermsCycleSchema,
+  UpdateRuleTermRequestSchema,
+  type RuleTermsCycle,
   validateSettingValue,
   type SettingKey,
   type Weekday,
@@ -80,6 +83,19 @@ import { SKIP_FORBIDDEN_STEPS, buildSetupProgress, type SetupFacts } from "./set
 import { createSenderMapStore, type SenderMapEntry, type SenderMapStore } from "./sender-map";
 import { encryptSecret, parseKeyring } from "./secrets-crypto";
 import { isSignedSettingKey, type SignedCycleLock } from "./signed-cycle-lock";
+import {
+  NEXT_TERMS_KEY,
+  TERM_KEYS,
+  pendingFor,
+  pendingValue,
+  pendingView,
+  signedSettingValue,
+  signedView,
+  signingValues,
+  type PendingTerms,
+  type RuleContext,
+  type SignedCycleTerms,
+} from "./rule-terms";
 import { hashToken, newToken, signSession, verifySession } from "./tokens";
 import { TIME_ZONE_SWITCH_KEY, isValidTimeZone, planTimeZoneChange } from "./time-zone";
 
@@ -107,6 +123,10 @@ export type IdentityDeps = ServiceDeps & {
   checks?: ChecklistChecks;
   /** Whether a signed contract locks the user's signed settings (`rules`). Without it none is. */
   signedCycleLock?: SignedCycleLock;
+  /** The current and drafted cycle (`budget`); rule terms per cycle need it and `signedTerms`. */
+  ruleContext?: (userId: string) => Promise<RuleContext>;
+  /** The values signed for a cycle (`rules`); null while it is unsigned. Rejects when unknown. */
+  signedTerms?: (userId: string, cycleId: string) => Promise<SignedCycleTerms | null>;
   /** Time is a parameter so tests can simulate it. */
   now?: () => Date;
   /** Overrides of admin settings; defaults come from the contracts registry. */
@@ -129,6 +149,13 @@ export type IdentityDeps = ServiceDeps & {
 const SECRET_KINDS = ["llm_key", "google_token"] as const;
 
 const DAY = 86_400_000;
+
+type TermSources = {
+  context: RuleContext;
+  signedOf: (cycleId: string | undefined) => Promise<SignedCycleTerms | null>;
+};
+
+const validSetting = (key: SettingKey, value: unknown) => validateSettingValue(key, value).success;
 
 function fail(reply: FastifyReply, status: number, code: string, extra: object = {}) {
   return reply.code(status).send({ ok: false, error: { code, ...extra } });
@@ -467,6 +494,198 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return { ok: true, data: { values: await readSettings(userId) } };
   });
 
+  // One change of a user's pending terms at a time: each is a read, then a write.
+  const termsQueues = new Map<string, Promise<unknown>>();
+  function inTermsQueue<T>(userId: string, task: () => Promise<T>): Promise<T> {
+    const run = (termsQueues.get(userId) ?? Promise.resolve()).then(task);
+    const settled = run.catch(() => undefined);
+    termsQueues.set(userId, settled);
+    void settled.then(() => {
+      if (termsQueues.get(userId) === settled) termsQueues.delete(userId);
+    });
+    return run;
+  }
+
+  async function readPending(userId: string): Promise<PendingTerms> {
+    return ((await store.getSettingOverrides(userId))[NEXT_TERMS_KEY] ?? {}) as PendingTerms;
+  }
+
+  const auditOf = (userId: string, key: string, before: unknown, after: unknown) => ({
+    id: randomUUID(),
+    userId,
+    actorId: userId,
+    key,
+    before,
+    after,
+    at: now().toISOString(),
+  });
+
+  const savePending = (userId: string, before: PendingTerms, after: PendingTerms) =>
+    store.saveSetting(
+      userId,
+      NEXT_TERMS_KEY,
+      after,
+      auditOf(userId, NEXT_TERMS_KEY, before, after),
+    );
+
+  /** Null when `budget` or `rules` cannot be read: nothing is answered on a guess. */
+  async function readTermSources(userId: string) {
+    const { ruleContext, signedTerms } = deps;
+    if (!ruleContext || !signedTerms) return null;
+    try {
+      const context = await ruleContext(userId);
+      const signedOf = (cycleId: string | undefined) =>
+        cycleId ? signedTerms(userId, cycleId) : Promise.resolve(null);
+      return { context, signedOf };
+    } catch (err) {
+      app.log.warn({ err: (err as Error).message }, "rule terms unavailable");
+      return null;
+    }
+  }
+
+  async function termsView(userId: string, which: RuleTermsCycle, sources: TermSources) {
+    const { context, signedOf } = sources;
+    const cycle = which === "next" ? context.next : context.current;
+    const signed = await signedOf(cycle?.cycleId);
+    const live = await readSettings(userId);
+    const terms =
+      signed && cycle
+        ? signedView(signed, live, cycle)
+        : pendingView(
+            cycle
+              ? signingValues(live, await readPending(userId), cycle, context.categoryOrigins)
+              : live,
+            cycle,
+            context.penaltySavingsUnlock,
+          );
+    return { cycle: which, cycleId: cycle?.cycleId ?? null, signed: signed !== null, terms };
+  }
+
+  app.get("/settings/rule-terms", async (req, reply) => {
+    const userId = callerId(req.headers);
+    if (!userId) return fail(reply, 401, "identity.unauthenticated");
+    const which = RuleTermsCycleSchema.safeParse(
+      (req.query as { cycle?: unknown }).cycle ?? "current",
+    );
+    if (!which.success) return fail(reply, 400, "identity.invalid_setting");
+    const sources = await readTermSources(userId);
+    if (!sources) return fail(reply, 503, "identity.terms_unavailable");
+    if (which.data === "next" && !sources.context.next)
+      return fail(reply, 404, "identity.no_next_draft");
+    try {
+      return { ok: true, data: await termsView(userId, which.data, sources) };
+    } catch (err) {
+      req.log.warn({ err: (err as Error).message }, "rule terms unavailable");
+      return fail(reply, 503, "identity.terms_unavailable");
+    }
+  });
+
+  /** Writes one term of the drafted next cycle; the running cycle and settings do not change. */
+  app.put("/settings/rule-terms", async (req, reply) => {
+    const userId = callerId(req.headers);
+    if (!userId) return fail(reply, 401, "identity.unauthenticated");
+    const body = UpdateRuleTermRequestSchema.safeParse(req.body);
+    if (!body.success) return fail(reply, 400, "identity.invalid_setting");
+    const key = TERM_KEYS[body.data.term];
+    const sources = await readTermSources(userId);
+    if (!sources) return fail(reply, 503, "identity.terms_unavailable");
+    const { next } = sources.context;
+    if (!next) return fail(reply, 404, "identity.no_next_draft");
+    const value = pendingValue(body.data, next);
+    // The order is kept as category origins, so only the other values have the shape of the setting.
+    if (value === undefined || (body.data.term !== "deductionOrder" && !validSetting(key, value)))
+      return fail(reply, 400, "identity.invalid_setting");
+    try {
+      // Checked in the queue: a write that waited must see a signature made meanwhile.
+      const stored = await inTermsQueue(userId, async () => {
+        if (await sources.signedOf(next.cycleId)) return false;
+        const pending = await readPending(userId);
+        await savePending(userId, pending, {
+          ...pending,
+          [key]: { value, sequence: next.sequence },
+        });
+        return true;
+      });
+      if (!stored)
+        return fail(reply, 409, "identity.signed_cycle_locked", {
+          details: { reason: "signed_cycle_locked" },
+        });
+      return { ok: true, data: await termsView(userId, "next", sources) };
+    } catch (err) {
+      req.log.warn({ err: (err as Error).message }, "rule terms unavailable");
+      return fail(reply, 503, "identity.terms_unavailable");
+    }
+  });
+
+  /** Internal (not behind the gateway): the settings `rules` signs the named cycle with. */
+  app.get("/internal/rule-terms/settings", async (req, reply) => {
+    const userId = callerId(req.headers);
+    if (!userId) return fail(reply, 401, "identity.unauthenticated");
+    const { cycleId } = req.query as { cycleId?: string };
+    const live = await readSettings(userId);
+    if (!deps.ruleContext) return { ok: true, data: { values: live } };
+    let context: RuleContext;
+    try {
+      context = await deps.ruleContext(userId);
+    } catch (err) {
+      req.log.warn({ err: (err as Error).message }, "rule terms unavailable");
+      return fail(reply, 503, "identity.terms_unavailable");
+    }
+    const cycle = [context.current, context.next].find((c) => c?.cycleId === cycleId);
+    const values = cycle
+      ? signingValues(
+          live,
+          // After the writes already accepted, so a signature never misses one.
+          await inTermsQueue(userId, () => readPending(userId)),
+          cycle,
+          context.categoryOrigins,
+        )
+      : live;
+    return { ok: true, data: { values } };
+  });
+
+  /**
+   * Internal: once the signed cycle is the current one, the values written for it become the
+   * settings in force, as signed. Safe to repeat; anything else changes nothing.
+   */
+  app.post("/internal/rule-terms/apply", async (req, reply) => {
+    const userId = callerId(req.headers);
+    if (!userId) return fail(reply, 401, "identity.unauthenticated");
+    const cycleId = (req.body as { cycleId?: unknown } | undefined)?.cycleId;
+    const sources = await readTermSources(userId);
+    if (!sources) return fail(reply, 503, "identity.terms_unavailable");
+    const { current } = sources.context;
+    if (!current || current.cycleId !== cycleId) return { ok: true, data: { changedKeys: [] } };
+    const signed = await sources.signedOf(current.cycleId);
+    if (!signed) return { ok: true, data: { changedKeys: [] } };
+    const changedKeys = await inTermsQueue(userId, async () => {
+      const pending = await readPending(userId);
+      const due = pendingFor(pending, current.sequence);
+      if (due.length === 0) return [];
+      const live = await readSettings(userId);
+      const signedWith = signingValues(live, pending, current, sources.context.categoryOrigins);
+      const rest = { ...pending };
+      const changes = due.flatMap(([key]) => {
+        delete rest[key];
+        const value = signedSettingValue(signed, key) ?? signedWith[key];
+        if (JSON.stringify(live[key]) === JSON.stringify(value)) return [];
+        return [{ key, value, audit: auditOf(userId, key, live[key], value) }];
+      });
+      // One transaction: the settings and the emptied pending values change together.
+      await store.saveSettings(userId, [
+        ...changes,
+        {
+          key: NEXT_TERMS_KEY,
+          value: rest,
+          audit: auditOf(userId, NEXT_TERMS_KEY, pending, rest),
+        },
+      ]);
+      return changes.map((c) => c.key);
+    });
+    if (changedKeys.length > 0) await emit("user.updated", userId, { changedKeys });
+    return { ok: true, data: { changedKeys } };
+  });
+
   /** The latest time zone switch-over (old zone, new zone, instants), or null when none. */
   app.get("/settings/time-zone-switch", async (req, reply) => {
     const userId = callerId(req.headers);
@@ -554,6 +773,14 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       }
       await emit("user.updated", userId, { changedKeys: [key] });
     }
+    // The newer value wins over one written for the next cycle.
+    await inTermsQueue(userId, async () => {
+      const pending = await readPending(userId);
+      if (!pending[key]) return;
+      const rest = { ...pending };
+      delete rest[key];
+      await savePending(userId, pending, rest);
+    });
     // Saving the zone during first-time setup is the user's confirmation of it, also when the
     // value is the one already in force (ADR 0070).
     if (

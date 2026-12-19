@@ -82,7 +82,11 @@ export function createNextCycleDrafter(deps: NextCycleDeps) {
           cycle,
           // Accounts entered since the approval are used from this draft on.
           categories: placeDraftCategories(
-            record.categories.map((c) => ({ ...c, id: deps.newId() })),
+            record.categories.map((c) => ({
+              ...c,
+              id: deps.newId(),
+              originId: c.originId ?? c.id,
+            })),
             record.accounts,
           ),
           ...(record.plan ? { plan: structuredClone(record.plan) } : {}),

@@ -126,7 +126,12 @@ export interface SampleBudgetRecord {
    * `key` is the stable sample key (for example `future_purchases`); user-created categories have
    * none. `draftAccountKind` is the kind of account a draft category waits for (MW-379).
    */
-  categories: (BudgetCategory & { key?: string; draftAccountKind?: BankAccount["kind"] })[];
+  categories: (BudgetCategory & {
+    key?: string;
+    draftAccountKind?: BankAccount["kind"];
+    /** Id of the category this one was first copied from; absent on an original category. */
+    originId?: string;
+  })[];
   audit: AuditRecord[];
   /** False until `cycle.draft_created` was published, so a failed publish is retried. */
   announced: boolean;

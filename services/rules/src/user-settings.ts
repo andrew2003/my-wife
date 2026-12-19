@@ -14,22 +14,28 @@ import type { WeeklyPenaltySettings } from "./weekly-penalty";
 
 export type UserSettingsReaders = {
   readWeekCalendar: (userId: string) => Promise<{ timeZone: string; weekStartDay: Weekday }>;
-  readPenaltySettings: (userId: string) => Promise<PenaltySettings>;
+  readPenaltySettings: (userId: string, cycleId?: string) => Promise<PenaltySettings>;
   readWeeklyPenaltySettings: (userId: string, at: Date) => Promise<WeeklyPenaltySettings>;
-  readRewardSettings: (userId: string, at: Date) => Promise<RewardSettings>;
+  readRewardSettings: (userId: string, at: Date, cycleId?: string) => Promise<RewardSettings>;
   readTrialSettings: (userId: string) => Promise<TrialSettings>;
   readCycleSettings: (userId: string) => Promise<{ cycleWeeks: number; timeZone: string }>;
   /** The values a commitment contract records, from one read so they belong together. */
-  readContractSettings: (userId: string) => Promise<ContractSettings>;
+  readContractSettings: (userId: string, cycleId?: string) => Promise<ContractSettings>;
+  /** Asks identity to put the values written for this signed cycle in force (ADR 0127). */
+  applyPendingTerms: (userId: string, cycleId: string) => Promise<void>;
 };
 
 export function createUserSettingsReaders(opts: {
   identityUrl: () => string;
   fetchFn?: FetchPolicy["fetchFn"];
 }): UserSettingsReaders {
-  async function values(userId: string): Promise<Record<string, unknown>> {
+  /** With a cycle id: the settings the signature of that cycle stores. */
+  async function values(userId: string, cycleId?: string): Promise<Record<string, unknown>> {
+    const path = cycleId
+      ? `/internal/rule-terms/settings?cycleId=${encodeURIComponent(cycleId)}`
+      : "/settings";
     const res = await fetchWithPolicy(
-      `${opts.identityUrl()}/settings`,
+      `${opts.identityUrl()}${path}`,
       { headers: { "x-user-id": userId } },
       { idempotent: true, fetchFn: opts.fetchFn },
     );
@@ -57,8 +63,8 @@ export function createUserSettingsReaders(opts: {
   };
   return {
     readWeekCalendar: calendar,
-    readPenaltySettings: async (userId) => {
-      const all = await values(userId);
+    readPenaltySettings: async (userId, cycleId) => {
+      const all = await values(userId, cycleId);
       return {
         needMode: pick(all, "penalty.need_overspend_mode"),
         overspendPercent: pick(all, "penalty.overspend_percent"),
@@ -74,16 +80,28 @@ export function createUserSettingsReaders(opts: {
         weeklyCapVnd: pick(all, "penalty.weekly_cap_vnd"),
       };
     },
-    readContractSettings: async (userId) => {
-      const all = await values(userId);
+    applyPendingTerms: async (userId, cycleId) => {
+      const res = await fetchWithPolicy(
+        `${opts.identityUrl()}/internal/rule-terms/apply`,
+        {
+          method: "POST",
+          headers: { "x-user-id": userId, "content-type": "application/json" },
+          body: JSON.stringify({ cycleId }),
+        },
+        { idempotent: true, fetchFn: opts.fetchFn },
+      );
+      if (!res.ok) throw new Error(`pending terms not applied (${res.status})`);
+    },
+    readContractSettings: async (userId, cycleId) => {
+      const all = await values(userId, cycleId);
       return {
         thresholds: pick(all, "fault.thresholds"),
         weeklyCapVnd: pick(all, "penalty.weekly_cap_vnd"),
         unlock: pick(all, "contract.penalty_savings_unlock"),
       };
     },
-    readRewardSettings: async (userId) => {
-      const all = await values(userId);
+    readRewardSettings: async (userId, _at, cycleId) => {
+      const all = await values(userId, cycleId);
       return {
         cleanStreakDays: pick(all, "reward.clean_streak_days"),
         unlockAmountVnd: pick(all, "reward.unlock_amount_vnd"),

@@ -1,3 +1,4 @@
+import { ruleContextOf } from "./rule-context";
 import { randomUUID } from "node:crypto";
 import type { AppConfig } from "@my-wife/config";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -700,6 +701,14 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
           : {}),
       },
     };
+  });
+  // Internal (not behind the gateway): identity reads it for the rule terms of a cycle (ADR 0127).
+  app.get("/internal/rule-context", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    return { ok: true, data: ruleContextOf(await store.find(userId)) };
   });
   // Read route for the budget page; the response schema is `BudgetOverviewResponse` (ADR 0012).
   app.get("/budget/overview", async (req, reply) => {

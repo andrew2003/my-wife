@@ -5,6 +5,7 @@ import { createPersistentStores } from "./drizzle-store";
 import { createGoogleSignInFromEnv } from "./google-sign-in";
 import { migrate } from "./migrate";
 import { createSetupChecks } from "./setup-checks";
+import { createRuleContextReader, createSignedTermsReader } from "./rule-terms";
 import { createSignedCycleLockReader } from "./signed-cycle-lock";
 
 const config = loadConfig(process.env);
@@ -29,6 +30,12 @@ const app = await createApp(config, {
     ingestUrl: () => serviceUrl("INGEST_URL", "ingest"),
   }),
   signedCycleLock: createSignedCycleLockReader({
+    rulesUrl: () => serviceUrl("RULES_URL", "rules"),
+  }),
+  ruleContext: createRuleContextReader({
+    budgetUrl: () => serviceUrl("BUDGET_URL", "budget"),
+  }),
+  signedTerms: createSignedTermsReader({
     rulesUrl: () => serviceUrl("RULES_URL", "rules"),
   }),
   webUrl: process.env.WEB_URL,

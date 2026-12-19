@@ -31,6 +31,8 @@ import {
   StartSessionResponseSchema,
   StopSessionRequestSchema,
   StopSessionResponseSchema,
+  RuleTermsResponseSchema,
+  UpdateRuleTermRequestSchema,
   AppleConnectRequestSchema,
   AppleConnectResponseSchema,
   BankAccountListResponseSchema,
@@ -482,6 +484,21 @@ const pausedSession = {
   },
 };
 
+const ruleTermsView = {
+  cycle: "current",
+  cycleId: "22222222-2222-4222-8222-222222222222",
+  signed: true,
+  terms: {
+    tiers: [{ points: 3, amountVnd: 50000 }],
+    weeklyCapVnd: 200000,
+    withdrawalExtraPercent: 10,
+    cleanStreakDays: 14,
+    rewardAmountVnd: 200000,
+    deductionOrder: ["44444444-4444-4444-8444-444444444444"],
+    unlock: { kind: "maturity_date", date: "2027-03-31" },
+  },
+};
+
 const WEB_ROUTES: WebRoute[] = [
   // gateway and identity
   r("GET", "/api/me", "gateway", SessionResponseSchema, sessionData),
@@ -507,6 +524,26 @@ const WEB_ROUTES: WebRoute[] = [
     ],
   },
   r("GET", "/api/settings/time-zone-switch", "identity"),
+  r("GET", "/api/settings/rule-terms", "identity", RuleTermsResponseSchema, ruleTermsView),
+  r("GET", "/api/settings/rule-terms?cycle=next", "identity", RuleTermsResponseSchema, {
+    ...ruleTermsView,
+    cycle: "next",
+    signed: false,
+  }),
+  {
+    ...r("PUT", "/api/settings/rule-terms", "identity", RuleTermsResponseSchema, {
+      ...ruleTermsView,
+      cycle: "next",
+      signed: false,
+    }),
+    request: { schema: UpdateRuleTermRequestSchema, body: { term: "cleanStreakDays", value: 21 } },
+    errors: [
+      { status: 400, error: { code: "identity.invalid_setting" } },
+      { status: 404, error: { code: "identity.no_next_draft" } },
+      { status: 409, error: { code: "identity.signed_cycle_locked" } },
+      { status: 503, error: { code: "identity.terms_unavailable" } },
+    ],
+  },
   r("GET", "/api/sender-map", "identity", BankSenderMapResponseSchema, { entries: [] }),
   r("GET", "/api/consents", "identity", ConsentListResponseSchema, { consents: [] }),
   {
