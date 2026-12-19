@@ -41,7 +41,7 @@ const render = (over: Partial<SettingsViewProps> = {}) =>
   renderToStaticMarkup(h(SettingsView, { ...base, ...over }));
 
 describe("section menu", () => {
-  it("is a nav named Settings sections with the h1 and eight buttons in order", () => {
+  it("is a nav named Settings sections with the h1 and nine buttons in order", () => {
     const html = render();
     expect(html).toContain(`<nav aria-label="${en["settings.menu.label"]}"`);
     expect(html).toContain(`<h1 class="settings-title">${en["settings.title"]}</h1>`);
@@ -50,7 +50,7 @@ describe("section menu", () => {
     );
     expect(positions.every((p) => p > 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-    expect(html.match(/settings-menu-item/g)).toHaveLength(8);
+    expect(html.match(/settings-menu-item/g)).toHaveLength(9);
   });
   it("marks only the open section with aria-current=page", () => {
     for (const id of SETTINGS_SECTIONS) {
@@ -259,5 +259,13 @@ describe("wiring", () => {
     const keys = Object.keys(en).filter((k) => k.startsWith("settings."));
     expect(keys.length).toBeGreaterThan(50);
     for (const key of keys) expect(vi, key).toHaveProperty([key]);
+  });
+});
+
+describe("memory section", () => {
+  it("shows the node it is given and no coming-soon text", () => {
+    const html = render({ section: "memory", memory: h("p", null, "MEMORY NODE") });
+    expect(html).toContain("MEMORY NODE");
+    expect(html).not.toContain(en["settings.coming_soon"]);
   });
 });

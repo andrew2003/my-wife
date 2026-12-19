@@ -23,6 +23,7 @@ import {
 import { DEFAULT_MODE, type Mode, type Skin } from "../lib/theme";
 import { useArt } from "./art-context";
 import { CommandsScreen } from "./commands-screen";
+import { MemoryScreen } from "./memory-screen";
 import {
   SettingsView,
   type SettingsActions,
@@ -195,6 +196,7 @@ export function SettingsScreen({
       artAvailable={art.available}
       mode={mode}
       commands={<CommandsScreen locale={locale} />}
+      memory={<MemoryScreen locale={locale} />}
       actions={actions}
     />
   );

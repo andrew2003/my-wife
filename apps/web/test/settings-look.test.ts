@@ -25,7 +25,7 @@ const ok = (data: unknown) =>
   Promise.resolve(new Response(JSON.stringify({ ok: true, data }), { status: 200 }));
 
 describe("settings sections", () => {
-  it("lists the eight canvas sections in order", () => {
+  it("lists the nine sections in order", () => {
     expect(SETTINGS_SECTIONS).toEqual([
       "look",
       "expr",
@@ -33,6 +33,7 @@ describe("settings sections", () => {
       "time",
       "contract",
       "model",
+      "memory",
       "channels",
       "privacy",
     ]);

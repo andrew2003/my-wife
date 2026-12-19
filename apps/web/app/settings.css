@@ -630,3 +630,80 @@
   border-radius: 50%;
   background: var(--mw-color-knob);
 }
+
+/* Memory rows (parity): locked field is tinted with no border, an open one is white with a border. */
+.memory-row {
+  align-items: center;
+}
+.memory-row .mw-row-fields {
+  flex: 1 1 320px;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.memory-fact {
+  flex: 1 1 0;
+  height: auto;
+  min-height: var(--mw-touch-min);
+  padding-top: 10px;
+  padding-bottom: 10px;
+  box-sizing: border-box;
+  resize: none;
+  field-sizing: content;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border-color: transparent;
+  background: var(--mw-color-soft);
+}
+.memory-fact:disabled {
+  border-color: transparent;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-text);
+  opacity: 1;
+}
+.memory-fact:enabled {
+  border: 1px solid var(--mw-color-border);
+  background: var(--mw-color-surface);
+}
+.memory-row .cmd-chip {
+  flex: 0 0 150px;
+  text-align: center;
+  white-space: nowrap;
+}
+.memory-date {
+  flex: 0 0 92px;
+  font-size: 12px;
+  color: var(--mw-color-muted);
+  white-space: nowrap;
+  text-align: right;
+}
+.memory-row .mw-row-actions {
+  flex: 0 0 auto;
+}
+.memory-row .mw-button {
+  min-height: var(--mw-touch-min);
+  padding: 0 18px;
+  border-radius: 999px;
+  font: 600 13px var(--mw-font-ui);
+}
+.memory-row .mw-button-danger {
+  color: var(--mw-late-ink);
+  border-color: var(--mw-color-border);
+}
+@media (max-width: 600px) {
+  .memory-row .mw-row-fields {
+    flex-wrap: wrap;
+  }
+  .memory-fact {
+    flex: 1 1 100%;
+  }
+  .memory-row .cmd-chip {
+    flex: 0 1 auto;
+  }
+  .memory-date {
+    flex: 1 1 auto;
+  }
+  .memory-row .mw-row-actions {
+    flex: 1 1 100%;
+  }
+}
