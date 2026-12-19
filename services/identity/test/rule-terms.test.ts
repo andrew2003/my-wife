@@ -533,6 +533,37 @@ describe("the signed complete order once its cycle is current", () => {
     expect((await s.terms("next")).terms.deductionOrder).toEqual([C2, C1, C3]);
   });
 
+  it("keeps an order written for a later draft while due and grown values are applied", async () => {
+    const s = await withDraft("added");
+    await chooseOrder(s, [A2, A1]);
+    await s.write("cleanStreakDays", 21);
+    const opened = s.context.next!;
+    const later = {
+      cycleId: AFTER,
+      sequence: 6,
+      wants: wantsOf([
+        [C1, A1],
+        [C2, A2],
+        [C3, A3],
+      ]),
+    };
+    Object.assign(s.context.categoryOrigins, { [C1]: A1, [C2]: A2, [C3]: A3 });
+    s.context.next = later;
+    expect((await s.write("deductionOrder", [C3, C1, C2])).statusCode).toBe(200);
+
+    s.signed[NEXT] = {
+      ...SIGNED,
+      terms: { ...SIGNED.terms!, cleanStreakDays: 21, wantDeductionOrder: [B2, B1, B3] },
+    };
+    s.context.current = opened;
+    await s.apply(NEXT);
+
+    const stored = await s.store.getSettingOverrides("u1");
+    expect(stored["reward.clean_streak_days"]).toBe(21);
+    expect(stored["penalty.want_deduction_order"]).toEqual([B2, B1, B3]);
+    expect((await s.terms("next")).terms.deductionOrder).toEqual([C3, C1, C2]);
+  });
+
   it.each([
     ["no order was chosen", [], [B2, B1, B3]],
     ["nothing was added", [A2, A1], [B2, B1]],

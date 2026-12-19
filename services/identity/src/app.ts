@@ -683,8 +683,9 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       if (keys.length === 0) return [];
       const signedWith = signingValues(live, pending, current, sources.context);
       const rest = { ...pending };
+      // Only what was due is taken: a grown order may sit next to one written for a later draft.
+      for (const [key] of due) delete rest[key];
       const changes = keys.flatMap((key) => {
-        delete rest[key];
         const value = signedSettingValue(signed, key) ?? signedWith[key];
         if (JSON.stringify(live[key]) === JSON.stringify(value)) return [];
         return [{ key, value, audit: auditOf(userId, key, live[key], value) }];
