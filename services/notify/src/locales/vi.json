@@ -31,7 +31,7 @@
   "commands.desc.stressed": "Cho em biết anh đang căng thẳng.",
   "commands.desc.angry": "Cho em biết anh đang giận.",
   "commands.desc.reason": "Nêu lý do cho việc bị lỡ.",
-  "notify.todo_digest": "Bạn có {count} việc cần làm. Mở danh sách Việc cần làm để xem.",
+  "notify.todo_digest": "Anh yêu ơi, anh còn {count} việc cần xử lý trên web nha.",
   "notify.discord.command_link": "Lấy mã sáu chữ số để liên kết cuộc trò chuyện này.",
   "notify.discord.link_code": "Mã liên kết của bạn là {code}. Hãy nhập mã này vào ứng dụng trong vài phút. Đừng chia sẻ cho ai.",
   "notify.discord.command_photo": "Gửi một ảnh, ví dụ ảnh thức dậy.",

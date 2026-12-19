@@ -1,7 +1,9 @@
 import { loadConfig, servicePort } from "@my-wife/config";
-import type { EventEnvelope } from "@my-wife/contracts";
+import type { EventEnvelope, OutboundMessage } from "@my-wife/contracts";
 import { connectNats, createDb, subject } from "@my-wife/service-kit";
 import { createDrizzleActionItemStore } from "./action-items/drizzle-action-item-store";
+import { buildTodoDigestMessage } from "./action-items/digest-message";
+import { createActionItemDigestRunner } from "./action-items/digest-runner";
 import { createActionItemService } from "./action-items/action-item-service";
 import { createApp, SERVICE_NAME } from "./app";
 import { createDrizzleChannelStores } from "./channels/drizzle-channel-store";
@@ -19,13 +21,14 @@ const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const secretKey = channelSecretKey(config.secretsMasterKey);
 const database = secretKey ? createDb(config.databaseUrl) : undefined;
 if (database) await migrate(database.db);
-// Delivery is deferred: main.ts has no dispatcher or persistent store yet, so the digest
-// is not sent from here; the dispatcher accepts `runActionItemDigest` once it is built.
+// The digest is sent through the app (inbox and linked chat), which is built after the service.
+let deliverDigest: (userId: string, message: OutboundMessage) => Promise<void> = async () => {};
 const actionItems = createActionItemService({
   store: database && createDrizzleActionItemStore(database.db),
   now: () => new Date(),
   settings: { get: async () => ({}) },
-  sendDigest: async () => {},
+  sendDigest: async (userId, items) =>
+    deliverDigest(userId, buildTodoDigestMessage(userId, items, config.uiLanguage, new Date())),
 });
 const channels =
   secretKey && database
@@ -61,6 +64,7 @@ const app = await createApp(config, {
   questionStore,
   ...channels,
 });
+deliverDigest = app.deliverOutbound;
 if (!channels) app.log.warn("SECRETS_MASTER_KEY is not set; chat channels are disabled");
 if (!push) app.log.warn("web push is not configured; push routes answer notify.push_unavailable");
 const consumer = await startNotifyConsumer({
@@ -79,12 +83,31 @@ const questionExpiry = questionStore
       log: app.log,
     })
   : undefined;
+// Sends the action item digest at the morning and evening digest times; needs the table to find
+// the users, so only with the database.
+const digestRunner = createActionItemDigestRunner({
+  now: () => new Date(),
+  userIds: () => actionItems.userIds(),
+  settings: { get: async () => ({}) },
+  runDigest: (userId) => actionItems.runDigest(userId),
+});
+const digestJob = database
+  ? startQuestionExpiryScheduler({
+      queue: "notify-action-item-digest",
+      schedulerId: "action-item-digest",
+      redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
+      keyPrefix: config.natsSubjectPrefix,
+      run: () => digestRunner.run(),
+      now: () => new Date(),
+      log: app.log,
+    })
+  : undefined;
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     consumer.stop();
-    void (questionExpiry?.stop() ?? Promise.resolve())
+    void Promise.all([questionExpiry?.stop(), digestJob?.stop()])
       .then(() => consumer.done)
       .then(() => app.close())
       .then(() => nats.drain())

@@ -13,10 +13,12 @@ import {
   type CommandDefinition,
   EVENT_SCHEMA_VERSION,
   type EventEnvelope,
+  type OutboundMessage,
 } from "@my-wife/contracts";
 import type { ActionItemService } from "./action-items/action-item-service";
 import { suggestCommands } from "./commands/menu";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
+import { markMessagedOnDelivery } from "./action-items/messaged-on-delivery";
 import { inboxKey, InMemoryInbox, type Inbox, type InboxEntry } from "./dispatch/dispatcher";
 import {
   closeResolvedQuestion,
@@ -126,6 +128,15 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       // Thrown so the question is marked inbox only: no linked chat, or no chat channel wired.
       throw new Error("no linked chat channel");
     },
+    onDelivered: deps.actionItems && markMessagedOnDelivery(deps.actionItems),
+  });
+  // A bot message sent by notify itself (the action item digest): recorded in the inbox, then
+  // sent to the linked chat when there is one. Never throws for a missing chat.
+  app.decorate("deliverOutbound", async (userId: string, message: OutboundMessage) => {
+    await inbox.add(userId, { message, pendingDigest: false });
+    for (const bots of chatBots) {
+      if (await bots.deliver(userId, message)) return;
+    }
   });
   // A tap on a button of a linked chat answers the question; the first reply wins.
   for (const bots of chatBots) {
@@ -449,6 +460,8 @@ declare module "fastify" {
     /** Consumer of `ask.*`; creates the question once per question id. Wired by main.ts. */
     onAsk: (event: EventEnvelope) => Promise<void>;
     runQuestionExpiry: () => Promise<number>;
+    /** Records a notify bot message in the inbox and sends it to the linked chat, if any. */
+    deliverOutbound: (userId: string, message: OutboundMessage) => Promise<void>;
     /** Consumer of `anomaly.resolved`; closes the pending chat question. Wired by main.ts. */
     onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
   }

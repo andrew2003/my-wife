@@ -31,7 +31,7 @@
   "commands.desc.stressed": "Tell me you feel stressed.",
   "commands.desc.angry": "Tell me you feel angry.",
   "commands.desc.reason": "Give a reason for a miss.",
-  "notify.todo_digest": "You have {count} things to do. Open the To do list to see them.",
+  "notify.todo_digest": "Honey, you still have {count} things to handle on the site.",
   "notify.discord.command_link": "Get the six-digit code that links this chat.",
   "notify.discord.link_code": "Your link code is {code}. Type it in the app within a few minutes. Do not share it.",
   "notify.discord.command_photo": "Send a photo, for example your wake-up photo.",

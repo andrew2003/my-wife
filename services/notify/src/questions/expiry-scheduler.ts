@@ -19,6 +19,9 @@ export interface QuestionExpirySchedulerOptions {
   run: (now: Date) => Promise<unknown>;
   now: () => Date;
   tickMs?: number;
+  /** Queue and job names; default to the question expiry sweep, so another sweep can reuse this. */
+  queue?: string;
+  schedulerId?: string;
   log: { error: (details: object, message: string) => void };
 }
 
@@ -45,10 +48,11 @@ export function startQuestionExpiryScheduler(opts: QuestionExpirySchedulerOption
     if (!reported) opts.log.error({ err }, "question expiry scheduler failed");
     reported = true;
   };
-  const queue = new Queue(QUEUE, shared);
+  const queueName = opts.queue ?? QUEUE;
+  const queue = new Queue(queueName, shared);
   queue.on("error", report);
   const worker = new Worker(
-    QUEUE,
+    queueName,
     async () => {
       await opts.run(opts.now());
       reported = false;
@@ -63,7 +67,7 @@ export function startQuestionExpiryScheduler(opts: QuestionExpirySchedulerOption
     registering = true;
     queue
       .upsertJobScheduler(
-        SCHEDULER_ID,
+        opts.schedulerId ?? SCHEDULER_ID,
         { every: opts.tickMs ?? DEFAULT_TICK_MS },
         { name: "run", opts: { removeOnComplete: true, removeOnFail: true } },
       )

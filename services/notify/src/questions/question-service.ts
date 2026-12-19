@@ -58,6 +58,8 @@ export interface QuestionServiceDeps {
   defaultLocale: Locale;
   publish: (event: PublishedEvent) => Promise<void>;
   deliver: (userId: string, message: OutboundMessage, question: Question) => Promise<void>;
+  /** Called after the question reached the chat (not when it is kept for the web inbox only). */
+  onDelivered?: (userId: string, message: OutboundMessage) => Promise<void>;
 }
 
 const OPEN_STATES: QuestionState[] = ["delivered", "delivered_inbox_only"];
@@ -115,11 +117,14 @@ export class QuestionService {
       locale: this.deps.defaultLocale,
       sourceService: publisher,
       isWakeUp: false,
+      ...(ask.actionItem ? { actionItem: ask.actionItem } : {}),
       createdAt: this.deps.clock.now().toISOString(),
     };
     try {
       await this.deps.deliver(event.userId, message, question);
       await this.deps.store.transition(question.id, ["created"], "delivered");
+      // A failing hook must not turn a delivered question into an inbox-only one.
+      await this.deps.onDelivered?.(event.userId, message).catch(() => {});
     } catch {
       // Chat delivery failed: the question stays usable from the web inbox.
       await this.deps.store.transition(question.id, ["created"], "delivered_inbox_only");
