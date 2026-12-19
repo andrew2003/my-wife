@@ -11,7 +11,9 @@ import type { CreateApp, ServiceDeps } from "@my-wife/service-kit";
 import { createApp as ai } from "@my-wife/ai";
 import {
   createApp as budget,
+  createReceiptReader,
   createReceiptStateReader,
+  createRejectionCheck,
   createSettingsReader as createBudgetSettingsReader,
   createWeekFaultReader,
   type BudgetDeps,
@@ -400,6 +402,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       if (name === "budget") {
         // Identity starts before budget, so its URL is known here (as in budget's main.ts).
         const stored = createBudgetSettingsReader({ identityUrl: urls.identity });
+        const ingestReader = {
+          get ingestUrl() {
+            return urls.ingest;
+          },
+        };
         const withPublish: BudgetDeps = {
           ...deps,
           readSettings: opts.budget?.readSettings ?? stored,
@@ -407,13 +414,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           readWeekFaults:
             opts.budget?.readWeekFaults ?? createWeekFaultReader({ rulesUrl: () => urls.rules }),
           // Ingest starts after budget; its URL is read per request, as the booking reads it.
-          readReceiptState:
-            opts.budget?.readReceiptState ??
-            createReceiptStateReader({
-              get ingestUrl() {
-                return urls.ingest;
-              },
-            }),
+          readReceipt: opts.budget?.readReceipt ?? createReceiptReader(ingestReader),
+          isReceiptRejected: opts.budget?.isReceiptRejected ?? createRejectionCheck(ingestReader),
+          readReceiptState: opts.budget?.readReceiptState ?? createReceiptStateReader(ingestReader),
           publish: publishVia(opts.budget?.publish),
         };
         deps = withPublish;
