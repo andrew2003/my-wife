@@ -47,6 +47,8 @@ const SENTENCES: Record<string, Sentence> = {
   budget: budgetSentence,
   // To do artboard: a fixed sentence, it needs no facts.
   todo: (_facts, locale) => renderMessage({ key: "ai.remark.todo", params: {} }, locale),
+  // Messages artboard: a fixed sentence, it needs no facts.
+  inbox: (_facts, locale) => renderMessage({ key: "ai.remark.inbox", params: {} }, locale),
   // Schedule artboard: tasks today and the block after the running one.
   schedule: (facts, locale) => {
     const count = facts.tasksToday;

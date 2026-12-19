@@ -160,3 +160,19 @@ describe("demo remark provider, to do screen", () => {
     expect(data).toEqual({ text, source: "model" });
   });
 });
+
+describe("demo remark provider, inbox screen", () => {
+  it.each([
+    [
+      "en",
+      "Just message me naturally, as you would talk to your wife. Tasks, spending, schedule questions, I understand them all.",
+    ],
+    [
+      "vi",
+      "Anh cứ nhắn tự nhiên như nói chuyện với vợ. Ghi việc, ghi chi tiêu, hỏi lịch, em hiểu hết.",
+    ],
+  ])("answers the inbox screen in %s with the canvas sentence", async (locale, text) => {
+    const data = await ask({ screen: "inbox", facts: {}, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+});
