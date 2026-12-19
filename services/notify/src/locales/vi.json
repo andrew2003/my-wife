@@ -37,5 +37,8 @@
   "notify.discord.command_photo": "Gửi một ảnh, ví dụ ảnh thức dậy.",
   "notify.discord.option_file": "Ảnh cần gửi.",
   "notify.discord.not_linked": "Cuộc trò chuyện này chưa được liên kết. Hãy dùng lệnh link rồi nhập mã vào ứng dụng.",
-  "notify.discord.received": "Đã nhận."
+  "notify.discord.received": "Đã nhận.",
+  "notify.thread.user": "{text}",
+  "notify.thread.reply": "{text}",
+  "notify.thread.answer_confirmed": "Xong rồi, em ghi {value} nha."
 }

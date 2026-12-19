@@ -28,6 +28,8 @@ export interface InboxEntry {
   message: OutboundMessage;
   /** Held for a digest and not yet batched into one. */
   pendingDigest: boolean;
+  /** Set for a user message or a bot reply of the thread (ADR 0117). */
+  thread?: { author: "bot" | "user"; text: string; origin: "web" | "telegram" | "discord" | null };
 }
 
 /** Every message of every class is recorded here, even if chat delivery fails. */
