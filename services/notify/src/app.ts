@@ -21,6 +21,7 @@ import {
   type OutboundMessage,
 } from "@my-wife/contracts";
 import { topicOf } from "./topic";
+import { answeredFacts } from "./questions/answered";
 import { optionLabel } from "./i18n";
 import type { ActionItemService } from "./action-items/action-item-service";
 import { suggestCommands } from "./commands/menu";
@@ -203,11 +204,12 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         answer: { value, channel: origin },
       });
       const record = await questionStore.get(questionId);
-      const option = record?.question.options.find((o) => o.value === value);
-      const label = option ? optionLabel(option, config.uiLanguage) : value;
-      const topic = topicOf({
-        sourceService: record?.question.sourceService ?? "notify",
-      } as OutboundMessage);
+      const { label, topic } = answeredFacts(record?.question, value, config.uiLanguage);
+      const entries = await inbox.list(userId);
+      const asked = entries.find((e) => e.message.id === `${QUESTION_MESSAGE_PREFIX}${questionId}`);
+      const amount = asked?.message.message.params?.amountVnd;
+      const amountParams: Record<string, number> =
+        typeof amount === "number" ? { amountVnd: amount } : {};
       const at = Date.parse(answeredAt);
       const stamp = Number.isNaN(at) ? new Date() : new Date(at);
       const id = randomUUID();
@@ -225,7 +227,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         text: "",
         createdAt: new Date(stamp.getTime() + 1).toISOString(),
         key: "notify.thread.answer_confirmed",
-        params: { value, label },
+        params: { value, label, ...amountParams },
         topic,
       });
     },

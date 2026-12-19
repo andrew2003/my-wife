@@ -14,8 +14,23 @@ const USER = "demo-user";
 const QID = "22222222-2222-4222-8222-222222222222";
 const NOW = new Date("2026-12-01T00:00:00.000Z");
 
-async function setup() {
+async function setup(withAmount = false) {
   const questionStore = new InMemoryQuestionStore();
+  const memory = new InMemoryInbox();
+  if (withAmount) {
+    await memory.add(USER, {
+      pendingDigest: false,
+      message: {
+        id: `question-${QID}`,
+        class: "question",
+        message: { key: "notify.question.budget_category", params: { amountVnd: 40000 } },
+        locale: "en",
+        sourceService: "budget",
+        isWakeUp: false,
+        createdAt: NOW.toISOString(),
+      },
+    });
+  }
   await questionStore.create({
     userId: USER,
     question: {
@@ -28,7 +43,7 @@ async function setup() {
     },
   });
   const app = createApp(config, {
-    inbox: new InMemoryInbox(),
+    inbox: memory,
     questionStore,
     now: () => NOW,
     publish: async () => {},
@@ -156,5 +171,19 @@ describe("answering a quick reply", () => {
       params: { value: "food", label: "Eating" },
       topic: "money",
     });
+  });
+
+  it("carries the amount of the ask in the confirmation when the ask had one", async () => {
+    const app = await setup(true);
+    await app.inject({
+      method: "POST",
+      url: "/questions/answer",
+      headers: { "x-user-id": USER },
+      payload: { questionId: QID, value: "food" },
+    });
+    const body = await inbox(app);
+    if (!body.ok) throw new Error("expected ok");
+    const confirm = body.data.items.find((i) => i.messageKey === "notify.thread.answer_confirmed");
+    expect(confirm).toMatchObject({ params: { value: "food", label: "Eating", amountVnd: 40000 } });
   });
 });
