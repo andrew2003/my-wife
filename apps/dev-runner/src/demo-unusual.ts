@@ -59,6 +59,41 @@ export async function seedDemoTemplateReceipt(deps: {
 }
 
 /**
+ * Ingest's copy of the open unknown receipt (MW-414): the unusual list opens it by id, so ingest
+ * must know the mail. It keeps the facts budget holds for the same receipt, parsed, never waiting
+ * for a confirmation of its own. Idempotent.
+ */
+export async function seedDemoUnknownReceipt(deps: {
+  store: MemoryIngestStore;
+  userId: string;
+  record: BudgetRecord;
+  now: Date;
+}): Promise<void> {
+  const { store, userId, record, now } = deps;
+  const anomaly = record.anomalies.find((a) => a.kind === "unknown_receipt");
+  if (!anomaly || (await store.findById(anomaly.receiptId))) return;
+  const facts = anomaly.receipt;
+  const amount = facts.amountVnd.toLocaleString("en-US");
+  await store.save({
+    id: anomaly.receiptId,
+    userId,
+    state: "parsed",
+    messageId: null,
+    sender: null,
+    sizeBytes: 0,
+    receivedAt: now.toISOString(),
+    dkimResult: "pass",
+    source: "llm",
+    bankTransactionRef: facts.bankTransactionRef,
+    fields: { ...facts, currency: "VND" },
+    mail: {
+      subject: "Demo bank notice",
+      body: `Amount: -${amount} VND\nRef: ${facts.bankTransactionRef}\nTime: ${facts.occurredAt}`,
+    },
+  });
+}
+
+/**
  * Submits the two balances of the demo's weekly balance check to the running budget service, so
  * the check opens the missing receipt row (MW-493). The gap lives in the memory of the service.
  */
