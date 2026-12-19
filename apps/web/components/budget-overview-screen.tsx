@@ -18,9 +18,9 @@ import { budgetTabUrl, parseTxRange, type TxRange } from "../lib/budget-transact
 import { clearRemarkFacts, publishRemarkFacts } from "../lib/companion-facts";
 import type { Locale } from "../lib/i18n";
 import type { Mode } from "../lib/theme";
-import { AnomalyListScreen } from "./anomaly-list-screen";
 import { BudgetHistoryScreen } from "./budget-history-screen";
 import { BudgetPenaltiesScreen } from "./budget-penalties-screen";
+import { BudgetUnusualScreen } from "./budget-unusual-screen";
 import { BudgetOverviewView, type OverviewStatus } from "./budget-overview-view";
 import { DebtsScreen } from "./debts-screen";
 
@@ -121,7 +121,7 @@ export function BudgetOverviewScreen({
             }}
           />
         ),
-        unusual: <AnomalyListScreen locale={locale} />,
+        unusual: <BudgetUnusualScreen locale={locale} />,
         penalties: <BudgetPenaltiesScreen locale={locale} />,
         debts: <DebtsScreen locale={locale} />,
       }}

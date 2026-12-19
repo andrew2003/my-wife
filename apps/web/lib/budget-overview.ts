@@ -46,7 +46,7 @@ export async function loadAnomalies(doFetch: FetchLike = fetch): Promise<Anomali
 }
 
 /** Reads the budget overview through the gateway, whatever the cycle state. */
-async function readOverview(doFetch: FetchLike): Promise<OverviewResult> {
+export async function readOverview(doFetch: FetchLike): Promise<OverviewResult> {
   try {
     const res = await doFetch("/api/budget/overview", { cache: "no-store" });
     if (res.status === 404) return { status: "empty" };
