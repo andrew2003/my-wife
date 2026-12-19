@@ -104,6 +104,27 @@ export const MemorySchema = z.object({
   source: z.enum(["user_answer", "tool_call", "user_edit"]),
   createdAt: IsoDateTimeSchema,
 });
+export type Memory = z.infer<typeof MemorySchema>;
+
+/** `GET /memories`: confirmed facts only, newest first, with the limit the editor enforces. */
+export const ListMemoriesResponseSchema = okOrError(
+  z.object({
+    memories: z.array(MemorySchema),
+    limits: z.object({ maxFactLength: z.number().int().positive() }),
+  }),
+);
+
+/**
+ * `PUT /memories/:id`: replaces the fact text. The service sets `source` to `user_edit` and keeps
+ * `createdAt`. Errors: `ai.memory_blank`, `ai.memory_too_long`, `ai.memory_duplicate` and
+ * `ai.memory_not_found`.
+ */
+export const UpdateMemoryRequestSchema = z.object({ fact: z.string() });
+export const UpdateMemoryResponseSchema = okOrError(z.object({ memory: MemorySchema }));
+
+/** `DELETE /memories/:id`; error `ai.memory_not_found`. */
+export const DeleteMemoryResponseSchema = okOrError(z.object({}));
+
 export const PersonaSchema = z.object({
   version: z.number().int().positive(),
   voice: z.string(),
