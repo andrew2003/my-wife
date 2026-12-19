@@ -281,6 +281,7 @@ describe("wake photo flow", () => {
       ["2026-11-23T23:02:00.000Z", {}, true],
       ["2026-11-23T23:02:00.000Z", { "routine.wake_grace_minutes": 1 }, false],
       ["2026-11-23T23:02:00.000Z", { "routine.wake_grace_minutes": 2 }, true],
+      ["2026-11-23T23:02:59.000Z", { "routine.wake_grace_minutes": 2 }, false],
     ];
     for (const [sentAt, settings, expected] of cases) {
       const { app, photo, graded } = await setup(settings);

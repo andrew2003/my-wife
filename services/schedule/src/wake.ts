@@ -376,6 +376,11 @@ function localTime(iso: string, zone: string): string {
   }).format(new Date(iso));
 }
 
+/** True when the photo came within the grace, compared in milliseconds (no flooring). */
+export function isWithinGrace(wakeAt: string, receivedAt: string, graceMinutes: number): boolean {
+  return Date.parse(receivedAt) - Date.parse(wakeAt) <= graceMinutes * MINUTE_MS;
+}
+
 export interface WakeView {
   challengeId: string;
   state: WakeChallengeState;
@@ -420,6 +425,6 @@ export async function viewWakeToday(
     messageKey: c.challengeKey,
     params: c.challengeParams ?? {},
     expiresAt: c.windowEndsAt,
-    onTime: minutesLate === null ? null : minutesLate <= grace,
+    onTime: passed ? isWithinGrace(c.wakeAt, c.receivedAt as string, grace) : null,
   };
 }
