@@ -33,5 +33,14 @@
   "budget.plan_check.bank_account_missing": "Chưa có tài khoản ngân hàng nào.",
   "budget.plan_check.penalty_savings_account_missing": "Chưa có tài khoản “Tiết kiệm phạt” để nhận tiền phạt.",
   "budget.plan_check.account_mail_unconfirmed": "“{account}” chưa thiết lập email báo giao dịch, nên em chưa đối chiếu được biên lai của tài khoản này.",
+  "budget.plan_check.penalty_tiers_missing": "Chưa có mức phạt nào.",
+  "budget.plan_check.penalty_tier_points_invalid": "Mức phạt {tier} cần ít nhất 1 điểm lỗi.",
+  "budget.plan_check.penalty_tier_amount_invalid": "Mức phạt {tier} cần số tiền lớn hơn 0.",
+  "budget.plan_check.penalty_tier_points_not_ascending": "Mức phạt {tier} phải nhiều điểm hơn mức {previous}.",
+  "budget.plan_check.penalty_tier_amount_descending": "Mức phạt {tier} có số tiền thấp hơn mức {previous}.",
+  "budget.plan_check.weekly_cap_zero": "Trần phạt tuần đang bằng 0.",
+  "budget.plan_check.reward_streak_invalid": "Chuỗi ngày sạch lỗi để nhận thưởng cần ít nhất 1 ngày.",
+  "budget.plan_check.reward_amount_zero": "Số tiền thưởng đang bằng 0.",
+  "budget.plan_check.penalty_savings_unlock_missing": "Tiền tiết kiệm phạt chưa có điều kiện mở khóa.",
   "budget.sheet.new_category": "Hạng mục mới"
 }

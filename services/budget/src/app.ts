@@ -83,7 +83,8 @@ import {
   createUnknownSpendHandlers,
   type UnknownSpendDeps,
 } from "./unknown-spend";
-import { validatePlan } from "./plan-checks";
+import { validatePlan, validateRuleTerms } from "./plan-checks";
+import type { CheckedRuleTerms } from "./rule-terms-reader";
 import { buildPlannedTransferList, isPlanSigned, type BankDestination } from "./transfer-list";
 import {
   createOnboardingHandler,
@@ -111,6 +112,8 @@ export type BudgetDeps = ServiceDeps & {
   readWeekFaults?: (userId: string) => Promise<WeekFault[]>;
   /** Like `readSettings` but throws when identity cannot be read; used for the first draft. */
   readSetupSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
+  /** Rule terms of a cycle (identity, ADR 0127); without it the plan checks skip the rules. */
+  readRuleTerms?: (userId: string, cycle: "current" | "next") => Promise<CheckedRuleTerms>;
   publish?: (event: EventEnvelope) => void | Promise<void>;
   wishlistStore?: WishlistStore;
   weeklyMenuStore?: WeeklyMenuStore;
@@ -653,8 +656,16 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     const record = selector === "next" ? nextDraftView(found) : found;
     if (!record) return reply.code(404).send({ ok: false, error: { code: NO_NEXT_DRAFT } });
-    const checks = validatePlan(record);
-    return { ok: true, data: { ok: checks.ok, problems: checks.problems } };
+    const problems = validatePlan(record).problems;
+    if (deps.readRuleTerms) {
+      try {
+        problems.push(...validateRuleTerms(await deps.readRuleTerms(userId, selector)));
+      } catch (err) {
+        req.log.warn({ err: (err as Error).message }, "rule terms unavailable");
+        return reply.code(503).send({ ok: false, error: { code: "budget.terms_unavailable" } });
+      }
+    }
+    return { ok: true, data: { ok: problems.length === 0, problems } };
   });
   const publishPlan = createPlanPublisher({
     store,

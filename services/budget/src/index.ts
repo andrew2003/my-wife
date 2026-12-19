@@ -21,6 +21,7 @@ export { createFundingHandler, matchFunding, type FundingReceipt } from "./fundi
 export { createApp, SERVICE_NAME, type BudgetDeps } from "./app";
 export { createSettingsReader } from "./consumer";
 export { createWeekFaultReader, type WeekFault } from "./rules-reader";
+export { createRuleTermsReader, type CheckedRuleTerms } from "./rule-terms-reader";
 export { demoHistoryWeekFaults } from "./demo-seed";
 export { startUnknownDeadlineScheduler } from "./unknown-deadline-scheduler";
 export {

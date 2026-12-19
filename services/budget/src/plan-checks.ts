@@ -1,4 +1,5 @@
 import type { SampleBudgetRecord } from "./onboarding";
+import type { CheckedRuleTerms } from "./rule-terms-reader";
 import { RESERVED_SHORT_CODES } from "./transfer-codes";
 
 /** Every kind of problem the checks box can list (spec 60-web section 7). */
@@ -21,6 +22,15 @@ export const PLAN_PROBLEM_CODES = [
   "bank_account_missing",
   "penalty_savings_account_missing",
   "account_mail_unconfirmed",
+  "penalty_tiers_missing",
+  "penalty_tier_points_invalid",
+  "penalty_tier_amount_invalid",
+  "penalty_tier_points_not_ascending",
+  "penalty_tier_amount_descending",
+  "weekly_cap_zero",
+  "reward_streak_invalid",
+  "reward_amount_zero",
+  "penalty_savings_unlock_missing",
 ] as const;
 export type PlanProblemCode = (typeof PLAN_PROBLEM_CODES)[number];
 
@@ -181,7 +191,41 @@ export function validatePlan(
   }
   // Penalties are deducted only from want categories, so the rules need at least one.
   if (!record.categories.some((c) => c.priority === "want")) {
-    add("no_want_category", { tab: "rules", entityId: null, field: "wantDeductionOrder" });
+    add("no_want_category", { tab: "categories", entityId: null, field: "priority" });
   }
   return { ok: problems.length === 0, problems };
+}
+
+/** Pure: every problem of the rewards and penalties of a cycle, tier by tier first. */
+export function validateRuleTerms(terms: CheckedRuleTerms): PlanProblem[] {
+  const problems: PlanProblem[] = [];
+  const add = (code: PlanProblemCode, field: string, params: PlanProblem["params"] = {}) =>
+    problems.push({
+      code,
+      messageKey: `budget.plan_check.${code}`,
+      params,
+      link: { tab: "rules", entityId: null, field },
+    });
+  const atLeastOne = (n: number): boolean => Number.isSafeInteger(n) && n >= 1;
+
+  if (terms.tiers.length === 0) add("penalty_tiers_missing", "tiers");
+  terms.tiers.forEach((t, i) => {
+    // Rows are numbered from 1, as the sheet lists them.
+    const tier = i + 1;
+    if (!atLeastOne(t.points)) add("penalty_tier_points_invalid", "tiers", { tier });
+    if (!atLeastOne(t.amountVnd)) add("penalty_tier_amount_invalid", "tiers", { tier });
+    const before = terms.tiers[i - 1];
+    if (!before) return;
+    if (t.points <= before.points) {
+      add("penalty_tier_points_not_ascending", "tiers", { tier, previous: i });
+    }
+    if (t.amountVnd < before.amountVnd) {
+      add("penalty_tier_amount_descending", "tiers", { tier, previous: i });
+    }
+  });
+  if (!atLeastOne(terms.weeklyCapVnd)) add("weekly_cap_zero", "weeklyCapVnd");
+  if (!atLeastOne(terms.cleanStreakDays)) add("reward_streak_invalid", "cleanStreakDays");
+  if (!atLeastOne(terms.rewardAmountVnd)) add("reward_amount_zero", "rewardAmountVnd");
+  if (terms.unlock === null) add("penalty_savings_unlock_missing", "unlock");
+  return problems;
 }
