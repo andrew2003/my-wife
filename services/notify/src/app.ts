@@ -125,7 +125,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         id: entry.id,
         class: "reply",
         message: {
-          key: entry.key ?? (entry.author === "user" ? "notify.thread.user" : "notify.thread.reply"),
+          key:
+            entry.key ?? (entry.author === "user" ? "notify.thread.user" : "notify.thread.reply"),
           params: entry.params ?? {},
         },
         locale: config.uiLanguage,
@@ -162,6 +163,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       throw new Error("no linked chat channel");
     },
     onDelivered: deps.actionItems && markMessagedOnDelivery(deps.actionItems),
+    logError: (err) => app.log.error({ err }, "could not record an answer in the thread"),
     // The answer is the user's message in the thread; the owner's confirmation is the reply.
     onAnswered: async ({ userId, value, answeredAt, origin }) => {
       const at = Date.parse(answeredAt);
