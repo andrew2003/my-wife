@@ -75,7 +75,8 @@ export function sameReceipt(
  * or its sending leg, not an unknown expense). A leg only waiting for its pair still shows.
  */
 export function unbookedHeldReceipts(
-  record: Pick<SampleBudgetRecord, "heldReceipts" | "transactions" | "fundings" | "anomalies">,
+  record: Pick<SampleBudgetRecord, "heldReceipts" | "transactions" | "fundings" | "anomalies"> &
+    Partial<Pick<SampleBudgetRecord, "accounts">>,
 ): HeldReceipt[] {
   const rows = [
     ...record.transactions,
@@ -86,7 +87,33 @@ export function unbookedHeldReceipts(
       bankTransactionRef: a.receipt.bankTransactionRef,
     })),
   ];
-  return (record.heldReceipts ?? []).filter((h) => !rows.some((row) => sameReceipt(h, row)));
+  return (record.heldReceipts ?? []).filter(
+    (h) => !rows.some((row) => sameReceipt(h, row)) && !duplicatesBookedSpend(record, h),
+  );
+}
+
+/**
+ * Pure: whether a receipt the user confirmed repeats a purchase the ledger already holds: the
+ * same account, direction, amount and instant under another bank reference (MW-501). It is the
+ * same money, so it explains no extra gap and needs no further answer. An unconfirmed read is
+ * never dropped here, because the user has still to answer it.
+ */
+function duplicatesBookedSpend(
+  record: Pick<SampleBudgetRecord, "transactions"> & Partial<Pick<SampleBudgetRecord, "accounts">>,
+  held: HeldReceipt,
+): boolean {
+  const { facts } = held;
+  if (!held.confirmed || !facts) return false;
+  const hint = facts.bankAccountHint.trim().toUpperCase();
+  const account = record.accounts?.find((a) => a.code.toUpperCase() === hint);
+  if (!account) return false;
+  return record.transactions.some(
+    (t) =>
+      t.bankAccountId === account.id &&
+      t.direction === facts.direction &&
+      t.amountVnd === facts.amountVnd &&
+      Date.parse(t.occurredAt) === Date.parse(facts.occurredAt),
+  );
 }
 
 /**
@@ -118,7 +145,9 @@ export function createParsedReceiptKeeper(deps: { store: SampleBudgetStore; now:
       ...heldReceiptOf(record, payload.receiptId, at, facts),
       confirmed: true,
     };
-    const listed = unbookedHeldReceipts({ ...record, heldReceipts: [held] });
+    // Listed as an unconfirmed entry: a repeat of a booked purchase is still kept as confirmed.
+    const { confirmed: _confirmed, ...unconfirmed } = held;
+    const listed = unbookedHeldReceipts({ ...record, heldReceipts: [unconfirmed] });
     if (listed.length > 0) await deps.store.holdReceipt(event.userId, held, at);
   };
 }
