@@ -77,11 +77,10 @@ describe("memory view", () => {
     expect(html).toContain(en["memory.empty"]);
     expect(html).toContain("/remember");
   });
-  it("shows the alert line with Try again when a write failed", () => {
+  it("shows the alert line with the reason when a write is refused", () => {
     const html = render({ alert: "memory_duplicate" });
     expect(html).toContain('role="alert"');
     expect(html).toContain(en["memory.error.memory_duplicate"]);
-    expect(html).toContain(en["memory.retry"]);
   });
   it("uses the general sentence for an unknown refusal", () => {
     expect(render({ alert: "whatever" })).toContain(en["memory.error.failed"]);
