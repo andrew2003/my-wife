@@ -13,12 +13,18 @@ import {
   type DeliveryLog,
   type RedeliveryPolicy,
 } from "@my-wife/service-kit";
-import { RECEIPT_SUBJECT, RECEIPT_UNKNOWN_SUBJECT, TEST_READ_SUBJECT } from "./consumer";
+import {
+  RECEIPT_FAILED_SUBJECT,
+  RECEIPT_SUBJECT,
+  RECEIPT_UNKNOWN_SUBJECT,
+  TEST_READ_SUBJECT,
+} from "./consumer";
 
 export const RECEIPT_EVENT_TYPES = [
   RECEIPT_SUBJECT,
   TEST_READ_SUBJECT,
   RECEIPT_UNKNOWN_SUBJECT,
+  RECEIPT_FAILED_SUBJECT,
 ] as const;
 export type ReceiptEventType = (typeof RECEIPT_EVENT_TYPES)[number];
 

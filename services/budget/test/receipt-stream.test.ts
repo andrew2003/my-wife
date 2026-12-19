@@ -141,6 +141,7 @@ describe.skipIf(!url)("durable receipt events (NATS JetStream)", () => {
         "receipt.parsed": app.onReceiptParsed,
         "receipt.test_read": app.onTestRead,
         "receipt.unknown": app.onReceiptUnknown,
+        "receipt.failed": app.onReceiptFailed,
       },
     });
     let stopped = false;

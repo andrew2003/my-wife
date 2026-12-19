@@ -67,6 +67,7 @@ const receiptConsumers = await startReceiptConsumers({
     "receipt.parsed": requireBudget(ledger.store, app.onReceiptParsed),
     "receipt.test_read": app.onTestRead,
     "receipt.unknown": requireBudget(ledger.store, app.onReceiptUnknown),
+    "receipt.failed": requireBudget(ledger.store, app.onReceiptFailed),
   },
 });
 

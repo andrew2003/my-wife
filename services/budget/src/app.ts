@@ -22,7 +22,7 @@ import { createBankEventHandler } from "./bank-event-wiring";
 import { createDueCycleCloses } from "./cycle-close-job";
 import { createForeignCardHandler } from "./foreign-card";
 import { createPenaltySavingsWithdrawalHandler } from "./penalty-savings-withdrawal";
-import { createParsedReceiptKeeper } from "./held-receipts";
+import { createParsedReceiptKeeper, createReceiptFailedHandler } from "./held-receipts";
 import { createRefundTransferHandler } from "./refund-wiring";
 import { buildFundRequests, createContractSignedHandler, createCycleApprover } from "./approval";
 import { createFundingHandler } from "./funding";
@@ -297,6 +297,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     return { ok: true, data: await unknownDeadline.run(userId, now()) };
   });
   app.decorate("onReceiptUnknown", unknownSpend.onReceiptUnknown);
+  app.decorate("onReceiptFailed", createReceiptFailedHandler({ store, now }));
   app.decorate("onReplyReceived", async (event: EventEnvelope) => {
     if (!(await categoryReply(event))) await unknownSpend.onReplyReceived(event);
   });
@@ -1139,6 +1140,8 @@ declare module "fastify" {
     runUnknownDeadlines: (now: Date) => Promise<void>;
     /** Consumer of `receipt.unknown`; opens an anomaly and asks for a category. */
     onReceiptUnknown: (event: EventEnvelope) => Promise<void>;
+    /** Consumer of `receipt.failed`; lists the receipt for the user, with no amount. */
+    onReceiptFailed: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `notify.reply_received`; books the answered anomaly. */
     onReplyReceived: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `contract.signed`; records the contract the approval guard checks. */

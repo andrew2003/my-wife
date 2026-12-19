@@ -1170,6 +1170,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     if (existing) {
       // `receipt.parsed` after `receipt.unknown`: its facts are added or replace the read, once.
       const confirms = held.confirmed === true && !existing.confirmed;
+      if (held.failed && !existing.failed) existing.failed = true;
       if (!confirms && (existing.facts || !held.facts)) return;
       if (held.facts) existing.facts = held.facts;
       if (confirms) existing.confirmed = true;

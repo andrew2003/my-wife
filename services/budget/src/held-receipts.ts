@@ -20,6 +20,8 @@ export interface HeldReceipt {
    * Facts of an unknown receipt may be an undecided or rejected model read.
    */
   confirmed?: true;
+  /** Set when ingest used up its retries without readable facts (`receipt.failed`, #1001). */
+  failed?: true;
   /**
    * Short code of the category the receipt belongs to when its memo holds no transfer code. Only
    * the demo seed sets it (B-93); a transfer code in the memo wins over it.
@@ -149,5 +151,28 @@ export function createParsedReceiptKeeper(deps: { store: SampleBudgetStore; now:
     const { confirmed: _confirmed, ...unconfirmed } = held;
     const listed = unbookedHeldReceipts({ ...record, heldReceipts: [unconfirmed] });
     if (listed.length > 0) await deps.store.holdReceipt(event.userId, held, at);
+  };
+}
+
+/**
+ * Handles `receipt.failed`: ingest could not read or verify the receipt and its retries are used
+ * up. The receipt is kept with no facts, so the user sees an anomaly for it even without an
+ * amount. Nothing is booked, whatever the cycle state. Redelivery keeps one entry.
+ */
+export function createReceiptFailedHandler(deps: {
+  store: Pick<SampleBudgetStore, "find" | "holdReceipt">;
+  now: () => Date;
+}): (event: EventEnvelope) => Promise<void> {
+  return async (event) => {
+    if (event.type !== "receipt.failed") return;
+    const { payload } = event as EventEnvelope<"receipt.failed">;
+    const record = await deps.store.find(event.userId);
+    if (!record || record.testReceiptIds?.includes(payload.receiptId)) return;
+    const at = deps.now();
+    await deps.store.holdReceipt(
+      event.userId,
+      { ...heldReceiptOf(record, payload.receiptId, at), failed: true },
+      at,
+    );
   };
 }
