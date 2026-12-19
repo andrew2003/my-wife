@@ -6,7 +6,10 @@ import type { MessageTopic, OutboundMessage } from "@my-wife/contracts";
  * (tasks, timetable blocks, focus sessions) and digests are tasks, budget, ingest and rules
  * are money, everything else is `other`.
  */
-export function topicOf(message: OutboundMessage): MessageTopic {
+export function topicOf(
+  message: Pick<OutboundMessage, "sourceService"> &
+    Partial<Pick<OutboundMessage, "topic" | "isWakeUp" | "class">>,
+): MessageTopic {
   if (message.topic) return message.topic;
   if (message.isWakeUp) return "routine";
   if (message.class === "digest") return "task";

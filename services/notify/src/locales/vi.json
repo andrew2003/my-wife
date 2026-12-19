@@ -40,5 +40,5 @@
   "notify.discord.received": "Đã nhận.",
   "notify.thread.user": "{text}",
   "notify.thread.reply": "{text}",
-  "notify.thread.answer_confirmed": "Xong rồi, em ghi {value} nha."
+  "notify.thread.answer_confirmed": "Xong rồi, em ghi {label} nha."
 }
