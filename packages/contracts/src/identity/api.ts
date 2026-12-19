@@ -3,12 +3,15 @@ import {
   ApiErrorSchema,
   ConsentKindSchema,
   IdSchema,
+  IsoDateSchema,
   IsoDateTimeSchema,
   LocaleSchema,
+  NonNegativeVndSchema,
   okOrError,
 } from "../common";
 import { SaveLlmKeyRequestSchema } from "../ai/api";
 import { SettingKeySchema } from "../settings/registry";
+import { PenaltyThresholdSchema } from "../rules/entities";
 import { RuleChangeDirectionSchema } from "../rules/enums";
 import {
   AuditLogEntrySchema,
@@ -169,3 +172,56 @@ export const GoogleCallbackQuerySchema = z
     message: "code or error is required",
   });
 export type GoogleCallbackQuery = z.infer<typeof GoogleCallbackQuerySchema>;
+
+/** The cycle whose rule terms are read: the current one or the drafted next one. */
+export const RuleTermsCycleSchema = z.enum(["current", "next"]);
+export type RuleTermsCycle = z.infer<typeof RuleTermsCycleSchema>;
+
+/** A date or a goal; the `end_of_first_cycle_after_trial` default is always resolved. */
+export const RuleTermsUnlockSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("maturity_date"), date: IsoDateSchema }),
+  z.object({ kind: z.literal("goal"), amountVnd: z.number().int().positive() }),
+]);
+export type RuleTermsUnlock = z.infer<typeof RuleTermsUnlockSchema>;
+
+export const RuleTermsSchema = z.object({
+  tiers: z.array(PenaltyThresholdSchema),
+  weeklyCapVnd: NonNegativeVndSchema,
+  withdrawalExtraPercent: z.number().int().min(0).max(100),
+  cleanStreakDays: z.number().int().positive(),
+  rewardAmountVnd: NonNegativeVndSchema,
+  /** `want` category ids of the cycle read, in the order penalties are deducted from them. */
+  deductionOrder: z.array(IdSchema),
+  /** Null only when no unlock date can be resolved. */
+  unlock: RuleTermsUnlockSchema.nullable(),
+});
+export type RuleTerms = z.infer<typeof RuleTermsSchema>;
+
+/**
+ * `GET /settings/rule-terms?cycle=current|next`: the signed values of a signed cycle, otherwise the
+ * values its signature would store. `cycleId` is null when no cycle exists yet.
+ */
+export const RuleTermsViewSchema = z.object({
+  cycle: RuleTermsCycleSchema,
+  cycleId: IdSchema.nullable(),
+  signed: z.boolean(),
+  terms: RuleTermsSchema,
+});
+export type RuleTermsView = z.infer<typeof RuleTermsViewSchema>;
+export const RuleTermsResponseSchema = okOrError(RuleTermsViewSchema);
+
+/**
+ * `PUT /settings/rule-terms`: writes one term of the drafted next cycle. The running cycle does
+ * not change. Answers the next cycle's terms.
+ */
+export const UpdateRuleTermRequestSchema = z.discriminatedUnion("term", [
+  z.object({ term: z.literal("tiers"), value: z.array(PenaltyThresholdSchema) }),
+  z.object({ term: z.literal("weeklyCapVnd"), value: NonNegativeVndSchema }),
+  z.object({ term: z.literal("withdrawalExtraPercent"), value: z.number().int().min(0).max(100) }),
+  z.object({ term: z.literal("cleanStreakDays"), value: z.number().int().positive() }),
+  z.object({ term: z.literal("rewardAmountVnd"), value: NonNegativeVndSchema }),
+  z.object({ term: z.literal("deductionOrder"), value: z.array(IdSchema) }),
+  z.object({ term: z.literal("unlock"), value: RuleTermsUnlockSchema }),
+]);
+export type UpdateRuleTermRequest = z.infer<typeof UpdateRuleTermRequestSchema>;
+export type RuleTermName = UpdateRuleTermRequest["term"];

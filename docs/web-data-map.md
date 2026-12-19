@@ -756,6 +756,7 @@ Not re-checked yet; rows as mapped at `7c6da6d`.
 | Unlock condition of the penalty savings fund | none (not a setting key; held by budget and the contract) | `CommitmentContractSchema.summary.penaltySavingsUnlock` read only | budget, rules | R for edit (gap B-28) |
 | "Try: how many fault points?" calculator | none | none | rules | R (gap B-29); the web may not compute a penalty |
 | Checks box: problems of the rules tab | `GET /api/budget/plan/checks` | local `PlanChecks` | budget | C (gap B-79) |
+| Rule terms of the viewed cycle (signed values, or what signing would store) and edits of the next cycle (#1330, replaces `/api/settings` for these rows) | `GET /api/settings/rule-terms?cycle=current\|next`, `PUT /api/settings/rule-terms` | `RuleTermsResponseSchema`, `UpdateRuleTermRequestSchema` | identity | OK |
 | Draft and sign the next cycle | `POST /api/budget/cycles/next-draft`, `POST /api/contracts/sign` | next-draft request and response local; `SignContractRequestSchema` | budget, rules | C, OK |
 
 ## Routines (`/routines`)

@@ -71,6 +71,7 @@ const SYNC_RETURN_PATH = "/sync/link/google/callback";
 /** Admin API (spec 50): owned by identity, needs role admin. */
 const ADMIN_PREFIXES = ["/admin"];
 const BUDGET_PREFIXES = ["/budget"];
+const INTERNAL_PREFIXES = ["/internal"];
 /** Paths owned by the rules service (contracts, penalties, faults and appeals). */
 const RULES_PREFIXES = ["/contracts", "/penalties", "/faults", "/appeals", "/rewards"];
 
@@ -128,6 +129,7 @@ function cookiePair(header: string | undefined, name: string): string | undefine
 }
 
 const CLEARED_SESSION_COOKIE = `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
+const notFound = { ok: false, error: { code: "gateway.not_found" } } as const;
 const unauthorized = { ok: false, error: { code: "gateway.unauthorized" } } as const;
 const forbidden = { ok: false, error: { code: "gateway.forbidden" } } as const;
 const freshRequired = { ok: false, error: { code: "gateway.fresh_session_required" } } as const;
@@ -185,6 +187,8 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
     const path = rawPath.replace(/^\/api/, "") || "/";
     const normalized = normalizePath(path);
     if (normalized === undefined) return reply.code(400).send(badRequest);
+    // Service-to-service routes are never reachable through the gateway.
+    if (isUnder(normalized.key, INTERNAL_PREFIXES)) return reply.code(404).send(notFound);
     const suffix = query ? `?${query}` : "";
     const send = async (res: Response) => {
       const text = await res.text();

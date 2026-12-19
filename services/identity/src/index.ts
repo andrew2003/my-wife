@@ -22,3 +22,4 @@ export {
   type GoogleSignIn,
 } from "./google-sign-in";
 export * from "./signed-cycle-lock";
+export * from "./rule-terms";

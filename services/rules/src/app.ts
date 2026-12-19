@@ -19,6 +19,7 @@ import {
 import { nextWeekStart, type Weekday } from "./rule-change";
 import {
   buildContractSummary,
+  isPlaceholderSummary,
   createContractService,
   InMemoryContractStore,
   type ContractSettings,
@@ -117,7 +118,12 @@ export type RulesDeps = ServiceDeps & {
   publish?: (event: EventEnvelope) => void | Promise<void>;
   contractStore?: ContractStore;
   /** Tiers, weekly cap and unlock setting recorded at signing; registry defaults when absent. */
-  readContractSettings?: (userId: string) => Promise<ContractSettings>;
+  readContractSettings?: (userId: string, cycleId?: string) => Promise<ContractSettings>;
+  /**
+   * Makes the values written for a signed cycle the settings in force (identity, ADR 0127).
+   * Identity does nothing unless that cycle is signed and current, so it is safe to repeat.
+   */
+  applyPendingTerms?: (userId: string, cycleId: string) => Promise<void>;
   /** The default unlock date of penalty savings (budget); unrecorded when absent. */
   readDefaultSavingsUnlock?: (
     userId: string,
@@ -126,7 +132,7 @@ export type RulesDeps = ServiceDeps & {
   trialStore?: TrialStore;
   penaltyStore?: PenaltyStore;
   /** Reads the user's penalty settings (identity `GET /settings`); registry defaults when absent. */
-  readPenaltySettings?: (userId: string) => Promise<PenaltySettings>;
+  readPenaltySettings?: (userId: string, cycleId?: string) => Promise<PenaltySettings>;
   faultStore?: FaultStore;
   /** Whether the bus still holds an event published up to then; absent without a bus in between. */
   reasonsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
@@ -155,7 +161,7 @@ export type RulesDeps = ServiceDeps & {
   /** Clean-week reward results (one per user and week); in memory when absent. */
   rewardStore?: RewardStore;
   /** Reward streak, amount and target in force; registry defaults when absent. */
-  readRewardSettings?: (userId: string, at: Date) => Promise<RewardSettings>;
+  readRewardSettings?: (userId: string, at: Date, cycleId?: string) => Promise<RewardSettings>;
   /** Reads the user's trial settings (identity `GET /settings`); registry defaults when absent. */
   readTrialSettings?: (userId: string) => Promise<TrialSettings>;
   cycleContractStore?: CycleContractStore;
@@ -207,8 +213,8 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     store: contractStore,
     publish: deps.publish,
     now: deps.now ?? (() => new Date()),
-    buildSummary: async (userId) => {
-      const settings = (await deps.readContractSettings?.(userId)) ?? {
+    buildSummary: async (userId, cycleId) => {
+      const settings = (await deps.readContractSettings?.(userId, cycleId)) ?? {
         thresholds: SETTINGS["fault.thresholds"].default,
         weeklyCapVnd: SETTINGS["penalty.weekly_cap_vnd"].default,
         unlock: SETTINGS["contract.penalty_savings_unlock"].default,
@@ -222,8 +228,10 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     },
     buildTerms: async (userId, cycleId) => {
       const now = (deps.now ?? (() => new Date()))();
-      const penalty = (await deps.readPenaltySettings?.(userId)) ?? DEFAULT_PENALTY_SETTINGS;
-      const reward = (await deps.readRewardSettings?.(userId, now)) ?? DEFAULT_REWARD_SETTINGS;
+      const penalty =
+        (await deps.readPenaltySettings?.(userId, cycleId)) ?? DEFAULT_PENALTY_SETTINGS;
+      const reward =
+        (await deps.readRewardSettings?.(userId, now, cycleId)) ?? DEFAULT_REWARD_SETTINGS;
       // The length of the cycle being signed; the setting only shapes cycles drafted later.
       // Signing does not depend on this read: without it the setting stands in.
       const drafted = await deps.readSignedCycleWeeks?.(userId, cycleId).catch((err: unknown) => {
@@ -883,6 +891,8 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     const payload = parsed.data.payload as EventPayload<"cycle.opened">;
     const { cycleId, firstDay } = payload;
     await cycleContracts.onCycleOpened(parsed.data.userId, { cycleId, firstDay });
+    // A failure redelivers the event; both steps are safe to repeat.
+    await deps.applyPendingTerms?.(parsed.data.userId, cycleId);
     return { ok: true, data: { cycleId } };
   });
 
@@ -915,6 +925,20 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     return { ok: true, data: { locked: await cycleContracts.signedRulesLocked(userId) } };
   });
 
+  // Internal (not behind the gateway): what a signed cycle is computed with (ADR 0127).
+  app.get("/internal/signed-terms", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+    }
+    const { cycleId } = req.query as { cycleId?: string };
+    const contract = cycleId ? await contractStore.findSigned(userId, cycleId) : undefined;
+    if (!contract || isPlaceholderSummary(contract.summary)) return { ok: true, data: null };
+    const { thresholds, weeklyCapVnd, penaltySavingsUnlock } = contract.summary;
+    const terms = (await contractStore.findTerms(userId, contract.cycleId)) ?? null;
+    return { ok: true, data: { thresholds, weeklyCapVnd, penaltySavingsUnlock, terms } };
+  });
+
   app.post("/contracts/sign", async (req, reply) => {
     const userId = req.headers["x-user-id"];
     if (typeof userId !== "string" || userId === "") {
@@ -925,6 +949,13 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
     const { contract } = await contracts.sign(userId, body.data.cycleId);
+    // The signature stands without this; `cycle.opened` or a repeated sign applies it again.
+    await deps.applyPendingTerms?.(userId, body.data.cycleId).catch((err: unknown) => {
+      app.log.warn(
+        { err: err instanceof Error ? err.message : "unknown" },
+        "pending terms not applied",
+      );
+    });
     return { ok: true, data: { contract } };
   });
   return app;

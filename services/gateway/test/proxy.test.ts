@@ -655,3 +655,16 @@ describe("gateway logs", () => {
     expect(all).not.toContain("STATE123");
   });
 });
+
+describe("internal routes", () => {
+  it.each([
+    ["GET", "/api/internal/users"],
+    ["GET", "/api/Internal/rule-terms/settings?cycleId=x"],
+    ["POST", "/api/internal/rule-terms/apply"],
+  ] as const)("answers 404 to %s %s without calling a service", async (method, url) => {
+    const { app, calls } = setup();
+    const res = await app.inject({ method, url, cookies: { [SESSION_COOKIE]: "good" } });
+    expect(res.statusCode).toBe(404);
+    expect(calls).toEqual([]);
+  });
+});
