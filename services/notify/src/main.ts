@@ -6,6 +6,7 @@ import { buildTodoDigestMessage } from "./action-items/digest-message";
 import { createActionItemDigestRunner } from "./action-items/digest-runner";
 import { createActionItemService } from "./action-items/action-item-service";
 import { createApp, SERVICE_NAME } from "./app";
+import { createAiCommandSource } from "./commands/ai-source";
 import { createDrizzleChannelStores } from "./channels/drizzle-channel-store";
 import { channelSecretKey, createChannelServices, webhookBaseUrl } from "./channels/wiring";
 import { startNotifyConsumer } from "./consumer";
@@ -62,6 +63,9 @@ const app = await createApp(config, {
   push,
   publish,
   questionStore,
+  commandSource: createAiCommandSource(
+    () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
+  ),
   ...channels,
 });
 deliverDigest = app.deliverOutbound;

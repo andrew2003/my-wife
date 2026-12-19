@@ -1,10 +1,11 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import type { CommandDefinition } from "@my-wife/contracts";
+import { CommandSuggestResponseSchema, type CommandDefinition } from "@my-wife/contracts";
 import { createApp } from "../src/app";
 import { createDiscordChannel } from "../src/channels/discord";
 import { createTelegramChannel } from "../src/channels/telegram";
+import { createAiCommandSource } from "../src/commands/ai-source";
 import { menuEntries, registerCommandMenus, suggestCommands } from "../src/commands/menu";
 
 const def = (id: string, over: Partial<CommandDefinition> = {}): CommandDefinition => ({
@@ -135,8 +136,29 @@ describe("in-app autocomplete", () => {
       headers: { "x-user-id": "u1" },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json().data.items.map((i: { name: string }) => i.name)).toEqual(["task"]);
+    expect(CommandSuggestResponseSchema.parse(res.json()).data.items.map((i) => i.name)).toEqual([
+      "task",
+    ]);
     const anon = await app.inject({ method: "GET", url: "/commands/suggest?q=%2F" });
     expect(anon.statusCode).toBe(401);
+  });
+});
+
+describe("createAiCommandSource (B-106)", () => {
+  it("reads the user's definitions from the ai service over REST", async () => {
+    const seen: { url: string; user: string | null }[] = [];
+    const fetcher = (async (url: string, init?: { headers?: Record<string, string> }) => {
+      seen.push({ url, user: init?.headers?.["x-user-id"] ?? null });
+      return new Response(JSON.stringify({ ok: true, data: { commands: DEFS } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const source = createAiCommandSource(() => "http://ai", fetcher);
+    const defs = await source("u1");
+    expect(defs.map((d) => d.name)).toEqual(["task", "today", "spend", "tea"]);
+    expect(seen).toEqual([{ url: "http://ai/commands/definitions", user: "u1" }]);
+  });
+
+  it("answers an empty list when ai is down", async () => {
+    const fetcher = (async () => new Response("no", { status: 503 })) as unknown as typeof fetch;
+    expect(await createAiCommandSource(() => "http://ai", fetcher)("u1")).toEqual([]);
   });
 });

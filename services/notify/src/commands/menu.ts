@@ -1,4 +1,4 @@
-import type { ChatChannel, CommandDefinition, CommandMenuEntry, Locale } from "@my-wife/contracts";
+import type { ChatChannel, CommandSuggestion, CommandDefinition, CommandMenuEntry, Locale } from "@my-wife/contracts";
 import { renderMessage } from "../i18n";
 
 /** Telegram allows 256 characters per menu description (the contract limit). */
@@ -52,12 +52,7 @@ export async function registerCommandMenus(
   }
 }
 
-export interface CommandSuggestion {
-  name: string;
-  /** The alias the typed prefix matched, when it was not the primary name. */
-  matchedAs?: string;
-  description: string;
-}
+export type { CommandSuggestion };
 
 /**
  * Suggestions for the in-app chat input. Only a bare `/prefix` (no space yet) suggests; names and
