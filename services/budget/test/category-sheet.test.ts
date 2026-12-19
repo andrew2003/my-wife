@@ -339,6 +339,26 @@ describe("POST /budget/sheet/categories", () => {
     expect(audits).toHaveLength(2);
   });
 
+  it.each<[string, string, string]>([
+    ["the user's locale vi", "?locale=vi", "Hạng mục mới"],
+    ["the user's locale en", "?locale=en", "New category"],
+    ["the server language without one", "", "New category"],
+    ["the server language for an unknown one", "?locale=fr", "New category"],
+  ])("names an added category in %s", async (_n, query, name) => {
+    const { store } = await onboarded();
+    const english = { ...config, uiLanguage: "en" as const };
+    const app = await createApp(english, { store, now: () => NOW });
+    const res = await app.inject({
+      method: "POST",
+      url: `/budget/sheet/categories${query}`,
+      headers,
+      payload: { action: "add" },
+    });
+    expect(res.statusCode).toBe(200);
+    const id = res.json().data.stored as string;
+    expect((await store.find("u1"))!.categories.find((c) => c.id === id)!.name).toBe(name);
+  });
+
   it("spread splits the remaining total and the sum then matches", async () => {
     const { store, record } = await onboarded((r) => {
       r.categories[0]!.cycleLimitVnd = 0;

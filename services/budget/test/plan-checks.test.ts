@@ -131,6 +131,17 @@ describe("validatePlan", () => {
       expected: [{ code: "week_limit_zero", tab: "cycle", field: "weekLimitsVnd" }],
     },
     {
+      // The BudgetSheet artboard lists the unallocated total before the weeks without a limit.
+      name: "a week at zero and money left unallocated",
+      mutate: (r) => {
+        r.plan!.weekLimitsVnd[0]! = 0;
+      },
+      expected: [
+        { code: "week_limits_below_total", tab: "cycle", field: "weekLimitsVnd" },
+        { code: "week_limit_zero", tab: "cycle", field: "weekLimitsVnd" },
+      ],
+    },
+    {
       name: "a category at zero",
       mutate: (r) => {
         r.plan!.totalVnd -= r.categories[1]!.cycleLimitVnd;

@@ -74,7 +74,6 @@ export function validatePlan(
     const weekLink = { tab: "cycle", entityId: null, field: "weekLimitsVnd" } as const;
     plan.weekLimitsVnd.forEach((v, i) => {
       if (!validVnd(v)) add("invalid_amount", weekLink, { week: i + 1 });
-      else if (v === 0) add("week_limit_zero", weekLink, { week: i + 1 });
     });
     // The weeks must add up exactly to the cycle total (spec 60-web section 7, ADR 0103).
     const weeksTotal = sum(plan.weekLimitsVnd);
@@ -88,6 +87,10 @@ export function validatePlan(
         },
       );
     }
+    // After the sum, as the BudgetSheet artboard lists them.
+    plan.weekLimitsVnd.forEach((v, i) => {
+      if (v === 0) add("week_limit_zero", weekLink, { week: i + 1 });
+    });
     const categoriesTotal = sum(record.categories.map((c) => c.cycleLimitVnd));
     if (categoriesTotal !== plan.totalVnd) {
       add(

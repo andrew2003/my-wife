@@ -948,7 +948,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     const outcome = applyCategoryWrite(record, parsed.data, {
       roundingVnd: rounding,
       newId: randomUUID,
-      newName: t("budget.sheet.new_category", config.uiLanguage),
+      // The web says which language the user reads; the server language is only the fallback.
+      newName: t("budget.sheet.new_category", parseLocale(req.query) ?? config.uiLanguage),
     });
     if (outcome.status === "not_found") {
       return reply.code(404).send({ ok: false, error: { code: "budget.category_not_found" } });
@@ -1156,4 +1157,10 @@ declare module "fastify" {
     /** Consumer of `week.planned`; publishes the approved planned items of the week. */
     onWeekPlanned: (event: EventEnvelope) => Promise<void>;
   }
+}
+
+/** The `locale` query value of a request, when it names a supported language. */
+function parseLocale(query: unknown): "vi" | "en" | undefined {
+  const locale = (query as { locale?: unknown }).locale;
+  return locale === "vi" || locale === "en" ? locale : undefined;
 }
