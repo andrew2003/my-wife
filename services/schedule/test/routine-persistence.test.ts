@@ -16,27 +16,35 @@ const NEXT_WEEK = "2026-11-29T17:00:00.000Z";
 
 /** Durable rows that outlive the app; JSON round trips stand in for the database. */
 function fakeBackend() {
-  const users = new Map<string, { defs: Map<string, string>; changes: Map<string, string> }>();
-  const of = (u: string) => {
-    let rows = users.get(u);
-    if (!rows) users.set(u, (rows = { defs: new Map(), changes: new Map() }));
-    return rows;
-  };
-  const state = { failWrites: false };
-  const write = async (op: () => void) => {
-    await new Promise((resolve) => setImmediate(resolve));
-    if (state.failWrites) throw new Error("database_down");
-    op();
-  };
+  type User = { defs: Map<string, string>; changes: Map<string, string> };
+  const users = new Map<string, User>();
+  const of = (u: string): User => users.get(u) ?? { defs: new Map(), changes: new Map() };
+  /** `failAt`: the nth write from now fails (1 is the next one), once. */
+  const state = { failAt: 0, delayMs: 0 };
   const backend: RoutineBackend = {
     load: async (userId): Promise<RoutineRows> => ({
       defs: [...of(userId).defs.values()].map((v) => JSON.parse(v)),
       changes: [...of(userId).changes.values()].map((v) => JSON.parse(v)),
     }),
-    saveDef: (d) => write(() => void of(d.userId).defs.set(d.id, JSON.stringify(d))),
-    deleteDef: (u, id) => write(() => void of(u).defs.delete(id)),
-    saveChange: (c) => write(() => void of(c.userId).changes.set(c.routineId, JSON.stringify(c))),
-    deleteChange: (u, id) => write(() => void of(u).changes.delete(id)),
+    // All or nothing, like a transaction.
+    save: async (userId, writes) => {
+      await new Promise((resolve) => setTimeout(resolve, state.delayMs));
+      const next: User = {
+        defs: new Map(of(userId).defs),
+        changes: new Map(of(userId).changes),
+      };
+      for (const w of writes) {
+        if (state.failAt > 0 && --state.failAt === 0) {
+          throw new Error(`Failed query: insert into x params: ${userId},${JSON.stringify(w)}`);
+        }
+        if (w.type === "saveDef") next.defs.set(w.def.id, JSON.stringify(w.def));
+        else if (w.type === "deleteDef") next.defs.delete(w.id);
+        else if (w.type === "saveChange")
+          next.changes.set(w.change.routineId, JSON.stringify(w.change));
+        else next.changes.delete(w.routineId);
+      }
+      users.set(userId, next);
+    },
   };
   return { backend, state };
 }
@@ -155,12 +163,64 @@ describe("a failed write", () => {
     const { backend, state } = fakeBackend();
     const a = start(backend);
     await a.list();
-    state.failWrites = true;
+    state.failAt = 1;
     const res = await a.call("DELETE", "/routines/breakfast");
     expect(res.statusCode).toBe(500);
-    state.failWrites = false;
     expect((await a.list()).map((r) => r.id)).toContain("breakfast");
     expect((await a.call("DELETE", "/routines/breakfast")).statusCode).toBe(200);
     expect((await start(backend).list()).map((r) => r.id)).not.toContain("breakfast");
+  });
+
+  it("is never answered as a success while another request runs", async () => {
+    const { backend, state } = fakeBackend();
+    const a = start(backend);
+    await a.list();
+    state.delayMs = 5;
+    state.failAt = 1;
+    const [lost, other] = await Promise.all([
+      a.call("PUT", "/routines/lunch", { time: "12:15" }),
+      a.call("PUT", "/routines/dinner", { time: "19:00" }),
+    ]);
+    expect([lost.statusCode, other.statusCode]).toEqual([500, 200]);
+    const after = await start(backend).list();
+    expect(after.find((r) => r.id === "lunch")?.time).toBe("11:30");
+    expect(after.find((r) => r.id === "dinner")?.time).toBe("19:00");
+  });
+
+  it("does not leave a partial starter set", async () => {
+    const { backend, state } = fakeBackend();
+    const a = start(backend);
+    state.failAt = 3;
+    expect((await a.call("GET", "/routines")).statusCode).toBe(500);
+    expect((await backend.load("u1")).defs).toEqual([]);
+    expect(await a.list()).toHaveLength(5);
+    expect(await start(backend).list()).toHaveLength(5);
+  });
+
+  it("does not half save a cancellation, which can be retried", async () => {
+    const { backend, state } = fakeBackend();
+    const a = start(backend);
+    await a.list();
+    const id = await a.create("Run", "commit");
+    await a.call("DELETE", `/routines/${id}`);
+    const before = await backend.load("u1");
+    state.failAt = 2;
+    expect((await a.call("DELETE", `/routines/level-changes/${id}`)).statusCode).toBe(500);
+    expect(await backend.load("u1")).toEqual(before);
+    expect((await a.call("DELETE", `/routines/level-changes/${id}`)).statusCode).toBe(200);
+    expect((await start(backend, NEXT_WEEK).list()).map((r) => r.id)).toContain(id);
+  });
+
+  it("does not expose the query or its parameters", async () => {
+    const { backend, state } = fakeBackend();
+    const a = start(backend);
+    const errors: Error[] = [];
+    a.app.addHook("onError", async (_req, _reply, error) => void errors.push(error));
+    state.failAt = 1;
+    const res = await a.call("GET", "/routines");
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toContain("schedule.routines_save_failed");
+    const seen = res.body + errors.map((e) => `${e.stack}${JSON.stringify(e)}${e.cause}`).join("");
+    expect(seen).not.toMatch(/params|insert into|u1/);
   });
 });

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { loadConfig } from "@my-wife/config";
 import { createDb } from "@my-wife/service-kit";
+import { createDrizzleRoutineBackend } from "../src/drizzle-routines";
 import { createApp, createDrizzleRoutineStores, migrate } from "../src/index";
 
 const url = process.env.DATABASE_URL;
@@ -65,6 +66,31 @@ describe.skipIf(!url)("durable routines (PostgreSQL)", () => {
     expect((await b.call("DELETE", `/routines/level-changes/${own}`)).statusCode).toBe(200);
     expect(await b.ids(other)).toHaveLength(5);
     await b.stop();
+  });
+
+  it("saves the writes of one request in one transaction", async () => {
+    const handle = createDb(url!);
+    const backend = createDrizzleRoutineBackend(handle.db);
+    const def = (id: string, name: string) => ({
+      type: "saveDef" as const,
+      def: {
+        userId: other,
+        id,
+        kind: "custom" as const,
+        name,
+        time: "07:00",
+        leadMinutes: 0,
+        level: "track" as const,
+        commit: { method: "button" as const, graceMinutes: 1, faultWeight: 1 },
+      },
+    });
+    const before = await backend.load(other);
+    // jsonb rejects a zero character, so the second write fails after the first ran.
+    await expect(
+      backend.save(other, [def("custom_ok", "ok"), def("custom_bad", "\u0000")]),
+    ).rejects.toThrow();
+    expect(await backend.load(other)).toEqual(before);
+    await handle.close();
   });
 
   it("isolates rows by user with row-level security", async () => {

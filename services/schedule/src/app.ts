@@ -95,7 +95,7 @@ import {
   type RoutineDef,
   type RoutineDefStore,
 } from "./routine-defs";
-import type { RoutinePersistence } from "./routine-persistence";
+import type { RoutinePersistence, RoutineUnit } from "./routine-persistence";
 import { createMemoryHabitStore, runTaperingReview, type HabitStore } from "./routine-tapering";
 import {
   buildStarterRoutines,
@@ -747,16 +747,19 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   });
   const { routinePersistence } = deps;
   if (routinePersistence) {
-    const routineUser = (req: { url: string; headers: Parameters<typeof userOf>[0] }) =>
-      req.url.startsWith("/routines") ? userOf(req.headers) : undefined;
+    const units = new WeakMap<object, RoutineUnit>();
     app.addHook("preHandler", async (req) => {
-      const userId = routineUser(req);
-      if (userId) await routinePersistence.load(userId);
+      const userId = req.routeOptions.url?.startsWith("/routines")
+        ? userOf(req.headers)
+        : undefined;
+      if (userId) units.set(req, await routinePersistence.begin(userId));
     });
-    // No success is answered before the change is durable.
-    app.addHook("onSend", async (req, _reply, payload) => {
-      const userId = routineUser(req);
-      if (userId) await routinePersistence.flush(userId);
+    // No success is answered before the changes of this request are durable.
+    app.addHook("onSend", async (req, reply, payload) => {
+      const unit = units.get(req);
+      units.delete(req);
+      if (unit && reply.statusCode >= 500) unit.discard();
+      else await unit?.commit();
       return payload;
     });
   }

@@ -7,7 +7,11 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { bigserial, jsonb, primaryKey, text } from "drizzle-orm/pg-core";
 import { serviceSchema } from "@my-wife/service-kit";
 import type { RoutineDef } from "./routine-defs";
-import { createPersistentRoutineStores, type RoutineBackend } from "./routine-persistence";
+import {
+  createPersistentRoutineStores,
+  type RoutineBackend,
+  type RoutineWrite,
+} from "./routine-persistence";
 import type { LevelChange } from "./routines";
 
 const schedule = serviceSchema("schedule");
@@ -53,41 +57,43 @@ export function createDrizzleRoutineBackend(db: NodePgDatabase): RoutineBackend 
         const changes = await tx.select().from(levelChange).where(eq(levelChange.userId, userId));
         return { defs: defs.map((r) => r.data), changes: changes.map((r) => r.data) };
       }),
-    async saveDef(def) {
-      await asUser(def.userId, (tx) =>
-        tx
-          .insert(routineDef)
-          .values({ userId: def.userId, id: def.id, data: def })
-          .onConflictDoUpdate({
-            target: [routineDef.userId, routineDef.id],
-            set: { data: def },
-          }),
-      );
-    },
-    async deleteDef(userId, id) {
-      await asUser(userId, (tx) =>
-        tx.delete(routineDef).where(and(eq(routineDef.userId, userId), eq(routineDef.id, id))),
-      );
-    },
-    async saveChange(change) {
-      await asUser(change.userId, (tx) =>
-        tx
-          .insert(levelChange)
-          .values({ userId: change.userId, routineId: change.routineId, data: change })
-          .onConflictDoUpdate({
-            target: [levelChange.userId, levelChange.routineId],
-            set: { data: change },
-          }),
-      );
-    },
-    async deleteChange(userId, routineId) {
-      await asUser(userId, (tx) =>
-        tx
-          .delete(levelChange)
-          .where(and(eq(levelChange.userId, userId), eq(levelChange.routineId, routineId))),
-      );
-    },
+    save: (userId, writes) =>
+      asUser(userId, async (tx) => {
+        for (const write of writes) await apply(tx, userId, write);
+      }),
   };
+}
+
+async function apply(tx: Tx, userId: string, write: RoutineWrite): Promise<void> {
+  switch (write.type) {
+    case "saveDef":
+      await tx
+        .insert(routineDef)
+        .values({ userId, id: write.def.id, data: write.def })
+        .onConflictDoUpdate({
+          target: [routineDef.userId, routineDef.id],
+          set: { data: write.def },
+        });
+      return;
+    case "deleteDef":
+      await tx
+        .delete(routineDef)
+        .where(and(eq(routineDef.userId, userId), eq(routineDef.id, write.id)));
+      return;
+    case "saveChange":
+      await tx
+        .insert(levelChange)
+        .values({ userId, routineId: write.change.routineId, data: write.change })
+        .onConflictDoUpdate({
+          target: [levelChange.userId, levelChange.routineId],
+          set: { data: write.change },
+        });
+      return;
+    case "deleteChange":
+      await tx
+        .delete(levelChange)
+        .where(and(eq(levelChange.userId, userId), eq(levelChange.routineId, write.routineId)));
+  }
 }
 
 export const createDrizzleRoutineStores = (db: NodePgDatabase) =>
