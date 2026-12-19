@@ -9,6 +9,7 @@ import {
 import { matchWindowFromSettings } from "./refund-wiring";
 import { isInternalTransferPair, type PairLeg } from "./refunds";
 import { matchTransferCode } from "./transfer-codes";
+import { isSignedDraft } from "./signed-draft";
 
 export interface FundingReceipt {
   direction: "in" | "out";
@@ -70,6 +71,42 @@ export interface FundingDeps {
   publish: (event: EventEnvelope) => void | Promise<void>;
 }
 
+/** Publishes `cycle.opened` with a deterministic id and remembers that it went out. */
+export async function announceOpened(deps: FundingDeps, record: SampleBudgetRecord) {
+  const { cycle } = record;
+  await deps.publish({
+    id: `opened-${cycle.id}`,
+    type: "cycle.opened",
+    occurredAt: cycle.openedAt ?? deps.now().toISOString(),
+    userId: record.userId,
+    schemaVersion: 1,
+    payload: { cycleId: cycle.id, sequence: cycle.sequence, firstDay: cycle.firstDay },
+  } as EventEnvelope);
+  await deps.store.markOpenedAnnounced(record.userId);
+}
+
+/** Opens the `awaiting_funds` cycle once every account holds its amount, and announces it. */
+export async function openWhenFunded(deps: FundingDeps, userId: string): Promise<void> {
+  const record = await deps.store.find(userId);
+  if (record?.cycle.state !== "awaiting_funds") return;
+  const transfers = buildFundRequests({
+    sequence: record.cycle.sequence,
+    accounts: record.accounts,
+    categories: record.categories,
+  });
+  const timeZone = timeZoneFrom((await deps.readSettings?.(userId)) ?? {});
+  const result = await deps.store.openIfFunded(
+    userId,
+    record.cycle.id,
+    transfers,
+    deps.now(),
+    timeZone,
+  );
+  if (result !== "opened") return;
+  const opened = await deps.store.find(userId);
+  if (opened) await announceOpened(deps, opened);
+}
+
 /**
  * Handles `receipt.parsed` for an `awaiting_funds` cycle (spec 10 section 3). A receipt that
  * matches a fund request counts the account as funded; when every account is funded the cycle
@@ -78,19 +115,6 @@ export interface FundingDeps {
  * failed publish is retried on the next delivery, never by opening the cycle twice.
  */
 export function createFundingHandler(deps: FundingDeps) {
-  const announce = async (record: SampleBudgetRecord) => {
-    const { cycle } = record;
-    await deps.publish({
-      id: `opened-${cycle.id}`,
-      type: "cycle.opened",
-      occurredAt: cycle.openedAt ?? deps.now().toISOString(),
-      userId: record.userId,
-      schemaVersion: 1,
-      payload: { cycleId: cycle.id, sequence: cycle.sequence, firstDay: cycle.firstDay },
-    } as EventEnvelope);
-    await deps.store.markOpenedAnnounced(record.userId);
-  };
-
   /** A sending leg that was held before its funding arrived must not wait for another pair. */
   const dropHeldSource = async (userId: string, at: Date) => {
     const record = await deps.store.find(userId);
@@ -110,30 +134,20 @@ export function createFundingHandler(deps: FundingDeps) {
     }
   };
 
-  return async function onFundingReceipt(event: EventEnvelope): Promise<void> {
-    if (event.type !== "receipt.parsed") return;
-    const { payload } = event as EventEnvelope<"receipt.parsed">;
-    let record = await deps.store.find(event.userId);
-    if (!record) return;
-
-    if (record.cycle.state === "running" && record.cycle.openedAt && !record.openedAnnounced) {
-      await announce(record);
-      return;
-    }
-    if (record.cycle.state !== "awaiting_funds") return;
-
-    const transfers = buildFundRequests({
-      sequence: record.cycle.sequence,
-      accounts: record.accounts,
-      categories: record.categories,
-    });
+  const fund = async (
+    userId: string,
+    cycle: SampleBudgetRecord["cycle"],
+    categories: SampleBudgetRecord["categories"],
+    accounts: SampleBudgetRecord["accounts"],
+    payload: EventEnvelope<"receipt.parsed">["payload"],
+  ): Promise<boolean> => {
+    const transfers = buildFundRequests({ sequence: cycle.sequence, accounts, categories });
     const match = matchFunding(payload, transfers);
-    if (!match) return;
-
+    if (!match) return false;
     const at = deps.now();
     await deps.store.recordFunding(
-      event.userId,
-      record.cycle.id,
+      userId,
+      cycle.id,
       {
         bankAccountId: match.bankAccountId,
         bankTransactionRef: payload.bankTransactionRef,
@@ -146,17 +160,29 @@ export function createFundingHandler(deps: FundingDeps) {
       },
       at,
     );
-    await dropHeldSource(event.userId, at);
-    const timeZone = timeZoneFrom((await deps.readSettings?.(event.userId)) ?? {});
-    const result = await deps.store.openIfFunded(
-      event.userId,
-      record.cycle.id,
-      transfers,
-      at,
-      timeZone,
-    );
-    if (result !== "opened") return;
-    record = await deps.store.find(event.userId);
-    if (record) await announce(record);
+    await dropHeldSource(userId, at);
+    return true;
+  };
+
+  return async function onFundingReceipt(event: EventEnvelope): Promise<void> {
+    if (event.type !== "receipt.parsed") return;
+    const { payload } = event as EventEnvelope<"receipt.parsed">;
+    const record = await deps.store.find(event.userId);
+    if (!record) return;
+    const { cycle, nextDraft, accounts } = record;
+
+    if (cycle.state === "running" && cycle.openedAt && !record.openedAnnounced) {
+      await announceOpened(deps, record);
+    }
+    if (cycle.state === "awaiting_funds") {
+      if (await fund(event.userId, cycle, record.categories, accounts, payload)) {
+        await openWhenFunded(deps, event.userId);
+      }
+      return;
+    }
+    // Held for the signed next cycle; it opens nothing before that cycle is approved (Q-CB).
+    if (nextDraft && isSignedDraft(record, nextDraft.cycle)) {
+      await fund(event.userId, nextDraft.cycle, nextDraft.categories, accounts, payload);
+    }
   };
 }
