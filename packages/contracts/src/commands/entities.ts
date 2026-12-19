@@ -183,3 +183,23 @@ export const ListSystemCommandsResponseSchema = z.object({
   ok: z.literal(true),
   data: z.object({ commands: z.array(SystemCommandSchema) }),
 });
+
+/** `GET /commands/definitions` response of the ai service: the user's whole registry in order. */
+export const ListCommandDefinitionsResponseSchema = z.object({
+  ok: z.literal(true),
+  data: z.object({ commands: z.array(CommandDefinitionSchema) }),
+});
+
+/** One entry of the in-app chat autocomplete (`GET /commands/suggest` of notify). */
+export const CommandSuggestionSchema = z.object({
+  name: CommandNameSchema,
+  /** The alias the typed prefix matched, when it was not the primary name. */
+  matchedAs: CommandNameSchema.optional(),
+  description: z.string(),
+});
+export type CommandSuggestion = z.infer<typeof CommandSuggestionSchema>;
+
+export const CommandSuggestResponseSchema = z.object({
+  ok: z.literal(true),
+  data: z.object({ items: z.array(CommandSuggestionSchema) }),
+});
