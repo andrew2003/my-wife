@@ -12,6 +12,7 @@ const publish = async (event: { name: string; payload: unknown }) =>
 const keys = await openKeyStore(config.databaseUrl);
 const app = await createApp(config, {
   keyStore: keys.store,
+  memoryStore: keys.memories,
   nats,
   publish,
   seedSampleCommands: process.env.DEMO_LOGIN === "1",

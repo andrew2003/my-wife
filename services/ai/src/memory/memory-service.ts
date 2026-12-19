@@ -1,11 +1,11 @@
 import { aiEvents } from "@my-wife/contracts";
-import type { MemoryStore } from "./memory-store";
+import type { MemoryRecord, MemoryStore } from "./memory-store";
 import { extractExplicitFact, rememberTriggers } from "./triggers";
 
 export interface MemoryServiceOptions {
   store: MemoryStore;
   publish: (event: {
-    name: "memory.created" | "memory.deleted";
+    name: "memory.created" | "memory.updated" | "memory.deleted";
     payload: unknown;
   }) => Promise<void>;
   /** Max memories placed in the context for this user (`ai.memory_retrieval_top_k`). */
@@ -58,6 +58,49 @@ export class MemoryService {
   async recallSummaries(userId: string): Promise<string[]> {
     const rows = (await this.options.store.list(userId)).filter((r) => r.source === "summary");
     return rows.slice(0, await this.options.topK(userId)).map((r) => r.fact);
+  }
+
+  /** Confirmed facts for the memory editor, newest first. */
+  async listConfirmed(userId: string): Promise<MemoryRecord[]> {
+    return (await this.options.store.list(userId)).filter(
+      (r) => r.source !== "model_proposal" && r.source !== "summary",
+    );
+  }
+
+  /** The longest fact the editor accepts. */
+  get maxFactLength(): number {
+    return this.options.maxFactLength;
+  }
+
+  /**
+   * The user edits one confirmed fact: source becomes `user_edit`, `createdAt` stays. Blank,
+   * oversized and duplicate (another confirmed fact) texts are refused.
+   */
+  async edit(
+    userId: string,
+    memoryId: string,
+    text: string,
+  ): Promise<
+    | { ok: true; memory: MemoryRecord }
+    | { ok: false; code: "blank" | "too_long" | "duplicate" | "not_found" }
+  > {
+    const rows = await this.listConfirmed(userId);
+    if (!rows.some((r) => r.id === memoryId)) return { ok: false, code: "not_found" };
+    const fact = text.trim();
+    if (fact.length === 0) return { ok: false, code: "blank" };
+    if (fact.length > this.options.maxFactLength) return { ok: false, code: "too_long" };
+    if (rows.some((r) => r.id !== memoryId && r.fact.toLowerCase() === fact.toLowerCase()))
+      return { ok: false, code: "duplicate" };
+    const memory = await this.options.store.update(userId, memoryId, {
+      fact,
+      source: "user_edit",
+    });
+    if (!memory) return { ok: false, code: "not_found" };
+    await this.options.publish({
+      name: "memory.updated",
+      payload: aiEvents["memory.updated"].parse({ memoryId }),
+    });
+    return { ok: true, memory };
   }
 
   /** Deletes one of the user's memories and announces it; false when there is none. */

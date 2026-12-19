@@ -5,4 +5,10 @@ export {
   MemoryService,
   type MemoryServiceOptions,
 } from "./memory-service";
-export { InMemoryMemoryStore, type MemoryRecord, type MemoryStore } from "./memory-store";
+export {
+  InMemoryMemoryStore,
+  type MemorySource,
+  type MemoryRecord,
+  type MemoryStore,
+} from "./memory-store";
+export { createDrizzleMemoryStore } from "./drizzle-memory-store";
