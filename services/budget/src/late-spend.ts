@@ -4,18 +4,18 @@
  * and in the surplus. A closed surplus split is never edited: a correction is appended to it. No
  * money moves. Time is a parameter; integer VND only.
  */
-import {
-  SETTINGS,
-  type BudgetCategory,
-  type EventEnvelope,
-  type SettingKey,
-} from "@my-wife/contracts";
+import { type BudgetCategory, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
 import { weekIndexIn, weekNumberIn } from "./cycle-week";
 import { contingencyBalanceOf, exceptionQuotaFrom, type ExceptionClaim } from "./exceptions";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
 import { linkReversals } from "./reversals";
 import { recomputeClosedWeeks, type RecomputeOptions } from "./over-limit";
-import { createExceptionAnnouncer, createOverspendAnnouncer, percentFrom } from "./overspend";
+import {
+  createExceptionAnnouncer,
+  createOverspendAnnouncer,
+  needModeFrom,
+  percentFrom,
+} from "./overspend";
 import { roundingFrom } from "./overview";
 import {
   effectiveAllocation,
@@ -35,13 +35,9 @@ export type LateSpendOptions = RecomputeOptions & {
 };
 
 export function lateSpendOptions(settings: Partial<Record<SettingKey, unknown>>): LateSpendOptions {
-  const mode = settings["penalty.need_overspend_mode"];
   return {
     roundingVnd: roundingFrom(settings),
-    needMode:
-      mode === "warn_only" || mode === "penalize"
-        ? mode
-        : SETTINGS["penalty.need_overspend_mode"].default,
+    needMode: needModeFrom(settings),
     deductionPercent: percentFrom(settings),
     timeZone: timeZoneFrom(settings),
     shares: surplusSettings(settings),
@@ -197,8 +193,10 @@ function recomputeOverspend(
   const mine = (x: { cycleId: string; categoryId: string }) =>
     x.cycleId === cycleId && x.categoryId === categoryId;
 
-  const exceptions = lateExceptions(record, view, categoryId!, options);
-  const weeks = recomputeClosedWeeks(view, fromWeek, { ...options, fund: exceptions.fund });
+  // A closed cycle is recomputed with the terms of its close, not with today's settings.
+  const terms = { ...options, ...close?.overspendTerms };
+  const exceptions = lateExceptions(record, view, categoryId!, terms);
+  const weeks = recomputeClosedWeeks(view, fromWeek, { ...terms, fund: exceptions.fund });
   exceptions.apply(txn.id, at);
 
   for (const week of weeks) {

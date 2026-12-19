@@ -14,12 +14,13 @@ export function buildCycleRead(
   record: SampleBudgetRecord,
   cycleId: string,
 ): CycleReadData | undefined {
+  // The next draft is read too: `rules` records its length when it is signed.
   const view: Pick<SampleBudgetRecord, "cycle" | "categories" | "transactions"> | undefined =
     record.cycle.id === cycleId
       ? record
-      : (record.pastCycles ?? [])
-          .filter((past) => past.cycle.id === cycleId)
-          .map((past) => ({ ...past, transactions: record.transactions }))[0];
+      : [...(record.pastCycles ?? []), ...(record.nextDraft ? [record.nextDraft] : [])]
+          .filter((other) => other.cycle.id === cycleId)
+          .map((other) => ({ ...other, transactions: record.transactions }))[0];
   if (!view) return undefined;
   return {
     cycle: view.cycle,

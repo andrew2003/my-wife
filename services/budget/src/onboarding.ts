@@ -45,7 +45,7 @@ import type {
 import type { WeekRecompute } from "./over-limit";
 import type { ExceptionClaim } from "./exceptions";
 import { sameReceipt, type HeldReceipt } from "./held-receipts";
-import type { AllocateSurplus, CycleCloseRecord, SurplusShares } from "./surplus";
+import type { AllocateSurplus, CycleCloseRecord, OverspendTerms, SurplusShares } from "./surplus";
 import {
   addSpendToCycle,
   applyLateSpend,
@@ -673,6 +673,7 @@ export interface SampleBudgetStore {
     /** Last-week excess of the cycle: deductions for the next cycle and what stays as debt. */
     settle?: SettleExcess,
     shares?: SurplusShares,
+    overspendTerms?: OverspendTerms,
   ): Promise<"closed" | "duplicate" | "not_closing">;
   markCycleCloseAnnounced(
     userId: string,
@@ -1869,6 +1870,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     at: Date,
     settle?: SettleExcess,
     shares?: SurplusShares,
+    overspendTerms?: OverspendTerms,
   ) {
     const r = this.records.get(userId);
     if (!r || r.cycle.id !== cycleId) return "not_closing" as const;
@@ -1909,6 +1911,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       cycleAnnounced: false,
       ...(carriedExcess.length > 0 ? { carriedExcess } : {}),
       ...(shares ? { shares: { ...shares } } : {}),
+      ...(overspendTerms ? { overspendTerms: { ...overspendTerms } } : {}),
     });
     r.audit.push({
       at: at.toISOString(),
