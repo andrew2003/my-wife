@@ -47,7 +47,7 @@ const inboxState = async (app: ReturnType<typeof createApp>) =>
     (await app.inject({ url: "/inbox", headers: { "x-user-id": "u1" } })).json() as {
       data: { items: { question: { state: string } | null }[] };
     }
-  ).data.items[0]?.question?.state;
+  ).data.items.find((i) => i.question)?.question?.state;
 
 beforeEach(() => {
   clock = new SimClock("2026-12-15T00:00:00.000Z");

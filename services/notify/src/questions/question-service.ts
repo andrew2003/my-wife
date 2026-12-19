@@ -60,6 +60,15 @@ export interface QuestionServiceDeps {
   deliver: (userId: string, message: OutboundMessage, question: Question) => Promise<void>;
   /** Called after the question reached the chat (not when it is kept for the web inbox only). */
   onDelivered?: (userId: string, message: OutboundMessage) => Promise<void>;
+  /** Called once, after the first accepted answer was announced (the thread records it). */
+  onAnswered?: (answer: {
+    userId: string;
+    value: string;
+    answeredAt: string;
+    origin: "web" | "telegram" | "discord";
+  }) => Promise<void>;
+  /** Receives an error that must not fail the call, such as a failed thread write. */
+  logError?: (err: unknown) => void;
 }
 
 const OPEN_STATES: QuestionState[] = ["delivered", "delivered_inbox_only"];
@@ -194,6 +203,17 @@ export class QuestionService {
       // Release the claim so a later tap can retry the publish.
       await this.deps.store.transition(questionId, ["answered"], question.state);
       throw err;
+    }
+    try {
+      await this.deps.onAnswered?.({
+        userId,
+        value,
+        answeredAt,
+        origin: via === "web" ? "web" : (context?.channel ?? "telegram"),
+      });
+    } catch (err) {
+      // The answer is already accepted and announced; a thread write must not undo it.
+      this.deps.logError?.(err);
     }
     return true;
   }

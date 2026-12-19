@@ -7,6 +7,7 @@ import {
   ConnectTelegramBotRequestSchema,
   AnswerQuestionRequestSchema,
   InboxQuerySchema,
+  RecordThreadEntryRequestSchema,
   LocaleSchema,
   PushSubscriptionRequestSchema,
   SyncActionItemsRequestSchema,
@@ -103,6 +104,39 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   const inbox = deps.inbox ?? new InMemoryInbox();
   const questionStore = deps.questionStore ?? new InMemoryQuestionStore();
   const chatBots = [deps.telegramBots, deps.discordBots].filter((b) => b !== undefined);
+  /** Adds one thread item (user message or bot reply); false when the id is already there. */
+  const recordThread = async (
+    userId: string,
+    entry: {
+      id: string;
+      author: "bot" | "user";
+      text: string;
+      origin?: "web" | "telegram" | "discord";
+      createdAt: string;
+      key?: string;
+      params?: Record<string, string | number | boolean>;
+    },
+  ): Promise<boolean> => {
+    if ((await inbox.list(userId)).some((e) => e.message.id === entry.id)) return false;
+    await inbox.add(userId, {
+      pendingDigest: false,
+      thread: { author: entry.author, text: entry.text, origin: entry.origin ?? null },
+      message: {
+        id: entry.id,
+        class: "reply",
+        message: {
+          key:
+            entry.key ?? (entry.author === "user" ? "notify.thread.user" : "notify.thread.reply"),
+          params: entry.params ?? {},
+        },
+        locale: config.uiLanguage,
+        sourceService: "notify",
+        isWakeUp: false,
+        createdAt: entry.createdAt,
+      },
+    });
+    return true;
+  };
   const questions = new QuestionService({
     store: questionStore,
     clock: { now: deps.now ?? (() => new Date()) },
@@ -129,6 +163,28 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       throw new Error("no linked chat channel");
     },
     onDelivered: deps.actionItems && markMessagedOnDelivery(deps.actionItems),
+    logError: (err) => app.log.error({ err }, "could not record an answer in the thread"),
+    // The answer is the user's message in the thread; the owner's confirmation is the reply.
+    onAnswered: async ({ userId, value, answeredAt, origin }) => {
+      const at = Date.parse(answeredAt);
+      const stamp = Number.isNaN(at) ? new Date() : new Date(at);
+      const id = randomUUID();
+      await recordThread(userId, {
+        id: `thread-answer-${id}`,
+        author: "user",
+        text: value,
+        origin,
+        createdAt: stamp.toISOString(),
+      });
+      await recordThread(userId, {
+        id: `thread-confirm-${id}`,
+        author: "bot",
+        text: "",
+        createdAt: new Date(stamp.getTime() + 1).toISOString(),
+        key: "notify.thread.answer_confirmed",
+        params: { value },
+      });
+    },
   });
   // A bot message sent by notify itself (the action item digest): recorded in the inbox, then
   // sent to the linked chat when there is one. Never throws for a missing chat.
@@ -190,6 +246,19 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       return { ok: true, data: { state, accepted } };
     });
 
+    // Internal: ai and the chat adapters record the user's text and the bot's reply (ADR 0117).
+    app.post("/thread/entries", async (req, reply) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string" || userId === "") {
+        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      }
+      const parsed = RecordThreadEntryRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ ok: false, error: { code: "notify.invalid_thread_entry" } });
+      }
+      return { ok: true, data: { recorded: await recordThread(userId, parsed.data) } };
+    });
+
     // Newest first, keyset-paginated; `nextCursor` is opaque and null on the last page.
     app.get("/inbox", async (req, reply) => {
       const userId = req.headers["x-user-id"];
@@ -235,6 +304,9 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
           params: entry.message.message.params,
           question: await questionOf(userId, entry),
           createdAt: entry.message.createdAt,
+          author: entry.thread?.author ?? ("bot" as const),
+          text: entry.thread?.text || null,
+          origin: entry.thread?.origin ?? null,
         })),
       );
       const last = page.items[page.items.length - 1];

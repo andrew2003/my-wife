@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChannelKindSchema, IdSchema, IsoDateTimeSchema, MessageRefSchema, okOrError } from "../common";
 import { ActionItemSchema, ActionItemReportSchema, QuestionSchema, ChannelLinkSchema, OutboundMessageSchema } from "./entities";
-import { MessageClassSchema, QuestionStateSchema } from "./enums";
+import { InboxAuthorSchema, InboxOriginSchema, MessageClassSchema, QuestionStateSchema } from "./enums";
 
 export const SendMessageRequestSchema = OutboundMessageSchema.omit({ id: true, createdAt: true });
 export const SendMessageResponseSchema = okOrError(
@@ -34,10 +34,33 @@ export const InboxItemSchema = z.object({
   params: z.record(z.union([z.string(), z.number(), z.boolean()])),
   question: QuestionSchema.nullable(),
   createdAt: IsoDateTimeSchema,
+  /** ADR 0117: the user's own messages and the bot's replies are part of the thread. */
+  author: InboxAuthorSchema.default("bot"),
+  /** Free text of a user message or a bot reply; null for every other item. */
+  text: z.string().nullable().default(null),
+  /** Where a user message was written; null for a bot item. */
+  origin: InboxOriginSchema.nullable().default(null),
 });
 export const InboxResponseSchema = okOrError(
   z.object({ items: z.array(InboxItemSchema), nextCursor: z.string().nullable() }),
 );
+
+/**
+ * Internal route (ai, chat adapters): records one thread entry for the user in the inbox.
+ * A `user` entry needs its origin; a `bot` entry is a reply. Idempotent on `id`.
+ */
+export const RecordThreadEntryRequestSchema = z
+  .object({
+    id: IdSchema,
+    author: InboxAuthorSchema,
+    text: z.string().min(1).max(4000),
+    origin: InboxOriginSchema.optional(),
+    createdAt: IsoDateTimeSchema,
+  })
+  .refine((v) => (v.author === "user") === (v.origin !== undefined), {
+    message: "origin is required for a user entry and forbidden for a bot entry",
+  });
+export const RecordThreadEntryResponseSchema = okOrError(z.object({ recorded: z.boolean() }));
 
 export const LinkChannelRequestSchema = z.object({ channel: ChannelKindSchema });
 export const LinkChannelResponseSchema = okOrError(
