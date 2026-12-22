@@ -166,6 +166,8 @@ export interface RoutineDeps {
   sessions?: SessionStore;
   /** Today's dish for a meal from the budget menu; undefined when there is none. */
   menuSource?: MenuSource;
+  /** Since when check-ins are held; unset when they are durable. */
+  checkinsHeldSince?: Date;
 }
 
 /** Port: budget's weekly menu. `date` is the user's local day (YYYY-MM-DD). */

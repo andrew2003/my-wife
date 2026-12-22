@@ -58,6 +58,13 @@ export function resolveCommitSettings(
 
 const dateOf = (p: { y: number; mo: number; d: number }) => `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
 
+/** Marks a day's window as seen open at `commit`; a moved window end is a new window. */
+const openId = (
+  userId: string,
+  routine: ReturnType<typeof buildStarterRoutines>[number],
+  date: string,
+) => `routine-commit-open-${userId}-${routine.id}-${date}-${routine.window?.to}`;
+
 /**
  * Emits `routine.late_detected` (`routine_missed`) once per routine and day when the check-in
  * came after the deadline (window end plus grace), or when none came and `now` passed it. A late
@@ -77,9 +84,14 @@ async function emitMissedIfDue(
   if (c.method !== "button") return;
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const date = dateOf(day);
+  const since = deps.checkinsHeldSince;
+  if (since && zonedInstant(day.y, day.mo, day.d, 0, 0, zone) < since.getTime()) return;
   const [th, tm] = routine.window.to.split(":").map(Number) as [number, number];
   const endMs = zonedInstant(day.y, day.mo, day.d, th, tm, zone);
   const deadlineMs = endMs + c.graceMinutes * MINUTE_MS;
+  // A ticking service blames only a window it saw open at `commit`: raising a routine after the
+  // window, on the screen or in the settings, asks nothing of that day.
+  if (deps.checkinsHeldSince && !deps.store.hasReminded(openId(userId, routine, date))) return;
   const checkin = deps.store.getCheckin(userId, routine.id, date);
   const refMs = checkin ? Date.parse(checkin) : now.getTime();
   if (checkin ? refMs <= deadlineMs : refMs < deadlineMs) return;
@@ -111,13 +123,14 @@ function previousDay(p: { y: number; mo: number; d: number }) {
 /**
  * Records a check-in for a routine (the button). The time is the server's `at`, the hard fact;
  * a second check-in on the same day keeps the first. A check-in after the deadline still counts
- * as missed.
+ * as missed. It is judged only when `judge` can read the settings; otherwise the job does later.
  */
 export async function recordRoutineCheckin(
   deps: RoutineDeps,
   userId: string,
   routineId: string,
   at: Date,
+  judge: Pick<RoutineDeps, "readSettings"> = deps,
 ): Promise<{ recorded: boolean }> {
   const raw = await deps.readSettings(userId);
   const zone = zoneSetting(raw["calendar.time_zone"]);
@@ -137,7 +150,9 @@ export async function recordRoutineCheckin(
     } as EventEnvelope);
   }
   deps.store.putCheckin(userId, routineId, date, at.toISOString());
-  await emitMissedIfDue(deps, userId, raw, routine, p, at);
+  const judged = await judge.readSettings(userId).catch(() => undefined);
+  const judgedRoutine = judged && buildStarterRoutines(judged).find((r) => r.id === routineId);
+  if (judged && judgedRoutine) await emitMissedIfDue(deps, userId, judged, judgedRoutine, p, at);
   return { recorded: true };
 }
 
@@ -161,6 +176,13 @@ export async function runMissedCheckinsForUser(
       // Yesterday is scanned only if the routine was seen at commit that day, so raising a routine
       // to commit today does not blame the days before.
       if (day !== today && !deps.store.hasReminded(seenId(r.id, day))) continue;
+      if (day === today && r.window && effectiveLevel(deps.store, userId, r, now) === "commit") {
+        const zone = zoneSetting(raw["calendar.time_zone"]);
+        const [h, m] = r.window.to.split(":").map(Number) as [number, number];
+        if (now.getTime() < zonedInstant(day.y, day.mo, day.d, h, m, zone)) {
+          deps.store.markReminded(openId(userId, r, dateOf(day)));
+        }
+      }
       await emitMissedIfDue(deps, userId, raw, r, day, now);
       if (day === today && effectiveLevel(deps.store, userId, r, now) === "commit") {
         deps.store.markReminded(seenId(r.id, day));

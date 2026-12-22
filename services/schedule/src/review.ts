@@ -252,7 +252,11 @@ export async function runReviewJob(
   const nowMs = deps.now().getTime();
   for (const week of deps.store.allWeeks()) {
     if (!week.closedAnnounced || week.reviewAnnounced) continue;
-    const settings = await readSettings(week.userId).catch((): Record<string, unknown> => ({}));
+    const settings = await readSettings(week.userId).catch(() => undefined);
+    if (!settings) {
+      result.failed.push(week.id);
+      continue;
+    }
     if (
       nowMs <
       reviewDueAt(
