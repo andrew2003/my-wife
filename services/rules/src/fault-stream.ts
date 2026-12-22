@@ -1,6 +1,6 @@
 /**
  * The fault events `monitor` publishes, kept in JetStream so that none is lost while `rules` is
- * down. One consumer for both, so a fault is read before its reason.
+ * down. One consumer for all, so a fault is read before its reason and its signal end.
  */
 import type { FastifyInstance } from "fastify";
 import {
@@ -61,6 +61,7 @@ export async function startFaultConsumer(opts: {
   const stream = jetstreamName(FAULTS_STREAM, prefix);
   const routes: Record<string, string> = {
     [subject(prefix, "fault.detected")]: "/events/fault-detected",
+    [subject(prefix, "fault.signal_ended")]: "/events/fault-signal-ended",
     [subject(prefix, "reason.given")]: "/events/reason-given",
   };
   await ensureStream(nats, { name: stream, subjects: Object.keys(routes) });
@@ -72,7 +73,7 @@ export async function startFaultConsumer(opts: {
     nats,
     stream,
     durable: DURABLE,
-    // Both subjects of the stream.
+    // Every subject of the stream.
     filterSubject: ">",
     deadLetterSubject: subject(prefix, "dead.rules.fault"),
     log,

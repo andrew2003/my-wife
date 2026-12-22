@@ -91,6 +91,7 @@ describe("heartbeat gap check", () => {
       reason: "none",
       reasonRef: null,
       reasonKind: null,
+      signalEndedAt: null,
       overlapsOutage: false,
       sessionId: tickets[0]?.sessionId,
     });
@@ -350,6 +351,7 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
       reason: "none",
       reasonRef: null,
       reasonKind: null,
+      signalEndedAt: null,
       overlapsOutage: false,
       sessionId: s.ticket.sessionId,
     });

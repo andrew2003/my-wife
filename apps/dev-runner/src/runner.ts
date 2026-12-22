@@ -311,6 +311,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       case "fault.detected":
         jobs.push(to("rules", () => post(`${urls.rules}/events/fault-detected`, event, "rules")));
         break;
+      case "fault.signal_ended":
+        jobs.push(
+          to("rules", () => post(`${urls.rules}/events/fault-signal-ended`, event, "rules")),
+        );
+        break;
       case "reason.given":
         jobs.push(to("rules", () => post(`${urls.rules}/events/reason-given`, event, "rules")));
         break;

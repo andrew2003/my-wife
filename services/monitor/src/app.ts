@@ -21,6 +21,7 @@ import {
   endBreak,
   startBreak,
   createMemoryNudgeStore,
+  announceSignalEnds,
   processHardSignals,
   createMemorySessionStore,
   processSoftSignals,
@@ -182,6 +183,10 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
       const hard = await processHardSignals(monitor, session, events, sentAt, monitor.now());
       if (hard.failed.length > 0)
         req.log.warn({ failed: hard.failed }, "hard signals not recorded");
+      // This sign of life, or a report in it, may end a signal.
+      const ends = await announceSignalEnds(monitor, monitor.now());
+      if (ends.failed.length > 0)
+        req.log.warn({ failed: ends.failed }, "signal ends not announced");
       try {
         nudges = await processSoftSignals(monitor, session, events, monitor.now());
       } catch (err) {

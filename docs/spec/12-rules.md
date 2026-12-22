@@ -78,6 +78,8 @@ Each fault type accepts only the kinds below. A file is a JPG, PNG or PDF of at 
 
 Review in five steps, all decided by code: check the format and size; read the date and time in the file; compare with the time span of the fault; compare the content with the recorded facts; apply `reviewEvidence`. The user's model may be used to read the file (consent `evidence`); what it returns is a proposal of facts, never the outcome. A file whose date and time cannot be read is refused at upload with the reason, and the fault does not move to `under_review`. Evidence files are stored encrypted until `evidence.retention_days` after the fault is final, then deleted.
 
+The time span of a monitor fault runs from the start of its signal to its end, and is at least as long as the signal had to last for the fault to open. While the signal goes on it reaches the time of the review. Excusing evidence for a `late_start` has to cover that minimum, not the whole span (ADR 0137).
+
 ## 3. Weekly penalty computation
 
 1. When the week has closed and every fault of the week is `final`, sum the points of the faults (excluding outcomes `accepted` and `waived_system`).

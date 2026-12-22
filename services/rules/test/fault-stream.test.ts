@@ -51,6 +51,10 @@ describe.skipIf(!url)("fault events from monitor (NATS JetStream)", () => {
         givenAt: AT,
       }),
     );
+    nats.publish(
+      subject(prefix, "fault.signal_ended"),
+      envelope("e3", "fault.signal_ended", { signalRef: "heartbeat_lost-s1", endedAt: AT }),
+    );
     await nats.flush();
     const drained = createReasonDrainCheck(nats, prefix);
     // Both events wait for the consumer: neither has been read.
