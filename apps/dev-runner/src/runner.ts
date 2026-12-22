@@ -57,6 +57,7 @@ import {
   createActionItemSettingsReader,
   createAiCommandSource,
   createApp as notify,
+  createDeployedWakeCheckin,
   createChannelServices,
   createPushFromEnv,
   createUserLocaleReader,
@@ -76,6 +77,7 @@ import {
 import {
   createActionItemPublisher,
   createApp as schedule,
+  createWakePorts,
   createWakeConsentReader,
   createSettingsReader,
   type ScheduleDeps,
@@ -360,6 +362,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         // Identity starts before schedule; its URL is read lazily, per request.
         const own = opts.schedule?.readSettings;
         const stored = createSettingsReader(() => urls.identity);
+        // The I-am-up button of the wake message; ai and notify are read per request.
+        const wake = createWakePorts({ aiUrl: () => urls.ai, notifyUrl: () => urls.notify });
         const withSettings: ScheduleDeps = {
           ...deps,
           readSettings: own ?? stored,
@@ -369,6 +373,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           // Notify starts after schedule; its URL is read lazily as well.
           publishActionItems:
             opts.schedule?.publishActionItems ?? createActionItemPublisher(() => urls.notify),
+          sendWakeMessage: opts.schedule?.sendWakeMessage ?? wake.sendWakeMessage,
+          // A chat that cannot be reached never fails a recorded check-in.
+          sendReply:
+            opts.schedule?.sendReply ??
+            ((userId, message) => wake.sendReply(userId, message).catch(() => undefined)),
           // Only the questions and the focus session events have a consumer here yet.
           publish: async (event) => {
             await opts.schedule?.publish?.(event);
@@ -411,6 +420,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           ...channels,
           // Identity starts before notify; its URL is read per request.
           userLocale: (userId: string) => createUserLocaleReader(urls.identity)(userId),
+          wakeCheckin: createDeployedWakeCheckin({ scheduleUrl: () => urls.schedule }),
           push,
           actionItems,
           ...(opts.notify?.inbox ? { inbox: opts.notify.inbox } : {}),

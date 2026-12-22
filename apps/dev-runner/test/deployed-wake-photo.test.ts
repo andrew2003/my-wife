@@ -11,6 +11,7 @@ import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import {
   createApp as createNotifyApp,
+  createDeployedWakeCheckin,
   createDeployedWakePhotos,
   createTelegramBotService,
   InMemoryBotStore,
@@ -87,6 +88,8 @@ const closers: Array<() => Promise<unknown>> = [];
 let current: Date;
 let consent: boolean;
 let visionDown: boolean;
+/** The photo is asked at `commit`; the button cases change the method. */
+let routineSettings: Record<string, unknown>;
 let telegram: WebhookTelegramFake;
 
 async function listen(app: {
@@ -113,7 +116,7 @@ async function deploy() {
   const events: EventEnvelope[] = [];
   const urls = { schedule: "", ai: "", notify: "" };
   const now = () => current;
-  const readSettings = async () => ({});
+  const readSettings = async () => routineSettings;
 
   const ai = await createAiApp(config, {
     nats: bus,
@@ -161,6 +164,7 @@ async function deploy() {
   const notify = createNotifyApp(config, {
     telegramBots: bots,
     now,
+    wakeCheckin: createDeployedWakeCheckin({ scheduleUrl: () => urls.schedule }),
     wakePhotos: createDeployedWakePhotos({
       scheduleUrl: () => urls.schedule,
       aiUrl: () => urls.ai,
@@ -211,6 +215,11 @@ async function deploy() {
   return {
     link,
     events,
+    tapButton: async () => {
+      const message = telegram.lastBotMessage(CHAT)!;
+      telegram.tapButton(CHAT, message.id, message.buttons[0]!.value);
+      return webhook();
+    },
     runWakeJob: () => schedule.runWakeJob(current),
     sendPhoto: async (content: string) => {
       telegram.injectPhoto(CHAT, Buffer.from(content));
@@ -229,6 +238,7 @@ beforeEach(async () => {
   current = new Date(DUE);
   consent = true;
   visionDown = false;
+  routineSettings = { "routine.wake.level": "commit" };
   telegram = new WebhookTelegramFake({ token: "123456:fake", clock: { now: () => current } });
   await telegram.start();
   closers.push(() => telegram.stop());
@@ -329,5 +339,29 @@ describe("wake photo path across the deployed services", () => {
     expect(botMessages()).toHaveLength(before);
     expect(d.sent()).toHaveLength(0);
     expect(await d.today()).toBeNull();
+  });
+});
+
+describe("wake button across the deployed services", () => {
+  it("sends the button, takes the tap back to schedule and replies", async () => {
+    routineSettings = {
+      "routine.wake.level": "commit",
+      "routine.commit.wake": { method: "button" },
+    };
+    const d = await deploy();
+    await d.link();
+    current = new Date("2026-11-23T23:00:00.000Z");
+
+    expect(await d.runWakeJob()).toEqual({ checked: 1, failed: [] });
+    expect(telegram.lastBotMessage(CHAT)).toMatchObject({
+      text: expect.stringMatching(/Tap the button/),
+      buttons: [{ label: "I am up", value: "wake.2026-11-24:up" }],
+    });
+    current = new Date("2026-11-23T23:04:00.000Z");
+    expect((await d.tapButton()).statusCode).toBe(200);
+
+    expect(lastText()).toBe("Recorded wake at 06:04, 4 minutes late.");
+    expect(d.events.filter((e) => e.type === "routine.checkin_recorded")).toHaveLength(1);
+    expect(d.sent()).toHaveLength(0);
   });
 });
