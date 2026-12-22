@@ -166,7 +166,7 @@ const jsonInit = (method: string, body: unknown): RequestInit => ({
 });
 
 /** The parsed body of a successful answer, or null. */
-async function call<S extends z.ZodTypeAny>(
+async function call<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
   doFetch: FetchLike,
   schema: S,
   url: string,
@@ -176,7 +176,9 @@ async function call<S extends z.ZodTypeAny>(
     const res = await doFetch(url, init);
     if (!res.ok) return null;
     const parsed = schema.safeParse(await res.json());
-    return parsed.success && parsed.data.ok ? parsed.data : null;
+    return parsed.success && parsed.data.ok
+      ? (parsed.data as Extract<z.infer<S>, { ok: true }>)
+      : null;
   } catch {
     return null;
   }

@@ -73,7 +73,7 @@ export const InboxItemSchema = z.object({
   id: IdSchema,
   class: MessageClassSchema,
   messageKey: z.string(),
-  params: z.record(z.union([z.string(), z.number(), z.boolean()])),
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   question: QuestionSchema.nullable(),
   createdAt: IsoDateTimeSchema,
   /** ADR 0118: decided by the sender; `other` is shown only under All. */

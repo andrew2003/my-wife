@@ -27,7 +27,7 @@ export const aiEvents = {
   "persona.updated": z.object({ version: z.number().int().positive() }),
   "ai.template_read_result": z.object({
     receiptId: IdSchema,
-    fields: z.record(z.unknown()).nullable(),
+    fields: z.record(z.string(), z.unknown()).nullable(),
     confidence: z.number().min(0).max(1),
   }),
 };

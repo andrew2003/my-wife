@@ -1,6 +1,7 @@
 import {
   ActionItemsResponseSchema,
   type EventEnvelope,
+  type EventPayload,
   Locale,
   OutboundMessage,
 } from "@my-wife/contracts";
@@ -164,7 +165,7 @@ const ARTBOARD_OPTIONS = new Set([
  */
 export function narrowDemoQuestion(event: EventEnvelope): EventEnvelope {
   if (event.type !== "ask.budget_category") return event;
-  const payload = event.payload as { options: { labelKey: string }[] };
+  const payload = event.payload as EventPayload<"ask.budget_category">;
   const options = payload.options.filter((o) => ARTBOARD_OPTIONS.has(o.labelKey));
   return options.length === 0 ? event : { ...event, payload: { ...payload, options } };
 }

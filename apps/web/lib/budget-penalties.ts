@@ -66,7 +66,7 @@ const dayWord = (day: string): Text => ({
 export const PENALTIES_TAB_URL = "/budget?tab=penalties";
 export const RULES_SHEET_URL = "/budget/sheet?tab=rules";
 
-async function getJson<S extends z.ZodTypeAny>(
+async function getJson<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
   doFetch: FetchLike,
   url: string,
   schema: S,
@@ -82,7 +82,7 @@ async function getJson<S extends z.ZodTypeAny>(
 }
 
 /** Data of an `{ ok: true, data }` answer; null on any failure. */
-async function readData<S extends z.ZodTypeAny>(
+async function readData<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
   doFetch: FetchLike,
   url: string,
   schema: S,
@@ -92,7 +92,7 @@ async function readData<S extends z.ZodTypeAny>(
 }
 
 /** Like `readData`, but tells a failed route from an `{ ok: true, data: null }` answer. */
-async function readSection<S extends z.ZodTypeAny>(
+async function readSection<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
   doFetch: FetchLike,
   url: string,
   schema: S,

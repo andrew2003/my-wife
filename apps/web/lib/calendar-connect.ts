@@ -54,7 +54,7 @@ export interface CalendarData extends CalendarSync {
 }
 
 /** The data of a successful reply that matches its contract schema; `ok: false` otherwise. */
-async function request<S extends z.ZodTypeAny>(
+async function request<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
   doFetch: FetchLike,
   schema: S,
   method: string,
@@ -86,10 +86,7 @@ function parseSettings(values: Record<string, unknown>): CalendarSettings {
   const content = SETTINGS["sync.calendar_content"];
   const zone = SETTINGS["calendar.time_zone"];
   const start = SETTINGS["calendar.week_start_day"];
-  const read = <T>(
-    key: string,
-    def: { schema: z.ZodType<T, z.ZodTypeDef, unknown>; default: unknown },
-  ): T => {
+  const read = <T>(key: string, def: { schema: z.ZodType<T>; default: unknown }): T => {
     const parsed = def.schema.safeParse(values[key]);
     return parsed.success ? parsed.data : (def.default as T);
   };

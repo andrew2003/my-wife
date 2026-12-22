@@ -103,7 +103,7 @@ export type CategoryWriteResponse = z.infer<typeof CategoryWriteResponseSchema>;
 export const PlanProblemSchema = z.object({
   code: z.string().min(1),
   messageKey: z.string().regex(/^budget\.plan_check\./),
-  params: z.record(z.union([z.string(), z.number()])),
+  params: z.record(z.string(), z.union([z.string(), z.number()])),
   link: z.object({
     tab: z.enum(["cycle", "categories", "accounts", "rules"]),
     entityId: IdSchema.nullable(),

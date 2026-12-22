@@ -43,7 +43,7 @@ export type Weekday = z.infer<typeof WeekdaySchema>;
 /** User-facing text is a key plus parameters, rendered from locale files (ADR 0009). */
 export const MessageRefSchema = z.object({
   key: z.string().min(1),
-  params: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
 });
 export type MessageRef = z.infer<typeof MessageRefSchema>;
 
@@ -89,7 +89,7 @@ export type ChannelKind = z.infer<typeof ChannelKindSchema>;
 export const ApiErrorSchema = z.object({
   code: z.string().min(1),
   message: z.string().optional(),
-  details: z.record(z.unknown()).optional(),
+  details: z.record(z.string(), z.unknown()).optional(),
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
 

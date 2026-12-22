@@ -37,7 +37,10 @@ async function setup(settings: Record<string, unknown> = {}) {
   const streak = async (routineId: string, n: number) => {
     for (let i = 1; i <= n; i++) await record(routineId, dayBefore(i), true);
   };
-  const proposals = () => events.filter((e) => e.type === "ask.routine_checkin");
+  const proposals = () =>
+    events.filter(
+      (e): e is EventEnvelope<"ask.routine_checkin"> => e.type === "ask.routine_checkin",
+    );
   return { app, events, record, streak, proposals };
 }
 
@@ -111,10 +114,8 @@ describe("routine tapering", () => {
     await streak("dinner", 3);
     await streak("lunch", 3);
     await app.runTaperingReview(NOW);
-    expect(proposals().map((e) => (e.payload as { subjectRef: string }).subjectRef)).toEqual([
-      "routine:lunch",
-    ]);
-    expect((proposals()[0]!.payload as { params: { to: string } }).params.to).toBe("off");
+    expect(proposals().map((e) => e.payload.subjectRef)).toEqual(["routine:lunch"]);
+    expect(proposals()[0]!.payload.params.to).toBe("off");
   });
 
   it("steps commit down to track; wake never goes below track", async () => {
@@ -128,7 +129,7 @@ describe("routine tapering", () => {
     await app.runTaperingReview(NOW);
     const by = Object.fromEntries(
       proposals().map((e) => {
-        const p = e.payload as { subjectRef: string; params: { to: string } };
+        const p = e.payload;
         return [p.subjectRef, p.params.to];
       }),
     );

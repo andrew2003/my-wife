@@ -52,7 +52,7 @@ function receipt(amountVnd: number, memo: string, occurredAt: Date, ref = "FT1")
       counterparty: null,
       memo,
       occurredAt: occurredAt.toISOString(),
-      source: "template",
+      source: "parser",
       fxProvisional: false,
     },
   } as EventEnvelope;

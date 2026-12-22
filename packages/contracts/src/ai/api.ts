@@ -35,7 +35,7 @@ export const AiToolCallSchema = z.discriminatedUnion("tool", [
   strict({ tool: z.literal("ask_reason"), args: strict({ signalRef: z.string().min(1) }) }),
   strict({
     tool: z.literal("update_setting"),
-    args: strict({ key: SettingKeySchema, value: z.unknown() }),
+    args: strict({ key: SettingKeySchema, value: z.unknown().optional() }),
   }),
   strict({
     tool: z.literal("read_status"),
