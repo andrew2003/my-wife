@@ -53,6 +53,13 @@ export const ConsentRequestSchema = z.object({
 });
 /** `POST /consents` (ADR 0071): the stored consent, or `identity.consent_text_outdated` and other refusals. */
 export const ConsentGrantResponseSchema = okOrError(z.object({ consent: ConsentRecordSchema }));
+/**
+ * `DELETE /consents/:kind` (ADR 0139): `revoked` is false when there was nothing to revoke. A
+ * consent that must stay is refused with `identity.consent_required`.
+ */
+export const ConsentRevokeResponseSchema = okOrError(
+  z.object({ kind: ConsentKindSchema, revoked: z.boolean() }),
+);
 export const ConsentListResponseSchema = okOrError(z.object({ consents: z.array(ConsentRecordSchema) }));
 
 export const SaveKeyRequestSchema = SaveLlmKeyRequestSchema;
