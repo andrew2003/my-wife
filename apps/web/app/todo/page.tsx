@@ -1,15 +1,14 @@
-import { translate } from "../../lib/i18n";
-import { getRequestLocale } from "../../lib/request-context";
+import { TodoScreen } from "../../components/todo-screen";
+import { getRequestContext } from "../../lib/request-context";
 
 export const dynamic = "force-dynamic";
 
-/** Placeholder until the To do screen (MW-286) lands, so the tab does not lead to a 404. */
+/** To handle: the open items (`Notifications` artboard). */
 export default async function TodoPage() {
-  const locale = await getRequestLocale();
+  const { locale, appearance } = await getRequestContext();
   return (
     <main>
-      <h1>{translate(locale, "nav.todo")}</h1>
-      <p>{translate(locale, "todo.coming_soon")}</p>
+      <TodoScreen locale={locale} mode={appearance.mode} />
     </main>
   );
 }

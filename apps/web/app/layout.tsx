@@ -23,6 +23,7 @@ import "./settings.css";
 import "./signin.css";
 import "./onboarding.css";
 import "./calendar-connect.css";
+import "./todo.css";
 
 export async function generateMetadata() {
   const locale = await getRequestLocale();

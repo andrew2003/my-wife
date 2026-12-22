@@ -1,0 +1,254 @@
+/* To handle, the `Notifications` artboard. Colours come from the design tokens, so every skin
+   and mode follows. */
+.todo {
+  --todo-line2: color-mix(in srgb, var(--mw-color-text) 22%, transparent);
+  --todo-row: color-mix(in srgb, var(--mw-color-surface) 70%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  max-width: 1020px;
+  margin: 0 auto;
+}
+@media (min-width: 1100px) {
+  .shell-body:has(.todo) {
+    padding: 0 28px;
+    column-gap: 28px;
+  }
+  .shell-body:has(.todo) > .shell-content {
+    padding: 24px 0 32px;
+  }
+  .shell-body:has(.todo) .companion-panel {
+    padding-top: 24px;
+  }
+}
+.todo-title {
+  margin: 0;
+  font-family: var(--mw-font-title);
+  font-size: 36px;
+  font-weight: 600;
+  color: var(--mw-color-primary);
+}
+.todo-help {
+  margin: 0;
+  color: var(--mw-color-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.todo-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
+.todo-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px;
+  border-radius: 22px;
+}
+.todo-tile-open {
+  background: var(--mw-late-bg);
+  color: var(--mw-late-ink);
+}
+.todo-tile-messaged {
+  border: 1px solid var(--mw-color-line);
+  background: color-mix(in srgb, var(--mw-color-surface) 80%, transparent);
+}
+.todo-tile-messaged .todo-tile-label {
+  color: var(--mw-color-muted);
+}
+.todo-tile-done {
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.todo-tile-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.todo-tile-value {
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.todo-card.mw-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 22px;
+  border-color: var(--mw-color-line);
+  border-radius: 26px;
+  background: color-mix(in srgb, var(--mw-color-surface) 80%, transparent);
+  box-shadow: none;
+}
+.todo-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.todo-filter {
+  min-height: var(--mw-touch-min);
+  padding: 0 16px;
+  border: 1px solid var(--todo-line2);
+  border-radius: 999px;
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font: 600 13px var(--mw-font-ui);
+  cursor: pointer;
+}
+.todo-filter[aria-pressed="true"] {
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 8px;
+}
+.todo-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 18px;
+  background: var(--todo-row);
+}
+.todo-row-urgent {
+  border-color: var(--mw-late-ink);
+}
+.todo-row-text {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.todo-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.todo-area,
+.todo-bot {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.todo-area,
+.todo-bot-next {
+  background: var(--mw-color-soft);
+  color: var(--mw-color-primary);
+}
+.todo-bot {
+  align-self: flex-start;
+}
+.todo-bot-messaged {
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.todo-since {
+  color: var(--mw-color-muted);
+  font-size: 12px;
+}
+.todo-row-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+.todo-detail {
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.todo a.todo-go {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mw-touch-min);
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.todo-empty {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 18px;
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.todo-chibi {
+  display: flex;
+  flex: none;
+  width: 64px;
+  height: 64px;
+}
+.todo-chibi > * {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.todo-how.mw-card {
+  gap: 10px;
+}
+.todo-how h2 {
+  margin: 0;
+  font-family: var(--mw-font-ui);
+  font-size: 17px;
+  font-weight: 700;
+}
+.todo-how ol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.todo-next {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--mw-color-soft);
+}
+.todo-next-label {
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.todo-next-text {
+  font-size: 14px;
+  font-weight: 600;
+}
+.todo-chibi img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 820px) {
+  .todo-title {
+    font-size: 28px;
+  }
+  .todo-card.mw-card {
+    padding: 16px;
+    border-radius: 20px;
+  }
+}
