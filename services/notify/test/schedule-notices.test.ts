@@ -189,8 +189,9 @@ describe("routine.reminder_due and review.ready reach the chat", () => {
     expect(await inbox.pending("u1")).toHaveLength(1);
     await clock.advanceTo("2026-11-24T00:00:00.000Z"); // 07:00 local
     await app.runNoticeRetries();
-    expect(sent).toEqual([]);
-    expect(published).toEqual([]);
+    // The morning digest, not a retry of the reminder.
+    expect(chatText()).toEqual(["22:59 Lunch time (11:30 - 13:30). Take 30 minutes to eat."]);
+    expect(published.map((e) => e.type)).toEqual(["digest.sent"]);
   });
 
   it("announces notify.delivery_failed after the user's retries", async () => {
