@@ -80,12 +80,15 @@ export const LeaveLimitDetailsSchema = z.object({ limit: z.number().int().nonneg
 
 /**
  * The focus session routes of schedule (ADR 0091): `GET /sessions/active?taskId=`,
- * `GET /sessions/:id` and `POST /sessions/:id/stop` (no body). Refusal: 404
- * `schedule.session_not_found`; `active` answers it when the task has no running session.
+ * `GET /sessions/:id` and `POST /sessions/:id/stop` (no body). `get` and `stop` refuse with 404
+ * `schedule.session_not_found`. `active` answers 200 with `session: null` when no session is
+ * running (ADR 0131).
  */
-export const ActiveSessionResponseSchema = okOrError(z.object({ session: SessionViewSchema }));
-export const GetSessionResponseSchema = ActiveSessionResponseSchema;
-export const StopSessionResponseSchema = ActiveSessionResponseSchema;
+export const ActiveSessionResponseSchema = okOrError(
+  z.object({ session: SessionViewSchema.nullable() }),
+);
+export const GetSessionResponseSchema = okOrError(z.object({ session: SessionViewSchema }));
+export const StopSessionResponseSchema = GetSessionResponseSchema;
 
 /**
  * `POST /sessions/start` (ADR 0094). The start time is the server time; a client time is ignored.
@@ -96,7 +99,7 @@ export const StartSessionRequestSchema = z.object({
   taskId: IdSchema,
   durationMinutes: z.number().int().positive().optional(),
 });
-export const StartSessionResponseSchema = ActiveSessionResponseSchema;
+export const StartSessionResponseSchema = GetSessionResponseSchema;
 export const START_SESSION_ERROR_CODES = [
   "schedule.session_invalid_state",
   "schedule.session_already_active",

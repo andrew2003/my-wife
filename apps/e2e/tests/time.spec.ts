@@ -110,7 +110,9 @@ it("time: checklist, countdown, monitoring, urgent reason, faults, weekly review
     const done = await json(await world.get(`${schedule}/sessions/${sessionId}`));
     expect(done.data.session).toMatchObject({ remainingSeconds: 0 });
     expect(done.data.session.endedAt).not.toBeNull();
-    expect((await world.get(`${schedule}/sessions/active?taskId=${ids.write}`)).status).toBe(404);
+    const active = await world.get(`${schedule}/sessions/active?taskId=${ids.write}`);
+    expect(active.status).toBe(200);
+    expect((await json(active)).data.session).toBeNull();
   });
 
   await step("monitoring with a steady fake camera raises nothing", async () => {

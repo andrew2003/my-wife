@@ -61,6 +61,7 @@ describe("session countdown source", () => {
       url: "/sessions/active?taskId=00000000-0000-4000-8000-000000000000",
       headers: H,
     });
-    expect(none.statusCode).toBe(404);
+    expect(none.statusCode).toBe(200);
+    expect(none.json().data.session).toBeNull();
   });
 });

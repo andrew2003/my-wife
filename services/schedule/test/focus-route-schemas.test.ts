@@ -38,8 +38,13 @@ describe("focus session routes answer their contract schema", () => {
     });
     expect(ActiveSessionResponseSchema.safeParse(active.json()).success).toBe(true);
     const none = await app.inject({ method: "GET", url: "/sessions/active?taskId=zz", headers: H });
-    expect(none.statusCode).toBe(404);
+    expect(none.statusCode).toBe(200);
+    expect(none.json()).toEqual({ ok: true, data: { session: null } });
     expect(ActiveSessionResponseSchema.safeParse(none.json()).success).toBe(true);
+    const unnamed = await app.inject({ method: "GET", url: "/sessions/active", headers: H });
+    expect(unnamed.json()).toEqual({ ok: true, data: { session: null } });
+    const unknown = await app.inject({ method: "GET", url: "/sessions/zz", headers: H });
+    expect(unknown.statusCode).toBe(404);
     const get = await app.inject({ method: "GET", url: `/sessions/${id}`, headers: H });
     expect(GetSessionResponseSchema.safeParse(get.json()).success).toBe(true);
     const stop = await app.inject({ method: "POST", url: `/sessions/${id}/stop`, headers: H });
