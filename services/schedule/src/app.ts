@@ -122,6 +122,7 @@ import {
   createMemoryWakeStore,
   fakeChallengeGenerator,
   receiveWakePhoto,
+  releaseWakePhoto,
   runWakeJob,
   viewWakeToday,
   type MessageRef,
@@ -1481,6 +1482,17 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     return res.error === "not_found"
       ? fail(reply, 404, "schedule.challenge_not_found")
       : fail(reply, 409, "schedule.challenge_graded");
+  });
+  /** notify could not hand the photo to ai (service only, the gateway blocks it). */
+  app.post("/wake/photos/failed", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const id = IdSchema.safeParse((req.body as { challengeId?: unknown } | null)?.challengeId);
+    if (!id.success) return fail(reply, 400, "schedule.invalid_request");
+    const res = await releaseWakePhoto(wakeDeps, userId, id.data);
+    return res.ok
+      ? { ok: true, data: { released: res.released } }
+      : fail(reply, 404, "schedule.challenge_not_found");
   });
   /** Internal entry for the bus bridge: `ai.photo_graded`. */
   app.decorate("onPhotoGraded", async (event: EventEnvelope) => {

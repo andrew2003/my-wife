@@ -86,6 +86,7 @@ function createBus() {
 const closers: Array<() => Promise<unknown>> = [];
 let current: Date;
 let consent: boolean;
+let visionDown: boolean;
 let telegram: WebhookTelegramFake;
 
 async function listen(app: {
@@ -120,6 +121,12 @@ async function deploy() {
     readSettings,
     now,
     publish: async () => undefined,
+    visionModel: {
+      grade: async ({ image }) => {
+        if (visionDown) throw new Error("model unavailable");
+        return image.toString("utf8").startsWith("unclear") ? "unclear" : "pass";
+      },
+    },
   });
   urls.ai = await listen(ai);
 
@@ -221,6 +228,7 @@ const botMessages = () => telegram.botMessages(CHAT).map((m) => m.text);
 beforeEach(async () => {
   current = new Date(DUE);
   consent = true;
+  visionDown = false;
   telegram = new WebhookTelegramFake({ token: "123456:fake", clock: { now: () => current } });
   await telegram.start();
   closers.push(() => telegram.stop());
@@ -230,7 +238,7 @@ afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();
 });
 
-const CHALLENGE_TEXT = /^Good morning! .*send a photo/;
+const CHALLENGE_TEXT = /^Good morning! .*send a photo/i;
 
 describe("wake photo path across the deployed services", () => {
   it("takes the challenge from ai and has notify send it, then records it", async () => {
@@ -275,6 +283,26 @@ describe("wake photo path across the deployed services", () => {
     await d.sendPhoto("a better picture");
 
     await vi.waitFor(async () => expect(await d.today()).toMatchObject({ grade: "pass" }));
+  });
+
+  it("asks for the photo again when ai fails, and grades the next one", async () => {
+    const d = await deploy();
+    await d.link();
+    await d.runWakeJob();
+    visionDown = true;
+    current = new Date("2026-11-23T23:03:00.000Z");
+
+    expect((await d.sendPhoto("a morning photo")).statusCode).toBe(200);
+
+    expect(lastText()).toMatch(/^Something went wrong on my side.*send it again/);
+    expect(await d.today()).toMatchObject({ state: "sent", grade: null });
+
+    visionDown = false;
+    current = new Date("2026-11-23T23:05:00.000Z");
+    await d.sendPhoto("the same morning again");
+    await vi.waitFor(async () =>
+      expect(await d.today()).toMatchObject({ state: "graded", grade: "pass", minutesLate: 0 }),
+    );
   });
 
   it("records nothing when the challenge cannot be sent, and sends it on a later run", async () => {
