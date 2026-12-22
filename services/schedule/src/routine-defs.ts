@@ -33,7 +33,7 @@ export interface RoutineDef {
   userId: string;
   id: string;
   kind: RoutineKind;
-  /** Null for a starter routine; the web names it by kind from the locale files. */
+  /** Null for a starter never renamed; the web then names it by kind from the locale files. */
   name: string | null;
   /** Local `HH:MM`. */
   time: string;

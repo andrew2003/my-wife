@@ -169,16 +169,50 @@ describe("update", () => {
     expect((await put(`/routines/${id}`, { name: "x" }, H2)).statusCode).toBe(404);
   });
 
-  it("does not name a starter routine", async () => {
-    const { app } = await setup();
+  it.each(["wake", "sleep", "breakfast", "lunch", "dinner"])(
+    "renames the starter %s and leaves its kind and rules unchanged",
+    async (id) => {
+      const { app, list, events } = await setup({ "routine.wake.level": "commit" });
+      const before = await list();
+      const res = await app.inject({
+        method: "PUT",
+        url: `/routines/${id}`,
+        headers: H,
+        payload: { name: "  Rise  " },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(UpdateRoutineResponseSchema.safeParse(res.json()).success).toBe(true);
+      const old = before.find((r) => r.id === id)!;
+      expect(res.json().data.routine).toEqual({ ...old, name: "Rise" });
+      // Only the renamed card differs; the others keep a null name.
+      expect(await list()).toEqual(before.map((r) => (r.id === id ? { ...r, name: "Rise" } : r)));
+      expect((await list(H2)).find((r) => r.id === id)!.name).toBeNull();
+      expect(events).toEqual([]);
+    },
+  );
+
+  it("keeps the name of a starter that was never renamed at null", async () => {
+    const { app, list } = await setup();
+    await list();
+    await app.inject({
+      method: "PUT",
+      url: "/routines/wake",
+      headers: H,
+      payload: { time: "05:30" },
+    });
+    expect((await list()).map((r) => r.name)).toEqual([null, null, null, null, null]);
+  });
+
+  it("rejects a blank name for a starter", async () => {
+    const { app, list } = await setup();
     const res = await app.inject({
       method: "PUT",
       url: "/routines/wake",
       headers: H,
-      payload: { name: "Rise" },
+      payload: { name: "   " },
     });
-    expect(res.statusCode).toBe(409);
-    expect(res.json().error.code).toBe("schedule.starter_routine_unnamed");
+    expect(res.statusCode).toBe(400);
+    expect((await list()).find((r) => r.id === "wake")!.name).toBeNull();
   });
 });
 

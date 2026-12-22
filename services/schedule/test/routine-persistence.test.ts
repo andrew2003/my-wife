@@ -82,12 +82,14 @@ describe("routines survive a restart", () => {
       commit: { graceMinutes: 5, faultWeight: 3 },
     });
     await a.call("PUT", "/routines/lunch", { time: "12:15" });
+    await a.call("PUT", "/routines/wake", { name: "Rise" });
     const before = await a.list();
     await a.app.close();
 
     const b = start(backend);
     const after = await b.list();
     expect(after).toEqual(before);
+    expect(after.find((r) => r.id === "wake")).toMatchObject({ kind: "wake", name: "Rise" });
     expect(after.map((r) => r.id).slice(-2)).toEqual([first, second]);
     expect(after.find((r) => r.id === first)).toMatchObject({ name: "Yoga", time: "07:30" });
     expect(await b.list(H2)).toHaveLength(5);
