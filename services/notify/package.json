@@ -26,6 +26,6 @@
   "devDependencies": {
     "@my-wife/test-kit": "workspace:*",
     "tsx": "^4.19.0",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   }
 }
