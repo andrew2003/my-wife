@@ -76,6 +76,7 @@ import {
 import {
   createActionItemPublisher,
   createApp as schedule,
+  createWakeConsentReader,
   createSettingsReader,
   type ScheduleDeps,
 } from "@my-wife/schedule";
@@ -362,6 +363,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         const withSettings: ScheduleDeps = {
           ...deps,
           readSettings: own ?? stored,
+          // A committed photo wake-up needs the consent identity holds.
+          hasWakePhotoConsent:
+            opts.schedule?.hasWakePhotoConsent ?? createWakeConsentReader(() => urls.identity),
           // Notify starts after schedule; its URL is read lazily as well.
           publishActionItems:
             opts.schedule?.publishActionItems ?? createActionItemPublisher(() => urls.notify),

@@ -11,6 +11,20 @@ afterEach(async () => {
 });
 
 describe("wake_photo consent in the dev runner", () => {
+  it("lets schedule refuse the raise to commit without the consent", async () => {
+    runner = await startAll(config, { ephemeralPorts: true });
+    const res = await fetch(`${runner.urls.schedule}/routines/level-changes`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-user-id": "u1" },
+      body: JSON.stringify({ routineId: "wake", from: "remind", to: "commit" }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      ok: false,
+      error: { code: "schedule.wake_photo_consent_required" },
+    });
+  });
+
   it("lets identity refuse a revoke while schedule has wake-up at commit", async () => {
     runner = await startAll(config, { ephemeralPorts: true });
     const headers = { "content-type": "application/json", "x-user-id": "u1" };
