@@ -1,5 +1,6 @@
 export { createApp, SERVICE_NAME } from "./app";
 export { createDeployedWakePhotos } from "./wake/wake-photo";
+export { createDeployedWakeCheckin } from "./wake/wake-button";
 export { InMemoryChannelLinkStore } from "./channels/channel-service";
 export {
   createDispatcher,

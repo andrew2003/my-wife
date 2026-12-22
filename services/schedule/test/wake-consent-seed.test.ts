@@ -78,17 +78,31 @@ describe("seeding a wake-up set to commit in the settings", () => {
 });
 
 describe("a method switch at commit", () => {
-  it.each(["button", "web_activity"])("to %s keeps the photo challenge", async (method) => {
+  it("to web_activity is refused and keeps the photo challenge", async () => {
     const { app, card, requests } = await setup(COMMIT, async () => true);
     await card();
     const res = await app.inject({
       method: "PUT",
       url: "/routines/wake",
       headers: H,
-      payload: { commit: { method } },
+      payload: { commit: { method: "web_activity" } },
+    });
+    expect(res.statusCode).toBe(400);
+    await app.runWakeJob(WAKE_TIME);
+    expect(requests).toEqual(["u1"]);
+  });
+
+  it("to button asks for no photo: the button check-in replaces it", async () => {
+    const { app, card, requests } = await setup(COMMIT, async () => true);
+    await card();
+    const res = await app.inject({
+      method: "PUT",
+      url: "/routines/wake",
+      headers: H,
+      payload: { commit: { method: "button" } },
     });
     expect(res.statusCode).toBe(200);
     await app.runWakeJob(WAKE_TIME);
-    expect(requests).toEqual(["u1"]);
+    expect(requests).toEqual([]);
   });
 });

@@ -80,6 +80,7 @@ const CASES: Array<{
   from: string;
   span: number;
   deps?: ScheduleDeps;
+  settings?: Record<string, unknown>;
   arrange: (ctx: Ctx) => Promise<unknown>;
   count: (ctx: Ctx) => number;
 }> = [
@@ -103,6 +104,7 @@ const CASES: Array<{
     span: 5 * MINUTE,
     arrange: (c) => week(c),
     deps: { sendPhotoRequest: async () => undefined },
+    settings: { "routine.wake.level": "commit" },
     count: (c) => c.ofType("routine.wake_challenge_sent").length,
   },
   {
@@ -140,9 +142,9 @@ const CASES: Array<{
 ];
 
 describe("jobs run on their own once started", () => {
-  it.each(CASES)("$job", async ({ from, span, deps, arrange, count }) => {
+  it.each(CASES)("$job", async ({ from, span, deps, settings, arrange, count }) => {
     vi.setSystemTime(at(from));
-    const ctx = await setup(deps);
+    const ctx = await setup(deps, settings);
     await arrange(ctx);
     expect(count(ctx)).toBe(0);
     ctx.start();
@@ -224,7 +226,7 @@ describe("a job run twice for the same due time", () => {
   ])("%s: overlapping runs send once", async (_name, url, time, type) => {
     vi.setSystemTime(at(time));
     const bus = slow();
-    const ctx = await setup({ publish: bus.publish });
+    const ctx = await setup({ publish: bus.publish }, { "routine.wake.level": "commit" });
     await week(ctx);
     await Promise.all([ctx.post(url, {}), ctx.post(url, {}), ctx.post(url, {})]);
     expect(bus.events.filter((e) => e.type === type)).toHaveLength(1);

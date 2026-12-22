@@ -130,6 +130,17 @@ export interface LevelChange {
   replaced?: RoutineLevel[];
 }
 
+/** An I-am-up button that the chat took; a later change of the settings does not move it. */
+export interface WakeAsk {
+  /** Wake time of that day (UTC ISO). */
+  wakeAt: string;
+  graceMinutes: number;
+  /** We sent it late: this morning can never count as late. */
+  excused: boolean;
+  /** The deadline was decided on; it is never decided twice. */
+  judged?: boolean;
+}
+
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
 export interface RoutineStore {
   getChange(userId: string, routineId: string): LevelChange | undefined;
@@ -140,12 +151,15 @@ export interface RoutineStore {
   /** UTC ISO time of the first check-in of a local day, if any. */
   getCheckin(userId: string, routineId: string, date: string): string | undefined;
   putCheckin(userId: string, routineId: string, date: string, at: string): void;
+  getWakeAsk(userId: string, date: string): WakeAsk | undefined;
+  putWakeAsk(userId: string, date: string, ask: WakeAsk): void;
 }
 
 export function createMemoryRoutineStore(): RoutineStore {
   const changes = new Map<string, LevelChange>();
   const reminded = new Set<string>();
   const checkins = new Map<string, string>();
+  const wakeAsks = new Map<string, WakeAsk>();
   const key = (u: string, r: string) => `${u}|${r}`;
   return {
     getChange: (u, r) => changes.get(key(u, r)),
@@ -155,6 +169,8 @@ export function createMemoryRoutineStore(): RoutineStore {
     markReminded: (id) => void reminded.add(id),
     getCheckin: (u, r, d) => checkins.get(`${u}|${r}|${d}`),
     putCheckin: (u, r, d, at) => void checkins.set(`${u}|${r}|${d}`, at),
+    getWakeAsk: (u, d) => wakeAsks.get(key(u, d)),
+    putWakeAsk: (u, d, ask) => void wakeAsks.set(key(u, d), ask),
   };
 }
 

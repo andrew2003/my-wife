@@ -174,7 +174,7 @@ describe("GET /timetable-rows/day/:date occurrences", () => {
   });
 
   it("shows a wake-up block: photo check-in, reminder at the wake time, done on receipt", async () => {
-    const { row, day, wakeStore } = await setup({ "routine.wake.level": "track" });
+    const { row, day, wakeStore } = await setup({ "routine.wake.level": "commit" });
     await row({
       start: "06:00",
       end: "06:30",
@@ -206,6 +206,19 @@ describe("GET /timetable-rows/day/:date occurrences", () => {
     });
     wakeStore.putDay("u1", DATE, "c1");
     expect((await day())[0]!.occurrence).toMatchObject({ state: "done", minutesLate: 4 });
+  });
+
+  it("shows a wake-up block at track with the button check-in", async () => {
+    const { row, day } = await setup({ "routine.wake.level": "track" });
+    await row({
+      start: "06:00",
+      end: "06:30",
+      name: "Wake up",
+      type: "routine_block",
+      monitored: false,
+    });
+    clock = new Date("2026-12-15T23:05:00Z");
+    expect((await day())[0]!.occurrence.routine).toMatchObject({ checkinKind: "button" });
   });
 
   it("shows a bedtime block: no check-in, reminder one lead before the start", async () => {
