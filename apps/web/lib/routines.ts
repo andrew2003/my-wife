@@ -86,7 +86,7 @@ export const IDLE_UI: RoutinesUi = {
   errorId: null,
 };
 
-async function readData<S extends z.ZodTypeAny>(
+async function readData<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
   doFetch: FetchLike,
   url: string,
   schema: S,
@@ -226,7 +226,7 @@ export function editRequest(
   };
 }
 
-async function write<S extends z.ZodTypeAny>(
+async function write<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
   doFetch: FetchLike,
   method: "POST" | "PUT" | "DELETE",
   url: string,

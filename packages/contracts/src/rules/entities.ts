@@ -86,8 +86,8 @@ export const CommitmentContractSchema = z.object({
   version: z.number().int().positive(),
   signedAt: IsoDateTimeSchema,
   summary: z.object({
-    budgetRules: z.record(z.unknown()),
-    supervisionWindows: z.array(z.record(z.unknown())),
+    budgetRules: z.record(z.string(), z.unknown()),
+    supervisionWindows: z.array(z.record(z.string(), z.unknown())),
     thresholds: z.array(PenaltyThresholdSchema),
     weeklyCapVnd: NonNegativeVndSchema,
     commitRoutines: z.array(z.string()),

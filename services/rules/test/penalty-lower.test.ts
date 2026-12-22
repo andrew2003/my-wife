@@ -54,7 +54,7 @@ function receipt(amountVnd: number, memo: string, occurredAt: Date): EventEnvelo
       counterparty: null,
       memo,
       occurredAt: occurredAt.toISOString(),
-      source: "template",
+      source: "parser",
       fxProvisional: false,
     },
   } as EventEnvelope;

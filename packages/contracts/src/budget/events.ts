@@ -27,7 +27,7 @@ export const AskPayloadSchema = z.object({
   subjectRef: z.string().min(1),
   options: z.array(QuestionOptionRefSchema).min(1),
   expiresAt: IsoDateTimeSchema,
-  params: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
   /** The action item the question is about; notify stamps `messagedAt` on it when delivered. */
   actionItem: z.object({ kind: ActionItemKindSchema, ref: z.string().min(1) }).optional(),
 });

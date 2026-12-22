@@ -48,7 +48,7 @@ export interface CommitmentData {
 
 export type CommitmentResult = { status: "ready"; data: CommitmentData } | { status: "error" };
 
-async function read<S extends z.ZodTypeAny>(
+async function read<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
   doFetch: FetchLike,
   url: string,
   schema: S,

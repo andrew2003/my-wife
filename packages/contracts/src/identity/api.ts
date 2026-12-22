@@ -35,9 +35,9 @@ export const SessionResponseSchema = okOrError(
 );
 
 export const GetSettingsResponseSchema = okOrError(
-  z.object({ values: z.record(SettingKeySchema, z.unknown()) }),
+  z.object({ values: z.partialRecord(SettingKeySchema, z.unknown()) }),
 );
-export const UpdateSettingRequestSchema = z.object({ key: SettingKeySchema, value: z.unknown() });
+export const UpdateSettingRequestSchema = z.object({ key: SettingKeySchema, value: z.unknown().optional() });
 export const UpdateSettingResponseSchema = okOrError(
   z.object({
     key: SettingKeySchema,
@@ -100,7 +100,7 @@ export const UpdateLocaleResponseSchema = okOrError(z.object({ locale: LocaleSch
  */
 export const SetupAnswersRequestSchema = z.object({
   answers: z
-    .record(SettingKeySchema, z.unknown())
+    .partialRecord(SettingKeySchema, z.unknown())
     .refine((answers) => Object.keys(answers).length > 0, { message: "no answers" }),
 });
 export const SetupAnswersResponseSchema = okOrError(

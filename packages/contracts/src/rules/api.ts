@@ -114,7 +114,7 @@ export const FaultSummarySchema = z.object({
   /** Whole clean weeks in the running streak before this week. */
   cleanWeekStreak: z.number().int().nonnegative(),
   /** Honest reasons still free this week, per fault type (`reason.quota_per_week`). */
-  reasonQuotaLeft: z.record(FaultTypeSchema, z.number().int().nonnegative()),
+  reasonQuotaLeft: z.partialRecord(FaultTypeSchema, z.number().int().nonnegative()),
 });
 export type FaultSummary = z.infer<typeof FaultSummarySchema>;
 export const FaultSummaryResponseSchema = okOrError(FaultSummarySchema);
@@ -159,8 +159,8 @@ export const OpenAppealResponseSchema = okOrError(z.object({ appeal: AppealSchem
 
 export const ClassifyRuleChangeRequestSchema = z.object({
   key: z.string().min(1),
-  oldValue: z.unknown(),
-  newValue: z.unknown(),
+  oldValue: z.unknown().optional(),
+  newValue: z.unknown().optional(),
 });
 export const ClassifyRuleChangeResponseSchema = okOrError(
   z.object({

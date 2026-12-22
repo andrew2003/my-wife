@@ -82,7 +82,7 @@ export const RecordCheckinRequestSchema = z.object({
 export const WakeChallengeSchema = z.object({
   challengeId: IdSchema,
   messageKey: z.string().min(1),
-  params: z.record(z.union([z.string(), z.number()])),
+  params: z.record(z.string(), z.union([z.string(), z.number()])),
   expiresAt: IsoDateTimeSchema,
 });
 export const WakeGradeResultSchema = z.object({

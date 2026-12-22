@@ -66,7 +66,7 @@ export const scheduleEvents = {
     routine: RoutineKindSchema,
     dueAt: IsoDateTimeSchema,
     messageKey: z.string().min(1),
-    params: z.record(z.union([z.string(), z.number()])).default({}),
+    params: z.record(z.string(), z.union([z.string(), z.number()])).default({}),
   }),
   "routine.checkin_recorded": z.object({
     kind: CheckinKindSchema,

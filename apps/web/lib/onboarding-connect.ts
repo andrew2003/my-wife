@@ -355,7 +355,7 @@ export async function call(
 }
 
 /** The data of a successful reply that matches its contract schema, or null. */
-export function dataOf<S extends z.ZodTypeAny>(
+export function dataOf<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
   schema: S,
   reply: Reply,
 ): Extract<z.infer<S>, { ok: true }>["data"] | null {

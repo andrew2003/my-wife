@@ -10,7 +10,8 @@ export type VndAmount = z.infer<typeof VndAmountSchema>;
 export const NonNegativeVndSchema = VndAmountSchema.nonnegative();
 
 /** UTC instant, ISO 8601 with a trailing Z (ADR 0008). */
-export const IsoDateTimeSchema = z.string().datetime();
+/** UTC instant; the seconds may be left out (ADR 0141). */
+export const IsoDateTimeSchema = z.union([z.iso.datetime(), z.iso.datetime({ precision: -1 })]);
 export type IsoDateTime = z.infer<typeof IsoDateTimeSchema>;
 
 /** Calendar date in the user's time zone, `YYYY-MM-DD`. */
@@ -43,7 +44,7 @@ export type Weekday = z.infer<typeof WeekdaySchema>;
 /** User-facing text is a key plus parameters, rendered from locale files (ADR 0009). */
 export const MessageRefSchema = z.object({
   key: z.string().min(1),
-  params: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
 });
 export type MessageRef = z.infer<typeof MessageRefSchema>;
 
@@ -89,7 +90,7 @@ export type ChannelKind = z.infer<typeof ChannelKindSchema>;
 export const ApiErrorSchema = z.object({
   code: z.string().min(1),
   message: z.string().optional(),
-  details: z.record(z.unknown()).optional(),
+  details: z.record(z.string(), z.unknown()).optional(),
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
 

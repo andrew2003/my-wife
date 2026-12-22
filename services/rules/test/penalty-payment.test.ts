@@ -63,7 +63,7 @@ function receipt(o: Receipt = {}): EventEnvelope {
       counterparty: null,
       memo: o.memo ?? CODE,
       occurredAt: T1.toISOString(),
-      source: "email",
+      source: "parser",
       fxProvisional: false,
     },
   } as EventEnvelope;
