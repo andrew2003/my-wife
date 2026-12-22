@@ -4,7 +4,8 @@ import type { EventEnvelope, PhotoGrade } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS } from "@my-wife/contracts";
 import { evaluateLateness } from "./checkin-lateness";
 import type { PlanDeps } from "./plan";
-import type { RoutineLevel } from "./routines";
+import { wakeTimeOf } from "./routine-blocks";
+import type { RoutineLevel, RoutineStore } from "./routines";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 
 const MINUTE_MS = 60_000;
@@ -87,6 +88,13 @@ export interface WakeDeps {
   generateChallenge: (userId: string, now: Date) => Promise<GeneratedChallenge | null>;
   /** notify `sendPhotoRequest` through the shared channel adapter. */
   sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) => Promise<void>;
+  /**
+   * notify sends the wake message: with the I-am-up button, or plain. A button must fail unless
+   * the chat took it. Without this port only the photo challenge is sent.
+   */
+  sendWakeMessage?: (userId: string, message: WakeMessage) => Promise<void>;
+  /** Holds the sent buttons and reminders. */
+  routineStore?: RoutineStore;
   /** A plain chat reply. */
   sendReply: (userId: string, message: MessageRef) => Promise<void>;
   /** Wake level in force at `now` (pending lowering from `commit` included); default from settings. */
@@ -119,8 +127,6 @@ export const fakeChallengeGenerator = async (
 
 interface WakeSettings {
   level: RoutineLevel;
-  hour: number;
-  minute: number;
   windowMinutes: number;
   zone: string;
 }
@@ -129,21 +135,13 @@ interface WakeSettings {
 function wakeSettings(raw: Record<string, unknown>): WakeSettings {
   const level = RoutineLevelSchema.safeParse(raw["routine.wake.level"]);
   const levelValue = level.success ? level.data : SETTINGS["routine.wake.level"].default;
-  const time = raw["routine.wake.time"];
-  const timeValue =
-    typeof time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)
-      ? time
-      : (SETTINGS["routine.wake.time"].default as string);
   const window = raw["routine.wake_photo_window_minutes"];
   const windowValue =
     typeof window === "number" && Number.isInteger(window) && window > 0
       ? window
       : (SETTINGS["routine.wake_photo_window_minutes"].default as number);
-  const [hour, minute] = timeValue.split(":").map(Number) as [number, number];
   return {
     level: levelValue as RoutineLevel,
-    hour,
-    minute,
     windowMinutes: windowValue,
     zone: zoneSetting(raw["calendar.time_zone"]),
   };
@@ -177,31 +175,83 @@ function envelope<T extends EventEnvelope["type"]>(
   } as EventEnvelope;
 }
 
+export interface WakeMessage {
+  message: MessageRef;
+  /** The user's local day (YYYY-MM-DD); the button answers for this day only. */
+  day: string;
+  button: boolean;
+}
+
+/** The text of a wake-up that asks for no photo: plain at `remind`, else with the button. */
+async function sendWakeText(
+  deps: WakeDeps,
+  userId: string,
+  input: {
+    button: boolean;
+    day: string;
+    wakeMs: number;
+    graceMinutes: number;
+    windowMinutes: number;
+  },
+  now: Date,
+): Promise<void> {
+  const { button, day, wakeMs, graceMinutes, windowMinutes } = input;
+  const store = deps.routineStore;
+  if (!store || !deps.sendWakeMessage) return;
+  const nowMs = now.getTime();
+  const lastMinutes = button ? Math.max(graceMinutes, windowMinutes) : windowMinutes;
+  if (nowMs > wakeMs + lastMinutes * MINUTE_MS) return;
+  const reminderId = `routine-wake-reminder-${userId}-${day}`;
+  if (!button && store.hasReminded(reminderId)) return;
+  const key = button ? "routine.wake_up" : "routine.wake_reminder";
+  await deps.sendWakeMessage(userId, { message: { key, params: {} }, day, button });
+  if (!button) return store.markReminded(reminderId);
+  store.putWakeAsk(userId, day, {
+    wakeAt: new Date(wakeMs).toISOString(),
+    graceMinutes,
+    // Sent in a later minute than the wake time: our delay, not the user's.
+    excused: nowMs - wakeMs >= MINUTE_MS,
+  });
+}
+
 /**
- * Sends today's challenge once the wake time is reached and the photo window is still open.
+ * Sends today's wake-up: the photo challenge at `commit` with the photo method, the I-am-up
+ * button at `track` or for another method, a plain message at `remind`.
+ *
+ * The challenge goes out once the wake time is reached and the photo window is still open.
  * The event is announced only after the send succeeded, so a failure is retried by the next run.
  */
 export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date): Promise<void> {
   const raw = await deps.readSettings(userId);
   const s = wakeSettings(raw);
   // The level in force, so a pending lowering from `commit` still gets its photo this week.
-  if (levelInForce(deps, userId, raw, now) === "off") return;
+  const level = levelInForce(deps, userId, raw, now);
+  if (level === "off") return;
   const nowMs = now.getTime();
   const today = zoneParts(nowMs, s.zone);
   const day = `${today.y}-${pad(today.mo)}-${pad(today.d)}`;
-  const wakeMs = zonedInstant(today.y, today.mo, today.d, s.hour, s.minute, s.zone);
+  const [hour, minute] = wakeTimeOf(raw, day).split(":").map(Number) as [number, number];
+  const wakeMs = zonedInstant(today.y, today.mo, today.d, hour, minute, s.zone);
+  if (nowMs < wakeMs || deps.store.forDay(userId, day)) return;
+  // A sent button stays the check-in of the day, whatever the method is changed to afterwards.
+  if (deps.routineStore?.getWakeAsk(userId, day)) return;
+  const commit = resolveCommitSettings(raw, "wake");
+  if (level !== "commit" || commit.method !== "photo_challenge") {
+    const { graceMinutes } = commit;
+    const button = level !== "remind";
+    const input = { button, day, wakeMs, graceMinutes, windowMinutes: s.windowMinutes };
+    return sendWakeText(deps, userId, input, now);
+  }
   // Last moment to start the challenge; the photo window itself runs from the actual send.
   const windowEndMs = wakeMs + s.windowMinutes * MINUTE_MS;
-  if (nowMs < wakeMs || nowMs > windowEndMs) return;
-  if (deps.store.forDay(userId, day)) return;
+  if (nowMs > windowEndMs) return;
 
   const generated = await deps.generateChallenge(userId, now);
   if (!generated) return;
   // Sent so late that a full window no longer ends inside the grace: our delay, not the user's.
   // A window longer than the grace never fits, so there only a send in a later minute excuses.
   const delayMinutes = Math.floor((nowMs - wakeMs) / MINUTE_MS);
-  const graceMinutes = resolveCommitSettings(raw, "wake").graceMinutes;
-  const excused = delayMinutes > Math.max(0, graceMinutes - s.windowMinutes);
+  const excused = delayMinutes > Math.max(0, commit.graceMinutes - s.windowMinutes);
   await deps.sendPhotoRequest(
     userId,
     { key: generated.key, params: generated.params },

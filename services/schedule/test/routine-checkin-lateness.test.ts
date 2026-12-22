@@ -32,8 +32,9 @@ describe("evaluateLateness (table)", () => {
 
 async function setup(settings: Record<string, unknown>) {
   const events: EventEnvelope[] = [];
+  let now = new Date("2026-11-23T23:05:00.000Z");
   const app = await createApp(config, {
-    now: () => new Date("2026-11-23T23:05:00.000Z"),
+    now: () => now,
     publish: (e: EventEnvelope) => void events.push(e),
     readSettings: async () => ({ "routine.wake_photo_window_minutes": 30, ...settings }),
     generateWakeChallenge: async () => ({
@@ -42,6 +43,7 @@ async function setup(settings: Record<string, unknown>) {
       params: {},
     }),
     sendPhotoRequest: async () => undefined,
+    sendWakeMessage: async () => undefined,
     sendReply: async () => undefined,
   });
   await app.inject({
@@ -72,7 +74,16 @@ async function setup(settings: Record<string, unknown>) {
     });
   };
   const ofType = (t: string) => events.filter((e) => e.type === t);
-  return { accept, ofType };
+  const press = async (at: string) => {
+    now = new Date(at);
+    await app.inject({
+      method: "POST",
+      url: "/wake/up",
+      headers: H,
+      payload: { day: "2026-11-24" },
+    });
+  };
+  return { accept, press, ofType };
 }
 
 describe("wake check-in lateness at commit", () => {
@@ -110,8 +121,9 @@ describe("wake check-in lateness at commit", () => {
   });
 
   it("never faults at track and records nothing at remind", async () => {
+    // At `track` the wake-up is answered by the button, not by a photo.
     const t = await setup({ "routine.wake.level": "track" });
-    await t.accept("2026-11-23T23:25:00.000Z");
+    await t.press("2026-11-23T23:25:00.000Z");
     expect(t.ofType("routine.checkin_recorded")).toHaveLength(1);
     expect(t.ofType("routine.late_detected")).toHaveLength(0);
     const r = await setup({ "routine.wake.level": "remind" });

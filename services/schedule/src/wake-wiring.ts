@@ -5,7 +5,7 @@
 import { IdSchema, MessageRefSchema, parseEvent, type EventEnvelope } from "@my-wife/contracts";
 import { fetchWithPolicy, subject } from "@my-wife/service-kit";
 import { SCHEDULE_QUEUE_GROUP, type SubscribeLike } from "./onboarding-consumer";
-import type { GeneratedChallenge, MessageRef } from "./wake";
+import type { GeneratedChallenge, MessageRef, WakeMessage } from "./wake";
 
 const PHOTO_GRADED_SUBJECT = "ai.photo_graded";
 const AI_CHALLENGE_PREFIX = "ai.wake.challenge.";
@@ -50,6 +50,7 @@ export function createWakePorts(urls: { aiUrl: () => string; notifyUrl: () => st
     },
     sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) =>
       tell(userId, "photo-requests", { message, challengeId }),
+    sendWakeMessage: (userId: string, message: WakeMessage) => tell(userId, "messages", message),
     sendReply: (userId: string, message: MessageRef) => tell(userId, "replies", { message }),
   };
 }

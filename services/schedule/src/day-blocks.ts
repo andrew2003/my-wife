@@ -196,7 +196,23 @@ export function buildDayBlocks(
       let checkinMs: number | null = null;
       const challenge =
         routine.checkinKind === "wake_photo" ? deps.wakeStore.forDay(userId, date) : undefined;
-      const neutral = !!challenge && isWakeNeutral(challenge);
+      // A wake-up without a photo challenge is answered by the I-am-up button.
+      const ask =
+        routine.checkinKind === "wake_photo" && !challenge
+          ? deps.routineStore.getWakeAsk(userId, date)
+          : undefined;
+      if (
+        routine.checkinKind === "wake_photo" &&
+        !challenge &&
+        (ask ||
+          routine.level === "track" ||
+          resolveCommitSettings(raw, routine.routineId).method === "button")
+      ) {
+        routine.checkinKind = "button";
+      }
+      const neutral = challenge
+        ? isWakeNeutral(challenge)
+        : !!ask?.excused && !deps.routineStore.getCheckin(userId, routine.routineId, date);
       if (routine.checkinKind === "wake_photo") {
         const rec = challenge?.receivedAt;
         checkinMs = rec ? Date.parse(rec) : null;
@@ -227,7 +243,7 @@ export function buildDayBlocks(
         if (neutral || after("tracked_since") || (!challenge && after("seeded_at"))) state = "done";
       }
       if (neutral) minutesLate = null;
-      else if (challenge?.excused && checkinMs !== null) minutesLate = 0;
+      else if ((challenge?.excused || ask?.excused) && checkinMs !== null) minutesLate = 0;
       return {
         ...row,
         occurrence: {

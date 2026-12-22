@@ -3,6 +3,7 @@ import type { PlanDeps, PlanStore, PlanWeek } from "./plan";
 import { workedMs, type SessionStore } from "./sessions";
 import { isWakeNeutral } from "./wake";
 import type { WakeStore } from "./wake";
+import type { WakeAsk } from "./routines";
 import {
   chooseReviewNotes,
   countCleanWeekStreak,
@@ -331,6 +332,8 @@ export interface ReviewClock {
   now: Date;
   zone: string;
   wake?: WakeStore;
+  /** The I-am-up button of a local day and its check-in, for mornings without a photo. */
+  wakeButton?: (day: string) => { ask: WakeAsk; checkinAt: string | undefined } | undefined;
   /** `monitor.late_start_grace_minutes`. */
   lateGraceMinutes: number;
   /** `routine.wake_grace_minutes`. */
@@ -338,6 +341,9 @@ export interface ReviewClock {
   /** Stretches when wake-up was not tracked (ISO, UTC); their days are not counted. */
   wakeUntracked?: readonly { from: string; to: string }[];
 }
+
+const untrackedAt = (clock: ReviewClock, ms: number) =>
+  clock.wakeUntracked?.some((s) => ms >= Date.parse(s.from) && ms < Date.parse(s.to)) ?? false;
 
 /** Hard facts of the days so far: wake check-ins and the start of every task block. */
 function timelineFacts(
@@ -354,14 +360,23 @@ function timelineFacts(
   const wakeDays: WakeDayFact[] = [];
   for (const day of [...days].sort()) {
     const c = day <= today ? clock.wake?.forDay(week.userId, day) : undefined;
-    if (!c || isWakeNeutral(c)) continue;
+    if (!c) {
+      const button = day <= today ? clock.wakeButton?.(day) : undefined;
+      if (!button) continue;
+      const { ask, checkinAt } = button;
+      const deadlineMs = Date.parse(ask.wakeAt) + ask.graceMinutes * MINUTE_MS;
+      // No press yet is not a miss before the deadline, and never one for a late message.
+      if (!checkinAt && (ask.excused || nowMs <= deadlineMs)) continue;
+      if (untrackedAt(clock, deadlineMs)) continue;
+      const onTime = ask.excused || Date.parse(checkinAt ?? "") <= deadlineMs;
+      wakeDays.push({ day, onTime });
+      continue;
+    }
+    if (isWakeNeutral(c)) continue;
     // A photo still awaited inside its window is not a miss yet.
     if (c.state === "sent" && Date.parse(c.windowEndsAt) > nowMs) continue;
     const deadlineMs = Date.parse(c.wakeAt) + clock.wakeGraceMinutes * MINUTE_MS;
-    const untracked = clock.wakeUntracked?.some(
-      (s) => deadlineMs >= Date.parse(s.from) && deadlineMs < Date.parse(s.to),
-    );
-    if (untracked) continue;
+    if (untrackedAt(clock, deadlineMs)) continue;
     const lateMs =
       c.receivedAt === null ? Infinity : Date.parse(c.receivedAt) - Date.parse(c.wakeAt);
     wakeDays.push({

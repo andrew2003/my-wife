@@ -2,6 +2,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
 import { wakeGraceMinutes } from "./checkin-lateness";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
+import { wakeTimeOf } from "./routine-blocks";
 import { buildStarterRoutines, effectiveLevel, type RoutineDeps } from "./routines";
 
 const MINUTE_MS = 60_000;
@@ -42,8 +43,11 @@ export function resolveCommitSettings(
   const defaultMethod: CheckinMethod =
     routineId === "wake" ? "photo_challenge" : routineId === "sleep" ? "web_activity" : "button";
   return {
+    // Web activity proves nothing about getting up, so a wake-up never uses it.
     method:
-      typeof own?.method === "string" && METHODS.includes(own.method)
+      typeof own?.method === "string" &&
+      METHODS.includes(own.method) &&
+      !(routineId === "wake" && own.method === "web_activity")
         ? (own.method as CheckinMethod)
         : defaultMethod,
     graceMinutes: nonNegInt(own?.grace_minutes) ? own.grace_minutes : wakeGraceMinutes(raw),
@@ -73,6 +77,13 @@ export function committedAfter(
 }
 
 const dateOf = (p: { y: number; mo: number; d: number }) => `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+
+/** Wake time (UTC ms) of a local day, weekend profile applied. */
+function wakeInstant(raw: Record<string, unknown>, date: string): number {
+  const [y, mo, d] = date.split("-").map(Number) as [number, number, number];
+  const [h, m] = wakeTimeOf(raw, date).split(":").map(Number) as [number, number];
+  return zonedInstant(y, mo, d, h, m, zoneSetting(raw["calendar.time_zone"]));
+}
 
 /** Marks a day's window as seen open at `commit`; a moved window end is a new window. */
 const openId = (
@@ -137,6 +148,59 @@ async function emitMissedIfDue(
   deps.store.markReminded(id);
 }
 
+/**
+ * A missed or late I-am-up check-in: `wake_late` at `commit` (spec 22 section 1). Only a button
+ * that reached the user counts, and the level is the one in force at the deadline.
+ */
+async function emitWakeMissedIfDue(
+  deps: RoutineDeps,
+  userId: string,
+  raw: Record<string, unknown>,
+  date: string,
+  now: Date,
+): Promise<void> {
+  const ask = deps.store.getWakeAsk(userId, date);
+  const routine = buildStarterRoutines(raw).find((r) => r.id === "wake");
+  if (!ask || ask.judged || !routine) return;
+  const wakeMs = Date.parse(ask.wakeAt);
+  const deadlineMs = wakeMs + ask.graceMinutes * MINUTE_MS;
+  const checkin = deps.store.getCheckin(userId, "wake", date);
+  if (!checkin && now.getTime() <= deadlineMs) return;
+  const late = !checkin || Date.parse(checkin) > deadlineMs;
+  if (
+    late &&
+    !ask.excused &&
+    effectiveLevel(deps.store, userId, routine, new Date(deadlineMs)) === "commit" &&
+    !committedAfter(raw, "wake", deadlineMs)
+  ) {
+    const c = resolveCommitSettings(raw, "wake");
+    // `occurredAt - minutesLate` is the wake time: rules counts one wake-up once by it.
+    const minutesLate = Math.max(
+      1,
+      checkin ? Math.floor((Date.parse(checkin) - wakeMs) / MINUTE_MS) : ask.graceMinutes,
+    );
+    const occurredMs = checkin
+      ? Date.parse(checkin)
+      : Math.max(deadlineMs, wakeMs + minutesLate * MINUTE_MS);
+    await deps.plan.publish({
+      id: `routine-late-wake-button-${userId}-${date}`,
+      type: "routine.late_detected",
+      occurredAt: deps.plan.now().toISOString(),
+      userId,
+      schemaVersion: 1,
+      payload: {
+        routine: "wake",
+        faultType: c.faultType,
+        occurredAt: new Date(occurredMs).toISOString(),
+        minutesLate,
+        weight: c.weight,
+        checkinWindow: { from: ask.wakeAt, to: new Date(deadlineMs).toISOString() },
+      },
+    } as EventEnvelope);
+  }
+  deps.store.putWakeAsk(userId, date, { ...ask, judged: true });
+}
+
 /** The local day before `p`. */
 function previousDay(p: { y: number; mo: number; d: number }) {
   const t = new Date(Date.UTC(p.y, p.mo - 1, p.d) - 24 * 60 * MINUTE_MS);
@@ -146,7 +210,9 @@ function previousDay(p: { y: number; mo: number; d: number }) {
 /**
  * Records a check-in for a routine (the button). The time is the server's `at`, the hard fact;
  * a second check-in on the same day keeps the first. A check-in after the deadline still counts
- * as missed. It is judged only when `judge` can read the settings; otherwise the job does later.
+ * as missed. A wake-up is not checked in before its wake time. It is judged only when `judge` can
+ * read the settings; otherwise the job does later. `day` names an earlier local day whose button
+ * was pressed.
  */
 export async function recordRoutineCheckin(
   deps: RoutineDeps,
@@ -154,14 +220,27 @@ export async function recordRoutineCheckin(
   routineId: string,
   at: Date,
   judge: Pick<RoutineDeps, "readSettings"> = deps,
+  day?: string,
 ): Promise<{ recorded: boolean }> {
   const raw = await deps.readSettings(userId);
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const p = zoneParts(at.getTime(), zone);
-  const date = dateOf(p);
+  const date = day ?? dateOf(p);
   const routine = buildStarterRoutines(raw).find((r) => r.id === routineId);
   if (!routine || deps.store.getCheckin(userId, routineId, date)) return { recorded: false };
-  const kind = routine.kind === "meal" || routine.kind === "exercise" ? routine.kind : undefined;
+  let kind: "meal" | "exercise" | "wake" | undefined =
+    routine.kind === "meal" || routine.kind === "exercise" ? routine.kind : undefined;
+  let minutesLate = 0;
+  if (routineId === "wake") {
+    const ask = deps.store.getWakeAsk(userId, date);
+    const wakeMs = ask ? Date.parse(ask.wakeAt) : wakeInstant(raw, date);
+    if (at.getTime() < wakeMs) return { recorded: false };
+    const level = effectiveLevel(deps.store, userId, routine, at);
+    if (ask && (level === "track" || level === "commit")) {
+      kind = "wake";
+      if (!ask.excused) minutesLate = Math.floor((at.getTime() - wakeMs) / MINUTE_MS);
+    }
+  }
   if (kind) {
     await deps.plan.publish({
       id: `routine-checkin-${userId}-${routineId}-${date}`,
@@ -169,20 +248,23 @@ export async function recordRoutineCheckin(
       occurredAt: deps.plan.now().toISOString(),
       userId,
       schemaVersion: 1,
-      payload: { kind, at: at.toISOString(), minutesLate: 0 },
+      payload: { kind, at: at.toISOString(), minutesLate },
     } as EventEnvelope);
   }
   deps.store.putCheckin(userId, routineId, date, at.toISOString());
   const judged = await judge.readSettings(userId).catch(() => undefined);
   const judgedRoutine = judged && buildStarterRoutines(judged).find((r) => r.id === routineId);
-  if (judged && judgedRoutine) await emitMissedIfDue(deps, userId, judged, judgedRoutine, p, at);
+  if (judged && judgedRoutine) {
+    if (routineId === "wake") await emitWakeMissedIfDue(deps, userId, judged, date, at);
+    else await emitMissedIfDue(deps, userId, judged, judgedRoutine, p, at);
+  }
   return { recorded: true };
 }
 
 /**
  * For every committed routine with a window (the meals) using the button method: when the window
  * end plus the routine's grace passed with no check-in, or the check-in came after it, emits the
- * fault once per routine and day. Scans today and the previous local day, so downtime or midnight
+ * fault once per routine and day. A wake-up is judged by the I-am-up button that was sent. Scans today and the previous local day, so downtime or midnight
  * loses nothing. `now` is a parameter.
  */
 export async function runMissedCheckinsForUser(
@@ -195,6 +277,7 @@ export async function runMissedCheckinsForUser(
   const seenId = (routineId: string, day: { y: number; mo: number; d: number }) =>
     `routine-commit-seen-${userId}-${routineId}-${dateOf(day)}`;
   for (const day of [previousDay(today), today]) {
+    await emitWakeMissedIfDue(deps, userId, raw, dateOf(day), now);
     for (const r of buildStarterRoutines(raw)) {
       // Yesterday is scanned only if the routine was seen at commit that day, so raising a routine
       // to commit today does not blame the days before.

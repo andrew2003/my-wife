@@ -8,6 +8,8 @@ const H = { "x-user-id": "u1" };
 const CID = "7b0f6f58-0c52-4a3c-9a43-2a0f4b1b9a11";
 
 // Defaults: wake 06:00 local (UTC+7 = 23:00Z the day before), photo window 10 minutes.
+// The photo is asked at `commit` only; below it the wake message goes out (wake-button.test.ts).
+const COMMIT = { "routine.wake.level": "commit" };
 async function setup(settings: Record<string, unknown> = {}) {
   const events: EventEnvelope[] = [];
   const requests: { userId: string; key: string; challengeId: string }[] = [];
@@ -15,7 +17,7 @@ async function setup(settings: Record<string, unknown> = {}) {
   const app = await createApp(config, {
     now: () => new Date("2026-11-23T23:05:00.000Z"),
     publish: (e: EventEnvelope) => void events.push(e),
-    readSettings: async () => settings,
+    readSettings: async () => ({ ...COMMIT, ...settings }),
     generateWakeChallenge: async () => ({
       challengeId: CID,
       key: "routine.wake_challenge.sink",
@@ -82,6 +84,7 @@ describe("wake photo flow", () => {
     let fail = true;
     const app = await createApp(config, {
       publish: (e: EventEnvelope) => void events.push(e),
+      readSettings: async () => COMMIT,
       generateWakeChallenge: async () => ({ challengeId: CID, key: "k", params: {} }),
       sendPhotoRequest: async () => {
         if (fail) throw new Error("down");

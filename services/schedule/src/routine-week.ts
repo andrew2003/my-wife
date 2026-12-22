@@ -44,8 +44,25 @@ function dayParts(date: string) {
   };
 }
 
+/** A wake-up answered by the I-am-up button. */
+function buttonOutcome(
+  facts: WeekFacts,
+  userId: string,
+  date: string,
+  trackedMs: number,
+  nowMs: number,
+): DayOutcome {
+  const ask = facts.routineStore.getWakeAsk(userId, date);
+  if (!ask) return "none";
+  const deadline = Date.parse(ask.wakeAt) + ask.graceMinutes * MINUTE_MS;
+  if (deadline < trackedMs) return "none";
+  const at = facts.routineStore.getCheckin(userId, "wake", date);
+  if (at) return ask.excused || Date.parse(at) <= deadline ? "on_time" : "late";
+  return !ask.excused && nowMs > deadline ? "late" : "none";
+}
+
 /**
- * Outcome of one routine on one local day, from hard facts only: the wake photo grade, the
+ * Outcome of one routine on one local day, from hard facts only: the wake photo grade or button check-in, the
  * bedtime-missed fact of the night, or the check-in time against the deadline (window end, or the
  * routine time, plus the grace). A deadline that has not passed without a check-in is `none`, and
  * so is a day whose deadline passed before the routine was tracked (`def.trackedSince`). A meal or
@@ -63,7 +80,8 @@ export function dayOutcome(
   const trackedMs = def.trackedSince ? Date.parse(def.trackedSince) : -Infinity;
   if (def.id === "wake") {
     const c = facts.wakeStore.forDay(def.userId, date);
-    if (!c || Date.parse(c.wakeAt) + grace < trackedMs) return "none";
+    if (!c) return buttonOutcome(facts, def.userId, date, trackedMs, nowMs);
+    if (Date.parse(c.wakeAt) + grace < trackedMs) return "none";
     if (isWakeNeutral(c)) return "none";
     if (c.state === "graded" && c.grade === "pass" && c.receivedAt) {
       if (c.excused) return "on_time";

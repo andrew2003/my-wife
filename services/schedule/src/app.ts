@@ -130,6 +130,7 @@ import {
   type WakeDeps,
   type WakeStore,
 } from "./wake";
+import { pressWakeButton } from "./wake-button";
 import type { DayTemplateMinutes } from "./day-template";
 import { createOnboardingHandler } from "./onboarding";
 import { buildDayBlocks, type DayBlocksDeps } from "./day-blocks";
@@ -210,6 +211,8 @@ export type ScheduleDeps = ServiceDeps & {
   generateWakeChallenge?: WakeDeps["generateChallenge"];
   /** notify `sendPhotoRequest` (internal REST in production); a no-op without notify. */
   sendPhotoRequest?: WakeDeps["sendPhotoRequest"];
+  /** notify: the wake message, plain or with the I-am-up button; nothing without notify. */
+  sendWakeMessage?: WakeDeps["sendWakeMessage"];
   /** Plain chat reply through notify; a no-op without notify. */
   sendReply?: (userId: string, message: MessageRef) => Promise<void>;
   /** Hands the complete set of schedule action items to notify; a no-op without it. */
@@ -218,7 +221,7 @@ export type ScheduleDeps = ServiceDeps & {
 
 declare module "fastify" {
   interface FastifyInstance {
-    /** False without a wake photo sender; the wake timer is then left off. */
+    /** False without any wake sender; the wake timer is then left off. */
     sendsWakePhotoRequests: boolean;
     /** Consumer of `onboarding.step_completed`; wired to NATS by main.ts and the dev runner. */
     onOnboardingStepCompleted: (event: EventEnvelope) => Promise<void>;
@@ -1255,6 +1258,34 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return fail(reply, 503, "schedule.publish_failed");
     }
   });
+  /** notify reports a tap on the I-am-up button of the wake message sent for `day`. */
+  app.post("/wake/up", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const day = IsoDateSchema.safeParse((req.body as { day?: unknown } | null)?.day);
+    if (!day.success) return fail(reply, 400, "schedule.invalid_request");
+    // The time of the press, not of the turn in the queue.
+    const at = now();
+    try {
+      return {
+        ok: true,
+        data: await routineQueue(() =>
+          pressWakeButton(
+            {
+              ...routineDeps,
+              sendReply: deps.sendReply ?? (async () => undefined),
+              judge: jobRoutineDeps,
+            },
+            userId,
+            day.data,
+            at,
+          ),
+        ),
+      };
+    } catch {
+      return fail(reply, 503, "schedule.publish_failed");
+    }
+  });
   /** Cancels a pending lowering from `commit`. */
   app.delete("/routines/level-changes/:routineId", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1385,6 +1416,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
     const { name, time, leadMinutes, commit } = body.data;
+    if (def.id === "wake" && commit?.method === "web_activity") {
+      return fail(reply, 400, "schedule.method_not_allowed");
+    }
     // Checked before anything is changed: switching a committed wake-up to the photo method.
     if (
       def.id === "wake" &&
@@ -1517,6 +1551,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     generateChallenge: deps.generateWakeChallenge ?? fakeChallengeGenerator,
     sendPhotoRequest: deps.sendPhotoRequest ?? (async () => undefined),
     sendReply: deps.sendReply ?? (async () => undefined),
+    ...(deps.sendWakeMessage ? { sendWakeMessage: deps.sendWakeMessage } : {}),
+    routineStore,
     levelOf: (userId, raw, at) => {
       const wake = buildStarterRoutines(raw).find((r) => r.id === "wake");
       return wake ? effectiveLevel(routineStore, userId, wake, at) : "off";
@@ -1525,7 +1561,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const wakeQueue = oneAtATime();
   const jobWakeDeps = { ...wakeDeps, readSettings: readJobSettings as WakeDeps["readSettings"] };
   const wakeJob = (at: Date) => wakeQueue(() => runWakeJob(jobWakeDeps, at));
-  app.decorate("sendsWakePhotoRequests", deps.sendPhotoRequest !== undefined);
+  app.decorate(
+    "sendsWakePhotoRequests",
+    deps.sendPhotoRequest !== undefined || deps.sendWakeMessage !== undefined,
+  );
   app.decorate("runWakeJob", wakeJob);
   app.post("/jobs/wake", async () => ({ ok: true, data: await wakeJob(now()) }));
   /** Today's recorded wake for the web card (MW-163). */
@@ -1739,6 +1778,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
             now: now(),
             zone: zoneSetting(settings["calendar.time_zone"]),
             wake: wakeDeps.store,
+            wakeButton: (day) => {
+              const ask = routineStore.getWakeAsk(userId, day);
+              return ask && { ask, checkinAt: routineStore.getCheckin(userId, "wake", day) };
+            },
             lateGraceMinutes:
               Number.isInteger(lateGrace) && (lateGrace as number) > 0
                 ? (lateGrace as number)
