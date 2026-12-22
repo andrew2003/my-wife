@@ -1,5 +1,6 @@
 import { parseEvent, type EventEnvelope, type EventPayload } from "@my-wife/contracts";
 import { subject } from "@my-wife/service-kit";
+import type { FaultSource } from "../evidence/draft-service";
 import type { WakeService } from "./wake-service";
 
 export interface EventSource {
@@ -10,23 +11,34 @@ export interface WakePrivacyOptions {
   nats: EventSource;
   prefix: string;
   wake: WakeService;
+  /** Where a final fault is looked up when no photo was tied to it. */
+  faults: FaultSource;
   now: () => Date;
   /** How often expired and no longer consented photos are looked for; a technical value. */
   sweepIntervalMs: number;
   log: { warn(o: object, m: string): void };
 }
 
-const HANDLERS: Record<string, (wake: WakeService, event: EventEnvelope) => Promise<unknown>> = {
-  "consent.revoked": async (wake, { userId, payload }) => {
+type Handler = (o: WakePrivacyOptions, event: EventEnvelope) => Promise<unknown>;
+
+const HANDLERS: Record<string, Handler> = {
+  "consent.revoked": async ({ wake }, { userId, payload }) => {
     if ((payload as EventPayload<"consent.revoked">).kind === "wake_photo")
       await wake.deleteAllFor(userId);
   },
-  "fault.opened": async (wake, { userId, payload }) => {
+  "fault.opened": async ({ wake }, { userId, payload }) => {
     const p = payload as EventPayload<"fault.opened">;
     if (p.type === "wake_late") await wake.linkWakeFault(userId, p.faultId, new Date(p.occurredAt));
   },
-  "fault.final": (wake, { userId, payload }) =>
-    wake.faultFinal(userId, (payload as EventPayload<"fault.final">).faultId),
+  // A fault that is final at detection is never announced as opened, so its photo is tied here.
+  "fault.final": async ({ wake, faults }, { userId, payload }) => {
+    const { faultId } = payload as EventPayload<"fault.final">;
+    if ((await wake.faultFinal(userId, faultId)) > 0 || !(await wake.hasPhotos(userId))) return;
+    const fault = await faults.get(userId, faultId);
+    if (fault?.type !== "wake_late") return;
+    await wake.linkWakeFault(userId, faultId, new Date(fault.occurredAt));
+    await wake.faultFinal(userId, faultId);
+  },
 };
 
 /**
@@ -42,7 +54,7 @@ export function startWakePrivacy(o: WakePrivacyOptions): { stop(): void } {
       for await (const msg of sub) {
         try {
           const parsed = parseEvent(JSON.parse(msg.string()));
-          if (parsed.success && parsed.data.type === type) await handle(o.wake, parsed.data);
+          if (parsed.success && parsed.data.type === type) await handle(o, parsed.data);
           else o.log.warn({ type }, "dropped invalid event");
         } catch (error) {
           failed("wake photo event handler failed")(error);

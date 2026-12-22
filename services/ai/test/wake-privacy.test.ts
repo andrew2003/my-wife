@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { createDeployedApp } from "../src/deployed";
+import { FakeEvidenceReadModel } from "../src/evidence";
 import { FakeVisionModel, InMemoryFailedPhotoStore } from "../src/wake";
 
 const NOW = new Date("2026-11-26T23:00:00.000Z");
@@ -84,8 +85,28 @@ async function setup() {
   const vision = new FakeVisionModel();
   const grade = vi.spyOn(vision, "grade");
   const photos = new InMemoryFailedPhotoStore();
+  /** What `rules` knows about each fault; `"down"` means it cannot answer. */
+  const rules = { faults: {} as Record<string, { type: string; occurredAt: string }> | "down" };
+  const faultGet = vi.fn(async (_userId: string, faultId: string) => {
+    if (rules.faults === "down") throw new Error("unreachable");
+    const fault = rules.faults[faultId];
+    return fault
+      ? {
+          id: faultId,
+          status: "final",
+          outcome: "waived_system",
+          points: 0,
+          systemCause: null,
+          ...fault,
+        }
+      : null;
+  });
+  const evidenceModel = new FakeEvidenceReadModel();
+  const read = vi.spyOn(evidenceModel, "read");
   const app = await createDeployedApp(config, {
     nats,
+    faultSource: { get: faultGet },
+    evidenceModel,
     identityUrl: "http://identity.test",
     fetchFn,
     sweepIntervalMs: SWEEP_MS,
@@ -95,7 +116,7 @@ async function setup() {
     now: () => clock.now,
   });
   stops.push(() => app.close());
-  return { app, nats, identity, asked, grade, photos };
+  return { app, nats, identity, asked, grade, photos, rules, faultGet, read };
 }
 type App = Awaited<ReturnType<typeof createDeployedApp>>;
 
@@ -226,6 +247,66 @@ describe("wake photo deletion in the deployed service", () => {
     nats.emit("fault.final", { faultId: "f", outcome: "kept", points: 1, cause: null });
     await sweep();
     expect(photos.size()).toBe(1);
+  });
+
+  const final = { outcome: "waived_system", points: 0, cause: "admin_incident" };
+  const LATE = new Date(NOW.getTime() + HOUR).toISOString();
+
+  it("deletes the photo of a wake_late fault that is final at detection", async () => {
+    const { app, nats, photos, rules } = await setup();
+    await keepPhoto(app);
+    // No `fault.opened` is ever published for such a fault.
+    rules.faults = { "fault-1": { type: "wake_late", occurredAt: LATE } };
+    nats.emit("fault.final", { faultId: "fault-1", ...final });
+    await vi.waitFor(() => expect(photos.size()).toBe(0));
+  });
+
+  it.each([
+    ["another fault type", { f: { type: "bedtime_missed", occurredAt: LATE } }],
+    [
+      "another day",
+      { f: { type: "wake_late", occurredAt: new Date(NOW.getTime() + 24 * HOUR).toISOString() } },
+    ],
+    ["an unknown fault", {}],
+    ["unreadable rules", "down" as const],
+  ])("keeps the photo on a final fault of %s", async (_name, faults) => {
+    const { app, nats, photos, rules, faultGet } = await setup();
+    await keepPhoto(app);
+    rules.faults = faults;
+    nats.emit("fault.final", { faultId: "f", ...final });
+    await vi.waitFor(() => expect(faultGet).toHaveBeenCalledWith("u1", "f"));
+    await sweep();
+    expect(photos.size()).toBe(1);
+  });
+
+  it("asks rules nothing for a user without a kept photo", async () => {
+    const { app, nats, photos, faultGet } = await setup();
+    await keepPhoto(app);
+    nats.emit("fault.final", { faultId: "f", ...final }, "someone-else");
+    await sweep();
+    expect(faultGet).not.toHaveBeenCalled();
+    expect(photos.size()).toBe(1);
+  });
+
+  it.each([
+    ["not granted", false],
+    ["unreadable", "down"],
+  ] as const)("reads no evidence file when the consent is %s", async (_name, granted) => {
+    const { app, identity, asked, read } = await setup();
+    identity.granted = granted;
+    const res = await app.inject({
+      method: "POST",
+      url: "/evidence/read",
+      headers: H,
+      payload: {
+        faultType: "late_start",
+        mimeType: "image/png",
+        fileBase64: Buffer.from("file").toString("base64"),
+      },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(asked).toContain("http://identity.test/consents/evidence/check");
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("is what the container entry point starts", async () => {

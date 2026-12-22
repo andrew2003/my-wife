@@ -3,6 +3,7 @@ import type { AppConfig } from "@my-wife/config";
 import { EVENT_SCHEMA_VERSION } from "@my-wife/contracts";
 import { subject } from "@my-wife/service-kit";
 import { createApp, type AiDeps } from "./app";
+import { createEvidenceConsentReader } from "./evidence";
 import { createWakeConsentReader } from "./wake/consent-reader";
 import { startWakePrivacy, type EventSource } from "./wake/privacy-wiring";
 
@@ -18,8 +19,8 @@ export type DeployedDeps = Omit<AiDeps, "nats"> & {
 };
 
 /**
- * The app of the container entry point: `createApp` plus what keeps wake photos private, the real
- * consent check and their deletion on events and on time. Everything stops with `app.close()`.
+ * The app of the container entry point: `createApp` plus what keeps wake photos and evidence files
+ * private: the real consent checks and the deletion of wake photos on events and on time. Everything stops with `app.close()`.
  */
 export async function createDeployedApp(config: AppConfig, deps: DeployedDeps) {
   const { identityUrl, fetchFn, sweepIntervalMs = SWEEP_INTERVAL_MS, ...rest } = deps;
@@ -43,11 +44,15 @@ export async function createDeployedApp(config: AppConfig, deps: DeployedDeps) {
       );
     },
     hasWakePhotoConsent: createWakeConsentReader(identityUrl, fetchFn),
+    // Set here too, so that no wiring of the entry point can read a file without the consent.
+    hasEvidenceConsent:
+      rest.hasEvidenceConsent ?? createEvidenceConsentReader(identityUrl, fetchFn),
   });
   const privacy = startWakePrivacy({
     nats: deps.nats,
     prefix: config.natsSubjectPrefix,
     wake: app.wakePhotos,
+    faults: app.faultSource,
     now: deps.now ?? (() => new Date()),
     sweepIntervalMs,
     log: app.log,

@@ -111,6 +111,7 @@ declare module "fastify" {
     llmKeys: LlmKeyService;
     /** The wake photo flow, for the event and timer wiring of the deployed service. */
     wakePhotos: WakeService;
+    faultSource: FaultSource;
   }
 }
 /** Largest accepted photo request body (base64 text), 10 MiB. */
@@ -581,15 +582,17 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     warn: (fields, message) => app.log.warn(fields, message),
   });
   const rulesForDraft = createRulesClient(rulesUrl);
+  const faultSource: FaultSource = deps.faultSource ?? {
+    get: async (userId, faultId) =>
+      (await rulesForDraft.latestFaults(userId, FAULT_LOOKUP_LIMIT)).find(
+        (f) => f.id === faultId,
+      ) ?? null,
+  };
+  app.decorate("faultSource", faultSource);
   const faultDrafts = new FaultAnswerDraftService({
     provider,
     locale: config.uiLanguage,
-    faults: deps.faultSource ?? {
-      get: async (userId, faultId) =>
-        (await rulesForDraft.latestFaults(userId, FAULT_LOOKUP_LIMIT)).find(
-          (f) => f.id === faultId,
-        ) ?? null,
-    },
+    faults: faultSource,
   });
   // The body holds an evidence file: it is never logged, stored or echoed. The reply is a
   // proposal of facts; `rules` decides the outcome.
