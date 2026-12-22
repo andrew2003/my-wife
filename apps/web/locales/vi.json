@@ -2395,6 +2395,7 @@
   "notify.demo.wake_up": "Chào buổi sáng anh yêu. Anh dậy đúng {time} luôn, em chấm ảnh rồi nha.",
   "notify.digest.morning": "Hôm nay anh có {count} việc, khối làm việc sâu lúc {time}. Tuần này anh còn {amount}.",
   "notify.demo.task_late": "Anh ơi, việc “{task}” trễ {minutes} phút rồi đó.",
+  "notify.test_message": "Kênh thông báo đã được kết nối.",
   "settings.section.memory": "Trí nhớ",
   "memory.title": "Những điều em nhớ về anh",
   "memory.hint": "Các điều anh đã xác nhận. Bấm Sửa để đổi hoặc xoá. Muốn thêm, anh nhắn em trong chat với /remember.",

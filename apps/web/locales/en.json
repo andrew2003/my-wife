@@ -2395,6 +2395,7 @@
   "notify.demo.wake_up": "Good morning, honey. You woke up at {time} sharp, I have graded the photo.",
   "notify.digest.morning": "You have {count} tasks today, deep work block at {time}. You have {amount} left this week.",
   "notify.demo.task_late": "Honey, “{task}” is already {minutes} minutes late.",
+  "notify.test_message": "Notification channel connected.",
   "settings.section.memory": "Memory",
   "memory.title": "What she remembers about you",
   "memory.hint": "Facts you confirmed. Press Edit to change one or delete it. To add a fact, tell her in chat with /remember.",

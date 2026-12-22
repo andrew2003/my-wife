@@ -58,6 +58,7 @@ import {
   createApp as notify,
   createChannelServices,
   createPushFromEnv,
+  createUserLocaleReader,
   type InMemoryInbox,
   InMemoryPushStore,
   type PushService,
@@ -398,6 +399,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         deps = {
           ...deps,
           ...channels,
+          // Identity starts before notify; its URL is read per request.
+          userLocale: (userId: string) => createUserLocaleReader(urls.identity)(userId),
           push,
           actionItems,
           ...(opts.notify?.inbox ? { inbox: opts.notify.inbox } : {}),
