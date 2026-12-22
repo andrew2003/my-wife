@@ -26,6 +26,7 @@ import {
   createSignedCycleLockReader,
   createRuleContextReader,
   createSignedTermsReader,
+  createWakeLevelReader,
   type IdentityDeps,
 } from "@my-wife/identity";
 import {
@@ -434,6 +435,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           signedCycleLock:
             opts.identity?.signedCycleLock ??
             createSignedCycleLockReader({ rulesUrl: () => urls.rules }),
+          // The wake-up level keeps `wake_photo` while at commit (ADR 0139).
+          wakeUpLevel:
+            opts.identity?.wakeUpLevel ??
+            createWakeLevelReader({ scheduleUrl: () => urls.schedule }),
           // Rule terms per cycle (ADR 0127); both services start after identity.
           ruleContext:
             opts.identity?.ruleContext ?? createRuleContextReader({ budgetUrl: () => urls.budget }),
