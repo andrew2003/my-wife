@@ -10,8 +10,15 @@ export default async function SettingsPage({
 }: {
   searchParams: Promise<{ section?: string | string[] }>;
 }) {
-  const { locale, appearance } = await getRequestContext();
+  const { locale, appearance, user } = await getRequestContext();
   const raw = (await searchParams).section;
   const section = parseSection(Array.isArray(raw) ? raw[0] : raw);
-  return <SettingsScreen locale={locale} section={section} mode={appearance.mode} />;
+  return (
+    <SettingsScreen
+      locale={locale}
+      section={section}
+      mode={appearance.mode}
+      email={user?.email ?? ""}
+    />
+  );
 }

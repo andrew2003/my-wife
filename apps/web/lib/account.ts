@@ -15,3 +15,18 @@ export async function signOut(doFetch: FetchLike = fetch): Promise<boolean> {
     return false;
   }
 }
+
+export type SignOutState = "idle" | "busy" | "failed";
+
+/** The sign-out button: busy, then the start page, which shows sign-in once the cookie is gone. */
+export function createSignOut(
+  onState: (state: SignOutState) => void,
+  leave: (url: string) => void,
+  doFetch: FetchLike = fetch,
+) {
+  return async (): Promise<void> => {
+    onState("busy");
+    if (await signOut(doFetch)) leave("/");
+    else onState("failed");
+  };
+}

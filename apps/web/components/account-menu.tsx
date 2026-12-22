@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { accountInitial, signOut } from "../lib/account";
+import { accountInitial, type SignOutState } from "../lib/account";
 import { translate, type Locale } from "../lib/i18n";
 import type { CurrentUser } from "../lib/session";
+import { useSignOut } from "./use-sign-out";
 
-export type SignOutState = "idle" | "busy" | "failed";
+export type { SignOutState };
 
 /** The open menu: the email, a link to the account settings, Admin (admins only) and sign out. */
 export function AccountMenuPanel({
@@ -57,7 +58,7 @@ export function AccountMenuPanel({
 /** Avatar button with the menu; closes on Escape and on a click outside. */
 export function AccountMenu({ locale, user }: { locale: Locale; user: CurrentUser }) {
   const [open, setOpen] = useState(false);
-  const [state, setState] = useState<SignOutState>("idle");
+  const [state, onSignOut] = useSignOut();
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -76,16 +77,6 @@ export function AccountMenu({ locale, user }: { locale: Locale; user: CurrentUse
     };
   }, [open]);
 
-  const onSignOut = async () => {
-    setState("busy");
-    if (await signOut()) {
-      // The root layout shows the sign-in page once the cookie is gone.
-      window.location.assign("/");
-    } else {
-      setState("failed");
-    }
-  };
-
   return (
     <div className="mw-account" ref={root}>
       <button
@@ -100,12 +91,7 @@ export function AccountMenu({ locale, user }: { locale: Locale; user: CurrentUse
         <span className="mw-avatar-dot" aria-hidden="true" />
       </button>
       {open ? (
-        <AccountMenuPanel
-          locale={locale}
-          user={user}
-          signOutState={state}
-          onSignOut={() => void onSignOut()}
-        />
+        <AccountMenuPanel locale={locale} user={user} signOutState={state} onSignOut={onSignOut} />
       ) : null}
     </div>
   );

@@ -27,6 +27,7 @@ import { MemoryScreen } from "./memory-screen";
 import { SettingsChannelsScreen } from "./settings-channels-screen";
 import { SettingsCommitmentScreen } from "./settings-commitment-screen";
 import { SettingsModelScreen } from "./settings-model-screen";
+import { SettingsPrivacyScreen } from "./settings-privacy-screen";
 import { SettingsTimeScreen } from "./settings-time-screen";
 import {
   SettingsView,
@@ -54,10 +55,13 @@ export function SettingsScreen({
   locale,
   section: initialSection,
   mode = DEFAULT_MODE,
+  email = "",
 }: {
   locale: Locale;
   section: SettingsSection;
   mode?: Mode;
+  /** The sign-in address, shown in the privacy section. */
+  email?: string;
 }) {
   const router = useRouter();
   const art = useArt();
@@ -205,6 +209,7 @@ export function SettingsScreen({
       contract={<SettingsCommitmentScreen locale={locale} />}
       model={<SettingsModelScreen locale={locale} />}
       channels={<SettingsChannelsScreen locale={locale} />}
+      privacy={<SettingsPrivacyScreen locale={locale} email={email} />}
       actions={actions}
     />
   );

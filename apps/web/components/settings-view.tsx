@@ -84,6 +84,8 @@ export interface SettingsViewProps {
   model?: ReactNode;
   /** The chat channels, bank mail and calendars section. */
   channels?: ReactNode;
+  /** The consents and account section; it loads and saves on its own. */
+  privacy?: ReactNode;
   actions: SettingsActions;
 }
 
@@ -405,20 +407,10 @@ function ExpressionsCard({
   );
 }
 
-function ComingSoon({ locale, section }: { locale: Locale; section: SettingsSection }) {
-  return (
-    <section className="settings-card">
-      <h2 className="settings-card-title">{translate(locale, `settings.section.${section}`)}</h2>
-      <p className="settings-note">{translate(locale, "settings.coming_soon")}</p>
-    </section>
-  );
-}
-
 /** Settings: the section menu, the open section, and its loading and error states. */
 export function SettingsView(props: SettingsViewProps) {
   const { locale, section, status, look, actions } = props;
   const t = (key: string) => translate(locale, key);
-  const built = section === "look" || section === "expr";
   let body;
   if (section === "cmd") body = props.commands;
   else if (section === "memory") body = props.memory;
@@ -426,7 +418,7 @@ export function SettingsView(props: SettingsViewProps) {
   else if (section === "contract") body = props.contract;
   else if (section === "model") body = props.model;
   else if (section === "channels") body = props.channels;
-  else if (!built) body = <ComingSoon locale={locale} section={section} />;
+  else if (section === "privacy") body = props.privacy;
   else if (status === "loading")
     body = <ScreenState locale={locale} kind="loading" keys={SETTINGS_STATE_KEYS} height="16rem" />;
   else if (status === "error")

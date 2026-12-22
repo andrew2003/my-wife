@@ -228,6 +228,50 @@
   border-radius: 50%;
   background: var(--mw-color-knob);
 }
+/* Privacy and data */
+.settings-camera-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--mw-late-ink);
+  background: var(--mw-late-bg);
+  color: var(--mw-late-ink);
+}
+.settings-camera-alert-text {
+  flex: 1 1 260px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.settings-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--mw-color-line);
+  background: var(--mw-color-chip);
+}
+.settings-account-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.settings-account-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+.settings-account-email {
+  font-size: 13px;
+  color: var(--mw-color-muted);
+}
 .settings-contract-head {
   display: flex;
   flex-wrap: wrap;

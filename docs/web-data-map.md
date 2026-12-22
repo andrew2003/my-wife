@@ -1017,10 +1017,28 @@ Demo seed (`DEMO_NOW` 28/11 09:35): every value of the two sections matches (B-1
 | "Try a command" result | none | none | web | DERIVED locally from the own and system command lists, no route (OK) |
 | Time zone, quiet hours and the commitment | see MW-289 above | | | |
 | Model and key, chat channels, bank mail, calendars | see MW-290 below | | | |
-| Consents: list, revoke, camera blocked notice | `GET /api/consents`, `DELETE /api/consents/:kind`, browser permission | `ConsentListResponseSchema`; camera state LOCAL | identity | OK |
-| Account: sign-in Gmail address | `GET /api/me` | `UserSchema.email` | identity | OK |
-| Account: sign out | `POST /api/auth/sign-out` | no body used | identity, gateway | OK (B-01 closed by #782) |
-| "Open first-time setup again" | navigation | none | web | OK |
+| Permissions, sign-in address, sign out | see MW-291 below | | | |
+
+### Settings: privacy (MW-291, #689)
+
+`/settings?section=privacy`; `/settings/privacy` redirects there. Two cards: the permissions, then the account.
+
+| Value or action | Gateway route | Contract schema and field | Service | Status, demo |
+| --- | --- | --- | --- | --- |
+| Switch state of the seven consents | `GET /api/consents` | `ConsentListResponseSchema` `consents[]`: on when a record of that `kind` has `revokedAt` null and `textVersion` at least the current one (`evidence` 2, others 1) | identity | OK, DERIVED; all on except `apple_calendar_sync` (#1451) |
+| Switch on | `POST /api/consents` `{ kind, textVersion }` | `ConsentRequestSchema`, `ConsentGrantResponseSchema`; `identity.consent_text_outdated` (409) | identity | OK (ADR 0071) |
+| Switch off | `DELETE /api/consents/:kind` | `ConsentRevokeResponseSchema` `{ kind, revoked }`; `identity.consent_required` (409: `camera`, `email`, `bank` while active, `wake_photo` while wake-up is at `commit`), `identity.wake_level_unavailable` (503) | identity | OK (ADR 0139); the demo wake-up is at `commit`, so `wake_photo` answers 409 |
+| Which consents are required | none | `REQUIRED_CONSENTS` | web | LOCAL |
+| Camera blocked | browser permission state | none | web | LOCAL |
+| Hours a failed wake-up photo is kept at most | `GET /api/settings` | `routine.retention.failed_wake_photo_hours` | identity, enforced by ai | OK; 24 |
+| Days evidence files are kept after the fault is final | `GET /api/settings` | `evidence.retention_days` | identity, enforced by rules | OK; 30. B-137: `rules` always applies the default |
+| Days the mail content is kept | `GET /api/settings` | `ingest.mail_retention_days` | identity, enforced by ingest | OK; 90 |
+| Sign-in email | `GET /api/me`, read by the page on the server | `SessionResponseSchema` `user.email` | identity | OK; `demo@example.test` |
+| "Sign out" | `POST /api/auth/sign-out` | no body used | identity, gateway | OK |
+| "Reopen first-time setup" | none | none | web | Not shown: spec 00, 40 and 60 show setup only on the first sign-in |
+| Companion bubble | none | `settings.companion` | web | LOCAL |
+
+Route-contract test (`services/gateway/test/route-contract.test.ts`): covers every route above, including the 503 answer of `DELETE /api/consents/:kind`.
 
 ### Settings: model and key; chat channels, bank mail, calendars (MW-290, #688)
 
@@ -1215,6 +1233,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-134 | Closed by #1431: the demo seed of the model and channel cards | settings | infra |
 | B-135 | Open as MW-601 (#1423): `/model <name>` answers "not ready", and the confirmation the card promises is not asked | settings, messages | ai |
 | B-136 | Open as MW-602 (#1424): no daily refresh of the model list and no replacement of a removed model, which the card promises | settings | ai |
+| B-137 | `rules` never receives `evidence.retention_days` or `evidence.max_file_mb` (`readEvidenceSettings` is not wired in `production.ts`), so files are always deleted after the default 30 days | settings | rules |
 
 ## Questions for the owner
 
