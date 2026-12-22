@@ -9,7 +9,7 @@ const maxFileMb = SETTINGS["evidence.max_file_mb"].default as number;
 const ANSWER = "/api/faults/f1/answer";
 
 type Call = { url: string; headers: Record<string, string>; body?: string };
-function setup({ rulesDown = false } = {}) {
+function setup({ rulesDown = false, gate = Promise.resolve() } = {}) {
   const calls: Call[] = [];
   const fetchFn = (async (url: string, init: RequestInit = {}) => {
     if (url === "http://identity/sessions/verify") {
@@ -23,6 +23,7 @@ function setup({ rulesDown = false } = {}) {
       headers: (init.headers ?? {}) as Record<string, string>,
       body: init.body as string | undefined,
     });
+    await gate;
     return Response.json({ ok: true, data: { seen: 1 } });
   }) as unknown as typeof fetch;
   const app = createApp(
@@ -138,5 +139,49 @@ describe("gateway evidence upload", () => {
     const { app } = setup({ rulesDown: true });
     const res = await post(app, ANSWER, answer(10));
     expect(res.statusCode).toBe(502);
+  });
+});
+
+describe("gateway evidence upload memory budget", () => {
+  const big = answer(22 * MIB); // about 29 MiB of body: two do not fit in 48 MiB
+
+  function held() {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    return { gate, open };
+  }
+  const reached = async (calls: Call[], count: number) => {
+    while (calls.length < count) await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+
+  it("refuses an upload that does not fit while others are in flight, then takes it", async () => {
+    const { gate, open } = held();
+    const { app, calls } = setup({ gate });
+    const first = post(app, ANSWER, big).then((res) => res.statusCode);
+    await reached(calls, 1);
+
+    const second = await post(app, ANSWER, big);
+    expect(second.statusCode).toBe(503);
+    expect(second.json()).toEqual({ ok: false, error: { code: "gateway.busy" } });
+    expect(second.headers["retry-after"]).toBeDefined();
+
+    const small = post(app, ANSWER, answer(MIB)).then((res) => res.statusCode);
+    await reached(calls, 2);
+    open();
+    expect(await first).toBe(200);
+    expect(await small).toBe(200);
+    expect((await post(app, ANSWER, big)).statusCode).toBe(200);
+  });
+
+  it("frees the budget when rules fails", async () => {
+    const { app } = setup({ rulesDown: true });
+    expect((await post(app, ANSWER, big)).statusCode).toBe(502);
+    expect((await post(app, ANSWER, big)).statusCode).toBe(502);
+  });
+
+  it("frees the budget when the body is refused", async () => {
+    const { app } = setup();
+    expect((await post(app, ANSWER, big, "good", "text/plain")).statusCode).toBe(415);
+    expect((await post(app, ANSWER, big)).statusCode).toBe(200);
   });
 });

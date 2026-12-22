@@ -51,6 +51,12 @@ const INBOUND_BODY_LIMIT = Math.ceil((SETTINGS["ingest.max_email_bytes"].default
  */
 const EVIDENCE_PATH = "/api/faults/:id/answer";
 const EVIDENCE_BODY_LIMIT = 48 * 1024 * 1024;
+/**
+ * Upload bodies held in memory at one time, over all users: one of the largest, or several of
+ * the usual size. More than this does not fit the container (256 MB).
+ */
+const EVIDENCE_IN_FLIGHT_BUDGET = EVIDENCE_BODY_LIMIT;
+const busy = { ok: false, error: { code: "gateway.busy" } } as const;
 
 /** Public routes answer with a redirect and cookies; these headers pass through untouched. */
 const PASSTHROUGH_HEADERS = ["location", "set-cookie", "cache-control"] as const;
@@ -380,6 +386,18 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
   // the larger limit, and the body is forwarded as sent instead of being parsed and rebuilt here.
   void app.register(async (scope) => {
     const sessions = new WeakMap<FastifyRequest, Session>();
+    let inFlightBytes = 0;
+    /** Reserves the declared size until the response closes; false when it does not fit. */
+    const reserve = (req: FastifyRequest, reply: FastifyReply): boolean => {
+      // Without a declared size the body may be as large as the route allows.
+      const declared = Number(req.headers["content-length"] ?? EVIDENCE_BODY_LIMIT);
+      // Over the route limit nothing is kept: the body is refused with 413.
+      if (declared > EVIDENCE_BODY_LIMIT || reply.raw.destroyed) return true;
+      if (inFlightBytes + declared > EVIDENCE_IN_FLIGHT_BUDGET) return false;
+      inFlightBytes += declared;
+      reply.raw.once("close", () => (inFlightBytes -= declared));
+      return true;
+    };
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) =>
       done(null, body),
@@ -394,6 +412,9 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
             const session = token ? await verifySession(token) : undefined;
             if (!session) return reply.code(401).send(unauthorized);
             sessions.set(req, session);
+            if (!reserve(req, reply)) {
+              return reply.code(503).header("retry-after", "5").send(busy);
+            }
           } catch (err) {
             req.log.error({ err: (err as Error).message }, "upstream request failed");
             return reply.code(502).send(unavailable);
