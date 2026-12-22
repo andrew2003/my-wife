@@ -23,4 +23,4 @@ export {
   ProviderEvidenceReadModel,
   type ProviderEvidenceReadModelOptions,
 } from "./provider-read-model";
-export { createEvidenceProductionDeps } from "./production";
+export { createEvidenceConsentReader, createEvidenceProductionDeps } from "./production";
