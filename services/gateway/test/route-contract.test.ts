@@ -616,7 +616,10 @@ const WEB_ROUTES: WebRoute[] = [
       kind: "google_sync",
       revoked: true,
     }),
-    errors: [{ status: 409, error: { code: "identity.consent_required" } }],
+    errors: [
+      { status: 409, error: { code: "identity.consent_required" } },
+      { status: 503, error: { code: "identity.wake_level_unavailable" } },
+    ],
   },
   r("GET", "/api/onboarding/checklist", "identity"),
   r("GET", "/api/onboarding/progress", "identity", SetupProgressResponseSchema, {
