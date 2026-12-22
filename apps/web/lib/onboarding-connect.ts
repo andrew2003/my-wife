@@ -459,13 +459,24 @@ async function consent(kind: ConsentKind, doFetch: FetchLike): Promise<Outcome> 
 
 export const grantCameraConsent = (doFetch: FetchLike = fetch) => consent("camera", doFetch);
 
-/** The address of Google's sign-in page for the calendar link. */
-export async function startGoogle(doFetch: FetchLike = fetch): Promise<Outcome<{ url: string }>> {
+/**
+ * The address of Google's sign-in page for the calendar link. `returnTo` names the screen Google
+ * sends the browser back to; without it that is first-time setup.
+ */
+export async function startGoogle(
+  doFetch: FetchLike = fetch,
+  returnTo?: "calendar",
+): Promise<Outcome<{ url: string }>> {
   const granted = await consent("google_sync", doFetch);
   if (!granted.ok) return granted;
-  const reply = await call(doFetch, "POST", "/api/sync/link/start", { target: "calendar" });
+  const reply = await call(doFetch, "POST", "/api/sync/link/start", {
+    target: "calendar",
+    ...(returnTo ? { returnTo } : {}),
+  });
   const data = dataOf(StartLinkResponseSchema, reply);
-  return data ? { ok: true, url: data.authorizationUrl } : refusal(errorCode(reply));
+  if (data) return { ok: true, url: data.authorizationUrl };
+  // `sync` answers with bare codes; the connection screen names them, setup keeps its own line.
+  return refusal(returnTo ? `calendar.${errorCode(reply)}` : errorCode(reply));
 }
 
 export async function connectApple(
