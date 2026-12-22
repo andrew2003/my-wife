@@ -16,5 +16,8 @@ export type AiToolName = z.infer<typeof AiToolNameSchema>;
 export const ModelRoleSchema = z.enum(["primary", "fallback", "classifier", "chat", "vision"]);
 export type ModelRole = z.infer<typeof ModelRoleSchema>;
 export const LlmProviderSchema = z.enum(["anthropic", "openai", "google", "openrouter", "other"]);
+/** Outcome of the last test call of a stored key. `unreachable` says nothing about the key. */
+export const LlmKeyTestResultSchema = z.enum(["ok", "refused", "unreachable"]);
+export type LlmKeyTestResult = z.infer<typeof LlmKeyTestResultSchema>;
 export const HandoverStateSchema = z.enum(["pending", "passed", "failed"]);
 export const DegradedReasonSchema = z.enum(["no_credit", "key_invalid", "provider_down", "token_cap"]);

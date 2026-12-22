@@ -83,6 +83,7 @@ describe("bring-your-own llm keys", () => {
         keyId: expect.any(String),
         valid: true,
         role: "primary",
+        lastTest: { at: expect.any(String), result: "ok" },
       },
     ]);
     expect(events.map((e) => e.name)).toEqual(["llm_key.saved"]);

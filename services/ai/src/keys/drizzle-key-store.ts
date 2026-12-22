@@ -4,8 +4,8 @@
  */
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { boolean, text } from "drizzle-orm/pg-core";
-import type { ModelRole } from "@my-wife/contracts";
+import { boolean, jsonb, text, timestamp } from "drizzle-orm/pg-core";
+import type { LlmKeyTestResult, ModelRole } from "@my-wife/contracts";
 import { serviceSchema } from "@my-wife/service-kit";
 import type { LlmKeyStore, StoredLlmKey } from "./key-store";
 import type { LlmProvider } from "./key-validator";
@@ -19,6 +19,10 @@ const llmKey = serviceSchema("ai").table("llm_key", {
   valid: boolean("valid").notNull(),
   secretKeyId: text("secret_key_id").notNull(),
   sealed: text("sealed").notNull(),
+  lastTestAt: timestamp("last_test_at", { withTimezone: true }),
+  lastTestResult: text("last_test_result").$type<LlmKeyTestResult>(),
+  models: jsonb("models").$type<string[]>().notNull(),
+  modelsFetchedAt: timestamp("models_fetched_at", { withTimezone: true }),
 });
 
 type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
@@ -31,6 +35,12 @@ const fromRow = (row: typeof llmKey.$inferSelect): StoredLlmKey => ({
   model: row.model,
   valid: row.valid,
   sealed: { keyId: row.secretKeyId, payload: row.sealed },
+  lastTest:
+    row.lastTestAt && row.lastTestResult
+      ? { at: row.lastTestAt, result: row.lastTestResult }
+      : null,
+  models: row.models,
+  modelsFetchedAt: row.modelsFetchedAt,
 });
 
 export function createDrizzleLlmKeyStore(db: NodePgDatabase): LlmKeyStore {
@@ -42,8 +52,17 @@ export function createDrizzleLlmKeyStore(db: NodePgDatabase): LlmKeyStore {
     });
 
   return {
-    async put({ sealed, ...key }) {
-      const values = { ...key, secretKeyId: sealed.keyId, sealed: sealed.payload };
+    async put({ sealed, lastTest, models, modelsFetchedAt, ...key }) {
+      // Every column is set, so a replaced key never inherits the facts of the old one.
+      const values = {
+        ...key,
+        secretKeyId: sealed.keyId,
+        sealed: sealed.payload,
+        lastTestAt: lastTest?.at ?? null,
+        lastTestResult: lastTest?.result ?? null,
+        models: models ?? [],
+        modelsFetchedAt: modelsFetchedAt ?? null,
+      };
       await asUser(key.userId, (tx) =>
         tx
           .insert(llmKey)
@@ -89,6 +108,14 @@ export function createDrizzleLlmKeyStore(db: NodePgDatabase): LlmKeyStore {
           .returning({ keyId: llmKey.keyId }),
       );
       return removed.length > 0;
+    },
+    async recordTest(userId, keyId, { lastTest, ...patch }) {
+      await asUser(userId, (tx) =>
+        tx
+          .update(llmKey)
+          .set({ ...patch, lastTestAt: lastTest?.at, lastTestResult: lastTest?.result })
+          .where(and(eq(llmKey.userId, userId), eq(llmKey.keyId, keyId))),
+      );
     },
   };
 }

@@ -117,6 +117,22 @@ describe.skipIf(!url)("LLM key store (PostgreSQL)", () => {
     await service.stop();
   });
 
+  it("keeps the last test and the model list across a restart", async () => {
+    const first = await start();
+    await first.call("POST", "/keys", "u7", { apiKey: SECRET });
+    const tested = (await first.call("POST", "/keys/test", "u7")).json().data;
+    await first.stop();
+
+    const second = await start();
+    expect((await second.call("GET", "/keys", "u7")).json().data.keys).toEqual([tested.key]);
+    expect((await second.call("GET", "/models", "u7")).json().data).toEqual({
+      models: ["claude-sonnet-x"],
+      fetchedAt: tested.fetchedAt,
+      lastTest: tested.key.lastTest,
+    });
+    await second.stop();
+  });
+
   it("pages by key id and deletes only the owner's key, for good", async () => {
     const first = await start();
     const base = { userId: "u6", provider: "anthropic" as const, model: "m", valid: true };
