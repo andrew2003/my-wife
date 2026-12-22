@@ -10,6 +10,7 @@ import {
   InboxQuerySchema,
   RecordThreadEntryRequestSchema,
   IdSchema,
+  IsoDateSchema,
   MessageRefSchema,
   LocaleSchema,
   type Locale,
@@ -28,7 +29,8 @@ import {
 import type { PhotoHandoff } from "./channels/channel-service";
 import { topicOf } from "./topic";
 import { answeredFacts } from "./questions/answered";
-import { optionLabel } from "./i18n";
+import { optionLabel, renderMessage } from "./i18n";
+import { wakeButton, wakeButtonDay } from "./wake/wake-button";
 import type { ActionItemService } from "./action-items/action-item-service";
 import { calendarProblemMessage } from "./action-items/calendar-problem-message";
 import { suggestCommands } from "./commands/menu";
@@ -59,6 +61,8 @@ export type NotifyDeps = ServiceDeps & {
   discordBots?: DiscordBotService;
   /** Takes a photo of an open photo request; without it chat photos are ignored. */
   wakePhotos?: (photo: PhotoHandoff) => Promise<void>;
+  /** Tells schedule that the I-am-up button of `day` was tapped; without it taps are ignored. */
+  wakeCheckin?: (userId: string, day: string) => Promise<void>;
   /** Message history behind `GET /inbox`; defaults to an in-memory inbox. */
   inbox?: Inbox;
   /** Joins the question of a question message; defaults to an in-memory store. */
@@ -310,6 +314,25 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       return { ok: true, data: { delivered: true } };
     };
 
+  /** A tap that schedule could not take is answered, so the user knows to tap again. */
+  const checkInWake = async (userId: string, day: string): Promise<void> => {
+    if (!deps.wakeCheckin) return;
+    try {
+      await deps.wakeCheckin(userId, day);
+    } catch (err) {
+      app.log.warn({ err }, "could not record the wake check-in");
+      const retry = await scheduleMessage(userId, {
+        key: "routine.wake_button_retry",
+        params: {},
+      });
+      try {
+        await deliverToChat(userId, retry);
+      } catch (error) {
+        app.log.warn({ err: error }, "could not answer the wake button");
+      }
+    }
+  };
+
   // A tap on a button of a linked chat answers the question; the first reply wins. A photo answers
   // the open photo request of that chat.
   for (const bots of chatBots) {
@@ -325,6 +348,11 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         userId,
       };
       if (reply.kind === "button") {
+        const day = wakeButtonDay(reply.questionId);
+        if (day !== undefined) {
+          await checkInWake(userId, day);
+          return;
+        }
         await questions.answer(
           userId,
           reply.questionId,
@@ -384,6 +412,39 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       return { ok: true, data: { sent: true } };
     }
     return reply.code(409).send({ ok: false, error: { code: "notify.not_linked" } });
+  });
+  // The wake message: with the I-am-up button, or plain. A wake-up message passes quiet hours.
+  app.post("/internal/wake/messages", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+    }
+    const body = (req.body ?? {}) as { message?: unknown; day?: unknown; button?: unknown };
+    const ref = MessageRefSchema.safeParse(body.message);
+    const day = IsoDateSchema.safeParse(body.day);
+    if (!ref.success || !day.success || typeof body.button !== "boolean") {
+      return reply.code(400).send({ ok: false, error: { code: "notify.invalid_request" } });
+    }
+    const id = `wake-${body.button ? "button" : "reminder"}-${userId}-${day.data}`;
+    const message = { ...(await scheduleMessage(userId, ref.data)), id, isWakeUp: true };
+    // Listed in Messages as text (spec 31 section 1), once however often it is retried.
+    await recordThread(userId, {
+      id,
+      author: "bot",
+      text: renderMessage(ref.data, message.locale),
+      topic: "routine",
+      createdAt: message.createdAt,
+      key: ref.data.key,
+    });
+    const button = body.button
+      ? wakeButton(day.data, (deps.now ?? (() => new Date()))())
+      : undefined;
+    // A button nobody received must not count: schedule retries and judges only a sent one.
+    const sent = await deliverToChat(userId, message, button);
+    if (button && !sent) {
+      return reply.code(409).send({ ok: false, error: { code: "notify.not_linked" } });
+    }
+    return { ok: true, data: { sent } };
   });
   app.post("/internal/wake/replies", async (req, reply) => {
     const userId = req.headers["x-user-id"];
