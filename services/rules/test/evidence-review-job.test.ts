@@ -25,7 +25,8 @@ const reader =
   async () => ({
     kind: ACCEPTED_EVIDENCE_KINDS[type][0]!,
     startAt,
-    endAt: null,
+    // A late start is excused only by evidence covering the late period, not by one instant.
+    endAt: type === "late_start" ? new Date(Date.parse(startAt) + HOUR).toISOString() : null,
     timeText: "stamp",
     timeSource: "content",
     text: "log stamp",
@@ -76,12 +77,13 @@ function build(type: FaultType, startAt: string, overrides: RulesDeps = {}) {
   return { app, faultStore, evidenceStore, published, bus };
 }
 
-async function answered(t: ReturnType<typeof build>, type: FaultType, userId = USER) {
-  await t.app.inject({
-    method: "POST",
-    url: "/events/fault-detected",
-    payload: event(type, userId),
-  });
+async function answered(
+  t: ReturnType<typeof build>,
+  type: FaultType,
+  userId = USER,
+  sent = event(type, userId),
+) {
+  await t.app.inject({ method: "POST", url: "/events/fault-detected", payload: sent });
   const id = t.faultStore.list(userId)[0]!.id;
   const res = await t.app.inject({
     method: "POST",
@@ -98,6 +100,19 @@ async function answered(t: ReturnType<typeof build>, type: FaultType, userId = U
 }
 
 const later = new Date(T0.getTime() + 2 * MIN);
+const deadline = (t: ReturnType<typeof build>) =>
+  new Date(t.faultStore.list(USER)[0]!.faultDeadline);
+
+const upload = (t: ReturnType<typeof build>, id: string) =>
+  t.app.inject({
+    method: "POST",
+    url: `/faults/${id}/answer`,
+    headers: { "x-user-id": USER },
+    payload: {
+      reasonRef: REASON,
+      files: [{ name: "b.png", mimeType: "image/png", dataBase64: PNG.toString("base64") }],
+    },
+  });
 
 describe("evidence review in the deployed service", () => {
   it("reviews an answered fault on the tick of the deployed jobs", async () => {
@@ -123,7 +138,7 @@ describe("evidence review in the deployed service", () => {
   it.each(cases)("$type with $name evidence ends $outcome", async (c) => {
     const t = build(c.type, c.startAt);
     await answered(t, c.type);
-    await t.app.runFaultJob!(later);
+    await t.app.runFaultJob!(c.outcome === "accepted" ? later : deadline(t));
     expect(t.faultStore.list(USER)[0]).toMatchObject({
       status: "final",
       outcome: c.outcome,
@@ -164,7 +179,7 @@ describe("evidence review in the deployed service", () => {
     const t = build("no_face", iso(0));
     await answered(t, "no_face");
     for (const r of t.evidenceStore.all()) t.evidenceStore.delete(r.userId, r.id);
-    await t.app.runFaultJob!(later);
+    await t.app.runFaultJob!(deadline(t));
     expect(t.faultStore.list(USER)[0]).toMatchObject({ status: "under_review", outcome: null });
     await t.app.close();
   });
@@ -178,6 +193,94 @@ describe("evidence review in the deployed service", () => {
     t.bus.pending = 0;
     await t.app.runFaultJob!(later);
     expect(t.faultStore.list(USER)[0]!.status).toBe("final");
+    await t.app.close();
+  });
+
+  it("keeps a fault whose evidence does not match open for more until its deadline", async () => {
+    let startAt = iso(-72 * HOUR);
+    let now = new Date(T0.getTime() + MIN);
+    const t = build("no_face", startAt, {
+      readEvidence: (f) => reader("no_face", startAt)(f),
+      now: () => now,
+    });
+    const id = await answered(t, "no_face");
+    await t.app.runFaultJob!(new Date(deadline(t).getTime() - 1));
+    expect(t.faultStore.list(USER)[0]).toMatchObject({ status: "under_review", outcome: null });
+
+    startAt = iso(0);
+    now = later;
+    expect((await upload(t, id)).statusCode).toBe(200);
+    expect(t.evidenceStore.all()).toHaveLength(2);
+    expect(t.faultStore.audit(USER).filter((a) => a.action === "fault.under_review")).toHaveLength(
+      2,
+    );
+    await t.app.runFaultJob!(later);
+    expect(t.faultStore.list(USER)[0]).toMatchObject({
+      status: "final",
+      outcome: "accepted",
+      points: 0,
+    });
+    await t.app.close();
+  });
+
+  it.each([
+    { startAt: iso(-72 * HOUR), type: "no_face", outcome: "kept" },
+    { startAt: iso(0), type: "late_start", outcome: "accepted" },
+  ] as const)("finalises a $type fault as $outcome at the deadline", async (c) => {
+    const t = build(c.type, c.startAt);
+    await answered(t, c.type);
+    await t.app.runFaultJob!(deadline(t));
+    expect(t.faultStore.list(USER)[0]).toMatchObject({ status: "final", outcome: c.outcome });
+    await t.app.close();
+  });
+
+  it("takes no more evidence from the deadline, also before the job ran", async () => {
+    let now = new Date(T0.getTime() + MIN);
+    const t = build("no_face", iso(-72 * HOUR), { now: () => now });
+    const id = await answered(t, "no_face");
+    now = deadline(t);
+    const res = await upload(t, id);
+    expect(res.json().error.code).toBe("rules.fault_final");
+    expect(t.evidenceStore.all()).toHaveLength(1);
+    await t.app.close();
+  });
+
+  // The fault is detected 27 seconds into a minute; a screenshot shows a time near it, not it.
+  const seen = 27_000;
+  const periods = [
+    { type: "no_face", at: seen - 27_000, outcome: "accepted", name: "the minute it began in" },
+    { type: "no_face", at: seen + 20_000, outcome: "accepted", name: "inside the period" },
+    { type: "no_face", at: seen - 28_000, outcome: "kept", name: "the minute before" },
+    { type: "no_face", at: seen + 5 * MIN, outcome: "kept", name: "long after" },
+    { type: "tab_away", at: seen + 60_000, outcome: "accepted", name: "inside the period" },
+    { type: "camera_off", at: seen + 25_000, outcome: "accepted", name: "inside the period" },
+    { type: "heartbeat_lost", at: seen - 20_000, outcome: "accepted", name: "the same minute" },
+    { type: "late_start", at: seen + 3 * MIN, outcome: "partly_accepted", name: "in the grace" },
+    { type: "late_start", at: seen + 9 * MIN, outcome: "kept", name: "after the grace" },
+  ] as const;
+
+  it.each(periods)("$type evidence from $name ends $outcome", async (c) => {
+    const point: EvidenceReader = async (f) => ({
+      ...(await reader(c.type, iso(c.at))(f))!,
+      endAt: null,
+    });
+    const t = build(c.type, iso(c.at), { readEvidence: point });
+    const base = event(c.type, USER);
+    const sent = { ...base, payload: { ...(base.payload as object), occurredAt: iso(seen) } };
+    const id = await answered(t, c.type, USER, sent as EventEnvelope);
+    await t.app.runFaultJob!(deadline(t));
+    expect(t.faultStore.list(USER).find((f) => f.id === id)).toMatchObject({ outcome: c.outcome });
+    await t.app.close();
+  });
+
+  it("uses the user's signal duration in force when the fault happened", async () => {
+    const t = build("no_face", iso(seen + 4 * MIN));
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ ok: true, data: { values: { "monitor.no_face_seconds": 600 } } }),
+    );
+    await answered(t, "no_face");
+    await t.app.runFaultJob!(later);
+    expect(t.faultStore.list(USER)[0]).toMatchObject({ status: "final", outcome: "accepted" });
     await t.app.close();
   });
 });
