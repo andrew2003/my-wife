@@ -9,6 +9,7 @@ import { migrate } from "./migrate";
 import { runOnboardingConsumer } from "./onboarding-consumer";
 import { startScheduledJobs } from "./scheduler";
 import { createSettingsReader } from "./settings";
+import { createWakeConsentReader } from "./wake-consent";
 import { createWakePorts, runPhotoGradedConsumer } from "./wake-wiring";
 
 const config = loadConfig(process.env);
@@ -29,6 +30,7 @@ const app = await createApp(config, {
   // The jobs skip a user whose settings cannot be read, rather than act on defaults.
   readJobSettings: createSettingsReader(identityUrl, fetch, { strict: true }),
   publishActionItems: createActionItemPublisher(notifyUrl),
+  hasWakePhotoConsent: createWakeConsentReader(identityUrl),
   ...createWakePorts({ aiUrl: () => aiUrl, notifyUrl: () => notifyUrl }),
   publish: (event: EventEnvelope) => {
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event));
