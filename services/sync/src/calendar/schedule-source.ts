@@ -2,6 +2,11 @@ import { DaysResponseSchema, SETTINGS, type SettingKey } from "@my-wife/contract
 import type { CalendarSource } from "./calendar-coordinator";
 import { weekOf, type WeekSettings } from "./calendar-week";
 
+/** A fixed address, or one read per request (the dev runner picks its ports at start). */
+export type ServiceUrl = string | (() => string);
+
+const resolve = (url: ServiceUrl) => (typeof url === "function" ? url() : url);
+
 /** Reads one of the user's settings from identity; a missing or unreadable value is the default. */
 export type SettingsReader = <T>(userId: string, key: SettingKey) => Promise<T>;
 
@@ -10,11 +15,13 @@ export type SettingsReader = <T>(userId: string, key: SettingKey) => Promise<T>;
  * is written to a calendar on defaults the user may have changed.
  */
 export function createSyncSettingsReader(
-  identityUrl: string,
+  identityUrl: ServiceUrl,
   fetchFn: typeof fetch,
 ): SettingsReader {
   return async <T>(userId: string, key: SettingKey) => {
-    const res = await fetchFn(`${identityUrl}/settings`, { headers: { "x-user-id": userId } });
+    const res = await fetchFn(`${resolve(identityUrl)}/settings`, {
+      headers: { "x-user-id": userId },
+    });
     if (!res.ok) throw new Error("settings_unavailable");
     const body = (await res.json()) as { data?: { values?: Record<string, unknown> } };
     if (!body.data?.values) throw new Error("settings_unavailable");
@@ -42,7 +49,7 @@ const addDays = (day: string, n: number) =>
  * of the schedule service. An entry keeps the id of its task or routine occurrence.
  */
 export function createScheduleSource(deps: {
-  scheduleUrl: string;
+  scheduleUrl: ServiceUrl;
   settings: SettingsReader;
   fetch: typeof fetch;
 }): (userId: string, now: Date) => Promise<CalendarSource[]> {
@@ -57,7 +64,7 @@ export function createScheduleSource(deps: {
     for (let from = weekOf(now, week).firstDay; from <= last.lastDay;) {
       const to = [addDays(from, maxDays - 1), last.lastDay].sort()[0]!;
       const res = await deps.fetch(
-        `${deps.scheduleUrl}/timetable-rows/days?from=${from}&to=${to}`,
+        `${resolve(deps.scheduleUrl)}/timetable-rows/days?from=${from}&to=${to}`,
         { headers: { "x-user-id": userId } },
       );
       // An unreadable schedule is never read as an empty one: that would delete every event.

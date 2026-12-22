@@ -559,7 +559,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         deps = {
           ...deps,
           exporter,
-          calendar: { coordinator },
+          calendar: { coordinator, now },
           chosenProviders,
           syncAuth: {
             store: links,

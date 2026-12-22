@@ -55,6 +55,7 @@ import {
 import { createDemoBankMail } from "./demo-bank-mail";
 import { demoClockFromEnv } from "./demo-clock";
 import { seedDemoData } from "./demo-data";
+import { demoGoogleAccount } from "./offline-calendar";
 import { seedDemoWantDeductionOrder } from "./demo-want-order";
 import { withDemoRewardCategory } from "./demo-faults";
 import { demoConfigEnv, startDemoFakes } from "./demo-fakes";
@@ -153,23 +154,21 @@ const appleCredentials = new InMemoryAppleCredentialStore(config.sessionSecret);
 const notifyAt: { url?: string } = {};
 const publishToNotify = createActionItemPublisher(() => notifyAt.url!);
 const chosenProviders = new InMemoryChosenProviders();
+// The demo schedule and the user's settings are read from the mounted services, per request.
 const calendar = createDemoCalendar({
   links: syncLinks,
   chosenStore: chosenProviders,
   apple: appleCredentials,
+  googleAccount: demoGoogleAccount(process.env),
+  services: {
+    identityUrl: () => runner.urls.identity,
+    scheduleUrl: () => runner.urls.schedule,
+  },
   publishActionItems: async (userId, items) => {
     if (notifyAt.url) await publishToNotify(userId, items);
   },
 });
-if (demoLogin) {
-  await seedDemoCalendar({
-    links: syncLinks,
-    coordinator: calendar,
-    userId: DEMO_USER_ID,
-    now: now(),
-  });
-  await seedDemoSheetsLink({ links: syncLinks, userId: DEMO_USER_ID });
-}
+if (demoLogin) await seedDemoSheetsLink({ links: syncLinks, userId: DEMO_USER_ID });
 const nats = process.env.DEV_RUNNER_NO_NATS
   ? undefined
   : await connectNats(config.natsUrl, "dev-runner");
@@ -237,7 +236,6 @@ const runner: Runner = await startAll(config, {
   ai: aiDemoOptions(process.env, demoMemories),
   notify: { ...demoFakes?.notify, inbox: demoInbox, now: notifyClock.now },
 });
-notifyAt.url = runner.urls.notify;
 // The seeded budget question is stamped 08:05, when the bot asked, not with the start time.
 for (const event of seededAsks) {
   await notifyClock.at(
@@ -306,6 +304,15 @@ if (demoLogin) {
     userId: DEMO_USER_ID,
     locale: config.uiLanguage,
   });
+  // Needs the timetable and the settings, so it runs once the services listen. It publishes
+  // nothing yet: the demo action items below carry their own opening times.
+  await seedDemoCalendar({
+    links: syncLinks,
+    coordinator: calendar,
+    userId: DEMO_USER_ID,
+    now: now(),
+  });
+  notifyAt.url = runner.urls.notify;
   await seedDemoActionItems({ runner, calendar, userId: DEMO_USER_ID, now: now() });
   await seedDemoMemories({
     store: demoMemories,
@@ -322,6 +329,7 @@ if (demoLogin) {
   });
   await publishConnectionsSetup(runner, now());
 }
+notifyAt.url = runner.urls.notify;
 if (demoFakes && demoBank) {
   await seedDemoSetupServices({ runner, fakesUrl: demoFakes.url, bank: demoBank, now: now() });
 }
