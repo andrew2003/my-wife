@@ -29,6 +29,14 @@ export function createCalendarConnection(deps: {
   };
 }
 
+/** The `accountLabel` port: the Apple ID. Google gives none with the scopes asked (ADR 0132). */
+export function createCalendarAccountLabel(deps: {
+  apple?: AppleCredentialStore;
+}): (userId: string, provider: CalendarProvider) => Promise<string | null> {
+  return async (userId, provider) =>
+    provider === "apple" ? ((await deps.apple?.load(userId))?.appleId ?? null) : null;
+}
+
 const DEFAULT_CONTENT = SETTINGS["sync.calendar_content"].default as CalendarContent;
 
 /** Accepts every write and keeps nothing: the demo has no network. */
@@ -38,7 +46,13 @@ const OFFLINE: ProviderCalendar = {
   reconcile: async () => {},
   // Nothing is scheduled here, so the offline calendar holds what the web holds; without this
   // a demo sync would read as failed and raise an action item.
-  verify: async () => ({ providerCount: 0, missing: [], extra: [], different: [] }),
+  verify: async (_userId, items) => ({
+    providerCount: items.length,
+    events: items,
+    missing: [],
+    extra: [],
+    different: [],
+  }),
 };
 
 /**
@@ -73,6 +87,7 @@ export function createDemoCalendar(deps: {
     content: async () => DEFAULT_CONTENT,
     autoIntervalMinutes: async () => SETTINGS["sync.calendar_auto_interval_minutes"].default,
     connected: createCalendarConnection(deps),
+    accountLabel: createCalendarAccountLabel(deps),
     publishActionItems: deps.publishActionItems,
   });
 }

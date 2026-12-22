@@ -303,14 +303,19 @@ describe("Google return", () => {
 
 describe("requests", () => {
   const status = (connected: boolean) => ({ connected, linked: false });
-  const provider = (connected: boolean) => ({ connected, lastSyncedAt: null, lastResult: null });
+  const provider = (connected: boolean) => ({
+    connected,
+    lastSyncedAt: null,
+    lastResult: null,
+    accountLabel: null,
+  });
 
   it("reads both channels, the calendar status and the saved zone", async () => {
     const doFetch = async (url: string) => {
       if (url.endsWith("telegram")) return ok({ ...status(true), botUsername: "b" });
       if (url.endsWith("discord")) return ok({ ...status(false), applicationId: null });
       if (url.endsWith("settings")) return ok({ values: { "calendar.time_zone": "Asia/Tokyo" } });
-      return ok({ google: provider(false), apple: provider(true) });
+      return ok({ google: provider(false), apple: provider(true), nextAutoSyncAt: null });
     };
     expect(await loadConnections(doFetch)).toEqual({
       savedZone: "Asia/Tokyo",
@@ -343,7 +348,7 @@ describe("requests", () => {
         if (url.endsWith("settings")) return ok({ values: { "calendar.time_zone": zone } });
         if (url.endsWith("telegram")) return ok({ ...status(false), botUsername: null });
         if (url.endsWith("discord")) return ok({ ...status(false), applicationId: null });
-        return ok({ google: provider(false), apple: provider(false) });
+        return ok({ google: provider(false), apple: provider(false), nextAutoSyncAt: null });
       };
       const enter = async () =>
         initialConnect({

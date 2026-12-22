@@ -92,5 +92,7 @@
   "sync.export.col.amountVnd": "Amount (VND)",
   "sync.export.col.memo": "Memo",
   "sync.export.col.category": "Category",
-  "sync.error.period_not_found": "This period is not in the history."
+  "sync.error.period_not_found": "This period is not in the history.",
+  "sync.error.sync_failed": "The calendar sync could not run. Try again.",
+  "sync.error.provider_unavailable": "This calendar cannot be changed right now. Try again later."
 }

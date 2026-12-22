@@ -72,8 +72,14 @@ describe("seedDemoCalendar", () => {
       connected: true,
       lastSyncedAt: "2026-11-28T02:01:00.000Z",
       lastResult: "ok",
+      accountLabel: null,
     });
-    expect(status.apple).toEqual({ connected: false, lastSyncedAt: null, lastResult: null });
+    expect(status.apple).toEqual({
+      connected: false,
+      lastSyncedAt: null,
+      lastResult: null,
+      accountLabel: null,
+    });
     expect(links.dump()[0]?.lastSyncedAt).toBe("2026-11-28T02:01:00.000Z");
   });
 
@@ -86,8 +92,9 @@ describe("seedDemoCalendar", () => {
         connected: true,
         lastSyncedAt: new Date(T0.getTime() - 34 * 60_000).toISOString(),
         lastResult: "ok",
+        accountLabel: null,
       },
-      apple: { connected: false, lastSyncedAt: null, lastResult: null },
+      apple: { connected: false, lastSyncedAt: null, lastResult: null, accountLabel: null },
     });
   });
 

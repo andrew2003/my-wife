@@ -28,8 +28,9 @@ describe("sync calendar in the dev runner", () => {
   it("mounts the calendar status route and reports nothing connected by default", async () => {
     runner = await startAll(config, { ephemeralPorts: true });
     expect((await status(runner, "someone")).data).toEqual({
-      google: { connected: false, lastSyncedAt: null, lastResult: null },
-      apple: { connected: false, lastSyncedAt: null, lastResult: null },
+      google: { connected: false, lastSyncedAt: null, lastResult: null, accountLabel: null },
+      apple: { connected: false, lastSyncedAt: null, lastResult: null, accountLabel: null },
+      nextAutoSyncAt: null,
     });
   });
 
@@ -43,8 +44,10 @@ describe("sync calendar in the dev runner", () => {
         connected: true,
         lastSyncedAt: new Date(NOW.getTime() - 34 * 60_000).toISOString(),
         lastResult: "ok",
+        accountLabel: null,
       },
-      apple: { connected: false, lastSyncedAt: null, lastResult: null },
+      apple: { connected: false, lastSyncedAt: null, lastResult: null, accountLabel: null },
+      nextAutoSyncAt: new Date(NOW.getTime() - 19 * 60_000).toISOString(),
     });
     expect((await status(runner, "someone-else")).data.google.connected).toBe(false);
   });

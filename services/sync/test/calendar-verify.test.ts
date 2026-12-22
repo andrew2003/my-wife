@@ -59,6 +59,7 @@ describe("google verify", () => {
       extra: [],
       different: [],
       providerCount: 1,
+      events: [expect.anything()],
     });
   });
 
@@ -175,6 +176,7 @@ describe("apple verify", () => {
       extra: [],
       different: [],
       providerCount: 1,
+      events: [expect.anything()],
     });
   });
 

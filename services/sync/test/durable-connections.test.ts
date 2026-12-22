@@ -143,4 +143,21 @@ describe.skipIf(!url)("durable calendar connections (PostgreSQL)", () => {
     expect((await s.chosen.list("u6")).sort()).toEqual(["apple", "google"]);
     await s.stop();
   });
+
+  it("keeps a disconnected calendar out of the choice until it is connected again", async () => {
+    const userId = `disconnect-${Date.now()}`;
+    const first = start();
+    await migrate(first.handle.db);
+    await first.chosen.add(userId, "google");
+    await first.chosen.disconnect(userId, "google");
+    await first.stop();
+
+    const second = start();
+    const chosen = createChosenProviders({ store: second.chosen, setting: async () => ["google"] });
+    expect(await chosen(userId)).toEqual([]);
+    expect(await second.chosen.disconnected("someone-else")).toEqual([]);
+    await second.chosen.add(userId, "google");
+    expect(await chosen(userId)).toEqual(["google"]);
+    await second.stop();
+  });
 });

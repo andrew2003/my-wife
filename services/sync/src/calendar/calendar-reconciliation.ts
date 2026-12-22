@@ -13,7 +13,13 @@ export type ProviderEvent = {
 export type EventDifferences = { missing: string[]; extra: string[]; different: string[] };
 
 /** What a provider found when it compared its events with the web's. */
-export type ProviderVerification = EventDifferences & { providerCount: number };
+export type ProviderVerification = EventDifferences & {
+  providerCount: number;
+  /** The events read, keyed by entity id; without them there are no counts per kind. */
+  events?: HeldEvent[];
+};
+
+export type HeldEvent = Pick<ProviderEvent, "id" | "startsAt" | "reminderMinutes">;
 
 const same = (a: ProviderEvent, b: ProviderEvent) =>
   a.title === b.title &&
@@ -46,6 +52,9 @@ export type ProviderReconciliation = {
   /** Differences still there after the repair. */
   remaining: number;
   inSync: boolean;
+  /** What the provider holds now, and the ids still differing; absent when it was not read. */
+  held?: HeldEvent[];
+  open?: string[];
 };
 
 export type ReconciliationReport = {
@@ -54,6 +63,10 @@ export type ReconciliationReport = {
   providers: Partial<Record<CalendarProvider, ProviderReconciliation>>;
   /** True only when every synced provider holds exactly the web's events. */
   inSync: boolean;
+  /** The web events compared, the kind of every scheduled id, and the reminder switch. */
+  items: ProviderEvent[];
+  kinds: Record<string, "block" | "routine">;
+  reminders: boolean;
 };
 
 const NONE: EventDifferences = { missing: [], extra: [], different: [] };
@@ -80,7 +93,16 @@ export const rowFrom = (
   repaired: count(before),
   remaining: count(after),
   inSync: count(after) === 0,
+  ...(after.events
+    ? { held: after.events, open: [...after.missing, ...after.extra, ...after.different] }
+    : {}),
 });
+
+/** The row of a compare-only run: everything found is still open. */
+export const comparedRow = (
+  provider: CalendarProvider,
+  found: ProviderVerification,
+): ProviderReconciliation => ({ ...rowFrom(provider, found, found), repaired: 0 });
 
 /**
  * The action items for a report (spec: a failure is never silent). A failed provider and
@@ -102,7 +124,7 @@ export function actionItemsFor(report: ReconciliationReport): ActionItemReport[]
               params: { provider: row.provider, count: row.remaining },
             },
         dueAt: null,
-        link: "/schedule",
+        link: "/schedule/calendar",
       },
     ];
   });

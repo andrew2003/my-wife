@@ -92,5 +92,7 @@
   "sync.export.col.amountVnd": "Số tiền (VND)",
   "sync.export.col.memo": "Ghi chú",
   "sync.export.col.category": "Hạng mục",
-  "sync.error.period_not_found": "Kỳ này không có trong lịch sử."
+  "sync.error.period_not_found": "Kỳ này không có trong lịch sử.",
+  "sync.error.sync_failed": "Không chạy được đồng bộ lịch. Hãy thử lại.",
+  "sync.error.provider_unavailable": "Lúc này chưa thay đổi được lịch này. Hãy thử lại sau."
 }

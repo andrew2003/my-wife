@@ -247,6 +247,11 @@ export class CalendarSyncService {
       extra: d.extra.map(back),
       different: d.different.map(back),
       providerCount: actual.length,
+      events: actual.map((e) => ({
+        id: back(e.id),
+        startsAt: e.startsAt,
+        ...(e.reminderMinutes ? { reminderMinutes: e.reminderMinutes } : {}),
+      })),
     };
   }
 
