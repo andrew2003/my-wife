@@ -12,6 +12,36 @@ export interface EvidenceProductionOptions {
   warn?: (fields: Record<string, unknown>, message: string) => void;
 }
 
+/**
+ * Reads the `evidence` consent from identity. Fails closed: without a clear yes nothing leaves the
+ * service.
+ */
+export function createEvidenceConsentReader(
+  identityUrl: string,
+  fetchFn: typeof fetch = fetch,
+  warn?: EvidenceProductionOptions["warn"],
+): (userId: string) => Promise<boolean> {
+  return async (userId) => {
+    try {
+      const res = await fetchFn(`${identityUrl}/consents/evidence/check`, {
+        headers: { "x-user-id": userId },
+        signal: AbortSignal.timeout(CONSENT_TIMEOUT_MS),
+      });
+      const body = (res.ok ? await res.json() : null) as {
+        ok?: boolean;
+        data?: { granted?: unknown };
+      } | null;
+      return body?.ok === true && body.data?.granted === true;
+    } catch (error) {
+      warn?.(
+        { errorName: error instanceof Error ? error.name : "unknown" },
+        "evidence consent not checked",
+      );
+      return false;
+    }
+  };
+}
+
 /** What the deployed `ai` container reads evidence with (main.ts). */
 export function createEvidenceProductionDeps(o: EvidenceProductionOptions) {
   const fetchFn = o.fetchFn ?? fetch;
@@ -22,25 +52,6 @@ export function createEvidenceProductionDeps(o: EvidenceProductionOptions) {
       readSettings: o.readSettings,
       fetchFn,
     }),
-    /** Fails closed: without a clear yes from identity nothing leaves the service. */
-    hasEvidenceConsent: async (userId: string): Promise<boolean> => {
-      try {
-        const res = await fetchFn(`${o.identityUrl}/consents/evidence/check`, {
-          headers: { "x-user-id": userId },
-          signal: AbortSignal.timeout(CONSENT_TIMEOUT_MS),
-        });
-        const body = (res.ok ? await res.json() : null) as {
-          ok?: boolean;
-          data?: { granted?: unknown };
-        } | null;
-        return body?.ok === true && body.data?.granted === true;
-      } catch (error) {
-        o.warn?.(
-          { errorName: error instanceof Error ? error.name : "unknown" },
-          "evidence consent not checked",
-        );
-        return false;
-      }
-    },
+    hasEvidenceConsent: createEvidenceConsentReader(o.identityUrl, fetchFn, o.warn),
   };
 }

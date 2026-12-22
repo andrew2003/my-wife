@@ -88,6 +88,11 @@ export class WakeService {
     return this.o.failedPhotos.attachFaultNear(userId, faultId, occurredAt, SAME_MORNING_MS);
   }
 
+  /** Whether any failing photo of the user is kept. */
+  async hasPhotos(userId: string): Promise<boolean> {
+    return (await this.o.failedPhotos.userIds()).includes(userId);
+  }
+
   /** The consent is given only when the check says so; a check that fails is a refusal. */
   private async consented(userId: string): Promise<boolean> {
     try {
