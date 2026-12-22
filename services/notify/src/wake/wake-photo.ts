@@ -113,3 +113,14 @@ export function createScheduleChatPorts(opts: {
       opts.service.deliver(userId, await pick(userId), build(message, false)),
   };
 }
+
+/** The photo handler of the deployed service: schedule judges the window, then ai grades. */
+export function createDeployedWakePhotos(urls: {
+  scheduleUrl: () => string;
+  aiUrl: () => string;
+}): (photo: PhotoHandoff) => Promise<void> {
+  return (photo) =>
+    createWakePhotoHandler(
+      createWakeRestClients({ schedule: urls.scheduleUrl(), ai: urls.aiUrl() }),
+    )(photo);
+}

@@ -8,6 +8,11 @@ export interface TelegramChannelOptions {
   baseUrl: string;
   token: string;
   clock: { now(): Date };
+  /**
+   * Open photo requests (chat id to challenge id). The caller keeps it across channel instances,
+   * since a channel is built per call; defaults to a map private to this instance.
+   */
+  challenges?: Map<string, string>;
 }
 
 /** Loosely typed Telegram JSON; every field is validated before use. */
@@ -43,7 +48,7 @@ function parseButton(data: string): { questionId: string; value: string } | null
 
 /** Telegram implementation of the shared `ChatChannel` interface. `raw` updates are untrusted. */
 export function createTelegramChannel(opts: TelegramChannelOptions): MenuChannel {
-  const challenges = new Map<string, string>();
+  const challenges = opts.challenges ?? new Map<string, string>();
 
   const api = (method: string, body: unknown): Promise<TelegramJson> =>
     callTelegramApi(opts.baseUrl, opts.token, method, body);

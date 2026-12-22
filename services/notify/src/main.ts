@@ -15,6 +15,7 @@ import { startNotifyConsumer } from "./consumer";
 import { migrate } from "./migrate";
 import { createDrizzlePushStore } from "./push/drizzle-push-store";
 import { createPushFromEnv } from "./push/wiring";
+import { createDeployedWakePhotos } from "./wake/wake-photo";
 import { createDrizzleQuestionStore } from "./questions/drizzle-question-store";
 import { startQuestionExpiryScheduler } from "./questions/expiry-scheduler";
 
@@ -77,6 +78,10 @@ const app = await createApp(config, {
     () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
   ),
   ...channels,
+  wakePhotos: createDeployedWakePhotos({
+    scheduleUrl: () => process.env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`,
+    aiUrl: () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
+  }),
   userLocale: createUserLocaleReader(
     process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
   ),
