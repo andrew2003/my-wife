@@ -278,6 +278,137 @@ describe("reviewEvidence (table)", () => {
     expect(result.outcome).toBe(row.outcome);
   });
 
+  // A wake-up is judged on its own local day. The span is 10:00-10:30 on 2026-11-26 in UTC+7.
+  type WakeRow = {
+    name: string;
+    kind: EvidenceKind;
+    startAt: string;
+    endAt?: string;
+    timeZone?: string;
+    outcome: "accepted" | "kept";
+  };
+  const wakeRows: WakeRow[] = [
+    {
+      name: "early train ticket",
+      kind: "ticket",
+      startAt: "2026-11-26T01:00:00Z",
+      outcome: "accepted",
+    },
+    {
+      name: "ticket after wake time plus grace",
+      kind: "ticket",
+      startAt: "2026-11-26T03:31:00Z",
+      outcome: "kept",
+    },
+    {
+      name: "ticket late the evening before",
+      kind: "ticket",
+      startAt: "2026-11-25T16:00:00Z",
+      outcome: "kept",
+    },
+    {
+      name: "photo of the previous day",
+      kind: "original_photo",
+      startAt: "2026-11-25T03:00:00Z",
+      outcome: "kept",
+    },
+    {
+      name: "photo 1 ms before local midnight",
+      kind: "original_photo",
+      startAt: "2026-11-25T16:59:59.999Z",
+      outcome: "kept",
+    },
+    {
+      name: "photo at local midnight",
+      kind: "original_photo",
+      startAt: "2026-11-25T17:00:00Z",
+      outcome: "accepted",
+    },
+    {
+      name: "date-only medical note of the day",
+      kind: "medical_note",
+      startAt: "2026-11-26T00:00:00Z",
+      outcome: "accepted",
+    },
+    {
+      name: "date-only medical note written as local midnight",
+      kind: "medical_note",
+      startAt: "2026-11-25T17:00:00Z",
+      outcome: "accepted",
+    },
+    {
+      name: "medical note of that afternoon",
+      kind: "medical_note",
+      startAt: "2026-11-26T08:00:00Z",
+      outcome: "accepted",
+    },
+    {
+      name: "date-only medical note of the day before",
+      kind: "medical_note",
+      startAt: "2026-11-25T00:00:00Z",
+      outcome: "kept",
+    },
+    {
+      name: "date-only medical note of the day after",
+      kind: "medical_note",
+      startAt: "2026-11-27T00:00:00Z",
+      outcome: "kept",
+    },
+    {
+      name: "sick leave that covers the day",
+      kind: "medical_note",
+      startAt: "2026-11-24T00:00:00Z",
+      endAt: "2026-11-28T00:00:00Z",
+      outcome: "accepted",
+    },
+    {
+      name: "sick leave that ended the day before",
+      kind: "medical_note",
+      startAt: "2026-11-23T00:00:00Z",
+      endAt: "2026-11-25T00:00:00Z",
+      outcome: "kept",
+    },
+    // In New York the span is 22:00-22:30 on 2026-11-25.
+    {
+      name: "date-only medical note west of UTC",
+      kind: "medical_note",
+      startAt: "2026-11-25T00:00:00Z",
+      timeZone: "America/New_York",
+      outcome: "accepted",
+    },
+    {
+      name: "photo of the user's local day west of UTC",
+      kind: "original_photo",
+      startAt: "2026-11-25T11:00:00Z",
+      timeZone: "America/New_York",
+      outcome: "accepted",
+    },
+  ];
+  it.each(wakeRows)("wake_late $name is $outcome", (row) => {
+    const settings = {
+      ...DEFAULT_FAULT_SETTINGS,
+      ...(row.timeZone ? { timeZone: row.timeZone } : {}),
+    };
+    const result = reviewEvidence(
+      {
+        type: "wake_late",
+        weightSnapshot: 2,
+        timeSpan: span,
+        recordedFacts: {},
+        evidence: [
+          {
+            kind: row.kind,
+            startAt: new Date(row.startAt),
+            endAt: row.endAt ? new Date(row.endAt) : null,
+            contentMatches: true,
+          },
+        ],
+      },
+      settings,
+    );
+    expect(result.outcome).toBe(row.outcome);
+  });
+
   it("keeps the points of the outcome: 0, honest multiplier, or full", () => {
     const base = {
       type: "no_face" as const,

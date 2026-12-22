@@ -29,15 +29,22 @@ export function isRoutineFault(p: EventPayload<"routine.late_detected">): boolea
  * the publisher's id, one per routine and day, tells them apart.
  *
  * The evidence period: for a wake-up, from the wake time to wake time plus grace, and never up to
- * the late check-in itself; for bedtime, from bedtime to the recorded web activity. The event does
- * not say which window another routine had, so that fault keeps the instant it occurred.
+ * the late check-in itself; for bedtime, from bedtime to the recorded web activity; for another
+ * routine, its check-in window of that day plus grace, as the event carries it. An event without a
+ * usable window keeps the instant it occurred.
  */
 export function routineSignal(
   event: EventEnvelope,
   wakeGraceMinutes: number = SETTINGS["routine.wake_grace_minutes"].default,
 ): { signalRef: string; evidenceSpan?: EvidenceSpan } {
   const p = event.payload as EventPayload<"routine.late_detected">;
-  if (p.faultType === "routine_missed") return { signalRef: `routine:${event.id}` };
+  if (p.faultType === "routine_missed") {
+    const signalRef = `routine:${event.id}`;
+    const window = p.checkinWindow;
+    return window && Date.parse(window.from) <= Date.parse(window.to)
+      ? { signalRef, evidenceSpan: { from: window.from, to: window.to } }
+      : { signalRef };
+  }
   const at = Date.parse(p.occurredAt);
   const scheduled = Math.floor((at - p.minutesLate * MINUTE_MS) / MINUTE_MS) * MINUTE_MS;
   const to =
