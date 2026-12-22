@@ -51,6 +51,7 @@ import {
   type FaultSettings,
   type FaultStore,
 } from "./fault";
+import { isRoutineFault } from "./routine-fault";
 import {
   createPenaltyService,
   DEFAULT_PENALTY_SETTINGS,
@@ -497,6 +498,20 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     }
     const now = (deps.now ?? (() => new Date()))();
     return { ok: true, data: await faults.onFaultDetected(parsed.data as EventEnvelope, now) };
+  });
+
+  /** Internal entry for the bus bridge: `routine.late_detected` becomes a ledger entry. */
+  app.post("/events/routine-late", async (req, reply) => {
+    const parsed = parseEvent(req.body);
+    if (
+      !parsed.success ||
+      parsed.data.type !== "routine.late_detected" ||
+      !isRoutineFault(parsed.data.payload as EventPayload<"routine.late_detected">)
+    ) {
+      return reply.code(400).send({ ok: false, error: { code: "rules.invalid_event" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    return { ok: true, data: await faults.onRoutineLate(parsed.data as EventEnvelope, now) };
   });
 
   /** Internal entry for the bus bridge: `reason.given` from a monitor ticket scores its fault. */

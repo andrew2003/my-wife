@@ -273,7 +273,7 @@ export type EvidenceServiceDeps = {
   readSettings?: (userId: string) => Promise<EvidenceSettings>;
   /** Fault scoring settings in force when the fault happened; registry defaults when absent. */
   readFaultSettings?: (userId: string, at: Date) => Promise<FaultSettings>;
-  /** The time span of the fault; defaults to the instant it occurred. */
+  /** The time span of the fault; defaults to the entry's evidence span, else its instant. */
   readFaultSpan?: (
     userId: string,
     fault: { id: string; type: FaultType; occurredAt: string },
@@ -402,7 +402,10 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
       const occurredAt = new Date(fault.occurredAt);
       const span = deps.readFaultSpan
         ? await deps.readFaultSpan(userId, fault)
-        : { from: occurredAt, to: occurredAt };
+        : {
+            from: new Date(fault.evidenceSpan?.from ?? occurredAt),
+            to: new Date(fault.evidenceSpan?.to ?? occurredAt),
+          };
       const recordedFacts = deps.readRecordedFacts
         ? await deps.readRecordedFacts(userId, faultId)
         : {};
