@@ -2,7 +2,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, type SleepNightStateSchema } from "@my-wife/contracts";
 import type { PlanDeps } from "./plan";
 import { wakeTimeOf } from "./routine-blocks";
-import { resolveCommitSettings } from "./routine-commit";
+import { committedAfter, resolveCommitSettings } from "./routine-commit";
 import { resolveRoutineLevel, type RoutineLevel } from "./routines";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 
@@ -219,7 +219,7 @@ async function detectBedtimeMissed(
   const c = resolveCommitSettings(raw, "sleep");
   if (c.method !== "web_activity") return;
   const deadlineMs = new Date(night.bedtimeAt).getTime() + c.graceMinutes * MINUTE_MS;
-  if (at.getTime() <= deadlineMs) return;
+  if (at.getTime() <= deadlineMs || committedAfter(raw, "sleep", deadlineMs)) return;
   await deps.plan.publish({
     id: `routine-bedtime-missed-${night.userId}-${night.nightDate}`,
     type: "routine.late_detected",

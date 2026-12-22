@@ -92,6 +92,7 @@ import {
   overlayRoutineSettings,
   routineView,
   shiftWindow,
+  stampLevelStart,
   type RoutineDef,
   type RoutineDefStore,
 } from "./routine-defs";
@@ -1283,7 +1284,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const raw = await routineDeps.readSettings(userId);
     ensureRoutineDefs(routineDefs, userId, raw);
     const c = resolveCommitSettings(raw, "custom");
-    const def: RoutineDef = {
+    const created: RoutineDef = {
       userId,
       id: newCustomRoutineId(),
       kind: "custom",
@@ -1293,6 +1294,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       level: body.data.level,
       commit: { method: c.method, graceMinutes: c.graceMinutes, faultWeight: c.weight },
     };
+    const def = stampLevelStart(created, "off", created.level, at);
     routineDefs.put(def);
     return {
       ok: true,
@@ -1390,26 +1392,28 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const held = routineDefs.get(userId, b.routineId);
     const at = now();
     if (!held || isDeleted(held, at)) return fail(reply, 404, "schedule.routine_not_found");
+    // The level in force here, not the client's `from`: a stale page must not turn a lowering
+    // from `commit` into an immediate one.
+    const inForce = effectiveLevel(routineDeps.store, userId, held, at);
     try {
       const change = await changeRoutineLevel(
         routineDeps,
         userId,
         {
           routineId: held.id,
-          // The level in force here, not the client's `from`: a stale page must not turn a
-          // lowering from `commit` into an immediate one.
-          from: effectiveLevel(routineDeps.store, userId, held, at),
+          from: inForce,
           to: to.data,
         },
         at,
       );
       // Choosing a level other than `off` withdraws a pending deletion.
       const { deleteFrom, ...kept } = held;
-      routineDefs.put({
+      const saved = {
         ...kept,
         ...(deleteFrom && to.data === "off" ? { deleteFrom } : {}),
         level: to.data,
-      });
+      };
+      routineDefs.put(stampLevelStart(saved, inForce, to.data, at));
       return { ok: true, data: { change } };
     } catch {
       return fail(reply, 503, "schedule.publish_failed");
@@ -1634,6 +1638,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
                 ? (lateGrace as number)
                 : SETTINGS["monitor.late_start_grace_minutes"].default,
             wakeGraceMinutes: wakeGraceMinutes(settings),
+            ...(typeof settings["routine.tracked_since.wake"] === "string"
+              ? { wakeTrackedSince: settings["routine.tracked_since.wake"] }
+              : {}),
           },
         ),
       },

@@ -47,7 +47,8 @@ function dayParts(date: string) {
 /**
  * Outcome of one routine on one local day, from hard facts only: the wake photo grade, the
  * bedtime-missed fact of the night, or the check-in time against the deadline (window end, or the
- * routine time, plus the grace). A deadline that has not passed without a check-in is `none`.
+ * routine time, plus the grace). A deadline that has not passed without a check-in is `none`, and
+ * so is a day whose deadline passed before the routine was tracked (`def.trackedSince`).
  */
 export function dayOutcome(
   facts: WeekFacts,
@@ -58,9 +59,10 @@ export function dayOutcome(
 ): DayOutcome {
   const nowMs = now.getTime();
   const grace = def.commit.graceMinutes * MINUTE_MS;
+  const trackedMs = def.trackedSince ? Date.parse(def.trackedSince) : -Infinity;
   if (def.id === "wake") {
     const c = facts.wakeStore.forDay(def.userId, date);
-    if (!c) return "none";
+    if (!c || Date.parse(c.wakeAt) + grace < trackedMs) return "none";
     if (c.state === "graded" && c.grade === "pass" && c.receivedAt) {
       return isWithinGrace(c.wakeAt, c.receivedAt, def.commit.graceMinutes) ? "on_time" : "late";
     }
@@ -69,7 +71,7 @@ export function dayOutcome(
   }
   if (def.id === "sleep") {
     const night = facts.sleepStore.get(def.userId, date);
-    if (!night) return "none";
+    if (!night || Date.parse(night.bedtimeAt) + grace < trackedMs) return "none";
     if (night.bedtimeMissedAt || night.state === "late" || night.state === "missed") return "late";
     return nowMs >= Date.parse(night.bedtimeAt) + NIGHT_SPAN_MS ? "on_time" : "none";
   }
@@ -78,6 +80,7 @@ export function dayOutcome(
   const end = def.window?.to ?? def.time;
   const deadline =
     zonedInstant(y, mo, d, Number(end.slice(0, 2)), Number(end.slice(3, 5)), zone) + grace;
+  if (deadline < trackedMs) return "none";
   const at = facts.routineStore.getCheckin(def.userId, def.id, date);
   if (at) return Date.parse(at) <= deadline ? "on_time" : "late";
   return nowMs > deadline ? "late" : "none";

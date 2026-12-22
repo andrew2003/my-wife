@@ -49,6 +49,29 @@ export interface RoutineDef {
    * it is never seeded again.
    */
   deleteFrom?: string;
+  /**
+   * Since when the routine has been at `track` or `commit` without a break (ISO, UTC). A day
+   * whose deadline is earlier was never tracked. Unset for a starter still as seeded.
+   */
+  trackedSince?: string;
+  /** Since when it has been at `commit`; no fault for a deadline earlier than this. */
+  committedSince?: string;
+}
+
+const isTracked = (l: RoutineLevel) => l === "track" || l === "commit";
+
+/** `def` with its tracking start dates after the level in force goes from `from` to `to`. */
+export function stampLevelStart(
+  def: RoutineDef,
+  from: RoutineLevel,
+  to: RoutineLevel,
+  at: Date,
+): RoutineDef {
+  return {
+    ...def,
+    ...(isTracked(to) && !isTracked(from) ? { trackedSince: at.toISOString() } : {}),
+    ...(to === "commit" && from !== "commit" ? { committedSince: at.toISOString() } : {}),
+  };
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
@@ -172,6 +195,8 @@ export function overlayRoutineSettings(
       grace_minutes: d.commit.graceMinutes,
       fault_weight: d.commit.faultWeight,
     };
+    if (d.committedSince) out[`routine.committed_since.${d.id}`] = d.committedSince;
+    if (d.id === "wake" && d.trackedSince) out["routine.tracked_since.wake"] = d.trackedSince;
     if (d.id === "wake") out["routine.wake.time"] = d.time;
     if (d.id === "sleep") {
       out["routine.sleep.start"] = d.time;

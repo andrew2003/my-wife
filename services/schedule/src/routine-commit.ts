@@ -56,6 +56,19 @@ export function resolveCommitSettings(
   };
 }
 
+/**
+ * True when the routine went to `commit` only after `deadlineMs`: nothing was promised by then,
+ * so there is no fault. The settings view carries the date (`overlayRoutineSettings`).
+ */
+export function committedAfter(
+  raw: Record<string, unknown>,
+  routineId: string,
+  deadlineMs: number,
+): boolean {
+  const since = raw[`routine.committed_since.${routineId}`];
+  return typeof since === "string" && Date.parse(since) > deadlineMs;
+}
+
 const dateOf = (p: { y: number; mo: number; d: number }) => `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
 
 /** Marks a day's window as seen open at `commit`; a moved window end is a new window. */
@@ -89,6 +102,7 @@ async function emitMissedIfDue(
   const [th, tm] = routine.window.to.split(":").map(Number) as [number, number];
   const endMs = zonedInstant(day.y, day.mo, day.d, th, tm, zone);
   const deadlineMs = endMs + c.graceMinutes * MINUTE_MS;
+  if (committedAfter(raw, routine.id, deadlineMs)) return;
   // A ticking service blames only a window it saw open at `commit`: raising a routine after the
   // window, on the screen or in the settings, asks nothing of that day.
   if (deps.checkinsHeldSince && !deps.store.hasReminded(openId(userId, routine, date))) return;
