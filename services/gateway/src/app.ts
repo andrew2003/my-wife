@@ -89,7 +89,7 @@ const BUDGET_PREFIXES = ["/budget"];
  * Routes only services call. The wake photo ones are here because the send time and the image of
  * the proof must come from the chat channel: from a browser a user could forge both.
  */
-const INTERNAL_PREFIXES = ["/internal", "/notify/internal", "/ai/wake", "/wake/photos"];
+const INTERNAL_PREFIXES = ["/internal", "/notify/internal", "/ai/wake", "/wake/photos", "/wake/up"];
 /** Paths owned by the rules service (contracts, penalties, faults and appeals). */
 const RULES_PREFIXES = ["/contracts", "/penalties", "/faults", "/appeals", "/rewards"];
 

@@ -1,6 +1,6 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
-import { isPastGrace, wakeGraceMinutes } from "./checkin-lateness";
+import { isDueForVerdict, isPastGrace, wakeGraceMinutes } from "./checkin-lateness";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { wakeTimeOf } from "./routine-blocks";
 import { buildStarterRoutines, effectiveLevel, type RoutineDeps } from "./routines";
@@ -165,7 +165,7 @@ async function emitWakeMissedIfDue(
   const wakeMs = Date.parse(ask.wakeAt);
   const deadlineMs = wakeMs + ask.graceMinutes * MINUTE_MS;
   const checkin = deps.store.getCheckin(userId, "wake", date);
-  if (!checkin && !isPastGrace(wakeMs, now.getTime(), ask.graceMinutes)) return;
+  if (!checkin && !isDueForVerdict(wakeMs, now.getTime(), ask.graceMinutes)) return;
   const late = !checkin || isPastGrace(wakeMs, Date.parse(checkin), ask.graceMinutes);
   if (
     late &&

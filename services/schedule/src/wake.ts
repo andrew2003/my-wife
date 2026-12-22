@@ -2,7 +2,7 @@ import { committedAfter, resolveCommitSettings } from "./routine-commit";
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, PhotoGrade } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS } from "@my-wife/contracts";
-import { evaluateLateness, isPastGrace, lateFromMs } from "./checkin-lateness";
+import { evaluateLateness, isDueForVerdict, isPastGrace, lateFromMs } from "./checkin-lateness";
 import type { PlanDeps } from "./plan";
 import { wakeTimeOf } from "./routine-blocks";
 import type { RoutineLevel, RoutineStore } from "./routines";
@@ -336,7 +336,7 @@ async function judgeWakeChallenge(
   const graceMinutes = c.graceMinutes ?? commit.graceMinutes;
   const wakeMs = Date.parse(c.wakeAt);
   const deadlineMs = wakeMs + graceMinutes * MINUTE_MS;
-  if (!isPastGrace(wakeMs, now.getTime(), graceMinutes)) return;
+  if (!isDueForVerdict(wakeMs, now.getTime(), graceMinutes)) return;
   const inTime = c.receivedAt !== null && isWithinGrace(c.wakeAt, c.receivedAt, graceMinutes);
   if (inTime && c.state === "received") return;
   const passedInTime = inTime && c.grade === "pass";

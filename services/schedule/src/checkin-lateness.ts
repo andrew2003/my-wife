@@ -36,6 +36,20 @@ export function isPastGrace(dueMs: number, atMs: number, graceMinutes: number): 
   return atMs >= lateFromMs(dueMs, graceMinutes);
 }
 
+/**
+ * How long a wake check-in made before the deadline may still be on its way here: the call from
+ * notify times out after 10 s. A transport allowance, not a business number (#1467).
+ */
+const DELIVERY_ALLOWANCE_MS = MINUTE_MS;
+
+/**
+ * True once a wake-up with no check-in can be judged as missed. The deadline itself and the
+ * minutes late do not move; only the verdict waits for a check-in still in delivery.
+ */
+export function isDueForVerdict(dueMs: number, atMs: number, graceMinutes: number): boolean {
+  return atMs >= lateFromMs(dueMs, graceMinutes) + DELIVERY_ALLOWANCE_MS;
+}
+
 /** `routine.wake_grace_minutes`; an invalid value falls back to the registry default. */
 export function wakeGraceMinutes(raw: Record<string, unknown>): number {
   const v = raw["routine.wake_grace_minutes"];

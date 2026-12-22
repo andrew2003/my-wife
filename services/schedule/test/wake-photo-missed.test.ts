@@ -339,7 +339,7 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
     const t = await setup();
     await t.job(0);
     t.set({ ...COMMIT, "routine.wake_grace_minutes": 60 });
-    await t.job(16);
+    await t.job(17);
     expect(t.faults()).toHaveLength(1);
   });
 

@@ -1262,10 +1262,16 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   app.post("/wake/up", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    const day = IsoDateSchema.safeParse((req.body as { day?: unknown } | null)?.day);
-    if (!day.success) return fail(reply, 400, "schedule.invalid_request");
-    // The time of the press, not of the turn in the queue.
-    const at = now();
+    const b = (req.body ?? {}) as { day?: unknown; sentAt?: unknown };
+    const day = IsoDateSchema.safeParse(b.day);
+    const sentAt = IsoDateTimeSchema.optional().safeParse(b.sentAt);
+    if (!day.success || !sentAt.success) return fail(reply, 400, "schedule.invalid_request");
+    // When the tap reached notify, not when it got here (#1467). Trusted because the gateway
+    // blocks this route; never later than our own clock.
+    const received = now();
+    const at = sentAt.data
+      ? new Date(Math.min(Date.parse(sentAt.data), received.getTime()))
+      : received;
     try {
       return {
         ok: true,

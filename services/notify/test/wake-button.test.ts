@@ -28,6 +28,7 @@ let inbox: InMemoryInbox;
 let userLocale: (userId: string) => Promise<Locale>;
 let app: ReturnType<typeof createApp>;
 let presses: Array<{ userId: string; day: string }>;
+let tapTimes: string[];
 let scheduleDown: boolean;
 
 beforeEach(async () => {
@@ -39,6 +40,7 @@ beforeEach(async () => {
   inbox = new InMemoryInbox();
   userLocale = async () => "en";
   presses = [];
+  tapTimes = [];
   scheduleDown = false;
   const shared = {
     links: new InMemoryChannelLinkStore(),
@@ -61,9 +63,10 @@ beforeEach(async () => {
     inbox,
     userLocale: (userId) => userLocale(userId),
     now: () => clock.now(),
-    wakeCheckin: async (userId, day) => {
+    wakeCheckin: async (userId, day, tappedAt) => {
       if (scheduleDown) throw new Error("schedule down");
       presses.push({ userId, day });
+      tapTimes.push(tappedAt);
     },
   });
 });
@@ -182,6 +185,14 @@ describe.each(channels)("wake message over $channel", ({ chat, link, fake, tap }
     await send(true);
     await tap(sent().at(-1)!.buttons[0]!.value);
     expect(presses).toEqual([{ userId: "u1", day: DAY }]);
+  });
+
+  it("passes the time the tap reached the server", async () => {
+    await link();
+    await send(true);
+    await clock.advanceTo("2026-11-23T23:07:30.000Z");
+    await tap(sent().at(-1)!.buttons[0]!.value);
+    expect(tapTimes).toEqual(["2026-11-23T23:07:30.000Z"]);
   });
 
   it("asks to tap again when the check-in could not be recorded", async () => {

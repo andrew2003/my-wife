@@ -220,7 +220,7 @@ describe("the I-am-up check-in (table)", () => {
     const early = await setup(level("commit", "button"));
     await early.press(-30);
     await early.job(0);
-    await early.job(16);
+    await early.job(17);
     expect(early.faults()).toHaveLength(1);
   });
 
@@ -244,7 +244,7 @@ describe("the I-am-up check-in (table)", () => {
     const t = await setup(level("commit", "button"));
     await t.job(0);
     t.set({ ...level("commit", "button"), "routine.wake.time": "09:00" });
-    await t.job(16);
+    await t.job(17);
     expect(t.faults()).toHaveLength(1);
   });
 
@@ -253,7 +253,7 @@ describe("the I-am-up check-in (table)", () => {
     await t.job(0);
     t.set(level("commit", "photo_challenge"));
     await t.job(5);
-    await t.job(16);
+    await t.job(17);
     expect(t.sent.map((s) => s.kind)).toEqual(["button"]);
     expect(t.faults()).toHaveLength(1);
   });
@@ -261,9 +261,9 @@ describe("the I-am-up check-in (table)", () => {
   it("opens no fault for a routine raised to commit after the deadline", async () => {
     const t = await setup(level("track"));
     await t.job(0);
-    await t.job(16);
-    t.set(level("commit", "button"));
     await t.job(17);
+    t.set(level("commit", "button"));
+    await t.job(18);
     await t.job(24 * 60 - 1);
     expect(t.faults()).toHaveLength(0);
   });

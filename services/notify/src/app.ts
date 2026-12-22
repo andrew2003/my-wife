@@ -63,7 +63,7 @@ export type NotifyDeps = ServiceDeps & {
   /** Takes a photo of an open photo request; without it chat photos are ignored. */
   wakePhotos?: (photo: PhotoHandoff) => Promise<void>;
   /** Tells schedule that the I-am-up button of `day` was tapped; without it taps are ignored. */
-  wakeCheckin?: (userId: string, day: string) => Promise<void>;
+  wakeCheckin?: (userId: string, day: string, tappedAt: string) => Promise<void>;
   /** schedule's open wake challenge of today, for a photo that no held request explains. */
   openWakeChallenge?: (userId: string) => Promise<string | null>;
   /** Message history behind `GET /inbox`; defaults to an in-memory inbox. */
@@ -338,10 +338,10 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     };
 
   /** A tap that schedule could not take is answered, so the user knows to tap again. */
-  const checkInWake = async (userId: string, day: string): Promise<void> => {
+  const checkInWake = async (userId: string, day: string, tappedAt: string): Promise<void> => {
     if (!deps.wakeCheckin) return;
     try {
-      await deps.wakeCheckin(userId, day);
+      await deps.wakeCheckin(userId, day, tappedAt);
     } catch (err) {
       app.log.warn({ err }, "could not record the wake check-in");
       const retry = await scheduleMessage(userId, {
@@ -373,7 +373,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       if (reply.kind === "button") {
         const day = wakeButtonDay(reply.questionId);
         if (day !== undefined) {
-          await checkInWake(userId, day);
+          await checkInWake(userId, day, reply.sentAt);
           return;
         }
         await questions.answer(

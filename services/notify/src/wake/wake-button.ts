@@ -30,12 +30,12 @@ export function wakeButtonDay(questionId: string): string | undefined {
 /** `POST /wake/up` of schedule. The base URL is read per tap. */
 export function createDeployedWakeCheckin(urls: {
   scheduleUrl: () => string;
-}): (userId: string, day: string) => Promise<void> {
-  return async (userId, day) => {
+}): (userId: string, day: string, tappedAt: string) => Promise<void> {
+  return async (userId, day, tappedAt) => {
     const res = await fetchWithPolicy(`${urls.scheduleUrl()}/wake/up`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-user-id": userId },
-      body: JSON.stringify({ day }),
+      body: JSON.stringify({ day, sentAt: tappedAt }),
     });
     if (!res.ok) throw new Error(`schedule refused the wake check-in: ${res.status}`);
   };

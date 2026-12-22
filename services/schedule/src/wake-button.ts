@@ -15,8 +15,8 @@ export interface WakeButtonDeps extends RoutineDeps {
 }
 
 /**
- * Checks in for the day of the button, at the server time, and answers in chat. The button of an
- * earlier day counts only while that day's deadline is still open.
+ * Checks in for the day of the button at `at`, the time of the tap, and answers in chat. The
+ * button of an earlier day counts only while that day's deadline is still open.
  */
 export async function pressWakeButton(
   deps: WakeButtonDeps,
