@@ -64,7 +64,14 @@ export function signalRows(input: {
   modelReady: boolean;
   presence: "present" | "away";
   tabVisible: boolean;
+  /** Under an open urgent prompt: why the clock stands still, and what opened the prompt. */
+  halt?: "paused" | "break" | null;
+  signal?: TicketSignal | null;
 }): { presence: Signal; tabOpen: Signal } {
+  // The missing face that opened the prompt stays known although nothing is measured.
+  if (input.running && input.halt && input.signal === "no_face") {
+    return { presence: "no", tabOpen: "unknown" };
+  }
   if (!input.running || input.held) return { presence: "unknown", tabOpen: "unknown" };
   const camLive = input.cameraRunning && input.modelReady;
   return {
