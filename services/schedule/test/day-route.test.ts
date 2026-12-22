@@ -207,6 +207,19 @@ describe("GET /timetable-rows/day/:date occurrences", () => {
     expect((await day())[0]!.occurrence.state).toBe("done");
   });
 
+  it("puts the bedtime reminder at the start of the block when the lead is 0", async () => {
+    const { row, day } = await setup({ "routine.bedtime_lead_minutes": 0 });
+    await row({
+      start: "23:00",
+      end: "23:50",
+      name: "Bed",
+      type: "routine_block",
+      monitored: false,
+    });
+    const [b] = await day();
+    expect(b!.occurrence.routine?.reminderAt).toBe("2026-12-16T16:00:00.000Z");
+  });
+
   it("puts the bedtime reminder on the previous day after midnight", async () => {
     const { row, day } = await setup({
       "routine.sleep.start": "00:10",

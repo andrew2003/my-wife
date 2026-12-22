@@ -10,6 +10,8 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 /** A night first seen later than this after bedtime is ignored; the next night takes over. */
 const NIGHT_SPAN_MS = 12 * 60 * MINUTE_MS;
+/** With no lead the reminder is due at bedtime itself; the job may tick this much later. */
+const BEDTIME_TICK_GRACE_MS = 5 * MINUTE_MS;
 
 export type SleepNightState = ReturnType<typeof SleepNightStateSchema.parse>;
 
@@ -71,7 +73,7 @@ function sleepSettings(raw: Record<string, unknown>): SleepSettings {
       : (SETTINGS["routine.sleep.start"].default as string);
   const lead = raw["routine.bedtime_lead_minutes"];
   const leadValue =
-    typeof lead === "number" && Number.isInteger(lead) && lead > 0
+    typeof lead === "number" && Number.isInteger(lead) && lead >= 0
       ? lead
       : (SETTINGS["routine.bedtime_lead_minutes"].default as number);
   const [hour, minute] = startValue.split(":").map(Number) as [number, number];
@@ -117,7 +119,8 @@ export async function runSleepForUser(deps: SleepDeps, userId: string, now: Date
     };
     if (night.state === "idle" || night.state === "winddown") {
       // Reached the lead time: remind, unless bedtime has already passed (nothing to prepare).
-      if (nowMs < bedtimeMs) {
+      const remindUntilMs = s.leadMinutes === 0 ? bedtimeMs + BEDTIME_TICK_GRACE_MS : bedtimeMs;
+      if (nowMs < remindUntilMs) {
         await deps.plan.publish(reminderEvent(deps.plan, night, reminderMs, s.leadMinutes, s));
         night.state = "bedtime_reminded";
         night.remindedAt = now.toISOString();
@@ -146,7 +149,7 @@ function reminderEvent(
     payload: {
       routine: "sleep",
       dueAt: new Date(dueMs).toISOString(),
-      messageKey: "routine.bedtime_reminder",
+      messageKey: leadMinutes === 0 ? "routine.bedtime_now_reminder" : "routine.bedtime_reminder",
       params: { minutes: leadMinutes, bedtime: `${pad(s.hour)}:${pad(s.minute)}` },
     },
   } as EventEnvelope;

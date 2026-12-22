@@ -1,5 +1,6 @@
 {
   "routine.bedtime_reminder": "Bedtime in {minutes} minutes (at {bedtime}). Time to wrap up.",
+  "routine.bedtime_now_reminder": "It is bedtime ({bedtime}). Time to wrap up.",
   "routine.late_night_reminder": "Past bedtime and still up? Rest matters. If it is urgent, carry on; this is only a note, not a fault.",
   "routine.late_night.reason.urgent_work": "Urgent work",
   "routine.late_night.reason.cannot_sleep": "Cannot sleep",
