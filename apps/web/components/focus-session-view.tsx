@@ -93,7 +93,15 @@ export function FocusSessionView(props: FocusSessionViewProps) {
   const unmonitored = props.block?.monitored === false;
   const noCamera = reduced || unmonitored;
   const live = props.cameraLive === true && !noCamera;
-  const cam = cameraView({ state, reduced, unmonitored, live, presence: props.presence });
+  const cam = cameraView({
+    state,
+    reduced,
+    unmonitored,
+    live,
+    presence: props.presence,
+    halt: props.halt,
+    signal: urgent?.signal,
+  });
   const ready = status === "ready";
 
   const blockLine = [props.block?.range, noCamera ? "" : t("focus.block.monitored")]

@@ -298,6 +298,7 @@ export function FocusSessionScreen(props: {
 
   const away = ticket !== null && running;
   const state = focusState({ session, away, blockEnded: block?.ended ?? false });
+  const halt = clockHalt(session);
   const reduced = settings !== null && settings.supervision !== "full";
   const workMinutes =
     session?.durationMinutes ??
@@ -319,6 +320,8 @@ export function FocusSessionScreen(props: {
     modelReady: camera.modelReady,
     presence: camera.presence,
     tabVisible,
+    halt,
+    signal: away ? ticket?.signal : null,
   });
 
   return (
@@ -330,7 +333,7 @@ export function FocusSessionScreen(props: {
         void load();
       }}
       state={state}
-      halt={clockHalt(session)}
+      halt={halt}
       startAllowed={startAllowed}
       block={block}
       reducedMonitoring={reduced}

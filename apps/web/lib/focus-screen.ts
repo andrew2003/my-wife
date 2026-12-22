@@ -7,6 +7,7 @@ import {
   StopSessionRequestSchema,
   StopSessionResponseSchema,
   type ReasonKindSchema,
+  type TicketSignal,
 } from "@my-wife/contracts";
 import type { z } from "zod";
 import { loadChecklist, utcDate } from "./checklist";
@@ -140,6 +141,9 @@ export function cameraView(input: {
   presence: "unknown" | "yes" | "no";
   /** The task has no monitoring, so the note names that and not a reduced level. */
   unmonitored?: boolean;
+  /** Under an open urgent prompt: why the clock stands still, and what opened the prompt. */
+  halt?: ClockHalt;
+  signal?: TicketSignal | null;
 }): CameraView {
   const off: CameraView = {
     chip: "focus.camera.off",
@@ -148,13 +152,23 @@ export function cameraView(input: {
   };
   if (input.unmonitored) return { ...off, note: "focus.block.unmonitored" };
   if (input.reduced) return { ...off, note: "focus.block.reduced" };
-  if (input.state === "ended" || input.state === "paused" || input.state === "break") {
-    return { chip: "focus.camera.paused", note: "focus.camera.note.paused", tone: "neutral" };
-  }
+  const paused: CameraView = {
+    chip: "focus.camera.paused",
+    note: "focus.camera.note.paused",
+    tone: "neutral",
+  };
+  const none: CameraView = {
+    chip: "focus.camera.none",
+    note: "focus.camera.note.none",
+    tone: "danger",
+  };
+  // Nothing is analysed while halted: only the open signal can still say that nobody is there.
+  if (input.state === "away" && input.halt) return input.signal === "no_face" ? none : paused;
+  if (input.state === "ended" || input.state === "paused" || input.state === "break") return paused;
   if (!input.live || input.presence === "unknown") return off;
   return input.presence === "yes"
     ? { chip: "focus.camera.sees", note: "focus.camera.note.sees", tone: "success" }
-    : { chip: "focus.camera.none", note: "focus.camera.note.none", tone: "danger" };
+    : none;
 }
 
 // ---------------------------------------------------------------------------------------------

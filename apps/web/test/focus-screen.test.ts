@@ -30,7 +30,7 @@ import {
 } from "../lib/focus-screen";
 import { hasOwnHeader } from "../lib/nav";
 import { FocusSessionView } from "../components/focus-session-view";
-import type { FocusSession } from "../lib/focus-session";
+import { signalRows, type FocusSession } from "../lib/focus-session";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -808,6 +808,69 @@ describe("paused or resumed while the urgent prompt is open", () => {
     expect(button(html, en["focus.action.resume"])).toBe(false);
     expect(html).not.toContain("focus-time-paused");
     expect(html).toContain('role="alertdialog"');
+  });
+});
+
+describe("camera card of a halted session with the urgent prompt open", () => {
+  const rows = (halt: "paused" | "break" | null, signal: "no_face" | "tab_away" | null) =>
+    signalRows({
+      running: true,
+      held: halt !== null,
+      halt,
+      signal,
+      cameraRunning: true,
+      modelReady: true,
+      presence: "present",
+      tabVisible: true,
+    });
+  const cam = (halt: "paused" | "break", signal: "no_face" | "tab_away" | "camera_off" | null) =>
+    cameraView({ state: "away", halt, signal, reduced: false, live: false, presence: "unknown" });
+
+  it("says no person for a missing face", () => {
+    for (const halt of ["paused", "break"] as const) {
+      expect(cam(halt, "no_face")).toEqual({
+        chip: "focus.camera.none",
+        note: "focus.camera.note.none",
+        tone: "danger",
+      });
+      expect(rows(halt, "no_face")).toEqual({ presence: "no", tabOpen: "unknown" });
+    }
+  });
+
+  it("says the camera is paused for any other signal", () => {
+    for (const signal of ["tab_away", "camera_off", null] as const) {
+      expect(cam("paused", signal)).toEqual({
+        chip: "focus.camera.paused",
+        note: "focus.camera.note.paused",
+        tone: "neutral",
+      });
+    }
+    expect(rows("paused", "tab_away")).toEqual({ presence: "unknown", tabOpen: "unknown" });
+  });
+
+  it("keeps the unmonitored and reduced notes first", () => {
+    const base = { state: "away", halt: "paused", signal: "no_face" } as const;
+    const off = { live: false, presence: "unknown" } as const;
+    expect(cameraView({ ...base, ...off, reduced: true }).note).toBe("focus.block.reduced");
+    expect(cameraView({ ...base, ...off, reduced: false, unmonitored: true }).note).toBe(
+      "focus.block.unmonitored",
+    );
+  });
+
+  it("draws both cases on the screen", () => {
+    const html = (signal: string) =>
+      render({
+        state: "away",
+        halt: "paused",
+        presence: signal === "no_face" ? "no" : "unknown",
+        urgent: { ticketId: "t", signal, secondsLeft: 30 },
+      });
+    expect(html("no_face")).toContain(en["focus.camera.none"]);
+    expect(html("no_face")).toContain(en["focus.camera.note.none"]);
+    expect(html("tab_away")).toContain(en["focus.camera.note.paused"]);
+    for (const signal of ["no_face", "tab_away"]) {
+      expect(html(signal)).not.toContain(en["focus.camera.note.idle"]);
+    }
   });
 });
 
