@@ -68,7 +68,7 @@ function Consents({
           </div>
           {state.cameraRefused ? (
             <p role="alert" className="settings-alert">
-              {t("onboarding.connect.error.camera.blocked")}
+              {t("settings.privacy.camera_refused")}
             </p>
           ) : null}
         </>

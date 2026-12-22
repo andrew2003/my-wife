@@ -2535,6 +2535,7 @@
   "settings.privacy.account": "Account and data",
   "settings.privacy.account.gmail": "Sign in with Gmail",
   "settings.privacy.wake_commit": "Wake-up is at Commit, so this permission has to stay. Lower the level in Routines first.",
+  "settings.privacy.camera_refused": "The camera is still blocked. Allow it in the browser's site settings, then press “Grant camera permission again”.",
   "settings.privacy.camera_missing": "This device has no camera.",
   "settings.channels.title": "Chat channels",
   "settings.channels.linked": "Connected, test message delivered",

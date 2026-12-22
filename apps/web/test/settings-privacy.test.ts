@@ -328,7 +328,7 @@ describe("camera", () => {
     await store.grantCamera();
     const html = render(state());
     expect(html).toContain(text("settings.privacy.camera_blocked"));
-    expect(html.indexOf(text("onboarding.connect.error.camera.blocked"))).toBeGreaterThan(
+    expect(html.indexOf(text("settings.privacy.camera_refused"))).toBeGreaterThan(
       html.indexOf(text("settings.privacy.camera_grant")),
     );
     expect(gateway.sent("POST")).toEqual([]);
@@ -405,6 +405,6 @@ describe("locales", () => {
   it("has the same privacy keys in vi and en", () => {
     const keys = (o: object) => Object.keys(o).filter((k) => k.startsWith("settings.privacy."));
     expect(keys(vi).sort()).toEqual(keys(en).sort());
-    expect(keys(en)).toHaveLength(19);
+    expect(keys(en)).toHaveLength(20);
   });
 });
