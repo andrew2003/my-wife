@@ -68,10 +68,8 @@ base(
       }
     });
 
-    await base.step("4: the routine screens open without an error", async () => {
-      await opens(page, "/routines", vi("nav.routines"));
-      await expect(page.getByRole("heading", { name: vi("routines.title") })).toBeVisible();
-      await opens(page, "/routines/sleep", vi("sleep.title"));
+    await base.step("4: the routines screen opens without an error", async () => {
+      await opens(page, "/routines", vi("routines.title"));
     });
 
     if (ART_DIR) {

@@ -1,171 +1,232 @@
-import type { RoutineLevel } from "@my-wife/contracts";
+import type { FaultEntry } from "@my-wife/contracts";
+import { localDayAndTime } from "../lib/dashboard";
 import { translate, type Locale } from "../lib/i18n";
-import { formatWakeTime, type WakeCardState } from "../lib/wake";
-import { Card, EmptyState, ErrorState, SegmentedControl, Skeleton } from "./ui";
 import {
+  addRequest,
+  faultSummary,
   LEVEL_ORDER,
-  ROUTINE_LEVEL_KEYS,
-  type RoutineName,
-  type RoutineSettingKey,
+  START_LEVELS,
+  weekLabel,
   type RoutinesData,
+  type RoutinesUi,
 } from "../lib/routines";
+import { weekdayKey } from "../lib/schedule-screen";
+import { PENALTIES_TAB_URL } from "../lib/budget-penalties";
+import { formatWakeTime } from "../lib/wake";
+import { useArt } from "./art-context";
+import { Mascot } from "./mascot";
+import { RoutineCard, type RoutinesActions } from "./routine-card";
+import { ScreenState, stateKeys } from "./screen-state";
 
 export type RoutinesStatus = "loading" | "ready" | "empty" | "error";
-export type SaveState = "idle" | "saving" | "failed";
-
-export interface SaveNotice {
-  key: RoutineSettingKey;
-  direction: string;
-  effectiveFrom: string;
-}
 
 export interface RoutinesViewProps {
   locale: Locale;
   status: RoutinesStatus;
   data: RoutinesData | null;
-  saveState: SaveState;
-  notice: SaveNotice | null;
-  timeZone: string;
-  /** Seven days of the current week; null when the week is unknown (strips are hidden). */
-  week: string[] | null;
-  /** Today's recorded wake-up for the banner. */
-  wake: WakeCardState;
-  onChange: (key: RoutineSettingKey, value: string | number) => void;
-  onRefresh: () => void;
+  ui: RoutinesUi;
+  actions: RoutinesActions;
 }
 
-/** Shared loading, empty and error states of the routines screens; null means ready. */
-export function routinesStatusView(props: RoutinesViewProps) {
-  const t = (key: string) => translate(props.locale, key);
-  if (props.status === "loading") return <Skeleton label={t("routines.loading")} height="8rem" />;
-  if (props.status === "empty") return <EmptyState title={t("routines.empty")} />;
-  if (props.status === "error" || !props.data) {
-    return (
-      <ErrorState
-        title={t("routines.error")}
-        retryLabel={t("routines.retry")}
-        onRetry={props.onRefresh}
-      />
-    );
+type T = (key: string, params?: Record<string, string | number>) => string;
+
+/** Today's wake challenge; shown only while wake-up is at Commit and a challenge exists. */
+function Banner({ t, data }: { t: T; data: RoutinesData }) {
+  const art = useArt();
+  const { wake, timeZone, routines } = data;
+  if (!wake || routines.find((r) => r.id === "wake")?.level !== "commit") return null;
+  const passed = wake.state === "graded" && wake.grade === "pass";
+  const failed = wake.state === "graded" && !passed;
+  let line = "";
+  if (passed && wake.wakeTime) {
+    line = t("routines.banner.confirmed", {
+      time: formatWakeTime(wake.wakeTime, timeZone),
+      punctuality: t(wake.onTime ? "routines.banner.on_time" : "routines.banner.late"),
+    });
+  } else if (wake.state !== "graded") {
+    line = t("routines.banner.waiting", { time: formatWakeTime(wake.expiresAt, timeZone) });
   }
-  return null;
+  return (
+    <section className="routines-banner">
+      <span className="routines-chibi">
+        <Mascot artKey="chibi-joy" size="small" alt="" available={art.available} />
+      </span>
+      <div className="routines-banner-text">
+        <span className="routines-banner-label">{t("routines.banner.label")}</span>
+        <span className="routines-banner-prompt">{t(wake.messageKey, wake.params)}</span>
+        {line ? <span className="routines-banner-line">{line}</span> : null}
+      </div>
+      {passed ? <span className="routines-banner-chip">{t("routines.banner.awake")}</span> : null}
+      {failed ? (
+        <span className="routines-banner-chip routines-banner-chip-failed">
+          {t("routines.banner.not_confirmed")}
+        </span>
+      ) : null}
+    </section>
+  );
 }
 
-/** Result of the last save: the effective time of a loosening, and a failed-save alert. */
-export function SaveFeedback(props: RoutinesViewProps) {
-  const t = (key: string, params?: Record<string, string | number>) =>
-    translate(props.locale, key, params);
-  const { notice } = props;
-  const when = notice
-    ? new Intl.DateTimeFormat(props.locale === "vi" ? "vi-VN" : "en-US", {
-        dateStyle: "medium",
-        timeZone: props.timeZone,
-      }).format(new Date(notice.effectiveFrom))
-    : "";
+function AddForm({ t, ui, actions }: { t: T; ui: RoutinesUi; actions: RoutinesActions }) {
+  const draft = ui.addDraft;
+  const ready = addRequest(draft) !== null && !ui.busy;
   return (
-    <>
-      {props.saveState === "saving" ? <p role="status">{t("routines.saving")}</p> : null}
-      {props.saveState === "failed" ? <p role="alert">{t("routines.error.save")}</p> : null}
-      {notice ? (
-        <p role="status">
-          {notice.direction === "loosening"
-            ? t("routines.saved_loosening", { date: when })
-            : t("routines.saved_now")}
+    <section className="routines-card">
+      <h2 className="routines-card-title">{t("routines.add.title")}</h2>
+      <div className="routines-add-fields">
+        <label className="routines-field">
+          {t("routines.add.name")}
+          <input
+            className="routines-input"
+            type="text"
+            value={draft.name}
+            placeholder={t("routines.add.placeholder")}
+            onChange={(e) => actions.setAdd({ name: e.target.value })}
+          />
+        </label>
+        <label className="routines-field">
+          {t("routines.field.time")}
+          <input
+            className="routines-input"
+            type="time"
+            value={draft.time}
+            onChange={(e) => actions.setAdd({ time: e.target.value })}
+          />
+        </label>
+        <label className="routines-field">
+          {t("routines.add.level")}
+          <select
+            className="routines-input"
+            value={draft.level}
+            onChange={(e) => actions.setAdd({ level: e.target.value as typeof draft.level })}
+          >
+            {START_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {t(`routines.level.${level}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <button
+        type="button"
+        className={ready ? "routines-button" : "routines-button routines-button-waiting"}
+        disabled={!ready}
+        onClick={actions.save}
+      >
+        {t("routines.add.save")}
+      </button>
+      {ui.errorId === "add" ? (
+        <p className="routines-error" role="alert">
+          {t("routines.error.save")}
         </p>
       ) : null}
-    </>
+    </section>
   );
 }
 
-/** Seven days of the week; no check-in history route exists yet, so every day is unknown. */
-function WeekStrip({ props, name }: { props: RoutinesViewProps; name: RoutineName }) {
-  const t = (key: string) => translate(props.locale, key);
-  if (!props.week) return null;
-  const tag = props.locale === "vi" ? "vi-VN" : "en-US";
-  const weekday = new Intl.DateTimeFormat(tag, { weekday: "short", timeZone: "UTC" });
+function faultText(t: T, fault: FaultEntry, timeZone: string): string {
+  const { day } = localDayAndTime(new Date(fault.occurredAt), timeZone);
+  const noPhoto = fault.type === "wake_late" && fault.block && fault.block.actualAt === null;
+  return t(fault.points === 1 ? "routines.faults.item_one" : "routines.faults.item_other", {
+    what: t(`routines.faults.what.${noPhoto ? "wake_no_photo" : fault.type}`),
+    weekday: t(`routines.weekday_long.${weekdayKey(day)}`),
+    date: `${day.slice(8, 10)}/${day.slice(5, 7)}`,
+    points: fault.points,
+  });
+}
+
+function Faults({ t, data }: { t: T; data: RoutinesData }) {
+  const { weekPoints, earlier } = faultSummary(data);
+  const sentences: string[] = [];
+  if (weekPoints !== null) {
+    sentences.push(t("routines.faults.this_week", { points: weekPoints }));
+  }
+  if (earlier) {
+    const count = earlier.faults.length;
+    sentences.push(
+      t(count === 1 ? "routines.faults.earlier_one" : "routines.faults.earlier_other", {
+        week: weekLabel(earlier.firstDay),
+        count,
+        list: earlier.faults.map((f) => faultText(t, f, data.timeZone)).join("; "),
+      }),
+    );
+  }
   return (
-    <ol
-      className="routine-strip"
-      aria-label={`${t("routines.week.title")}: ${t(`routines.routine.${name}`)}`}
-    >
-      {props.week.map((day) => {
-        const date = new Date(`${day}T00:00:00.000Z`);
-        const label = weekday.format(date);
-        return (
-          <li
-            key={day}
-            className="routine-strip-day"
-            aria-label={`${label} ${date.getUTCDate()}: ${t("routines.week.unknown")}`}
+    <section className="routines-card">
+      <h2 className="routines-card-title">{t("routines.faults.title")}</h2>
+      {sentences.length > 0 ? <p className="routines-faults">{sentences.join(" ")}</p> : null}
+      <p className="routines-muted">{t("routines.faults.help")}</p>
+      <a className="routines-button" href={PENALTIES_TAB_URL}>
+        {t("routines.faults.open")}
+      </a>
+    </section>
+  );
+}
+
+/** Presentational routines screen of the `Routines` artboard; state lives in the client wrapper. */
+export function RoutinesView({ locale, status, data, ui, actions }: RoutinesViewProps) {
+  const t: T = (key, params) => translate(locale, key, params);
+  const shown = data && (status === "ready" || status === "empty") ? data : null;
+  return (
+    <div className="routines">
+      <div className="routines-head">
+        <h1 className="routines-title">{t("routines.title")}</h1>
+        {shown ? (
+          <button
+            type="button"
+            className="routines-button"
+            aria-expanded={ui.addOpen}
+            onClick={actions.toggleAdd}
           >
-            <span>{label}</span>
-            <strong>{date.getUTCDate()}</strong>
-            <span aria-hidden="true">·</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/** Banner with today's recorded wake-up; hidden until a wake is recorded. */
-function WakeBanner({ props }: { props: RoutinesViewProps }) {
-  const { wake } = props;
-  if (wake.status !== "recorded") return null;
-  const t = (key: string, params?: Record<string, string | number>) =>
-    translate(props.locale, key, params);
-  return (
-    <section className="routines-banner" aria-label={t("routines.banner.title")}>
-      <h2>{t("routines.banner.title")}</h2>
-      <p>
-        {t("routines.banner.recorded", { time: formatWakeTime(wake.wakeTime, props.timeZone) })}{" "}
-        {wake.minutesLate === 0
-          ? t("routines.banner.on_time")
-          : t("routines.banner.late", { minutes: wake.minutesLate })}
-      </p>
-      <a href="/routines/sleep">{t("routines.banner.link")}</a>
-    </section>
-  );
-}
-
-/** Presentational routine levels screen; state lives in the client wrapper. */
-export function RoutinesView(props: RoutinesViewProps) {
-  const t = (key: string, params?: Record<string, string | number>) =>
-    translate(props.locale, key, params);
-  const early = routinesStatusView(props);
-  if (early || !props.data) return early;
-  const { data } = props;
-  const busy = props.saveState === "saving";
-  return (
-    <section className="routines" aria-label={t("routines.title")}>
-      <h2>{t("routines.title")}</h2>
-      <WakeBanner props={props} />
-      <p>{t("routines.loosening")}</p>
-      <SaveFeedback {...props} />
-      <div className="routine-list">
-        {(Object.keys(ROUTINE_LEVEL_KEYS) as RoutineName[]).map((name) => {
-          const level = data.levels[name];
-          const title = t(`routines.routine.${name}`);
-          return (
-            <Card key={name} className="routine-card">
-              <h3>{title}</h3>
-              <fieldset className="routine-level" disabled={busy}>
-                <SegmentedControl
-                  label={t("routines.level.label", { routine: title })}
-                  value={level}
-                  options={LEVEL_ORDER.map((l: RoutineLevel) => ({
-                    value: l,
-                    label: t(`routines.level.${l}`),
-                  }))}
-                  onChange={(v) => props.onChange(ROUTINE_LEVEL_KEYS[name], v)}
-                />
-              </fieldset>
-              <p>{t(`routines.level.${level}.help`)}</p>
-              <p className="mw-hint">{t(`routines.note.${name}`)}</p>
-              <WeekStrip props={props} name={name} />
-            </Card>
-          );
-        })}
+            {t(ui.addOpen ? "routines.close" : "routines.add")}
+          </button>
+        ) : null}
       </div>
-    </section>
+      {status === "loading" ? (
+        <ScreenState locale={locale} kind="loading" keys={stateKeys("routines")} />
+      ) : null}
+      {status === "error" ? (
+        <ScreenState
+          locale={locale}
+          kind="error"
+          keys={stateKeys("routines")}
+          onRetry={actions.retry}
+        />
+      ) : null}
+      {shown && status === "empty" ? (
+        <>
+          {ui.addOpen ? <AddForm t={t} ui={ui} actions={actions} /> : null}
+          <ScreenState locale={locale} kind="empty" keys={stateKeys("routines")} />
+        </>
+      ) : null}
+      {shown && status === "ready" ? (
+        <>
+          <Banner t={t} data={shown} />
+          <div className="routines-legend">
+            {LEVEL_ORDER.map((level) => (
+              <div key={level} className="routines-legend-card">
+                <span className="routines-legend-name">{t(`routines.level.${level}`)}</span>
+                <span className="routines-legend-text">{t(`routines.legend.${level}`)}</span>
+              </div>
+            ))}
+          </div>
+          <p className="routines-muted">{t("routines.help")}</p>
+          {ui.addOpen ? <AddForm t={t} ui={ui} actions={actions} /> : null}
+          <div className="routines-grid">
+            {shown.routines.map((routine) => (
+              <RoutineCard
+                key={routine.id}
+                locale={locale}
+                timeZone={shown.timeZone}
+                routine={routine}
+                ui={ui}
+                actions={actions}
+              />
+            ))}
+          </div>
+          <Faults t={t} data={shown} />
+        </>
+      ) : null}
+    </div>
   );
 }

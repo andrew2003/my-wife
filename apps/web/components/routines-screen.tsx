@@ -1,48 +1,44 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { loadTimeZone } from "../lib/budget-overview";
 import { clearRemarkFacts, publishRemarkFacts } from "../lib/companion-facts";
 import type { Locale } from "../lib/i18n";
-import { loadWakeToday, type WakeCardState } from "../lib/wake";
 import {
-  loadRoutines,
+  addRequest,
+  cancelLevelChange,
+  changeLevel,
+  createRoutine,
+  deleteRoutine,
+  editDraftOf,
+  editRequest,
+  EMPTY_DRAFT,
+  IDLE_UI,
   loadRoutinesRemarkFacts,
-  loadRoutineWeek,
-  saveRoutineSetting,
-  type RoutineSettingKey,
+  loadRoutinesScreen,
+  pickLevel,
+  updateRoutine,
   type RoutinesData,
+  type RoutinesUi,
 } from "../lib/routines";
-import {
-  RoutinesView,
-  type RoutinesStatus,
-  type SaveNotice,
-  type SaveState,
-} from "./routines-view";
-import { SleepView } from "./sleep-view";
+import type { RoutinesActions } from "./routine-card";
+import { RoutinesView, type RoutinesStatus } from "./routines-view";
 
-/** Loads the routine settings and saves one change at a time; `kind` picks the screen. */
-export function RoutinesScreen({ locale, kind }: { locale: Locale; kind: "levels" | "sleep" }) {
+/** Loads the routines and sends one write at a time; the server decides, the screen re-reads. */
+export function RoutinesScreen({ locale }: { locale: Locale }) {
   const [status, setStatus] = useState<RoutinesStatus>("loading");
   const [data, setData] = useState<RoutinesData | null>(null);
-  const [timeZone, setTimeZone] = useState("UTC");
-  const [week, setWeek] = useState<string[] | null>(null);
-  const [wake, setWake] = useState<WakeCardState>({ status: "none" });
-  const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const [ui, setUi] = useState<RoutinesUi>(IDLE_UI);
+  const patch = (next: Partial<RoutinesUi>) => setUi((now) => ({ ...now, ...next }));
 
-  const load = useCallback(async () => {
-    setStatus("loading");
-    const [res, zone, days, wakeToday] = await Promise.all([
-      loadRoutines(),
-      loadTimeZone(),
-      loadRoutineWeek(),
-      loadWakeToday(),
-    ]);
-    setTimeZone(zone);
-    setWeek(days);
-    setWake(wakeToday);
-    setData(res.status === "ready" ? res.data : null);
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setStatus("loading");
+    const res = await loadRoutinesScreen();
+    // A failed re-read after a write keeps what is on screen.
+    if (res.status === "error") {
+      if (!quiet) setStatus("error");
+      return;
+    }
+    setData(res.data);
     setStatus(res.status);
   }, []);
 
@@ -50,9 +46,9 @@ export function RoutinesScreen({ locale, kind }: { locale: Locale; kind: "levels
     void load();
   }, [load]);
 
-  // The companion remark of the levels screen; read again after a reload or a saved change.
+  // The companion remark; read again after a reload or a saved change.
   useEffect(() => {
-    if (kind !== "levels" || status === "loading") return;
+    if (status === "loading") return;
     let cancelled = false;
     void loadRoutinesRemarkFacts().then((facts) => {
       if (!cancelled) publishRemarkFacts("routines", facts);
@@ -60,41 +56,60 @@ export function RoutinesScreen({ locale, kind }: { locale: Locale; kind: "levels
     return () => {
       cancelled = true;
     };
-  }, [kind, status, data]);
+  }, [status, data]);
   useEffect(() => () => clearRemarkFacts("routines"), []);
 
-  const onChange = async (key: RoutineSettingKey, value: string | number) => {
-    setSaveState("saving");
-    setNotice(null);
-    const res = await saveRoutineSetting(key, value);
-    if (!res.ok) {
-      setSaveState("failed");
+  /** Runs one write; `done` is the UI change of a success. */
+  const run = async (id: string, write: Promise<boolean>, done: Partial<RoutinesUi> = {}) => {
+    patch({ busy: true, errorId: null });
+    if (!(await write)) {
+      patch({ busy: false, errorId: id });
       return;
     }
-    setSaveState("idle");
-    setNotice({ key, direction: res.direction, effectiveFrom: res.effectiveFrom });
-    // The server decides what is effective now; a loosened level keeps its old value.
-    await reloadQuiet();
+    await load(true);
+    patch({ busy: false, ...done });
   };
 
-  const reloadQuiet = async () => {
-    const res = await loadRoutines();
-    if (res.status === "ready") setData(res.data);
+  const actions: RoutinesActions = {
+    toggleAdd: () => patch({ addOpen: !ui.addOpen, errorId: null }),
+    setAdd: (next) => setUi((now) => ({ ...now, addDraft: { ...now.addDraft, ...next } })),
+    save: () => {
+      const body = addRequest(ui.addDraft);
+      if (body) {
+        void run("add", createRoutine(body), { addOpen: false, addDraft: EMPTY_DRAFT });
+      }
+    },
+    toggleEdit: (routine, shownName) =>
+      patch(
+        ui.editId === routine.id
+          ? { editId: null, editDraft: null, errorId: null }
+          : { editId: routine.id, editDraft: editDraftOf(routine, shownName), errorId: null },
+      ),
+    setEdit: (next) =>
+      setUi((now) => (now.editDraft ? { ...now, editDraft: { ...now.editDraft, ...next } } : now)),
+    done: (routine, shownName) => {
+      if (!ui.editDraft) return;
+      const closed = { editId: null, editDraft: null };
+      const body = editRequest(routine, shownName, ui.editDraft);
+      if (!body) patch({ errorId: routine.id });
+      else if (Object.keys(body).length === 0) patch({ ...closed, errorId: null });
+      else void run(routine.id, updateRoutine(routine.id, body), closed);
+    },
+    remove: (id) => void run(id, deleteRoutine(id), { editId: null, editDraft: null }),
+    pick: (routine, level) => {
+      const action = pickLevel(routine, level);
+      patch({ confirmId: action.type === "confirm" ? routine.id : null });
+      if (action.type === "cancel") void run(routine.id, cancelLevelChange(routine.id));
+      if (action.type === "change") {
+        void run(routine.id, changeLevel(routine.id, action.from, action.to));
+      }
+    },
+    confirm: (routine) =>
+      void run(routine.id, changeLevel(routine.id, routine.level, "commit"), { confirmId: null }),
+    cancelConfirm: () => patch({ confirmId: null }),
+    cancelPending: (id) => void run(id, cancelLevelChange(id)),
+    retry: () => void load(),
   };
 
-  const View = kind === "levels" ? RoutinesView : SleepView;
-  return (
-    <View
-      locale={locale}
-      status={status}
-      data={data}
-      saveState={saveState}
-      notice={notice}
-      timeZone={timeZone}
-      week={week}
-      wake={wake}
-      onChange={(k, v) => void onChange(k, v)}
-      onRefresh={() => void load()}
-    />
-  );
+  return <RoutinesView locale={locale} status={status} data={data} ui={ui} actions={actions} />;
 }

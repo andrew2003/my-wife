@@ -1,101 +1,284 @@
 import {
-  GetSettingsResponseSchema,
+  CancelRoutineLevelChangeResponseSchema,
+  ChangeRoutineLevelResponseSchema,
+  CreateRoutineRequestSchema,
+  CreateRoutineResponseSchema,
+  DeleteRoutineResponseSchema,
   ListRoutinesResponseSchema,
+  RoutineCheckinMethodSchema,
+  RoutineFaultTypeSchema,
   RoutineLevelSchema,
-  ScheduleWeekSchema,
-  SETTINGS,
-  UpdateSettingResponseSchema,
+  UpdateRoutineRequestSchema,
+  UpdateRoutineResponseSchema,
+  WakeTodayResponseSchema,
+  type FaultEntry,
+  type RoutineCheckinMethod,
   type RoutineLevel,
   type RoutineView,
 } from "@my-wife/contracts";
-import { z } from "zod";
+import type { z } from "zod";
+import { loadTimeZone } from "./budget-overview";
+import { loadFaultList } from "./budget-penalties";
 import type { RemarkFacts } from "./companion-facts";
-import { weekDays } from "./week-planner";
+import { shiftDay } from "./schedule-screen";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-export const LEVEL_ORDER: readonly RoutineLevel[] = ["off", "remind", "track", "commit"];
+export const LEVEL_ORDER: readonly RoutineLevel[] = RoutineLevelSchema.options;
+export const START_LEVELS = CreateRoutineRequestSchema.shape.level.options;
+export const CHECKIN_METHODS: readonly RoutineCheckinMethod[] = RoutineCheckinMethodSchema.options;
 
-/** Routine kinds that have a level setting in the registry. */
-export const ROUTINE_LEVEL_KEYS = {
-  sleep: "routine.sleep.level",
-  wake: "routine.wake.level",
-  meals: "routine.meals.level",
-} as const;
-export type RoutineName = keyof typeof ROUTINE_LEVEL_KEYS;
-
-export const SLEEP_TIME_KEYS = ["routine.sleep.start", "routine.wake.time"] as const;
-export const SLEEP_NUMBER_KEYS = [
-  "routine.winddown_lead_minutes",
-  "routine.bedtime_lead_minutes",
-  "routine.wake_nudge_interval_minutes",
-  "routine.wake_nudge_max",
-  "routine.wake_grace_minutes",
-  "routine.wake_photo_window_minutes",
-  "routine.wake_second_check_minutes",
-] as const;
-export const SLEEP_KEYS = [...SLEEP_TIME_KEYS, ...SLEEP_NUMBER_KEYS] as const;
-export type SleepKey = (typeof SLEEP_KEYS)[number];
-
-export type RoutineSettingKey = (typeof ROUTINE_LEVEL_KEYS)[RoutineName] | SleepKey;
+export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
+export type UpdateRoutineRequest = z.infer<typeof UpdateRoutineRequestSchema>;
+export type WakeToday = NonNullable<
+  Extract<z.infer<typeof WakeTodayResponseSchema>, { ok: true }>["data"]["wake"]
+>;
 
 export interface RoutinesData {
-  levels: Record<RoutineName, RoutineLevel>;
-  sleep: Record<SleepKey, string | number>;
+  timeZone: string;
+  routines: RoutineView[];
+  /** Null when no challenge was sent today or the read failed: the banner is hidden. */
+  wake: WakeToday | null;
+  /** Faults of the running week; null when the read failed, so no total is made up. */
+  weekFaults: FaultEntry[] | null;
+  allFaults: FaultEntry[] | null;
 }
 
 export type RoutinesResult =
-  { status: "ready"; data: RoutinesData } | { status: "empty" } | { status: "error" };
+  { status: "ready" | "empty"; data: RoutinesData } | { status: "error" };
 
-export type SaveResult = { ok: true; direction: string; effectiveFrom: string } | { ok: false };
-
-/** Lowering a level is loosening: it takes effect from the next week (spec 22, section 1). */
-export function isLoosening(from: RoutineLevel, to: RoutineLevel): boolean {
-  return LEVEL_ORDER.indexOf(to) < LEVEL_ORDER.indexOf(from);
+export interface AddDraft {
+  name: string;
+  time: string;
+  level: CreateRoutineRequest["level"];
 }
 
-/** Reads the routine settings; missing values fall back to the registry defaults. */
-export async function loadRoutines(doFetch: FetchLike = fetch): Promise<RoutinesResult> {
-  try {
-    const res = await doFetch("/api/settings", { cache: "no-store" });
-    if (!res.ok) return { status: "error" };
-    const parsed = GetSettingsResponseSchema.safeParse(await res.json());
-    if (!parsed.success || !parsed.data.ok) return { status: "error" };
-    const { values } = parsed.data.data;
-    const levels = {} as Record<RoutineName, RoutineLevel>;
-    for (const name of Object.keys(ROUTINE_LEVEL_KEYS) as RoutineName[]) {
-      const key = ROUTINE_LEVEL_KEYS[name];
-      const level = RoutineLevelSchema.safeParse(values[key]);
-      levels[name] = level.success ? level.data : SETTINGS[key].default;
-    }
-    const sleep = {} as Record<SleepKey, string | number>;
-    for (const key of SLEEP_KEYS) {
-      const value = values[key];
-      sleep[key] =
-        typeof value === "string" || typeof value === "number" ? value : SETTINGS[key].default;
-    }
-    if (Object.values(levels).every((l) => l === "off")) return { status: "empty" };
-    return { status: "ready", data: { levels, sleep } };
-  } catch {
-    return { status: "error" };
-  }
+/** The edit panel holds text; `editRequest` turns it into numbers and refuses bad input. */
+export interface EditDraft {
+  name: string;
+  time: string;
+  lead: string;
+  grace: string;
+  method: string;
+  weight: string;
 }
 
-/**
- * Reads the first day of the current week and returns its seven days. Null when the week
- * cannot be read: the screen then hides the week strips instead of guessing.
- */
-export async function loadRoutineWeek(doFetch: FetchLike = fetch): Promise<string[] | null> {
+export interface RoutinesUi {
+  addOpen: boolean;
+  addDraft: AddDraft;
+  editId: string | null;
+  editDraft: EditDraft | null;
+  /** Routine that waits for the confirmation of raising its level to Commit. */
+  confirmId: string | null;
+  busy: boolean;
+  /** `add` or a routine id whose last write failed. */
+  errorId: string | null;
+}
+
+export const EMPTY_DRAFT: AddDraft = { name: "", time: "", level: "remind" };
+export const IDLE_UI: RoutinesUi = {
+  addOpen: false,
+  addDraft: EMPTY_DRAFT,
+  editId: null,
+  editDraft: null,
+  confirmId: null,
+  busy: false,
+  errorId: null,
+};
+
+async function readData<S extends z.ZodTypeAny>(
+  doFetch: FetchLike,
+  url: string,
+  schema: S,
+  init: RequestInit = { cache: "no-store" },
+): Promise<(z.infer<S> & { ok: true })["data"] | null> {
   try {
-    const res = await doFetch("/api/weeks/current", { cache: "no-store" });
+    const res = await doFetch(url, init);
     if (!res.ok) return null;
-    const parsed = z
-      .object({ ok: z.literal(true), data: z.object({ week: ScheduleWeekSchema }) })
-      .safeParse(await res.json());
-    return parsed.success ? weekDays(parsed.data.data.week.firstDay) : null;
+    const parsed = schema.safeParse(await res.json());
+    const body = parsed.success ? (parsed.data as { ok: boolean; data?: unknown }) : null;
+    return body?.ok ? (body.data as (z.infer<S> & { ok: true })["data"]) : null;
   } catch {
     return null;
   }
+}
+
+/** Reads the screen. Only the routines are essential: the banner and faults fail alone. */
+export async function loadRoutinesScreen(doFetch: FetchLike = fetch): Promise<RoutinesResult> {
+  const [list, timeZone, wake, all] = await Promise.all([
+    readData(doFetch, "/api/routines", ListRoutinesResponseSchema),
+    loadTimeZone(doFetch),
+    readData(doFetch, "/api/wake/today", WakeTodayResponseSchema),
+    loadFaultList({ status: "all", week: null }, doFetch),
+  ]);
+  if (!list) return { status: "error" };
+  const firstDay = list.routines[0]?.week[0]?.date;
+  const week = firstDay ? await loadFaultList({ status: "all", week: firstDay }, doFetch) : null;
+  return {
+    status: list.routines.length === 0 ? "empty" : "ready",
+    data: {
+      timeZone,
+      routines: list.routines,
+      wake: wake?.wake ?? null,
+      weekFaults: week?.ok ? week.faults : null,
+      allFaults: all.ok ? all.faults : null,
+    },
+  };
+}
+
+const ROUTINE_FAULT_TYPES: readonly string[] = RoutineFaultTypeSchema.options;
+
+/** A fault waived down to nothing is not a fault of the routine any more. */
+const counts = (f: FaultEntry) =>
+  ROUTINE_FAULT_TYPES.includes(f.type) && !(f.status === "final" && f.points === 0);
+
+export interface FaultSummaryView {
+  weekPoints: number | null;
+  /** The newest earlier week that has a routine fault; null when there is none or unknown. */
+  earlier: { firstDay: string; faults: FaultEntry[] } | null;
+}
+
+export function faultSummary(data: RoutinesData): FaultSummaryView {
+  const firstDay = data.routines[0]?.week[0]?.date ?? "";
+  const weekPoints = data.weekFaults
+    ? data.weekFaults.filter(counts).reduce((sum, f) => sum + f.points, 0)
+    : null;
+  const older = (data.allFaults ?? []).filter(
+    (f) => counts(f) && !!f.weekFirstDay && f.weekFirstDay < firstDay,
+  );
+  const newest = older.reduce(
+    (max, f) => ((f.weekFirstDay as string) > max ? (f.weekFirstDay as string) : max),
+    "",
+  );
+  if (!newest) return { weekPoints, earlier: null };
+  const faults = older
+    .filter((f) => f.weekFirstDay === newest)
+    .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+  return { weekPoints, earlier: { firstDay: newest, faults } };
+}
+
+export type LevelAction =
+  | { type: "none" }
+  | { type: "cancel" }
+  | { type: "confirm" }
+  | { type: "change"; from: RoutineLevel; to: RoutineLevel };
+
+/** What a press on a level button does; raising to Commit asks first (spec 60 section 8). */
+export function pickLevel(routine: RoutineView, to: RoutineLevel): LevelAction {
+  if (to === routine.level) return { type: routine.pendingChange ? "cancel" : "none" };
+  if (to === routine.pendingChange?.to) return { type: "none" };
+  if (to === "commit") return { type: "confirm" };
+  return { type: "change", from: routine.level, to };
+}
+
+/** The request of the add form, or null while the name or the time is missing. */
+export function addRequest(draft: AddDraft): CreateRoutineRequest | null {
+  const parsed = CreateRoutineRequestSchema.safeParse(draft);
+  return parsed.success ? parsed.data : null;
+}
+
+export function editDraftOf(routine: RoutineView, shownName: string): EditDraft {
+  return {
+    name: shownName,
+    time: routine.time,
+    lead: String(routine.leadMinutes),
+    grace: String(routine.commit.graceMinutes),
+    method: routine.commit.method,
+    weight: String(routine.commit.faultWeight),
+  };
+}
+
+const wholeNumber = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : NaN);
+
+/**
+ * Only the changed fields; `{}` when nothing changed and null when a field is not valid. The
+ * name is compared with the shown one, so an untouched starter keeps its localized name.
+ */
+export function editRequest(
+  routine: RoutineView,
+  shownName: string,
+  draft: EditDraft,
+): UpdateRoutineRequest | null {
+  const parsed = UpdateRoutineRequestSchema.safeParse({
+    name: draft.name,
+    time: draft.time,
+    leadMinutes: wholeNumber(draft.lead),
+    commit: {
+      method: draft.method,
+      graceMinutes: wholeNumber(draft.grace),
+      faultWeight: wholeNumber(draft.weight),
+    },
+  });
+  if (!parsed.success) return null;
+  const next = parsed.data;
+  const commit: NonNullable<UpdateRoutineRequest["commit"]> = {};
+  const was = routine.commit;
+  if (next.commit?.method !== was.method) commit.method = next.commit?.method;
+  if (next.commit?.graceMinutes !== was.graceMinutes) {
+    commit.graceMinutes = next.commit?.graceMinutes;
+  }
+  if (next.commit?.faultWeight !== was.faultWeight) commit.faultWeight = next.commit?.faultWeight;
+  return {
+    ...(next.name !== shownName ? { name: next.name } : {}),
+    ...(next.time !== routine.time ? { time: next.time } : {}),
+    ...(next.leadMinutes !== routine.leadMinutes ? { leadMinutes: next.leadMinutes } : {}),
+    ...(Object.keys(commit).length > 0 ? { commit } : {}),
+  };
+}
+
+async function write<S extends z.ZodTypeAny>(
+  doFetch: FetchLike,
+  method: "POST" | "PUT" | "DELETE",
+  url: string,
+  schema: S,
+  body?: unknown,
+): Promise<boolean> {
+  const init: RequestInit = {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  };
+  return (await readData(doFetch, url, schema, init)) !== null;
+}
+
+const routineUrl = (id: string) => `/api/routines/${encodeURIComponent(id)}`;
+
+export const createRoutine = (body: CreateRoutineRequest, doFetch: FetchLike = fetch) =>
+  write(doFetch, "POST", "/api/routines", CreateRoutineResponseSchema, body);
+
+export const updateRoutine = (id: string, body: UpdateRoutineRequest, doFetch: FetchLike = fetch) =>
+  write(doFetch, "PUT", routineUrl(id), UpdateRoutineResponseSchema, body);
+
+export const deleteRoutine = (id: string, doFetch: FetchLike = fetch) =>
+  write(doFetch, "DELETE", routineUrl(id), DeleteRoutineResponseSchema);
+
+export const changeLevel = (
+  routineId: string,
+  from: RoutineLevel,
+  to: RoutineLevel,
+  doFetch: FetchLike = fetch,
+) =>
+  write(doFetch, "POST", "/api/routines/level-changes", ChangeRoutineLevelResponseSchema, {
+    routineId,
+    from,
+    to,
+  });
+
+export const cancelLevelChange = (routineId: string, doFetch: FetchLike = fetch) =>
+  write(
+    doFetch,
+    "DELETE",
+    `/api/routines/level-changes/${encodeURIComponent(routineId)}`,
+    CancelRoutineLevelChangeResponseSchema,
+  );
+
+/** `DD – DD/MM`, or `DD/MM – DD/MM` when the week crosses a month. */
+export function weekLabel(firstDay: string): string {
+  const dayMonth = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+  const from = dayMonth(firstDay);
+  const to = dayMonth(shiftDay(firstDay, 6));
+  return `${from.slice(3) === to.slice(3) ? from.slice(0, 2) : from} – ${to}`;
 }
 
 const DAY_MINUTES = 24 * 60;
@@ -124,37 +307,6 @@ export function routinesRemarkFacts(routines: readonly RoutineView[]): RemarkFac
 export async function loadRoutinesRemarkFacts(
   doFetch: FetchLike = fetch,
 ): Promise<RemarkFacts | null> {
-  try {
-    const res = await doFetch("/api/routines", { cache: "no-store" });
-    if (!res.ok) return null;
-    const parsed = ListRoutinesResponseSchema.safeParse(await res.json());
-    return parsed.success && parsed.data.ok ? routinesRemarkFacts(parsed.data.data.routines) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Saves one setting; identity answers the change direction and when it takes effect. */
-export async function saveRoutineSetting(
-  key: RoutineSettingKey,
-  value: string | number,
-  doFetch: FetchLike = fetch,
-): Promise<SaveResult> {
-  try {
-    const res = await doFetch("/api/settings", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ key, value }),
-    });
-    if (!res.ok) return { ok: false };
-    const parsed = UpdateSettingResponseSchema.safeParse(await res.json());
-    if (!parsed.success || !parsed.data.ok) return { ok: false };
-    return {
-      ok: true,
-      direction: parsed.data.data.direction,
-      effectiveFrom: parsed.data.data.effectiveFrom,
-    };
-  } catch {
-    return { ok: false };
-  }
+  const list = await readData(doFetch, "/api/routines", ListRoutinesResponseSchema);
+  return list ? routinesRemarkFacts(list.routines) : null;
 }

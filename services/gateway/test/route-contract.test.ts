@@ -1709,7 +1709,20 @@ const WEB_ROUTES: WebRoute[] = [
   },
   r("POST", "/api/sessions/:id/pause", "schedule", PauseSessionResponseSchema, pausedSession),
   r("POST", "/api/sessions/:id/resume", "schedule", ResumeSessionResponseSchema, pausedSession),
-  r("GET", "/api/wake/today", "schedule", WakeTodayResponseSchema, { wake: null }),
+  r("GET", "/api/wake/today", "schedule", WakeTodayResponseSchema, {
+    wake: {
+      challengeId: "w1",
+      messageKey: "routine.wake_challenge.fingers",
+      params: { n: 3 },
+      expiresAt: "2026-11-27T23:40:00.000Z",
+      state: "graded",
+      grade: "pass",
+      wakeAt: "2026-11-27T23:30:00.000Z",
+      wakeTime: "2026-11-27T23:31:00.000Z",
+      minutesLate: 1,
+      onTime: true,
+    },
+  }),
   r("GET", "/api/weeks/current", "schedule", CurrentWeekResponseSchema, {
     week: { id: "w1", firstDay: "2026-11-23", state: "active" },
   }),
@@ -1781,7 +1794,7 @@ const WEB_ROUTES: WebRoute[] = [
         leadMinutes: 0,
         level: "commit",
         commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
-        pendingChange: null,
+        pendingChange: { to: "track", effectiveFrom: "2026-11-29T17:00:00.000Z" },
         week: [
           "2026-11-23",
           "2026-11-24",

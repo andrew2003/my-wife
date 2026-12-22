@@ -81,11 +81,8 @@ export const NAV_AREAS: readonly NavArea[] = [
   {
     id: "routines",
     labelKey: "nav.routines",
-    routes: ["/routines", "/routines/sleep", "/faults"],
-    items: [
-      { href: "/routines", labelKey: "nav.routines" },
-      { href: "/routines/sleep", labelKey: "nav.sleep" },
-    ],
+    routes: ["/routines", "/faults"],
+    items: [{ href: "/routines", labelKey: "nav.routines" }],
   },
   {
     id: "messages",
