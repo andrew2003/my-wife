@@ -1,236 +1,509 @@
+import { readFileSync } from "node:fs";
+import type { FaultEntry, RoutineView, WakeTodayResponseSchema } from "@my-wife/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
+import { RoutinesView } from "../components/routines-view";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
-import { RoutinesView } from "../components/routines-view";
-import { SleepView } from "../components/sleep-view";
 import { NAV_ITEMS } from "../lib/nav";
-import { readFileSync } from "node:fs";
 import {
-  isLoosening,
-  loadRoutines,
-  loadRoutineWeek,
-  saveRoutineSetting,
+  addRequest,
+  cancelLevelChange,
+  changeLevel,
+  createRoutine,
+  deleteRoutine,
+  editDraftOf,
+  editRequest,
+  faultSummary,
+  IDLE_UI,
+  loadRoutinesScreen,
+  pickLevel,
+  updateRoutine,
   type RoutinesData,
+  type RoutinesUi,
 } from "../lib/routines";
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+type Wake = NonNullable<
+  Extract<z.infer<typeof WakeTodayResponseSchema>, { ok: true }>["data"]["wake"]
+>;
 
-describe("loadRoutines", () => {
-  it("reads levels and sleep settings, filling registry defaults", async () => {
-    const f = (async () =>
-      json(200, {
-        ok: true,
-        data: { values: { "routine.wake.level": "commit", "routine.wake_grace_minutes": 20 } },
-      })) as never;
-    const res = await loadRoutines(f);
-    expect(res.status).toBe("ready");
-    if (res.status !== "ready") return;
-    expect(res.data.levels).toEqual({ sleep: "track", wake: "commit", meals: "track" });
-    expect(res.data.sleep["routine.wake_grace_minutes"]).toBe(20);
-    expect(res.data.sleep["routine.sleep.start"]).toBe("23:00");
-    expect(res.data.sleep["routine.wake_second_check_minutes"]).toBe(0);
-  });
+const ZONE = "Asia/Ho_Chi_Minh";
+const WEEK = [23, 24, 25, 26, 27, 28, 29].map((d) => `2026-11-${d}`);
 
-  it("is empty when every routine is off and errors on a failed read", async () => {
-    const off = (async () =>
-      json(200, {
-        ok: true,
-        data: {
-          values: {
-            "routine.sleep.level": "off",
-            "routine.wake.level": "off",
-            "routine.meals.level": "off",
-          },
-        },
-      })) as never;
-    expect((await loadRoutines(off)).status).toBe("empty");
-    expect((await loadRoutines((async () => json(500, { ok: false })) as never)).status).toBe(
-      "error",
-    );
-  });
+const routine = (over: Partial<RoutineView> = {}): RoutineView => ({
+  id: "wake",
+  kind: "wake",
+  name: null,
+  time: "06:30",
+  leadMinutes: 0,
+  level: "commit",
+  commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
+  pendingChange: null,
+  week: WEEK.map((date, i) => ({ date, mark: i === 3 ? "late" : i < 6 ? "kept" : "none" })),
+  streak: 2,
+  ...over,
+});
+const sleep = routine({
+  id: "sleep",
+  kind: "sleep",
+  time: "23:00",
+  leadMinutes: 30,
+  level: "track",
+  commit: { method: "web_activity", graceMinutes: 0, faultWeight: 1 },
+});
+const gym = routine({
+  id: "c_gym",
+  kind: "custom",
+  name: "Exercise",
+  time: "17:30",
+  leadMinutes: 10,
+  level: "off",
 });
 
-describe("saveRoutineSetting", () => {
-  it("puts one key and returns the direction and effective time", async () => {
-    const calls: unknown[] = [];
-    const f = (async (url: string, init?: RequestInit) => {
-      calls.push([url, init?.method, JSON.parse(String(init?.body))]);
-      return json(200, {
-        ok: true,
-        data: {
-          key: "routine.wake.level",
-          direction: "loosening",
-          effectiveFrom: "2026-12-07T17:00:00.000Z",
-        },
-      });
-    }) as never;
-    const res = await saveRoutineSetting("routine.wake.level", "remind", f);
-    expect(res).toEqual({
-      ok: true,
-      direction: "loosening",
-      effectiveFrom: "2026-12-07T17:00:00.000Z",
-    });
-    expect(calls).toEqual([
-      ["/api/settings", "PUT", { key: "routine.wake.level", value: "remind" }],
-    ]);
-    const failing = (async () => json(500, {})) as never;
-    expect(await saveRoutineSetting("routine.wake.level", "off", failing)).toEqual({ ok: false });
-  });
+const wake = (over: Partial<Wake> = {}): Wake => ({
+  challengeId: "c1",
+  messageKey: "routine.wake_challenge.fingers",
+  params: { n: 3 },
+  expiresAt: "2026-11-27T23:40:00.000Z",
+  state: "graded",
+  grade: "pass",
+  wakeAt: "2026-11-27T23:30:00.000Z",
+  wakeTime: "2026-11-27T23:31:00.000Z",
+  minutesLate: 1,
+  onTime: true,
+  ...over,
 });
 
-describe("isLoosening", () => {
-  it("treats lowering a level as loosening", () => {
-    expect(isLoosening("commit", "track")).toBe(true);
-    expect(isLoosening("track", "off")).toBe(true);
-    expect(isLoosening("remind", "commit")).toBe(false);
-    expect(isLoosening("track", "track")).toBe(false);
-  });
-});
-
-const data: RoutinesData = {
-  levels: { sleep: "track", wake: "commit", meals: "track" },
-  sleep: {
-    "routine.sleep.start": "23:00",
-    "routine.wake.time": "06:00",
-    "routine.winddown_lead_minutes": 60,
-    "routine.bedtime_lead_minutes": 15,
-    "routine.wake_nudge_interval_minutes": 5,
-    "routine.wake_nudge_max": 6,
-    "routine.wake_grace_minutes": 15,
-    "routine.wake_photo_window_minutes": 10,
-    "routine.wake_second_check_minutes": 0,
+const fault = (over: Partial<FaultEntry> = {}): FaultEntry => ({
+  id: "f1",
+  type: "wake_late",
+  occurredAt: "2026-11-06T23:45:00.000Z",
+  signalRef: "s1",
+  reasonRef: null,
+  weightSnapshot: 1,
+  points: 1,
+  status: "final",
+  outcome: "kept",
+  faultDeadline: "2026-11-08T00:00:00.000Z",
+  waiver: null,
+  systemCause: null,
+  block: {
+    title: "Wake up",
+    expectedAt: "2026-11-06T23:30:00.000Z",
+    actualAt: null,
+    spanSeconds: null,
   },
-};
+  weekFirstDay: "2026-11-02",
+  ...over,
+});
 
-const base = {
-  locale: "en",
-  status: "ready",
-  data,
-  saveState: "idle",
-  notice: null,
-  timeZone: "Asia/Ho_Chi_Minh",
-  week: [
-    "2026-11-23",
-    "2026-11-24",
-    "2026-11-25",
-    "2026-11-26",
-    "2026-11-27",
-    "2026-11-28",
-    "2026-11-29",
-  ],
-  wake: { status: "recorded", wakeTime: "2026-11-28T23:05:00.000Z", minutesLate: 5 },
-  onChange: () => {},
-  onRefresh: () => {},
-};
-const render = (c: unknown, props: Record<string, unknown>) =>
-  renderToStaticMarkup(createElement(c as never, { ...base, ...props } as never));
+const data = (over: Partial<RoutinesData> = {}): RoutinesData => ({
+  timeZone: ZONE,
+  routines: [routine(), sleep, gym],
+  wake: wake(),
+  weekFaults: [],
+  allFaults: [fault()],
+  ...over,
+});
 
-describe("RoutinesView", () => {
-  it("lists one editable card per routine with the four-level control", () => {
-    const html = render(RoutinesView, {});
-    expect(html).toContain(en["routines.loosening"]);
-    expect(html.match(/class="mw-card routine-card"/g)).toHaveLength(3);
-    expect(html.match(/class="mw-segmented"/g)).toHaveLength(3);
-    expect(html.match(/class="mw-segmented-item"/g)).toHaveLength(12);
-    expect(html).toContain(en["routines.routine.wake"]);
-    expect(html).toContain(en["routines.level.commit.help"]);
-    expect(html).toMatch(/aria-pressed="true"[^>]*>Commit/);
+const noop = () => {};
+const actions = new Proxy({}, { get: () => noop });
+function render(
+  props: { data?: RoutinesData | null; ui?: Partial<RoutinesUi>; status?: string } = {},
+  locale: "en" | "vi" = "en",
+) {
+  return renderToStaticMarkup(
+    createElement(
+      RoutinesView as never,
+      {
+        locale,
+        status: props.status ?? "ready",
+        data: props.data === undefined ? data() : props.data,
+        ui: { ...IDLE_UI, ...props.ui },
+        actions,
+      } as never,
+    ),
+  );
+}
+/** The markup of one routine card. */
+const card = (html: string, id: string) =>
+  html.split(/(?=<section class="routine-card")/).find((s) => s.includes(`data-routine="${id}"`)) ??
+  "";
+
+describe("routines screen: title and add form", () => {
+  it("has the heading and an add button that reports its state", () => {
+    const html = render();
+    expect(html).toMatch(/<h1[^>]*>Routines<\/h1>/);
+    expect(html).toMatch(/aria-expanded="false"[^>]*>Add routine</);
+    expect(render({}, "vi")).toContain("Thói quen</h1>");
+    expect(html).not.toContain("simulate");
   });
 
-  it("shows a week strip of seven days in every card and the wake banner", () => {
-    const html = render(RoutinesView, {});
-    expect(html.match(/class="routine-strip-day"/g)).toHaveLength(21);
-    expect(html).toContain(en["routines.week.unknown"]);
-    expect(html).toContain("routines-banner");
-    const none = render(RoutinesView, { wake: { status: "none" }, week: null });
-    expect(none).not.toContain("routines-banner");
-    expect(none).not.toContain("routine-strip-day");
-  });
-
-  it("keeps the 360 px layout from scrolling sideways", () => {
-    const css = readFileSync(new URL("../app/routines.css", import.meta.url), "utf8");
-    const rule = (sel: string) => css.match(new RegExp(`\\${sel}\\s*\\{[^}]*\\}`))?.[0] ?? "";
-    expect(rule(".routine-strip")).toContain("minmax(0, 1fr)");
-    expect(rule(".routine-card")).toContain("min-width: 0");
-    expect(rule(".routines")).toContain("max-width: 100%");
-    expect(render(RoutinesView, {})).not.toMatch(/style="[^"]*width:\s*\d+px/);
-  });
-
-  it("shows when a loosening change takes effect", () => {
-    const html = render(RoutinesView, {
-      notice: {
-        key: "routine.wake.level",
-        direction: "loosening",
-        effectiveFrom: "2026-12-07T17:00:00.000Z",
-      },
+  it("opens the form with a disabled save until name and time are set", () => {
+    const html = render({ ui: { addOpen: true } });
+    expect(html).toMatch(/aria-expanded="true"[^>]*>Close</);
+    expect(html).toContain('placeholder="Example: Reading"');
+    expect(html).toContain('type="time"');
+    expect(html).toContain("Starting level");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Save routine</);
+    const ready = render({
+      ui: { addOpen: true, addDraft: { name: "Reading", time: "20:00", level: "remind" } },
     });
-    expect(html).toContain("Dec 8, 2026");
-  });
-
-  it("has loading, empty, error and failed-save states", () => {
-    expect(render(RoutinesView, { status: "loading" })).toContain(en["routines.loading"]);
-    expect(render(RoutinesView, { status: "empty" })).toContain(en["routines.empty"]);
-    expect(render(RoutinesView, { status: "error", locale: "vi" })).toContain(vi["routines.error"]);
-    expect(render(RoutinesView, { saveState: "failed" })).toContain(en["routines.error.save"]);
+    expect(ready).not.toMatch(/<button[^>]*disabled=""[^>]*>Save routine</);
   });
 });
 
-describe("SleepView", () => {
-  it("shows every sleep and wake-up setting as an editable field", () => {
-    const html = render(SleepView, {});
-    expect(html.match(/<input/g)).toHaveLength(9);
-    expect(html).toContain('value="23:00"');
-    expect(html).toContain(en["sleep.field.routine.wake_grace_minutes"]);
-    expect(html).toContain(en["sleep.second_check_off"]);
-  });
-
-  it("has loading, empty and error states", () => {
-    expect(render(SleepView, { status: "loading" })).toContain(en["routines.loading"]);
-    expect(render(SleepView, { status: "empty" })).toContain(en["routines.empty"]);
-    expect(render(SleepView, { status: "error" })).toContain(en["routines.error"]);
-  });
-});
-
-describe("locales and nav", () => {
-  it("has every routines and sleep key in both locales", () => {
-    const keys = Object.keys(en).filter(
-      (k) => /^(routines|sleep)\./.test(k) || k.startsWith("nav.routines"),
+describe("routines screen: cards", () => {
+  it("shows method, grace period and fault weight of a routine at commit", () => {
+    const html = card(render(), "wake");
+    expect(html).toContain(
+      "Commit: on time I message you with a challenge and you send a photo. Later than 06:30 plus 15 minutes of grace records 1 fault points in that week.",
     );
-    expect(keys.length).toBeGreaterThan(20);
-    for (const k of keys) expect(vi).toHaveProperty([k]);
-    expect(NAV_ITEMS.some((n) => n.href === "/routines")).toBe(true);
-    expect(NAV_ITEMS.some((n) => n.href === "/routines/sleep")).toBe(true);
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Commit</);
+    expect(html).toContain('role="group" aria-label="Level"');
+  });
+
+  it("words the other levels and adds the reminder only when not off", () => {
+    const html = render();
+    expect(card(html, "sleep")).toContain(
+      "Track: on time I check whether the site is still active after this time. The result goes into the weekly review, no faults. Reminder 30 minutes before.",
+    );
+    expect(card(html, "c_gym")).toContain("Off. I do not remind or record anything.");
+    expect(card(html, "c_gym")).not.toContain("Reminder 10");
+  });
+
+  it("names a starter by kind unless renamed, and a custom routine by its name", () => {
+    const html = render();
+    expect(card(html, "wake")).toContain(">Wake up<");
+    expect(card(html, "c_gym")).toContain(">Exercise<");
+    const renamed = render({ data: data({ routines: [routine({ name: "Early" })] }) });
+    expect(card(renamed, "wake")).toContain(">Early<");
+  });
+
+  it("shows seven week chips in order, Mon to Sun in English and T2 to CN in Vietnamese", () => {
+    const labels = (html: string) =>
+      [
+        ...card(html, "wake").matchAll(/data-mark="(\w+)"[^>]*><span aria-hidden="true">([^<]+)/g),
+      ].map((m) => `${m[2]}:${m[1]}`);
+    expect(labels(render())).toEqual([
+      "Mon:kept",
+      "Tue:kept",
+      "Wed:kept",
+      "Thu:late",
+      "Fri:kept",
+      "Sat:kept",
+      "Sun:none",
+    ]);
+    expect(labels(render({}, "vi")).map((l) => l.split(":")[0])).toEqual([
+      "T2",
+      "T3",
+      "T4",
+      "T5",
+      "T6",
+      "T7",
+      "CN",
+    ]);
+  });
+
+  it("shows a pending lowering with the dashed target and cancel change", () => {
+    const pending = routine({
+      pendingChange: { to: "track", effectiveFrom: "2026-11-29T17:00:00.000Z" },
+    });
+    const html = card(render({ data: data({ routines: [pending] }) }), "wake");
+    expect(html).toContain(
+      "This week is still “Commit”. From Monday 30/11 it switches automatically to “Track”.",
+    );
+    expect(html).toContain(">Cancel change<");
+    expect(html).toContain('role="status"');
+    expect(html).toMatch(/data-pending="true"[^>]*>Track</);
+    const vietnamese = card(render({ data: data({ routines: [pending] }) }, "vi"), "wake");
+    expect(vietnamese).toContain("Từ thứ Hai 30/11");
+  });
+
+  it("asks for confirmation inside the card before Commit", () => {
+    const html = card(render({ ui: { confirmId: "sleep" } }), "sleep");
+    expect(html).toContain(en["routines.legend.commit"]);
+    expect(html).toContain("0 minutes of grace, 1 fault points when late.");
+    expect(html).toMatch(/<button[^>]*>Commit<\/button><button[^>]*>Cancel<\/button>/);
+  });
+
+  it("opens the edit panel with typed fields", () => {
+    const sleepDraft = editDraftOf(sleep, "Go to bed");
+    const html = card(render({ ui: { editId: "sleep", editDraft: sleepDraft } }), "sleep");
+    expect(html).toMatch(/aria-expanded="true"[^>]*>Close</);
+    expect(html.match(/type="number"/g)).toHaveLength(3);
+    expect(html.match(/min="0"/g)).toHaveLength(3);
+    expect(html).toContain('type="time"');
+    expect(html).toContain('value="Go to bed"');
+    for (const option of [
+      "Press the “Done” button",
+      "Send a photo with a challenge",
+      "No more activity on the site",
+    ]) {
+      expect(html).toContain(option);
+    }
+    expect(html).toContain(">Done<");
+    expect(html).toContain(">Delete routine<");
+    expect(card(render(), "sleep")).not.toContain("Delete routine");
+  });
+
+  it("keeps a failed save visible in the card", () => {
+    const html = card(render({ ui: { errorId: "wake" } }), "wake");
+    expect(html).toContain('role="alert"');
+    expect(html).toContain(en["routines.error.save"]);
   });
 });
 
-describe("loadRoutineWeek", () => {
-  it("returns the seven days of the current week, or null when unknown", async () => {
-    const ok = (async () =>
-      json(200, {
-        ok: true,
-        data: { week: { id: "w1", firstDay: "2026-11-23", state: "active" } },
-      })) as never;
-    const days = await loadRoutineWeek(ok);
-    expect(days).toHaveLength(7);
-    expect(days?.[0]).toBe("2026-11-23");
-    expect(await loadRoutineWeek((async () => json(404, {})) as never)).toBeNull();
-    expect(
-      await loadRoutineWeek((async () => {
-        throw new Error("down");
-      }) as never),
-    ).toBeNull();
+describe("routines screen: morning banner", () => {
+  it("shows the prompt, the confirmed line and the chip", () => {
+    const html = render();
+    expect(html).toContain("Take a photo holding up 3 fingers");
+    expect(html).toContain("Confirmed at 06:31 · on time · photo deleted after grading");
+    expect(html).toContain(">Awake<");
+    expect(html).not.toMatch(/<button[^>]*>Awake</);
+    expect(html).toContain("routines-banner-chip");
   });
 
-  it("has the new routine keys in both locales", () => {
+  it("says late when the pass came after the grace", () => {
+    expect(render({ data: data({ wake: wake({ onTime: false }) }) })).toContain(
+      "Confirmed at 06:31 · late · photo deleted after grading",
+    );
+  });
+
+  it.each([
+    ["sent", null],
+    ["received", null],
+  ] as const)("shows the expiry and no chip while %s", (state, grade) => {
+    const html = render({
+      data: data({ wake: wake({ state, grade, wakeTime: null, onTime: null }) }),
+    });
+    expect(html).toContain("06:40");
+    expect(html).not.toContain("routines-banner-chip");
+  });
+
+  it.each(["fail", "unclear"] as const)("shows not confirmed after a %s grade", (grade) => {
+    const html = render({
+      data: data({ wake: wake({ grade, wakeTime: null, onTime: null }) }),
+    });
+    expect(html).toContain(en["routines.banner.not_confirmed"]);
+    expect(html).not.toContain("Confirmed at");
+  });
+
+  it("is hidden without a challenge or when wake-up is below commit", () => {
+    expect(render({ data: data({ wake: null }) })).not.toContain("routines-banner");
+    const below = data({ routines: [routine({ level: "track" }), sleep] });
+    expect(render({ data: below })).not.toContain("routines-banner");
+  });
+});
+
+describe("routines screen: legend, help and faults", () => {
+  it("has four legend cards and the help paragraph", () => {
+    const html = render();
+    expect(html.match(/class="routines-legend-card"/g)).toHaveLength(4);
+    expect(html).toContain(en["routines.help"]);
+  });
+
+  it("sums this week and names the newest earlier week with a routine fault", () => {
+    const html = render();
+    expect(html).toContain(
+      "This week: 0 fault points from routines. The week of 02 – 08/11 has 1 fault: no wake-up photo on Saturday 07/11 (1 point).",
+    );
+    expect(html).toContain('href="/budget?tab=penalties"');
+    expect(render({}, "vi")).toContain(
+      "Tuần 02 – 08/11 có 1 lỗi: không chụp ảnh thức dậy thứ Bảy 07/11 (1 điểm).",
+    );
+  });
+
+  it("ignores other fault types, waived faults and older weeks", () => {
+    const summary = faultSummary(
+      data({
+        weekFaults: [
+          fault({ id: "a", weekFirstDay: "2026-11-23", points: 2 }),
+          fault({ id: "b", type: "tab_away", weekFirstDay: "2026-11-23", points: 5 }),
+        ],
+        allFaults: [
+          fault({ id: "a", weekFirstDay: "2026-11-23", points: 2 }),
+          fault({ id: "w", weekFirstDay: "2026-11-16", points: 0, outcome: "waived_system" }),
+          fault({ id: "t", weekFirstDay: "2026-11-09", type: "tab_away" }),
+          fault({ id: "n" }),
+          fault({ id: "o", weekFirstDay: "2026-10-19", type: "bedtime_missed" }),
+        ],
+      }),
+    );
+    expect(summary.weekPoints).toBe(2);
+    expect(summary.earlier?.firstDay).toBe("2026-11-02");
+    expect(summary.earlier?.faults.map((f) => f.id)).toEqual(["n"]);
+  });
+
+  it("omits the second sentence without an earlier fault, and both when the read failed", () => {
+    const none = render({ data: data({ allFaults: [] }) });
+    expect(none).toContain("This week: 0 fault points from routines.");
+    expect(none).not.toContain("The week of");
+    const failed = render({ data: data({ weekFaults: null, allFaults: null }) });
+    expect(failed).not.toContain("This week:");
+    expect(failed).toContain(en["routines.faults.open"]);
+  });
+});
+
+describe("routines screen: states", () => {
+  it("has loading, empty and error states; adding stays possible when empty", () => {
+    expect(render({ status: "loading", data: null })).toContain(en["routines.loading"]);
+    const empty = render({ status: "empty", data: data({ routines: [], wake: null }) });
+    expect(empty).toContain(en["routines.empty"]);
+    expect(empty).toContain(">Add routine<");
+    const error = render({ status: "error", data: null }, "vi");
+    expect(error).toContain(vi["routines.error"]);
+    expect(error).toContain(vi["routines.retry"]);
+  });
+});
+
+describe("level choice", () => {
+  const pending = { to: "track" as const, effectiveFrom: "2026-11-29T17:00:00.000Z" };
+  it.each([
+    ["same level", "commit", null, "commit", { type: "none" }],
+    ["cancel the pending lowering", "commit", pending, "commit", { type: "cancel" }],
+    ["the pending target again", "commit", pending, "track", { type: "none" }],
+    ["another lowering", "commit", pending, "off", { type: "change", from: "commit", to: "off" }],
+    ["raise to commit", "track", null, "commit", { type: "confirm" }],
+    ["raise below commit", "off", null, "track", { type: "change", from: "off", to: "track" }],
+    ["lower from commit", "commit", null, "track", { type: "change", from: "commit", to: "track" }],
+  ] as const)("%s", (_name, level, pendingChange, to, expected) => {
+    expect(pickLevel(routine({ level, pendingChange }), to)).toEqual(expected);
+  });
+});
+
+describe("checks before saving", () => {
+  it.each([
+    ["", "20:00", null],
+    ["  ", "20:00", null],
+    ["Reading", "", null],
+    [" Reading ", "20:00", { name: "Reading", time: "20:00", level: "track" }],
+  ] as const)("add form %j at %j", (name, time, expected) => {
+    expect(addRequest({ name, time, level: "track" })).toEqual(expected);
+  });
+
+  const draft = editDraftOf(sleep, "Go to bed");
+  it.each([
+    ["nothing changed", {}, {}],
+    ["name", { name: "Sleep early" }, { name: "Sleep early" }],
+    ["time and lead", { time: "22:45", lead: "15" }, { time: "22:45", leadMinutes: 15 }],
+    ["grace only", { grace: "5" }, { commit: { graceMinutes: 5 } }],
+    [
+      "method and weight",
+      { method: "button", weight: "2" },
+      { commit: { method: "button", faultWeight: 2 } },
+    ],
+    ["empty name", { name: " " }, null],
+    ["negative number", { grace: "-1" }, null],
+    ["fraction", { lead: "1.5" }, null],
+    ["empty number", { weight: "" }, null],
+    ["empty time", { time: "" }, null],
+  ] as const)("edit: %s", (_name, change, expected) => {
+    expect(editRequest(sleep, "Go to bed", { ...draft, ...change })).toEqual(expected);
+  });
+});
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const ok = (value: unknown) => json({ ok: true, data: value });
+
+describe("loading", () => {
+  const routes = (routines: RoutineView[], seen: string[] = []) =>
+    (async (url: string) => {
+      seen.push(url);
+      if (url === "/api/routines") return ok({ today: "2026-11-28", routines });
+      if (url === "/api/wake/today") return ok({ wake: wake() });
+      if (url === "/api/settings") return ok({ values: { "calendar.time_zone": ZONE } });
+      if (url.startsWith("/api/faults")) return ok({ faults: [fault()], nextCursor: null });
+      return json({}, 404);
+    }) as never;
+
+  it("reads the routes, asking for this week's faults by its first day", async () => {
+    const seen: string[] = [];
+    const res = await loadRoutinesScreen(routes([routine()], seen));
+    expect(res.status).toBe("ready");
+    if (res.status === "error") return;
+    expect(res.data.timeZone).toBe(ZONE);
+    expect(res.data.wake?.challengeId).toBe("c1");
+    expect(seen).toContain("/api/faults?limit=50&week=2026-11-23");
+    expect(seen).toContain("/api/faults?limit=50");
+  });
+
+  it("is empty without routines and an error when they cannot be read", async () => {
+    expect((await loadRoutinesScreen(routes([]))).status).toBe("empty");
+    expect((await loadRoutinesScreen((async () => json({}, 502)) as never)).status).toBe("error");
+  });
+
+  it("keeps the cards when the banner or the faults cannot be read", async () => {
+    const res = await loadRoutinesScreen((async (url: string) =>
+      url === "/api/routines"
+        ? ok({ today: "2026-11-28", routines: [routine()] })
+        : json({}, 502)) as never);
+    expect(res.status).toBe("ready");
+    if (res.status === "error") return;
+    expect(res.data).toMatchObject({ wake: null, weekFaults: null, allFaults: null });
+  });
+});
+
+describe("writes", () => {
+  const record = () => {
+    const calls: [string, string | undefined, unknown][] = [];
+    const doFetch = (async (url: string, init?: RequestInit) => {
+      calls.push([url, init?.method, init?.body ? JSON.parse(String(init.body)) : undefined]);
+      return json({}, 500);
+    }) as never;
+    return { calls, doFetch };
+  };
+
+  it("uses the routine routes and never writes a setting", async () => {
+    const { calls, doFetch } = record();
+    await createRoutine({ name: "Reading", time: "20:00", level: "commit" }, doFetch);
+    await updateRoutine("wake", { time: "06:00" }, doFetch);
+    await deleteRoutine("wake", doFetch);
+    await changeLevel("wake", "commit", "track", doFetch);
+    await cancelLevelChange("wake", doFetch);
+    expect(calls).toEqual([
+      ["/api/routines", "POST", { name: "Reading", time: "20:00", level: "commit" }],
+      ["/api/routines/wake", "PUT", { time: "06:00" }],
+      ["/api/routines/wake", "DELETE", undefined],
+      ["/api/routines/level-changes", "POST", { routineId: "wake", from: "commit", to: "track" }],
+      ["/api/routines/level-changes/wake", "DELETE", undefined],
+    ]);
+  });
+
+  it("answers false on a refusal and true on the contract answer", async () => {
+    const { doFetch } = record();
+    expect(await deleteRoutine("wake", doFetch)).toBe(false);
+    expect(
+      await deleteRoutine("wake", (async () =>
+        ok({ deleted: true, pendingChange: null })) as never),
+    ).toBe(true);
+  });
+});
+
+describe("routines locales, layout and nav", () => {
+  it("has the same routines and challenge keys in both locales", () => {
     const keys = (c: Record<string, string>) =>
-      Object.keys(c).filter((k) => k.startsWith("routines."));
+      Object.keys(c).filter((k) => /^(routines|routine\.wake_challenge)\./.test(k));
     expect(keys(vi)).toEqual(keys(en));
-    for (const k of ["routines.week.unknown", "routines.note.wake", "routines.banner.title"]) {
-      expect(en).toHaveProperty([k]);
-      expect(vi).toHaveProperty([k]);
+    for (const k of ["fingers", "sink", "object"]) {
+      expect(en).toHaveProperty([`routine.wake_challenge.${k}`]);
     }
+    expect(Object.keys(en).filter((k) => k.startsWith("sleep.") || k === "nav.sleep")).toEqual([]);
+  });
+
+  it("has one routines page in the navigation", () => {
+    const item = NAV_ITEMS.filter((n) => n.href.startsWith("/routines"));
+    expect(item.map((n) => n.href)).toEqual(["/routines"]);
+  });
+
+  it("never scrolls sideways", () => {
+    const css = readFileSync(new URL("../app/routines.css", import.meta.url), "utf8");
+    expect(css).toContain("repeat(auto-fit, minmax(min(300px, 100%), 1fr))");
+    expect(css).toContain("repeat(auto-fit, minmax(170px, 1fr))");
+    expect(css).toMatch(/\.routine-levels\s*\{[^}]*minmax\(0, 1fr\)/);
+    expect(css).toMatch(/\.routine-week\s*\{[^}]*/);
   });
 });

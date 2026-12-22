@@ -221,6 +221,8 @@ const STATIC_TOKENS: Record<string, string> = {
   "--mw-color-gold": GOLD,
   "--mw-gold-bg": GOLD_BG,
   "--mw-gold-ink": GOLD_INK,
+  // Amber week chip of the Routines artboard, the same in both modes.
+  "--mw-mark-late": "#F3D9A0",
   "--mw-radius-card": "24px",
   "--mw-radius-control": "999px",
   "--mw-space-1": "4px",
