@@ -5,13 +5,15 @@
  */
 import { and, eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { boolean, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, jsonb, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 import type { CalendarProvider } from "@my-wife/contracts";
 import { serviceSchema } from "@my-wife/service-kit";
 import type { AppleCredentials, AppleCredentialStore } from "./apple/apple-calendar";
 import type { LinkRecord, LinkStore, SyncTarget } from "./auth/google-auth";
 import { decryptToken, encryptToken } from "./auth/token-crypto";
 import type { ChosenProviderStore } from "./calendar/calendar-choice";
+import type { CalendarState, CalendarStateStore } from "./calendar/calendar-state";
+import type { EventMap } from "./calendar/calendar-sync";
 
 const sync = serviceSchema("sync");
 
@@ -50,6 +52,22 @@ const disconnectedProvider = sync.table(
   },
   (t) => [primaryKey({ columns: [t.userId, t.provider] })],
 );
+
+const eventMap = sync.table(
+  "event_map",
+  {
+    userId: text("user_id").notNull(),
+    provider: text("provider").$type<CalendarProvider>().notNull(),
+    entityId: text("entity_id").notNull(),
+    externalId: text("external_id").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.provider, t.entityId] })],
+);
+const calendarState = sync.table("calendar_state", {
+  userId: text("user_id").primaryKey(),
+  state: jsonb("state").$type<CalendarState>().notNull(),
+});
 
 type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
 
@@ -183,6 +201,64 @@ export function createDrizzleChosenProviders(db: NodePgDatabase): ChosenProvider
         tx.select().from(chosenProvider).where(eq(chosenProvider.userId, userId)),
       );
       return rows.map((r) => r.provider);
+    },
+  };
+}
+
+/** The `entity id -> external id` mapping of one provider. */
+export function createDrizzleEventMap(db: NodePgDatabase, provider: CalendarProvider): EventMap {
+  const asUser = scoped(db);
+  const all = (userId: string) => and(eq(eventMap.userId, userId), eq(eventMap.provider, provider));
+  const one = (userId: string, entityId: string) =>
+    and(all(userId), eq(eventMap.entityId, entityId));
+  const columns = {
+    entityId: eventMap.entityId,
+    externalId: eventMap.externalId,
+    fingerprint: eventMap.fingerprint,
+  };
+  return {
+    async get(userId, entityId) {
+      const [row] = await asUser(userId, (tx) =>
+        tx.select(columns).from(eventMap).where(one(userId, entityId)),
+      );
+      return row;
+    },
+    async put(userId, entry) {
+      await asUser(userId, (tx) =>
+        tx
+          .insert(eventMap)
+          .values({ userId, provider, ...entry })
+          .onConflictDoUpdate({
+            target: [eventMap.userId, eventMap.provider, eventMap.entityId],
+            set: { externalId: entry.externalId, fingerprint: entry.fingerprint },
+          }),
+      );
+    },
+    async delete(userId, entityId) {
+      await asUser(userId, (tx) => tx.delete(eventMap).where(one(userId, entityId)));
+    },
+    async list(userId) {
+      return asUser(userId, (tx) => tx.select(columns).from(eventMap).where(all(userId)));
+    },
+  };
+}
+
+export function createDrizzleCalendarStateStore(db: NodePgDatabase): CalendarStateStore {
+  const asUser = scoped(db);
+  return {
+    async load(userId) {
+      const [row] = await asUser(userId, (tx) =>
+        tx.select().from(calendarState).where(eq(calendarState.userId, userId)),
+      );
+      return row?.state;
+    },
+    async save(userId, state) {
+      await asUser(userId, (tx) =>
+        tx
+          .insert(calendarState)
+          .values({ userId, state })
+          .onConflictDoUpdate({ target: calendarState.userId, set: { state } }),
+      );
     },
   };
 }

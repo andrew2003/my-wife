@@ -23,7 +23,10 @@ export function startCalendarTimer(deps: CalendarTimerDeps): () => void {
     running = true;
     void deps
       .users()
-      .then((ids) => deps.coordinator.runDue(ids, deps.now()))
+      .then(async (ids) => {
+        await deps.coordinator.runDue(ids, deps.now());
+        await deps.coordinator.runChanged(ids, deps.now());
+      })
       .catch((e) => deps.onError?.(e instanceof Error ? e.message : "calendar timer failed"))
       .finally(() => {
         running = false;

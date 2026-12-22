@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   diffEvents,
   type ProviderEvent,
@@ -196,7 +197,7 @@ export class CalendarSyncService {
   async upsert(userId: string, item: CalendarItem, now: Date): Promise<void> {
     const token = await this.deps.accessToken(userId);
     if (!token) return;
-    await this.apply(userId, token, item, now);
+    await this.apply(userId, token, item, now, await this.options(userId));
   }
 
   async remove(userId: string, entityId: string, _now: Date): Promise<void> {
@@ -214,7 +215,8 @@ export class CalendarSyncService {
       if (!wanted.has(entry.entityId)) await this.drop(userId, token, entry.entityId);
     }
     await this.forgetAbsent(userId, token);
-    for (const item of items) await this.apply(userId, token, item, now);
+    const options = await this.options(userId);
+    for (const item of items) await this.apply(userId, token, item, now, options);
   }
 
   /**
@@ -270,13 +272,25 @@ export class CalendarSyncService {
     };
   }
 
-  private async apply(userId: string, token: string, item: CalendarItem, now: Date) {
-    const weeks = await this.deps.horizonWeeks(userId);
+  /** The user's settings of one run; read once, not per event. */
+  private async options(userId: string) {
+    return {
+      weeks: await this.deps.horizonWeeks(userId),
+      masked: await this.deps.maskTitles(userId),
+    };
+  }
+
+  private async apply(
+    userId: string,
+    token: string,
+    item: CalendarItem,
+    now: Date,
+    { weeks, masked }: { weeks: number; masked: boolean },
+  ) {
     if (Date.parse(item.startsAt) >= now.getTime() + weeks * WEEK_MS) {
       await this.drop(userId, token, item.id);
       return;
     }
-    const masked = await this.deps.maskTitles(userId);
     const body: CalendarEventBody = {
       id: externalEventId(item.id),
       title: masked ? this.deps.maskedTitle() : item.title,
@@ -284,12 +298,10 @@ export class CalendarSyncService {
       endsAt: item.endsAt,
       ...(item.reminderMinutes ? { reminderMinutes: item.reminderMinutes } : {}),
     };
-    const fingerprint = JSON.stringify([
-      body.title,
-      body.startsAt,
-      body.endsAt,
-      body.reminderMinutes ?? 0,
-    ]);
+    // Hashed, so the mapping table holds no title.
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify([body.title, body.startsAt, body.endsAt, body.reminderMinutes ?? 0]))
+      .digest("hex");
     const mapped = await this.deps.map.get(userId, item.id);
     if (mapped?.fingerprint === fingerprint) return;
     if (mapped) {
