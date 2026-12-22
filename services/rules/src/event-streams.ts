@@ -33,6 +33,7 @@ export const EVENT_ROUTES: Record<string, readonly string[]> = {
   "cycle.opened": ["/events/cycle-opened"],
   "cycle.closed": ["/events/cycle-closed"],
   "receipt.parsed": ["/events/receipt-parsed"],
+  "routine.late_detected": ["/events/routine-late"],
 };
 
 /**
@@ -48,12 +49,19 @@ export const CONSUMER_GROUPS = [
   { durable: "rules-contract", filter: "contract.signed" },
   { durable: "rules-cycle", filter: "cycle.opened" },
   { durable: "rules-cycle-closed", filter: "cycle.closed" },
+  { durable: "rules-routine", filter: "routine.late_detected" },
 ] as const;
 
 /** The consumer of incident events, which a fault must wait for before it is finalised. */
 export const incidentDrainTarget = (prefix: string) => ({
   stream: jetstreamName(RULES_EVENTS_STREAM, prefix),
   durable: "rules-incident",
+});
+
+/** The consumer of routine faults: no week or fault is settled while one is still queued. */
+export const routineDrainTarget = (prefix: string) => ({
+  stream: jetstreamName(RULES_EVENTS_STREAM, prefix),
+  durable: "rules-routine",
 });
 
 /**

@@ -3,7 +3,7 @@ import { jetstreamName, subject } from "@my-wife/service-kit";
 import { createBudgetReaders, createSigningGate } from "./budget-readers";
 import type { RulesDeps } from "./app";
 import type { RulesStores } from "./drizzle-stores";
-import { incidentDrainTarget } from "./event-streams";
+import { incidentDrainTarget, routineDrainTarget } from "./event-streams";
 import { createDrainCheck } from "./fault-stream";
 import { createFaultSettingsReader } from "./settings-reader";
 import { createUserSettingsReaders } from "./user-settings";
@@ -23,11 +23,12 @@ export function createProductionDeps(opts: {
     nats,
     evidenceSealKey: evidenceSealKey(config.secretsMasterKey),
     ...opts.stores,
-    // A fault is final, and a week is computed, only once the fault events and the incident
-    // events stored up to then are both read.
+    // A fault is final, and a week is computed, only once the fault, incident and routine
+    // events stored up to then are read.
     reasonsConsumedUpTo: createDrainCheck(nats, [
       { stream: jetstreamName("FAULTS", prefix), durable: "rules-fault" },
       incidentDrainTarget(prefix),
+      routineDrainTarget(prefix),
     ]),
     ...createBudgetReaders({
       budgetUrl: () => budgetUrl,

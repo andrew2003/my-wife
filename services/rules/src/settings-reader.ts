@@ -27,7 +27,13 @@ export function createFaultSettingsReader(opts: {
       const parsed = SETTINGS[key].schema.safeParse(values[key]);
       return (parsed.success ? parsed.data : SETTINGS[key].default) as never;
     };
+    // The routine's own grace wins over the global key (spec 22 section 1).
+    const own = values["routine.commit.wake"] as { grace_minutes?: unknown } | undefined;
+    const wakeGrace = [own?.grace_minutes, values["routine.wake_grace_minutes"]].find(
+      (v): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0,
+    );
     return {
+      ...(wakeGrace !== undefined ? { wakeGraceMinutes: wakeGrace } : {}),
       weights: {
         camera_off: read("fault.weight.camera_off"),
         heartbeat_lost: read("fault.weight.camera_off"),

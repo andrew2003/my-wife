@@ -43,6 +43,7 @@ describe("every event the spec says rules consumes has a route", () => {
     "cycle.opened",
     "cycle.closed",
     "receipt.parsed",
+    "routine.late_detected",
   ])("%s", (type) => {
     expect(EVENT_ROUTES[type]?.length).toBeGreaterThan(0);
   });
