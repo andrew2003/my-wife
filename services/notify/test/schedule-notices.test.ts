@@ -178,6 +178,21 @@ describe("routine.reminder_due and review.ready reach the chat", () => {
     expect(published).toEqual([]);
   });
 
+  it("does not retry into quiet hours; the message waits for the digest", async () => {
+    await clock.advanceTo("2026-11-23T15:59:00.000Z"); // 22:59 local
+    failing = true;
+    await app.onScheduleNotice(lunch());
+    failing = false;
+    await clock.advanceTo("2026-11-23T16:05:00.000Z"); // 23:05 local
+    await app.runNoticeRetries();
+    expect(sent).toEqual([]);
+    expect(await inbox.pending("u1")).toHaveLength(1);
+    await clock.advanceTo("2026-11-24T00:00:00.000Z"); // 07:00 local
+    await app.runNoticeRetries();
+    expect(sent).toEqual([]);
+    expect(published).toEqual([]);
+  });
+
   it("announces notify.delivery_failed after the user's retries", async () => {
     failing = true;
     await app.onScheduleNotice(lunch());
