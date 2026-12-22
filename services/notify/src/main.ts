@@ -13,6 +13,7 @@ import { createUserLocaleReader } from "./channels/user-locale";
 import { channelSecretKey, createChannelServices, webhookBaseUrl } from "./channels/wiring";
 import { startNotifyConsumer } from "./consumer";
 import { migrate } from "./migrate";
+import { createDrizzleHeldStore } from "./reminders/drizzle-held-store";
 import { createDrizzlePushStore } from "./push/drizzle-push-store";
 import { createPushFromEnv } from "./push/wiring";
 import { createDeployedWakeCheckin } from "./wake/wake-button";
@@ -75,6 +76,8 @@ const app = await createApp(config, {
   push,
   publish,
   questionStore,
+  // Held messages are kept in PostgreSQL so they still reach their digest after a restart.
+  heldMessages: database && createDrizzleHeldStore(database.db),
   commandSource: createAiCommandSource(
     () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
   ),
@@ -114,7 +117,8 @@ const questionExpiry = questionStore
     })
   : undefined;
 // Sends the action item digest at the morning and evening digest times; needs the table to find
-// the users, so only with the database. The same tick retries refused routine and review messages.
+// the users, so only with the database. The same tick retries refused routine and review messages
+// and sends the digest of messages held by quiet hours.
 const digestRunner = createActionItemDigestRunner({
   now: () => new Date(),
   userIds: () => actionItems.userIds(),

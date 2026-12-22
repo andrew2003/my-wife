@@ -34,6 +34,7 @@ import { wakeButton, wakeButtonDay } from "./wake/wake-button";
 import type { ActionItemService } from "./action-items/action-item-service";
 import { calendarProblemMessage } from "./action-items/calendar-problem-message";
 import { createScheduleNotices, type NoticeSettings } from "./reminders/schedule-notices";
+import { InMemoryHeldStore, type HeldStore } from "./reminders/held-store";
 import { suggestCommands } from "./commands/menu";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { markMessagedOnDelivery } from "./action-items/messaged-on-delivery";
@@ -68,6 +69,8 @@ export type NotifyDeps = ServiceDeps & {
   openWakeChallenge?: (userId: string) => Promise<string | null>;
   /** Message history behind `GET /inbox`; defaults to an in-memory inbox. */
   inbox?: Inbox;
+  /** Messages held by quiet hours until their digest; defaults to memory. */
+  heldMessages?: HeldStore;
   /** Joins the question of a question message; defaults to an in-memory store. */
   questionStore?: QuestionStore;
   /** Sends an event to the bus; without it replies and expiry are not announced. */
@@ -282,6 +285,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   };
   const notices = createScheduleNotices({
     inbox,
+    held: deps.heldMessages ?? new InMemoryHeldStore(),
     now: deps.now ?? (() => new Date()),
     locale: localeOf,
     settings: deps.dispatchSettings,
@@ -861,7 +865,7 @@ declare module "fastify" {
     onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `routine.reminder_due` and `review.ready`. Wired by main.ts. */
     onScheduleNotice: (event: EventEnvelope) => Promise<void>;
-    /** Retries the routine and review messages a chat refused. */
+    /** Retries refused routine and review messages and sends the digest of held ones. */
     runNoticeRetries: () => Promise<void>;
   }
 }
