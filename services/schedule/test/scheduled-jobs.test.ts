@@ -274,6 +274,8 @@ describe("missed check-ins when check-ins are held in memory", () => {
     const ctx = await setup({ checkinsHeldSince: new Date() }, commit);
     await week(ctx);
     ctx.start();
+    // A tick inside the window, so the job sees it open; only the start of the day excuses it.
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
     await tickAt("2026-12-21T06:09:00Z");
     expect(missed(ctx)).toHaveLength(0);
   });
