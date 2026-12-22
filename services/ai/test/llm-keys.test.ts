@@ -83,6 +83,7 @@ describe("bring-your-own llm keys", () => {
         keyId: expect.any(String),
         valid: true,
         role: "primary",
+        lastFour: "7890",
         lastTest: { at: expect.any(String), result: "ok" },
       },
     ]);

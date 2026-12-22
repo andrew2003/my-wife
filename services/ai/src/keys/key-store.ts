@@ -19,6 +19,8 @@ export interface StoredLlmKey extends LlmKeyFacts {
   role: ModelRole;
   valid: boolean;
   sealed: SealedSecret;
+  /** Display hint taken at save time; absent or null when there is none. */
+  lastFour?: string | null;
 }
 
 export interface LlmKeyStore {

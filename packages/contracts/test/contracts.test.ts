@@ -319,6 +319,13 @@ describe("identity key view", () => {
     expect(LlmKeyViewSchema.safeParse(ok).success).toBe(true);
     expect(LlmKeyViewSchema.safeParse({ ...ok, apiKey: "sk-secret" }).success).toBe(false);
   });
+  it("carries at most four characters of the key", () => {
+    const key = { provider: "anthropic", model: "m", keyId: "k1", valid: true, role: "primary" };
+    for (const lastFour of [null, "7q9z"])
+      expect(LlmKeyViewSchema.parse({ ...key, lastFour }).lastFour).toBe(lastFour);
+    for (const lastFour of ["", "7q9", "t-7q9z", "sk-ant-api-key"])
+      expect(LlmKeyViewSchema.safeParse({ ...key, lastFour }).success).toBe(false);
+  });
 });
 
 describe("ListKeysResponseSchema", () => {

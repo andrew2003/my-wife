@@ -133,6 +133,27 @@ describe.skipIf(!url)("LLM key store (PostgreSQL)", () => {
     await second.stop();
   });
 
+  it("keeps the last four characters in their own column; a row without them still reads", async () => {
+    const first = await start();
+    await first.call("POST", "/keys", "u8", { apiKey: SECRET });
+    await first.stop();
+
+    const handle = createDb(url!);
+    const column = () =>
+      handle.db.execute(sql.raw("SELECT last_four FROM ai.llm_key WHERE user_id = 'u8'"));
+    expect((await column()).rows).toEqual([{ last_four: "7890" }]);
+    const second = await start();
+    expect((await second.call("GET", "/keys", "u8")).json().data.keys[0].lastFour).toBe("7890");
+
+    // As a row written before this column existed.
+    await handle.db.execute(sql.raw("UPDATE ai.llm_key SET last_four = NULL WHERE user_id = 'u8'"));
+    await handle.close();
+    const listed = await second.call("GET", "/keys", "u8");
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json().data.keys[0].lastFour).toBeNull();
+    await second.stop();
+  });
+
   it("pages by key id and deletes only the owner's key, for good", async () => {
     const first = await start();
     const base = { userId: "u6", provider: "anthropic" as const, model: "m", valid: true };

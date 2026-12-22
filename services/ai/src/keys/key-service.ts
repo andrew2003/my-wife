@@ -22,6 +22,14 @@ export class ProviderUnknownError extends Error {
 /** Stored when a key fails: the view needs a model id but none is known. */
 export const UNKNOWN_MODEL = "unknown";
 
+/** A shorter key gets no hint: four characters would be more than a quarter of it. */
+const MIN_HINTED_KEY_LENGTH = 16;
+
+export function keyLastFour(apiKey: string): string | null {
+  const key = apiKey.trim();
+  return key.length < MIN_HINTED_KEY_LENGTH ? null : key.slice(-4);
+}
+
 export interface SavedKey {
   key: LlmKeyView;
   /** Model ids the provider lists for this key; empty when the key is invalid. */
@@ -59,6 +67,7 @@ const view = (k: StoredLlmKey): LlmKeyView => ({
   keyId: k.keyId,
   valid: k.valid,
   role: k.role,
+  lastFour: k.lastFour ?? null,
   lastTest: k.lastTest ? { at: k.lastTest.at.toISOString(), result: k.lastTest.result } : null,
 });
 
@@ -91,6 +100,7 @@ export class LlmKeyService {
       role,
       valid,
       sealed: encryptSecret(input.apiKey, ring, `${userId}:llm_key:${role}`),
+      lastFour: keyLastFour(input.apiKey),
       lastTest: { at, result },
       models,
       modelsFetchedAt: result === "ok" ? at : null,
@@ -133,6 +143,7 @@ export class LlmKeyService {
       role: input.role,
       valid: true,
       sealed: encryptSecret(input.apiKey, ring, `${userId}:llm_key:${input.role}`),
+      lastFour: keyLastFour(input.apiKey),
     };
     await this.deps.store.put(stored);
     await this.deps.publish({
