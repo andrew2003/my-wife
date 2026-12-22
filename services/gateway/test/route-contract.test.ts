@@ -1765,6 +1765,7 @@ const WEB_ROUTES: WebRoute[] = [
   }),
   // schedule
   r("GET", "/api/checklist", "schedule"),
+  r("POST", "/api/sleep/activity", "schedule"),
   {
     ...r("POST", "/api/tasks/start", "schedule", StartTaskResponseSchema, {
       task: { ...task, state: "in_progress" },
