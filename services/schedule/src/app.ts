@@ -96,7 +96,12 @@ import {
   type RoutineDefStore,
 } from "./routine-defs";
 import type { RoutinePersistence, RoutineUnit } from "./routine-persistence";
-import { createMemoryHabitStore, runTaperingReview, type HabitStore } from "./routine-tapering";
+import {
+  createMemoryHabitStore,
+  runTaperingReview,
+  runTaperingReviewForUser,
+  type HabitStore,
+} from "./routine-tapering";
 import {
   buildStarterRoutines,
   changeRoutineLevel,
@@ -173,6 +178,11 @@ export type ScheduleDeps = ServiceDeps & {
   routineDefStore?: RoutineDefStore;
   /** Set together with durable routine stores, which must be loaded before they are read. */
   routinePersistence?: RoutinePersistence;
+  /**
+   * Since when routine check-ins are held, set by a process that keeps them in memory. A day
+   * that began earlier is never judged as missed: its check-in may have been lost.
+   */
+  checkinsHeldSince?: Date;
   /** Regular-day flags for routine tapering; in memory for now. */
   habitStore?: HabitStore;
   /** How long a routine tapering proposal stays open; defaults to one week. */
@@ -209,6 +219,17 @@ declare module "fastify" {
     ) => Promise<{ checked: number; proposed: number; failed: string[] }>;
     /** Sends the daily wake challenge once wake time is reached; the caller passes `now`. */
     runWakeJob: (now: Date) => Promise<{ checked: number; failed: string[] }>;
+    /** Carries over or asks about the unfinished tasks of past days; the caller passes `now`. */
+    runDayEndJob: (now: Date) => Promise<{ carried: string[]; asked: string[]; failed: string[] }>;
+    /**
+     * Closes ended weeks, announces due reviews and runs the tapering review of the users
+     * reviewed; the caller passes `now`.
+     */
+    runWeekBoundaryJob: (
+      now: Date,
+    ) => Promise<{ closed: string[]; reviewed: string[]; failed: string[] }>;
+    /** Announces the end of special-mode periods whose window passed; the caller passes `now`. */
+    runSpecialModesJob: (now: Date) => Promise<{ ended: string[]; failed: string[] }>;
   }
 }
 
@@ -224,6 +245,19 @@ function parseStartSession(body: unknown) {
 
 /** Without a settings source every answer falls back to its registry default. */
 const defaultReader = async (): Promise<Record<string, unknown>> => ({});
+
+/**
+ * Runs one job's calls one after another, so a timer tick and a request cannot both find the
+ * same thing unsent.
+ */
+function oneAtATime() {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(run: () => Promise<T>): Promise<T> => {
+    const result = tail.then(run);
+    tail = result.catch(() => undefined);
+    return result;
+  };
+}
 
 /** Factory used by main.ts, the dev runner and tests; no process-level globals (ADR 0007). */
 export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
@@ -367,10 +401,15 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   });
 
   /** Internal entry for the scheduler; safe to run any number of times. */
-  app.post("/jobs/day-end", async () => ({
-    ok: true,
-    data: await runDayEndJob(plan, readSettings, { askExpiryMs: deps.carryOverAskExpiryMs }),
-  }));
+  const dayEndQueue = oneAtATime();
+  const dayEnd = (at: Date) =>
+    dayEndQueue(() =>
+      runDayEndJob({ ...plan, now: () => at }, readSettings, {
+        askExpiryMs: deps.carryOverAskExpiryMs,
+      }),
+    );
+  app.decorate("runDayEndJob", dayEnd);
+  app.post("/jobs/day-end", async () => ({ ok: true, data: await dayEnd(now()) }));
 
   app.post("/tasks/check-in", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1083,11 +1122,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return sleep ? effectiveLevel(routineStore, userId, sleep, at) : "off";
     },
   };
-  app.decorate("runSleepJob", (at: Date) => runSleepJob(sleepDeps, at));
-  app.post("/jobs/sleep", async () => ({
-    ok: true,
-    data: await runSleepJob(sleepDeps, now()),
-  }));
+  const sleepQueue = oneAtATime();
+  const sleepJob = (at: Date) => sleepQueue(() => runSleepJob(sleepDeps, at));
+  app.decorate("runSleepJob", sleepJob);
+  app.post("/jobs/sleep", async () => ({ ok: true, data: await sleepJob(now()) }));
   /** Web activity report; after bedtime it sets the soft `late_night` label and sends one reminder. */
   app.post("/sleep/activity", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1095,7 +1133,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const atRaw = (req.body as { at?: string } | null)?.at;
     const at = atRaw ? new Date(atRaw) : now();
     if (Number.isNaN(at.getTime())) return fail(reply, 400, "schedule.invalid_request");
-    return { ok: true, data: await recordWebActivity(sleepDeps, userId, at) };
+    return { ok: true, data: await sleepQueue(() => recordWebActivity(sleepDeps, userId, at)) };
   });
   app.get("/sleep/night", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1113,6 +1151,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     store: routineStore,
     sessions: sessionDeps.sessions,
     ...(deps.menuSource ? { menuSource: deps.menuSource } : {}),
+    ...(deps.checkinsHeldSince ? { checkinsHeldSince: deps.checkinsHeldSince } : {}),
     readSettings: readSettings as (userId: string) => Promise<Record<string, unknown>>,
   };
   const taperDeps = {
@@ -1120,7 +1159,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     habits: deps.habitStore ?? createMemoryHabitStore(),
     ...(deps.taperAskExpiryMs ? { askExpiryMs: deps.taperAskExpiryMs } : {}),
   };
-  app.decorate("runTaperingReview", (at: Date) => runTaperingReview(taperDeps, at));
+  const weekQueue = oneAtATime();
+  const taperingReview = (at: Date) => weekQueue(() => runTaperingReview(taperDeps, at));
+  app.decorate("runTaperingReview", taperingReview);
   /** Records whether a routine was kept regularly on one local day (check-in sources feed it). */
   app.post("/routines/habit-days", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1138,11 +1179,13 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     taperDeps.habits.recordDay(userId, b.routineId, date.data, b.regular);
     return { ok: true, data: { recorded: true } };
   });
-  const runRoutines = async (at: Date) => {
-    const reminders = await runRoutineReminderJob(routineDeps, at);
-    const missed = await runMissedCheckinsJob(routineDeps, at);
-    return { ...reminders, failed: [...new Set([...reminders.failed, ...missed.failed])] };
-  };
+  const routineQueue = oneAtATime();
+  const runRoutines = (at: Date) =>
+    routineQueue(async () => {
+      const reminders = await runRoutineReminderJob(routineDeps, at);
+      const missed = await runMissedCheckinsJob(routineDeps, at);
+      return { ...reminders, failed: [...new Set([...reminders.failed, ...missed.failed])] };
+    });
   app.decorate("runRoutineJob", runRoutines);
   app.post("/jobs/routines", async () => ({ ok: true, data: await runRoutines(now()) }));
   /** The button check-in of a routine; the server time is the hard fact. */
@@ -1156,7 +1199,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     try {
       return {
         ok: true,
-        data: await recordRoutineCheckin(routineDeps, userId, b.routineId, now()),
+        data: await routineQueue(() =>
+          recordRoutineCheckin(routineDeps, userId, b.routineId as string, now()),
+        ),
       };
     } catch {
       return fail(reply, 503, "schedule.publish_failed");
@@ -1357,8 +1402,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return wake ? effectiveLevel(routineStore, userId, wake, at) : "off";
     },
   };
-  app.decorate("runWakeJob", (at: Date) => runWakeJob(wakeDeps, at));
-  app.post("/jobs/wake", async () => ({ ok: true, data: await runWakeJob(wakeDeps, now()) }));
+  const wakeQueue = oneAtATime();
+  const wakeJob = (at: Date) => wakeQueue(() => runWakeJob(wakeDeps, at));
+  app.decorate("runWakeJob", wakeJob);
+  app.post("/jobs/wake", async () => ({ ok: true, data: await wakeJob(now()) }));
   /** Today's recorded wake for the web card (MW-163). */
   app.get("/wake/today", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1397,22 +1444,50 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     data: await runSessionJob(sessionDeps, now()),
   }));
 
-  /** Internal entry for the scheduler (BullMQ in production); safe to run any number of times. */
-  app.post("/jobs/week-boundary", async () => {
+  const closeWeeks = async (at: Date) => {
     // week.closed first; the review only follows weeks whose week.closed was announced.
-    const boundary = await runWeekBoundary(plan);
-    const review = await runReviewJob(plan, readSettings);
-    const taper = await runTaperingReview(taperDeps, now());
-    return {
-      ok: true,
-      data: {
-        ...boundary,
-        reviewed: review.ready,
-        reviewFailed: review.failed,
-        taperProposed: taper.proposed,
-      },
-    };
-  });
+    const atPlan = { ...plan, now: () => at };
+    const boundary = await runWeekBoundary(atPlan);
+    const review = await runReviewJob(atPlan, readSettings);
+    return { boundary, review };
+  };
+  /** Users reviewed by the scheduled run whose tapering review has not succeeded yet. */
+  const taperDue = new Set<string>();
+  app.decorate("runWeekBoundaryJob", (at: Date) =>
+    weekQueue(async () => {
+      const { boundary, review } = await closeWeeks(at);
+      for (const week of plan.store.allWeeks()) {
+        if (review.ready.includes(week.id)) taperDue.add(week.userId);
+      }
+      const failed = [...boundary.failed, ...review.failed];
+      for (const userId of taperDue) {
+        try {
+          await runTaperingReviewForUser(taperDeps, userId, at);
+          taperDue.delete(userId);
+        } catch {
+          failed.push(userId);
+        }
+      }
+      return { closed: boundary.closed, reviewed: review.ready, failed };
+    }),
+  );
+  /** Internal entry for the scheduler; safe to run any number of times. */
+  app.post("/jobs/week-boundary", () =>
+    weekQueue(async () => {
+      const at = now();
+      const { boundary, review } = await closeWeeks(at);
+      const taper = await runTaperingReview(taperDeps, at);
+      return {
+        ok: true,
+        data: {
+          ...boundary,
+          reviewed: review.ready,
+          reviewFailed: review.failed,
+          taperProposed: taper.proposed,
+        },
+      };
+    }),
+  );
 
   /** Internal entry for the bus bridge: `fault.recorded`, `fault.final`, `overspend.detected`. */
   app.post("/events/ledger", async (req, reply) => {
@@ -1484,23 +1559,25 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     };
   });
 
-  /** Internal job: announces `special_mode.ended` once for every period whose window passed. */
-  app.post("/jobs/special-modes", async () => {
+  /** Announces `special_mode.ended` once for every period whose window passed. */
+  const endSpecialModes = async (at: Date) => {
     const ended: string[] = [];
     const failed: string[] = [];
     for (const p of periods) {
-      if (p.endedAnnounced || Date.parse(p.to) > now().getTime()) continue;
+      if (p.endedAnnounced || Date.parse(p.to) > at.getTime()) continue;
       p.endedAnnounced = true;
       try {
-        await (deps.publish ?? (() => undefined))(endedEvent(p, now()));
+        await (deps.publish ?? (() => undefined))(endedEvent(p, at));
         ended.push(p.id);
       } catch {
         p.endedAnnounced = false;
         failed.push(p.id);
       }
     }
-    return { ok: true, data: { ended, failed } };
-  });
+    return { ended, failed };
+  };
+  app.decorate("runSpecialModesJob", endSpecialModes);
+  app.post("/jobs/special-modes", async () => ({ ok: true, data: await endSpecialModes(now()) }));
 
   app.get("/weeks/:id/review", async (req, reply) => {
     const userId = userOf(req.headers);
