@@ -7,7 +7,9 @@ import {
   createCalendarConnection,
   createChosenProviders,
   createDrizzleAppleCredentialStore,
+  createDrizzleCalendarStateStore,
   createDrizzleChosenProviders,
+  createDrizzleEventMap,
   createDrizzleLinkStore,
   migrate,
   type GoogleOAuthClient,
@@ -159,5 +161,55 @@ describe.skipIf(!url)("durable calendar connections (PostgreSQL)", () => {
     await second.chosen.add(userId, "google");
     expect(await chosen(userId)).toEqual(["google"]);
     await second.stop();
+  });
+});
+
+describe.skipIf(!url)("durable calendar events and results (PostgreSQL)", () => {
+  const open = () => {
+    const handle = createDb(url!);
+    return {
+      handle,
+      google: createDrizzleEventMap(handle.db, "google"),
+      apple: createDrizzleEventMap(handle.db, "apple"),
+      state: createDrizzleCalendarStateStore(handle.db),
+    };
+  };
+  const clear = async () => {
+    const handle = createDb(url!);
+    await migrate(handle.db);
+    await handle.db.execute(sql.raw("DELETE FROM sync.event_map; DELETE FROM sync.calendar_state"));
+    await handle.close();
+  };
+  beforeAll(clear);
+  afterAll(clear);
+
+  it("keeps one event map per provider and user across a restart", async () => {
+    const first = open();
+    const entry = { entityId: "task-1", externalId: "ab", fingerprint: "f1" };
+    await first.google.put("u1", entry);
+    await first.google.put("u1", { ...entry, fingerprint: "f2" });
+    await first.apple.put("u1", entry);
+    await first.apple.delete("u1", "task-1");
+    await first.handle.close();
+
+    const second = open();
+    expect(await second.google.get("u1", "task-1")).toEqual({ ...entry, fingerprint: "f2" });
+    expect(await second.google.list("u1")).toHaveLength(1);
+    expect(await second.google.list("u2")).toEqual([]);
+    expect(await second.apple.list("u1")).toEqual([]);
+    await second.handle.close();
+  });
+
+  it("keeps the sync results of each user across a restart", async () => {
+    const first = open();
+    const state = { lastRunAt: "2026-12-22T00:00:00.000Z", results: {} };
+    await first.state.save("u1", state);
+    await first.state.save("u1", { ...state, fingerprint: "x" });
+    await first.handle.close();
+
+    const second = open();
+    expect(await second.state.load("u1")).toEqual({ ...state, fingerprint: "x" });
+    expect(await second.state.load("u2")).toBeUndefined();
+    await second.handle.close();
   });
 });
