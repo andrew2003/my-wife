@@ -23,6 +23,10 @@ export function SettingsChannelsScreen({ locale }: { locale: Locale }) {
         onType: (channel, field, value) => store.current?.type(channel, field, value),
         onSend: (channel) => void store.current?.send(channel),
         onRetry: (card) => void store.current?.loadCard(card),
+        onCode: (channel, value) => store.current?.code(channel, value),
+        onConfirm: (channel) => void store.current?.confirm(channel),
+        // Without clipboard access the address can still be selected by hand.
+        onCopy: (value) => void navigator.clipboard?.writeText(value).catch(() => undefined),
       }}
     />
   );

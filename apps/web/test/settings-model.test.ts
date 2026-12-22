@@ -52,6 +52,64 @@ const render = (state: ModelState, locale: "en" | "vi" = "en") =>
   );
 const esc = (text: string) => renderToStaticMarkup(h("i", null, text)).slice(3, -4);
 
+describe("the saved key line", () => {
+  const line = (text: string, lastFour: string) => esc(text.replace("{lastFour}", lastFour));
+
+  it.each([
+    ["en", en],
+    ["vi", vi],
+  ] as const)("shows the last four characters the server returned (%s)", async (locale, t) => {
+    const stored = key({ lastFour: "9x7q" });
+    const { state } = await setup({ "GET /api/keys": ok({ keys: [stored], nextCursor: null }) });
+    const html = render(state(), locale);
+    expect(html).toContain(line(t["settings.model.key_hint"], "9x7q"));
+    expect(html).not.toContain(esc(t["settings.model.key_saved"]));
+  });
+
+  it.each([
+    ["null", { lastFour: null }],
+    ["absent", {}],
+  ])("keeps the fixed mask when the hint is %s", async (_, over) => {
+    const { state } = await setup({
+      "GET /api/keys": ok({ keys: [key(over)], nextCursor: null }),
+    });
+    expect(render(state())).toContain(esc(en["settings.model.key_saved"]));
+  });
+
+  it("never takes the hint from the typed key", async () => {
+    const { store, state } = await setup({
+      "POST /api/keys": ok({ key: key({ lastFour: null }), models: MODELS }),
+    });
+    await store.keyButton();
+    store.draft("sk-made-up-typed-zzzz");
+    await store.keyButton();
+    expect(JSON.stringify(state())).not.toContain("zzzz");
+    expect(render(state())).toContain(esc(en["settings.model.key_saved"]));
+  });
+});
+
+describe("a failed last test call", () => {
+  const failed = (locale: typeof en, time: string) =>
+    esc(locale["settings.model.last_failed"].replace("{time}", time));
+
+  it.each(["refused", "unreachable"] as const)("shows its time on load when %s", async (result) => {
+    const stored = key(tested(result));
+    const { state } = await setup({ "GET /api/keys": ok({ keys: [stored], nextCursor: null }) });
+    const html = render(state());
+    expect(html).toContain(failed(en, "09:12"));
+    expect(html).toMatch(/role="status"[^>]*data-tone="late"/);
+    expect(html).not.toContain("success at");
+    expect(render(state(), "vi")).toContain(failed(vi, "09:12"));
+  });
+
+  it("adds the day when it was not today", async () => {
+    const at = "2026-11-27T02:12:00.000Z";
+    const stored = key({ lastTest: { at, result: "refused" } });
+    const { state } = await setup({ "GET /api/keys": ok({ keys: [stored], nextCursor: null }) });
+    expect(render(state())).toContain(failed(en, "09:12 27/11"));
+  });
+});
+
 describe("model and key on load", () => {
   it("shows the fixed mask, the last successful test, both tiles and the models", async () => {
     const html = render((await setup()).state());
@@ -105,7 +163,8 @@ describe("model and key on load", () => {
           : en["settings.model.unreachable"];
       expect(html).toContain('role="alert"');
       expect(html).toContain(esc(text));
-      expect(html).not.toContain('role="status"');
+      expect(html).not.toContain("success at");
+      expect(html).toContain("Last test call: failed at 09:12");
     },
   );
 
@@ -296,7 +355,10 @@ describe("test call", () => {
     const { store, state } = await setup({ "POST /api/keys/test": reply });
     await store.test();
     expect(state().alertKey).toBe(alertKey);
-    expect(render(state())).not.toContain('role="status"');
+    const html = render(state());
+    expect(html).not.toContain("success");
+    const result = "body" in reply && JSON.stringify(reply.body).includes('"lastTest"');
+    expect(html.includes("Last test call: failed at 09:12")).toBe(result);
   });
 
   it("uses the unreachable line on a network failure", async () => {

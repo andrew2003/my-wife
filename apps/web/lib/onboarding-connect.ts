@@ -71,6 +71,11 @@ export interface ConnectFields {
   applePassword: string;
 }
 export type FieldId = keyof ConnectFields;
+/** The bot credentials, the only fields `connectBot` reads. */
+export type BotFields = Pick<
+  ConnectFields,
+  "telegramToken" | "telegramUsername" | "discordToken" | "discordAppId" | "discordPublicKey"
+>;
 
 export interface ConnectState {
   channel: ChannelKind;
@@ -397,7 +402,7 @@ export async function loadConnections(doFetch: FetchLike = fetch): Promise<Conne
 /** Sends the bot credentials; Discord answers with the address for its application. */
 export async function connectBot(
   channel: ChannelKind,
-  fields: ConnectFields,
+  fields: BotFields,
   doFetch: FetchLike = fetch,
 ): Promise<Outcome<{ interactionsUrl: string | null }>> {
   const url = `/api/notify/channels/${channel}`;

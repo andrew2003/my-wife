@@ -457,7 +457,8 @@
   padding: 0 20px;
   font-size: 14px;
 }
-.setup button.setup-connect-waiting {
+.setup button.setup-connect-waiting,
+.setup-connect-stage2 button.setup-connect-waiting {
   border-style: dashed;
   background: transparent;
   color: var(--mw-color-muted);
@@ -473,7 +474,8 @@
   grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 10px;
 }
-.setup-connect-form label {
+.setup-connect-form label,
+.setup-connect-stage2 label {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -481,7 +483,8 @@
   font-size: 13px;
   font-weight: 600;
 }
-.setup-connect-form input {
+.setup-connect-form input,
+.setup-connect-stage2 input {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -495,6 +498,7 @@
   font-weight: 500;
 }
 .setup-connect-stage2 {
+  --setup-line: light-dark(rgb(201 210 232), rgb(143 208 245 / 0.32));
   display: flex;
   flex: 1 1 100%;
   flex-direction: column;
@@ -518,6 +522,13 @@
 }
 .setup-connect-stage2 > button {
   align-self: flex-start;
+}
+.setup-connect-stage2 button:not(:disabled) {
+  cursor: pointer;
+}
+.setup-connect-stage2 :is(button, input):focus-visible {
+  outline: 2px solid var(--mw-color-gold);
+  outline-offset: 2px;
 }
 .setup-connect-result {
   display: inline-flex;

@@ -1047,7 +1047,7 @@ Sections `model` and `channels` of the `Settings` artboard. Every route is in th
 | Value or action | Gateway route | Contract schema and field | Service | Status, demo |
 | --- | --- | --- | --- | --- |
 | Provider, model in use, key valid, last test | `GET /api/keys` | `ListKeysResponseSchema` `keys[]` with `role` `primary`: `provider`, `model`, `valid`, `lastTest` `{ at, result }` or null (`ok`, `refused`, `unreachable`) | ai | OK; `anthropic`, `claude-sonnet-5-5`, 09:12 `ok` |
-| Last four characters of the key | `GET /api/keys` | `ListKeysResponseSchema` `keys[].lastFour`, null or absent without a hint (ADR 0140) | ai | Served (#1454); the web still shows a fixed mask |
+| Last four characters of the key | `GET /api/keys` | `ListKeysResponseSchema` `keys[].lastFour`, null or absent without a hint (ADR 0140) | ai | OK (#1454); shown in the saved-key line, a fixed mask when null or absent |
 | "Test call" | `POST /api/keys/test` (no body) | `TestKeyResponseSchema` `key`, `models`, `fetchedAt`; `ai.key_not_found` (404), `ai.secrets_unavailable` (503), `ai.key_test_failed` (500). A refused or unreachable provider is a 200 with `key.lastTest.result` | ai | OK (ADR 0135) |
 | "Save key" | `POST /api/keys` `{ apiKey }` | `SaveKeyRequestSchema`, `SaveKeyResponseSchema`; 200 with `key.valid` false is not a success; `ai.invalid_request`, `ai.provider_unknown` (422), `ai.secrets_unavailable`, `ai.key_save_failed` | ai | OK; a valid stored key is kept when the new one fails |
 | Models this key can use, list time | `GET /api/models` | `ListModelsResponseSchema` `models[]`, `fetchedAt` (null before any list) | ai | OK (B-35 closed); four models in canvas order, 09:12 |
@@ -1056,7 +1056,9 @@ Sections `model` and `channels` of the `Settings` artboard. Every route is in th
 | Telegram chip and username | `GET /api/notify/channels/telegram` | `TelegramChannelStatusResponseSchema` `connected`, `linked`, `botUsername` (without `@`) | notify | OK, DERIVED; linked, `my_wife_demo_bot` |
 | Discord chip and application id | `GET /api/notify/channels/discord` | `DiscordChannelStatusResponseSchema` `connected`, `linked`, `applicationId` | notify | OK, DERIVED; not set up |
 | "Send test message", linked bot, nothing edited | `POST /api/notify/channels/telegram/test`, `POST /api/notify/channels/discord/test` (no body) | `SendTestMessageResponseSchema` `{ delivered: true }`; `notify.not_linked` (409), `notify.not_delivered` (502) | notify | OK (ADR 0136); delivered |
-| New bot values typed | none from Settings | none | web | Not sent until Q-0037 is answered; setup step 3 connects a bot |
+| Last test call that failed | `GET /api/keys`, `POST /api/keys/test` | `keys[].lastTest` / `key.lastTest` `{ at, result }` with `result` `refused` or `unreachable` | ai | OK; not drawn, L-18 (Q-0037 A) |
+| "Send test message" with new or unlinked bot details, every field filled | `POST /api/notify/channels/telegram`, `POST /api/notify/channels/discord` | `ConnectTelegramBotRequestSchema`, `ConnectDiscordBotRequestSchema`; `ConnectTelegramBotResponseSchema`, `ConnectDiscordBotResponseSchema` `interactionsUrl`; `notify.invalid_bot` | notify | OK; the code box of setup step 3 follows (Q-0037 A) |
+| "Confirm code" | `POST /api/notify/channels/telegram/confirm`, `POST /api/notify/channels/discord/confirm` `{ code }` | `ConfirmChannelRequestSchema`, `ConfirmChannelResponseSchema`; `notify.invalid_code`, `notify.code_expired`, `notify.too_many_attempts` | notify | OK (ADR 0068) |
 | Receiving address | `GET /api/ingest/forwarding/address` | `ForwardingAddressResponseSchema` `address` | ingest | OK; `u-7f3m2@in.mywife.example` |
 | "N of M accounts": M | `GET /api/budget/accounts` | `BankAccountListResponseSchema` `accounts.length` | budget | DERIVED; 3 |
 | "N of M accounts": N | `GET /api/ingest/bank-mail-settings` joined by `bankAccountId` | accounts whose `mailState` of `lib/budget-sheet-accounts.ts` has kind `read` | ingest, budget | DERIVED; 2 |
@@ -1229,7 +1231,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-130 | Only `sync` and `schedule` publish action items (`PUT /action-items`); `budget`, `rules`, `identity` and the `question_open` items of notify publish nothing, so outside the demo the list holds late tasks and calendar items only. Not blocking the screen | to do, home | budget, rules, identity, notify |
 | B-131 | Only the calendar problem message sets `actionItem`; the category question of budget and the late-task message do not (ADR 0116), so "Already messaged" stays near 0 outside the demo and the digest repeats asked items | to do | budget, schedule |
 | B-132 | `sync.calendar.action.failed` and `.mismatch` carry `provider: "google"`, so the title reads "... with google ..."; fix in `actionItemsFor` of sync | to do, home | sync |
-| B-133 | Closed by #1426 (ADR 0135): key test result, "Test call" and the model list. The last four characters are served since #1454 (ADR 0140); showing them is open web work | settings | ai |
+| B-133 | Closed by #1426 (ADR 0135): key test result, "Test call" and the model list. The last four characters are served since #1454 (ADR 0140) and shown since #688 | settings | ai |
 | B-134 | Closed by #1431: the demo seed of the model and channel cards | settings | infra |
 | B-135 | Open as MW-601 (#1423): `/model <name>` answers "not ready", and the confirmation the card promises is not asked | settings, messages | ai |
 | B-136 | Open as MW-602 (#1424): no daily refresh of the model list and no replacement of a removed model, which the card promises | settings | ai |
