@@ -18,6 +18,7 @@ import {
   ConsentRecordSchema,
   IncidentSchema,
   AllowlistEntrySchema,
+  LlmKeyTestSchema,
   LlmKeyViewSchema,
   UserFeatureFlagSchema,
   UserSchema,
@@ -58,6 +59,20 @@ export const SaveKeyRequestSchema = SaveLlmKeyRequestSchema;
 export const SaveKeyResponseSchema = okOrError(z.object({ key: LlmKeyViewSchema, models: z.array(z.string().min(1)).default([]) }));
 export const ListKeysResponseSchema = okOrError(
   z.object({ keys: z.array(LlmKeyViewSchema), nextCursor: z.string().min(1).nullable().default(null) }),
+);
+
+/** The stored model list and when the provider gave it; `fetchedAt` is null before any list. */
+const modelListShape = {
+  models: z.array(z.string().min(1)),
+  fetchedAt: IsoDateTimeSchema.nullable(),
+};
+/** `POST /keys/test` (ADR 0135): tests the stored primary key and refreshes the list. */
+export const TestKeyResponseSchema = okOrError(
+  z.object({ key: LlmKeyViewSchema, ...modelListShape }),
+);
+/** `GET /models` (ADR 0135): what is stored; no provider is called. */
+export const ListModelsResponseSchema = okOrError(
+  z.object({ ...modelListShape, lastTest: LlmKeyTestSchema.nullable() }),
 );
 
 export const CompleteOnboardingStepRequestSchema = z.object({

@@ -14,6 +14,8 @@ import {
   EventEnvelopeSchemas,
   FaultTypeSchema,
   ListKeysResponseSchema,
+  ListModelsResponseSchema,
+  TestKeyResponseSchema,
   LlmKeyViewSchema,
   MonitorStartSessionResponseSchema,
   QuestionSchema,
@@ -331,6 +333,36 @@ describe("ListKeysResponseSchema", () => {
     const r = ListKeysResponseSchema.safeParse(input);
     expect(r.success).toBe(success);
     if (r.success && r.data.ok) expect(r.data.data.nextCursor).toBe(cursor);
+  });
+});
+
+describe("key test and model list (ADR 0135)", () => {
+  const key = { provider: "anthropic", model: "m", keyId: "k1", valid: true, role: "primary" };
+  const lastTest = { at: "2026-12-20T08:00:00.000Z", result: "unreachable" };
+  it("accepts a key without a recorded test and the three results", () => {
+    expect(LlmKeyViewSchema.parse(key).lastTest).toBeUndefined();
+    expect(LlmKeyViewSchema.parse({ ...key, lastTest: null }).lastTest).toBeNull();
+    for (const result of ["ok", "refused", "unreachable"])
+      expect(LlmKeyViewSchema.safeParse({ ...key, lastTest: { ...lastTest, result } }).success).toBe(
+        true,
+      );
+    expect(
+      LlmKeyViewSchema.safeParse({ ...key, lastTest: { ...lastTest, result: "x" } }).success,
+    ).toBe(false);
+  });
+  it("answers a test and a list read without key material", () => {
+    const data = { models: ["m"], fetchedAt: lastTest.at };
+    expect(
+      TestKeyResponseSchema.safeParse({ ok: true, data: { key: { ...key, lastTest }, ...data } })
+        .success,
+    ).toBe(true);
+    expect(ListModelsResponseSchema.safeParse({ ok: true, data: { ...data, lastTest } }).success).toBe(
+      true,
+    );
+    expect(
+      TestKeyResponseSchema.safeParse({ ok: true, data: { key: { ...key, apiKey: "sk" }, ...data } })
+        .success,
+    ).toBe(false);
   });
 });
 

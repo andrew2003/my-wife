@@ -1,9 +1,17 @@
-import type { ModelRole } from "@my-wife/contracts";
+import type { LlmKeyTestResult, ModelRole } from "@my-wife/contracts";
 import type { LlmProvider } from "./key-validator";
 import type { SealedSecret } from "./secrets-crypto";
 
+/** What is known from the provider about a stored key. */
+export interface LlmKeyFacts {
+  lastTest?: { at: Date; result: LlmKeyTestResult } | null;
+  /** The last list the provider gave; empty before the first one. */
+  models?: string[];
+  modelsFetchedAt?: Date | null;
+}
+
 /** One stored key. The secret exists only as `sealed`; there is no plaintext field. */
-export interface StoredLlmKey {
+export interface StoredLlmKey extends LlmKeyFacts {
   keyId: string;
   userId: string;
   provider: LlmProvider;
@@ -29,6 +37,15 @@ export interface LlmKeyStore {
   ): Promise<{ items: StoredLlmKey[]; next: string | null }>;
   getByRole(userId: string, role: ModelRole): Promise<StoredLlmKey | null>;
   delete(userId: string, keyId: string): Promise<boolean>;
+  /**
+   * Writes the outcome of a test to the key with this id. A key replaced in the meantime keeps its
+   * own facts.
+   */
+  recordTest(
+    userId: string,
+    keyId: string,
+    patch: LlmKeyFacts & { valid?: boolean; model?: string },
+  ): Promise<void>;
 }
 
 export class InMemoryLlmKeyStore implements LlmKeyStore {
@@ -89,6 +106,16 @@ export class InMemoryLlmKeyStore implements LlmKeyStore {
     this.rows = this.rows.filter((r) => !(r.userId === userId && r.keyId === keyId));
     this.reindex();
     return this.rows.length < before;
+  }
+  async recordTest(
+    userId: string,
+    keyId: string,
+    patch: LlmKeyFacts & { valid?: boolean; model?: string },
+  ): Promise<void> {
+    this.rows = this.rows.map((r) =>
+      r.userId === userId && r.keyId === keyId ? { ...r, ...patch } : r,
+    );
+    this.reindex();
   }
   /** Raw rows, for tests that inspect what is stored at rest. */
   dump(): StoredLlmKey[] {

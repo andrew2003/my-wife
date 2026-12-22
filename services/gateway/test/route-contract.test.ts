@@ -104,6 +104,9 @@ import {
   RemarkResponseSchema,
   SaveKeyRequestSchema,
   SaveKeyResponseSchema,
+  ListKeysResponseSchema,
+  ListModelsResponseSchema,
+  TestKeyResponseSchema,
   SaveTimetableRowRequestSchema,
   SaveTimetableRowResponseSchema,
   TimetableRowResponseSchema,
@@ -671,7 +674,43 @@ const WEB_ROUTES: WebRoute[] = [
   r("GET", "/api/auth/google/callback", "identity"),
   r("POST", "/api/auth/sign-out", "identity"),
   // ai
-  r("GET", "/api/keys", "ai"),
+  r("GET", "/api/keys", "ai", ListKeysResponseSchema, {
+    keys: [
+      {
+        provider: "anthropic",
+        model: "claude-sonnet-1",
+        keyId: "key_1",
+        valid: true,
+        role: "primary",
+        lastTest: { at: "2026-12-20T08:00:00.000Z", result: "ok" },
+      },
+    ],
+    nextCursor: null,
+  }),
+  {
+    ...r("POST", "/api/keys/test", "ai", TestKeyResponseSchema, {
+      key: {
+        provider: "anthropic",
+        model: "claude-sonnet-1",
+        keyId: "key_1",
+        valid: true,
+        role: "primary",
+        lastTest: { at: "2026-12-20T08:00:00.000Z", result: "unreachable" },
+      },
+      models: ["claude-sonnet-1"],
+      fetchedAt: "2026-12-19T08:00:00.000Z",
+    }),
+    errors: [
+      { status: 404, error: { code: "ai.key_not_found" } },
+      { status: 503, error: { code: "ai.secrets_unavailable" } },
+      { status: 500, error: { code: "ai.key_test_failed" } },
+    ],
+  },
+  r("GET", "/api/models", "ai", ListModelsResponseSchema, {
+    models: ["claude-sonnet-1"],
+    fetchedAt: "2026-12-20T08:00:00.000Z",
+    lastTest: { at: "2026-12-20T08:00:00.000Z", result: "ok" },
+  }),
   {
     ...r("POST", "/api/keys", "ai", SaveKeyResponseSchema, {
       key: {

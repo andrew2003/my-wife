@@ -5,7 +5,7 @@ import {
   IsoDateTimeSchema,
   LocaleSchema,
 } from "../common";
-import { ModelRoleSchema, LlmProviderSchema } from "../ai/enums";
+import { ModelRoleSchema, LlmProviderSchema, LlmKeyTestResultSchema } from "../ai/enums";
 import {
   AccountStateSchema,
   FeatureFlagSchema,
@@ -29,6 +29,12 @@ export const ConsentRecordSchema = z.object({
   revokedAt: IsoDateTimeSchema.nullable(),
 });
 
+/** When a stored key was last tested and what came of it. */
+export const LlmKeyTestSchema = z
+  .object({ at: IsoDateTimeSchema, result: LlmKeyTestResultSchema })
+  .strict();
+export type LlmKeyTest = z.infer<typeof LlmKeyTestSchema>;
+
 /** What any API returns about a stored key. There is deliberately no secret field. */
 export const LlmKeyViewSchema = z
   .object({
@@ -37,6 +43,8 @@ export const LlmKeyViewSchema = z
     keyId: z.string().min(1),
     valid: z.boolean(),
     role: ModelRoleSchema,
+    /** Null or absent for a key with no recorded test (ADR 0135). `ai` always sends it. */
+    lastTest: LlmKeyTestSchema.nullable().optional(),
   })
   .strict();
 export type LlmKeyView = z.infer<typeof LlmKeyViewSchema>;

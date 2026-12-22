@@ -267,6 +267,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     catalog: modelCatalog,
     ring,
     publish,
+    ...(deps.now ? { now: deps.now } : {}),
   });
   // The one place a model is enabled: `/model <name>` (and the internal route) go through it.
   const switchModel = createModelSwitcher({
@@ -676,6 +677,33 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       return { ok: true, data: saved };
     },
   );
+  // Test call of the stored key; it also refreshes the stored model list.
+  app.post(
+    "/keys/test",
+    {
+      errorHandler: (error, req, reply) => {
+        const refuse = (status: number, code: string) =>
+          reply.code(status).send({ ok: false, error: { code } });
+        if (error instanceof SecretsUnavailableError) return refuse(503, "ai.secrets_unavailable");
+        const status = (error as { statusCode?: number }).statusCode;
+        if (status !== undefined && status >= 400 && status < 500)
+          return refuse(status, "ai.invalid_request");
+        req.log.error({ errorName: (error as Error).name }, "key test failed");
+        return refuse(500, "ai.key_test_failed");
+      },
+    },
+    async (req, reply) => {
+      const tested = await keys.test(userOf(req.headers["x-user-id"]));
+      if (!tested) return reply.code(404).send({ ok: false, error: { code: "ai.key_not_found" } });
+      const { key, models, fetchedAt } = tested;
+      return { ok: true, data: { key, models, fetchedAt } };
+    },
+  );
+  // The stored list of the primary key with its fetch time; no provider is called.
+  app.get("/models", async (req) => ({
+    ok: true,
+    data: await keys.models(userOf(req.headers["x-user-id"])),
+  }));
   // Switching a model: the candidate must pass the handover test before its key replaces the
   // active one. A failed test leaves the old model active. The key is never echoed or logged.
   app.post("/models/switch", async (req, reply) => {

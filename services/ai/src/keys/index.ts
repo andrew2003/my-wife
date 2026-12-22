@@ -10,12 +10,15 @@ export {
   ProviderUnknownError,
   SecretsUnavailableError,
   UNKNOWN_MODEL,
+  type KeyModels,
   type ResolvedKey,
   type SavedKey,
 } from "./key-service";
 export {
   createModelCatalog,
   detectProvider,
+  isKeyRefusal,
+  ModelListError,
   pickDefaultModel,
   type ModelCatalog,
 } from "./model-catalog";

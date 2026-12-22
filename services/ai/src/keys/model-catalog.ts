@@ -1,5 +1,24 @@
 import type { LlmProvider } from "./key-validator";
 
+/** The provider answered the list call with an error status. Carries the status only. */
+export class ModelListError extends Error {
+  constructor(readonly status: number) {
+    super(`model_list_failed_${status}`);
+    this.name = "ModelListError";
+  }
+}
+
+/** Statuses that mean the provider rejects the key itself (Google answers 400 for a bad key). */
+const REFUSAL_STATUSES = new Set([400, 401, 403]);
+
+/** True only when the provider rejected the key; any other failure says nothing about it. */
+export function isKeyRefusal(error: unknown): boolean {
+  return error instanceof ModelListError && REFUSAL_STATUSES.has(error.status);
+}
+
+/** A provider that does not answer within this counts as unreachable. */
+const LIST_TIMEOUT_MS = 10_000;
+
 /** Port to the provider's model list. A successful list doubles as the test call of the key. */
 export interface ModelCatalog {
   /** Resolves with the model ids the key may use; rejects when the provider refuses the key. */
@@ -79,8 +98,11 @@ export function createModelCatalog(fetchFn: typeof fetch = fetch): ModelCatalog 
     async listModels(provider, apiKey) {
       const spec = SPECS[provider];
       if (!spec) throw new Error("provider_unsupported");
-      const res = await fetchFn(spec.url, { headers: spec.headers(apiKey) });
-      if (!res.ok) throw new Error(`model_list_failed_${res.status}`);
+      const res = await fetchFn(spec.url, {
+        headers: spec.headers(apiKey),
+        signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
+      });
+      if (!res.ok) throw new ModelListError(res.status);
       return spec.ids(await res.json());
     },
   };
