@@ -1593,9 +1593,12 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   app.post("/wake/photos/failed", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    const id = IdSchema.safeParse((req.body as { challengeId?: unknown } | null)?.challengeId);
-    if (!id.success) return fail(reply, 400, "schedule.invalid_request");
-    const res = await releaseWakePhoto(wakeDeps, userId, id.data);
+    const b = (req.body ?? {}) as { challengeId?: unknown; sentAt?: unknown };
+    const id = IdSchema.safeParse(b.challengeId);
+    const sentAt = IsoDateTimeSchema.optional().safeParse(b.sentAt);
+    if (!id.success || !sentAt.success) return fail(reply, 400, "schedule.invalid_request");
+    const lost = sentAt.data ? new Date(sentAt.data) : undefined;
+    const res = await releaseWakePhoto(wakeDeps, userId, id.data, lost);
     return res.ok
       ? { ok: true, data: { released: res.released } }
       : fail(reply, 404, "schedule.challenge_not_found");

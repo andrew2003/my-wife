@@ -44,6 +44,10 @@ export interface WakeChallenge {
   unchecked?: boolean;
   /** Grace in force when the challenge was sent; a later change of the settings does not move it. */
   graceMinutes?: number;
+  /** Unclear photos so far; at `routine.wake_nudge_max` ai takes no further one. */
+  unclearCount?: number;
+  /** An unclear photo in time left no other attempt: no fault, a later pass keeps its lateness. */
+  unclearExcused?: boolean;
   /** The `wake_late` deadline was decided on; it is never decided twice. */
   judged?: boolean;
 }
@@ -52,7 +56,8 @@ export interface WakeChallenge {
 export function isWakeNeutral(c: WakeChallenge): boolean {
   if (c.state === "received") return true;
   if (c.state === "graded" && c.grade === "pass") return false;
-  return c.excused === true || (c.unchecked === true && c.state !== "graded");
+  if (c.excused || c.unclearExcused) return true;
+  return c.unchecked === true && c.state !== "graded";
 }
 
 /** Minutes late of a passing photo; an excused morning is on time. */
@@ -89,7 +94,11 @@ export interface WakeDeps {
   store: WakeStore;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
   /** Null when no photo challenge applies today: nothing is sent or recorded. */
-  generateChallenge: (userId: string, now: Date) => Promise<GeneratedChallenge | null>;
+  generateChallenge: (
+    userId: string,
+    now: Date,
+    acceptUntil?: Date,
+  ) => Promise<GeneratedChallenge | null>;
   /** notify `sendPhotoRequest` through the shared channel adapter. */
   sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) => Promise<void>;
   /** False when `sendPhotoRequest` reaches nobody: a request nobody got makes no fault. */
@@ -260,7 +269,13 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
   const windowEndMs = wakeMs + s.windowMinutes * MINUTE_MS;
   if (nowMs > windowEndMs) return;
 
-  const generated = await deps.generateChallenge(userId, now);
+  // A photo counts up to the later of the window end and wake time plus grace.
+  const acceptUntilMs = Math.max(
+    nowMs + s.windowMinutes * MINUTE_MS,
+    wakeMs + commit.graceMinutes * MINUTE_MS,
+  );
+  // ai gets a minute of transport slack: the send time judged here is what decides.
+  const generated = await deps.generateChallenge(userId, now, new Date(acceptUntilMs + MINUTE_MS));
   // No vision model, or ai refuses: the button takes the photo's place.
   if (!generated) return sendText(true);
   // Sent so late that a full window no longer ends inside the grace: our delay, not the user's.
@@ -279,7 +294,7 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
     sentAt: now.toISOString(),
     challengeKey: generated.key,
     challengeParams: generated.params,
-    windowEndsAt: new Date(nowMs + s.windowMinutes * MINUTE_MS).toISOString(),
+    windowEndsAt: new Date(acceptUntilMs).toISOString(),
     state: "sent",
     receivedAt: null,
     grade: null,
@@ -323,7 +338,10 @@ async function judgeWakeChallenge(
   const inTime = c.receivedAt !== null && Date.parse(c.receivedAt) <= deadlineMs;
   if (inTime && c.state === "received") return;
   const passedInTime = inTime && c.grade === "pass";
-  const ourFailure = c.excused === true || (c.unchecked === true && c.state !== "graded");
+  const ourFailure =
+    c.excused === true ||
+    c.unclearExcused === true ||
+    (c.unchecked === true && c.state !== "graded");
   if (
     !passedInTime &&
     !ourFailure &&
@@ -367,6 +385,9 @@ export type PhotoResult =
   | { ok: true; accepted: boolean; challengeKey: string }
   | { ok: false; error: "not_found" | "already_graded" };
 
+const isInWindow = (c: WakeChallenge, sentMs: number): boolean =>
+  sentMs >= Date.parse(c.sentAt) && sentMs <= Date.parse(c.windowEndsAt);
+
 /**
  * A photo arrived in chat at `sentAt` (the channel's send time, the hard fact). Inside the window
  * it is announced and notify goes on to hand it to ai; after the window it is answered in plain
@@ -387,7 +408,7 @@ export async function receiveWakePhoto(
     return { ok: true, accepted: false, challengeKey: c.challengeKey };
   }
   const sentMs = sentAt.getTime();
-  if (sentMs > Date.parse(c.windowEndsAt) || sentMs < Date.parse(c.sentAt)) {
+  if (!isInWindow(c, sentMs)) {
     await deps.sendReply(userId, { key: "routine.wake_photo_late", params: {} });
     return { ok: true, accepted: false, challengeKey: c.challengeKey };
   }
@@ -409,24 +430,46 @@ export async function receiveWakePhoto(
   return { ok: true, accepted: true, challengeKey: c.challengeKey };
 }
 
+/**
+ * An unclear grade is never the reason for a fault, the missing accepted check-in is. It excuses a
+ * photo sent in time only when the answer left less than a minute to retake, or when ai takes no
+ * other photo for this challenge.
+ */
+async function noteUnclear(deps: WakeDeps, c: WakeChallenge, receivedAt: string): Promise<void> {
+  c.unclearCount = (c.unclearCount ?? 0) + 1;
+  const raw = await deps.readSettings(c.userId);
+  const grace = c.graceMinutes ?? resolveCommitSettings(raw, "wake").graceMinutes;
+  if (!isWithinGrace(c.wakeAt, receivedAt, grace)) return;
+  const max = SETTINGS["routine.wake_nudge_max"].schema.safeParse(raw["routine.wake_nudge_max"]);
+  const cap = max.success ? max.data : SETTINGS["routine.wake_nudge_max"].default;
+  const leftMs = Date.parse(c.wakeAt) + grace * MINUTE_MS - deps.plan.now().getTime();
+  if (leftMs < MINUTE_MS || c.unclearCount >= (cap as number)) c.unclearExcused = true;
+}
+
 async function graceOf(deps: WakeDeps, userId: string): Promise<number> {
   return resolveCommitSettings(await deps.readSettings(userId), "wake").graceMinutes;
 }
 
 /**
- * notify could not hand an accepted photo to ai: the challenge waits for another one. A photo that
- * was inside the grace keeps the morning excused, whenever the next one arrives.
+ * notify could not hand a photo over: the challenge waits for another one. A photo that was inside
+ * the grace keeps the morning excused, whenever the next one arrives. `sentAt` names a photo that
+ * was never recorded here, because telling us failed.
  */
 export async function releaseWakePhoto(
   deps: WakeDeps,
   userId: string,
   challengeId: string,
+  sentAt?: Date,
 ): Promise<{ ok: true; released: boolean } | { ok: false; error: "not_found" }> {
   const c = deps.store.get(challengeId);
   if (!c || c.userId !== userId) return { ok: false, error: "not_found" };
-  if (c.state !== "received" || !c.receivedAt) return { ok: true, released: false };
+  let lostAt = c.state === "received" ? c.receivedAt : null;
+  if (c.state === "sent" && sentAt && isInWindow(c, sentAt.getTime())) {
+    lostAt = sentAt.toISOString();
+  }
+  if (!lostAt) return { ok: true, released: false };
   const grace = c.graceMinutes ?? (await graceOf(deps, userId));
-  if (isWithinGrace(c.wakeAt, c.receivedAt, grace)) c.excused = true;
+  if (isWithinGrace(c.wakeAt, lostAt, grace)) c.excused = true;
   c.unchecked = true;
   c.state = "sent";
   c.receivedAt = null;
@@ -451,12 +494,7 @@ export async function applyPhotoGrade(
   let wakeTime: string | null = null;
   let minutesLate: number | null = null;
   if (grade === "unclear") {
-    // Never a failure: a photo that was inside the grace keeps the morning neutral.
-    const grace = c.graceMinutes ?? (await graceOf(deps, userId));
-    if (isWithinGrace(c.wakeAt, c.receivedAt, grace)) {
-      c.excused = true;
-      c.unchecked = true;
-    }
+    await noteUnclear(deps, c, c.receivedAt);
     c.state = "sent";
     c.receivedAt = null;
   } else {
@@ -513,9 +551,10 @@ async function recordLateness(
 ): Promise<void> {
   const level = levelInForce(deps, userId, raw, deps.plan.now());
   const commit = resolveCommitSettings(raw, "wake");
+  const graceMinutes = challenge.graceMinutes ?? commit.graceMinutes;
   const result = evaluateLateness({
     level,
-    graceMinutes: commit.graceMinutes,
+    graceMinutes,
     minutesLate,
   });
   if (result.recordCheckin) {
@@ -533,8 +572,9 @@ async function recordLateness(
       ),
     );
   }
-  const deadlineMs = Date.parse(challenge.wakeAt) + commit.graceMinutes * MINUTE_MS;
-  if (result.fault && !challenge.judged && !committedAfter(raw, "wake", deadlineMs)) {
+  const deadlineMs = Date.parse(challenge.wakeAt) + graceMinutes * MINUTE_MS;
+  const excused = challenge.judged || challenge.unclearExcused;
+  if (result.fault && !excused && !committedAfter(raw, "wake", deadlineMs)) {
     await deps.plan.publish(
       envelope(deps, `routine-late-wake-${wakeTime}-${userId}`, "routine.late_detected", userId, {
         routine: "wake",

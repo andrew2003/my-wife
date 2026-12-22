@@ -123,7 +123,10 @@ describe("wake photo flow", () => {
   });
 
   it("reads the window length from settings", async () => {
-    const { app, ofType, photo } = await setup({ "routine.wake_photo_window_minutes": 3 });
+    const { app, ofType, photo } = await setup({
+      "routine.wake_photo_window_minutes": 3,
+      "routine.wake_grace_minutes": 0,
+    });
     await app.runWakeJob(new Date("2026-11-23T23:00:00.000Z"));
     expect((await photo("2026-11-23T23:04:00.000Z")).data.accepted).toBe(false);
     expect(ofType("routine.wake_photo_received")).toHaveLength(0);
@@ -132,7 +135,7 @@ describe("wake photo flow", () => {
   it("does not accept a photo after the window and replies in plain words", async () => {
     const { app, replies, ofType, photo } = await setup();
     await app.runWakeJob(new Date("2026-11-23T23:00:00.000Z"));
-    const res = await photo("2026-11-23T23:10:01.000Z");
+    const res = await photo("2026-11-23T23:15:01.000Z");
     expect(res.data.accepted).toBe(false);
     expect(replies.map((r) => r.key)).toEqual(["routine.wake_photo_late"]);
     expect(ofType("routine.wake_photo_received")).toHaveLength(0);
@@ -272,7 +275,7 @@ describe("wake photo flow", () => {
       minutesLate: 2,
       messageKey: "routine.wake_challenge.sink",
       params: {},
-      expiresAt: "2026-11-23T23:10:00.000Z",
+      expiresAt: "2026-11-23T23:15:00.000Z",
       onTime: true,
     });
     const other = await get({ "x-user-id": "u2" });

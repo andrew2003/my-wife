@@ -87,7 +87,9 @@ export function dayOutcome(
       if (c.excused) return "on_time";
       return isWithinGrace(c.wakeAt, c.receivedAt, def.commit.graceMinutes) ? "on_time" : "late";
     }
-    if (c.state === "graded" || nowMs >= Date.parse(c.windowEndsAt)) return "late";
+    // With no accepted photo by the grace the morning is late, also while photos are still taken.
+    const missed = nowMs > Date.parse(c.wakeAt) + grace || nowMs >= Date.parse(c.windowEndsAt);
+    if (c.state === "graded" || missed) return "late";
     return "none";
   }
   if (def.id === "sleep") {

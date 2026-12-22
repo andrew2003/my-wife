@@ -66,7 +66,11 @@ async function setup(options: Options = {}) {
   };
   const photo = (minutes: number) =>
     post(minutes, "/wake/photos", { challengeId: CID, sentAt: at(minutes).toISOString() });
-  const lost = (minutes: number) => post(minutes, "/wake/photos/failed", { challengeId: CID });
+  const lost = (minutes: number, sent?: number) =>
+    post(minutes, "/wake/photos/failed", {
+      challengeId: CID,
+      ...(sent === undefined ? {} : { sentAt: at(sent).toISOString() }),
+    });
   const press = (minutes: number) => post(minutes, "/wake/up", { day: DAY });
   const graded = (minutes: number, grade: string) =>
     post(minutes, "/events/photo-graded", {
@@ -79,6 +83,9 @@ async function setup(options: Options = {}) {
     });
   return {
     sent,
+    ofType: (type: string) => events.filter((e) => e.type === type),
+    today: async () =>
+      (await app.inject({ method: "GET", url: "/wake/today", headers: H })).json().data.wake,
     job,
     photo,
     lost,
@@ -124,14 +131,96 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
       0,
     ],
     [
-      "a photo in time graded unclear is never a failure",
+      "unclear with time left and nothing further",
       {},
       async (t) => {
         await t.job(0);
         await t.photo(3);
         await t.graded(4, "unclear");
       },
+      1,
+    ],
+    [
+      "unclear with exactly one minute left to retake",
+      {},
+      async (t) => {
+        await t.job(0);
+        await t.photo(3);
+        await t.graded(14, "unclear");
+      },
+      1,
+    ],
+    [
+      "unclear reply with less than one minute left to retake",
+      {},
+      async (t) => {
+        await t.job(0);
+        await t.photo(3);
+        await t.graded(14.5, "unclear");
+      },
       0,
+    ],
+    [
+      "unclear reply after the deadline",
+      {},
+      async (t) => {
+        await t.job(0);
+        await t.photo(3);
+        await t.graded(16, "unclear");
+      },
+      0,
+    ],
+    [
+      "unclear, then a pass within grace",
+      {},
+      async (t) => {
+        await t.job(0);
+        await t.photo(3);
+        await t.graded(4, "unclear");
+        await t.photo(12);
+        await t.graded(13, "pass");
+      },
+      0,
+    ],
+    [
+      "unclear up to the retry cap: our side takes no other photo",
+      { settings: { "routine.wake_nudge_max": 2 } },
+      async (t) => {
+        await t.job(0);
+        await t.photo(2);
+        await t.graded(3, "unclear");
+        await t.photo(4);
+        await t.graded(5, "unclear");
+      },
+      0,
+    ],
+    [
+      "a pass after the photo window but within grace",
+      {},
+      async (t) => {
+        await t.job(0);
+        await t.photo(14);
+        await t.graded(14, "pass");
+      },
+      0,
+    ],
+    [
+      "a photo we failed to take in, reported with its send time",
+      {},
+      async (t) => {
+        await t.job(0);
+        await t.lost(4, 3);
+      },
+      0,
+    ],
+    [
+      "a failure report for a photo sent after the window",
+      {},
+      async (t) => {
+        await t.job(0);
+        await t.lost(17, 17);
+      },
+      1,
     ],
     [
       "a photo in time that fails the check is not an accepted check-in",
@@ -193,6 +282,54 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
         checkinWindow: { from: at(0).toISOString(), to: at(15).toISOString() },
       },
     ]);
+  });
+
+  const passes: [string, (t: Flow) => Promise<unknown>, number, boolean][] = [
+    ["14 minutes after wake time", async () => undefined, 14, true],
+    [
+      "after an unclear one",
+      async (t) => {
+        await t.photo(3);
+        await t.graded(4, "unclear");
+      },
+      12,
+      true,
+    ],
+  ];
+
+  it.each(passes)(
+    "records a pass %s with its real lateness",
+    async (_name, before, minute, onTime) => {
+      const t = await setup();
+      await t.job(0);
+      await before(t);
+      await t.photo(minute);
+      await t.graded(minute, "pass");
+      expect(t.ofType("routine.wake_graded").at(-1)!.payload).toMatchObject({
+        minutesLate: minute,
+      });
+      expect(await t.today()).toMatchObject({ minutesLate: minute, onTime });
+      expect(t.faults()).toHaveLength(0);
+    },
+  );
+
+  it("records a late retake truly, without a fault, after an unclear reply that left no time", async () => {
+    const t = await setup({ settings: { "routine.wake_photo_window_minutes": 30 } });
+    await t.job(0);
+    await t.photo(14);
+    await t.graded(14.5, "unclear");
+    await t.photo(20);
+    await t.graded(21, "pass");
+    await t.job(30);
+    expect(await t.today()).toMatchObject({ minutesLate: 20, onTime: false });
+    expect(t.faults()).toHaveLength(0);
+  });
+
+  it("takes photos up to the later of the window end and wake time plus grace", async () => {
+    const t = await setup();
+    await t.job(0);
+    expect(await t.today()).toMatchObject({ expiresAt: at(15).toISOString() });
+    expect((await t.photo(15)).data.accepted).toBe(true);
   });
 
   it("keeps the grace of the time the challenge was sent", async () => {
