@@ -252,6 +252,7 @@ describe("the setup test event and reconciliation", () => {
       extra: [],
       different: [],
       providerCount: 0,
+      events: [],
     });
   });
 });

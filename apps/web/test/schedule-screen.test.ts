@@ -299,8 +299,10 @@ describe("loaders", () => {
                 connected: true,
                 lastSyncedAt: "2026-11-28T02:01:00.000Z",
                 lastResult: "ok",
+                accountLabel: null,
               },
-              apple: { connected: false, lastSyncedAt: null, lastResult: null },
+              apple: { connected: false, lastSyncedAt: null, lastResult: null, accountLabel: null },
+              nextAutoSyncAt: null,
             },
           }),
     );

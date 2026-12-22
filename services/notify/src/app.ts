@@ -6,6 +6,7 @@ import {
   ConnectDiscordBotRequestSchema,
   ConnectTelegramBotRequestSchema,
   AnswerQuestionRequestSchema,
+  type ActionItem,
   InboxQuerySchema,
   RecordThreadEntryRequestSchema,
   LocaleSchema,
@@ -26,6 +27,7 @@ import { topicOf } from "./topic";
 import { answeredFacts } from "./questions/answered";
 import { optionLabel } from "./i18n";
 import type { ActionItemService } from "./action-items/action-item-service";
+import { calendarProblemMessage } from "./action-items/calendar-problem-message";
 import { suggestCommands } from "./commands/menu";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { markMessagedOnDelivery } from "./action-items/messaged-on-delivery";
@@ -398,6 +400,26 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   const actionItems = deps.actionItems;
   if (actionItems) {
     const userOf = (h: unknown) => (typeof h === "string" && h !== "" ? h : null);
+    /**
+     * Puts a calendar problem into Messages once, when its item opens. In quiet hours nothing is
+     * pushed to the chat and the item stays unmentioned, so the next digest names it.
+     */
+    const announce = async (userId: string, opened: ActionItem[]) => {
+      const now = (deps.now ?? (() => new Date()))();
+      for (const item of opened) {
+        const message = calendarProblemMessage(userId, item, config.uiLanguage, now);
+        if (!message) continue;
+        try {
+          await inbox.add(userId, { message, pendingDigest: false });
+          if (await actionItems.isQuiet(userId)) continue;
+          await actionItems.markMessaged(userId, item);
+          await deliverToChat(userId, message);
+        } catch (err) {
+          // The item is stored; a failed message must not fail the report.
+          app.log.error({ err }, "could not announce a calendar problem");
+        }
+      }
+    };
     app.get("/action-items", async (req, reply) => {
       const userId = userOf(req.headers["x-user-id"]);
       if (!userId)
@@ -415,7 +437,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       ) {
         return reply.code(400).send({ ok: false, error: { code: "notify.invalid_action_items" } });
       }
-      await actionItems.sync(userId, parsed.data.ownerService, parsed.data.items);
+      const opened = await actionItems.sync(userId, parsed.data.ownerService, parsed.data.items);
+      await announce(userId, opened);
       return { ok: true, data: { count: parsed.data.items.length } };
     });
   }

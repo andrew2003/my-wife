@@ -40,5 +40,7 @@
   "notify.discord.received": "Đã nhận.",
   "notify.thread.user": "{text}",
   "notify.thread.reply": "{text}",
-  "notify.thread.answer_confirmed": "Xong rồi, em ghi {label} nha."
+  "notify.thread.answer_confirmed": "Xong rồi, em ghi {label} nha.",
+  "sync.calendar.action.failed": "Đồng bộ lịch với {provider} bị lỗi. Mở kết nối lịch và đồng bộ lại.",
+  "sync.calendar.action.mismatch": "{provider} còn lệch {count} sự kiện so với lịch sau khi sửa. Mở kết nối lịch để kiểm tra."
 }

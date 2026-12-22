@@ -133,7 +133,7 @@ describe("stable id shared by both providers", () => {
 
 describe("content setting", () => {
   it.each([
-    [{ blocks: true, routines: true, reminder_minutes: 10 }, ["task-1/10", "rb-1/10"]],
+    [{ blocks: true, routines: true, reminder_minutes: 10 }, ["task-1/10", "rb-1/-"]],
     [{ blocks: true, routines: false, reminder_minutes: 10 }, ["task-1/10"]],
     [{ blocks: false, routines: true, reminder_minutes: 0 }, ["rb-1/-"]],
     [{ blocks: false, routines: false, reminder_minutes: 5 }, []],
@@ -172,7 +172,7 @@ describe("automatic interval and sync now", () => {
     await coordinator.syncNow("u1", undefined, T0);
     log.length = 0;
     const r = await coordinator.syncNow("u1", "apple", min(1));
-    expect(log).toEqual(["apple:u1:task-1/10,rb-1/10"]);
+    expect(log).toEqual(["apple:u1:task-1/10,rb-1/-"]);
     expect(r).toEqual([{ provider: "apple", ok: true, at: min(1).toISOString() }]);
   });
 
@@ -290,7 +290,7 @@ describe("reminders", () => {
 });
 
 describe("selectContent", () => {
-  it("filters by kind and adds the reminder to each kept item", () => {
+  it("filters by kind and adds no reminder to a routine", () => {
     const items = selectContent(SOURCE, { blocks: false, routines: true, reminder_minutes: 7 });
     expect(items).toEqual([
       {
@@ -298,7 +298,6 @@ describe("selectContent", () => {
         title: "Run",
         startsAt: "2026-11-30T05:00:00Z",
         endsAt: "2026-11-30T06:00:00Z",
-        reminderMinutes: 7,
       },
     ]);
     expect(

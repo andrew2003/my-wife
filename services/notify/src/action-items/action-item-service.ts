@@ -6,7 +6,9 @@ import {
   type ActionItemView,
   type NextDigest,
   type ServiceName,
+  type TimeRange,
 } from "@my-wife/contracts";
+import { isInQuietHours } from "../dispatch/dispatcher";
 
 /** Per-user value read from the settings registry. */
 export interface ActionItemSettings {
@@ -20,6 +22,8 @@ export interface ActionItemSettings {
   eveningDigestTime?: string;
   /** `notify.todo_digest_enabled`; defaults to the registry default. */
   todoDigestEnabled?: boolean;
+  /** `notify.quiet_hours`; defaults to the registry default. */
+  quietHours?: TimeRange;
   /** `notify.delivery_retries`: how often a failed digest is tried again. */
   deliveryRetries?: number;
 }
@@ -49,8 +53,13 @@ export interface ActionItemsView {
 }
 
 export interface ActionItemService {
-  /** Replaces the owner's complete set; items it no longer reports are resolved and gone. */
-  sync(userId: string, ownerService: ServiceName, items: ActionItemReport[]): Promise<void>;
+  /**
+   * Replaces the owner's complete set; items it no longer reports are resolved and gone.
+   * Returns the items that were not open before.
+   */
+  sync(userId: string, ownerService: ServiceName, items: ActionItemReport[]): Promise<ActionItem[]>;
+  /** Whether the user's quiet hours are running now. */
+  isQuiet(userId: string): Promise<boolean>;
   /** Open items only. */
   list(userId: string): Promise<ActionItem[]>;
   /** Open items with the messaged facts, the done-today count and the next digest preview. */
@@ -159,6 +168,7 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
           await store.remove(userId, key);
         }
       }
+      const opened: ActionItem[] = [];
       for (const [key, item] of next) {
         const prior = rows.get(key);
         // An item whose condition returned after it was resolved is new.
@@ -170,6 +180,7 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
           openedAt: item.openedAt ?? known?.item.openedAt ?? nowIso,
           urgent: item.urgent ?? isUrgentByDefault(item.kind),
         };
+        if (!known) opened.push(open);
         await store.put(userId, {
           key,
           item: open,
@@ -179,6 +190,16 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
           resolvedAt: null,
         });
       }
+      return opened;
+    },
+
+    async isQuiet(userId) {
+      const settings = await settingsOrDefaults(userId);
+      return isInQuietHours(
+        deps.now(),
+        settings.quietHours ?? SETTINGS["notify.quiet_hours"].default,
+        settings.timeZone ?? SETTINGS["calendar.time_zone"].default,
+      );
     },
 
     async list(userId) {

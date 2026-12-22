@@ -115,6 +115,10 @@ import {
   StartLinkRequestSchema,
   StartLinkResponseSchema,
   CalendarStatusResponseSchema,
+  CalendarReconciliationResponseSchema,
+  DisconnectCalendarResponseSchema,
+  SyncCalendarNowRequestSchema,
+  SyncCalendarNowResponseSchema,
   CurrentWeekResponseSchema,
   CancelRoutineLevelChangeResponseSchema,
   CreateRoutineRequestSchema,
@@ -375,6 +379,14 @@ const r = (
   schema?: Schema,
   fixture?: unknown,
 ): WebRoute => ({ method, path, owner, schema, fixture });
+
+const calendarReconciliation = {
+  at: "2026-12-16T03:00:00.000Z",
+  week: { firstDay: "2026-12-14", lastDay: "2026-12-20" },
+  web: { blocks: 26, routines: 21, reminders: null },
+  providers: {},
+  inSync: true,
+};
 
 const SHEET_CYCLE = {
   id: "c1",
@@ -1027,10 +1039,36 @@ const WEB_ROUTES: WebRoute[] = [
   // sync
   r("GET", "/api/sync/status", "sync", SyncStatusResponseSchema, { links: [] }),
   r("GET", "/api/sync/calendar/status", "sync", CalendarStatusResponseSchema, {
-    google: { connected: true, lastSyncedAt: "2026-12-16T03:00:00.000Z", lastResult: "ok" },
-    apple: { connected: false, lastSyncedAt: null, lastResult: null },
+    google: {
+      connected: true,
+      lastSyncedAt: "2026-12-16T03:00:00.000Z",
+      lastResult: "ok",
+      accountLabel: null,
+    },
+    apple: { connected: false, lastSyncedAt: null, lastResult: null, accountLabel: null },
+    nextAutoSyncAt: "2026-12-16T03:15:00.000Z",
   }),
-  r("POST", "/api/sync/calendar/now", "sync"),
+  {
+    ...r("POST", "/api/sync/calendar/now", "sync", SyncCalendarNowResponseSchema, {
+      results: [{ provider: "google", ok: true, at: "2026-12-16T03:00:00.000Z" }],
+    }),
+    request: { schema: SyncCalendarNowRequestSchema, body: { provider: "google" } },
+  },
+  r("GET", "/api/sync/calendar/reconciliation", "sync", CalendarReconciliationResponseSchema, {
+    ...calendarReconciliation,
+  }),
+  r("POST", "/api/sync/calendar/compare", "sync", CalendarReconciliationResponseSchema, {
+    ...calendarReconciliation,
+  }),
+  r(
+    "DELETE",
+    "/api/sync/calendar/connections/:provider",
+    "sync",
+    DisconnectCalendarResponseSchema,
+    {
+      disconnected: true,
+    },
+  ),
   r("POST", "/api/sync/export", "sync", SheetExportResponseSchema, { export: sheetExport }),
   r("GET", "/api/sync/export", "sync", LastSheetExportResponseSchema, { export: null }),
   r("POST", "/api/sync/export/periods", "sync", SheetPeriodExportsResponseSchema, {

@@ -1,9 +1,13 @@
 import type { AppConfig } from "@my-wife/config";
 import {
   AppleConnectRequestSchema,
+  CalendarProviderSchema,
+  StartLinkRequestSchema,
+  SyncCalendarNowRequestSchema,
   SheetExportKindSchema,
   SheetExportRequestSchema,
   SheetPeriodExportRequestSchema,
+  type CalendarProvider,
   type CalendarSetupReturnReason,
   type ConsentKind,
 } from "@my-wife/contracts";
@@ -15,6 +19,7 @@ import {
   type AppleSetupDeps,
 } from "./apple/apple-connect";
 import {
+  CALENDAR_SCREEN_STATE,
   GoogleAuthService,
   InMemoryLinkStore,
   SyncAuthError,
@@ -79,6 +84,9 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
   /** Per-provider cleanups run by the `consent.revoked` entry below. */
   const revokers: Partial<Record<ConsentKind, (userId: string) => Promise<void>>> = {};
 
+  /** Per-provider credential removals of the disconnect route. */
+  const disconnectors: Partial<Record<CalendarProvider, (userId: string) => Promise<void>>> = {};
+
   const msg = (code: string) =>
     CATALOGS[config.uiLanguage][`sync.error.${code}`] ?? CATALOGS.en[`sync.error.${code}`] ?? code;
 
@@ -102,14 +110,20 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       await deps.chosenProviders?.remove(userId, "google");
     };
 
+    disconnectors.google = (userId) => auth.disconnect(userId, "calendar");
+
     app.post("/sync/link/start", async (req, reply) => {
-      const target = (req.body as { target?: unknown } | null)?.target;
-      if (!isTarget(target)) return reply.code(400).send(fail("bad_request"));
+      const body = StartLinkRequestSchema.safeParse(req.body);
+      if (!body.success || !isTarget(body.data.target)) {
+        return reply.code(400).send(fail("bad_request"));
+      }
+      const { target, returnTo } = body.data;
       try {
         const { authorizationUrl } = await auth.start(
           userOf(req.headers["x-user-id"]),
           target,
           now(),
+          returnTo,
         );
         return { ok: true, data: { authorizationUrl } };
       } catch (e) {
@@ -152,16 +166,18 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
     app.get("/sync/link/google/callback", { logLevel: "silent" }, async (req, reply) => {
       const q = req.query as { code?: unknown; state?: unknown; error?: unknown };
       const user = req.headers["x-user-id"];
-      const back = (reason?: CalendarSetupReturnReason) =>
-        reply.redirect(
-          `${webBase}/onboarding?${new URLSearchParams({
-            step: "3",
-            calendar: "google",
-            result: reason ? "failed" : "connected",
-            ...(reason ? { reason } : {}),
-          }).toString()}`,
-          302,
-        );
+      // One of two fixed pages; the state only says which.
+      const fromScreen = typeof q.state === "string" && q.state.startsWith(CALENDAR_SCREEN_STATE);
+      const back = (reason?: CalendarSetupReturnReason) => {
+        const query = new URLSearchParams({
+          ...(fromScreen ? {} : { step: "3" }),
+          calendar: "google",
+          result: reason ? "failed" : "connected",
+          ...(reason ? { reason } : {}),
+        }).toString();
+        const page = fromScreen ? "/schedule/calendar" : "/onboarding";
+        return reply.redirect(`${webBase}${page}?${query}`, 302);
+      };
       if (typeof user !== "string" || !user || typeof q.state !== "string") {
         return back("invalid_state");
       }
@@ -186,6 +202,7 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       apple_unavailable: 502,
       test_event_failed: 502,
     } as const;
+    disconnectors.apple = (userId) => setup.credentials.delete(userId);
     const text = sheetLabels(config.uiLanguage);
     const fail = (code: string) => ({ ok: false as const, error: { code, message: msg(code) } });
     // Apple consent revoked: the stored credentials go and Apple leaves the choice.
@@ -294,39 +311,86 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       app.addHook("onClose", async () => stop?.());
     }
 
+    const failure = (code: string) => ({
+      ok: false as const,
+      error: { code, message: msg(code) },
+    });
+
+    /** A code-like message, else the error's class: never provider text in a log. */
+    const logFailure = (e: unknown) => {
+      const known = e instanceof Error && /^[a-z][a-z0-9_]{0,60}$/.test(e.message);
+      const code = known ? e.message : e instanceof Error ? e.name : "unknown";
+      app.log.error({ code }, "calendar sync failed");
+    };
+
     // "Sync now": one provider or every chosen one; ignores the automatic interval.
     app.post("/sync/calendar/now", async (req, reply) => {
-      const p = (req.body as { provider?: unknown } | null)?.provider;
-      if (p !== undefined && p !== "google" && p !== "apple") {
-        return reply
-          .code(400)
-          .send({ ok: false, error: { code: "bad_request", message: msg("bad_request") } });
-      }
+      const body = SyncCalendarNowRequestSchema.safeParse(req.body ?? {});
+      if (!body.success) return reply.code(400).send(failure("bad_request"));
       const user = calendarUser(req.headers["x-user-id"]);
       if (!user) return reply.code(401).send(unauthorized());
       try {
-        const results = await coordinator.syncNow(user, p, now());
-        return { ok: true, data: { results } };
+        const results = await coordinator.syncNow(user, body.data.provider, now());
+        // The provider's own error text stays inside the service.
+        return {
+          ok: true,
+          data: { results: results.map(({ provider, ok, at }) => ({ provider, ok, at })) },
+        };
       } catch (e) {
         if (e instanceof Error && e.message === "provider_not_chosen") {
-          return reply
-            .code(409)
-            .send({ ok: false, error: { code: e.message, message: msg(e.message) } });
+          return reply.code(409).send(failure(e.message));
         }
-        throw e;
+        logFailure(e);
+        return reply.code(502).send(failure("sync_failed"));
       }
     });
 
     app.get("/sync/calendar/status", async (req, reply) => {
       const user = calendarUser(req.headers["x-user-id"]);
       if (!user) return reply.code(401).send(unauthorized());
-      return { ok: true, data: await coordinator.connectionStatus(user) };
+      return {
+        ok: true,
+        data: {
+          ...(await coordinator.connectionStatus(user)),
+          nextAutoSyncAt: await coordinator.nextAutoSyncAt(user),
+        },
+      };
     });
 
     app.get("/sync/calendar/reconciliation", async (req, reply) => {
       const user = calendarUser(req.headers["x-user-id"]);
       if (!user) return reply.code(401).send(unauthorized());
-      return { ok: true, data: coordinator.reconciliation(user) ?? null };
+      return { ok: true, data: await coordinator.view(user) };
+    });
+
+    // Compare only: reads the calendars and writes nothing.
+    app.post("/sync/calendar/compare", async (req, reply) => {
+      const user = calendarUser(req.headers["x-user-id"]);
+      if (!user) return reply.code(401).send(unauthorized());
+      try {
+        const found = await coordinator.compare(user, now());
+        return { ok: true, data: found ? await coordinator.view(user) : null };
+      } catch (e) {
+        logFailure(e);
+        return reply.code(502).send(failure("sync_failed"));
+      }
+    });
+
+    // Removes only the calendar credentials of one provider; the Sheets link stays.
+    app.delete("/sync/calendar/connections/:provider", async (req, reply) => {
+      const user = calendarUser(req.headers["x-user-id"]);
+      if (!user) return reply.code(401).send(unauthorized());
+      const provider = CalendarProviderSchema.safeParse(
+        (req.params as { provider?: unknown }).provider,
+      );
+      if (!provider.success) return reply.code(400).send(failure("bad_request"));
+      const remove = disconnectors[provider.data];
+      if (!remove) return reply.code(503).send(failure("provider_unavailable"));
+      // Out of the choice first, so a sync running meanwhile raises nothing for it.
+      await deps.chosenProviders?.disconnect(user, provider.data);
+      await remove(user);
+      await coordinator.forget(user, provider.data);
+      return { ok: true, data: { disconnected: true } };
     });
 
     app.get("/sync/calendar/action-items", async (req, reply) => {
