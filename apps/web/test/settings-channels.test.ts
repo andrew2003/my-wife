@@ -70,12 +70,20 @@ async function setup(over: Routes = {}) {
 }
 
 const noop = () => undefined;
+const esc = (text: string) => renderToStaticMarkup(h("i", null, text)).slice(3, -4);
 const render = (state: ChannelsState, locale: "en" | "vi" = "en") =>
   renderToStaticMarkup(
     h(SettingsChannelsView, {
       locale,
       state,
-      actions: { onType: noop, onSend: noop, onRetry: noop },
+      actions: {
+        onType: noop,
+        onSend: noop,
+        onRetry: noop,
+        onCode: noop,
+        onConfirm: noop,
+        onCopy: noop,
+      },
     }),
   );
 const block = (html: string, name: "Telegram" | "Discord") => {
@@ -235,28 +243,13 @@ describe("send test message", () => {
     expect(state()[channel].alertKey).toBe(`onboarding.connect.chat.${channel}.wait`);
   });
 
-  // Q-0037 (2): replacing or adding a bot is not sent from Settings yet.
-  it("never calls connect for new bot values", async () => {
-    const { store, state, gateway } = await setup();
-    store.type("telegram", "telegramToken", "1:new");
-    await store.send("telegram");
-    store.type("discord", "discordToken", "t");
-    store.type("discord", "discordAppId", "a");
-    store.type("discord", "discordPublicKey", "p");
-    await store.send("discord");
-    expect(gateway.sent("POST")).toEqual([]);
-    expect(state().telegram.alertKey).toBe("settings.channels.replace_pending");
-    expect(state().discord.alertKey).toBe("settings.channels.replace_pending");
-    expect(block(render(state()), "Discord")).toContain(en["settings.channels.entered"]);
-  });
-
-  it("shows the same line for a connected bot that is not linked", async () => {
+  it("asks for the token again for a connected bot that is not linked", async () => {
     const { store, state, gateway } = await setup({
       [`GET ${TG}`]: ok({ connected: true, linked: false, botUsername: "b" }),
     });
     await store.send("telegram");
     expect(gateway.sent("POST")).toEqual([]);
-    expect(state().telegram.alertKey).toBe("settings.channels.replace_pending");
+    expect(state().telegram.alertKey).toBe("onboarding.connect.chat.telegram.wait");
   });
 
   it("drops the line when a field is typed", async () => {
@@ -265,5 +258,116 @@ describe("send test message", () => {
     await store.send("discord");
     store.type("discord", "discordToken", "tt");
     expect(state().discord.alertKey).toBeNull();
+  });
+});
+
+const hook = "https://app.example.test/hook";
+const CODE_LABEL = en["onboarding.connect.chat.code"];
+
+async function connectTelegram(over: Routes = {}) {
+  const found = await setup({
+    [`POST ${TG}`]: ok({ botUsername: "other_bot" }),
+    [`POST ${TG}/confirm`]: ok({ linked: true }),
+    ...over,
+  });
+  found.store.type("telegram", "telegramToken", " 1:new ");
+  found.store.type("telegram", "telegramUsername", "@other_bot");
+  await found.store.send("telegram");
+  return found;
+}
+
+describe("new bot details", () => {
+  it("connects the bot and shows the code box of setup step 3", async () => {
+    const { state, gateway } = await connectTelegram();
+    expect(gateway.calls.at(-1)).toEqual({
+      method: "POST",
+      url: TG,
+      body: { botToken: "1:new", botUsername: "@other_bot" },
+    });
+    expect(JSON.stringify(state())).not.toContain("1:new");
+    const html = block(render(state()), "Telegram");
+    expect(html).toContain("setup-connect-stage2");
+    expect(html).toContain(en["onboarding.connect.chat.telegram.stage2"].slice(0, 30));
+    expect(html).toContain(CODE_LABEL);
+    expect(html).toContain('value="@other_bot"');
+    expect(html).toContain(en["settings.channels.entered"]);
+    expect(html).toContain("setup-connect-waiting");
+    expect(html).not.toContain('role="alert"');
+  });
+
+  it("shows the Discord address with Copy", async () => {
+    const { store, state, gateway } = await setup({
+      [`POST ${DC}`]: ok({ applicationId: "123", interactionsUrl: hook }),
+    });
+    store.type("discord", "discordToken", "t");
+    store.type("discord", "discordAppId", "123");
+    store.type("discord", "discordPublicKey", "p");
+    await store.send("discord");
+    expect(gateway.calls.at(-1)?.body).toEqual({
+      botToken: "t",
+      applicationId: "123",
+      publicKey: "p",
+    });
+    const html = block(render(state()), "Discord");
+    expect(html).toContain(hook);
+    expect(html).toContain(`>${en["onboarding.connect.copy"]}<`);
+    expect(html).toContain(CODE_LABEL);
+  });
+
+  it("keeps the typed values and draws no box when the bot is refused", async () => {
+    const { state } = await connectTelegram({ [`POST ${TG}`]: fail("notify.invalid_bot", 422) });
+    expect(state().telegram.alertKey).toBe("onboarding.connect.error.notify.invalid_bot");
+    expect(state().telegram.linked).toBe(true);
+    expect(state().telegram.fields.telegramUsername).toBe("@other_bot");
+    expect(render(state())).not.toContain("setup-connect-stage2");
+  });
+
+  it("sends one connect for two quick presses", async () => {
+    const { store, gateway } = await setup({
+      [`POST ${TG}`]: ok({ botUsername: "other_bot" }),
+    });
+    store.type("telegram", "telegramToken", "1:new");
+    await Promise.all([store.send("telegram"), store.send("telegram")]);
+    expect(gateway.sent("POST")).toEqual([TG]);
+  });
+
+  it("keeps six digits and links the bot with the right code", async () => {
+    const { store, state, gateway } = await connectTelegram();
+    store.code("telegram", "12ab34 5678");
+    expect(state().telegram.code).toBe("123456");
+    await store.confirm("telegram");
+    expect(gateway.calls.at(-1)).toEqual({
+      method: "POST",
+      url: `${TG}/confirm`,
+      body: { code: "123456" },
+    });
+    expect(state().telegram.stage2).toBeNull();
+    const html = block(render(state()), "Telegram");
+    expect(html).toContain(en["settings.channels.linked"]);
+    expect(html).not.toContain("setup-connect-stage2");
+  });
+
+  it("keeps the box and names the refusal of a wrong code", async () => {
+    const { store, state } = await connectTelegram({
+      [`POST ${TG}/confirm`]: fail("notify.invalid_code", 422),
+    });
+    store.code("telegram", "000000");
+    await store.confirm("telegram");
+    const html = block(render(state()), "Telegram");
+    expect(html).toContain(esc(en["onboarding.connect.error.notify.invalid_code"]));
+    expect(html).toContain("setup-connect-stage2");
+    expect(state().telegram.busy).toBe(false);
+  });
+
+  it("does not confirm an incomplete code", async () => {
+    const { store, gateway } = await connectTelegram();
+    store.code("telegram", "123");
+    await store.confirm("telegram");
+    expect(gateway.sent("POST")).toEqual([TG]);
+  });
+
+  it("has dropped the interim line", () => {
+    expect(Object.keys(en)).not.toContain("settings.channels.replace_pending");
+    expect(Object.keys(vi)).not.toContain("settings.channels.replace_pending");
   });
 });

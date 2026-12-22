@@ -7,12 +7,16 @@ import {
   type ChannelBlock,
   type ChannelsState,
 } from "../lib/settings-channels";
+import { BotCodeBox } from "./bot-code-box";
 import { CardState } from "./settings-card-state";
 
 export interface ChannelsActions {
   onType: (channel: ChannelKind, field: FieldId, value: string) => void;
   onSend: (channel: ChannelKind) => void;
   onRetry: (card: CardId) => void;
+  onCode: (channel: ChannelKind, value: string) => void;
+  onConfirm: (channel: ChannelKind) => void;
+  onCopy: (value: string) => void;
 }
 
 export interface ChannelsViewProps {
@@ -81,6 +85,18 @@ function Channel({
               );
             })}
           </div>
+          {block.stage2 ? (
+            <BotCodeBox
+              locale={locale}
+              channel={channel}
+              interactionsUrl={block.stage2.interactionsUrl}
+              code={block.code}
+              busy={block.busy}
+              onCode={(value) => actions.onCode(channel, value)}
+              onConfirm={() => actions.onConfirm(channel)}
+              onCopy={actions.onCopy}
+            />
+          ) : null}
           {block.alertKey ? (
             <p role="alert" className="settings-alert">
               {t(block.alertKey)}

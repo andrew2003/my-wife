@@ -19,16 +19,19 @@ export interface ModelViewProps {
 
 type T = (key: string, params?: Record<string, string>) => string;
 
-/** The pill text of the last successful test, or null: no pill for any other result. */
-function pillText(t: T, state: ModelState, now: Date): string | null {
-  if (state.alertKey || !state.key) return null;
-  if (state.justTested) return t("settings.model.just_ok");
-  const last = state.key.lastTest;
-  if (last?.result !== "ok") return null;
+/**
+ * The pill of the last test call, or null. A success is not shown under an alert; a failure is the
+ * last recorded test of the stored key.
+ */
+function pillOf(t: T, state: ModelState, now: Date): { text: string; failed: boolean } | null {
+  const last = state.key?.lastTest;
+  const failed = last != null && last.result !== "ok";
+  if (!failed && (state.alertKey || !state.key)) return null;
+  if (!failed && state.justTested) return { text: t("settings.model.just_ok"), failed };
+  if (!last) return null;
   const stamp = stampOf(last.at, state.zone, now);
-  return t("settings.model.last_ok", {
-    time: stamp.today ? stamp.time : `${stamp.time} ${stamp.day}`,
-  });
+  const time = stamp.today ? stamp.time : `${stamp.time} ${stamp.day}`;
+  return { text: t(`settings.model.last_${failed ? "failed" : "ok"}`, { time }), failed };
 }
 
 function listTime(t: T, state: ModelState, fetchedAt: string, now: Date): string {
@@ -52,11 +55,13 @@ function Tile({ label, value }: { label: string; value: string }) {
 export function SettingsModelView({ locale, state, now, actions }: ModelViewProps) {
   const t: T = (key, params) => translate(locale, key, params);
   const { key, models, fetchedAt, editing } = state;
-  const pill = pillText(t, state, now);
+  const pill = pillOf(t, state, now);
   const unset = t("settings.model.unset");
   const listedAt = key && models.length > 0 ? fetchedAt : null;
-  // Q-0037 (1): no part of a key is returned, so the saved line is a fixed mask.
-  const keyLine = editing ? "key_editing" : key ? "key_saved" : "unset";
+  // A key saved without a hint (ADR 0140) reads as a fixed mask.
+  const lastFour = key?.lastFour;
+  const savedLine = lastFour ? "key_hint" : "key_saved";
+  const keyLine = editing ? "key_editing" : key ? savedLine : "unset";
 
   return (
     <section className="settings-card settings-card-even" aria-labelledby="settings-model-title">
@@ -77,7 +82,9 @@ export function SettingsModelView({ locale, state, now, actions }: ModelViewProp
           >
             <span className="settings-key-text">
               <span className="settings-key-label">{t("settings.model.key")}</span>
-              <span className="settings-note">{t(`settings.model.${keyLine}`)}</span>
+              <span className="settings-note">
+                {t(`settings.model.${keyLine}`, { lastFour: lastFour ?? "" })}
+              </span>
             </span>
             {editing ? (
               <label className="settings-key-field">
@@ -111,8 +118,12 @@ export function SettingsModelView({ locale, state, now, actions }: ModelViewProp
             </p>
           ) : null}
           {pill ? (
-            <span role="status" className="settings-chip settings-pill">
-              {pill}
+            <span
+              role="status"
+              className="settings-chip settings-pill"
+              data-tone={pill.failed ? "late" : "ok"}
+            >
+              {pill.text}
             </span>
           ) : null}
           <div className="settings-tiles">

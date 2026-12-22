@@ -13,8 +13,13 @@ import { fieldsOf, mailState } from "./budget-sheet-accounts";
 import {
   call,
   CHANNEL_FIELDS,
+  CODE_LENGTH,
+  codeDigits,
+  confirmBotCode,
+  connectBot,
   dataOf,
   errorCode,
+  type BotFields,
   type ConnectFields,
   type FieldId,
 } from "./onboarding-connect";
@@ -34,6 +39,9 @@ export interface ChannelBlock {
   failed: boolean;
   alertKey: string | null;
   busy: boolean;
+  /** The bot was accepted and waits for its six-digit code. */
+  stage2: { interactionsUrl: string | null } | null;
+  code: string;
 }
 
 export interface MailCard {
@@ -92,7 +100,17 @@ const emptyBlock = (channel: ChannelKind): ChannelBlock => ({
   failed: false,
   alertKey: null,
   busy: false,
+  stage2: null,
+  code: "",
 });
+
+const NO_BOT_FIELDS: BotFields = {
+  telegramToken: "",
+  telegramUsername: "",
+  discordToken: "",
+  discordAppId: "",
+  discordPublicKey: "",
+};
 
 async function readStatus(channel: ChannelKind, doFetch: FetchLike) {
   const reply = await call(doFetch, "GET", `/api/notify/channels/${channel}`);
@@ -166,6 +184,26 @@ export function createChannelsStore(
     set(card, found ? { ...found, status: "ready" } : { status: "error" });
   };
 
+  /** Connecting drops the earlier link until the code is confirmed (ADR 0068). */
+  const connect = async (channel: ChannelKind): Promise<void> => {
+    const fields: BotFields = { ...NO_BOT_FIELDS, ...state[channel].fields };
+    set(channel, { busy: true, alertKey: null });
+    const result = await connectBot(channel, fields, doFetch);
+    if (!result.ok) return set(channel, { busy: false, alertKey: result.errorKey });
+    // The secrets leave the state; only what the status would return stays on screen.
+    const stored = fields[STORED_FIELD[channel]].trim().replace(/^@/, "");
+    set(channel, {
+      busy: false,
+      connected: true,
+      linked: false,
+      failed: false,
+      stored,
+      fields: { [STORED_FIELD[channel]]: channel === "telegram" ? `@${stored}` : stored },
+      stage2: { interactionsUrl: result.interactionsUrl },
+      code: "",
+    });
+  };
+
   return {
     state: () => state,
     loadCard,
@@ -179,15 +217,8 @@ export function createChannelsStore(
       const block = state[channel];
       if (block.busy) return;
       if (!block.linked || isEdited(block)) {
-        // Q-0037 (2): new or unlinked bot details are not sent from here, because connecting
-        // drops the working link until a code is typed and the canvas draws no place for it.
-        const unlinked = block.connected && !block.linked;
-        return set(channel, {
-          alertKey:
-            unlinked || allFilled(block)
-              ? "settings.channels.replace_pending"
-              : `onboarding.connect.chat.${channel}.wait`,
-        });
+        if (allFilled(block)) return connect(channel);
+        return set(channel, { alertKey: `onboarding.connect.chat.${channel}.wait` });
       }
       set(channel, { busy: true, alertKey: null });
       const reply = await call(doFetch, "POST", `/api/notify/channels/${channel}/test`);
@@ -199,6 +230,16 @@ export function createChannelsStore(
         return set(channel, { ...(found ?? { status: "error" }), busy: false });
       }
       set(channel, { busy: false, failed: true, alertKey: "settings.channels.not_delivered" });
+    },
+    code: (channel: ChannelKind, value: string) =>
+      set(channel, { code: codeDigits(value), alertKey: null }),
+    confirm: async (channel: ChannelKind): Promise<void> => {
+      const { busy, stage2, code } = state[channel];
+      if (busy || !stage2 || code.length !== CODE_LENGTH) return;
+      set(channel, { busy: true, alertKey: null });
+      const result = await confirmBotCode(channel, code, doFetch);
+      if (!result.ok) return set(channel, { busy: false, alertKey: result.errorKey });
+      set(channel, { busy: false, linked: true, failed: false, stage2: null, code: "" });
     },
   };
 }

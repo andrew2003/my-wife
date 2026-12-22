@@ -3,7 +3,6 @@ import type { ReactNode, RefObject } from "react";
 import { translate, type Locale } from "../lib/i18n";
 import {
   CHECKS,
-  CODE_LENGTH,
   isRequired,
   progressCounts,
   rowAction,
@@ -13,6 +12,7 @@ import {
   type FieldId,
   type ZoneChoice,
 } from "../lib/onboarding-connect";
+import { BotCodeBox, Info } from "./bot-code-box";
 
 export interface SetupConnectionsViewProps {
   locale: Locale;
@@ -68,16 +68,6 @@ interface Form {
   action: string;
   wait: string;
   result: string;
-}
-
-function Info(props: { label: string; value: string; children: ReactNode }) {
-  return (
-    <div className="setup-connect-info">
-      <span className="setup-connect-info-label">{props.label}</span>
-      <span className="setup-connect-info-value">{props.value}</span>
-      {props.children}
-    </div>
-  );
 }
 
 function chatForm(props: SetupConnectionsViewProps, t: Translate): Form {
@@ -223,52 +213,6 @@ function Input({ field, props }: { field: Field; props: SetupConnectionsViewProp
   );
 }
 
-/** Waiting for the six-digit code the bot sends. */
-function Stage2({ props, t }: { props: SetupConnectionsViewProps; t: Translate }) {
-  const { state } = props;
-  const channel = state.stage2!.channel;
-  const url = state.stage2!.interactionsUrl;
-  const complete = state.fields.code.length === CODE_LENGTH;
-  return (
-    <div role="status" className="setup-connect-stage2">
-      <span className="setup-connect-stage2-text">{t(`chat.${channel}.stage2`)}</span>
-      {url ? (
-        <Info label={t("chat.discord.url")} value={url}>
-          <button type="button" className="setup-connect-plain" onClick={() => props.onCopy(url)}>
-            {t("copy")}
-          </button>
-        </Info>
-      ) : null}
-      <label>
-        {t("chat.code")}
-        <input
-          type="text"
-          inputMode="numeric"
-          name="code"
-          placeholder={t("chat.codePlaceholder")}
-          autoComplete="off"
-          value={state.fields.code}
-          onChange={(e) => props.onField("code", e.target.value)}
-        />
-      </label>
-      {complete ? (
-        <button
-          type="button"
-          className="setup-connect-primary"
-          onClick={props.onConfirm}
-          {...busy(state.pending.chat)}
-        >
-          {t("chat.confirm")}
-        </button>
-      ) : (
-        <button type="button" className="setup-connect-waiting" disabled aria-disabled="true">
-          {t("chat.confirm")}
-        </button>
-      )}
-    </div>
-  );
-}
-
 function Alert({ props, id }: { props: SetupConnectionsViewProps; id: CheckId }) {
   const key = props.state.alerts[id];
   return key ? (
@@ -335,7 +279,18 @@ function FormBox({
             <span className="setup-connect-wait">{form.wait}</span>
           </>
         ) : null}
-        {action === "stage2" ? <Stage2 props={props} t={t} /> : null}
+        {action === "stage2" ? (
+          <BotCodeBox
+            locale={props.locale}
+            channel={props.state.stage2!.channel}
+            interactionsUrl={props.state.stage2!.interactionsUrl}
+            code={props.state.fields.code}
+            busy={props.state.pending.chat}
+            onCode={(value) => props.onField("code", value)}
+            onConfirm={props.onConfirm}
+            onCopy={props.onCopy}
+          />
+        ) : null}
         {action === "result" ? (
           <span role="status" className="setup-connect-result">
             {form.result}
