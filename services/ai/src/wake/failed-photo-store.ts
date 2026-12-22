@@ -21,6 +21,13 @@ export interface FailedPhotoStore {
   deleteExpired(now: Date): Promise<number>;
   /** Links the kept photos of a challenge to the fault they belong to; returns how many. */
   attachFault(userId: string, challengeId: string, faultId: string): Promise<number>;
+  /**
+   * Links the user's photos that have no fault yet and were kept within `withinMs` of `at` to the
+   * fault; returns how many.
+   */
+  attachFaultNear(userId: string, faultId: string, at: Date, withinMs: number): Promise<number>;
+  /** Every user with a kept photo, for the consent sweep. */
+  userIds(): Promise<string[]>;
   /** Removes the photos of a fault that is final; returns how many. */
   deleteForFault(userId: string, faultId: string): Promise<number>;
   /** Removes every photo of one user (consent revoked); returns how many. */
@@ -47,6 +54,27 @@ export class InMemoryFailedPhotoStore implements FailedPhotoStore {
       }
     }
     return n;
+  }
+
+  async attachFaultNear(
+    userId: string,
+    faultId: string,
+    at: Date,
+    withinMs: number,
+  ): Promise<number> {
+    let n = 0;
+    for (const p of this.rows.values()) {
+      const near = Math.abs(p.keptAt.getTime() - at.getTime()) <= withinMs;
+      if (p.userId === userId && p.faultId === undefined && near) {
+        p.faultId = faultId;
+        n += 1;
+      }
+    }
+    return n;
+  }
+
+  async userIds(): Promise<string[]> {
+    return [...new Set([...this.rows.values()].map((p) => p.userId))];
   }
 
   async deleteForFault(userId: string, faultId: string): Promise<number> {

@@ -109,6 +109,8 @@ declare module "fastify" {
   interface FastifyInstance {
     /** Internal access to the key service; `resolve` returns a decrypted key and must never reach a response. */
     llmKeys: LlmKeyService;
+    /** The wake photo flow, for the event and timer wiring of the deployed service. */
+    wakePhotos: WakeService;
   }
 }
 /** Largest accepted photo request body (base64 text), 10 MiB. */
@@ -489,6 +491,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     ...(deps.hasVisionModel ? { hasVision: deps.hasVisionModel } : {}),
     warn: (fields, message) => app.log.warn(fields, message),
   });
+  app.decorate("wakePhotos", wake);
   const WAKE_STATUS = {
     consent_required: 403,
     not_found: 404,
