@@ -22,6 +22,8 @@ const app = await createApp(config, {
   // Check-ins are still in memory, so nothing before this start can be judged as missed.
   checkinsHeldSince: new Date(),
   readSettings: createSettingsReader(identityUrl),
+  // The jobs skip a user whose settings cannot be read, rather than act on defaults.
+  readJobSettings: createSettingsReader(identityUrl, fetch, { strict: true }),
   publishActionItems: createActionItemPublisher(notifyUrl),
   publish: (event: EventEnvelope) => {
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event));

@@ -152,6 +152,11 @@ export type ScheduleDeps = ServiceDeps & {
   now?: () => Date;
   /** Reads the user's settings (identity `GET /settings` in production). */
   readSettings?: (userId: string) => Promise<Record<string, unknown>>;
+  /**
+   * The reader of the jobs: it throws when the settings cannot be read, so the user is skipped.
+   * Without it the jobs use `readSettings`.
+   */
+  readJobSettings?: (userId: string) => Promise<Record<string, unknown>>;
   /** Announces events on the bus; a no-op without NATS. */
   publish?: (event: EventEnvelope) => void | Promise<void>;
   /** How long a carry-over question stays open; defaults to 24 hours (ADR pending for a setting). */
@@ -203,6 +208,8 @@ export type ScheduleDeps = ServiceDeps & {
 
 declare module "fastify" {
   interface FastifyInstance {
+    /** False without a wake photo sender; the wake timer is then left off. */
+    sendsWakePhotoRequests: boolean;
     /** Consumer of `onboarding.step_completed`; wired to NATS by main.ts and the dev runner. */
     onOnboardingStepCompleted: (event: EventEnvelope) => Promise<void>;
     /** Publishes each user's late-task action items; the caller passes `now`. */
@@ -270,11 +277,15 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const routineDefs = deps.routineDefStore ?? createMemoryRoutineDefStore();
   const baseSettings = deps.readSettings ?? defaultReader;
   /** The routines a user edited are laid over their settings (`routine.commit.<routine>` etc.). */
-  const readSettings = async (userId: string): Promise<Record<string, unknown>> => {
-    const base = await baseSettings(userId);
-    await deps.routinePersistence?.load(userId);
-    return overlayRoutineSettings(base, routineDefs.list(userId), now());
-  };
+  const withRoutines =
+    (read: (userId: string) => Promise<Record<string, unknown>>) =>
+    async (userId: string): Promise<Record<string, unknown>> => {
+      const base = await read(userId);
+      await deps.routinePersistence?.load(userId);
+      return overlayRoutineSettings(base, routineDefs.list(userId), now());
+    };
+  const readSettings = withRoutines(baseSettings);
+  const readJobSettings = deps.readJobSettings ? withRoutines(deps.readJobSettings) : readSettings;
   const ledgers = deps.ledgerStore ?? createMemoryLedgerStore();
   const plan: PlanDeps = {
     store: deps.planStore ?? createMemoryPlanStore(),
@@ -404,7 +415,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const dayEndQueue = oneAtATime();
   const dayEnd = (at: Date) =>
     dayEndQueue(() =>
-      runDayEndJob({ ...plan, now: () => at }, readSettings, {
+      runDayEndJob({ ...plan, now: () => at }, readJobSettings, {
         askExpiryMs: deps.carryOverAskExpiryMs,
       }),
     );
@@ -755,7 +766,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
 
   const publishActionItems = async (userId: string, at: Date) => {
     if (!deps.publishActionItems) return;
-    const raw = await readSettings(userId);
+    const raw = await readJobSettings(userId);
     const date = todayOf(at, zoneSetting(raw["calendar.time_zone"]));
     const blocks = buildDayBlocks(
       dayBlocksDeps(),
@@ -1123,7 +1134,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     },
   };
   const sleepQueue = oneAtATime();
-  const sleepJob = (at: Date) => sleepQueue(() => runSleepJob(sleepDeps, at));
+  const jobSleepDeps = { ...sleepDeps, readSettings: readJobSettings };
+  const sleepJob = (at: Date) => sleepQueue(() => runSleepJob(jobSleepDeps, at));
   app.decorate("runSleepJob", sleepJob);
   app.post("/jobs/sleep", async () => ({ ok: true, data: await sleepJob(now()) }));
   /** Web activity report; after bedtime it sets the soft `late_night` label and sends one reminder. */
@@ -1133,7 +1145,16 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const atRaw = (req.body as { at?: string } | null)?.at;
     const at = atRaw ? new Date(atRaw) : now();
     if (Number.isNaN(at.getTime())) return fail(reply, 400, "schedule.invalid_request");
-    return { ok: true, data: await sleepQueue(() => recordWebActivity(sleepDeps, userId, at)) };
+    const data = await sleepQueue(async () => {
+      // Activity is not judged on default settings.
+      const readable = await readJobSettings(userId).then(
+        () => true,
+        () => false,
+      );
+      if (!readable) return { labelled: false, label: null, quickReasons: [] };
+      return recordWebActivity(jobSleepDeps, userId, at);
+    });
+    return { ok: true, data };
   });
   app.get("/sleep/night", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1154,8 +1175,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     ...(deps.checkinsHeldSince ? { checkinsHeldSince: deps.checkinsHeldSince } : {}),
     readSettings: readSettings as (userId: string) => Promise<Record<string, unknown>>,
   };
+  const jobRoutineDeps = { ...routineDeps, readSettings: readJobSettings };
   const taperDeps = {
-    ...routineDeps,
+    ...jobRoutineDeps,
     habits: deps.habitStore ?? createMemoryHabitStore(),
     ...(deps.taperAskExpiryMs ? { askExpiryMs: deps.taperAskExpiryMs } : {}),
   };
@@ -1182,8 +1204,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const routineQueue = oneAtATime();
   const runRoutines = (at: Date) =>
     routineQueue(async () => {
-      const reminders = await runRoutineReminderJob(routineDeps, at);
-      const missed = await runMissedCheckinsJob(routineDeps, at);
+      const reminders = await runRoutineReminderJob(jobRoutineDeps, at);
+      const missed = await runMissedCheckinsJob(jobRoutineDeps, at);
       return { ...reminders, failed: [...new Set([...reminders.failed, ...missed.failed])] };
     });
   app.decorate("runRoutineJob", runRoutines);
@@ -1196,11 +1218,14 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (typeof b.routineId !== "string" || !/^[a-z][a-z0-9_]{0,39}$/.test(b.routineId)) {
       return fail(reply, 400, "schedule.invalid_request");
     }
+    // The time of the press, not of the turn in the queue.
+    const at = now();
+    const routineId = b.routineId;
     try {
       return {
         ok: true,
         data: await routineQueue(() =>
-          recordRoutineCheckin(routineDeps, userId, b.routineId as string, now()),
+          recordRoutineCheckin(routineDeps, userId, routineId, at, jobRoutineDeps),
         ),
       };
     } catch {
@@ -1403,7 +1428,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     },
   };
   const wakeQueue = oneAtATime();
-  const wakeJob = (at: Date) => wakeQueue(() => runWakeJob(wakeDeps, at));
+  const jobWakeDeps = { ...wakeDeps, readSettings: readJobSettings as WakeDeps["readSettings"] };
+  const wakeJob = (at: Date) => wakeQueue(() => runWakeJob(jobWakeDeps, at));
+  app.decorate("sendsWakePhotoRequests", deps.sendPhotoRequest !== undefined);
   app.decorate("runWakeJob", wakeJob);
   app.post("/jobs/wake", async () => ({ ok: true, data: await wakeJob(now()) }));
   /** Today's recorded wake for the web card (MW-163). */
@@ -1448,7 +1475,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     // week.closed first; the review only follows weeks whose week.closed was announced.
     const atPlan = { ...plan, now: () => at };
     const boundary = await runWeekBoundary(atPlan);
-    const review = await runReviewJob(atPlan, readSettings);
+    const review = await runReviewJob(atPlan, readJobSettings);
     return { boundary, review };
   };
   /** Users reviewed by the scheduled run whose tapering review has not succeeded yet. */

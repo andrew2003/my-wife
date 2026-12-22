@@ -12,8 +12,6 @@ import { createMemoryWakeStore } from "../src/wake";
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const H = { "x-user-id": "u1" };
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 
 // Monday 2026-12-21, user zone UTC+7.
 const at = (iso: string) => new Date(iso);
@@ -53,6 +51,12 @@ async function setup(extra: ScheduleDeps = {}, settings: Record<string, unknown>
 }
 type Ctx = Awaited<ReturnType<typeof setup>>;
 
+/** Moves the clock to `iso` without simulating the time between, then lets the jobs tick. */
+const tickAt = async (iso: string) => {
+  vi.setSystemTime(at(iso));
+  await vi.advanceTimersByTimeAsync(2 * MINUTE);
+};
+
 const week = (ctx: Ctx, firstDay = "2026-12-21") => ctx.post("/weeks", { firstDay });
 const approvedWeek = async (ctx: Ctx) =>
   ctx.post(`/weeks/${(await week(ctx)).data.week.id}/approve`, {});
@@ -75,6 +79,7 @@ const CASES: Array<{
   job: string;
   from: string;
   span: number;
+  deps?: ScheduleDeps;
   arrange: (ctx: Ctx) => Promise<unknown>;
   count: (ctx: Ctx) => number;
 }> = [
@@ -97,6 +102,7 @@ const CASES: Array<{
     from: "2026-12-20T22:59:00Z",
     span: 5 * MINUTE,
     arrange: (c) => week(c),
+    deps: { sendPhotoRequest: async () => undefined },
     count: (c) => c.ofType("routine.wake_challenge_sent").length,
   },
   {
@@ -134,9 +140,9 @@ const CASES: Array<{
 ];
 
 describe("jobs run on their own once started", () => {
-  it.each(CASES)("$job", async ({ from, span, arrange, count }) => {
+  it.each(CASES)("$job", async ({ from, span, deps, arrange, count }) => {
     vi.setSystemTime(at(from));
-    const ctx = await setup();
+    const ctx = await setup(deps);
     await arrange(ctx);
     expect(count(ctx)).toBe(0);
     ctx.start();
@@ -152,7 +158,9 @@ describe("jobs run on their own once started", () => {
     const ctx = await setup();
     await approvedWeek(ctx);
     ctx.start();
-    await vi.advanceTimersByTimeAsync(2 * DAY);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(ctx.ofType("review.ready")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
     expect(ctx.ofType("review.ready")).toHaveLength(1);
   });
 
@@ -168,7 +176,7 @@ describe("jobs run on their own once started", () => {
   });
 
   it("proposes a lower routine level with the weekly review, not on every tick", async () => {
-    vi.setSystemTime(at("2026-12-27T23:00:00Z"));
+    vi.setSystemTime(at("2026-12-27T23:50:00Z"));
     const ctx = await setup({}, { "routine.habit_stable_days": 3 });
     await approvedWeek(ctx);
     for (const date of ["2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28"]) {
@@ -176,9 +184,9 @@ describe("jobs run on their own once started", () => {
     }
     ctx.start();
     // Monday morning: the streak is stable, but the review is not due yet.
-    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
     expect(ctx.ofType("ask.routine_checkin")).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(DAY);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
     expect(ctx.ofType("review.ready")).toHaveLength(1);
     expect(ctx.ofType("ask.routine_checkin")).toHaveLength(1);
   });
@@ -266,7 +274,7 @@ describe("missed check-ins when check-ins are held in memory", () => {
     const ctx = await setup({ checkinsHeldSince: new Date() }, commit);
     await week(ctx);
     ctx.start();
-    await vi.advanceTimersByTimeAsync(3 * HOUR);
+    await tickAt("2026-12-21T06:09:00Z");
     expect(missed(ctx)).toHaveLength(0);
   });
 
@@ -275,9 +283,150 @@ describe("missed check-ins when check-ins are held in memory", () => {
     const ctx = await setup({ checkinsHeldSince: new Date() }, commit);
     await week(ctx);
     ctx.start();
-    // To 14:00 local on Tuesday, past the lunch window and its grace.
-    await vi.advanceTimersByTimeAsync(25 * HOUR + 30 * MINUTE);
+    // Tuesday before lunch, then past the lunch window and its grace.
+    await tickAt("2026-12-22T04:58:00Z");
+    await tickAt("2026-12-22T06:09:00Z");
     expect(lunch(ctx)).toBe(1);
     expect(missed(ctx).every((e) => e.id.endsWith("2026-12-22"))).toBe(true);
+  });
+});
+
+describe("a queued button check-in", () => {
+  it("keeps the time the button was pressed", async () => {
+    // 12:59 local, inside the lunch window.
+    vi.setSystemTime(at("2026-12-21T05:59:00Z"));
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => (release = resolve));
+    const events: EventEnvelope[] = [];
+    const routineStore = createMemoryRoutineStore();
+    const ctx = await setup(
+      {
+        routineStore,
+        publish: async (e: EventEnvelope) => {
+          if (e.type === "routine.reminder_due") await blocked;
+          events.push(e);
+        },
+      },
+      { "routine.meals.level": "commit", "routine.wake_grace_minutes": 10 },
+    );
+    await week(ctx);
+    const job = ctx.app.runRoutineJob(new Date());
+    const press = ctx.post("/routines/checkins", { routineId: "lunch" });
+    // Let the request reach its handler and queue up behind the job.
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    // The publish finishes only after the check-in deadline.
+    vi.setSystemTime(at("2026-12-21T06:30:00Z"));
+    release();
+    await Promise.all([job, press]);
+    expect(routineStore.getCheckin("u1", "lunch", "2026-12-21")).toBe("2026-12-21T05:59:00.000Z");
+    expect(
+      events.filter((e) => e.type === "routine.late_detected" && e.id.includes("-lunch-")),
+    ).toHaveLength(0);
+  });
+});
+
+describe("without a wake photo sender", () => {
+  it("leaves the wake job off, so no unsent challenge counts against the day", async () => {
+    vi.setSystemTime(at("2026-12-20T22:59:00Z"));
+    const wakeStore = createMemoryWakeStore();
+    const ctx = await setup({ wakeStore });
+    await week(ctx);
+    ctx.start();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(ctx.ofType("routine.wake_challenge_sent")).toHaveLength(0);
+    expect(wakeStore.forDay("u1", "2026-12-21")).toBeUndefined();
+  });
+});
+
+describe("when the settings cannot be read", () => {
+  const unreachable: ScheduleDeps = {
+    readJobSettings: async () => {
+      throw new Error("identity unreachable");
+    },
+    sendPhotoRequest: async () => undefined,
+    publishActionItems: vi.fn(async () => undefined),
+  };
+  const commit = { "routine.meals.level": "commit", "routine.wake_grace_minutes": 10 };
+
+  it.each(CASES.filter((c) => !["session end", "special mode end"].includes(c.job)))(
+    "$job: the user is skipped",
+    async ({ from, span, arrange, count, job }) => {
+      vi.setSystemTime(at(from));
+      const ctx = await setup(unreachable);
+      await arrange(ctx);
+      ctx.start();
+      await vi.advanceTimersByTimeAsync(span);
+      // Closing a week needs no settings.
+      expect(count(ctx)).toBe(job === "week close" ? 1 : 0);
+      expect(ctx.ofType("review.ready")).toHaveLength(0);
+    },
+  );
+
+  it("publishes no action items and judges no routine", async () => {
+    vi.setSystemTime(at("2026-12-21T06:09:00Z"));
+    const publishActionItems = vi.fn(async () => undefined);
+    const ctx = await setup({ ...unreachable, publishActionItems }, commit);
+    await week(ctx);
+    await task(ctx, "2026-12-21");
+    publishActionItems.mockClear();
+    ctx.start();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(publishActionItems).not.toHaveBeenCalled();
+    expect(ctx.events.filter((e) => e.type.startsWith("routine."))).toEqual([]);
+  });
+
+  it("records a late check-in without judging it", async () => {
+    vi.setSystemTime(at("2026-12-21T06:30:00Z"));
+    const routineStore = createMemoryRoutineStore();
+    const ctx = await setup({ ...unreachable, routineStore }, commit);
+    const res = await ctx.post("/routines/checkins", { routineId: "lunch" });
+    expect(res.data).toEqual({ recorded: true });
+    expect(routineStore.getCheckin("u1", "lunch", "2026-12-21")).toBeDefined();
+    expect(ctx.ofType("routine.late_detected")).toHaveLength(0);
+  });
+
+  it("accepts web activity without labelling or reminding", async () => {
+    vi.setSystemTime(at("2026-12-21T16:30:00Z"));
+    const ctx = await setup(unreachable);
+    const res = await ctx.post("/sleep/activity", {});
+    expect(res).toEqual({ ok: true, data: { labelled: false, label: null, quickReasons: [] } });
+    expect(ctx.events).toEqual([]);
+  });
+});
+
+describe("raising a routine to commit after today's window", () => {
+  const settings = { "routine.wake_grace_minutes": 10 };
+  const lunchMissed = (ctx: Ctx) =>
+    ctx.ofType("routine.late_detected").filter((e) => e.id.includes("-lunch-"));
+  /** The service has been up since the day before; it is 14:00 local, lunch ended at 13:00. */
+  const afterLunch = async (values: Record<string, unknown>) => {
+    vi.setSystemTime(at("2026-12-21T07:00:00Z"));
+    const ctx = await setup({ checkinsHeldSince: at("2026-12-19T00:00:00Z") }, values);
+    await week(ctx);
+    ctx.start();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    return ctx;
+  };
+
+  it("on the routines screen emits no miss for today", async () => {
+    const ctx = await afterLunch(settings);
+    await ctx.post("/routines/level-changes", { routineId: "lunch", from: "track", to: "commit" });
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(lunchMissed(ctx)).toHaveLength(0);
+  });
+
+  it("in the settings emits no miss for today", async () => {
+    const values: Record<string, unknown> = { ...settings };
+    vi.setSystemTime(at("2026-12-21T07:00:00Z"));
+    const ctx = await setup({
+      checkinsHeldSince: at("2026-12-19T00:00:00Z"),
+      readSettings: async () => ({ ...SETTINGS_VALUES, ...values }),
+    });
+    await week(ctx);
+    ctx.start();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    values["routine.meals.level"] = "commit";
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(lunchMissed(ctx)).toHaveLength(0);
   });
 });

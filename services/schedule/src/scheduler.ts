@@ -13,13 +13,21 @@ interface Job {
   name: string;
   everyMs: number;
   run: (app: FastifyInstance, now: Date) => Promise<{ failed: string[] }>;
+  /** Absent means always. */
+  enabled?: (app: FastifyInstance) => boolean;
 }
 
 const JOBS: readonly Job[] = [
   { name: "action-items", everyMs: MINUTE_TICK_MS, run: (a, t) => a.runActionItemJob(t) },
   { name: "session-end", everyMs: SESSION_END_TICK_MS, run: (a, t) => a.runSessionJob(t) },
   { name: "sleep", everyMs: MINUTE_TICK_MS, run: (a, t) => a.runSleepJob(t) },
-  { name: "wake", everyMs: MINUTE_TICK_MS, run: (a, t) => a.runWakeJob(t) },
+  {
+    name: "wake",
+    everyMs: MINUTE_TICK_MS,
+    run: (a, t) => a.runWakeJob(t),
+    // A challenge nobody received would count against the day.
+    enabled: (a) => a.sendsWakePhotoRequests,
+  },
   { name: "routines", everyMs: MINUTE_TICK_MS, run: (a, t) => a.runRoutineJob(t) },
   { name: "day-end", everyMs: MINUTE_TICK_MS, run: (a, t) => a.runDayEndJob(t) },
   { name: "week-boundary", everyMs: MINUTE_TICK_MS, run: (a, t) => a.runWeekBoundaryJob(t) },
@@ -34,7 +42,12 @@ export function startScheduledJobs(
   app: FastifyInstance,
   now: () => Date = () => new Date(),
 ): () => void {
-  const timers = JOBS.map((job) => {
+  const jobs = JOBS.filter((job) => {
+    const on = job.enabled?.(app) ?? true;
+    if (!on) app.log.warn({ job: job.name }, "scheduled job is off: its sender is not wired");
+    return on;
+  });
+  const timers = jobs.map((job) => {
     let running = false;
     return setInterval(() => {
       if (running) return;

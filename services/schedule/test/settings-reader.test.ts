@@ -18,4 +18,15 @@ describe("createSettingsReader", () => {
     const fetchFn = (async () => new Response("", { status: 500 })) as unknown as typeof fetch;
     expect(await createSettingsReader("http://identity", fetchFn)("u1")).toEqual({});
   });
+
+  it.each([
+    ["an error status", async () => new Response("", { status: 500 })],
+    ["a network failure", async () => Promise.reject(new Error("down"))],
+    ["a body without values", async () => new Response(JSON.stringify({ ok: false }))],
+  ])("throws on %s when the caller must not act on defaults", async (_name, impl) => {
+    const read = createSettingsReader("http://identity", impl as unknown as typeof fetch, {
+      strict: true,
+    });
+    await expect(read("u1")).rejects.toThrow("schedule.settings_unavailable");
+  });
 });
