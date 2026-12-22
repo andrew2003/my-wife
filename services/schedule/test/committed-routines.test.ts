@@ -245,15 +245,21 @@ describe("lowering a committed routine", () => {
   });
 
   it("ends the cancellation once a different level is saved", async () => {
-    const settings: Record<string, unknown> = { ...DINNER, "routine.dinner.level": "track" };
-    const { app } = await setup(settings, "2026-11-25T03:00:00.000Z");
+    const { app } = await setup(DINNER, "2026-11-25T03:00:00.000Z");
+    const save = (from: string, to: string) =>
+      app.inject({
+        method: "POST",
+        url: "/routines/level-changes",
+        headers: H,
+        payload: { routineId: "dinner", from, to },
+      });
     await lower(app);
     await app.inject({ method: "DELETE", url: "/routines/level-changes/dinner", headers: H });
-    settings["routine.dinner.level"] = "remind";
-    expect((await dinner(app)).level).toBe("remind");
-    expect((await dinner(app, NEXT_WEEK)).level).toBe("remind");
-    settings["routine.dinner.level"] = "commit";
+    await save("commit", "remind");
     expect((await dinner(app)).level).toBe("commit");
+    expect((await dinner(app, NEXT_WEEK)).level).toBe("remind");
+    await save("commit", "commit");
+    expect((await dinner(app, NEXT_WEEK)).level).toBe("commit");
   });
 
   it("answers 404 when there is nothing to cancel", async () => {

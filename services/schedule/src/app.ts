@@ -1279,9 +1279,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
-    // A starter's level lives in the settings; the stored one is only what it was seeded with.
-    const saved = buildStarterRoutines(raw).find((r) => r.id === id)?.level ?? def.level;
-    const level = effectiveLevel(routineDeps.store, userId, { ...def, level: saved }, at);
+    const level = effectiveLevel(routineDeps.store, userId, def, at);
     if (level !== "commit") {
       if (isStarter(def)) routineDefs.put({ ...def, deleteFrom: at.toISOString() });
       else routineDefs.remove(userId, id);
@@ -1319,6 +1317,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     ) {
       return fail(reply, 400, "schedule.invalid_request");
     }
+    ensureRoutineDefs(routineDefs, userId, await routineDeps.readSettings(userId));
     const held = routineDefs.get(userId, b.routineId);
     if (held && isDeleted(held, now())) return fail(reply, 404, "schedule.routine_not_found");
     try {
@@ -1334,7 +1333,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         routineDefs.put({
           ...kept,
           ...(deleteFrom && to.data === "off" ? { deleteFrom } : {}),
-          ...(held.kind === "custom" ? { level: to.data } : {}),
+          level: to.data,
         });
       }
       return { ok: true, data: { change } };
