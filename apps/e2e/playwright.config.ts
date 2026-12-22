@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 import {
   CAMERA_DELEGATE,
@@ -14,6 +16,11 @@ import { e2eServerEnv } from "./support/server-env";
 const root = new URL("../..", import.meta.url).pathname;
 // Set once; the test workers inherit it, so they know the server's day.
 process.env.E2E_CLOCK_START ||= e2eClockStart(new Date());
+// A new file per run: the developer's `.demo/demo-state.json` is neither read nor written.
+process.env.E2E_DEMO_STATE_FILE ||= join(
+  tmpdir(),
+  `mywife-e2e-demo-state-${process.pid}-${Date.now()}.json`,
+);
 
 export default defineConfig({
   testDir: "./tests",
@@ -59,6 +66,7 @@ export default defineConfig({
       timeout: 60_000,
       env: e2eServerEnv(process.env, {
         DATABASE_URL,
+        DEMO_STATE_FILE: process.env.E2E_DEMO_STATE_FILE,
         DEMO_CLOCK_START: process.env.E2E_CLOCK_START,
         NATS_SUBJECT_PREFIX,
         LOG_LEVEL: "warn",

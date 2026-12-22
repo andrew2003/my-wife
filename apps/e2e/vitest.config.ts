@@ -15,6 +15,7 @@ export default defineConfig({
       "tests/onboarding-extended.spec.ts",
       "support/server-env.test.ts",
       "support/e2e-clock.test.ts",
+      "support/demo-state-file.test.ts",
     ],
     maxWorkers: 1,
     fileParallelism: false,

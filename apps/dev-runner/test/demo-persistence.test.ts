@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "@my-wife/identity";
 import {
+  buildDemoState,
   createDemoWorld,
+  DEMO_USER_ID,
   createFileDemoStateStore,
   ensureDemoState,
   resetDemoState,
@@ -43,6 +45,26 @@ describe("demo state persistence", () => {
     expect(restored).toEqual(first);
     expect(world.state).toEqual(first);
     expect((await store.findUserById(first.user.id))?.state).toBe("active");
+  });
+
+  it("adds the settings an older saved state lacks and keeps the ones it has (#1398)", async () => {
+    const file = tmpFile();
+    const persistence = createFileDemoStateStore(file);
+    const old = buildDemoState(T1);
+    delete old.settings["sync.calendar_providers"];
+    delete old.settings["sync.calendar_content"];
+    old.settings["notify.evening_digest_time"] = "22:15";
+    await persistence.save(old);
+
+    const store = createMemoryStore();
+    const state = await ensureDemoState({ store, world: createDemoWorld(persistence), now: T2 });
+
+    const overrides = await store.getSettingOverrides(DEMO_USER_ID);
+    expect(overrides["sync.calendar_providers"]).toEqual(["google", "apple"]);
+    expect(overrides["sync.calendar_content"]).toBeDefined();
+    expect(overrides["notify.evening_digest_time"]).toBe("22:15");
+    expect(state.cycle).toEqual(old.cycle);
+    expect((await persistence.load())?.settings).toEqual(state.settings);
   });
 
   it("builds a fresh state when nothing is persisted", async () => {

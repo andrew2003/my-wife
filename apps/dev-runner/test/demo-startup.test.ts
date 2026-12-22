@@ -3,16 +3,31 @@
  * whole seed, on ports the OS picks and without NATS or Redis.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "vitest";
+import { buildDemoState } from "../src/demo-state";
 
 const PACKAGE_DIR = new URL("..", import.meta.url).pathname;
 const START_TIMEOUT_MS = 60_000;
 
+function freshStateFile(): string {
+  return join(mkdtempSync(join(tmpdir(), "demo-startup-")), "state.json");
+}
+
+/** A state file as written before the demo had calendar settings (#1398). */
+function oldStateFile(): string {
+  const state = buildDemoState(new Date("2026-11-20T02:00:00Z"));
+  delete state.settings["sync.calendar_providers"];
+  delete state.settings["sync.calendar_content"];
+  const file = freshStateFile();
+  writeFileSync(file, JSON.stringify(state), "utf8");
+  return file;
+}
+
 /** Starts the dev runner and resolves once it is up; rejects with its output when it exits. */
-function startsDemo(clock: Record<string, string>): Promise<void> {
+function startsDemo(clock: Record<string, string>, stateFile = freshStateFile()): Promise<void> {
   const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
     cwd: PACKAGE_DIR,
     env: {
@@ -21,7 +36,7 @@ function startsDemo(clock: Record<string, string>): Promise<void> {
       DEMO_LOGIN: "1",
       WEB_URL: "http://localhost:3000",
       LOG_LEVEL: "silent",
-      DEMO_STATE_FILE: join(mkdtempSync(join(tmpdir(), "demo-startup-")), "state.json"),
+      DEMO_STATE_FILE: stateFile,
       DEV_RUNNER_EPHEMERAL_PORTS: "1",
       DEV_RUNNER_NO_NATS: "1",
       DEV_RUNNER_NO_REDIS: "1",
@@ -76,6 +91,15 @@ describe("demo start at any time of day", () => {
     "starts on a running clock that begins just after midnight",
     async () => {
       await startsDemo({ DEMO_CLOCK_START: "2026-11-27T17:18:00Z" });
+    },
+    START_TIMEOUT_MS + 10_000,
+  );
+
+  it(
+    "starts on a state saved before the calendar settings and seeds the demo calendar",
+    async () => {
+      // The runner exits with `provider_not_chosen` when the calendar cannot be seeded.
+      await startsDemo({ DEMO_NOW: "2026-11-27T02:35:00Z" }, oldStateFile());
     },
     START_TIMEOUT_MS + 10_000,
   );

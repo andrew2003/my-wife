@@ -102,7 +102,9 @@ Use `localhost`, not `127.0.0.1`, in the browser: the session cookie is set for 
 `pnpm demo:reset` writes the demo state (cycle, ten schedule blocks, two routines, channel links)
 to `.demo/demo-state.json` (override with `DEMO_STATE_FILE`; the folder is ignored by git). The
 runner restores that file at startup, so a restart keeps the same cycle, blocks and routines; without
-the file it builds a fresh state. The demo user and its session live in the runner's memory store and
+the file it builds a fresh state. Demo settings added since the file was saved are filled in; run
+`pnpm demo:reset` to rebuild it completely. The end-to-end suite uses a new temporary state file for
+each run and never touches yours. The demo user and its session live in the runner's memory store and
 are rewritten at every start. Stop steps 3 and 4 with Ctrl+C. Set `WEB_URL` if the web app runs on
 another origin.
 
