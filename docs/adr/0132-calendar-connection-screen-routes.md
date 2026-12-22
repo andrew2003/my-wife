@@ -31,3 +31,5 @@ Additions to `packages/contracts/src/sync/api.ts`:
 
 - Breaking: the status answer has two new required fields, and the reconciliation and "sync now" answers have new shapes. No web code read the last two.
 - The user's time zone and week start reach the table through an optional coordinator port; the deployed wiring of `sync` (MW-573) must supply it, else the registry defaults apply.
+- "Sync now" for one provider reads the other chosen providers again without writing, so the table never compares their old result with a newer web. Their action items stay as their last sync left them.
+- The set of action items is not sent while a chosen, connected provider has not been synced since the service started, because `notify` would close its problem and announce it a second time.

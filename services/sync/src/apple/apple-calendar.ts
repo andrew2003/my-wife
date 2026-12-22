@@ -255,8 +255,8 @@ export class AppleCalendarProvider implements ProviderCalendar {
   }
 
   /** Reads the dedicated calendar back; unlike a push, an unusable link is an error. */
-  verify(userId: string, items: CalendarItem[], now: Date) {
-    return this.run(userId, now, (s) => s.verify(userId, items, now), true);
+  verify(userId: string, items: CalendarItem[], now: Date, opts: { readOnly?: boolean } = {}) {
+    return this.run(userId, now, (s) => s.verify(userId, items, now), true, opts.readOnly);
   }
 
   private async run<T = void>(
@@ -264,6 +264,7 @@ export class AppleCalendarProvider implements ProviderCalendar {
     now: Date,
     op: (s: CalendarSyncService) => Promise<T>,
     strict = false,
+    readOnly = false,
   ): Promise<T> {
     const unusable = () => {
       if (strict) throw new Error("calendar_not_linked");
@@ -282,7 +283,7 @@ export class AppleCalendarProvider implements ProviderCalendar {
       maskedTitle: this.deps.maskedTitle,
     });
     try {
-      if (!this.ready.has(userId)) {
+      if (!readOnly && !this.ready.has(userId)) {
         await client.ensureCalendar();
         this.ready.add(userId);
       }

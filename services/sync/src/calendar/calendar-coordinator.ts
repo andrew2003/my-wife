@@ -161,9 +161,22 @@ export class CalendarCoordinator {
     return [...open, ...missing];
   }
 
+  /** A chosen, connected provider that no sync has looked at since this process started. */
+  private async hasUnchecked(userId: string): Promise<boolean> {
+    const rows = this.reports.get(userId)?.providers;
+    for (const p of await this.deps.chosen(userId)) {
+      if (!this.deps.providers[p] || rows?.[p]) continue;
+      if (await this.deps.connected?.(userId, p)) return true;
+    }
+    return false;
+  }
+
   /** Publishing never fails a sync; the next sync sends the complete set again. */
   private async publish(userId: string): Promise<void> {
     try {
+      // A set without an unchecked provider would make notify close its problem and open it
+      // again at the next sync, with a second message.
+      if (await this.hasUnchecked(userId)) return;
       await this.deps.publishActionItems?.(userId, await this.openActionItems(userId));
     } catch {
       // notify is unreachable; nothing is lost.
@@ -219,6 +232,15 @@ export class CalendarCoordinator {
       out.push(result);
     }
     this.compared.delete(userId);
+    // The others' last results belong to the web as it was then: read them again for the table.
+    if (provider) {
+      const table = { ...rows };
+      for (const name of chosen) {
+        if (name === provider || !this.deps.providers[name]) continue;
+        table[name] = await this.readRow(userId, name, items, now);
+      }
+      this.compared.set(userId, report(now, items, table, source, content));
+    }
     // An empty report would read as "in sync"; show nothing instead.
     if (Object.keys(rows).length === 0) this.reports.delete(userId);
     else this.reports.set(userId, report(now, items, rows, source, content));
@@ -231,19 +253,28 @@ export class CalendarCoordinator {
     const { source, content, items } = await this.schedule(userId, now);
     const rows: Partial<Record<CalendarProvider, ProviderReconciliation>> = {};
     for (const name of new Set(await this.deps.chosen(userId))) {
-      const target = this.deps.providers[name];
-      if (!target) continue;
-      try {
-        const found = await target.verify?.(userId, items, now);
-        rows[name] = found ? comparedRow(name, found) : failedRow(name);
-      } catch {
-        rows[name] = failedRow(name);
-      }
+      if (this.deps.providers[name]) rows[name] = await this.readRow(userId, name, items, now);
     }
     if (Object.keys(rows).length === 0) return undefined;
     const result = report(now, items, rows, source, content);
     this.compared.set(userId, result);
     return result;
+  }
+
+  /** One provider's row from reading alone. */
+  private async readRow(
+    userId: string,
+    name: CalendarProvider,
+    items: CalendarItem[],
+    now: Date,
+  ): Promise<ProviderReconciliation> {
+    try {
+      const target = this.deps.providers[name];
+      const found = await target?.verify?.(userId, items, now, { readOnly: true });
+      return found ? comparedRow(name, found) : failedRow(name);
+    } catch {
+      return failedRow(name);
+    }
   }
 
   private async schedule(userId: string, now: Date) {
@@ -259,8 +290,10 @@ export class CalendarCoordinator {
     const settings = (await this.deps.weekSettings?.(userId)) ?? DEFAULT_WEEK;
     const week = weekOf(new Date(found.at), settings);
     const providers: CalendarReconciliation["providers"] = {};
+    // A sync that was running during a disconnect may still have left a row behind.
+    const chosen = await this.deps.chosen(userId);
     for (const name of ["google", "apple"] as const) {
-      const row = found.providers[name];
+      const row = chosen.includes(name) ? found.providers[name] : undefined;
       if (!row) continue;
       providers[name] = {
         failed: row.failed,
@@ -273,12 +306,14 @@ export class CalendarCoordinator {
         inSync: row.inSync,
       };
     }
+    const shown = Object.values(providers);
+    if (shown.length === 0) return null;
     return {
       at: found.at,
       week: { firstDay: week.firstDay, lastDay: week.lastDay },
       web: kindWeek(found, undefined, week),
       providers,
-      inSync: found.inSync,
+      inSync: shown.every((r) => r.inSync),
     };
   }
 }

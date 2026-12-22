@@ -13,7 +13,13 @@ export interface ProviderCalendar {
    * Reads the provider's events and compares them with `items` (masked titles and the
    * horizon are the provider's concern). A provider without it cannot prove equality.
    */
-  verify?(userId: string, items: CalendarItem[], now: Date): Promise<ProviderVerification>;
+  verify?(
+    userId: string,
+    items: CalendarItem[],
+    now: Date,
+    /** `readOnly` forbids every write, also creating a missing calendar. */
+    opts?: { readOnly?: boolean },
+  ): Promise<ProviderVerification>;
 }
 
 export type CalendarProviderRouterDeps = {

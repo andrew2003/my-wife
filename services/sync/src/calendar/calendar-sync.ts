@@ -213,7 +213,22 @@ export class CalendarSyncService {
     for (const entry of await this.deps.map.list(userId)) {
       if (!wanted.has(entry.entityId)) await this.drop(userId, token, entry.entityId);
     }
+    await this.forgetAbsent(userId, token);
     for (const item of items) await this.apply(userId, token, item, now);
+  }
+
+  /**
+   * Forgets mappings whose event the calendar does not hold (deleted there, or another account
+   * or calendar is connected now), so the events are written again.
+   */
+  private async forgetAbsent(userId: string, token: string) {
+    if (!this.deps.client.listEvents) return;
+    const mapped = await this.deps.map.list(userId);
+    if (mapped.length === 0) return;
+    const held = new Set((await this.deps.client.listEvents(token)).map((e) => e.id));
+    for (const entry of mapped) {
+      if (!held.has(entry.externalId)) await this.deps.map.delete(userId, entry.entityId);
+    }
   }
 
   /**

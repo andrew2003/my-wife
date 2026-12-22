@@ -316,6 +316,13 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       error: { code, message: msg(code) },
     });
 
+    /** A code-like message, else the error's class: never provider text in a log. */
+    const logFailure = (e: unknown) => {
+      const known = e instanceof Error && /^[a-z][a-z0-9_]{0,60}$/.test(e.message);
+      const code = known ? e.message : e instanceof Error ? e.name : "unknown";
+      app.log.error({ code }, "calendar sync failed");
+    };
+
     // "Sync now": one provider or every chosen one; ignores the automatic interval.
     app.post("/sync/calendar/now", async (req, reply) => {
       const body = SyncCalendarNowRequestSchema.safeParse(req.body ?? {});
@@ -333,6 +340,7 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
         if (e instanceof Error && e.message === "provider_not_chosen") {
           return reply.code(409).send(failure(e.message));
         }
+        logFailure(e);
         return reply.code(502).send(failure("sync_failed"));
       }
     });
@@ -362,7 +370,8 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       try {
         const found = await coordinator.compare(user, now());
         return { ok: true, data: found ? await coordinator.view(user) : null };
-      } catch {
+      } catch (e) {
+        logFailure(e);
         return reply.code(502).send(failure("sync_failed"));
       }
     });
