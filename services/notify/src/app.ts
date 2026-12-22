@@ -33,6 +33,7 @@ import { optionLabel, renderMessage } from "./i18n";
 import { wakeButton, wakeButtonDay } from "./wake/wake-button";
 import type { ActionItemService } from "./action-items/action-item-service";
 import { calendarProblemMessage } from "./action-items/calendar-problem-message";
+import { createScheduleNotices, type NoticeSettings } from "./reminders/schedule-notices";
 import { suggestCommands } from "./commands/menu";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { markMessagedOnDelivery } from "./action-items/messaged-on-delivery";
@@ -75,6 +76,8 @@ export type NotifyDeps = ServiceDeps & {
   now?: () => Date;
   /** The user's profile language; without it, or when it fails, `UI_LANGUAGE` is used. */
   userLocale?: (userId: string) => Promise<Locale>;
+  /** Quiet hours, time zone and retries of routine and review messages; registry defaults without it. */
+  dispatchSettings?: { get(userId: string): Promise<NoticeSettings> };
 };
 
 const INBOX_MAX_PAGE = 100;
@@ -275,6 +278,24 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       return config.uiLanguage;
     }
   };
+  const notices = createScheduleNotices({
+    inbox,
+    now: deps.now ?? (() => new Date()),
+    locale: localeOf,
+    settings: deps.dispatchSettings,
+    channel: async (userId) => {
+      for (const bots of chatBots) {
+        if ((await bots.linkedChatId(userId)) === undefined) continue;
+        return bots === deps.discordBots ? "discord" : "telegram";
+      }
+      return undefined;
+    },
+    deliver: deliverToChat,
+    publish: deps.publish,
+    log: app.log,
+  });
+  app.decorate("onScheduleNotice", async (event: EventEnvelope) => notices.handle(event));
+  app.decorate("runNoticeRetries", async () => notices.runRetries());
   /**
    * `POST /channels/<kind>/test`: one message to that channel, at once even in quiet hours because
    * the user asked for it, and not retried because the user sees the outcome (ADR 0136).
@@ -833,5 +854,9 @@ declare module "fastify" {
     deliverOutbound: (userId: string, message: OutboundMessage) => Promise<void>;
     /** Consumer of `anomaly.resolved`; closes the pending chat question. Wired by main.ts. */
     onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
+    /** Consumer of `routine.reminder_due` and `review.ready`. Wired by main.ts. */
+    onScheduleNotice: (event: EventEnvelope) => Promise<void>;
+    /** Retries the routine and review messages a chat refused. */
+    runNoticeRetries: () => Promise<void>;
   }
 }

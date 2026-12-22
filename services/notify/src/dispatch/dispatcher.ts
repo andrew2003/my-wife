@@ -50,7 +50,7 @@ export interface InboxEntry {
 
 /** Facts learned after a message was added. */
 export type InboxEntryPatch = Pick<InboxEntry, "delivery" | "answer"> &
-  Partial<Pick<InboxEntry, "message">>;
+  Partial<Pick<InboxEntry, "message" | "pendingDigest">>;
 
 /** Every message of every class is recorded here, even if chat delivery fails. */
 export interface Inbox {
@@ -181,7 +181,10 @@ export interface Dispatcher {
    * the configured time; run it from a timer.
    */
   runDigests(userIds: readonly string[]): Promise<void>;
-  /** Retries every failed delivery that is due at `now()`; run it from a timer. */
+  /**
+   * Retries every failed delivery that is due at `now()`; run it from a timer. One that falls
+   * due in quiet hours, unless urgent or a wake-up, is held for a digest instead.
+   */
   runRetries(): Promise<void>;
 }
 
@@ -229,6 +232,12 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
   const retries = new Map<string, PendingRetry>();
   /** Local date of the last digest run, per user and kind. */
   const digestRuns = new Map<string, string>();
+
+  /** Only urgent and wake-up messages pass quiet hours. */
+  function heldByQuietHours(message: OutboundMessage, settings: DispatchSettings): boolean {
+    if (message.class === "urgent" || message.isWakeUp) return false;
+    return isInQuietHours(deps.now(), settings.quietHours, settings.timeZone);
+  }
 
   /** One delivery attempt; on failure schedules a retry or, when exhausted, announces it. */
   async function attempt(userId: string, message: OutboundMessage, made: number): Promise<void> {
@@ -301,16 +310,20 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     async runRetries() {
       const nowMs = deps.now().getTime();
       for (const retry of [...retries.values()]) {
-        if (retry.nextAt <= nowMs) await attempt(retry.userId, retry.message, retry.attempts);
+        if (retry.nextAt > nowMs) continue;
+        if (heldByQuietHours(retry.message, await deps.settings.get(retry.userId))) {
+          retries.delete(retry.message.id);
+          await deps.inbox.patch(retry.userId, retry.message.id, { pendingDigest: true });
+          continue;
+        }
+        await attempt(retry.userId, retry.message, retry.attempts);
       }
     },
 
     async send(userId, message) {
       const settings = await deps.settings.get(userId);
-      const quiet = isInQuietHours(deps.now(), settings.quietHours, settings.timeZone);
-      // Only urgent and wake-up messages pass quiet hours; digest-class messages always batch.
-      const passes = message.class === "urgent" || message.isWakeUp;
-      const deferred = message.class === "digest" || (quiet && !passes);
+      // Digest-class messages always batch.
+      const deferred = message.class === "digest" || heldByQuietHours(message, settings);
       await deps.inbox.add(userId, { message, pendingDigest: deferred });
       if (!deferred) {
         await attempt(userId, message, 0);

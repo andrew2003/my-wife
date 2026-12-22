@@ -106,12 +106,19 @@ const log = { warn: () => undefined, error: () => undefined };
 describe("durable JetStream consumer (#880)", () => {
   it("binds a durable explicit-ack consumer on a stream of the prefixed subjects", async () => {
     const { nats, calls } = fakeNats([]);
-    const handlers = { onAsk: vi.fn(), onAnomalyResolved: vi.fn() };
+    const handlers = { onAsk: vi.fn(), onAnomalyResolved: vi.fn(), onScheduleNotice: vi.fn() };
     await (
       await startNotifyConsumer({ nats, prefix: "feat/x.y", handlers, log })
     ).done;
     expect(calls.streams).toMatchObject([
-      { subjects: ["feat/x.y.ask.*", "feat/x.y.anomaly.resolved"] },
+      {
+        subjects: [
+          "feat/x.y.ask.*",
+          "feat/x.y.anomaly.resolved",
+          "feat/x.y.routine.reminder_due",
+          "feat/x.y.review.ready",
+        ],
+      },
     ]);
     expect(calls.streams[0]!.name).not.toMatch(/[.*>/\s]/);
     expect(calls.consumers).toMatchObject([
@@ -124,7 +131,7 @@ describe("durable JetStream consumer (#880)", () => {
 
   it("updates a stream that already exists with another configuration", async () => {
     const { nats, calls } = fakeNats([], { streamExists: true });
-    const handlers = { onAsk: vi.fn(), onAnomalyResolved: vi.fn() };
+    const handlers = { onAsk: vi.fn(), onAnomalyResolved: vi.fn(), onScheduleNotice: vi.fn() };
     await (
       await startNotifyConsumer({ nats, prefix: "", handlers, log })
     ).done;
@@ -157,6 +164,7 @@ describe("durable JetStream consumer (#880)", () => {
         throw new Error("boom");
       },
       onAnomalyResolved: vi.fn(),
+      onScheduleNotice: vi.fn(),
     };
     await (
       await startNotifyConsumer({ nats, prefix: "", handlers, log })

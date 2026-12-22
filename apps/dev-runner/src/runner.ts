@@ -327,6 +327,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       case "anomaly.resolved":
         jobs.push(to("notify", () => notifyApp?.onAnomalyResolved(event)));
         break;
+      case "routine.reminder_due":
+      case "review.ready":
+        jobs.push(to("notify", () => notifyApp?.onScheduleNotice(event)));
+        break;
     }
     if (event.type.startsWith("session.")) {
       jobs.push(to("monitor", () => monitorApp?.onScheduleSession(event)));
@@ -378,10 +382,12 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           sendReply:
             opts.schedule?.sendReply ??
             ((userId, message) => wake.sendReply(userId, message).catch(() => undefined)),
-          // Only the questions and the focus session events have a consumer here yet.
+          // Only questions, focus sessions, reminders and the weekly review have a consumer here.
           publish: async (event) => {
             await opts.schedule?.publish?.(event);
-            if (/^(ask|session)\./.test(event.type)) await deliver(event);
+            if (/^(ask|session)\.|^(routine\.reminder_due|review\.ready)$/.test(event.type)) {
+              await deliver(event);
+            }
           },
         };
         deps = withSettings;
@@ -420,6 +426,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           ...channels,
           // Identity starts before notify; its URL is read per request.
           userLocale: (userId: string) => createUserLocaleReader(urls.identity)(userId),
+          dispatchSettings: {
+            get: (userId: string) => createActionItemSettingsReader(urls.identity)(userId),
+          },
           wakeCheckin: createDeployedWakeCheckin({ scheduleUrl: () => urls.schedule }),
           push,
           actionItems,

@@ -57,5 +57,18 @@
   "routine.wake_photo_unclear": "I could not tell from that photo. Please send another one.",
   "routine.wake_photo_failed": "That photo did not show the check-in. The result can be appealed.",
   "routine.wake_recorded": "Recorded wake at {time}, on time.",
-  "routine.wake_recorded_late": "Recorded wake at {time}, {minutes} minutes late."
+  "routine.wake_recorded_late": "Recorded wake at {time}, {minutes} minutes late.",
+  "routine.meal_reminder.breakfast": "Breakfast time ({from} - {to}). Take {minutes} minutes to eat.",
+  "routine.meal_reminder.lunch": "Lunch time ({from} - {to}). Take {minutes} minutes to eat.",
+  "routine.meal_reminder.dinner": "Dinner time ({from} - {to}). Take {minutes} minutes to eat.",
+  "routine.meal_break.breakfast": "You worked through breakfast. Take a {minutes}-minute break to eat.",
+  "routine.meal_break.lunch": "You worked through lunch. Take a {minutes}-minute break to eat.",
+  "routine.meal_break.dinner": "You worked through dinner. Take a {minutes}-minute break to eat.",
+  "routine.meal_break.breakfast_menu": "You worked through breakfast. Take a {minutes}-minute break to eat. On the menu today: {dish}.",
+  "routine.meal_break.lunch_menu": "You worked through lunch. Take a {minutes}-minute break to eat. On the menu today: {dish}.",
+  "routine.meal_break.dinner_menu": "You worked through dinner. Take a {minutes}-minute break to eat. On the menu today: {dish}.",
+  "routine.bedtime_reminder": "Bedtime is at {bedtime}, {minutes} minutes from now. Time to wrap up.",
+  "routine.bedtime_now_reminder": "It is {bedtime}, time for bed.",
+  "routine.late_night_reminder": "It is past your bedtime. Put things down and get some sleep.",
+  "schedule.review_ready": "Your weekly review for the week of {date} is ready. Open the schedule to read it."
 }

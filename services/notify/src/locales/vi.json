@@ -57,5 +57,18 @@
   "routine.wake_photo_unclear": "Mình chưa nhìn rõ ảnh này. Bạn gửi thêm một ảnh nữa nhé.",
   "routine.wake_photo_failed": "Ảnh này chưa thể hiện đúng yêu cầu. Bạn có thể khiếu nại kết quả.",
   "routine.wake_recorded": "Đã ghi nhận giờ thức dậy lúc {time}, đúng giờ.",
-  "routine.wake_recorded_late": "Đã ghi nhận giờ thức dậy lúc {time}, trễ {minutes} phút."
+  "routine.wake_recorded_late": "Đã ghi nhận giờ thức dậy lúc {time}, trễ {minutes} phút.",
+  "routine.meal_reminder.breakfast": "Đến giờ ăn sáng rồi ({from} - {to}). Bạn dành {minutes} phút để ăn nhé.",
+  "routine.meal_reminder.lunch": "Đến giờ ăn trưa rồi ({from} - {to}). Bạn dành {minutes} phút để ăn nhé.",
+  "routine.meal_reminder.dinner": "Đến giờ ăn tối rồi ({from} - {to}). Bạn dành {minutes} phút để ăn nhé.",
+  "routine.meal_break.breakfast": "Bạn làm qua cả giờ ăn sáng rồi. Nghỉ {minutes} phút để ăn nhé.",
+  "routine.meal_break.lunch": "Bạn làm qua cả giờ ăn trưa rồi. Nghỉ {minutes} phút để ăn nhé.",
+  "routine.meal_break.dinner": "Bạn làm qua cả giờ ăn tối rồi. Nghỉ {minutes} phút để ăn nhé.",
+  "routine.meal_break.breakfast_menu": "Bạn làm qua cả giờ ăn sáng rồi. Nghỉ {minutes} phút để ăn nhé. Món hôm nay: {dish}.",
+  "routine.meal_break.lunch_menu": "Bạn làm qua cả giờ ăn trưa rồi. Nghỉ {minutes} phút để ăn nhé. Món hôm nay: {dish}.",
+  "routine.meal_break.dinner_menu": "Bạn làm qua cả giờ ăn tối rồi. Nghỉ {minutes} phút để ăn nhé. Món hôm nay: {dish}.",
+  "routine.bedtime_reminder": "{bedtime} là giờ đi ngủ, còn {minutes} phút nữa. Bạn thu xếp nghỉ nhé.",
+  "routine.bedtime_now_reminder": "Đến {bedtime} rồi, đi ngủ thôi.",
+  "routine.late_night_reminder": "Quá giờ đi ngủ rồi. Bạn gác việc lại và đi ngủ nhé.",
+  "schedule.review_ready": "Bản tổng kết tuần bắt đầu ngày {date} đã sẵn sàng. Bạn mở lịch để xem nhé."
 }
