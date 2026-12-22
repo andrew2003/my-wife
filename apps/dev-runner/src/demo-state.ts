@@ -5,6 +5,7 @@ import { SETTINGS, type ChannelKind, type CycleState, type SettingKey } from "@m
 import { buildSampleBudget, DEMO_BUDGET_TEMPLATE } from "@my-wife/budget";
 import type { IdentityStore } from "@my-wife/identity";
 import { DEMO_SCHEDULE_SETTINGS } from "@my-wife/schedule";
+import { DEMO_CALENDAR_SETTINGS } from "@my-wife/sync";
 import { DEMO_FAULT_SETTINGS } from "./demo-faults";
 import { DEMO_ROUTINE_SETTINGS } from "./demo-routines";
 
@@ -123,6 +124,7 @@ export function buildDemoState(now: Date): DemoState {
     ...DEMO_ROUTINE_SETTINGS,
     ...DEMO_FAULT_SETTINGS,
     ...DEMO_SETTINGS_SCREEN_SETTINGS,
+    ...DEMO_CALENDAR_SETTINGS,
   };
   const weeks = SETTINGS["budget.cycle_weeks"].default as number;
   const rounding = SETTINGS["budget.weekly_limit_rounding_vnd"].default as number;

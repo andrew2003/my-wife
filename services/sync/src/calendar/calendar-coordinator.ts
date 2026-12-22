@@ -44,6 +44,11 @@ export type CalendarCoordinatorDeps = {
   autoIntervalMinutes(userId: string): Promise<number>;
   /** Whether the user has a working link or credentials for the provider; default: not connected. */
   connected?(userId: string, provider: CalendarProvider): Promise<boolean>;
+  /**
+   * Leaves a provider without a connection out of syncs and of the table. The demo sets it: its
+   * offline calendar would otherwise accept writes for an account nobody connected.
+   */
+  skipUnconnected?: boolean;
   /** Which account is connected, for the screen; never a secret. */
   accountLabel?(userId: string, provider: CalendarProvider): Promise<string | null>;
   /** The user's `calendar.time_zone` and `calendar.week_start_day`; default: registry defaults. */
@@ -252,6 +257,13 @@ export class CalendarCoordinator {
     }
   }
 
+  /** The provider to read and write, or undefined when it is left out. */
+  private async target(userId: string, name: CalendarProvider) {
+    const found = this.deps.providers[name];
+    if (!found || !this.deps.skipUnconnected) return found;
+    return (await this.deps.connected?.(userId, name)) ? found : undefined;
+  }
+
   private async connectedProviders(userId: string): Promise<CalendarProvider[]> {
     const out: CalendarProvider[] = [];
     for (const p of new Set(await this.deps.chosen(userId))) {
@@ -354,7 +366,7 @@ export class CalendarCoordinator {
       if (row) rows[name] = row;
     }
     for (const name of targets) {
-      const target = this.deps.providers[name];
+      const target = await this.target(userId, name);
       if (!target) continue;
       const at = now.toISOString();
       const key = `${userId}:${name}`;
@@ -392,7 +404,7 @@ export class CalendarCoordinator {
     if (provider) {
       const table = { ...rows };
       for (const name of chosen) {
-        if (name === provider || !this.deps.providers[name]) continue;
+        if (name === provider || !(await this.target(userId, name))) continue;
         table[name] = await this.readRow(userId, name, items, now);
       }
       this.compared.set(userId, report(now, items, table, source, content));
@@ -411,7 +423,9 @@ export class CalendarCoordinator {
     const { source, content, items } = await this.schedule(userId, now);
     const rows: Partial<Record<CalendarProvider, ProviderReconciliation>> = {};
     for (const name of new Set(await this.deps.chosen(userId))) {
-      if (this.deps.providers[name]) rows[name] = await this.readRow(userId, name, items, now);
+      if (await this.target(userId, name)) {
+        rows[name] = await this.readRow(userId, name, items, now);
+      }
     }
     if (Object.keys(rows).length === 0) return undefined;
     const result = report(now, items, rows, source, content);
