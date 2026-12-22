@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "@my-wife/config";
+import { createApp } from "../src/index";
+
+const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
+const H = { "x-user-id": "u1" };
+const CID = "7b0f6f58-0c52-4a3c-9a43-2a0f4b1b9a11";
+/** Defaults: wake 06:00 local (UTC+7), so 23:00Z the day before. */
+const WAKE_TIME = new Date("2026-11-23T23:01:00.000Z");
+const COMMIT = { "routine.wake.level": "commit" };
+const BUTTON = { "routine.commit.wake": { method: "button" } };
+
+async function setup(
+  settings: Record<string, unknown>,
+  consent: () => Promise<boolean> = async () => false,
+) {
+  const requests: string[] = [];
+  const app = await createApp(config, {
+    now: () => new Date("2026-11-23T10:00:00.000Z"),
+    readSettings: async () => settings,
+    hasWakePhotoConsent: consent,
+    generateWakeChallenge: async () => ({ challengeId: CID, key: "k", params: {} }),
+    sendPhotoRequest: async (userId) => void requests.push(userId),
+  });
+  await app.inject({
+    method: "POST",
+    url: "/weeks",
+    headers: H,
+    payload: { firstDay: "2026-11-23" },
+  });
+  const list = () => app.inject({ method: "GET", url: "/routines", headers: H });
+  const card = async (id = "wake") =>
+    (await list()).json().data.routines.find((r: { id: string }) => r.id === id);
+  return { app, requests, list, card };
+}
+
+describe("seeding a wake-up set to commit in the settings", () => {
+  it("does not commit the photo method without the wake_photo consent", async () => {
+    const { card } = await setup(COMMIT);
+    expect((await card()).level).toBe("remind");
+    expect((await card("sleep")).level).toBe("track");
+  });
+
+  it("seeds the same way when another route reads the routines first", async () => {
+    const { app, card } = await setup(COMMIT);
+    const res = await app.inject({
+      method: "PUT",
+      url: "/routines/sleep",
+      headers: H,
+      payload: { time: "22:30" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect((await card()).level).toBe("remind");
+  });
+
+  it("commits once the consent is granted", async () => {
+    const { card } = await setup(COMMIT, async () => true);
+    expect((await card()).level).toBe("commit");
+  });
+
+  it("commits the button method without any consent", async () => {
+    const { card } = await setup({ ...COMMIT, ...BUTTON });
+    expect(await card()).toMatchObject({ level: "commit", commit: { method: "button" } });
+  });
+
+  it("stores nothing while the consent cannot be read", async () => {
+    let up = false;
+    const { list, card } = await setup(COMMIT, async () => {
+      if (!up) throw new Error("identity down");
+      return true;
+    });
+    const res = await list();
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe("schedule.consent_unavailable");
+    up = true;
+    expect((await card()).level).toBe("commit");
+  });
+});
+
+describe("a wake-up with the button method", () => {
+  it.each(["track", "commit"])("asks for no photo at %s", async (level) => {
+    const { app, card, requests } = await setup({ "routine.wake.level": level, ...BUTTON });
+    await card();
+    await app.runWakeJob(WAKE_TIME);
+    expect(requests).toEqual([]);
+  });
+
+  it("asks for no photo before the routines were ever read", async () => {
+    const { app, requests } = await setup({ ...COMMIT, ...BUTTON });
+    await app.runWakeJob(WAKE_TIME);
+    expect(requests).toEqual([]);
+  });
+
+  it("has a button check-in", async () => {
+    const { app, card } = await setup({ ...COMMIT, ...BUTTON });
+    await card();
+    const res = await app.inject({
+      method: "POST",
+      url: "/routines/checkins",
+      headers: H,
+      payload: { routineId: "wake" },
+    });
+    expect(res.json()).toEqual({ ok: true, data: { recorded: true } });
+  });
+});

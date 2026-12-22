@@ -186,6 +186,8 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
   const s = wakeSettings(raw);
   // The level in force, so a pending lowering from `commit` still gets its photo this week.
   if (levelInForce(deps, userId, raw, now) === "off") return;
+  // Only the photo method asks for a photo; the button method is checked in by a press.
+  if (resolveCommitSettings(raw, "wake").method !== "photo_challenge") return;
   const nowMs = now.getTime();
   const today = zoneParts(nowMs, s.zone);
   const day = `${today.y}-${pad(today.mo)}-${pad(today.d)}`;
