@@ -121,6 +121,29 @@ describe("gateway session proxy", () => {
     expect(calls.map((c) => c.url)).toEqual(["http://identity/sessions/verify"]);
   });
 
+  it("forwards a web activity report to schedule as the session user", async () => {
+    const { app, calls } = setup();
+    const res = await (
+      await app
+    ).inject({
+      method: "POST",
+      url: "/api/sleep/activity",
+      headers: { cookie: `${SESSION_COOKIE}=good`, "x-user-id": "someone-else" },
+    });
+    expect(res.statusCode).toBe(200);
+    const forwarded = calls.find((c) => c.url === "http://schedule/sleep/activity");
+    expect(forwarded?.method).toBe("POST");
+    expect(forwarded?.headers["x-user-id"]).toBe(user.id);
+    expect(forwarded?.body).toBeUndefined();
+  });
+
+  it("refuses a web activity report without a session", async () => {
+    const { app, calls } = setup();
+    const res = await (await app).inject({ method: "POST", url: "/api/sleep/activity" });
+    expect(res.statusCode).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
   it("forwards identity routes with the user id", async () => {
     const { app, calls } = setup();
     const res = await (

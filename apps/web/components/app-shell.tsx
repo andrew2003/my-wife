@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { artDirectory } from "../lib/art";
 import type { Locale } from "../lib/i18n";
+import { ActivityReporter } from "./activity-reporter";
 import { CompanionPanel } from "./companion-panel";
 import type { CurrentUser } from "../lib/session";
 import { DEFAULT_MODE, DEFAULT_SKIN, type Mode, type Skin } from "../lib/theme";
@@ -41,6 +42,7 @@ export function AppShell({
           />
         </div>
         <LocaleCookieSync profileLocale={user.locale} />
+        <ActivityReporter />
       </div>
     </ArtProvider>
   );
