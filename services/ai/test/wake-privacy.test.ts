@@ -153,6 +153,18 @@ describe("wake photo consent in the deployed service", () => {
     await sendPhoto(app, id);
     expect(photos.size()).toBe(0);
   });
+
+  it("keeps the earlier photos when identity goes down while one is graded", async () => {
+    const { app, identity, grade, photos } = await setup();
+    await keepPhoto(app);
+    const id = (await newChallenge(app)).json().data.challengeId as string;
+    grade.mockImplementationOnce(async () => {
+      identity.granted = "down";
+      return "fail";
+    });
+    expect((await sendPhoto(app, id)).statusCode).toBe(200);
+    expect(photos.size()).toBe(2);
+  });
 });
 
 describe("wake photo deletion in the deployed service", () => {

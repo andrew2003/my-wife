@@ -211,7 +211,9 @@ export class WakeService {
       keptAt: now,
       deleteAfter: new Date(now.getTime() + hours * HOUR_MS),
     });
-    // A revocation that arrived while the photo was graded must not leave it behind.
-    if (!(await this.consented(userId))) await this.deleteAllFor(userId);
+    // A revocation that arrived while the photo was graded must not leave it behind. A check that
+    // fails deletes nothing: earlier photos may be evidence of open faults.
+    if ((await this.o.hasConsent(userId).catch(() => null)) === false)
+      await this.deleteAllFor(userId);
   }
 }
