@@ -62,12 +62,21 @@ describe("section menu", () => {
     }
   });
   it("shows the coming-soon text in a card for a section that is not built yet", () => {
-    for (const id of ["model", "channels", "privacy"] as const) {
+    for (const id of ["privacy"] as const) {
       const html = render({ section: id });
       expect(html).toContain(en["settings.coming_soon"]);
       expect(html).toContain('class="settings-card"');
     }
     expect(render({ section: "look" })).not.toContain(en["settings.coming_soon"]);
+  });
+});
+
+describe("model and channels sections", () => {
+  it.each(["model", "channels"] as const)("shows the %s node it is given", (id) => {
+    const node = h("p", { id: "slot-body" }, "slot here");
+    const html = render({ section: id, status: "loading", [id]: node });
+    expect(html).toContain("slot here");
+    expect(html).not.toContain(en["settings.coming_soon"]);
   });
 });
 

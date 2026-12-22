@@ -80,6 +80,10 @@ export interface SettingsViewProps {
   contract?: ReactNode;
   /** The memory section; it loads and saves on its own. */
   memory?: ReactNode;
+  /** The model and key section; it loads and saves on its own. */
+  model?: ReactNode;
+  /** The chat channels, bank mail and calendars section. */
+  channels?: ReactNode;
   actions: SettingsActions;
 }
 
@@ -420,6 +424,8 @@ export function SettingsView(props: SettingsViewProps) {
   else if (section === "memory") body = props.memory;
   else if (section === "time") body = props.time;
   else if (section === "contract") body = props.contract;
+  else if (section === "model") body = props.model;
+  else if (section === "channels") body = props.channels;
   else if (!built) body = <ComingSoon locale={locale} section={section} />;
   else if (status === "loading")
     body = <ScreenState locale={locale} kind="loading" keys={SETTINGS_STATE_KEYS} height="16rem" />;

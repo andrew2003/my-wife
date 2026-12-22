@@ -1016,19 +1016,35 @@ Demo seed (`DEMO_NOW` 28/11 09:35): every value of the two sections matches (B-1
 | Memory editor: delete a fact | `DELETE /api/ai/memories/:id` | `DeleteMemoryResponseSchema` | ai | OK |
 | "Try a command" result | none | none | web | DERIVED locally from the own and system command lists, no route (OK) |
 | Time zone, quiet hours and the commitment | see MW-289 above | | | |
-| Model and key: masked key, provider, current model, key valid | `GET /api/keys` | `LlmKeyViewSchema` `provider`, `model`, `valid`; response wrapper local | ai | C |
-| Model and key: new key and test call | `POST /api/keys` | `SaveLlmKeyRequestSchema` | ai | C for the response |
-| Models this key can use, tags, list updated at | none | none (catalog is internal to ai) | ai | R (gap B-35) |
-| Chat channel: Telegram status | `GET /api/notify/channels/telegram` | `TelegramChannelStatusResponseSchema` | notify | OK |
-| Chat channel: Discord status | `GET /api/notify/channels/discord` | `DiscordChannelStatusResponseSchema` | notify | OK |
-| Chat channel: "Send a test message" | `POST /api/notify/channels/telegram/test`, `POST /api/notify/channels/discord/test` (no body) | `SendTestMessageResponseSchema` `{ delivered: true }`; errors `notify.not_linked` (409), `notify.not_delivered` (502) (ADR 0136) | notify | OK |
-| Bank mail: forwarding address | `GET /api/ingest/forwarding/address` | `ForwardingAddressResponseSchema` | ingest | OK |
-| Bank mail: "N of M accounts read the test mail" | `GET /api/ingest/bank-mail-settings` | count of `testState` in `BankMailSettingListResponseSchema` | ingest | OK (ADR 0079) |
-| Calendars: Google and Apple status | `GET /api/sync/status`, `GET /api/sync/calendar/status` | see calendar connection | sync | C |
+| Model and key, chat channels, bank mail, calendars | see MW-290 below | | | |
 | Consents: list, revoke, camera blocked notice | `GET /api/consents`, `DELETE /api/consents/:kind`, browser permission | `ConsentListResponseSchema`; camera state LOCAL | identity | OK |
 | Account: sign-in Gmail address | `GET /api/me` | `UserSchema.email` | identity | OK |
 | Account: sign out | `POST /api/auth/sign-out` | no body used | identity, gateway | OK (B-01 closed by #782) |
 | "Open first-time setup again" | navigation | none | web | OK |
+
+### Settings: model and key; chat channels, bank mail, calendars (MW-290, #688)
+
+Sections `model` and `channels` of the `Settings` artboard. Every route is in the gateway route-contract test. Demo values are at `DEMO_NOW` 28/11 09:35.
+
+| Value or action | Gateway route | Contract schema and field | Service | Status, demo |
+| --- | --- | --- | --- | --- |
+| Provider, model in use, key valid, last test | `GET /api/keys` | `ListKeysResponseSchema` `keys[]` with `role` `primary`: `provider`, `model`, `valid`, `lastTest` `{ at, result }` or null (`ok`, `refused`, `unreachable`) | ai | OK; `anthropic`, `claude-sonnet-5-5`, 09:12 `ok` |
+| Last four characters of the key | none | none | ai | Not shown: a fixed mask until Q-0037 is answered |
+| "Test call" | `POST /api/keys/test` (no body) | `TestKeyResponseSchema` `key`, `models`, `fetchedAt`; `ai.key_not_found` (404), `ai.secrets_unavailable` (503), `ai.key_test_failed` (500). A refused or unreachable provider is a 200 with `key.lastTest.result` | ai | OK (ADR 0135) |
+| "Save key" | `POST /api/keys` `{ apiKey }` | `SaveKeyRequestSchema`, `SaveKeyResponseSchema`; 200 with `key.valid` false is not a success; `ai.invalid_request`, `ai.provider_unknown` (422), `ai.secrets_unavailable`, `ai.key_save_failed` | ai | OK; a valid stored key is kept when the new one fails |
+| Models this key can use, list time | `GET /api/models` | `ListModelsResponseSchema` `models[]`, `fetchedAt` (null before any list) | ai | OK (B-35 closed); four models in canvas order, 09:12 |
+| "In use" chip, "/model {name}" text | none | list id equals `model` of the primary key | web | DERIVED |
+| Provider name | locale | `LlmProviderSchema` value, `onboarding.connect.key.provider.*` | web | DERIVED |
+| Telegram chip and username | `GET /api/notify/channels/telegram` | `TelegramChannelStatusResponseSchema` `connected`, `linked`, `botUsername` (without `@`) | notify | OK, DERIVED; linked, `my_wife_demo_bot` |
+| Discord chip and application id | `GET /api/notify/channels/discord` | `DiscordChannelStatusResponseSchema` `connected`, `linked`, `applicationId` | notify | OK, DERIVED; not set up |
+| "Send test message", linked bot, nothing edited | `POST /api/notify/channels/telegram/test`, `POST /api/notify/channels/discord/test` (no body) | `SendTestMessageResponseSchema` `{ delivered: true }`; `notify.not_linked` (409), `notify.not_delivered` (502) | notify | OK (ADR 0136); delivered |
+| New bot values typed | none from Settings | none | web | Not sent until Q-0037 is answered; setup step 3 connects a bot |
+| Receiving address | `GET /api/ingest/forwarding/address` | `ForwardingAddressResponseSchema` `address` | ingest | OK; `u-7f3m2@in.mywife.example` |
+| "N of M accounts": M | `GET /api/budget/accounts` | `BankAccountListResponseSchema` `accounts.length` | budget | DERIVED; 3 |
+| "N of M accounts": N | `GET /api/ingest/bank-mail-settings` joined by `bankAccountId` | accounts whose `mailState` of `lib/budget-sheet-accounts.ts` has kind `read` | ingest, budget | DERIVED; 2 |
+| Google and Apple state | `GET /api/sync/calendar/status` | `CalendarStatusResponseSchema` `google.connected`, `apple.connected` | sync | OK; Google connected, Apple not |
+| Time zone for the times | `GET /api/settings` | `calendar.time_zone` | identity | OK; `Asia/Ho_Chi_Minh` |
+| Companion bubble | none | `settings.companion` | web | LOCAL |
 
 ### Memory (MW-293, #691)
 
@@ -1165,7 +1181,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-34 | Closed by #797 for edit and switch (`PUT /api/ai/commands/custom/:name`); a "try a command" result route is still missing | settings | ai |
 | B-39 | Closed by #797: own commands and overrides persist in `commands.custom` and `commands.overrides`; sample `/hop` seeded | settings | ai |
 | B-40 | Closed by #797: `GET /api/ai/commands/system` lists every system command with its group | settings | ai |
-| B-35 | No route lists the models a key can use with the list update time | settings | ai |
+| B-35 | Closed: `GET /api/models` lists the models a key can use with the list time (ADR 0135) | settings | ai |
 | B-36 | Demo seed and the canvas sample data. Home: delivered (schedule rows #814 and #846, six action items #856, demo clock on the budget service and the cycle pinned to 16/11 to 13/12 at week 2 with 260.000 ₫ spent this week #668). Schedule part: #808. Budget overview part (#673): delivered by #869 (five canvas categories, the canvas ledger, one open unknown expense, a 50.000 ₫ penalty due 30/11 in rules). Budget transactions part (#674): delivered by #883 (canvas times and memos, the 16/11 cycle funding receipt, cycle 4, account `CT`). Budget debts part (#677): delivered by MW-375 (#940). Budget history part (#678): delivered by #1167 (three past cycles and the closed weeks of the artboard, with fault points and penalties in rules). | all | budget, schedule, rules, notify |
 | B-37 | No route gives today's routine rows (wake-up, meals, bedtime) with their state and reminder time, so the home wheel and the schedule day cannot show them beside the tasks | home, schedule today | schedule |
 | B-38 | The ai persona ignores `persona.address_user`, `persona.self_reference` and `persona.wife_label`: the system prompt always uses the locale keys `ai.persona.address.*`, so the forms of address edited in Settings never reach the bot. The registry default is empty and the defaults live only in the web locale files, so ai needs the same defaults. Does not block the Settings screen (every value it shows has a route) | settings, messages | ai |
@@ -1195,6 +1211,10 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-130 | Only `sync` and `schedule` publish action items (`PUT /action-items`); `budget`, `rules`, `identity` and the `question_open` items of notify publish nothing, so outside the demo the list holds late tasks and calendar items only. Not blocking the screen | to do, home | budget, rules, identity, notify |
 | B-131 | Only the calendar problem message sets `actionItem`; the category question of budget and the late-task message do not (ADR 0116), so "Already messaged" stays near 0 outside the demo and the digest repeats asked items | to do | budget, schedule |
 | B-132 | `sync.calendar.action.failed` and `.mismatch` carry `provider: "google"`, so the title reads "... with google ..."; fix in `actionItemsFor` of sync | to do, home | sync |
+| B-133 | Closed by #1426 (ADR 0135): key test result, "Test call" and the model list. The last four characters wait for Q-0037 | settings | ai |
+| B-134 | Closed by #1431: the demo seed of the model and channel cards | settings | infra |
+| B-135 | Open as MW-601 (#1423): `/model <name>` answers "not ready", and the confirmation the card promises is not asked | settings, messages | ai |
+| B-136 | Open as MW-602 (#1424): no daily refresh of the model list and no replacement of a removed model, which the card promises | settings | ai |
 
 ## Questions for the owner
 
