@@ -1,6 +1,7 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats, subject } from "@my-wife/service-kit";
-import { createApp, SERVICE_NAME } from "./app";
+import { SERVICE_NAME } from "./app";
+import { createDeployedApp } from "./deployed";
 import { createModelCheck } from "./handover";
 import { openKeyStore } from "./keys";
 import { createProvider } from "./llm";
@@ -12,7 +13,9 @@ const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const publish = async (event: { name: string; payload: unknown }) =>
   nats.publish(subject(config.natsSubjectPrefix, event.name), JSON.stringify(event));
 const keys = await openKeyStore(config.databaseUrl);
-const app = await createApp(config, {
+const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
+const app = await createDeployedApp(config, {
+  identityUrl,
   keyStore: keys.store,
   memoryStore: keys.memories,
   nats,
@@ -21,9 +24,7 @@ const app = await createApp(config, {
   ...createModelCheck({
     budgetUrl: () => process.env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`,
     rulesUrl: () => process.env.RULES_URL ?? `http://localhost:${servicePort("rules")}`,
-    readSettings: createSettingsReader(
-      process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
-    ),
+    readSettings: createSettingsReader(identityUrl),
   }),
 });
 

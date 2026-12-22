@@ -14,6 +14,8 @@ const WINDOW_KEY = "routine.wake_photo_window_minutes";
 const NUDGE_MAX_KEY = "routine.wake_nudge_max";
 const RETENTION_KEY = "routine.retention.failed_wake_photo_hours";
 const HOUR_MS = 3_600_000;
+/** A wake fault is tied to a photo of the same morning: half a day never reaches the next one. */
+const SAME_MORNING_MS = 12 * HOUR_MS;
 
 /** What the bot does after a grade: `retake` asks for another photo, `button_check_in` falls back. */
 export type WakeNext = "done" | "retake" | "button_check_in";
@@ -81,8 +83,22 @@ export class WakeService {
     return this.o.failedPhotos.deleteForFault(userId, faultId);
   }
 
+  /** A `wake_late` fault was opened: ties that morning's kept failing photo to it. */
+  linkWakeFault(userId: string, faultId: string, occurredAt: Date): Promise<number> {
+    return this.o.failedPhotos.attachFaultNear(userId, faultId, occurredAt, SAME_MORNING_MS);
+  }
+
+  /** The consent is given only when the check says so; a check that fails is a refusal. */
+  private async consented(userId: string): Promise<boolean> {
+    try {
+      return await this.o.hasConsent(userId);
+    } catch {
+      return false;
+    }
+  }
+
   async createChallenge(userId: string, now: Date): Promise<WakeChallenge> {
-    if (!(await this.o.hasConsent(userId))) throw new WakeError("consent_required");
+    if (!(await this.consented(userId))) throw new WakeError("consent_required");
     const windowMinutes = await this.setting(userId, WINDOW_KEY);
     const random = this.o.random ?? randomInt;
     const messageKey = CHALLENGE_KEYS[random(CHALLENGE_KEYS.length)] ?? FINGERS_KEY;
@@ -114,6 +130,8 @@ export class WakeService {
   ): Promise<WakePhotoOutcome> {
     try {
       if (image.length === 0) throw new WakeError("empty_image");
+      // Checked again here: the consent may be withdrawn after the challenge was sent.
+      if (!(await this.consented(userId))) throw new WakeError("consent_required");
       const challenge = await this.o.store.get(challengeId);
       if (!challenge || challenge.userId !== userId) throw new WakeError("not_found");
       if (challenge.status === "graded") throw new WakeError("already_graded");
@@ -155,6 +173,19 @@ export class WakeService {
     return this.o.failedPhotos.deleteExpired(now);
   }
 
+  /**
+   * Deletes the photos of users whose consent is gone, for a revocation whose event never arrived.
+   * A check that fails deletes nothing: the retention time still ends those photos.
+   */
+  async purgeRevoked(): Promise<number> {
+    let deleted = 0;
+    for (const userId of await this.o.failedPhotos.userIds()) {
+      const granted = await this.o.hasConsent(userId).catch(() => null);
+      if (granted === false) deleted += await this.deleteAllFor(userId);
+    }
+    return deleted;
+  }
+
   /** Deletes every kept photo of the user at once (the `wake_photo` consent was revoked). */
   deleteAllFor(userId: string): Promise<number> {
     return this.o.failedPhotos.deleteForUser(userId);
@@ -180,5 +211,7 @@ export class WakeService {
       keptAt: now,
       deleteAfter: new Date(now.getTime() + hours * HOUR_MS),
     });
+    // A revocation that arrived while the photo was graded must not leave it behind.
+    if (!(await this.consented(userId))) await this.deleteAllFor(userId);
   }
 }
