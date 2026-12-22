@@ -44,6 +44,14 @@ const INGEST_SECRET_HEADER = "x-ingest-secret";
 /** A mail of `ingest.max_email_bytes` as base64 plus its JSON envelope, as ingest accepts it. */
 const INBOUND_BODY_LIMIT = Math.ceil((SETTINGS["ingest.max_email_bytes"].default * 4) / 3) + 4096;
 
+/**
+ * The one route that carries files (base64 in JSON). The limit of one file is the user setting
+ * `evidence.max_file_mb`, which `rules` enforces; it has no upper bound of its own, so the gateway
+ * only mirrors the transport guard of that route in `rules`, which holds several files.
+ */
+const EVIDENCE_PATH = "/api/faults/:id/answer";
+const EVIDENCE_BODY_LIMIT = 48 * 1024 * 1024;
+
 /** Public routes answer with a redirect and cookies; these headers pass through untouched. */
 const PASSTHROUGH_HEADERS = ["location", "set-cookie", "cache-control"] as const;
 
@@ -160,6 +168,18 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
     sync: given?.sync ?? url("SYNC_URL", "sync"),
   };
 
+  type Session = { data: { user: { id: string; role?: string }; fresh?: boolean } };
+
+  /** The session behind a token, as identity verifies it; undefined when it is not valid. */
+  async function verifySession(token: string): Promise<Session | undefined> {
+    const res = await doFetch(`${upstreams.identity}/sessions/verify`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    return res.ok ? ((await res.json()) as Session) : undefined;
+  }
+
   async function forward(
     base: string,
     path: string,
@@ -233,15 +253,8 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
       }
 
       if (!token) return reply.code(401).send(unauthorized);
-      const verified = await doFetch(`${upstreams.identity}/sessions/verify`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token }),
-      });
-      if (!verified.ok) return reply.code(401).send(unauthorized);
-      const session = (await verified.json()) as {
-        data: { user: { id: string; role?: string }; fresh?: boolean };
-      };
+      const session = await verifySession(token);
+      if (!session) return reply.code(401).send(unauthorized);
 
       if (isUnder(normalized.key, ADMIN_PREFIXES) && session.data.user.role !== "admin") {
         return reply.code(403).send(forbidden);
@@ -357,6 +370,60 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
           if (type) reply.header("content-type", type);
           return reply.send(await res.text());
         } catch {
+          return reply.code(502).send(unavailable);
+        }
+      },
+    );
+  });
+
+  // Evidence upload: the session is checked before the body is read, so only a signed-in user gets
+  // the larger limit, and the body is forwarded as sent instead of being parsed and rebuilt here.
+  void app.register(async (scope) => {
+    const sessions = new WeakMap<FastifyRequest, Session>();
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) =>
+      done(null, body),
+    );
+    scope.post(
+      EVIDENCE_PATH,
+      {
+        bodyLimit: EVIDENCE_BODY_LIMIT,
+        onRequest: async (req, reply) => {
+          try {
+            const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+            const session = token ? await verifySession(token) : undefined;
+            if (!session) return reply.code(401).send(unauthorized);
+            sessions.set(req, session);
+          } catch (err) {
+            req.log.error({ err: (err as Error).message }, "upstream request failed");
+            return reply.code(502).send(unavailable);
+          }
+        },
+      },
+      async (req, reply) => {
+        const [rawPath = "", query] = req.url.split("?");
+        const normalized = normalizePath(rawPath.replace(/^\/api/, ""));
+        if (normalized === undefined) return reply.code(400).send(badRequest);
+        const { user } = sessions.get(req)!.data;
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          [USER_ID_HEADER]: user.id,
+        };
+        if (user.role) headers[USER_ROLE_HEADER] = user.role;
+        try {
+          const suffix = query ? `?${query}` : "";
+          const res = await doFetch(`${upstreams.rules}${normalized.clean}${suffix}`, {
+            method: "POST",
+            headers,
+            body: typeof req.body === "string" ? req.body : "",
+            redirect: "manual",
+          });
+          reply.code(res.status);
+          const type = res.headers.get("content-type");
+          if (type) reply.header("content-type", type);
+          return reply.send(await res.text());
+        } catch (err) {
+          req.log.error({ err: (err as Error).message }, "upstream request failed");
           return reply.code(502).send(unavailable);
         }
       },
