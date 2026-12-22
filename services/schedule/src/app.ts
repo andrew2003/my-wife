@@ -1301,7 +1301,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return fail(reply, 503, "schedule.publish_failed");
     }
   });
-  /** Called after the user saved a level; lowering from `commit` waits for next week. */
+  /** Saves a level; lowering from `commit` waits for next week. `from` is validated only. */
   app.post("/routines/level-changes", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
@@ -1318,23 +1318,28 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     }
     ensureRoutineDefs(routineDefs, userId, await routineDeps.readSettings(userId));
     const held = routineDefs.get(userId, b.routineId);
-    if (held && isDeleted(held, now())) return fail(reply, 404, "schedule.routine_not_found");
+    const at = now();
+    if (!held || isDeleted(held, at)) return fail(reply, 404, "schedule.routine_not_found");
     try {
       const change = await changeRoutineLevel(
         routineDeps,
         userId,
-        { routineId: b.routineId, from: from.data, to: to.data },
-        now(),
+        {
+          routineId: held.id,
+          // The level in force here, not the client's `from`: a stale page must not turn a
+          // lowering from `commit` into an immediate one.
+          from: effectiveLevel(routineDeps.store, userId, held, at),
+          to: to.data,
+        },
+        at,
       );
-      if (held) {
-        // Choosing a level other than `off` withdraws a pending deletion.
-        const { deleteFrom, ...kept } = held;
-        routineDefs.put({
-          ...kept,
-          ...(deleteFrom && to.data === "off" ? { deleteFrom } : {}),
-          level: to.data,
-        });
-      }
+      // Choosing a level other than `off` withdraws a pending deletion.
+      const { deleteFrom, ...kept } = held;
+      routineDefs.put({
+        ...kept,
+        ...(deleteFrom && to.data === "off" ? { deleteFrom } : {}),
+        level: to.data,
+      });
       return { ok: true, data: { change } };
     } catch {
       return fail(reply, 503, "schedule.publish_failed");
