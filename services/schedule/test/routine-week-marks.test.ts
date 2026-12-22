@@ -97,7 +97,11 @@ describe("week strip on GET /routines", () => {
   });
 
   it("marks a past day without a check-in late and a future day none", async () => {
-    const { marks } = await setup(LUNCH_COMMIT);
+    const { marks, setNow } = await setup(LUNCH_COMMIT);
+    // The starters are first stored before the week, so its days count.
+    setNow("2026-11-22T05:00:00.000Z");
+    await marks("lunch");
+    setNow("2026-11-25T15:00:00.000Z");
     const m = await marks("lunch");
     expect(m.slice(0, 2)).toEqual(["late", "late"]);
     expect(m.slice(3)).toEqual(["none", "none", "none", "none"]);

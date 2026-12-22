@@ -131,6 +131,26 @@ describe("GET /timetable-rows/day/:date occurrences", () => {
     expect(after!.occurrence).toMatchObject({ state: "done", minutesLate: 10 });
   });
 
+  it.each([
+    ["first stored after the deadline", "2026-12-16T12:00:00Z", "done"],
+    ["first stored before the deadline", "2026-12-15T23:00:00Z", "missed"],
+  ])("%s: opened %s, the block is %s", async (_name, firstOpen, state) => {
+    const { app, row, day } = await setup({ "routine.meals.level": "track" });
+    await row({ start: "12:00", end: "12:45", name: "Lunch", type: "routine_block" });
+    clock = new Date(firstOpen);
+    await app.inject({ method: "GET", url: "/routines", headers: H });
+    clock = new Date("2026-12-16T12:00:00Z");
+    expect((await day())[0]!.occurrence.state).toBe(state);
+  });
+
+  it("does not show a block as missed on a day before the routine was raised", async () => {
+    const { post, row, day } = await setup({ "routine.meals.level": "remind" });
+    await row({ start: "12:00", end: "12:45", name: "Lunch", type: "routine_block" });
+    clock = new Date("2026-12-16T12:00:00Z"); // 19:00 local, after the block.
+    await post("/routines/level-changes", { routineId: "lunch", from: "remind", to: "track" });
+    expect((await day())[0]!.occurrence.state).toBe("done");
+  });
+
   it("reports a reminder-only routine", async () => {
     const { row, day } = await setup({ "routine.meals.level": "remind" });
     await row({

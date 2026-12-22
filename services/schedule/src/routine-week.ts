@@ -48,7 +48,8 @@ function dayParts(date: string) {
  * Outcome of one routine on one local day, from hard facts only: the wake photo grade, the
  * bedtime-missed fact of the night, or the check-in time against the deadline (window end, or the
  * routine time, plus the grace). A deadline that has not passed without a check-in is `none`, and
- * so is a day whose deadline passed before the routine was tracked (`def.trackedSince`).
+ * so is a day whose deadline passed before the routine was tracked (`def.trackedSince`). A meal or
+ * custom day with no check-in is also `none` when its deadline passed before `def.seededAt`.
  */
 export function dayOutcome(
   facts: WeekFacts,
@@ -83,6 +84,7 @@ export function dayOutcome(
   if (deadline < trackedMs) return "none";
   const at = facts.routineStore.getCheckin(def.userId, def.id, date);
   if (at) return Date.parse(at) <= deadline ? "on_time" : "late";
+  if (def.seededAt && deadline < Date.parse(def.seededAt)) return "none";
   return nowMs > deadline ? "late" : "none";
 }
 

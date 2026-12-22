@@ -93,6 +93,8 @@ import {
   routineView,
   shiftWindow,
   stampLevelStart,
+  weekStartAt,
+  type TimeSpan,
   type RoutineDef,
   type RoutineDefStore,
 } from "./routine-defs";
@@ -1259,7 +1261,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const at = atRaw ? new Date(atRaw) : now();
     if (Number.isNaN(at.getTime())) return fail(reply, 400, "schedule.invalid_request");
     const raw = await routineDeps.readSettings(userId);
-    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
+    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw, now()), at);
     const routines = orderRoutines(defs).map((d) =>
       routineView(routineDeps.store, d, raw, at, weekFacts()),
     );
@@ -1282,7 +1284,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!body.success) return fail(reply, 400, "schedule.invalid_request");
     const at = now();
     const raw = await routineDeps.readSettings(userId);
-    ensureRoutineDefs(routineDefs, userId, raw);
+    ensureRoutineDefs(routineDefs, userId, raw, at);
     const c = resolveCommitSettings(raw, "custom");
     const created: RoutineDef = {
       userId,
@@ -1294,7 +1296,12 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       level: body.data.level,
       commit: { method: c.method, graceMinutes: c.graceMinutes, faultWeight: c.weight },
     };
-    const def = stampLevelStart(created, "off", created.level, at);
+    const def = stampLevelStart(
+      created,
+      { from: "off", to: created.level, effectiveFrom: at.toISOString() },
+      at,
+      weekStartAt(at, raw),
+    );
     routineDefs.put(def);
     return {
       ok: true,
@@ -1309,7 +1316,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!body.success) return fail(reply, 400, "schedule.invalid_request");
     const at = now();
     const raw = await routineDeps.readSettings(userId);
-    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
+    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw, now()), at);
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
     const { name, time, leadMinutes, commit } = body.data;
@@ -1347,7 +1354,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const { id } = req.params as { id: string };
     const at = now();
     const raw = await routineDeps.readSettings(userId);
-    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw), at);
+    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw, now()), at);
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
     const level = effectiveLevel(routineDeps.store, userId, def, at);
@@ -1388,7 +1395,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     ) {
       return fail(reply, 400, "schedule.invalid_request");
     }
-    ensureRoutineDefs(routineDefs, userId, await routineDeps.readSettings(userId));
+    const raw = await routineDeps.readSettings(userId);
+    ensureRoutineDefs(routineDefs, userId, raw, now());
     const held = routineDefs.get(userId, b.routineId);
     const at = now();
     if (!held || isDeleted(held, at)) return fail(reply, 404, "schedule.routine_not_found");
@@ -1413,7 +1421,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         ...(deleteFrom && to.data === "off" ? { deleteFrom } : {}),
         level: to.data,
       };
-      routineDefs.put(stampLevelStart(saved, inForce, to.data, at));
+      routineDefs.put(stampLevelStart(saved, change, at, weekStartAt(at, raw)));
       return { ok: true, data: { change } };
     } catch {
       return fail(reply, 503, "schedule.publish_failed");
@@ -1638,9 +1646,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
                 ? (lateGrace as number)
                 : SETTINGS["monitor.late_start_grace_minutes"].default,
             wakeGraceMinutes: wakeGraceMinutes(settings),
-            ...(typeof settings["routine.tracked_since.wake"] === "string"
-              ? { wakeTrackedSince: settings["routine.tracked_since.wake"] }
-              : {}),
+            wakeUntracked: settings["routine.untracked_spans.wake"] as TimeSpan[] | undefined,
           },
         ),
       },

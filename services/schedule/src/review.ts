@@ -334,8 +334,8 @@ export interface ReviewClock {
   lateGraceMinutes: number;
   /** `routine.wake_grace_minutes`. */
   wakeGraceMinutes: number;
-  /** Wake-up has been tracked since then (ISO, UTC); earlier days are not counted. */
-  wakeTrackedSince?: string;
+  /** Stretches when wake-up was not tracked (ISO, UTC); their days are not counted. */
+  wakeUntracked?: readonly { from: string; to: string }[];
 }
 
 /** Hard facts of the days so far: wake check-ins and the start of every task block. */
@@ -357,7 +357,10 @@ function timelineFacts(
     // A photo still awaited inside its window is not a miss yet.
     if (c.state === "sent" && Date.parse(c.windowEndsAt) > nowMs) continue;
     const deadlineMs = Date.parse(c.wakeAt) + clock.wakeGraceMinutes * MINUTE_MS;
-    if (clock.wakeTrackedSince && deadlineMs < Date.parse(clock.wakeTrackedSince)) continue;
+    const untracked = clock.wakeUntracked?.some(
+      (s) => deadlineMs >= Date.parse(s.from) && deadlineMs < Date.parse(s.to),
+    );
+    if (untracked) continue;
     const lateMs =
       c.receivedAt === null ? Infinity : Date.parse(c.receivedAt) - Date.parse(c.wakeAt);
     wakeDays.push({

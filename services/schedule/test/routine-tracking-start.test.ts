@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { createApp } from "../src/index";
-import { buildReview, createMemoryLedgerStore } from "../src/review";
-import { createMemoryPlanStore } from "../src/plan";
+import { createMemoryRoutineDefStore, type RoutineDefStore } from "../src/routine-defs";
 import { createMemorySleepStore } from "../src/sleep";
 import { createMemoryWakeStore, type WakeChallenge } from "../src/wake";
 
@@ -18,7 +17,11 @@ interface Card {
   streak: number;
 }
 
-async function setup(settings: Record<string, unknown> = {}, start = SATURDAY) {
+async function setup(
+  settings: Record<string, unknown> = {},
+  start = SATURDAY,
+  routineDefStore?: RoutineDefStore,
+) {
   const wakeStore = createMemoryWakeStore();
   const sleepStore = createMemorySleepStore();
   const events: EventEnvelope[] = [];
@@ -29,6 +32,7 @@ async function setup(settings: Record<string, unknown> = {}, start = SATURDAY) {
     now: () => new Date(clock),
     wakeStore,
     sleepStore,
+    ...(routineDefStore ? { routineDefStore } : {}),
   });
   const post = async (url: string, payload: object) => {
     const res = await app.inject({ method: "POST", url, headers: H, payload });
@@ -63,6 +67,7 @@ async function setup(settings: Record<string, unknown> = {}, start = SATURDAY) {
   const faults = () => events.filter((e) => e.type === "routine.late_detected");
   return {
     app,
+    wakeStore,
     sleepStore,
     post,
     card,
@@ -201,6 +206,18 @@ describe("no fault for a deadline that passed before the commitment", () => {
     expect(faults()).toHaveLength(count);
   });
 
+  it("faults activity after a bedtime committed to beforehand, exactly once", async () => {
+    const { change, post, faults } = await setup(
+      { "routine.sleep.level": "track", "routine.sleep.start": "23:00" },
+      "2026-11-28T15:00:00.000Z", // Saturday 22:00.
+    );
+    await change("sleep", "track", "commit");
+    await post("/sleep/activity", { at: "2026-11-28T16:55:00.000Z" });
+    await post("/sleep/activity", { at: "2026-11-28T16:58:00.000Z" });
+    expect(faults()).toHaveLength(1);
+    expect(faults()[0]!.payload).toMatchObject({ faultType: "bedtime_missed" });
+  });
+
   it("bedtime raised to commit after it passed", async () => {
     const { change, post, faults } = await setup(
       { "routine.sleep.level": "track", "routine.sleep.start": "23:00" },
@@ -212,47 +229,131 @@ describe("no fault for a deadline that passed before the commitment", () => {
   });
 });
 
-describe("weekly review wake note", () => {
-  const review = (wakeTrackedSince?: string) => {
-    const wake = createMemoryWakeStore();
-    for (const [date, receivedAt] of [
-      ["2026-11-23", null],
-      ["2026-11-27", "2026-11-26T23:31:00.000Z"],
-    ] as const) {
-      const wakeAt = new Date(Date.parse(`${date}T06:30:00+07:00`)).toISOString();
-      wake.put({
-        challengeId: date,
-        userId: "u1",
-        wakeAt,
-        sentAt: wakeAt,
-        challengeKey: "k",
-        windowEndsAt: wakeAt,
-        state: receivedAt ? "graded" : "sent",
-        receivedAt,
-        grade: receivedAt ? "pass" : null,
-      });
-      wake.putDay("u1", date, date);
-    }
-    return buildReview(
-      createMemoryPlanStore(),
-      createMemoryLedgerStore(),
-      { id: "w1", userId: "u1", firstDay: "2026-11-23" } as never,
-      undefined,
-      undefined,
-      undefined,
-      {
-        now: new Date(SATURDAY),
-        zone: "Asia/Ho_Chi_Minh",
-        wake,
-        lateGraceMinutes: 5,
-        wakeGraceMinutes: 15,
-        ...(wakeTrackedSince ? { wakeTrackedSince } : {}),
-      },
-    ).notes.wentWell.map((w) => w.messageKey);
-  };
+/** Saturday 2026-11-28 09:35 local: the first time a new user opens the Routines screen. */
+const FIRST_OPEN = "2026-11-28T02:35:00.000Z";
 
-  it("leaves out the wake days before wake-up was tracked", () => {
-    expect(review()).not.toContain("schedule.review.well.wake_on_time");
-    expect(review("2026-11-25T00:00:00.000Z")).toContain("schedule.review.well.wake_on_time");
+describe("seeded starters (#1391)", () => {
+  it("marks no meal day late whose deadline passed before the first open", async () => {
+    const { marks, card } = await setup({}, FIRST_OPEN);
+    for (const id of ["breakfast", "lunch", "dinner"]) {
+      expect(await marks(id)).toEqual(NONE);
+      expect((await card(id)).streak).toBe(0);
+    }
+  });
+
+  it("marks a meal deadline passing after the first open late", async () => {
+    const { marks, setNow } = await setup({}, FIRST_OPEN);
+    await marks("lunch");
+    setNow("2026-11-28T16:00:00.000Z"); // Saturday 23:00.
+    expect(await marks("lunch")).toEqual([...Array(5).fill("none"), "late", "none"]);
+  });
+
+  it("still marks wake, sleep and check-in facts recorded before the first open", async () => {
+    const { putWake, sleepStore, post, marks, setNow } = await setup(
+      { "routine.wake.level": "track" },
+      "2026-11-23T05:00:00.000Z", // Monday 12:00.
+    );
+    await post("/routines/checkins", { routineId: "lunch" });
+    putWake("2026-11-23");
+    sleepStore.put({
+      userId: "u1",
+      nightDate: "2026-11-23",
+      state: "sleeping",
+      bedtimeAt: "2026-11-23T16:00:00.000Z",
+      remindedAt: null,
+    });
+    setNow(FIRST_OPEN);
+    expect((await marks("lunch")).slice(0, 2)).toEqual(["kept", "none"]);
+    expect((await marks("wake"))[0]).toBe("late");
+    expect((await marks("sleep"))[0]).toBe("kept");
+  });
+
+  it("leaves routines stored without a seeding instant as they were", async () => {
+    const store = createMemoryRoutineDefStore();
+    store.put({
+      userId: "u1",
+      id: "lunch",
+      kind: "meal",
+      name: null,
+      time: "11:30",
+      leadMinutes: 0,
+      level: "track",
+      commit: { method: "button", graceMinutes: 15, faultWeight: 1 },
+      window: { from: "11:30", to: "13:30", durationMinutes: 45 },
+    });
+    const { marks } = await setup({}, FIRST_OPEN, store);
+    expect((await marks("lunch")).slice(0, 5)).toEqual(Array(5).fill("late"));
+  });
+
+  it("fires no fault for a committed meal deadline before the first open", async () => {
+    const { marks, post, faults } = await setup(
+      { "routine.meals.level": "commit" },
+      "2026-11-28T08:00:00.000Z", // Saturday 15:00, lunch ended 13:30.
+    );
+    await marks("lunch");
+    await post("/routines/checkins", { routineId: "lunch" });
+    expect(faults()).toEqual([]);
+  });
+});
+
+describe("weekly review wake note", () => {
+  const onTime = (date: string) => ({
+    state: "graded" as const,
+    grade: "pass" as const,
+    receivedAt: new Date(Date.parse(`${date}T06:31:00+07:00`)).toISOString(),
+  });
+  const wellOf = async (app: Awaited<ReturnType<typeof setup>>["app"], weekId: string) =>
+    (await app.inject({ method: "GET", url: `/weeks/${weekId}/review`, headers: H }))
+      .json()
+      .data.review.notes.wentWell.map((w: { messageKey: string }) => w.messageKey);
+  const NOTE = "schedule.review.well.wake_on_time";
+
+  it("keeps the note of an earlier week when wake-up is lowered and raised again", async () => {
+    const { app, post, change, putWake, setNow } = await setup(
+      { "routine.wake.level": "track" },
+      "2026-11-23T01:00:00.000Z",
+    );
+    const weekId = (await post("/weeks", { firstDay: "2026-11-23" })).week.id as string;
+    putWake("2026-11-24", onTime("2026-11-24"));
+    setNow("2026-11-25T01:00:00.000Z");
+    expect(await wellOf(app, weekId)).toContain(NOTE);
+    setNow("2026-12-01T01:00:00.000Z");
+    await change("wake", "track", "remind");
+    setNow("2026-12-09T01:00:00.000Z");
+    await change("wake", "remind", "track");
+    expect(await wellOf(app, weekId)).toContain(NOTE);
+  });
+
+  it("leaves out the days of the running week before wake-up was tracked", async () => {
+    const { app, post, change, putWake, setNow } = await setup(
+      { "routine.wake.level": "remind" },
+      "2026-11-23T01:00:00.000Z",
+    );
+    const weekId = (await post("/weeks", { firstDay: "2026-11-23" })).week.id as string;
+    putWake("2026-11-24"); // Unanswered, at remind.
+    putWake("2026-11-27", onTime("2026-11-27"));
+    setNow(SATURDAY);
+    expect(await wellOf(app, weekId)).not.toContain(NOTE);
+    await change("wake", "remind", "track");
+    // Friday was at remind too, so nothing tracked is left to praise.
+    expect(await wellOf(app, weekId)).not.toContain(NOTE);
+    putWake("2026-11-29", onTime("2026-11-29"));
+    setNow("2026-11-29T05:00:00.000Z");
+    expect(await wellOf(app, weekId)).toContain(NOTE);
+  });
+
+  it("keeps the tracked days before a spell at remind within one week", async () => {
+    const { app, post, change, putWake, setNow } = await setup(
+      { "routine.wake.level": "track" },
+      "2026-11-23T01:00:00.000Z",
+    );
+    const weekId = (await post("/weeks", { firstDay: "2026-11-23" })).week.id as string;
+    putWake("2026-11-23", onTime("2026-11-23"));
+    setNow("2026-11-24T01:00:00.000Z");
+    await change("wake", "track", "remind");
+    putWake("2026-11-25");
+    setNow(SATURDAY);
+    await change("wake", "remind", "track");
+    expect(await wellOf(app, weekId)).toContain(NOTE);
   });
 });

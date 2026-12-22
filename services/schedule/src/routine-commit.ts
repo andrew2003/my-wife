@@ -57,16 +57,19 @@ export function resolveCommitSettings(
 }
 
 /**
- * True when the routine went to `commit` only after `deadlineMs`: nothing was promised by then,
- * so there is no fault. The settings view carries the date (`overlayRoutineSettings`).
+ * True when nothing was promised by `deadlineMs`, so there is no fault: the routine went to
+ * `commit`, or a starter was first stored, only after it. The settings view carries both dates
+ * (`overlayRoutineSettings`).
  */
 export function committedAfter(
   raw: Record<string, unknown>,
   routineId: string,
   deadlineMs: number,
 ): boolean {
-  const since = raw[`routine.committed_since.${routineId}`];
-  return typeof since === "string" && Date.parse(since) > deadlineMs;
+  return [`routine.committed_since.${routineId}`, `routine.seeded_at.${routineId}`].some((key) => {
+    const since = raw[key];
+    return typeof since === "string" && Date.parse(since) > deadlineMs;
+  });
 }
 
 const dateOf = (p: { y: number; mo: number; d: number }) => `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
