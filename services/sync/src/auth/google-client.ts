@@ -12,6 +12,7 @@ const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 const CALENDARS_URL = "https://www.googleapis.com/calendar/v3/calendars";
+const USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo";
 const TIMEOUT_MS = 15_000;
 
 export type GoogleCalendarOAuthDeps = {
@@ -95,6 +96,15 @@ export function createGoogleCalendarOAuthClient(deps: GoogleCalendarOAuthDeps): 
       });
       if (!t.access_token || !t.refresh_token) throw new Error("google_token_incomplete");
       return { accessToken: t.access_token, refreshToken: t.refresh_token };
+    },
+
+    async readAccountEmail(accessToken) {
+      const res = await doFetch(USERINFO_URL, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!res.ok) return null;
+      const { email } = (await res.json()) as { email?: unknown };
+      return typeof email === "string" && email ? email : null;
     },
 
     async testWrite(target, accessToken, ctx) {

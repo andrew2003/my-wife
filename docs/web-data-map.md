@@ -357,7 +357,7 @@ Artboard: `CalendarConnect`.
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
 | Auto sync interval and next auto sync time | `GET`/`PUT /api/settings`, `GET /api/sync/calendar/status` | key `sync.calendar_auto_interval_minutes`; `CalendarStatusResponseSchema.nextAutoSyncAt` | identity, sync | OK (ADR 0132) |
-| Google: status, account email, calendar name, last sync | `GET /api/sync/calendar/status` | `CalendarStatusResponseSchema` `google.connected`, `lastSyncedAt`, `accountLabel` (null for Google, Q-0035); calendar name is locale text | sync | OK (ADR 0132) |
+| Google: status, account email, calendar name, last sync | `GET /api/sync/calendar/status` | `CalendarStatusResponseSchema` `google.connected`, `lastSyncedAt`, `accountLabel` (the linked account's email; null for a link made before MW-580, until it is connected again); calendar name is locale text | sync | OK (ADR 0132) |
 | Google: connect | `POST /api/sync/link/start` `{ target: "calendar", returnTo: "calendar" }` | `StartLinkRequestSchema`, `StartLinkResponseSchema`, `CalendarScreenReturnQuerySchema` | sync | OK (ADR 0132) |
 | Disconnect (per provider) | `DELETE /api/sync/calendar/connections/:provider` | `DisconnectCalendarResponseSchema` | sync | OK (ADR 0132) |
 | Sync now (per provider) | `POST /api/sync/calendar/now` | `SyncCalendarNowRequestSchema`, `SyncCalendarNowResponseSchema` | sync | OK (ADR 0132) |

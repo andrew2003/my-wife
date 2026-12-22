@@ -107,12 +107,12 @@ const resultOf = (location: unknown) => {
 };
 
 describe("Google Calendar from first-time setup", () => {
-  it("asks for offline access to app-created calendars only", async () => {
+  it("asks for offline access to app-created calendars and the account email only", async () => {
     const { start } = await setup();
     const url = await start();
     expect(url.origin).toBe("https://accounts.google.com");
     expect(url.searchParams.get("scope")).toBe(
-      "https://www.googleapis.com/auth/calendar.app.created",
+      "https://www.googleapis.com/auth/calendar.app.created email",
     );
     expect(url.searchParams.get("access_type")).toBe("offline");
     expect(url.searchParams.get("redirect_uri")).toBe(`${WEB}/api/sync/link/google/callback`);

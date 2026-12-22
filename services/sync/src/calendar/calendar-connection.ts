@@ -1,6 +1,7 @@
 import { SETTINGS, type CalendarProvider } from "@my-wife/contracts";
 import type { AppleCredentialStore } from "../apple/apple-calendar";
 import type { LinkStore, SyncLinkState } from "../auth/google-auth";
+import { decryptToken } from "../auth/token-crypto";
 import {
   CalendarCoordinator,
   type CalendarCoordinatorDeps,
@@ -37,17 +38,28 @@ export function createCalendarConnection(deps: {
 }
 
 /**
- * The `accountLabel` port: the Apple ID. Google gives none with the scopes asked (ADR 0132), so
- * only the demo passes a made-up one.
+ * The `accountLabel` port: the Apple ID, and the address of the linked Google account. A Google
+ * link without a stored address falls back to `googleAccount`, which only the demo passes.
  */
 export function createCalendarAccountLabel(deps: {
+  links?: LinkStore;
+  encryptionKey?: string;
   apple?: AppleCredentialStore;
   googleAccount?: string;
 }): (userId: string, provider: CalendarProvider) => Promise<string | null> {
+  const googleEmail = async (userId: string) => {
+    const sealed = (await deps.links?.get(userId, "calendar"))?.accountEmailEnc;
+    if (!sealed || !deps.encryptionKey) return null;
+    try {
+      return decryptToken(sealed, deps.encryptionKey);
+    } catch {
+      return null;
+    }
+  };
   return async (userId, provider) =>
     provider === "apple"
       ? ((await deps.apple?.load(userId))?.appleId ?? null)
-      : (deps.googleAccount ?? null);
+      : ((await googleEmail(userId)) ?? deps.googleAccount ?? null);
 }
 
 const DEFAULT_CONTENT = SETTINGS["sync.calendar_content"].default as CalendarContent;
@@ -83,6 +95,8 @@ export function createDemoCalendar(deps: {
   services?: { identityUrl: ServiceUrl; scheduleUrl: ServiceUrl; fetch?: typeof fetch };
   /** The made-up account a connected Google calendar shows. */
   googleAccount?: string;
+  /** Opens the stored address of a real Google sign-in. */
+  encryptionKey?: string;
 }): CalendarCoordinator {
   const send = deps.services?.fetch ?? fetch;
   const settings = deps.services && createSyncSettingsReader(deps.services.identityUrl, send);
