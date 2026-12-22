@@ -41,7 +41,7 @@ export class WakeError extends Error {
 export interface WakeServiceOptions {
   store: ChallengeStore;
   vision: VisionModel;
-  publish: (event: { name: "ai.photo_graded"; payload: unknown }) => Promise<void>;
+  publish: (event: { name: "ai.photo_graded"; userId: string; payload: unknown }) => Promise<void>;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
   hasConsent: (userId: string) => Promise<boolean>;
   /** Where failing photos wait, encrypted, until the appeal window ends. */
@@ -146,6 +146,7 @@ export class WakeService {
       }
       await this.o.publish({
         name: "ai.photo_graded",
+        userId,
         payload: { challengeId, grade, gradedAt: now.toISOString() },
       });
       let next: WakeNext = "done";

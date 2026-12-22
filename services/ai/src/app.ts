@@ -143,6 +143,8 @@ export interface AiDeps extends ServiceDeps {
       | "ai.token_cap_reached"
       | "command.executed"
       | "command.refused";
+    /** The owner, where the payload does not name one; needed for the event envelope. */
+    userId?: string;
     payload: unknown;
   }) => Promise<void>;
   memoryStore?: MemoryStore;
