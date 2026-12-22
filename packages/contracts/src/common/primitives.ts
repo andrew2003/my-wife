@@ -10,7 +10,8 @@ export type VndAmount = z.infer<typeof VndAmountSchema>;
 export const NonNegativeVndSchema = VndAmountSchema.nonnegative();
 
 /** UTC instant, ISO 8601 with a trailing Z (ADR 0008). */
-export const IsoDateTimeSchema = z.string().datetime();
+/** UTC instant; the seconds may be left out (ADR 0141). */
+export const IsoDateTimeSchema = z.union([z.iso.datetime(), z.iso.datetime({ precision: -1 })]);
 export type IsoDateTime = z.infer<typeof IsoDateTimeSchema>;
 
 /** Calendar date in the user's time zone, `YYYY-MM-DD`. */

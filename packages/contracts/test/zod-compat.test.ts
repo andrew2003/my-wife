@@ -3,6 +3,7 @@ import {
   ClassifyRuleChangeRequestSchema,
   FaultSummarySchema,
   GetSettingsResponseSchema,
+  IsoDateTimeSchema,
   UpdateSettingRequestSchema,
 } from "../src";
 
@@ -23,5 +24,16 @@ describe("behaviour kept across the zod upgrade", () => {
     const update = { key: "budget.cycle_weeks" };
     expect(UpdateSettingRequestSchema.parse(update)).toEqual(update);
     expect(ClassifyRuleChangeRequestSchema.parse(update)).toEqual(update);
+  });
+
+  it.each([
+    ["2026-12-23T10:00Z", true],
+    ["2026-12-23T10:00:00Z", true],
+    ["2026-12-23T10:00:00.123Z", true],
+    ["2026-12-23T10:00", false],
+    ["2026-12-23T10:00+07:00", false],
+    ["2026-02-29T10:00Z", false],
+  ])("instant %s is valid: %s", (value, valid) => {
+    expect(IsoDateTimeSchema.safeParse(value).success).toBe(valid);
   });
 });
