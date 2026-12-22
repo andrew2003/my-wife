@@ -1,3 +1,4 @@
+import { isPastGrace } from "./checkin-lateness";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import type { RoutineDef } from "./routine-defs";
 import type { RoutineLevel, RoutineStore } from "./routines";
@@ -54,11 +55,13 @@ function buttonOutcome(
 ): DayOutcome {
   const ask = facts.routineStore.getWakeAsk(userId, date);
   if (!ask) return "none";
-  const deadline = Date.parse(ask.wakeAt) + ask.graceMinutes * MINUTE_MS;
+  const wakeMs = Date.parse(ask.wakeAt);
+  const deadline = wakeMs + ask.graceMinutes * MINUTE_MS;
   if (deadline < trackedMs) return "none";
+  const late = (ms: number) => isPastGrace(wakeMs, ms, ask.graceMinutes);
   const at = facts.routineStore.getCheckin(userId, "wake", date);
-  if (at) return ask.excused || Date.parse(at) <= deadline ? "on_time" : "late";
-  return !ask.excused && nowMs > deadline ? "late" : "none";
+  if (at) return ask.excused || !late(Date.parse(at)) ? "on_time" : "late";
+  return !ask.excused && late(nowMs) ? "late" : "none";
 }
 
 /**
@@ -88,7 +91,7 @@ export function dayOutcome(
       return isWithinGrace(c.wakeAt, c.receivedAt, def.commit.graceMinutes) ? "on_time" : "late";
     }
     // With no accepted photo by the grace the morning is late, also while photos are still taken.
-    const missed = nowMs > Date.parse(c.wakeAt) + grace || nowMs >= Date.parse(c.windowEndsAt);
+    const missed = isPastGrace(Date.parse(c.wakeAt), nowMs, def.commit.graceMinutes);
     if (c.state === "graded" || missed) return "late";
     return "none";
   }
@@ -101,13 +104,14 @@ export function dayOutcome(
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const { y, mo, d } = dayParts(date);
   const end = def.window?.to ?? def.time;
-  const deadline =
-    zonedInstant(y, mo, d, Number(end.slice(0, 2)), Number(end.slice(3, 5)), zone) + grace;
+  const dueMs = zonedInstant(y, mo, d, Number(end.slice(0, 2)), Number(end.slice(3, 5)), zone);
+  const deadline = dueMs + grace;
+  const late = (ms: number) => isPastGrace(dueMs, ms, def.commit.graceMinutes);
   if (deadline < trackedMs) return "none";
   const at = facts.routineStore.getCheckin(def.userId, def.id, date);
-  if (at) return Date.parse(at) <= deadline ? "on_time" : "late";
+  if (at) return late(Date.parse(at)) ? "late" : "on_time";
   if (def.seededAt && deadline < Date.parse(def.seededAt)) return "none";
-  return nowMs > deadline ? "late" : "none";
+  return late(nowMs) ? "late" : "none";
 }
 
 /** The seven marks of the strip for one routine. `dates` are the local days of the week. */

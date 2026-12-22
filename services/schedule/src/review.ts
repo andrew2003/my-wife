@@ -1,3 +1,4 @@
+import { isPastGrace } from "./checkin-lateness";
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import type { PlanDeps, PlanStore, PlanWeek } from "./plan";
 import { workedMs, type SessionStore } from "./sessions";
@@ -366,22 +367,26 @@ function timelineFacts(
       const { ask, checkinAt } = button;
       const deadlineMs = Date.parse(ask.wakeAt) + ask.graceMinutes * MINUTE_MS;
       // No press yet is not a miss before the deadline, and never one for a late message.
-      if (!checkinAt && (ask.excused || nowMs <= deadlineMs)) continue;
+      const late = (ms: number) => isPastGrace(Date.parse(ask.wakeAt), ms, ask.graceMinutes);
+      if (!checkinAt && (ask.excused || !late(nowMs))) continue;
       if (untrackedAt(clock, deadlineMs)) continue;
-      const onTime = ask.excused || Date.parse(checkinAt ?? "") <= deadlineMs;
+      const onTime =
+        ask.excused ||
+        (checkinAt !== undefined && checkinAt !== null && !late(Date.parse(checkinAt)));
       wakeDays.push({ day, onTime });
       continue;
     }
     if (isWakeNeutral(c)) continue;
     // A photo still awaited inside its window is not a miss yet.
-    if (c.state === "sent" && Date.parse(c.windowEndsAt) > nowMs) continue;
+    const late = (ms: number) => isPastGrace(Date.parse(c.wakeAt), ms, clock.wakeGraceMinutes);
+    if (c.state === "sent" && (Date.parse(c.windowEndsAt) > nowMs || !late(nowMs))) continue;
     const deadlineMs = Date.parse(c.wakeAt) + clock.wakeGraceMinutes * MINUTE_MS;
     if (untrackedAt(clock, deadlineMs)) continue;
-    const lateMs =
-      c.receivedAt === null ? Infinity : Date.parse(c.receivedAt) - Date.parse(c.wakeAt);
     wakeDays.push({
       day,
-      onTime: c.grade === "pass" && (c.excused || lateMs <= clock.wakeGraceMinutes * MINUTE_MS),
+      onTime:
+        c.grade === "pass" &&
+        (c.excused === true || (c.receivedAt !== null && !late(Date.parse(c.receivedAt)))),
     });
   }
   const blocks: BlockFact[] = [];

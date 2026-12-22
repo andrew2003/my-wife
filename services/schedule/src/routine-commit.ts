@@ -1,6 +1,6 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
-import { wakeGraceMinutes } from "./checkin-lateness";
+import { isPastGrace, wakeGraceMinutes } from "./checkin-lateness";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { wakeTimeOf } from "./routine-blocks";
 import { buildStarterRoutines, effectiveLevel, type RoutineDeps } from "./routines";
@@ -124,7 +124,7 @@ async function emitMissedIfDue(
   if (deps.checkinsHeldSince && !deps.store.hasReminded(openId(userId, routine, date))) return;
   const checkin = deps.store.getCheckin(userId, routine.id, date);
   const refMs = checkin ? Date.parse(checkin) : now.getTime();
-  if (checkin ? refMs <= deadlineMs : refMs < deadlineMs) return;
+  if (!isPastGrace(endMs, refMs, c.graceMinutes)) return;
   const id = `routine-missed-${userId}-${routine.id}-${date}`;
   if (deps.store.hasReminded(id)) return;
   await deps.plan.publish({
@@ -165,8 +165,8 @@ async function emitWakeMissedIfDue(
   const wakeMs = Date.parse(ask.wakeAt);
   const deadlineMs = wakeMs + ask.graceMinutes * MINUTE_MS;
   const checkin = deps.store.getCheckin(userId, "wake", date);
-  if (!checkin && now.getTime() <= deadlineMs) return;
-  const late = !checkin || Date.parse(checkin) > deadlineMs;
+  if (!checkin && !isPastGrace(wakeMs, now.getTime(), ask.graceMinutes)) return;
+  const late = !checkin || isPastGrace(wakeMs, Date.parse(checkin), ask.graceMinutes);
   if (
     late &&
     !ask.excused &&
@@ -175,13 +175,10 @@ async function emitWakeMissedIfDue(
   ) {
     const c = resolveCommitSettings(raw, "wake");
     // `occurredAt - minutesLate` is the wake time: rules counts one wake-up once by it.
-    const minutesLate = Math.max(
-      1,
-      checkin ? Math.floor((Date.parse(checkin) - wakeMs) / MINUTE_MS) : ask.graceMinutes,
-    );
-    const occurredMs = checkin
-      ? Date.parse(checkin)
-      : Math.max(deadlineMs, wakeMs + minutesLate * MINUTE_MS);
+    const minutesLate = checkin
+      ? Math.floor((Date.parse(checkin) - wakeMs) / MINUTE_MS)
+      : ask.graceMinutes + 1;
+    const occurredMs = checkin ? Date.parse(checkin) : wakeMs + minutesLate * MINUTE_MS;
     await deps.plan.publish({
       id: `routine-late-wake-button-${userId}-${date}`,
       type: "routine.late_detected",
