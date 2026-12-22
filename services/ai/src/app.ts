@@ -18,6 +18,7 @@ import {
   SaveLlmKeyRequestSchema,
   SwitchModelRequestSchema,
   SETTINGS,
+  IsoDateTimeSchema,
 } from "@my-wife/contracts";
 import { randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
@@ -523,7 +524,13 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
           },
         });
       }
-      const c = await wake.createChallenge(user, now());
+      const asked = (req.body as { acceptUntil?: unknown } | null)?.acceptUntil;
+      const until = IsoDateTimeSchema.safeParse(asked);
+      const c = await wake.createChallenge(
+        user,
+        now(),
+        until.success ? new Date(until.data) : undefined,
+      );
       const ref = { key: c.messageKey, params: c.params };
       return reply.code(201).send({
         ok: true,

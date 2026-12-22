@@ -16,7 +16,7 @@ import { migrate } from "./migrate";
 import { createDrizzlePushStore } from "./push/drizzle-push-store";
 import { createPushFromEnv } from "./push/wiring";
 import { createDeployedWakeCheckin } from "./wake/wake-button";
-import { createDeployedWakePhotos } from "./wake/wake-photo";
+import { createDeployedWakeLookup, createDeployedWakePhotos } from "./wake/wake-photo";
 import { createDrizzleQuestionStore } from "./questions/drizzle-question-store";
 import { startQuestionExpiryScheduler } from "./questions/expiry-scheduler";
 
@@ -83,6 +83,9 @@ const app = await createApp(config, {
   wakePhotos: createDeployedWakePhotos({
     scheduleUrl: () => process.env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`,
     aiUrl: () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
+  }),
+  openWakeChallenge: createDeployedWakeLookup({
+    scheduleUrl: () => process.env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`,
   }),
   wakeCheckin: createDeployedWakeCheckin({
     scheduleUrl: () => process.env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`,

@@ -102,7 +102,8 @@ export class WakeService {
     }
   }
 
-  async createChallenge(userId: string, now: Date): Promise<WakeChallenge> {
+  /** `acceptUntil` (from schedule, which owns the photo window) keeps the challenge open longer. */
+  async createChallenge(userId: string, now: Date, acceptUntil?: Date): Promise<WakeChallenge> {
     if (!(await this.consented(userId))) throw new WakeError("consent_required");
     const windowMinutes = await this.setting(userId, WINDOW_KEY);
     const random = this.o.random ?? randomInt;
@@ -113,7 +114,9 @@ export class WakeService {
       messageKey,
       params: messageKey === FINGERS_KEY ? { n: 1 + random(MAX_FINGERS) } : {},
       sentAt: now,
-      expiresAt: new Date(now.getTime() + windowMinutes * 60_000),
+      expiresAt: new Date(
+        Math.max(now.getTime() + windowMinutes * 60_000, acceptUntil?.getTime() ?? 0),
+      ),
       status: "open",
       grade: null,
       unclearCount: 0,

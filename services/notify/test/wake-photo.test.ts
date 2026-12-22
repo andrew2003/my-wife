@@ -53,6 +53,27 @@ describe("wake photo hand-off", () => {
     });
   });
 
+  it("tells schedule about a photo that could not be downloaded, without asking ai", async () => {
+    const { handler, calls } = setup(true);
+    await handler(photo({ bytes: new Uint8Array() }));
+    expect(calls).toEqual([`schedule:u1:${CID}:${SENT}`, "failed"]);
+  });
+
+  it("reports a photo schedule could not be told about, with its send time", async () => {
+    const calls: unknown[] = [];
+    const handler = createWakePhotoHandler({
+      schedule: {
+        reportPhoto: async () => {
+          throw new Error("schedule is down");
+        },
+        reportFailure: async (...args) => void calls.push(args),
+      },
+      ai: { gradePhoto: async () => void calls.push("ai") },
+    });
+    await expect(handler(photo())).rejects.toThrow("schedule is down");
+    expect(calls).toEqual([["u1", CID, SENT]]);
+  });
+
   it("does not send the photo to ai when schedule does not accept it", async () => {
     const { handler, calls } = setup(false);
     await handler(photo());

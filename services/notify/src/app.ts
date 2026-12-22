@@ -64,6 +64,8 @@ export type NotifyDeps = ServiceDeps & {
   wakePhotos?: (photo: PhotoHandoff) => Promise<void>;
   /** Tells schedule that the I-am-up button of `day` was tapped; without it taps are ignored. */
   wakeCheckin?: (userId: string, day: string) => Promise<void>;
+  /** schedule's open wake challenge of today, for a photo that no held request explains. */
+  openWakeChallenge?: (userId: string) => Promise<string | null>;
   /** Message history behind `GET /inbox`; defaults to an in-memory inbox. */
   inbox?: Inbox;
   /** Joins the question of a question message; defaults to an in-memory store. */
@@ -385,12 +387,15 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         return;
       }
       // A photo nobody asked for is not even downloaded.
-      if (!deps.wakePhotos || !reply.challengeId) return;
+      if (!deps.wakePhotos) return;
       try {
+        const challengeId = reply.challengeId ?? (await deps.openWakeChallenge?.(userId));
+        if (!challengeId) return;
         await deps.wakePhotos({
           ...context,
-          bytes: await channel.receivePhoto(reply),
-          challengeId: reply.challengeId,
+          // Empty when the download failed: schedule must still learn that a photo was sent.
+          bytes: await channel.receivePhoto(reply).catch(() => new Uint8Array()),
+          challengeId,
           sentAt: reply.sentAt,
         });
       } catch (err) {

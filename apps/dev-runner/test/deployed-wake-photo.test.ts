@@ -12,6 +12,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import {
   createApp as createNotifyApp,
   createDeployedWakeCheckin,
+  createDeployedWakeLookup,
   createDeployedWakePhotos,
   createTelegramBotService,
   InMemoryBotStore,
@@ -151,26 +152,32 @@ async function deploy() {
     await consumer;
   });
 
-  const bots = createTelegramBotService({
-    store: new InMemoryBotStore(),
-    links: new InMemoryChannelLinkStore(),
-    secretKey: Buffer.alloc(32, 9),
-    telegramBaseUrl: telegram.url,
-    publicBaseUrl: "https://notify.example.test",
-    clock: { now },
-    locale: "en",
-    publish: async () => undefined,
-  });
-  const notify = createNotifyApp(config, {
-    telegramBots: bots,
-    now,
-    wakeCheckin: createDeployedWakeCheckin({ scheduleUrl: () => urls.schedule }),
-    wakePhotos: createDeployedWakePhotos({
-      scheduleUrl: () => urls.schedule,
-      aiUrl: () => urls.ai,
-    }),
-  });
-  urls.notify = await listen(notify);
+  // What outlives a notify restart: the bot and link records, not the open photo requests.
+  const records = { store: new InMemoryBotStore(), links: new InMemoryChannelLinkStore() };
+  const startNotify = async () => {
+    const bots = createTelegramBotService({
+      ...records,
+      secretKey: Buffer.alloc(32, 9),
+      telegramBaseUrl: telegram.url,
+      publicBaseUrl: "https://notify.example.test",
+      clock: { now },
+      locale: "en",
+      publish: async () => undefined,
+    });
+    const notify = createNotifyApp(config, {
+      telegramBots: bots,
+      now,
+      wakeCheckin: createDeployedWakeCheckin({ scheduleUrl: () => urls.schedule }),
+      openWakeChallenge: createDeployedWakeLookup({ scheduleUrl: () => urls.schedule }),
+      wakePhotos: createDeployedWakePhotos({
+        scheduleUrl: () => urls.schedule,
+        aiUrl: () => urls.ai,
+      }),
+    });
+    urls.notify = await listen(notify);
+    return notify;
+  };
+  let notify = await startNotify();
 
   const webhook = async () => {
     const updates = (await (
@@ -214,6 +221,9 @@ async function deploy() {
 
   return {
     link,
+    restartNotify: async () => {
+      notify = await startNotify();
+    },
     events,
     tapButton: async () => {
       const message = telegram.lastBotMessage(CHAT)!;
@@ -315,6 +325,20 @@ describe("wake photo path across the deployed services", () => {
     );
   });
 
+  it("takes a photo after notify restarted, for the open challenge schedule holds", async () => {
+    const d = await deploy();
+    await d.link();
+    await d.runWakeJob();
+    await d.restartNotify();
+    current = new Date("2026-11-23T23:03:00.000Z");
+
+    expect((await d.sendPhoto("a morning photo")).statusCode).toBe(200);
+
+    await vi.waitFor(async () =>
+      expect(await d.today()).toMatchObject({ state: "graded", grade: "pass", minutesLate: 3 }),
+    );
+  });
+
   it("records nothing when the challenge cannot be sent, and sends it on a later run", async () => {
     const d = await deploy();
 
@@ -328,7 +352,7 @@ describe("wake photo path across the deployed services", () => {
     expect(d.sent()).toHaveLength(1);
   });
 
-  it("sends and records no challenge without the wake photo consent", async () => {
+  it("sends the button instead of a challenge without the wake photo consent", async () => {
     const d = await deploy();
     await d.link();
     consent = false;
@@ -336,9 +360,14 @@ describe("wake photo path across the deployed services", () => {
 
     expect(await d.runWakeJob()).toEqual({ checked: 1, failed: [] });
 
-    expect(botMessages()).toHaveLength(before);
+    expect(botMessages()).toHaveLength(before + 1);
+    expect(telegram.lastBotMessage(CHAT)).toMatchObject({
+      buttons: [{ label: "I am up", value: "wake.2026-11-24:up" }],
+    });
     expect(d.sent()).toHaveLength(0);
     expect(await d.today()).toBeNull();
+    expect((await d.tapButton()).statusCode).toBe(200);
+    expect(d.events.filter((e) => e.type === "routine.checkin_recorded")).toHaveLength(1);
   });
 });
 

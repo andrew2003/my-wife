@@ -10,8 +10,11 @@ export interface ScheduleWakePort {
     challengeId: string,
     sentAt: string,
   ): Promise<{ accepted: boolean; challengeKey: string }>;
-  /** ai did not take an accepted photo: the challenge waits for another one. */
-  reportFailure(userId: string, challengeId: string): Promise<void>;
+  /**
+   * A photo was lost on our side: the challenge waits for another one. `sentAt` is given when
+   * schedule could not be told about the photo at all.
+   */
+  reportFailure(userId: string, challengeId: string, sentAt?: string): Promise<void>;
 }
 
 /** ai grades the photo (`GradePhotoRequest`); the result comes back as `ai.photo_graded`. */
@@ -31,12 +34,19 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
   return async (photo: PhotoHandoff): Promise<void> => {
     try {
       if (!photo.challengeId) return;
-      const verdict = await deps.schedule.reportPhoto(
-        photo.userId,
-        photo.challengeId,
-        photo.sentAt,
-      );
+      let verdict: { accepted: boolean; challengeKey: string };
+      try {
+        verdict = await deps.schedule.reportPhoto(photo.userId, photo.challengeId, photo.sentAt);
+      } catch (error) {
+        await deps.schedule.reportFailure(photo.userId, photo.challengeId, photo.sentAt);
+        throw error;
+      }
       if (!verdict.accepted) return;
+      // The download failed: our side lost the proof, so the user is asked to send it again.
+      if (photo.bytes.length === 0) {
+        await deps.schedule.reportFailure(photo.userId, photo.challengeId);
+        return;
+      }
       try {
         await deps.ai.gradePhoto(photo.userId, {
           challengeId: photo.challengeId,
@@ -53,12 +63,21 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
   };
 }
 
-async function postJson(url: string, userId: string, body: unknown): Promise<unknown> {
-  const res = await fetchWithPolicy(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-user-id": userId },
-    body: JSON.stringify(body),
-  });
+async function postJson(
+  url: string,
+  userId: string,
+  body: unknown,
+  idempotent = false,
+): Promise<unknown> {
+  const res = await fetchWithPolicy(
+    url,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-user-id": userId },
+      body: JSON.stringify(body),
+    },
+    { idempotent },
+  );
   if (!res.ok) throw new Error(`request failed with status ${res.status}`);
   return res.json();
 }
@@ -77,8 +96,9 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
         })) as { data: { accepted: boolean; challengeKey: string } };
         return json.data;
       },
-      reportFailure: async (userId, challengeId) => {
-        await postJson(`${urls.schedule}/wake/photos/failed`, userId, { challengeId });
+      reportFailure: async (userId, challengeId, sentAt) => {
+        const body = { challengeId, ...(sentAt ? { sentAt } : {}) };
+        await postJson(`${urls.schedule}/wake/photos/failed`, userId, body, true);
       },
     },
     ai: {
@@ -133,4 +153,25 @@ export function createDeployedWakePhotos(urls: {
     createWakePhotoHandler(
       createWakeRestClients({ schedule: urls.scheduleUrl(), ai: urls.aiUrl() }),
     )(photo);
+}
+
+/**
+ * The open wake challenge of today, as schedule holds it: notify's own note of a photo request is
+ * in memory and is gone after a restart. The base URL is read per photo.
+ */
+export function createDeployedWakeLookup(urls: {
+  scheduleUrl: () => string;
+}): (userId: string) => Promise<string | null> {
+  return async (userId) => {
+    const res = await fetchWithPolicy(
+      `${urls.scheduleUrl()}/wake/today`,
+      { headers: { "x-user-id": userId } },
+      { idempotent: true },
+    );
+    if (!res.ok) throw new Error(`schedule gave no wake challenge: ${res.status}`);
+    const { data } = (await res.json()) as {
+      data: { wake: { challengeId: string; state: string } | null };
+    };
+    return data.wake && data.wake.state !== "graded" ? data.wake.challengeId : null;
+  };
 }
