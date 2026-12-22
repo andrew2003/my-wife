@@ -8,7 +8,7 @@ import {
   type ServiceName,
 } from "@my-wife/contracts";
 import type { CreateApp, ServiceDeps } from "@my-wife/service-kit";
-import { createApp as ai } from "@my-wife/ai";
+import { createApp as ai, createModelCheck } from "@my-wife/ai";
 import {
   createApp as budget,
   createReceiptReader,
@@ -527,6 +527,17 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           publish: publishVia(opts.monitor?.publish),
         };
         deps = withPublish;
+      }
+      if (name === "ai") {
+        // The handover test behind `/model`; budget and rules URLs are read per request.
+        deps = {
+          ...createModelCheck({
+            budgetUrl: () => urls.budget,
+            rulesUrl: () => urls.rules,
+            readSettings: opts.ai?.readSettings ?? createSettingsReader(() => urls.identity),
+          }),
+          ...deps,
+        } as ServiceDeps;
       }
       if (name === "sync") {
         // Without a Google OAuth client, offline stand-ins connect both calendars, so nothing

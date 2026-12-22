@@ -178,10 +178,10 @@ export interface AiDeps extends ServiceDeps {
   modelCatalog?: ModelCatalog;
   /**
    * The code-computed facts the handover questions are graded against, from the user's current
-   * data. Defaults to none, which makes the test pass trivially (see docs/decisions.md).
+   * data. Without any, no model is enabled; `createModelCheck` builds the real ones.
    */
   handoverFacts?: (userId: string) => Promise<HandoverFact[]>;
-  /** Builds the candidate provider for a handover test; the fake one by default. */
+  /** Builds the candidate provider for a handover test; none by default, so nothing switches. */
   providerFor?: (candidate: { provider: string; model: string; apiKey: string }) => LlmProvider;
   /** Log destination, for tests that scan logs. */
   logStream?: Writable;
