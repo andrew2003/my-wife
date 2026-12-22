@@ -7,13 +7,16 @@ import { migrate } from "./migrate";
 import { createSetupChecks } from "./setup-checks";
 import { createRuleContextReader, createSignedTermsReader } from "./rule-terms";
 import { createSignedCycleLockReader } from "./signed-cycle-lock";
+import { createWakeLevelReader } from "./wake-level";
 
 const config = loadConfig(process.env);
 // Throws when the fake provider is requested in production, so the service never starts.
 const googleSignIn = createGoogleSignInFromEnv(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
-const serviceUrl = (envName: string, service: "notify" | "ai" | "budget" | "ingest" | "rules") =>
-  process.env[envName] ?? `http://localhost:${servicePort(service)}`;
+const serviceUrl = (
+  envName: string,
+  service: "notify" | "ai" | "budget" | "ingest" | "rules" | "schedule",
+) => process.env[envName] ?? `http://localhost:${servicePort(service)}`;
 const { db, close } = createDb(config.databaseUrl);
 // Apply pending SQL migrations (drizzle/*.sql) before serving; each runs once.
 await migrate(db);
@@ -31,6 +34,9 @@ const app = await createApp(config, {
   }),
   signedCycleLock: createSignedCycleLockReader({
     rulesUrl: () => serviceUrl("RULES_URL", "rules"),
+  }),
+  wakeUpLevel: createWakeLevelReader({
+    scheduleUrl: () => serviceUrl("SCHEDULE_URL", "schedule"),
   }),
   ruleContext: createRuleContextReader({
     budgetUrl: () => serviceUrl("BUDGET_URL", "budget"),
