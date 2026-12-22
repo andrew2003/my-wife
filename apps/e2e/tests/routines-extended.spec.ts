@@ -70,6 +70,16 @@ const routinesOf = async (userId: string, when?: string) => {
     (body.data.routines as { id: string; level: string }[]).map((r) => [r.id, r.level]),
   );
 };
+/** Sets a level the way the Routines screen does: the stored level is the only source. */
+const setLevel = async (userId: string, routineId: string, from: string, to: string) => {
+  const res = await world.postAs(userId, `${world.urls.schedule}/routines/level-changes`, {
+    routineId,
+    from,
+    to,
+  });
+  expect(res.status).toBe(200);
+};
+const levelChanges = () => world.ofType("routine.level_changed");
 const activity = async (userId: string) =>
   ((await (await world.postAs(userId, `${world.urls.schedule}/sleep/activity`)).json()) as Json)
     .data;
@@ -98,8 +108,10 @@ it("routines extended: levels, late-night label, quiet hours, unclear photo and 
   });
 
   await step("a meal at off never appears, a meal at remind only sends a message", async () => {
-    settings["routine.lunch.level"] = "off";
-    settings["routine.dinner.level"] = "remind";
+    for (const user of [TELEGRAM_USER, DISCORD_USER]) {
+      await setLevel(user, "lunch", "track", "off");
+      await setLevel(user, "dinner", "track", "remind");
+    }
     expect(await routinesOf(TELEGRAM_USER)).toMatchObject({ lunch: "off", dinner: "remind" });
     await at("2026-12-07T05:00:00.000Z"); // 12:00, inside the lunch window
     expect(keys("telegram")).toEqual([]);
@@ -113,14 +125,11 @@ it("routines extended: levels, late-night label, quiet hours, unclear photo and 
   });
 
   await step("raising wake to commit applies at once", async () => {
-    settings["routine.wake.level"] = "commit";
-    const res = await world.postAs(TELEGRAM_USER, `${world.urls.schedule}/routines/level-changes`, {
-      routineId: "wake",
-      from: "remind",
-      to: "commit",
-    });
-    expect(res.status).toBe(200);
-    expect(world.ofType("routine.level_changed")[0]!.payload).toMatchObject({
+    await setLevel(DISCORD_USER, "wake", "remind", "commit");
+    const before = levelChanges().length;
+    await setLevel(TELEGRAM_USER, "wake", "remind", "commit");
+    expect(levelChanges()).toHaveLength(before + 1);
+    expect(levelChanges().at(-1)!.payload).toMatchObject({
       routine: "wake",
       from: "remind",
       to: "commit",
@@ -237,14 +246,10 @@ it("routines extended: levels, late-night label, quiet hours, unclear photo and 
   });
 
   await step("lowering wake from commit waits for next week", async () => {
-    settings["routine.wake.level"] = "track";
-    const res = await world.postAs(TELEGRAM_USER, `${world.urls.schedule}/routines/level-changes`, {
-      routineId: "wake",
-      from: "commit",
-      to: "track",
-    });
-    expect(res.status).toBe(200);
-    const change = world.ofType("routine.level_changed")[1]!.payload;
+    const before = levelChanges().length;
+    await setLevel(TELEGRAM_USER, "wake", "commit", "track");
+    expect(levelChanges()).toHaveLength(before + 1);
+    const change = levelChanges().at(-1)!.payload;
     expect(change).toMatchObject({
       routine: "wake",
       from: "commit",
