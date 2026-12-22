@@ -1029,7 +1029,7 @@ Sections `model` and `channels` of the `Settings` artboard. Every route is in th
 | Value or action | Gateway route | Contract schema and field | Service | Status, demo |
 | --- | --- | --- | --- | --- |
 | Provider, model in use, key valid, last test | `GET /api/keys` | `ListKeysResponseSchema` `keys[]` with `role` `primary`: `provider`, `model`, `valid`, `lastTest` `{ at, result }` or null (`ok`, `refused`, `unreachable`) | ai | OK; `anthropic`, `claude-sonnet-5-5`, 09:12 `ok` |
-| Last four characters of the key | none | none | ai | Not shown: a fixed mask until Q-0037 is answered |
+| Last four characters of the key | `GET /api/keys` | `ListKeysResponseSchema` `keys[].lastFour`, null or absent without a hint (ADR 0140) | ai | Served (#1454); the web still shows a fixed mask |
 | "Test call" | `POST /api/keys/test` (no body) | `TestKeyResponseSchema` `key`, `models`, `fetchedAt`; `ai.key_not_found` (404), `ai.secrets_unavailable` (503), `ai.key_test_failed` (500). A refused or unreachable provider is a 200 with `key.lastTest.result` | ai | OK (ADR 0135) |
 | "Save key" | `POST /api/keys` `{ apiKey }` | `SaveKeyRequestSchema`, `SaveKeyResponseSchema`; 200 with `key.valid` false is not a success; `ai.invalid_request`, `ai.provider_unknown` (422), `ai.secrets_unavailable`, `ai.key_save_failed` | ai | OK; a valid stored key is kept when the new one fails |
 | Models this key can use, list time | `GET /api/models` | `ListModelsResponseSchema` `models[]`, `fetchedAt` (null before any list) | ai | OK (B-35 closed); four models in canvas order, 09:12 |
@@ -1211,7 +1211,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-130 | Only `sync` and `schedule` publish action items (`PUT /action-items`); `budget`, `rules`, `identity` and the `question_open` items of notify publish nothing, so outside the demo the list holds late tasks and calendar items only. Not blocking the screen | to do, home | budget, rules, identity, notify |
 | B-131 | Only the calendar problem message sets `actionItem`; the category question of budget and the late-task message do not (ADR 0116), so "Already messaged" stays near 0 outside the demo and the digest repeats asked items | to do | budget, schedule |
 | B-132 | `sync.calendar.action.failed` and `.mismatch` carry `provider: "google"`, so the title reads "... with google ..."; fix in `actionItemsFor` of sync | to do, home | sync |
-| B-133 | Closed by #1426 (ADR 0135): key test result, "Test call" and the model list. The last four characters wait for Q-0037 | settings | ai |
+| B-133 | Closed by #1426 (ADR 0135): key test result, "Test call" and the model list. The last four characters are served since #1454 (ADR 0140); showing them is open web work | settings | ai |
 | B-134 | Closed by #1431: the demo seed of the model and channel cards | settings | infra |
 | B-135 | Open as MW-601 (#1423): `/model <name>` answers "not ready", and the confirmation the card promises is not asked | settings, messages | ai |
 | B-136 | Open as MW-602 (#1424): no daily refresh of the model list and no replacement of a removed model, which the card promises | settings | ai |

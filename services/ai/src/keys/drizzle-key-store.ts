@@ -19,6 +19,7 @@ const llmKey = serviceSchema("ai").table("llm_key", {
   valid: boolean("valid").notNull(),
   secretKeyId: text("secret_key_id").notNull(),
   sealed: text("sealed").notNull(),
+  lastFour: text("last_four"),
   lastTestAt: timestamp("last_test_at", { withTimezone: true }),
   lastTestResult: text("last_test_result").$type<LlmKeyTestResult>(),
   models: jsonb("models").$type<string[]>().notNull(),
@@ -35,6 +36,7 @@ const fromRow = (row: typeof llmKey.$inferSelect): StoredLlmKey => ({
   model: row.model,
   valid: row.valid,
   sealed: { keyId: row.secretKeyId, payload: row.sealed },
+  lastFour: row.lastFour,
   lastTest:
     row.lastTestAt && row.lastTestResult
       ? { at: row.lastTestAt, result: row.lastTestResult }
@@ -52,12 +54,13 @@ export function createDrizzleLlmKeyStore(db: NodePgDatabase): LlmKeyStore {
     });
 
   return {
-    async put({ sealed, lastTest, models, modelsFetchedAt, ...key }) {
+    async put({ sealed, lastFour, lastTest, models, modelsFetchedAt, ...key }) {
       // Every column is set, so a replaced key never inherits the facts of the old one.
       const values = {
         ...key,
         secretKeyId: sealed.keyId,
         sealed: sealed.payload,
+        lastFour: lastFour ?? null,
         lastTestAt: lastTest?.at ?? null,
         lastTestResult: lastTest?.result ?? null,
         models: models ?? [],

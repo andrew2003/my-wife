@@ -6,6 +6,7 @@ export {
   type LlmProvider,
 } from "./key-validator";
 export {
+  keyLastFour,
   LlmKeyService,
   ProviderUnknownError,
   SecretsUnavailableError,

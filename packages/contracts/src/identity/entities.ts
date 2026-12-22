@@ -45,6 +45,11 @@ export const LlmKeyViewSchema = z
     role: ModelRoleSchema,
     /** Null or absent for a key with no recorded test (ADR 0135). `ai` always sends it. */
     lastTest: LlmKeyTestSchema.nullable().optional(),
+    /**
+     * Last four characters of the key, stored apart from it when it was saved (ADR 0140). Null or
+     * absent when there is no hint: a key saved earlier, or one too short. `ai` always sends it.
+     */
+    lastFour: z.string().length(4).nullable().optional(),
   })
   .strict();
 export type LlmKeyView = z.infer<typeof LlmKeyViewSchema>;
