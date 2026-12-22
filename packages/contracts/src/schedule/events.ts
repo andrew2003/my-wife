@@ -81,6 +81,11 @@ export const scheduleEvents = {
     minutesLate: z.number().int().positive(),
     /** Weight of this routine (`routine.commit.<routine>`, else the global one); wins over the global weight. */
     weight: z.number().int().nonnegative().optional(),
+    /**
+     * The check-in window of that day, `to` including the grace: what evidence for
+     * `routine_missed` is compared with. Absent on older events (ADR 0133).
+     */
+    checkinWindow: z.object({ from: IsoDateTimeSchema, to: IsoDateTimeSchema }).optional(),
   }),
   "routine.wake_challenge_sent": z.object({ challengeId: IdSchema, sentAt: IsoDateTimeSchema }),
   "routine.wake_photo_received": z.object({ challengeId: IdSchema, receivedAt: IsoDateTimeSchema }),

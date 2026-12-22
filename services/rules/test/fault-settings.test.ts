@@ -37,8 +37,10 @@ describe("createFaultSettingsReader", () => {
       "fault.min_answer_hours": 2,
       "monitor.urgent_silent_fault_after_seconds": 30,
       "admin.incident_waiver_default": false,
+      "calendar.time_zone": "Europe/Paris",
     });
     expect(await reader(fetchFn)(USER)).toEqual({
+      timeZone: "Europe/Paris",
       weights: {
         camera_off: 10,
         heartbeat_lost: 10,

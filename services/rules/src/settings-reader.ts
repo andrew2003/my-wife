@@ -3,6 +3,16 @@ import { SETTINGS, type SettingKey } from "@my-wife/contracts";
 import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
 import type { FaultSettings } from "./fault";
 
+/** An unknown zone would make every later review of the fault throw. */
+function knownZone(zone: string): string {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return zone;
+  } catch {
+    return SETTINGS["calendar.time_zone"].default;
+  }
+}
+
 /**
  * A failed read throws: scoring a user with the defaults would be wrong, so the event is left
  * for redelivery. A missing or invalid value falls back to the registry default.
@@ -33,6 +43,7 @@ export function createFaultSettingsReader(opts: {
       (v): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0,
     );
     return {
+      timeZone: knownZone(read("calendar.time_zone")),
       ...(wakeGrace !== undefined ? { wakeGraceMinutes: wakeGrace } : {}),
       weights: {
         camera_off: read("fault.weight.camera_off"),

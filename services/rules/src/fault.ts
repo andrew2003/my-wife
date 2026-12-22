@@ -25,6 +25,8 @@ export const REASON_ARRIVAL_GRACE_MS = 60_000;
 export type FaultSettings = {
   /** The user's wake-up grace; the registry default when absent. */
   wakeGraceMinutes?: number;
+  /** `calendar.time_zone`: the local day a wake-up fault and its evidence belong to. */
+  timeZone?: string;
   weights: Record<FaultType, number>;
   honestPercent: number;
   silentPercent: number;
@@ -92,6 +94,7 @@ export function summarizeWaivedFaults(
 }
 
 export const DEFAULT_FAULT_SETTINGS: FaultSettings = {
+  timeZone: SETTINGS["calendar.time_zone"].default,
   weights: {
     heartbeat_lost: SETTINGS["fault.weight.camera_off"].default,
     camera_off: SETTINGS["fault.weight.camera_off"].default,

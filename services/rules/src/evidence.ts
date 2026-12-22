@@ -98,14 +98,46 @@ export type ReviewResult = {
 
 type Verdict = "full" | "partial" | "none";
 
-function judge(input: ReviewEvidenceInput, e: EvidenceFact): Verdict {
+/** The calendar day of an instant in `timeZone`, `YYYY-MM-DD`. */
+function localDay(at: number, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(at);
+}
+
+/** A date with no time is read as UTC midnight and means the date as written, in any zone. */
+const writtenDay = (at: number, timeZone: string): string =>
+  at % DAY_MS === 0 ? new Date(at).toISOString().slice(0, 10) : localDay(at, timeZone);
+
+/**
+ * A wake-up is judged on its own local day. A photo or a ticket counts from the start of that day
+ * to wake time plus grace (an early train); a medical note counts when its dates cover the day.
+ */
+function coversWakeUp(
+  e: EvidenceFact,
+  span: ReviewEvidenceInput["timeSpan"],
+  timeZone: string,
+): boolean {
+  const start = e.startAt.getTime();
+  const end = (e.endAt ?? e.startAt).getTime();
+  const day = localDay(span.from.getTime(), timeZone);
+  if (e.kind === "medical_note") {
+    return writtenDay(start, timeZone) <= day && day <= writtenDay(end, timeZone);
+  }
+  const last = e.kind === "original_photo" ? start : end;
+  return start <= span.to.getTime() && localDay(last, timeZone) >= day;
+}
+
+function judge(input: ReviewEvidenceInput, e: EvidenceFact, timeZone: string): Verdict {
   if (!ACCEPTED_EVIDENCE_KINDS[input.type].includes(e.kind)) return "none";
   const start = e.startAt.getTime();
   const end = (e.endAt ?? e.startAt).getTime();
   const { from, to } = input.timeSpan;
-  if (input.type === "wake_late" && e.kind === "original_photo") {
-    // The capture time in the original file against wake time plus grace.
-    return start <= to.getTime() ? "full" : "none";
+  if (input.type === "wake_late") {
+    return coversWakeUp(e, input.timeSpan, timeZone) ? "full" : "none";
   }
   const overlaps = start <= to.getTime() && end >= from.getTime();
   if (!overlaps) return "none";
@@ -123,7 +155,8 @@ function judge(input: ReviewEvidenceInput, e: EvidenceFact): Verdict {
  * `partly_accepted` reduces them by the honest multiplier, `kept` leaves them as they were.
  */
 export function reviewEvidence(input: ReviewEvidenceInput, settings: FaultSettings): ReviewResult {
-  const verdicts = input.evidence.map((e) => judge(input, e));
+  const timeZone = settings.timeZone ?? SETTINGS["calendar.time_zone"].default;
+  const verdicts = input.evidence.map((e) => judge(input, e, timeZone));
   const outcome = verdicts.includes("full")
     ? "accepted"
     : verdicts.includes("partial")

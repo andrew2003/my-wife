@@ -23,6 +23,7 @@ type Late = {
   occurredAt: string;
   minutesLate: number;
   weight?: number;
+  checkinWindow?: { from: string; to: string };
 };
 
 const late = ({ id, occurredAt, ...p }: Late): EventEnvelope =>
@@ -183,7 +184,11 @@ describe("routine.late_detected opens one fault", () => {
 });
 
 describe("the review compares evidence with the routine's own time", () => {
-  async function review(event: Late, kind: "original_photo" | "night_schedule", shownAt: Date) {
+  async function review(
+    event: Late,
+    kind: "original_photo" | "night_schedule" | "proof_of_time",
+    shownAt: Date,
+  ) {
     const faultStore = new InMemoryFaultStore();
     const faults = createFaultService({
       store: faultStore,
@@ -234,12 +239,66 @@ describe("the review compares evidence with the routine's own time", () => {
     expect(await review(WAKE, "original_photo", at(shown))).toBe(outcome);
   });
 
+  it("wake photo of the day before is kept", async () => {
+    const before = new Date("2026-11-25T06:00:00.000Z");
+    expect(await review(WAKE, "original_photo", before)).toBe("kept");
+  });
+
+  // Dinner window 18:30-20:00, grace 30 minutes.
+  const WINDOWED: Late = {
+    ...DINNER,
+    occurredAt: at("20:30:00").toISOString(),
+    checkinWindow: { from: at("18:30:00").toISOString(), to: at("20:30:00").toISOString() },
+  };
+  it.each([
+    { shown: `${DAY}T18:29:00.000Z`, outcome: "kept" },
+    { shown: `${DAY}T18:30:00.000Z`, outcome: "accepted" },
+    { shown: `${DAY}T19:00:00.000Z`, outcome: "accepted" },
+    { shown: `${DAY}T20:30:00.000Z`, outcome: "accepted" },
+    { shown: `${DAY}T20:31:00.000Z`, outcome: "kept" },
+    { shown: "2026-11-25T19:00:00.000Z", outcome: "kept" },
+  ])("proof of dinner at $shown is $outcome", async ({ shown, outcome }) => {
+    expect(await review(WINDOWED, "proof_of_time", new Date(shown))).toBe(outcome);
+  });
+
+  // An event published before the window existed, or with an unusable one, keeps the instant.
+  it.each([
+    { name: "no window", event: DINNER, shown: "20:00:00", outcome: "accepted" },
+    { name: "no window", event: DINNER, shown: "19:00:00", outcome: "kept" },
+    {
+      name: "inverted window",
+      event: {
+        ...DINNER,
+        checkinWindow: { from: at("21:00:00").toISOString(), to: at("19:00:00").toISOString() },
+      },
+      shown: "20:00:00",
+      outcome: "accepted",
+    },
+  ])("$name: proof at $shown is $outcome", async ({ event, shown, outcome }) => {
+    expect(await review(event, "proof_of_time", at(shown))).toBe(outcome);
+  });
+
   // Bedtime 23:00, the web still active at 23:40.
   it.each([
     { shown: "23:10:00", outcome: "accepted" },
     { shown: "22:30:00", outcome: "kept" },
   ])("night work at $shown is $outcome", async ({ shown, outcome }) => {
     expect(await review(BEDTIME, "night_schedule", at(shown))).toBe(outcome);
+  });
+});
+
+describe("the time zone of the wake-up day", () => {
+  it.each([
+    { name: "the user's", value: "America/New_York", expected: "America/New_York" },
+    { name: "the default for an unknown zone", value: "Mars/Base", expected: "Asia/Ho_Chi_Minh" },
+    { name: "the default when unset", value: undefined, expected: "Asia/Ho_Chi_Minh" },
+  ])("is $name", async ({ value, expected }) => {
+    const read = createFaultSettingsReader({
+      identityUrl: () => "http://identity",
+      fetchFn: async () =>
+        Response.json({ ok: true, data: { values: { "calendar.time_zone": value } } }),
+    });
+    expect((await read(USER)).timeZone).toBe(expected);
   });
 });
 
