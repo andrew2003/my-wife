@@ -1241,10 +1241,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
     const { name, time, leadMinutes, commit } = body.data;
-    if (name !== undefined) {
-      if (isStarter(def)) return fail(reply, 409, "schedule.starter_routine_unnamed");
-      def.name = name;
-    }
+    if (name !== undefined) def.name = name;
     if (time !== undefined) {
       if (def.window) {
         const w = shiftWindow(def.window, time);
