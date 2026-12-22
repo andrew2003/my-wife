@@ -125,6 +125,13 @@ it("routines extended: levels, late-night label, quiet hours, unclear photo and 
   });
 
   await step("raising wake to commit applies at once", async () => {
+    for (const user of [TELEGRAM_USER, DISCORD_USER]) {
+      const consent = await world.postAs(user, `${world.urls.identity}/consents`, {
+        kind: "wake_photo",
+        textVersion: 1,
+      });
+      expect(consent.status).toBe(200);
+    }
     await setLevel(DISCORD_USER, "wake", "remind", "commit");
     const before = levelChanges().length;
     await setLevel(TELEGRAM_USER, "wake", "remind", "commit");
