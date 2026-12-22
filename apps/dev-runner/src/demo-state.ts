@@ -201,12 +201,17 @@ export async function resetDemoState(opts: ResetOptions): Promise<DemoState> {
 
 /**
  * Startup path: reuses the persisted demo state when there is one (the cycle, blocks and
- * routines survive a restart) and builds a fresh one otherwise. The identity side is
- * rewritten either way, since the runner's identity store may be empty after a restart.
+ * routines survive a restart) and builds a fresh one otherwise. Settings the demo gained after
+ * the state was saved are added to it; saved values win. The identity side is rewritten either
+ * way, since the runner's identity store may be empty after a restart.
  */
 export async function ensureDemoState(opts: ResetOptions): Promise<DemoState> {
   const saved = await opts.world.persistence?.load();
-  return applyDemoState(opts, saved ?? buildDemoState(opts.now));
+  const fresh = buildDemoState(opts.now);
+  return applyDemoState(
+    opts,
+    saved ? { ...saved, settings: { ...fresh.settings, ...saved.settings } } : fresh,
+  );
 }
 
 async function applyDemoState(opts: ResetOptions, state: DemoState): Promise<DemoState> {
