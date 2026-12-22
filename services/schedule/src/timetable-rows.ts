@@ -161,6 +161,15 @@ export type RemoveResult =
   /** `row` is null when it is gone at once, else it carries the pending removal. */
   { status: "removed"; row: TimetableRow | null } | { status: "locked" } | { status: "not_found" };
 
+/** Everything held for one user, as plain data. */
+export interface TimetableState {
+  /** In creation order. */
+  rows: Array<{ row: TimetableRow; createdOn?: string }>;
+  /** Oldest removal first. */
+  removed: Array<{ row: TimetableRow; removedFrom: string; createdOn?: string }>;
+  daysOff: string[];
+}
+
 export interface TimetableRows {
   list(userId: string, ctx: RowContext): TimetableRow[];
   /**
@@ -187,7 +196,12 @@ export interface TimetableRows {
   removeDayOff(userId: string, date: string): boolean;
 }
 
-export function createTimetableRows(): TimetableRows {
+export function createTimetableRows(): TimetableRows & {
+  /** A copy of one user's state, to be stored. */
+  snapshot(userId: string): TimetableState;
+  /** Replaces one user's state with a stored copy. */
+  restore(userId: string, state: TimetableState): void;
+} {
   const byUser = new Map<string, TimetableRow[]>();
   const offByUser = new Map<string, Set<string>>();
   const rowsOf = (u: string) => byUser.get(u) ?? [];
@@ -228,7 +242,36 @@ export function createTimetableRows(): TimetableRows {
     locked: true,
     pendingChange: null,
   });
+  const withCreatedOn = <T extends { row: TimetableRow }>(entry: T) => {
+    const date = createdOn.get(entry.row.id);
+    return { ...entry, ...(date !== undefined && { createdOn: date }) };
+  };
   return {
+    snapshot: (userId) =>
+      structuredClone({
+        rows: rowsOf(userId).map((row) => withCreatedOn({ row })),
+        removed: (removedByUser.get(userId) ?? []).map(withCreatedOn),
+        daysOff: [...(offByUser.get(userId) ?? [])].sort(),
+      }),
+    restore(userId, state) {
+      const copy = structuredClone(state);
+      for (const e of [...copy.rows, ...copy.removed])
+        if (e.createdOn !== undefined) createdOn.set(e.row.id, e.createdOn);
+      // A user who had rows keeps a list, so that the template is not seeded again.
+      if (copy.rows.length > 0 || copy.removed.length > 0)
+        byUser.set(
+          userId,
+          copy.rows.map((e) => e.row),
+        );
+      else byUser.delete(userId);
+      if (copy.removed.length > 0)
+        removedByUser.set(
+          userId,
+          copy.removed.map(({ row, removedFrom }) => ({ row, removedFrom })),
+        );
+      else removedByUser.delete(userId);
+      offByUser.set(userId, new Set(copy.daysOff));
+    },
     seed(userId, inputs, today) {
       // A user who had rows keeps a list, empty or not, or a removed row.
       if (byUser.has(userId) || removedByUser.has(userId)) return false;

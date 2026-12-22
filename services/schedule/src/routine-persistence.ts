@@ -50,13 +50,30 @@ interface UserRows {
  * A coded error without the cause: a database error carries the query and its parameters,
  * which hold user data and must reach neither the response nor the logs.
  */
-function failure(code: string, err: unknown): Error {
+export function failure(code: string, err: unknown): Error {
   const e = err as { code?: unknown; cause?: { code?: unknown } } | undefined;
   const dbCode = e?.cause?.code ?? e?.code;
   return Object.assign(new Error(code), {
     code,
     ...(typeof dbCode === "string" ? { dbCode } : {}),
   });
+}
+
+/** Runs the units of one user one after another; resolves with the release of the slot. */
+export function createUserQueue(): (userId: string) => Promise<() => void> {
+  /** Settles when the last unit of a user is over. */
+  const queues = new Map<string, Promise<void>>();
+  return async (userId) => {
+    const previous = queues.get(userId) ?? Promise.resolve();
+    let release!: () => void;
+    const done = new Promise<void>((resolve) => (release = resolve));
+    queues.set(
+      userId,
+      previous.then(() => done),
+    );
+    await previous;
+    return release;
+  };
 }
 
 /**
@@ -69,8 +86,7 @@ export function createPersistentRoutineStores(backend: RoutineBackend): {
   routinePersistence: RoutinePersistence;
 } {
   const users = new Map<string, UserRows>();
-  /** Settles when the last unit of a user is over. */
-  const queues = new Map<string, Promise<void>>();
+  const enqueue = createUserQueue();
 
   const rowsOf = (userId: string): UserRows => {
     const rows = users.get(userId);
@@ -107,14 +123,7 @@ export function createPersistentRoutineStores(backend: RoutineBackend): {
       await load(userId);
     },
     async begin(userId) {
-      const previous = queues.get(userId) ?? Promise.resolve();
-      let release!: () => void;
-      const done = new Promise<void>((resolve) => (release = resolve));
-      queues.set(
-        userId,
-        previous.then(() => done),
-      );
-      await previous;
+      const release = await enqueue(userId);
       let rows: UserRows;
       try {
         rows = await load(userId);
