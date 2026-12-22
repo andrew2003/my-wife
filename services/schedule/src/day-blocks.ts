@@ -9,6 +9,7 @@ import {
   type RoutineStore,
 } from "./routines";
 import { planRoutineBlocks, wakeTimeOf } from "./routine-blocks";
+import { resolveCommitSettings } from "./routine-commit";
 import { pomodoroCount, resolvePomodoroSettings } from "./pomodoro";
 import { completedNaturally, type WorkSession } from "./sessions";
 import type { WakeStore } from "./wake";
@@ -89,6 +90,8 @@ interface RoutineMatch {
   checkinKind: BlockCheckinKind;
   /** Minutes after local midnight; the reminder of a bedtime can fall on the day before. */
   reminderMinutes: number | null;
+  /** Local `HH:MM` the check-in is due, before the grace. */
+  due: string;
 }
 
 /** Which routine a routine block stands for, by the times the routine is planned at. */
@@ -141,6 +144,7 @@ function matchRoutine(
     level,
     checkinKind,
     reminderMinutes,
+    due: found.kind === "wake" ? wakeTimeOf(raw, date) : (found.window?.to ?? row.end),
   };
 }
 
@@ -207,6 +211,19 @@ export function buildDayBlocks(
         state = "in_progress";
         minutesLate = confirms ? lateMinutes(nowMs, startMs) : null;
       } else state = confirms ? "missed" : "done";
+      // No check-in was asked before the routine was tracked. A sent wake challenge is a
+      // recorded fact, which the seeding instant of a starter does not hide.
+      if (state === "missed") {
+        const grace = resolveCommitSettings(raw, routine.routineId).graceMinutes;
+        const deadlineMs = at(routine.due) + grace * MINUTE_MS;
+        const after = (key: string) => {
+          const since = raw[`routine.${key}.${routine.routineId}`];
+          return typeof since === "string" && Date.parse(since) > deadlineMs;
+        };
+        const recorded =
+          routine.checkinKind === "wake_photo" && !!deps.wakeStore.forDay(userId, date);
+        if (after("tracked_since") || (!recorded && after("seeded_at"))) state = "done";
+      }
       return {
         ...row,
         occurrence: {

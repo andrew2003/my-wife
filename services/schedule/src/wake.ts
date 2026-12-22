@@ -1,4 +1,4 @@
-import { resolveCommitSettings } from "./routine-commit";
+import { committedAfter, resolveCommitSettings } from "./routine-commit";
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, PhotoGrade } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS } from "@my-wife/contracts";
@@ -306,7 +306,7 @@ export async function applyPhotoGrade(
   );
   const raw = await deps.readSettings(userId);
   if (grade === "pass" && wakeTime !== null && minutesLate !== null) {
-    await recordLateness(deps, userId, raw, wakeTime, minutesLate);
+    await recordLateness(deps, userId, raw, c.wakeAt, wakeTime, minutesLate);
   }
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const reply: MessageRef =
@@ -329,6 +329,7 @@ async function recordLateness(
   deps: WakeDeps,
   userId: string,
   raw: Record<string, unknown>,
+  wakeAt: string,
   wakeTime: string,
   minutesLate: number,
 ): Promise<void> {
@@ -354,7 +355,8 @@ async function recordLateness(
       ),
     );
   }
-  if (result.fault) {
+  const deadlineMs = Date.parse(wakeAt) + commit.graceMinutes * MINUTE_MS;
+  if (result.fault && !committedAfter(raw, "wake", deadlineMs)) {
     await deps.plan.publish(
       envelope(deps, `routine-late-wake-${wakeTime}-${userId}`, "routine.late_detected", userId, {
         routine: "wake",

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { SETTINGS, WeekdaySchema } from "@my-wife/contracts";
 import type { RoutineCheckinMethod } from "@my-wife/contracts";
 import { resolveCommitSettings } from "./routine-commit";
-import { zoneParts, zoneSetting } from "./review";
+import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { routineStreak, weekMarks, type WeekFacts } from "./routine-week";
 import {
   buildStarterRoutines,
@@ -49,6 +49,60 @@ export interface RoutineDef {
    * it is never seeded again.
    */
   deleteFrom?: string;
+  /**
+   * Since when the routine has been at `track` or `commit` without a break (ISO, UTC). A day
+   * whose deadline is earlier was never tracked. Unset for a starter still as seeded.
+   */
+  trackedSince?: string;
+  /** Since when it has been at `commit`; no fault for a deadline earlier than this. */
+  committedSince?: string;
+  /**
+   * Starters only: when it was first stored. A deadline before it with no check-in is not a
+   * miss, and no fault; recorded facts are still marked. Routines stored earlier have none.
+   */
+  seededAt?: string;
+  /** Since when the level has been `off` or `remind`, when a level change put it there. */
+  untrackedSince?: string;
+  /**
+   * Past stretches without tracking, each cut at the start of the week in which tracking began
+   * again, so that the reviews of earlier weeks never change.
+   */
+  untrackedSpans?: TimeSpan[];
+}
+
+/** From `from` up to but not including `to` (ISO, UTC). */
+export interface TimeSpan {
+  from: string;
+  to: string;
+}
+
+const isTracked = (l: RoutineLevel) => l === "track" || l === "commit";
+
+/**
+ * `def` with its tracking dates after the level in force goes from `from` to `to`. A lowering
+ * holds from `effectiveFrom`; `weekStart` is the start of the week running at `at`.
+ */
+export function stampLevelStart(
+  def: RoutineDef,
+  change: { from: RoutineLevel; to: RoutineLevel; effectiveFrom: string },
+  at: Date,
+  weekStart: Date,
+): RoutineDef {
+  const { from, to, effectiveFrom } = change;
+  const next = { ...def };
+  if (to === "commit" && from !== "commit") next.committedSince = at.toISOString();
+  if (!isTracked(to) && isTracked(from)) next.untrackedSince = effectiveFrom;
+  if (isTracked(to) && !isTracked(from)) {
+    next.trackedSince = at.toISOString();
+    const since = Math.max(
+      weekStart.getTime(),
+      def.untrackedSince ? Date.parse(def.untrackedSince) : -Infinity,
+    );
+    const span = { from: new Date(since).toISOString(), to: at.toISOString() };
+    next.untrackedSpans = [...(def.untrackedSpans ?? []), span];
+    delete next.untrackedSince;
+  }
+  return next;
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
@@ -97,7 +151,11 @@ const num = (raw: Record<string, unknown>, key: keyof typeof SETTINGS): number =
 };
 
 /** The starter routines with their values from the current settings (first read of a user). */
-export function seedRoutineDefs(userId: string, raw: Record<string, unknown>): RoutineDef[] {
+export function seedRoutineDefs(
+  userId: string,
+  raw: Record<string, unknown>,
+  at: Date,
+): RoutineDef[] {
   return buildStarterRoutines(raw).map((r) => {
     const c = resolveCommitSettings(raw, r.id);
     const time =
@@ -116,6 +174,7 @@ export function seedRoutineDefs(userId: string, raw: Record<string, unknown>): R
       level: r.level,
       commit: { method: c.method, graceMinutes: c.graceMinutes, faultWeight: c.weight },
       ...(r.window ? { window: r.window } : {}),
+      seededAt: at.toISOString(),
     };
   });
 }
@@ -125,10 +184,11 @@ export function ensureRoutineDefs(
   store: RoutineDefStore,
   userId: string,
   raw: Record<string, unknown>,
+  at: Date,
 ): RoutineDef[] {
   const existing = store.list(userId);
   if (existing.length > 0) return existing;
-  const seeded = seedRoutineDefs(userId, raw);
+  const seeded = seedRoutineDefs(userId, raw, at);
   for (const d of seeded) store.put(d);
   return seeded;
 }
@@ -172,6 +232,10 @@ export function overlayRoutineSettings(
       grace_minutes: d.commit.graceMinutes,
       fault_weight: d.commit.faultWeight,
     };
+    if (d.seededAt) out[`routine.seeded_at.${d.id}`] = d.seededAt;
+    if (d.trackedSince) out[`routine.tracked_since.${d.id}`] = d.trackedSince;
+    if (d.committedSince) out[`routine.committed_since.${d.id}`] = d.committedSince;
+    if (d.untrackedSpans) out[`routine.untracked_spans.${d.id}`] = d.untrackedSpans;
     if (d.id === "wake") out["routine.wake.time"] = d.time;
     if (d.id === "sleep") {
       out["routine.sleep.start"] = d.time;
@@ -195,6 +259,12 @@ export function weekDates(now: Date, raw: Record<string, unknown>): string[] {
   return Array.from({ length: 7 }, (_, i) =>
     new Date(first + i * DAY_MS).toISOString().slice(0, 10),
   );
+}
+
+/** Local midnight that opens the running week. */
+export function weekStartAt(now: Date, raw: Record<string, unknown>): Date {
+  const [y, mo, d] = weekDates(now, raw)[0]!.split("-").map(Number) as [number, number, number];
+  return new Date(zonedInstant(y, mo, d, 0, 0, zoneSetting(raw["calendar.time_zone"])));
 }
 
 export function localDate(now: Date, raw: Record<string, unknown>): string {
