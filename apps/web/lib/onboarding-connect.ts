@@ -324,12 +324,12 @@ export type Refusal = { ok: false; errorKey: string };
 export type Outcome<T = object> = ({ ok: true } & T) | Refusal;
 const refusal = (code: string): Refusal => ({ ok: false, errorKey: connectErrorKey(code) });
 
-interface Reply {
+export interface Reply {
   status: number;
   body: unknown;
 }
 
-async function call(
+export async function call(
   doFetch: FetchLike,
   method: "GET" | "POST" | "PUT",
   url: string,
@@ -350,7 +350,7 @@ async function call(
 }
 
 /** The data of a successful reply that matches its contract schema, or null. */
-function dataOf<S extends z.ZodTypeAny>(
+export function dataOf<S extends z.ZodTypeAny>(
   schema: S,
   reply: Reply,
 ): Extract<z.infer<S>, { ok: true }>["data"] | null {
@@ -361,7 +361,7 @@ function dataOf<S extends z.ZodTypeAny>(
   return value.ok ? (value.data as Extract<z.infer<S>, { ok: true }>["data"]) : null;
 }
 
-const errorCode = (reply: Reply): string =>
+export const errorCode = (reply: Reply): string =>
   (reply.body as { error?: { code?: string } } | null)?.error?.code ?? "";
 
 export interface Connections {
@@ -428,20 +428,31 @@ export async function confirmBotCode(
   return dataOf(ConfirmChannelResponseSchema, reply) ? { ok: true } : refusal(errorCode(reply));
 }
 
+type SavedKey = Extract<z.infer<typeof SaveKeyResponseSchema>, { ok: true }>["data"];
+
+/** Stores a model key; the reply says whether the provider accepted it. */
+export async function postKey(
+  apiKey: string,
+  doFetch: FetchLike = fetch,
+): Promise<Outcome<{ data: SavedKey }>> {
+  const reply = await call(doFetch, "POST", "/api/keys", { apiKey: apiKey.trim() });
+  const data = dataOf(SaveKeyResponseSchema, reply);
+  if (data) return { ok: true, data };
+  // A body the server will not read is the same refusal as an unreadable key.
+  const unreadable = reply.status === 413 || reply.status === 415;
+  return refusal(unreadable ? "ai.invalid_request" : errorCode(reply));
+}
+
 /** The test call of the model key. */
 export async function saveKey(
   apiKey: string,
   doFetch: FetchLike = fetch,
 ): Promise<Outcome<{ result: KeyResult }>> {
-  const reply = await call(doFetch, "POST", "/api/keys", { apiKey: apiKey.trim() });
-  const data = dataOf(SaveKeyResponseSchema, reply);
-  if (!data) {
-    // A body the server will not read is the same refusal as an unreadable key.
-    const unreadable = reply.status === 413 || reply.status === 415;
-    return refusal(unreadable ? "ai.invalid_request" : errorCode(reply));
-  }
-  if (!data.key.valid) return refusal("ai.key_refused");
-  return { ok: true, result: { provider: data.key.provider, count: data.models?.length ?? 0 } };
+  const posted = await postKey(apiKey, doFetch);
+  if (!posted.ok) return posted;
+  const { key, models } = posted.data;
+  if (!key.valid) return refusal("ai.key_refused");
+  return { ok: true, result: { provider: key.provider, count: models?.length ?? 0 } };
 }
 
 export async function saveTimeZone(value: string, doFetch: FetchLike = fetch): Promise<Outcome> {

@@ -29,6 +29,7 @@ import {
   signEmail,
 } from "@my-wife/test-kit";
 import { DEMO_BANK_MAIL_USER_ID } from "./demo-onboarding";
+import { DEMO_USER_ID } from "./demo-state";
 
 export const DEMO_BANK_SENDER = BANK_SENDER;
 export const DEMO_BANK_DKIM_DOMAIN = BANK_DKIM_DOMAIN;
@@ -37,6 +38,12 @@ const DEMO_MAIL_DOMAIN = "in.mywife.example";
 /** The artboard's sample values; both made up. */
 const DEMO_ADDRESS_TOKEN = "7f3k9";
 export const DEMO_FORWARDING_ADDRESS = forwardingAddress(DEMO_ADDRESS_TOKEN, DEMO_MAIL_DOMAIN);
+/** The main demo user's own made-up address; a token belongs to one account only. */
+const DEMO_MAIN_ADDRESS_TOKEN = "7f3m2";
+export const DEMO_MAIN_FORWARDING_ADDRESS = forwardingAddress(
+  DEMO_MAIN_ADDRESS_TOKEN,
+  DEMO_MAIL_DOMAIN,
+);
 export const DEMO_CONFIRMATION_CODE = "482913771";
 /** Made-up amount of the test transfer. */
 const TEST_AMOUNT = "10,000";
@@ -117,6 +124,7 @@ export async function createDemoBankMail(opts: {
 
   const addresses = new MemoryForwardingAddressStore();
   await addresses.claimToken(DEMO_BANK_MAIL_USER_ID, DEMO_ADDRESS_TOKEN, now());
+  await addresses.claimToken(DEMO_USER_ID, DEMO_MAIN_ADDRESS_TOKEN, now());
   const forwarding = new MemoryForwardingStore();
   const ttlHours = SETTINGS["ingest.forward_confirmation_ttl_hours"].default;
   await forwarding.savePending(DEMO_BANK_MAIL_USER_ID, {

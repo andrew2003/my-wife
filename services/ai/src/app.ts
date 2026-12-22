@@ -109,6 +109,8 @@ declare module "fastify" {
   interface FastifyInstance {
     /** Internal access to the key service; `resolve` returns a decrypted key and must never reach a response. */
     llmKeys: LlmKeyService;
+    /** The wake photo flow, for the event and timer wiring of the deployed service. */
+    wakePhotos: WakeService;
   }
 }
 /** Largest accepted photo request body (base64 text), 10 MiB. */
@@ -146,6 +148,8 @@ export interface AiDeps extends ServiceDeps {
       | "ai.token_cap_reached"
       | "command.executed"
       | "command.refused";
+    /** The owner, where the payload does not name one; needed for the event envelope. */
+    userId?: string;
     payload: unknown;
   }) => Promise<void>;
   memoryStore?: MemoryStore;
@@ -183,10 +187,10 @@ export interface AiDeps extends ServiceDeps {
   modelCatalog?: ModelCatalog;
   /**
    * The code-computed facts the handover questions are graded against, from the user's current
-   * data. Defaults to none, which makes the test pass trivially (see docs/decisions.md).
+   * data. Without any, no model is enabled; `createModelCheck` builds the real ones.
    */
   handoverFacts?: (userId: string) => Promise<HandoverFact[]>;
-  /** Builds the candidate provider for a handover test; the fake one by default. */
+  /** Builds the candidate provider for a handover test; none by default, so nothing switches. */
   providerFor?: (candidate: { provider: string; model: string; apiKey: string }) => LlmProvider;
   /** Log destination, for tests that scan logs. */
   logStream?: Writable;
@@ -494,6 +498,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     ...(deps.hasVisionModel ? { hasVision: deps.hasVisionModel } : {}),
     warn: (fields, message) => app.log.warn(fields, message),
   });
+  app.decorate("wakePhotos", wake);
   const WAKE_STATUS = {
     consent_required: 403,
     not_found: 404,

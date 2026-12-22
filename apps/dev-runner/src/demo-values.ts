@@ -5,11 +5,14 @@
 import { createHash, createPrivateKey, createPublicKey } from "node:crypto";
 
 export const DEMO_LLM_API_KEY = "sk-ant-demo-made-up-key";
+/** The key already stored for the main demo user; Settings shows it ending in `4f2a` (B-134). */
+export const DEMO_MAIN_LLM_API_KEY = "sk-ant-demo-made-up-key-4f2a";
+/** The model names of the Settings artboard, in its order. */
 export const DEMO_LLM_MODELS = [
-  "claude-opus-demo",
-  "claude-sonnet-demo",
-  "claude-haiku-demo",
-  "claude-fable-demo",
+  "claude-fable-5-2",
+  "claude-opus-5-5",
+  "claude-sonnet-5-5",
+  "claude-haiku-5-5",
 ];
 
 export const DEMO_TELEGRAM_BOT_TOKEN = "1000000001:demo-made-up-bot-token";

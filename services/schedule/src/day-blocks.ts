@@ -12,6 +12,7 @@ import { planRoutineBlocks, wakeTimeOf } from "./routine-blocks";
 import { resolveCommitSettings } from "./routine-commit";
 import { pomodoroCount, resolvePomodoroSettings } from "./pomodoro";
 import { completedNaturally, type WorkSession } from "./sessions";
+import { isWakeNeutral } from "./wake";
 import type { WakeStore } from "./wake";
 import type { TimetableRow } from "./timetable-rows";
 
@@ -193,8 +194,11 @@ export function buildDayBlocks(
     if (routine) {
       const occurrenceId = `${routine.routineId}:${date}`;
       let checkinMs: number | null = null;
+      const challenge =
+        routine.checkinKind === "wake_photo" ? deps.wakeStore.forDay(userId, date) : undefined;
+      const neutral = !!challenge && isWakeNeutral(challenge);
       if (routine.checkinKind === "wake_photo") {
-        const rec = deps.wakeStore.forDay(userId, date)?.receivedAt;
+        const rec = challenge?.receivedAt;
         checkinMs = rec ? Date.parse(rec) : null;
       } else if (routine.checkinKind === "button") {
         const rec = deps.routineStore.getCheckin(userId, routine.routineId, date);
@@ -220,10 +224,10 @@ export function buildDayBlocks(
           const since = raw[`routine.${key}.${routine.routineId}`];
           return typeof since === "string" && Date.parse(since) > deadlineMs;
         };
-        const recorded =
-          routine.checkinKind === "wake_photo" && !!deps.wakeStore.forDay(userId, date);
-        if (after("tracked_since") || (!recorded && after("seeded_at"))) state = "done";
+        if (neutral || after("tracked_since") || (!challenge && after("seeded_at"))) state = "done";
       }
+      if (neutral) minutesLate = null;
+      else if (challenge?.excused && checkinMs !== null) minutesLate = 0;
       return {
         ...row,
         occurrence: {

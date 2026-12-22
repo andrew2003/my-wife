@@ -3,7 +3,9 @@ import { loadConfig } from "@my-wife/config";
 import {
   ConsentGrantResponseSchema,
   ConsentKindSchema,
+  ConsentRevokeResponseSchema,
   type EventEnvelope,
+  type RoutineLevel,
 } from "@my-wife/contracts";
 import {
   createApp,
@@ -15,7 +17,10 @@ import {
 const A = { "x-user-id": "ua" };
 const B = { "x-user-id": "ub" };
 
-function setup(textVersions?: Record<string, number>) {
+function setup(
+  textVersions?: Record<string, number>,
+  wakeUpLevel?: (userId: string) => Promise<RoutineLevel | undefined>,
+) {
   let clock = new Date("2026-01-01T00:00:00Z");
   const events: EventEnvelope[] = [];
   const consentStore = createConsentStore();
@@ -25,6 +30,7 @@ function setup(textVersions?: Record<string, number>) {
     store,
     consentStore,
     consentTextVersions: textVersions,
+    wakeUpLevel,
     now: () => clock,
     publish: (e) => void events.push(e),
   });
@@ -262,5 +268,74 @@ describe("required consents", () => {
     await grant(app, "wake_photo");
     expect((await ask(app, "wake_up_commit")).json().data.needed).toBe(false);
     expect((await ask(app, "bogus")).statusCode).toBe(400);
+  });
+});
+
+describe("revoke response", () => {
+  it("answers with the contract body, revoked or not", async () => {
+    const { app } = setup();
+    await grant(app, "google_sync");
+    for (const revoked of [true, false]) {
+      const body = (await revoke(app, "google_sync")).json();
+      expect(ConsentRevokeResponseSchema.parse(body)).toEqual(body);
+      expect(body).toEqual({ ok: true, data: { kind: "google_sync", revoked } });
+    }
+  });
+});
+
+describe("wake_photo while wake-up is at commit", () => {
+  it("cannot be revoked", async () => {
+    const asked: string[] = [];
+    const { app, events, consentStore } = setup(undefined, async (userId) => {
+      asked.push(userId);
+      return "commit";
+    });
+    await grant(app, "wake_photo");
+    const res = await revoke(app, "wake_photo");
+    expect(res.statusCode).toBe(409);
+    expect(ConsentRevokeResponseSchema.parse(res.json())).toEqual({
+      ok: false,
+      error: { code: "identity.consent_required" },
+    });
+    expect((await check(app, "wake_photo")).json().data.granted).toBe(true);
+    expect(events.map((e) => e.type)).toEqual(["consent.granted"]);
+    expect((await consentStore.listAudit("ua")).map((a) => a.action)).toEqual(["granted"]);
+    expect(asked).toEqual(["ua"]);
+  });
+
+  it.each(["off", "remind", "track", undefined] as const)(
+    "can be revoked when the level is %s",
+    async (level) => {
+      const { app } = setup(undefined, async () => level);
+      await grant(app, "wake_photo");
+      expect((await revoke(app, "wake_photo")).json().data).toEqual({
+        kind: "wake_photo",
+        revoked: true,
+      });
+    },
+  );
+
+  it("keeps the consent when the level cannot be read", async () => {
+    const { app, events } = setup(undefined, async () => {
+      throw new Error("schedule down");
+    });
+    await grant(app, "wake_photo");
+    const res = await revoke(app, "wake_photo");
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe("identity.wake_level_unavailable");
+    expect((await check(app, "wake_photo")).json().data.granted).toBe(true);
+    expect(events.map((e) => e.type)).toEqual(["consent.granted"]);
+  });
+
+  it("does not read the level for other kinds or when nothing is granted", async () => {
+    let reads = 0;
+    const { app } = setup(undefined, async () => {
+      reads += 1;
+      return "commit";
+    });
+    expect((await revoke(app, "wake_photo")).json().data.revoked).toBe(false);
+    await grant(app, "evidence");
+    expect((await revoke(app, "evidence")).statusCode).toBe(200);
+    expect(reads).toBe(0);
   });
 });

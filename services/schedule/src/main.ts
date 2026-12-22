@@ -9,10 +9,12 @@ import { migrate } from "./migrate";
 import { runOnboardingConsumer } from "./onboarding-consumer";
 import { startScheduledJobs } from "./scheduler";
 import { createSettingsReader } from "./settings";
+import { createWakePorts, runPhotoGradedConsumer } from "./wake-wiring";
 
 const config = loadConfig(process.env);
 const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
 const notifyUrl = process.env.NOTIFY_URL ?? `http://localhost:${servicePort("notify")}`;
+const aiUrl = process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`;
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 // Routines, timetable rows and days off live in PostgreSQL so they survive a restart.
 const database = createDb(config.databaseUrl);
@@ -27,6 +29,7 @@ const app = await createApp(config, {
   // The jobs skip a user whose settings cannot be read, rather than act on defaults.
   readJobSettings: createSettingsReader(identityUrl, fetch, { strict: true }),
   publishActionItems: createActionItemPublisher(notifyUrl),
+  ...createWakePorts({ aiUrl: () => aiUrl, notifyUrl: () => notifyUrl }),
   publish: (event: EventEnvelope) => {
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event));
   },
@@ -35,6 +38,12 @@ void runOnboardingConsumer({
   nats,
   prefix: config.natsSubjectPrefix,
   handler: app.onOnboardingStepCompleted,
+  log: app.log,
+});
+void runPhotoGradedConsumer({
+  nats,
+  prefix: config.natsSubjectPrefix,
+  handler: app.onPhotoGraded,
   log: app.log,
 });
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });

@@ -122,6 +122,7 @@ import {
   createMemoryWakeStore,
   fakeChallengeGenerator,
   receiveWakePhoto,
+  releaseWakePhoto,
   runWakeJob,
   viewWakeToday,
   type MessageRef,
@@ -232,6 +233,8 @@ declare module "fastify" {
     ) => Promise<{ checked: number; proposed: number; failed: string[] }>;
     /** Sends the daily wake challenge once wake time is reached; the caller passes `now`. */
     runWakeJob: (now: Date) => Promise<{ checked: number; failed: string[] }>;
+    /** Applies the grade of `ai.photo_graded` to its wake challenge. */
+    onPhotoGraded: (event: EventEnvelope) => Promise<void>;
     /** Carries over or asks about the unfinished tasks of past days; the caller passes `now`. */
     runDayEndJob: (now: Date) => Promise<{ carried: string[]; asked: string[]; failed: string[] }>;
     /**
@@ -1480,7 +1483,22 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       ? fail(reply, 404, "schedule.challenge_not_found")
       : fail(reply, 409, "schedule.challenge_graded");
   });
+  /** notify could not hand the photo to ai (service only, the gateway blocks it). */
+  app.post("/wake/photos/failed", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const id = IdSchema.safeParse((req.body as { challengeId?: unknown } | null)?.challengeId);
+    if (!id.success) return fail(reply, 400, "schedule.invalid_request");
+    const res = await releaseWakePhoto(wakeDeps, userId, id.data);
+    return res.ok
+      ? { ok: true, data: { released: res.released } }
+      : fail(reply, 404, "schedule.challenge_not_found");
+  });
   /** Internal entry for the bus bridge: `ai.photo_graded`. */
+  app.decorate("onPhotoGraded", async (event: EventEnvelope) => {
+    const { payload } = event as EventEnvelope<"ai.photo_graded">;
+    await applyPhotoGrade(wakeDeps, payload.challengeId, payload.grade);
+  });
   app.post("/events/photo-graded", async (req, reply) => {
     const parsed = parseEvent(req.body);
     if (!parsed.success || parsed.data.type !== "ai.photo_graded") {

@@ -1,0 +1,57 @@
+import { randomUUID } from "node:crypto";
+import type { AppConfig } from "@my-wife/config";
+import { EVENT_SCHEMA_VERSION } from "@my-wife/contracts";
+import { subject } from "@my-wife/service-kit";
+import { createApp, type AiDeps } from "./app";
+import { createWakeConsentReader } from "./wake/consent-reader";
+import { startWakePrivacy, type EventSource } from "./wake/privacy-wiring";
+
+/** One minute: far below any retention time, which is set in hours. */
+const SWEEP_INTERVAL_MS = 60_000;
+
+export type DeployedDeps = Omit<AiDeps, "nats"> & {
+  nats: EventSource &
+    NonNullable<AiDeps["nats"]> & { publish?(subject: string, data: string): void };
+  identityUrl: string;
+  fetchFn?: typeof fetch;
+  sweepIntervalMs?: number;
+};
+
+/**
+ * The app of the container entry point: `createApp` plus what keeps wake photos private, the real
+ * consent check and their deletion on events and on time. Everything stops with `app.close()`.
+ */
+export async function createDeployedApp(config: AppConfig, deps: DeployedDeps) {
+  const { identityUrl, fetchFn, sweepIntervalMs = SWEEP_INTERVAL_MS, ...rest } = deps;
+  const app = await createApp(config, {
+    ...rest,
+    publish: async (event) => {
+      if (event.name !== "ai.photo_graded" || !event.userId || !deps.nats.publish) {
+        return rest.publish?.(event);
+      }
+      // schedule reads this one from the bus, so it goes out as a full event envelope.
+      deps.nats.publish(
+        subject(config.natsSubjectPrefix, event.name),
+        JSON.stringify({
+          id: randomUUID(),
+          type: event.name,
+          occurredAt: (deps.now ?? (() => new Date()))().toISOString(),
+          userId: event.userId,
+          schemaVersion: EVENT_SCHEMA_VERSION,
+          payload: event.payload,
+        }),
+      );
+    },
+    hasWakePhotoConsent: createWakeConsentReader(identityUrl, fetchFn),
+  });
+  const privacy = startWakePrivacy({
+    nats: deps.nats,
+    prefix: config.natsSubjectPrefix,
+    wake: app.wakePhotos,
+    now: deps.now ?? (() => new Date()),
+    sweepIntervalMs,
+    log: app.log,
+  });
+  app.addHook("onClose", async () => privacy.stop());
+  return app;
+}

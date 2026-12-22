@@ -10,6 +10,8 @@ export interface ScheduleWakePort {
     challengeId: string,
     sentAt: string,
   ): Promise<{ accepted: boolean; challengeKey: string }>;
+  /** ai did not take an accepted photo: the challenge waits for another one. */
+  reportFailure(userId: string, challengeId: string): Promise<void>;
 }
 
 /** ai grades the photo (`GradePhotoRequest`); the result comes back as `ai.photo_graded`. */
@@ -35,11 +37,16 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
         photo.sentAt,
       );
       if (!verdict.accepted) return;
-      await deps.ai.gradePhoto(photo.userId, {
-        challengeId: photo.challengeId,
-        challengeKey: verdict.challengeKey,
-        imageBase64: Buffer.from(photo.bytes).toString("base64"),
-      });
+      try {
+        await deps.ai.gradePhoto(photo.userId, {
+          challengeId: photo.challengeId,
+          challengeKey: verdict.challengeKey,
+          imageBase64: Buffer.from(photo.bytes).toString("base64"),
+        });
+      } catch (error) {
+        await deps.schedule.reportFailure(photo.userId, photo.challengeId);
+        throw error;
+      }
     } finally {
       photo.bytes.fill(0);
     }
@@ -69,6 +76,9 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
           sentAt,
         })) as { data: { accepted: boolean; challengeKey: string } };
         return json.data;
+      },
+      reportFailure: async (userId, challengeId) => {
+        await postJson(`${urls.schedule}/wake/photos/failed`, userId, { challengeId });
       },
     },
     ai: {
@@ -112,4 +122,15 @@ export function createScheduleChatPorts(opts: {
     sendReply: async (userId: string, message: MessageRef) =>
       opts.service.deliver(userId, await pick(userId), build(message, false)),
   };
+}
+
+/** The photo handler of the deployed service: schedule judges the window, then ai grades. */
+export function createDeployedWakePhotos(urls: {
+  scheduleUrl: () => string;
+  aiUrl: () => string;
+}): (photo: PhotoHandoff) => Promise<void> {
+  return (photo) =>
+    createWakePhotoHandler(
+      createWakeRestClients({ schedule: urls.scheduleUrl(), ai: urls.aiUrl() }),
+    )(photo);
 }

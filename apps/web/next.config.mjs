@@ -10,6 +10,11 @@ import { gatewayRewrites } from "./lib/gateway-url.mjs";
 export default {
   output: resolveBuildOutput(process.env),
   transpilePackages: ["@my-wife/contracts"],
+  experimental: {
+    // The `/api/*` proxy cuts a body at this size (10 MiB by default). Above the gateway's 48 MiB
+    // upload limit, so that the gateway is the one that refuses a larger body.
+    middlewareClientMaxBodySize: 50 * 1024 * 1024,
+  },
   async rewrites() {
     return gatewayRewrites(process.env);
   },

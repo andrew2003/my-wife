@@ -15,6 +15,8 @@ export type DemoFakes = {
   url: string;
   /** Options of the notify service in the runner. */
   notify: { telegramBaseUrl: string; discordBaseUrl: string; push: PushService };
+  /** Forgets the Telegram bot the stand-in holds, after the seed has used it. */
+  resetTelegram(): void;
   stop(): Promise<void>;
 };
 
@@ -70,6 +72,7 @@ export async function startDemoFakes(opts: {
       discordBaseUrl: bots.url,
       push: demoPush(opts.now),
     },
+    resetTelegram: bots.resetTelegram,
     stop: bots.stop,
   };
 }

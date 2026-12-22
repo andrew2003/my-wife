@@ -1,10 +1,12 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats, subject } from "@my-wife/service-kit";
-import { createApp, SERVICE_NAME } from "./app";
 import { createEvidenceProductionDeps } from "./evidence";
-import { createSettingsReader } from "./settings";
+import { createDeployedApp } from "./deployed";
+import { createModelCheck } from "./handover";
+import { SERVICE_NAME } from "./app";
 import { openKeyStore } from "./keys";
 import { createProvider } from "./llm";
+import { createSettingsReader } from "./settings";
 import { createEmailFetcher, runTemplateReadConsumer, TemplateReadService } from "./template";
 
 const config = loadConfig(process.env);
@@ -13,7 +15,8 @@ const publish = async (event: { name: string; payload: unknown }) =>
   nats.publish(subject(config.natsSubjectPrefix, event.name), JSON.stringify(event));
 const keys = await openKeyStore(config.databaseUrl);
 const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
-const app = await createApp(config, {
+const app = await createDeployedApp(config, {
+  identityUrl,
   // Evidence files are read by the user's own model, under the `evidence` consent.
   ...createEvidenceProductionDeps({
     identityUrl,
@@ -26,6 +29,11 @@ const app = await createApp(config, {
   nats,
   publish,
   seedSampleCommands: process.env.DEMO_LOGIN === "1",
+  ...createModelCheck({
+    budgetUrl: () => process.env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`,
+    rulesUrl: () => process.env.RULES_URL ?? `http://localhost:${servicePort("rules")}`,
+    readSettings: createSettingsReader(identityUrl),
+  }),
 });
 
 // `template.read_requested` from ingest: the model has no tools and returns fields only.

@@ -9,6 +9,8 @@ import {
   type ActionItem,
   InboxQuerySchema,
   RecordThreadEntryRequestSchema,
+  IdSchema,
+  MessageRefSchema,
   LocaleSchema,
   type Locale,
   PushSubscriptionRequestSchema,
@@ -23,6 +25,7 @@ import {
   type Question,
   type OutboundMessage,
 } from "@my-wife/contracts";
+import type { PhotoHandoff } from "./channels/channel-service";
 import { topicOf } from "./topic";
 import { answeredFacts } from "./questions/answered";
 import { optionLabel } from "./i18n";
@@ -54,6 +57,8 @@ export type NotifyDeps = ServiceDeps & {
   actionItems?: ActionItemService;
   /** Per-user Discord bots behind signed interaction webhooks (ADR 0022); mounted only when given. */
   discordBots?: DiscordBotService;
+  /** Takes a photo of an open photo request; without it chat photos are ignored. */
+  wakePhotos?: (photo: PhotoHandoff) => Promise<void>;
   /** Message history behind `GET /inbox`; defaults to an in-memory inbox. */
   inbox?: Inbox;
   /** Joins the question of a question message; defaults to an in-memory store. */
@@ -305,20 +310,96 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       return { ok: true, data: { delivered: true } };
     };
 
-  // A tap on a button of a linked chat answers the question; the first reply wins.
+  // A tap on a button of a linked chat answers the question; the first reply wins. A photo answers
+  // the open photo request of that chat.
   for (const bots of chatBots) {
     bots.onLinkedUpdate(async (userId, update) => {
-      const reply = await (await bots.channelFor(userId))?.parseReply(update);
-      if (reply?.kind !== "button") return;
+      const channel = await bots.channelFor(userId);
+      const reply = await channel?.parseReply(update);
+      if (!channel || (reply?.kind !== "button" && reply?.kind !== "photo")) return;
       // A reply from a chat identity other than the linked one is ignored.
       if (reply.externalId !== (await bots.linkedChatId(userId))) return;
-      await questions.answer(userId, reply.questionId, reply.value, "chat", reply.sentAt, {
-        channel: bots === deps.discordBots ? "discord" : "telegram",
+      const context = {
+        channel: bots === deps.discordBots ? ("discord" as const) : ("telegram" as const),
         externalId: reply.externalId,
         userId,
-      });
+      };
+      if (reply.kind === "button") {
+        await questions.answer(
+          userId,
+          reply.questionId,
+          reply.value,
+          "chat",
+          reply.sentAt,
+          context,
+        );
+        return;
+      }
+      // A photo nobody asked for is not even downloaded.
+      if (!deps.wakePhotos || !reply.challengeId) return;
+      try {
+        await deps.wakePhotos({
+          ...context,
+          bytes: await channel.receivePhoto(reply),
+          challengeId: reply.challengeId,
+          sentAt: reply.sentAt,
+        });
+      } catch (err) {
+        // Failing the webhook would make the channel send the same photo again.
+        app.log.warn(
+          { errorName: err instanceof Error ? err.name : "unknown" },
+          "could not hand over a chat photo",
+        );
+      }
     });
   }
+
+  // Internal (never reachable through the gateway): schedule asks for the wake photo and replies.
+  const scheduleMessage = async (userId: string, ref: OutboundMessage["message"]) => ({
+    id: randomUUID(),
+    class: "timed" as const,
+    message: ref,
+    locale: await localeOf(userId),
+    sourceService: "schedule" as const,
+    isWakeUp: false,
+    createdAt: (deps.now ?? (() => new Date()))().toISOString(),
+  });
+  app.post("/internal/wake/photo-requests", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+    }
+    const body = (req.body ?? {}) as { message?: unknown; challengeId?: unknown };
+    const ref = MessageRefSchema.safeParse(body.message);
+    const challengeId = IdSchema.safeParse(body.challengeId);
+    if (!ref.success || !challengeId.success) {
+      return reply.code(400).send({ ok: false, error: { code: "notify.invalid_request" } });
+    }
+    const message = { ...(await scheduleMessage(userId, ref.data)), isWakeUp: true };
+    for (const bots of chatBots) {
+      const target = await bots.linkedChatId(userId);
+      const channel = target === undefined ? undefined : await bots.channelFor(userId);
+      if (target === undefined || !channel) continue;
+      await channel.sendPhotoRequest(target, message, challengeId.data);
+      return { ok: true, data: { sent: true } };
+    }
+    return reply.code(409).send({ ok: false, error: { code: "notify.not_linked" } });
+  });
+  app.post("/internal/wake/replies", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+    }
+    const ref = MessageRefSchema.safeParse((req.body as { message?: unknown } | null)?.message);
+    if (!ref.success) {
+      return reply.code(400).send({ ok: false, error: { code: "notify.invalid_request" } });
+    }
+    const message = await scheduleMessage(userId, ref.data);
+    for (const bots of chatBots) {
+      if (await bots.deliver(userId, message)) return { ok: true, data: { sent: true } };
+    }
+    return reply.code(409).send({ ok: false, error: { code: "notify.not_linked" } });
+  });
   app.decorate("onAsk", async (event: EventEnvelope) => questions.handleEvent(event));
   app.decorate("runQuestionExpiry", async () => questions.expireDue());
   app.decorate("onAnomalyResolved", async (event: EventEnvelope) =>

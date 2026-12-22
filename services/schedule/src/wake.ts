@@ -37,6 +37,23 @@ export interface WakeChallenge {
   /** Send time of the latest photo accepted inside the window. */
   receivedAt: string | null;
   grade: PhotoGrade | null;
+  /** Our delay or our failure took the user's margin: this morning can never count as late. */
+  excused?: boolean;
+  /** A photo came that our side could not check: without a grade the morning stays neutral. */
+  unchecked?: boolean;
+}
+
+/** True when nothing about this morning may count, neither as on time nor as late. */
+export function isWakeNeutral(c: WakeChallenge): boolean {
+  if (c.state === "received") return true;
+  if (c.state === "graded" && c.grade === "pass") return false;
+  return c.excused === true || (c.unchecked === true && c.state !== "graded");
+}
+
+/** Minutes late of a passing photo; an excused morning is on time. */
+function lateMinutesOf(c: WakeChallenge, receivedAt: string): number {
+  if (c.excused) return 0;
+  return Math.max(0, Math.floor((Date.parse(receivedAt) - Date.parse(c.wakeAt)) / MINUTE_MS));
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
@@ -66,7 +83,8 @@ export interface WakeDeps {
   plan: PlanDeps;
   store: WakeStore;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
-  generateChallenge: (userId: string, now: Date) => Promise<GeneratedChallenge>;
+  /** Null when no photo challenge applies today: nothing is sent or recorded. */
+  generateChallenge: (userId: string, now: Date) => Promise<GeneratedChallenge | null>;
   /** notify `sendPhotoRequest` through the shared channel adapter. */
   sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) => Promise<void>;
   /** A plain chat reply. */
@@ -83,7 +101,10 @@ const FAKE_KEYS = [
 const FAKE_MAX_FINGERS = 5;
 
 /** Fake generator for M1: the challenge changes by day; the real text comes from ai later. */
-export const fakeChallengeGenerator: WakeDeps["generateChallenge"] = async (_userId, now) => {
+export const fakeChallengeGenerator = async (
+  _userId: string,
+  now: Date,
+): Promise<GeneratedChallenge> => {
   const dayIndex = Math.floor(now.getTime() / (24 * 60 * MINUTE_MS));
   const key = FAKE_KEYS[dayIndex % FAKE_KEYS.length] as string;
   return {
@@ -154,7 +175,8 @@ function envelope<T extends EventEnvelope["type"]>(
  * The event is announced only after the send succeeded, so a failure is retried by the next run.
  */
 export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date): Promise<void> {
-  const s = wakeSettings(await deps.readSettings(userId));
+  const raw = await deps.readSettings(userId);
+  const s = wakeSettings(raw);
   if (!s.active) return;
   const nowMs = now.getTime();
   const today = zoneParts(nowMs, s.zone);
@@ -166,6 +188,12 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
   if (deps.store.forDay(userId, day)) return;
 
   const generated = await deps.generateChallenge(userId, now);
+  if (!generated) return;
+  // Sent so late that a full window no longer ends inside the grace: our delay, not the user's.
+  // A window longer than the grace never fits, so there only a send in a later minute excuses.
+  const delayMinutes = Math.floor((nowMs - wakeMs) / MINUTE_MS);
+  const graceMinutes = resolveCommitSettings(raw, "wake").graceMinutes;
+  const excused = delayMinutes > Math.max(0, graceMinutes - s.windowMinutes);
   await deps.sendPhotoRequest(
     userId,
     { key: generated.key, params: generated.params },
@@ -182,6 +210,7 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
     state: "sent",
     receivedAt: null,
     grade: null,
+    ...(excused ? { excused } : {}),
   });
   deps.store.putDay(userId, day, generated.challengeId);
   await deps.plan.publish(
@@ -261,6 +290,29 @@ export async function receiveWakePhoto(
 }
 
 /**
+ * notify could not hand an accepted photo to ai: the challenge waits for another one. A photo that
+ * was inside the grace keeps the morning excused, whenever the next one arrives.
+ */
+export async function releaseWakePhoto(
+  deps: WakeDeps,
+  userId: string,
+  challengeId: string,
+): Promise<{ ok: true; released: boolean } | { ok: false; error: "not_found" }> {
+  const c = deps.store.get(challengeId);
+  if (!c || c.userId !== userId) return { ok: false, error: "not_found" };
+  if (c.state !== "received" || !c.receivedAt) return { ok: true, released: false };
+  const raw = await deps.readSettings(userId);
+  const grace = resolveCommitSettings(raw, "wake").graceMinutes;
+  if (isWithinGrace(c.wakeAt, c.receivedAt, grace)) c.excused = true;
+  c.unchecked = true;
+  c.state = "sent";
+  c.receivedAt = null;
+  deps.store.put(c);
+  await deps.sendReply(userId, { key: "routine.wake_photo_retry", params: {} });
+  return { ok: true, released: true };
+}
+
+/**
  * `ai.photo_graded`: ai already deleted the image. A pass makes the send time of the accepted
  * photo the wake time; `unclear` asks for another photo and records no wake time; a repeated
  * delivery is ignored once the challenge is graded.
@@ -283,10 +335,7 @@ export async function applyPhotoGrade(
     c.grade = grade;
     if (grade === "pass") {
       wakeTime = c.receivedAt;
-      minutesLate = Math.max(
-        0,
-        Math.floor((Date.parse(wakeTime) - Date.parse(c.wakeAt)) / MINUTE_MS),
-      );
+      minutesLate = lateMinutesOf(c, wakeTime);
     }
   }
   deps.store.put(c);
@@ -410,12 +459,7 @@ export async function viewWakeToday(
   const c = deps.store.forDay(userId, `${t.y}-${pad(t.mo)}-${pad(t.d)}`);
   if (!c) return null;
   const passed = c.state === "graded" && c.grade === "pass" && c.receivedAt;
-  const minutesLate = passed
-    ? Math.max(
-        0,
-        Math.floor((Date.parse(c.receivedAt as string) - Date.parse(c.wakeAt)) / MINUTE_MS),
-      )
-    : null;
+  const minutesLate = passed ? lateMinutesOf(c, c.receivedAt as string) : null;
   const grace = resolveCommitSettings(await deps.readSettings(userId), "wake").graceMinutes;
   return {
     challengeId: c.challengeId,
@@ -427,6 +471,8 @@ export async function viewWakeToday(
     messageKey: c.challengeKey,
     params: c.challengeParams ?? {},
     expiresAt: c.windowEndsAt,
-    onTime: passed ? isWithinGrace(c.wakeAt, c.receivedAt as string, grace) : null,
+    onTime: passed
+      ? c.excused === true || isWithinGrace(c.wakeAt, c.receivedAt as string, grace)
+      : null,
   };
 }
