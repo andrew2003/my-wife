@@ -65,6 +65,21 @@ describe("wake challenge", () => {
     expect(body.expiresAt).toBe("2026-11-26T23:10:00.000Z");
   });
 
+  it.each([
+    ["later than the window", "2026-11-26T23:30:00.000Z", "2026-11-26T23:30:00.000Z"],
+    ["earlier than the window", "2026-11-26T23:05:00.000Z", "2026-11-26T23:10:00.000Z"],
+    ["not a time", "soon", "2026-11-26T23:10:00.000Z"],
+  ])("keeps a challenge open until the asked time, %s", async (_name, acceptUntil, expiresAt) => {
+    const { app } = await setup();
+    const res = await app.inject({
+      method: "POST",
+      url: "/wake/challenges",
+      headers: { "x-user-id": "u1" },
+      payload: { acceptUntil },
+    });
+    expect(res.json().data.expiresAt).toBe(expiresAt);
+  });
+
   it("refuses a challenge without the wake_photo consent", async () => {
     const { app } = await setup({ consent: false });
     expect((await challenge(app)).statusCode).toBe(403);
