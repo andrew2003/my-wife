@@ -366,6 +366,54 @@ describe("new bot details", () => {
     expect(gateway.sent("POST")).toEqual([TG]);
   });
 
+  const unlinked = ok({ connected: true, linked: false, botUsername: "other_bot" });
+  const linked = ok({ connected: true, linked: true, botUsername: "my_wife_demo_bot" });
+
+  it("reopens the Telegram box on load for a bot that waits for its code", async () => {
+    const { store, state, gateway } = await setup({
+      [`GET ${TG}`]: unlinked,
+      [`POST ${TG}/confirm`]: ok({ linked: true }),
+    });
+    expect(state().telegram.stage2).toEqual({ interactionsUrl: null });
+    expect(block(render(state()), "Telegram")).toContain(CODE_LABEL);
+    store.code("telegram", "123456");
+    await store.confirm("telegram");
+    expect(gateway.sent("POST")).toEqual([`${TG}/confirm`]);
+    expect(state().telegram.linked).toBe(true);
+  });
+
+  it("cannot reopen the Discord box, whose address is returned once", async () => {
+    const { state } = await setup({
+      [`GET ${DC}`]: ok({ connected: true, linked: false, applicationId: "123" }),
+    });
+    expect(state().discord.stage2).toBeNull();
+  });
+
+  it.each([
+    ["no network", "network" as const],
+    ["a broken reply", fail("x", 502)],
+  ])("reads the status again after a connect with %s", async (_, reply) => {
+    const { state } = await connectTelegram({
+      [`GET ${TG}`]: [linked, unlinked],
+      [`POST ${TG}`]: reply,
+    });
+    expect(state().telegram.linked).toBe(false);
+    expect(state().telegram.stage2).toEqual({ interactionsUrl: null });
+    expect(state().telegram.alertKey).toBe("onboarding.error.save");
+    expect(state().telegram.fields.telegramUsername).toBe("@other_bot");
+    expect(state().telegram.busy).toBe(false);
+  });
+
+  it("keeps the card when the status cannot be read after a failed connect", async () => {
+    const { state } = await connectTelegram({
+      [`GET ${TG}`]: [linked, fail("x", 500)],
+      [`POST ${TG}`]: "network",
+    });
+    expect(state().telegram.status).toBe("ready");
+    expect(state().telegram.alertKey).toBe("onboarding.error.save");
+    expect(state().telegram.busy).toBe(false);
+  });
+
   it("has dropped the interim line", () => {
     expect(Object.keys(en)).not.toContain("settings.channels.replace_pending");
     expect(Object.keys(vi)).not.toContain("settings.channels.replace_pending");

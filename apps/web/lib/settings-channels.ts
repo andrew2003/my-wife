@@ -128,7 +128,16 @@ async function readChannel(channel: ChannelKind, doFetch: FetchLike) {
   const { connected, linked, stored } = found;
   const shown = channel === "telegram" && stored ? `@${stored}` : stored;
   const fields: Partial<ConnectFields> = { [STORED_FIELD[channel]]: shown };
-  return { connected, linked, stored, fields };
+  // A Telegram bot that waits for its code reopens the box; Discord returns its address only once.
+  const waiting = channel === "telegram" && connected && !linked;
+  const stage2 = waiting ? { interactionsUrl: null } : null;
+  return {
+    connected,
+    linked,
+    stored,
+    fields,
+    ...(channel === "telegram" || linked ? { stage2 } : {}),
+  };
 }
 
 async function readMail(doFetch: FetchLike) {
@@ -189,7 +198,12 @@ export function createChannelsStore(
     const fields: BotFields = { ...NO_BOT_FIELDS, ...state[channel].fields };
     set(channel, { busy: true, alertKey: null });
     const result = await connectBot(channel, fields, doFetch);
-    if (!result.ok) return set(channel, { busy: false, alertKey: result.errorKey });
+    if (!result.ok) {
+      // A lost answer may still have dropped the old link; the typed values stay.
+      const found = await readChannel(channel, doFetch);
+      const { fields: _stored, ...status } = found ?? { fields: {} };
+      return set(channel, { ...status, busy: false, alertKey: result.errorKey });
+    }
     // The secrets leave the state; only what the status would return stays on screen.
     const stored = fields[STORED_FIELD[channel]].trim().replace(/^@/, "");
     set(channel, {
