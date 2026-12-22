@@ -77,29 +77,18 @@ describe("seeding a wake-up set to commit in the settings", () => {
   });
 });
 
-describe("a wake-up with the button method", () => {
-  it.each(["track", "commit"])("asks for no photo at %s", async (level) => {
-    const { app, card, requests } = await setup({ "routine.wake.level": level, ...BUTTON });
-    await card();
-    await app.runWakeJob(WAKE_TIME);
-    expect(requests).toEqual([]);
-  });
-
-  it("asks for no photo before the routines were ever read", async () => {
-    const { app, requests } = await setup({ ...COMMIT, ...BUTTON });
-    await app.runWakeJob(WAKE_TIME);
-    expect(requests).toEqual([]);
-  });
-
-  it("has a button check-in", async () => {
-    const { app, card } = await setup({ ...COMMIT, ...BUTTON });
+describe("a method switch at commit", () => {
+  it.each(["button", "web_activity"])("to %s keeps the photo challenge", async (method) => {
+    const { app, card, requests } = await setup(COMMIT, async () => true);
     await card();
     const res = await app.inject({
-      method: "POST",
-      url: "/routines/checkins",
+      method: "PUT",
+      url: "/routines/wake",
       headers: H,
-      payload: { routineId: "wake" },
+      payload: { commit: { method } },
     });
-    expect(res.json()).toEqual({ ok: true, data: { recorded: true } });
+    expect(res.statusCode).toBe(200);
+    await app.runWakeJob(WAKE_TIME);
+    expect(requests).toEqual(["u1"]);
   });
 });
