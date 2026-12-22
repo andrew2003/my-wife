@@ -40,6 +40,7 @@
   "ai.remark.routines.bedtime": "Tối nay {time} em nhắc chồng yêu đi ngủ nha.",
   "ai.remark.todo": "Mấy việc này em không tự làm thay anh được. Anh xử lý xong là nó tự biến mất, em khỏi phải nhắc nữa nha.",
   "ai.remark.inbox": "Anh cứ nhắn tự nhiên như nói chuyện với vợ. Ghi việc, ghi chi tiêu, hỏi lịch, em hiểu hết.",
+  "ai.remark.schedule_calendar": "Kết nối xong là lịch của mình hiện luôn trên điện thoại anh đó. Em chỉ ghi vào lịch My Wife thôi nha.",
   "ai.remark.fallback": "Em ở đây với anh nè.",
   "ai.remark.instruction": "Viết một hoặc hai câu ngắn động viên về màn hình nêu trong yêu cầu. Các dữ kiện là những con số, giờ và số tiền duy nhất được nhắc tới; chép đúng nguyên văn, không tự tính và không bịa thêm số.",
   "commands.help": "Các lệnh:\n{list}",

@@ -222,3 +222,19 @@ describe("demo remark of the routines screen", () => {
     expect(data).toEqual({ text: "Em ở đây với anh nè.", source: "fallback" });
   });
 });
+
+describe("demo remark provider, calendar connection screen", () => {
+  it.each([
+    [
+      "en",
+      "Once connected, our schedule shows up on your phone right away. I only write to the My Wife calendar.",
+    ],
+    [
+      "vi",
+      "Kết nối xong là lịch của mình hiện luôn trên điện thoại anh đó. Em chỉ ghi vào lịch My Wife thôi nha.",
+    ],
+  ])("answers the schedule-calendar screen in %s with the fixed sentence", async (locale, text) => {
+    const data = await ask({ screen: "schedule-calendar", facts: {}, locale });
+    expect(data).toEqual({ text, source: "model" });
+  });
+});
