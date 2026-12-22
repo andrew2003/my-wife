@@ -1021,7 +1021,7 @@ Demo seed (`DEMO_NOW` 28/11 09:35): every value of the two sections matches (B-1
 | Models this key can use, tags, list updated at | none | none (catalog is internal to ai) | ai | R (gap B-35) |
 | Chat channel: Telegram status | `GET /api/notify/channels/telegram` | `TelegramChannelStatusResponseSchema` | notify | OK |
 | Chat channel: Discord status | `GET /api/notify/channels/discord` | `DiscordChannelStatusResponseSchema` | notify | OK |
-| Chat channel: "Send a test message" | none | none | notify | R (gap B-03) |
+| Chat channel: "Send a test message" | `POST /api/notify/channels/telegram/test`, `POST /api/notify/channels/discord/test` (no body) | `SendTestMessageResponseSchema` `{ delivered: true }`; errors `notify.not_linked` (409), `notify.not_delivered` (502) (ADR 0136) | notify | OK |
 | Bank mail: forwarding address | `GET /api/ingest/forwarding/address` | `ForwardingAddressResponseSchema` | ingest | OK |
 | Bank mail: "N of M accounts read the test mail" | `GET /api/ingest/bank-mail-settings` | count of `testState` in `BankMailSettingListResponseSchema` | ingest | OK (ADR 0079) |
 | Calendars: Google and Apple status | `GET /api/sync/status`, `GET /api/sync/calendar/status` | see calendar connection | sync | C |
@@ -1073,7 +1073,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | --- | --- | --- | --- |
 | B-01 | Closed by #782: `POST /api/auth/sign-out` ends the session and clears `mw_session` | top bar, settings | identity, gateway |
 | B-02 | Closed by #792 and #793 (contract codes, redirect routes, public gateway routes); dev runner and demo wiring and the gateway cookie followed in B-52 | sign-in | identity, gateway, contracts |
-| B-03 | Code direction and confirm routes delivered by MW-361 (#918, ADR 0068). Left: the "Send a test message" route of Settings | setup step 3, settings | notify |
+| B-03 | Closed: code direction and confirm routes by MW-361 (#918, ADR 0068); the "Send a test message" route of Settings by MW-599 (#1421, ADR 0136) | setup step 3, settings | notify |
 | B-04 | Closed by MW-384 (#954, ADR 0074): `POST /onboarding/steps` with `receipt_email_commitment`; the forwarding confirmation is `forwarding_confirmation` | setup step 4 | identity, contracts |
 | B-05 | No route to list, add, edit or delete a bank account with request and response schemas (`BankAccountListResponseSchema` exists unused; `GET /budget/overview` `bankAccounts` lists the draft's accounts but cannot tell the placeholders from entered ones) (kind, nickname, code, bank BIN, full number never returned, holder, mail sender, subject keyword); the first cycle draft already holds three placeholder accounts (`spending`, `savings`, `penalty_savings` with `sampleBankDetails`, made when `qa_templates` completes) which must never appear as entered accounts: the accounts made in setup replace them in the draft and the sheet. Issue MW-379 (#949); the sheet accounts tab is read-only and lacks the managed categories and the computed amount per cycle, issue MW-387 (#957) (re-checked at `10e5e32`) | setup step 4, budget sheet | budget, contracts |
 | B-06 | Closed by MW-381 (#951, ADR 0073): `GET /forwarding/address` and `GET /forwarding/pending` are mounted and have response schemas | setup step 4, settings | ingest, gateway, dev-runner, contracts |
