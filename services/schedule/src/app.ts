@@ -1550,6 +1550,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     readSettings: readSettings as WakeDeps["readSettings"],
     generateChallenge: deps.generateWakeChallenge ?? fakeChallengeGenerator,
     sendPhotoRequest: deps.sendPhotoRequest ?? (async () => undefined),
+    delivers: deps.sendPhotoRequest !== undefined,
     sendReply: deps.sendReply ?? (async () => undefined),
     ...(deps.sendWakeMessage ? { sendWakeMessage: deps.sendWakeMessage } : {}),
     routineStore,

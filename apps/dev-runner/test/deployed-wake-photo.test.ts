@@ -328,7 +328,7 @@ describe("wake photo path across the deployed services", () => {
     expect(d.sent()).toHaveLength(1);
   });
 
-  it("sends and records no challenge without the wake photo consent", async () => {
+  it("sends the button instead of a challenge without the wake photo consent", async () => {
     const d = await deploy();
     await d.link();
     consent = false;
@@ -336,9 +336,14 @@ describe("wake photo path across the deployed services", () => {
 
     expect(await d.runWakeJob()).toEqual({ checked: 1, failed: [] });
 
-    expect(botMessages()).toHaveLength(before);
+    expect(botMessages()).toHaveLength(before + 1);
+    expect(telegram.lastBotMessage(CHAT)).toMatchObject({
+      buttons: [{ label: "I am up", value: "wake.2026-11-24:up" }],
+    });
     expect(d.sent()).toHaveLength(0);
     expect(await d.today()).toBeNull();
+    expect((await d.tapButton()).statusCode).toBe(200);
+    expect(d.events.filter((e) => e.type === "routine.checkin_recorded")).toHaveLength(1);
   });
 });
 
