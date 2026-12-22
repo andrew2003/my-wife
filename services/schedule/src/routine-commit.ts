@@ -102,7 +102,9 @@ async function emitMissedIfDue(
   const date = dateOf(day);
   const since = deps.checkinsHeldSince;
   if (since && zonedInstant(day.y, day.mo, day.d, 0, 0, zone) < since.getTime()) return;
+  const [fh, fm] = routine.window.from.split(":").map(Number) as [number, number];
   const [th, tm] = routine.window.to.split(":").map(Number) as [number, number];
+  const startMs = zonedInstant(day.y, day.mo, day.d, fh, fm, zone);
   const endMs = zonedInstant(day.y, day.mo, day.d, th, tm, zone);
   const deadlineMs = endMs + c.graceMinutes * MINUTE_MS;
   if (committedAfter(raw, routine.id, deadlineMs)) return;
@@ -126,6 +128,10 @@ async function emitMissedIfDue(
       occurredAt: new Date(deadlineMs).toISOString(),
       minutesLate: Math.max(1, Math.floor((refMs - endMs) / MINUTE_MS)),
       weight: c.weight,
+      checkinWindow: {
+        from: new Date(startMs).toISOString(),
+        to: new Date(deadlineMs).toISOString(),
+      },
     },
   } as EventEnvelope);
   deps.store.markReminded(id);

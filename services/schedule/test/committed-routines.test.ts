@@ -89,6 +89,8 @@ describe("dinner at commit with the button method", () => {
       faultType: "routine_missed",
       weight: 3,
       occurredAt: "2026-11-23T13:30:00.000Z",
+      // The window of that day, up to window end plus grace.
+      checkinWindow: { from: "2026-11-23T11:30:00.000Z", to: "2026-11-23T13:30:00.000Z" },
     });
   });
 
