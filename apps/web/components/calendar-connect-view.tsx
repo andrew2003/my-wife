@@ -313,6 +313,7 @@ function Comparison({ props, t }: { props: Ready; t: Translate }) {
           onClick={props.onCompare}
           {...lock(props, "compare")}
           {...(anyConnected(data.status) ? {} : { disabled: true })}
+          data-unavailable={anyConnected(data.status) ? undefined : true}
         >
           {t("table.again")}
         </button>

@@ -121,7 +121,7 @@
   padding: 0 18px;
   color: var(--mw-color-primary);
 }
-.calconn-compare:disabled:not([aria-busy]) {
+.calconn-compare[data-unavailable] {
   border-style: dashed;
   background: transparent;
   color: var(--mw-color-muted);

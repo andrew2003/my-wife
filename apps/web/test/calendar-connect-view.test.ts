@@ -195,6 +195,15 @@ describe("calendar connection screen", () => {
     expect(widths).toEqual(["calconn-col-kind", "calconn-col", "calconn-col", "calconn-col"]);
   });
 
+  it("marks Compare again as unavailable only with nothing connected", () => {
+    const button = (over: Partial<CalendarConnectViewProps>) =>
+      buttonWith(view(over), t("table.again"))!;
+    expect(button({ data: nothing })).toContain("data-unavailable");
+    const running = button({ busy: "sync.google" });
+    expect(running).toContain("disabled");
+    expect(running).not.toContain("data-unavailable");
+  });
+
   it("reads Just now after a sync", () => {
     expect(view({ justSynced: { google: true } })).toContain(t("just_now"));
   });
