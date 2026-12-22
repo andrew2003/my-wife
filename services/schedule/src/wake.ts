@@ -589,6 +589,9 @@ async function recordLateness(
         weight: commit.weight,
       }),
     );
+    // Only after the publish, so the wake job retries a failed one.
+    challenge.judged = true;
+    deps.store.put(challenge);
   }
 }
 
