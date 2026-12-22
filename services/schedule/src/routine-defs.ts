@@ -25,8 +25,9 @@ export interface RoutineCommitDef {
 
 /**
  * One routine of one user. The store is the source of truth for name, time, lead and commit
- * settings once a user has read their routines. The level of a starter routine stays in the
- * settings (it is changed through the level-changes route); a custom routine keeps it here.
+ * settings once a user has read their routines. The level of every routine lives here too: a
+ * starter takes its first level from the `routine.*.level` settings when seeded, and afterwards
+ * only the level-changes route writes it.
  */
 export interface RoutineDef {
   userId: string;
@@ -37,7 +38,7 @@ export interface RoutineDef {
   /** Local `HH:MM`. */
   time: string;
   leadMinutes: number;
-  /** Custom routines only; starters read the level from the settings. */
+  /** The saved level; a pending lowering from `commit` is applied by `effectiveLevel`. */
   level: RoutineLevel;
   commit: RoutineCommitDef;
   /** Meals only: the window; its start follows `time`. */
@@ -164,7 +165,8 @@ export function overlayRoutineSettings(
   if (defs.length === 0) return raw;
   const out: Record<string, unknown> = { ...raw };
   for (const d of defs) {
-    if (isStarter(d) && isDeleted(d, now)) out[`routine.${d.id}.level`] = "off";
+    // The stored level is the only one: every consumer reads it through the settings view.
+    if (isStarter(d)) out[`routine.${d.id}.level`] = isDeleted(d, now) ? "off" : d.level;
     out[`routine.commit.${d.id}`] = {
       method: d.commit.method,
       grace_minutes: d.commit.graceMinutes,
@@ -208,8 +210,7 @@ export function routineView(
   at: Date,
   facts?: WeekFacts,
 ) {
-  const starter = buildStarterRoutines(raw).find((r) => r.id === def.id);
-  const base = { id: def.id, kind: def.kind, level: starter ? starter.level : def.level };
+  const base = { id: def.id, kind: def.kind, level: def.level };
   const level = effectiveLevel(store, def.userId, base, at);
   const pending = pendingChange(store, def.userId, def.id, at);
   return {
