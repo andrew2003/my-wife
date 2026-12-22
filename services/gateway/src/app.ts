@@ -85,7 +85,11 @@ const SYNC_RETURN_PATH = "/sync/link/google/callback";
 /** Admin API (spec 50): owned by identity, needs role admin. */
 const ADMIN_PREFIXES = ["/admin"];
 const BUDGET_PREFIXES = ["/budget"];
-const INTERNAL_PREFIXES = ["/internal"];
+/**
+ * Routes only services call. The wake photo ones are here because the send time and the image of
+ * the proof must come from the chat channel: from a browser a user could forge both.
+ */
+const INTERNAL_PREFIXES = ["/internal", "/notify/internal", "/ai/wake", "/wake/photos"];
 /** Paths owned by the rules service (contracts, penalties, faults and appeals). */
 const RULES_PREFIXES = ["/contracts", "/penalties", "/faults", "/appeals", "/rewards"];
 

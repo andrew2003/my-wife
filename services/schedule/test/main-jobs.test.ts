@@ -34,5 +34,7 @@ describe("schedule main", () => {
     await import("../src/main");
     expect(startScheduledJobs).toHaveBeenCalledTimes(1);
     expect(app).toBeDefined();
+    // The wake photo sender is wired, so the wake job is not switched off.
+    expect(app).toMatchObject({ sendsWakePhotoRequests: true });
   });
 });

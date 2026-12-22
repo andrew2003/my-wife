@@ -130,11 +130,19 @@ const sameText = (a: string, b: string) =>
 
 export function createTelegramBotService(deps: TelegramBotServiceDeps): TelegramBotService {
   const log = deps.log ?? (() => {});
+  /** Open photo requests per user; they must outlive the channel instances built per call. */
+  const challengesByUser = new Map<string, Map<string, string>>();
+  const challengesOf = (userId: string) => {
+    let map = challengesByUser.get(userId);
+    if (!map) challengesByUser.set(userId, (map = new Map()));
+    return map;
+  };
   const channelOf = (record: BotRecord) =>
     createTelegramChannel({
       baseUrl: deps.telegramBaseUrl,
       token: open(deps.secretKey, record.sealedToken, record.userId),
       clock: deps.clock,
+      challenges: challengesOf(record.userId),
     });
 
   const message = (record: BotRecord, key: string, params: Record<string, string> = {}) => ({

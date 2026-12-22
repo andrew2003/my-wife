@@ -1,6 +1,7 @@
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import type { PlanDeps, PlanStore, PlanWeek } from "./plan";
 import { workedMs, type SessionStore } from "./sessions";
+import { isWakeNeutral } from "./wake";
 import type { WakeStore } from "./wake";
 import {
   chooseReviewNotes,
@@ -353,7 +354,7 @@ function timelineFacts(
   const wakeDays: WakeDayFact[] = [];
   for (const day of [...days].sort()) {
     const c = day <= today ? clock.wake?.forDay(week.userId, day) : undefined;
-    if (!c) continue;
+    if (!c || isWakeNeutral(c)) continue;
     // A photo still awaited inside its window is not a miss yet.
     if (c.state === "sent" && Date.parse(c.windowEndsAt) > nowMs) continue;
     const deadlineMs = Date.parse(c.wakeAt) + clock.wakeGraceMinutes * MINUTE_MS;
@@ -365,7 +366,7 @@ function timelineFacts(
       c.receivedAt === null ? Infinity : Date.parse(c.receivedAt) - Date.parse(c.wakeAt);
     wakeDays.push({
       day,
-      onTime: c.grade === "pass" && lateMs <= clock.wakeGraceMinutes * MINUTE_MS,
+      onTime: c.grade === "pass" && (c.excused || lateMs <= clock.wakeGraceMinutes * MINUTE_MS),
     });
   }
   const blocks: BlockFact[] = [];

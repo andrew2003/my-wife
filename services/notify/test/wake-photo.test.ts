@@ -26,6 +26,9 @@ function setup(accepted: boolean) {
         calls.push(`schedule:${userId}:${challengeId}:${sentAt}`);
         return { accepted, challengeKey: "routine.wake_challenge.sink" };
       },
+      reportFailure: async () => {
+        calls.push("failed");
+      },
     },
     ai: {
       gradePhoto: async (userId, body) => {
@@ -123,5 +126,26 @@ describe("schedule chat ports", () => {
       "reply:u1:telegram",
     ]);
     await expect(ports.sendReply("u3", message)).rejects.toThrow("not linked to any channel");
+  });
+
+  it("tells schedule when ai could not take the photo, and still wipes it", async () => {
+    const calls: string[] = [];
+    const handler = createWakePhotoHandler({
+      schedule: {
+        reportPhoto: async () => ({ accepted: true, challengeKey: "k" }),
+        reportFailure: async (userId, challengeId) => {
+          calls.push(`${userId}:${challengeId}`);
+        },
+      },
+      ai: {
+        gradePhoto: async () => {
+          throw new Error("ai is down");
+        },
+      },
+    });
+    const taken = photo();
+    await expect(handler(taken)).rejects.toThrow("ai is down");
+    expect(calls).toEqual([`u1:${CID}`]);
+    expect([...taken.bytes]).toEqual([0, 0, 0]);
   });
 });

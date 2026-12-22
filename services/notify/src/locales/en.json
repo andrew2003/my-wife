@@ -42,5 +42,15 @@
   "notify.thread.reply": "{text}",
   "notify.thread.answer_confirmed": "Done, I noted {label}.",
   "sync.calendar.action.failed": "Calendar sync with {provider} failed. Open the calendar connection and sync again.",
-  "sync.calendar.action.mismatch": "{provider} still differs from the schedule in {count} events after repair. Open the calendar connection to check."
+  "sync.calendar.action.mismatch": "{provider} still differs from the schedule in {count} events after repair. Open the calendar connection to check.",
+  "routine.wake_challenge.fingers": "Good morning! Hold up {n} fingers and send a photo of yourself, out of bed.",
+  "routine.wake_challenge.sink": "Good morning! Send a photo of yourself at the sink.",
+  "routine.wake_challenge.object": "Good morning! Hold up an object you can see in the room and send a photo of yourself.",
+  "routine.wake_photo_retry": "Something went wrong on my side while checking your photo. Please send it again. If it still does not work, this morning will not count as late.",
+  "routine.wake_photo_late": "That photo came after the time window, so it does not count as your wake-up proof.",
+  "routine.wake_photo_pending": "I am still checking your first photo. Please wait for the result.",
+  "routine.wake_photo_unclear": "I could not tell from that photo. Please send another one.",
+  "routine.wake_photo_failed": "That photo did not show the check-in. The result can be appealed.",
+  "routine.wake_recorded": "Recorded wake at {time}, on time.",
+  "routine.wake_recorded_late": "Recorded wake at {time}, {minutes} minutes late."
 }

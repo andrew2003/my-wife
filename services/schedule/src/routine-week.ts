@@ -2,7 +2,7 @@ import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import type { RoutineDef } from "./routine-defs";
 import type { RoutineLevel, RoutineStore } from "./routines";
 import type { SleepStore } from "./sleep";
-import { isWithinGrace, type WakeStore } from "./wake";
+import { isWakeNeutral, isWithinGrace, type WakeStore } from "./wake";
 
 const MINUTE_MS = 60_000;
 /** A night counts as over this long after bedtime; the sleep job ignores later arrivals too. */
@@ -64,7 +64,9 @@ export function dayOutcome(
   if (def.id === "wake") {
     const c = facts.wakeStore.forDay(def.userId, date);
     if (!c || Date.parse(c.wakeAt) + grace < trackedMs) return "none";
+    if (isWakeNeutral(c)) return "none";
     if (c.state === "graded" && c.grade === "pass" && c.receivedAt) {
+      if (c.excused) return "on_time";
       return isWithinGrace(c.wakeAt, c.receivedAt, def.commit.graceMinutes) ? "on_time" : "late";
     }
     if (c.state === "graded" || nowMs >= Date.parse(c.windowEndsAt)) return "late";
