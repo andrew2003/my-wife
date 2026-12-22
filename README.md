@@ -73,6 +73,11 @@ reply: for Telegram open `http://127.0.0.1:4101/telegram/start` (the Start butto
 `http://127.0.0.1:4101/discord/link?endpoint=<the URL setup shows>` (the `/link` command). Camera
 and calendar work as in the rest of the demo.
 
+The demo account itself already has what Settings shows: the made-up key
+`sk-ant-demo-made-up-key-4f2a` (accepted like the one above), tested at 09:12 with its model list, a
+linked stand-in Telegram bot and the receiving address `u-7f3m2@in.mywife.example`. Its link does
+not stay on the stand-in, so connect a bot before opening `/telegram/start`.
+
 Two more made-up accounts start later in setup. `http://localhost:4100/demo-login/bank-mail` signs in
 `bank-mail@example.test`, which has steps 1 to 3 done, a draft first cycle and no bank account, and
 opens at step 4. `http://localhost:4100/demo-login/commitment` signs in `commitment@example.test`,
