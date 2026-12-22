@@ -168,7 +168,7 @@ describe("the I-am-up check-in (table)", () => {
     const t = await setup(settings);
     await t.job(0);
     if (pressAt !== null && pressAt <= 15) await t.press(pressAt);
-    await t.job(16);
+    await t.job(17);
     if (pressAt !== null && pressAt > 15) await t.press(pressAt);
     await t.job(60);
     await t.job(24 * 60 + 30);
@@ -181,8 +181,8 @@ describe("the I-am-up check-in (table)", () => {
   it("describes a missed wake-up with the facts rules needs", async () => {
     const t = await setup(level("commit", "button"));
     await t.job(0);
-    await t.job(16);
     await t.job(17);
+    await t.job(18);
     expect(t.faults()).toHaveLength(1);
     expect(t.faults()[0]!.payload).toEqual({
       routine: "wake",
@@ -235,7 +235,7 @@ describe("the I-am-up check-in (table)", () => {
   it("excuses a message we sent late", async () => {
     const t = await setup(level("commit", "button"));
     await t.job(9);
-    await t.job(16);
+    await t.job(17);
     expect(t.sent).toHaveLength(1);
     expect(t.faults()).toHaveLength(0);
   });

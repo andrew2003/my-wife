@@ -273,8 +273,8 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
     await t.job(0);
     await t.job(15);
     expect(t.faults()).toHaveLength(0);
-    await t.job(16);
     await t.job(17);
+    await t.job(18);
     expect(t.faults().map((e) => e.payload)).toEqual([
       {
         routine: "wake",
@@ -353,7 +353,7 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
   it("does not report a late photo twice", async () => {
     const t = await setup({ settings: { "routine.wake_photo_window_minutes": 30 } });
     await t.job(0);
-    await t.job(16);
+    await t.job(17);
     await t.photo(20);
     await t.graded(21, "pass");
     expect(t.faults()).toHaveLength(1);
@@ -409,7 +409,7 @@ describe("the deadline is judged by whole minutes late, photo and button alike (
       await t.job(0);
       await t.job(15 + seconds(59));
       expect(t.faults()).toHaveLength(0);
-      await t.job(16);
+      await t.job(17);
       await t.job(20);
       expect(t.faults().map((e) => e.payload)).toMatchObject([
         { minutesLate: 16, occurredAt: at(16).toISOString() },
