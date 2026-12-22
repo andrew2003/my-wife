@@ -71,6 +71,34 @@ export function buildEvidenceCatalogue(): EvidenceCatalogueRow[] {
 
 // ---- reviewEvidence (pure) ----
 
+/** The setting that says how long each monitor signal lasted before its fault opened. */
+const SIGNAL_SECONDS: Partial<Record<FaultType, number>> = {
+  late_start: SETTINGS["monitor.late_start_grace_minutes"].default * 60,
+  no_face: SETTINGS["monitor.no_face_seconds"].default,
+  camera_off: SETTINGS["monitor.heartbeat_missing_seconds"].default,
+  heartbeat_lost: SETTINGS["monitor.heartbeat_missing_seconds"].default,
+  tab_away: SETTINGS["monitor.tab_away_seconds"].default,
+};
+
+const MINUTE_MS = 60_000;
+
+/**
+ * Pure: the period evidence is compared with. The event of a monitor fault holds only its start,
+ * so the period lasts as long as the signal had to last for the fault to open. A routine fault
+ * carries its own period.
+ */
+export function faultSpan(
+  fault: { type: FaultType; occurredAt: string; evidenceSpan?: { from: string; to: string } },
+  settings: FaultSettings,
+): { from: Date; to: Date } {
+  if (fault.evidenceSpan) {
+    return { from: new Date(fault.evidenceSpan.from), to: new Date(fault.evidenceSpan.to) };
+  }
+  const from = new Date(fault.occurredAt);
+  const seconds = settings.signalSeconds?.[fault.type] ?? SIGNAL_SECONDS[fault.type] ?? 0;
+  return { from, to: new Date(from.getTime() + seconds * 1000) };
+}
+
 export type EvidenceFact = {
   kind: EvidenceKind;
   /** The date and time read from the file (or the start of the period it shows). */
@@ -133,17 +161,21 @@ function coversWakeUp(
 
 function judge(input: ReviewEvidenceInput, e: EvidenceFact, timeZone: string): Verdict {
   if (!ACCEPTED_EVIDENCE_KINDS[input.type].includes(e.kind)) return "none";
-  const start = e.startAt.getTime();
-  const end = (e.endAt ?? e.startAt).getTime();
-  const { from, to } = input.timeSpan;
   if (input.type === "wake_late") {
     return coversWakeUp(e, input.timeSpan, timeZone) ? "full" : "none";
   }
-  const overlaps = start <= to.getTime() && end >= from.getTime();
+  // Screenshots and logs show minutes, so a monitor fault is compared by the minute.
+  const step = input.type in SIGNAL_SECONDS ? MINUTE_MS : 1;
+  const whole = (at: Date) => Math.floor(at.getTime() / step);
+  const start = whole(e.startAt);
+  const end = whole(e.endAt ?? e.startAt);
+  const from = whole(input.timeSpan.from);
+  const to = whole(input.timeSpan.to);
+  const overlaps = start <= to && end >= from;
   if (!overlaps) return "none";
   if (input.type === "tab_away") return e.contentMatches ? "full" : "none";
   if (input.type === "late_start") {
-    const covers = start <= from.getTime() && end >= to.getTime();
+    const covers = start <= from && end >= to;
     if (!covers) return "partial";
     return input.recordedFacts.calendarCoversSpan === false ? "partial" : "full";
   }
@@ -306,7 +338,7 @@ export type EvidenceServiceDeps = {
   readSettings?: (userId: string) => Promise<EvidenceSettings>;
   /** Fault scoring settings in force when the fault happened; registry defaults when absent. */
   readFaultSettings?: (userId: string, at: Date) => Promise<FaultSettings>;
-  /** The time span of the fault; defaults to the entry's evidence span, else its instant. */
+  /** The time span of the fault; defaults to `faultSpan`. */
   readFaultSpan?: (
     userId: string,
     fault: { id: string; type: FaultType; occurredAt: string },
@@ -315,6 +347,10 @@ export type EvidenceServiceDeps = {
     userId: string,
     faultId: string,
   ) => Promise<ReviewEvidenceInput["recordedFacts"]>;
+  /** Whether the bus still holds an event published up to then; absent without a bus in between. */
+  eventsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
+  /** A fault under review that could not be reviewed in this run; the next run tries again. */
+  onReviewError?: (faultId: string, err: unknown) => void;
   newId?: () => string;
 };
 
@@ -341,6 +377,48 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         r.faultId === faultId && (r.action === "fault.final" || r.action === "fault.waived_system"),
     );
     return a ? Date.parse(a.at) : null;
+  }
+
+  /**
+   * The result of `reviewEvidence` on the stored files of a fault under review. With no stored
+   * file nothing is decided: an answer is under review only when it came with files, so their
+   * absence is a storage fault and must not count against the user.
+   */
+  async function assess(userId: string, faultId: string) {
+    const fault = await findFault(userId, faultId);
+    if (!fault) return { ok: false, error: "rules.fault_not_found" } as const;
+    if (fault.status !== "under_review")
+      return { ok: false, error: "rules.fault_not_under_review" } as const;
+    const files = await deps.store.listByFault(userId, faultId);
+    if (files.length === 0) return { ok: false, error: "rules.evidence_missing" } as const;
+    const occurredAt = new Date(fault.occurredAt);
+    const faultSettings =
+      fault.settings ??
+      (deps.readFaultSettings
+        ? await deps.readFaultSettings(userId, occurredAt)
+        : DEFAULT_FAULT_SETTINGS);
+    const span = deps.readFaultSpan
+      ? await deps.readFaultSpan(userId, fault)
+      : faultSpan(fault, faultSettings);
+    const recordedFacts = deps.readRecordedFacts
+      ? await deps.readRecordedFacts(userId, faultId)
+      : {};
+    const result = reviewEvidence(
+      {
+        type: fault.type,
+        weightSnapshot: fault.weightSnapshot,
+        timeSpan: span,
+        recordedFacts,
+        evidence: files.map((r) => ({
+          kind: r.kind,
+          startAt: new Date(r.startAt),
+          endAt: r.endAt ? new Date(r.endAt) : null,
+          contentMatches: r.contentMatches,
+        })),
+      },
+      faultSettings,
+    );
+    return { ok: true, fault, outcome: result.outcome } as const;
   }
 
   return {
@@ -426,43 +504,45 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
       return openBytes(deps.sealKey, record.sealed, aad(record.userId, record.id));
     },
 
-    /** Runs `reviewEvidence` on the stored files of a fault under review and finishes it. */
-    async review(userId: string, faultId: string, now: Date): Promise<FaultActionResult> {
-      const fault = await findFault(userId, faultId);
-      if (!fault) return { ok: false, error: "rules.fault_not_found" };
-      if (fault.status !== "under_review")
-        return { ok: false, error: "rules.fault_not_under_review" };
-      const occurredAt = new Date(fault.occurredAt);
-      const span = deps.readFaultSpan
-        ? await deps.readFaultSpan(userId, fault)
-        : {
-            from: new Date(fault.evidenceSpan?.from ?? occurredAt),
-            to: new Date(fault.evidenceSpan?.to ?? occurredAt),
-          };
-      const recordedFacts = deps.readRecordedFacts
-        ? await deps.readRecordedFacts(userId, faultId)
-        : {};
-      const faultSettings =
-        fault.settings ??
-        (deps.readFaultSettings
-          ? await deps.readFaultSettings(userId, occurredAt)
-          : DEFAULT_FAULT_SETTINGS);
-      const result = reviewEvidence(
-        {
-          type: fault.type,
-          weightSnapshot: fault.weightSnapshot,
-          timeSpan: span,
-          recordedFacts,
-          evidence: (await deps.store.listByFault(userId, faultId)).map((r) => ({
-            kind: r.kind,
-            startAt: new Date(r.startAt),
-            endAt: r.endAt ? new Date(r.endAt) : null,
-            contentMatches: r.contentMatches,
-          })),
-        },
-        faultSettings,
-      );
-      return deps.faults.finishReview(userId, faultId, result.outcome, now);
+    /** Reviews a fault under review and finishes it with the result. */
+    async review(userId: string, faultId: string, now: Date): Promise<SubmitResult> {
+      const a = await assess(userId, faultId);
+      return a.ok ? deps.faults.finishReview(userId, faultId, a.outcome, now) : a;
+    },
+
+    /**
+     * Reviews every fault that is under review. An accepted one is finished at once; any other
+     * stays open for more evidence and is finished at its deadline. The status is the queue: a
+     * review that fails is tried again on the next run, also after a restart. An incident still
+     * on the bus may waive the fault, so nothing is decided until the events stored up to `now`
+     * are read. Returns the number of faults finished.
+     */
+    async reviewPending(now: Date): Promise<number> {
+      let reviewed = 0;
+      let drained: boolean | undefined;
+      for (const userId of await deps.faultStore.listUserIds()) {
+        for (const f of await deps.faultStore.list(userId)) {
+          if (f.status !== "under_review") continue;
+          try {
+            drained ??= deps.eventsConsumedUpTo ? await deps.eventsConsumedUpTo(now) : true;
+            if (!drained) return reviewed;
+            const a = await assess(userId, f.id);
+            if (!a.ok) {
+              deps.onReviewError?.(f.id, new Error(a.error));
+              continue;
+            }
+            if (a.outcome !== "accepted" && now.getTime() < Date.parse(a.fault.faultDeadline)) {
+              continue;
+            }
+            const done = await deps.faults.finishReview(userId, f.id, a.outcome, now);
+            if (done.ok) reviewed++;
+            else deps.onReviewError?.(f.id, new Error(done.error));
+          } catch (err) {
+            deps.onReviewError?.(f.id, err);
+          }
+        }
+      }
+      return reviewed;
     },
 
     /** Deletes files `evidence.retention_days` after their fault is final. Returns the count. */

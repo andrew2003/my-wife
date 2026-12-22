@@ -37,6 +37,11 @@ export type FaultSettings = {
   urgentSilentAfterSeconds: number;
   /** `admin.incident_waiver_default`: waive faults inside admin incidents. Absent means default. */
   incidentWaiver?: boolean;
+  /**
+   * How long a monitor signal had lasted when its fault opened, where the user changed it from
+   * the registry default: the evidence of the fault is compared with that period.
+   */
+  signalSeconds?: Partial<Record<FaultType, number>>;
 };
 
 /** An admin incident as the rules service knows it (from `incident.*` events). */
@@ -932,8 +937,8 @@ export function createFaultService(deps: FaultServiceDeps) {
     /**
      * The reason and the evidence of one action on the fault's card. A reason alone records the
      * fault with the honest multiplier; a reason with at least one valid evidence file moves it
-     * to `under_review` (its points are not counted). Nothing can be added once the fault is
-     * `final`; a fault whose deadline already passed is settled first.
+     * to `under_review` (its points are not counted), where more can be added. Nothing can be
+     * added once the deadline passed or the fault is `final`.
      */
     async answer(
       userId: string,
@@ -950,7 +955,7 @@ export function createFaultService(deps: FaultServiceDeps) {
       const result = await oneAtATime(userId, async (): Promise<FaultActionResult> => {
         const f = (await find(userId, faultId))!;
         // A fault past its deadline takes nothing more, also while it waits to be made final.
-        if (f.status === "final" || (isOpen(f) && pastDeadline(f, now))) {
+        if (f.status === "final" || pastDeadline(f, now)) {
           return { ok: false, error: "rules.fault_final" };
         }
         const reasonText = input.reasonText?.trim();
@@ -961,7 +966,36 @@ export function createFaultService(deps: FaultServiceDeps) {
             ? (input.reasonRef ?? newId())
             : (input.reasonRef ?? f.reasonRef);
         if (!reasonRef) return { ok: false, error: "rules.reason_required" };
-        if (f.status === "under_review") return { ok: true, fault: f };
+        if (f.status === "under_review") {
+          if (!review) return { ok: true, fault: f };
+          // More of the same answer: the state stays, the addition is kept in the ledger.
+          const added = {
+            ...(reasonText !== undefined
+              ? { reasonRef, reasonText, evidenceKind: input.evidenceKind ?? null }
+              : {}),
+            ...(f.evidenceCount !== undefined
+              ? { evidenceCount: f.evidenceCount + input.evidenceCount }
+              : {}),
+          };
+          const kept = await deps.store.transition(
+            userId,
+            f.id,
+            ["under_review"],
+            "under_review",
+            audit(f.id, "fault.under_review", now, {
+              from: f.status,
+              reasonRef,
+              evidenceCount: input.evidenceCount,
+              ...(reasonText !== undefined
+                ? { reasonText, evidenceKind: input.evidenceKind ?? null }
+                : {}),
+              honest: f.honestReason,
+              points: f.points,
+            }),
+            added,
+          );
+          return kept ? { ok: true, fault: kept } : { ok: false, error: "rules.fault_final" };
+        }
         const settings = await settingsFor(userId, f);
         const honest = f.honestReason || (await withinQuota(userId, f, settings));
         const points = review

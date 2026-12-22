@@ -42,7 +42,20 @@ export function createFaultSettingsReader(opts: {
     const wakeGrace = [own?.grace_minutes, values["routine.wake_grace_minutes"]].find(
       (v): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0,
     );
+    // Only the values identity holds; the review falls back to the registry defaults.
+    const seconds = (key: SettingKey, unit: number) => {
+      const parsed = SETTINGS[key].schema.safeParse(values[key]);
+      return parsed.success ? (parsed.data as number) * unit : undefined;
+    };
+    const signals = Object.entries({
+      late_start: seconds("monitor.late_start_grace_minutes", 60),
+      no_face: seconds("monitor.no_face_seconds", 1),
+      camera_off: seconds("monitor.heartbeat_missing_seconds", 1),
+      heartbeat_lost: seconds("monitor.heartbeat_missing_seconds", 1),
+      tab_away: seconds("monitor.tab_away_seconds", 1),
+    }).filter(([, v]) => v !== undefined);
     return {
+      ...(signals.length > 0 ? { signalSeconds: Object.fromEntries(signals) } : {}),
       timeZone: knownZone(read("calendar.time_zone")),
       ...(wakeGrace !== undefined ? { wakeGraceMinutes: wakeGrace } : {}),
       weights: {
