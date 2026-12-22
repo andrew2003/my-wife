@@ -212,10 +212,7 @@ describe("lowering a committed routine", () => {
       .data.routines.find((r: { id: string }) => r.id === "dinner");
 
   it("shows the pending change on the card and applies it from next week", async () => {
-    const { app } = await setup(
-      { ...DINNER, "routine.dinner.level": "track" },
-      "2026-11-25T03:00:00.000Z",
-    );
+    const { app } = await setup(DINNER, "2026-11-25T03:00:00.000Z");
     await lower(app);
     const card = await dinner(app);
     expect(card.level).toBe("commit");
@@ -227,10 +224,7 @@ describe("lowering a committed routine", () => {
   });
 
   it("removes the pending change when cancelled and the routine stays at commit", async () => {
-    const { app } = await setup(
-      { ...DINNER, "routine.dinner.level": "track" },
-      "2026-11-25T03:00:00.000Z",
-    );
+    const { app } = await setup(DINNER, "2026-11-25T03:00:00.000Z");
     await lower(app);
     const res = await app.inject({
       method: "DELETE",

@@ -107,8 +107,7 @@ describe("lowering a routine from commit", () => {
   const NOW = "2026-11-26T03:00:00.000Z";
 
   it("takes effect from next week and keeps commit until then", async () => {
-    const { app, events, settings } = await setup({ "routine.wake.level": "remind" });
-    settings["routine.wake.level"] = "remind";
+    const { app, events } = await setup({ "routine.wake.level": "commit" });
     const res = await change(app, "commit", "remind");
     expect(res.statusCode).toBe(200);
     const changed = events.find((e) => e.type === "routine.level_changed")!;

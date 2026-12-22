@@ -99,3 +99,72 @@ describe("one level per routine", () => {
     expect((await levels())[id]).toBe("track");
   });
 });
+
+// The client's `from` may come from a stale page; the stored level decides (#1373).
+describe("a level change with a stale from", () => {
+  // Monday 2026-11-30 00:00 at UTC+7.
+  const NEXT_WEEK = "2026-11-29T17:00:00.000Z";
+  const committed = { "routine.wake.level": "commit" };
+  const changedEvents = (events: EventEnvelope[]) =>
+    events.filter((e) => e.type === "routine.level_changed");
+
+  it.each([
+    ["track", "off"],
+    ["off", "remind"],
+    ["remind", "track"],
+  ])("keeps commit until next week for from: %s, to: %s", async (from, to) => {
+    const { events, levels, change } = await setup(committed);
+    const res = await change("wake", from, to);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.change).toMatchObject({
+      from: "commit",
+      to,
+      effectiveFrom: NEXT_WEEK,
+    });
+    expect(changedEvents(events)[0]!.payload).toMatchObject({ from: "commit", to });
+    expect((await levels()).wake).toBe("commit");
+    expect((await levels(NEXT_WEEK)).wake).toBe(to);
+  });
+
+  it("protects a routine that another page raised to commit", async () => {
+    const { levels, change } = await setup({ "routine.wake.level": "track" });
+    await change("wake", "track", "commit");
+    await change("wake", "track", "off");
+    expect((await levels()).wake).toBe("commit");
+    expect((await levels(NEXT_WEEK)).wake).toBe("off");
+  });
+
+  it.each([["commit"], ["off"]])(
+    "applies a lowering from track at once even when from says %s",
+    async (from) => {
+      const { levels, change } = await setup({ "routine.wake.level": "track" });
+      const res = await change("wake", from, "off");
+      expect(res.json().data.change).toMatchObject({ from: "track", effectiveFrom: NOW });
+      expect((await levels()).wake).toBe("off");
+    },
+  );
+
+  it("keeps commit while a lowering is pending", async () => {
+    const { levels, change } = await setup(committed);
+    await change("wake", "commit", "track");
+    await change("wake", "track", "off");
+    expect((await levels()).wake).toBe("commit");
+    expect((await levels(NEXT_WEEK)).wake).toBe("off");
+  });
+
+  it("keeps commit after a cancelled lowering", async () => {
+    const { app, levels, change } = await setup(committed);
+    await change("wake", "commit", "track");
+    await app.inject({ method: "DELETE", url: "/routines/level-changes/wake", headers: H });
+    const res = await change("wake", "track", "off");
+    expect(res.json().data.change).toMatchObject({ from: "commit", effectiveFrom: NEXT_WEEK });
+    expect((await levels()).wake).toBe("commit");
+  });
+
+  it("refuses a routine that does not exist", async () => {
+    const { events, change } = await setup(committed);
+    const res = await change("custom_missing", "commit", "off");
+    expect(res.statusCode).toBe(404);
+    expect(changedEvents(events)).toEqual([]);
+  });
+});
