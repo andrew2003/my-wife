@@ -60,6 +60,13 @@ export type ConsentStatus =
       requiredTextVersion: number;
     };
 
+/**
+ * Text version a consent must have been given under; 1 for a kind not listed. Raise it with the
+ * wording in the web locale files, and in `consentTextVersion` of the web.
+ * `evidence` 2: the text says that uploaded files are sent to the user's AI provider (Q-0038).
+ */
+export const CONSENT_TEXT_VERSIONS: Partial<Record<ConsentKind, number>> = { evidence: 2 };
+
 /** Pure: a consent counts only when granted, not revoked, and for the current text version. */
 export function evaluateConsent(
   record: ConsentRecord | undefined,

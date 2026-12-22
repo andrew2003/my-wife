@@ -14,6 +14,12 @@ export type ConsentRecord = Extract<
 /** Version of the consent texts shown on this screen; identity rejects an older one (409). */
 export const CONSENT_TEXT_VERSION = 1;
 
+/** Texts reworded since version 1; keep in step with `CONSENT_TEXT_VERSIONS` of identity. */
+const REWORDED: Partial<Record<ConsentKind, number>> = { evidence: 2 };
+
+export const consentTextVersion = (kind: ConsentKind): number =>
+  REWORDED[kind] ?? CONSENT_TEXT_VERSION;
+
 export type ConsentsResult = { status: "ready"; consents: ConsentRecord[] } | { status: "error" };
 
 export async function loadConsents(doFetch: FetchLike = fetch): Promise<ConsentsResult> {
@@ -33,7 +39,7 @@ export async function grantConsent(kind: ConsentKind, doFetch: FetchLike = fetch
     const res = await doFetch("/api/consents", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind, textVersion: CONSENT_TEXT_VERSION }),
+      body: JSON.stringify({ kind, textVersion: consentTextVersion(kind) }),
     });
     return res.ok;
   } catch {

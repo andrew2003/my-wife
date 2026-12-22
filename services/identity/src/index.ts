@@ -13,6 +13,7 @@ export {
   createConsentStore,
   effectiveSupervisionLevel,
   evaluateConsent,
+  CONSENT_TEXT_VERSIONS,
   type ConsentStore,
 } from "./consents";
 export { encryptSecret, decryptSecret, parseKeyring } from "./secrets-crypto";

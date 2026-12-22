@@ -80,6 +80,8 @@ export function parseEvidenceFacts(raw: unknown): EvidenceFacts | null {
 }
 
 export interface EvidenceReadInput {
+  /** Whose file it is: their own key and model read it. */
+  userId: string;
   /** Raw file bytes. The caller wipes them right after reading; never copy or keep them. */
   file: Buffer;
   mimeType: string;
@@ -93,8 +95,8 @@ export interface EvidenceReadModel {
 }
 
 /**
- * Deterministic fake: a JSON body is returned as the model output, anything else is unreadable.
- * Real vision reading arrives with the real provider adapters.
+ * Deterministic fake for tests and the demo: a JSON body is returned as the model output, anything
+ * else is unreadable. The deployed service uses `ProviderEvidenceReadModel`.
  */
 export class FakeEvidenceReadModel implements EvidenceReadModel {
   async read(input: EvidenceReadInput): Promise<unknown> {

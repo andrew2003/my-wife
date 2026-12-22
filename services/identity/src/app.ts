@@ -46,6 +46,7 @@ import {
   effectiveSupervisionLevel,
   evaluateConsent,
   CONSENT_TRIGGERS,
+  CONSENT_TEXT_VERSIONS,
   isRequiredConsent,
   type ConsentTrigger,
   type ConsentStore,
@@ -1078,7 +1079,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
   });
 
   const consents = deps.consentStore ?? createConsentStore();
-  const requiredVersion = (kind: ConsentKind) => deps.consentTextVersions?.[kind] ?? 1;
+  const requiredVersion = (kind: ConsentKind) =>
+    deps.consentTextVersions?.[kind] ?? CONSENT_TEXT_VERSIONS[kind] ?? 1;
   const consentStatus = async (userId: string, kind: ConsentKind) =>
     evaluateConsent(await consents.find(userId, kind), requiredVersion(kind));
   const consentView = (r: {

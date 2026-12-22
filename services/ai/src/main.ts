@@ -1,8 +1,9 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats, subject } from "@my-wife/service-kit";
-import { SERVICE_NAME } from "./app";
+import { createEvidenceProductionDeps } from "./evidence";
 import { createDeployedApp } from "./deployed";
 import { createModelCheck } from "./handover";
+import { SERVICE_NAME } from "./app";
 import { openKeyStore } from "./keys";
 import { createProvider } from "./llm";
 import { createSettingsReader } from "./settings";
@@ -16,6 +17,13 @@ const keys = await openKeyStore(config.databaseUrl);
 const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
 const app = await createDeployedApp(config, {
   identityUrl,
+  // Evidence files are read by the user's own model, under the `evidence` consent.
+  ...createEvidenceProductionDeps({
+    identityUrl,
+    readSettings: createSettingsReader(identityUrl),
+    keys: () => app.llmKeys,
+    warn: (fields, message) => app.log.warn(fields, message),
+  }),
   keyStore: keys.store,
   memoryStore: keys.memories,
   nats,

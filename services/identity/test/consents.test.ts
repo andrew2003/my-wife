@@ -252,7 +252,7 @@ describe("required consents", () => {
       kind: "evidence",
       needed: true,
     });
-    await grant(app, "evidence");
+    await grant(app, "evidence", 2);
     expect((await ask(app, "evidence_upload")).json().data).toEqual({
       kind: "evidence",
       needed: false,
@@ -269,6 +269,60 @@ describe("required consents", () => {
     expect((await ask(app, "wake_up_commit")).json().data.needed).toBe(false);
     expect((await ask(app, "bogus")).statusCode).toBe(400);
   });
+});
+
+describe("evidence consent given under the old wording (Q-0038)", () => {
+  const old = {
+    userId: "ua",
+    kind: "evidence" as const,
+    textVersion: 1,
+    grantedAt: "2025-12-01T00:00:00.000Z",
+    revokedAt: null,
+  };
+  const withOldConsent = async () => {
+    const made = setup();
+    await made.consentStore.save(old, {
+      id: "old",
+      userId: old.userId,
+      kind: old.kind,
+      action: "granted",
+      textVersion: old.textVersion,
+      at: old.grantedAt,
+    });
+    return made;
+  };
+
+  it("does not allow the feature until the user consents again", async () => {
+    const { app } = await withOldConsent();
+    expect((await check(app, "evidence")).json().data).toMatchObject({
+      granted: false,
+      reason: "text_outdated",
+      requiredTextVersion: 2,
+    });
+    expect((await ask(app, "evidence_upload")).json().data.needed).toBe(true);
+  });
+
+  const ask = (app: App, trigger: string) =>
+    app.inject({ method: "POST", url: "/consents/ask", headers: A, payload: { trigger } });
+
+  it("refuses a grant of the old wording and accepts the new one, with an audit record", async () => {
+    const { app, consentStore } = await withOldConsent();
+    expect((await grant(app, "evidence", 1)).json().error.code).toBe(
+      "identity.consent_text_outdated",
+    );
+    expect((await grant(app, "evidence", 2)).statusCode).toBe(200);
+    expect((await check(app, "evidence")).json().data.granted).toBe(true);
+    expect((await consentStore.listAudit("ua")).map((a) => a.textVersion)).toEqual([1, 2]);
+  });
+
+  it.each(ConsentKindSchema.options.filter((k) => k !== "evidence"))(
+    "keeps a version 1 consent for %s",
+    async (kind) => {
+      const { app } = setup();
+      await grant(app, kind, 1);
+      expect((await check(app, kind)).json().data.granted).toBe(true);
+    },
+  );
 });
 
 describe("revoke response", () => {
@@ -334,7 +388,7 @@ describe("wake_photo while wake-up is at commit", () => {
       return "commit";
     });
     expect((await revoke(app, "wake_photo")).json().data.revoked).toBe(false);
-    await grant(app, "evidence");
+    await grant(app, "evidence", 2);
     expect((await revoke(app, "evidence")).statusCode).toBe(200);
     expect(reads).toBe(0);
   });
