@@ -123,7 +123,7 @@ function matchRoutine(
   else if (found.kind === "sleep" && placed?.start) {
     const lead = raw["routine.bedtime_lead_minutes"];
     const leadMin =
-      typeof lead === "number" && Number.isInteger(lead) && lead > 0
+      typeof lead === "number" && Number.isInteger(lead) && lead >= 0
         ? lead
         : (SETTINGS["routine.bedtime_lead_minutes"].default as number);
     reminderMinutes = toMinutes(placed.start) - leadMin;

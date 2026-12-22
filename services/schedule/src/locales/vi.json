@@ -3,6 +3,7 @@
   "routine.late_night.reason.urgent_work": "Việc gấp",
   "routine.late_night.reason.cannot_sleep": "Không ngủ được",
   "routine.bedtime_reminder": "Còn {minutes} phút nữa là đến giờ đi ngủ ({bedtime}). Hãy chuẩn bị kết thúc.",
+  "routine.bedtime_now_reminder": "Đến giờ đi ngủ rồi ({bedtime}). Hãy kết thúc và đi nghỉ.",
   "routine.meal_reminder.breakfast": "Đến giờ ăn sáng ({from} đến {to}). Khoảng {minutes} phút.",
   "routine.meal_reminder.lunch": "Đến giờ ăn trưa ({from} đến {to}). Khoảng {minutes} phút.",
   "routine.meal_reminder.dinner": "Đến giờ ăn tối ({from} đến {to}). Khoảng {minutes} phút.",

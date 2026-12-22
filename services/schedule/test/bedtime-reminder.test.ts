@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { createApp } from "../src/index";
+import en from "../src/locales/en.json";
+import vi from "../src/locales/vi.json";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const H = { "x-user-id": "u1" };
@@ -68,6 +70,56 @@ describe("bedtime reminder through sleep_night", () => {
     expect(reminders()).toHaveLength(0);
     await run("2026-11-23T21:30:00.000Z");
     expect(reminders()).toHaveLength(1);
+  });
+
+  describe("lead time of 0 minutes set on the routine", () => {
+    const zeroLead = async () => {
+      const ctx = await setup();
+      const res = await ctx.app.inject({
+        method: "PUT",
+        url: "/routines/sleep",
+        headers: H,
+        payload: { time: "23:00", leadMinutes: 0 },
+      });
+      expect(res.statusCode).toBe(200);
+      return ctx;
+    };
+
+    it("sends the reminder at bedtime, not 15 minutes before", async () => {
+      const { run, state, reminders } = await zeroLead();
+      await run("2026-11-23T15:45:00.000Z");
+      await run("2026-11-23T15:59:00.000Z");
+      expect(reminders()).toHaveLength(0);
+      await run("2026-11-23T16:00:00.000Z");
+      expect(reminders()).toHaveLength(1);
+      expect(reminders()[0]!.payload).toMatchObject({
+        routine: "sleep",
+        dueAt: "2026-11-23T16:00:00.000Z",
+        messageKey: "routine.bedtime_now_reminder",
+        params: { bedtime: "23:00" },
+      });
+      expect(await state()).toBe("sleeping");
+    });
+
+    it("still sends it once when the job ticks just after bedtime", async () => {
+      const { run, reminders } = await zeroLead();
+      await run("2026-11-23T16:00:40.000Z");
+      await run("2026-11-23T16:01:40.000Z");
+      expect(reminders()).toHaveLength(1);
+    });
+
+    it("skips the reminder when bedtime is long past", async () => {
+      const { run, state, reminders } = await zeroLead();
+      await run("2026-11-23T16:30:00.000Z");
+      expect(reminders()).toHaveLength(0);
+      expect(await state()).toBe("sleeping");
+    });
+
+    it("has the bedtime text in both locales", () => {
+      for (const locale of [en, vi]) {
+        expect(locale["routine.bedtime_now_reminder"]).toContain("{bedtime}");
+      }
+    });
   });
 
   it("does nothing when the sleep routine is off", async () => {
