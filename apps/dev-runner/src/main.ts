@@ -305,6 +305,7 @@ if (demoLogin) {
   }
   await seedDemoRoutineCards({
     scheduleUrl: runner.urls.schedule,
+    identityUrl: runner.urls.identity,
     userId: DEMO_USER_ID,
     locale: config.uiLanguage,
   });

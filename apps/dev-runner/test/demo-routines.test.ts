@@ -81,12 +81,14 @@ describe("demo seed of the Routines artboard", () => {
     });
     await seedDemoRoutineCards({
       scheduleUrl: runner.urls.schedule,
+      identityUrl: runner.urls.identity,
       userId: DEMO_USER_ID,
       locale: "en",
     });
     // A second run changes nothing.
     await seedDemoRoutineCards({
       scheduleUrl: runner.urls.schedule,
+      identityUrl: runner.urls.identity,
       userId: DEMO_USER_ID,
       locale: "en",
     });
