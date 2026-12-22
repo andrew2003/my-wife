@@ -378,7 +378,7 @@ States drawn by the artboard (state chip, clock note, actions):
 | Paused | "Paused" (clock pulses) | same | Resume (primary), Ask for leave | "Paused", "Camera paused" |
 | Break between pomodoros | "On a break between pomodoros" | same | Resume (primary), Ask for leave | same as paused |
 | Ended | "Ended" | "Session ended" | Start a new session | "Paused" |
-| Away (hard signal open) | "I can't see you at your desk" | unchanged | unchanged, plus the urgent prompt | "No person", "No face in the frame" |
+| Away (hard signal open) | "I can't see you at your desk" | unchanged | those of the session under it (Resume and Ask for leave while paused or on a break, the clock pulsing while paused), plus the urgent prompt | "No person", "No face in the frame" |
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |

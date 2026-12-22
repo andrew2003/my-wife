@@ -22,7 +22,7 @@ import {
 import { createCameraMonitor, httpHeartbeatSender } from "../lib/camera-monitor";
 import { createFrameGuardedFetch } from "../lib/frame-guard";
 import { createCountdown, followSessionClock } from "../lib/countdown";
-import { focusState } from "../lib/focus-screen";
+import { clockHalt, focusState, stateView } from "../lib/focus-screen";
 
 const SID = "0190a0a0-0000-7000-8000-000000000001";
 const START = Date.parse("2026-11-28T08:00:00.000Z");
@@ -446,6 +446,12 @@ describe("a reload of a paused or on-break session", () => {
   it("shows a reloaded pause as the paused state", async () => {
     const s = await reload({ remainingSeconds: 900, pause: PAUSE, monitoringPaused: true });
     expect(focusState({ session: s, away: false })).toBe("paused");
+  });
+  it("keeps a reloaded pause halted while the urgent prompt is open", async () => {
+    const s = await reload({ remainingSeconds: 900, pause: PAUSE, monitoringPaused: true });
+    expect(focusState({ session: s, away: true })).toBe("away");
+    expect(clockHalt(s)).toBe("paused");
+    expect(stateView("away", true, clockHalt(s)).actions).toEqual(["resume", "leave"]);
   });
 });
 

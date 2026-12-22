@@ -10,6 +10,7 @@ import {
 } from "../lib/countdown";
 import { loadEndSoundSettings, createEndSound, type EndSound } from "../lib/end-sound";
 import {
+  clockHalt,
   finishEarlyTask,
   focusState,
   frozenRemaining,
@@ -329,6 +330,7 @@ export function FocusSessionScreen(props: {
         void load();
       }}
       state={state}
+      halt={clockHalt(session)}
       startAllowed={startAllowed}
       block={block}
       reducedMonitoring={reduced}

@@ -5,6 +5,7 @@ import {
   stateView,
   URGENT_REASONS,
   type ActionId,
+  type ClockHalt,
   type FocusBlock,
   type FocusState,
   type LogLine,
@@ -31,6 +32,8 @@ export interface FocusSessionViewProps {
   /** The three cards show skeletons while loading; the centre card says why on error or empty. */
   status?: "ready" | "loading" | "error" | "empty";
   state: FocusState;
+  /** Why the clock stands still, also while the urgent prompt hides it in `state`. */
+  halt: ClockHalt;
   startAllowed: boolean;
   block: FocusBlock | null;
   /** `monitor.supervision_level` is not `full`: the camera is not used. */
@@ -83,7 +86,7 @@ export function FocusSessionView(props: FocusSessionViewProps) {
   const status = props.status ?? "ready";
   const t = (key: string, params?: Record<string, string | number>) =>
     translate(locale, key, params);
-  const view = stateView(state, props.startAllowed);
+  const view = stateView(state, props.startAllowed, props.halt);
   const awayKey = state === "away" && urgent?.signal ? `focus.away.${urgent.signal}` : null;
   const chipText = t(awayKey ?? view.chip);
   const reduced = props.reducedMonitoring;
@@ -269,7 +272,7 @@ export function FocusSessionView(props: FocusSessionViewProps) {
                 </svg>
                 <div className="focus-ring-text">
                   <span
-                    className={`focus-time mw-tabular${state === "paused" ? " focus-time-paused" : ""}`}
+                    className={`focus-time mw-tabular${state === "paused" || props.halt === "paused" ? " focus-time-paused" : ""}`}
                   >
                     {props.clockText}
                   </span>

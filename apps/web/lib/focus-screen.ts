@@ -30,6 +30,15 @@ export const URGENT_REASONS: readonly ReasonKind[] = ["restroom", "interruption"
 export type FocusState = "idle" | "focusing" | "paused" | "break" | "ended" | "away";
 export type ActionId = "start" | "pause" | "resume" | "finish" | "leave" | "restart";
 
+/** Why the work clock of a session stands still; null while it runs, and once it has ended. */
+export type ClockHalt = "paused" | "break" | null;
+
+export function clockHalt(session: FocusSession | null): ClockHalt {
+  if (!session || session.phase === "done") return null;
+  if (session.pause !== null) return "paused";
+  return session.phase === "break" ? "break" : null;
+}
+
 /** Which of the six states the artboard draws the screen is in. */
 export function focusState(input: {
   session: FocusSession | null;
@@ -41,8 +50,7 @@ export function focusState(input: {
   if (!session) return input.blockEnded ? "ended" : "idle";
   if (session.phase === "done") return "ended";
   if (away) return "away";
-  if (session.pause !== null) return "paused";
-  return session.phase === "break" ? "break" : "focusing";
+  return clockHalt(session) ?? "focusing";
 }
 
 /**
@@ -68,7 +76,12 @@ export interface StateView {
 }
 
 /** The table of `docs/web-data-map.md`, "Focus session": chip, clock note and actions. */
-export function stateView(state: FocusState, startAllowed: boolean): StateView {
+export function stateView(
+  state: FocusState,
+  startAllowed: boolean,
+  /** Only "away" needs it: an open prompt does not say whether the clock runs. */
+  halt: ClockHalt = null,
+): StateView {
   const start = startAllowed;
   switch (state) {
     case "idle":
@@ -104,7 +117,7 @@ export function stateView(state: FocusState, startAllowed: boolean): StateView {
       return {
         chip: "focus.state.away",
         note: "focus.note.running",
-        actions: ["pause", "finish", "leave"],
+        actions: halt ? ["resume", "leave"] : ["pause", "finish", "leave"],
         tone: "danger",
       };
   }

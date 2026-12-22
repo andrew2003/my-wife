@@ -13,6 +13,7 @@ import en from "../locales/en.json";
 import vi_ from "../locales/vi.json";
 import {
   cameraView,
+  clockHalt,
   finishEarlyTask,
   focusState,
   frozenRemaining,
@@ -478,6 +479,7 @@ const props = (over: Record<string, unknown> = {}) => ({
   startAllowed: true,
   block: baseBlock,
   reducedMonitoring: false,
+  halt: null,
   clockText: "25:00",
   fraction: 1,
   workMinutes: 25,
@@ -759,6 +761,53 @@ describe("camera frame (Q-0031, option A)", () => {
     expect(rule).toContain("pointer-events: none");
     const src = readFileSync(new URL("../components/camera-monitor.tsx", import.meta.url), "utf8");
     expect(src).not.toContain('hidden={!embedded || state !== "running"}');
+  });
+});
+
+describe("paused or resumed while the urgent prompt is open", () => {
+  const urgent = { ticketId: "t", signal: "no_face", secondsLeft: 45 };
+  const button = (html: string, label: string) => html.includes(`>${label}</button>`);
+  const view = (session: FocusSession) =>
+    render({ state: focusState({ session, away: true }), halt: clockHalt(session), urgent });
+  const paused = { ...SESSION, pause: { endsAtMs: NOW + 60_000 } };
+
+  it("names why the work clock stands still", () => {
+    expect(clockHalt(null)).toBeNull();
+    expect(clockHalt(SESSION)).toBeNull();
+    expect(clockHalt(paused)).toBe("paused");
+    expect(clockHalt({ ...SESSION, phase: "break" })).toBe("break");
+    expect(clockHalt({ ...paused, phase: "done" })).toBeNull();
+  });
+
+  it("offers Resume instead of Pause and keeps the prompt answerable", () => {
+    const html = view(paused);
+    expect(button(html, en["focus.action.resume"])).toBe(true);
+    expect(button(html, en["focus.action.leave"])).toBe(true);
+    expect(button(html, en["focus.action.pause"])).toBe(false);
+    expect(button(html, en["focus.action.finish"])).toBe(false);
+    expect(html).toContain('role="alertdialog"');
+    for (const k of ["restroom", "interruption", "water", "other"]) {
+      expect(button(html, en[`focus.reason.${k}` as keyof typeof en])).toBe(true);
+    }
+    // The chip still names the open signal, and the clock pulses as for any pause.
+    expect(html).toContain(en["focus.away.no_face"].replaceAll("'", "&#x27;"));
+    expect(html).toContain("focus-time-paused");
+  });
+
+  it("offers Resume on a break between pomodoros too, without the pause pulse", () => {
+    const html = view({ ...SESSION, phase: "break" });
+    expect(button(html, en["focus.action.resume"])).toBe(true);
+    expect(button(html, en["focus.action.pause"])).toBe(false);
+    expect(html).not.toContain("focus-time-paused");
+  });
+
+  it("offers Pause again once the session is resumed", () => {
+    const html = view({ ...paused, pause: null });
+    expect(button(html, en["focus.action.pause"])).toBe(true);
+    expect(button(html, en["focus.action.finish"])).toBe(true);
+    expect(button(html, en["focus.action.resume"])).toBe(false);
+    expect(html).not.toContain("focus-time-paused");
+    expect(html).toContain('role="alertdialog"');
   });
 });
 
