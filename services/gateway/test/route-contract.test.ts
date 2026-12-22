@@ -70,6 +70,7 @@ import {
   ConsentGrantResponseSchema,
   ConsentListResponseSchema,
   ConsentRequestSchema,
+  ConsentRevokeResponseSchema,
   ConfirmChannelRequestSchema,
   ConfirmChannelResponseSchema,
   ConnectDiscordBotRequestSchema,
@@ -610,7 +611,13 @@ const WEB_ROUTES: WebRoute[] = [
     },
     errors: [{ status: 409, error: { code: "identity.consent_text_outdated" } }],
   },
-  r("DELETE", "/api/consents/:kind", "identity"),
+  {
+    ...r("DELETE", "/api/consents/:kind", "identity", ConsentRevokeResponseSchema, {
+      kind: "google_sync",
+      revoked: true,
+    }),
+    errors: [{ status: 409, error: { code: "identity.consent_required" } }],
+  },
   r("GET", "/api/onboarding/checklist", "identity"),
   r("GET", "/api/onboarding/progress", "identity", SetupProgressResponseSchema, {
     state: "onboarding",
