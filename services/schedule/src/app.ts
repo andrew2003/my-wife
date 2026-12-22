@@ -232,6 +232,8 @@ declare module "fastify" {
     ) => Promise<{ checked: number; proposed: number; failed: string[] }>;
     /** Sends the daily wake challenge once wake time is reached; the caller passes `now`. */
     runWakeJob: (now: Date) => Promise<{ checked: number; failed: string[] }>;
+    /** Applies the grade of `ai.photo_graded` to its wake challenge. */
+    onPhotoGraded: (event: EventEnvelope) => Promise<void>;
     /** Carries over or asks about the unfinished tasks of past days; the caller passes `now`. */
     runDayEndJob: (now: Date) => Promise<{ carried: string[]; asked: string[]; failed: string[] }>;
     /**
@@ -1481,6 +1483,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       : fail(reply, 409, "schedule.challenge_graded");
   });
   /** Internal entry for the bus bridge: `ai.photo_graded`. */
+  app.decorate("onPhotoGraded", async (event: EventEnvelope) => {
+    const { payload } = event as EventEnvelope<"ai.photo_graded">;
+    await applyPhotoGrade(wakeDeps, payload.challengeId, payload.grade);
+  });
   app.post("/events/photo-graded", async (req, reply) => {
     const parsed = parseEvent(req.body);
     if (!parsed.success || parsed.data.type !== "ai.photo_graded") {

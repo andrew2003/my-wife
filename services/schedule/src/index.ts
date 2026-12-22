@@ -16,6 +16,7 @@ export { createSettingsReader } from "./settings";
 export { createTimetableRows, type TimetableRows } from "./timetable-rows";
 export { createMemoryWakeStore, type WakeStore } from "./wake";
 export { createActionItemPublisher } from "./action-items";
+export { createWakePorts, runPhotoGradedConsumer } from "./wake-wiring";
 export { createDrizzleRoutineStores } from "./drizzle-routines";
 export { createDrizzleTimetableRows } from "./drizzle-timetable";
 export { migrate } from "./migrate";

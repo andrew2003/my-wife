@@ -66,7 +66,8 @@ export interface WakeDeps {
   plan: PlanDeps;
   store: WakeStore;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
-  generateChallenge: (userId: string, now: Date) => Promise<GeneratedChallenge>;
+  /** Null when no photo challenge applies today: nothing is sent or recorded. */
+  generateChallenge: (userId: string, now: Date) => Promise<GeneratedChallenge | null>;
   /** notify `sendPhotoRequest` through the shared channel adapter. */
   sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) => Promise<void>;
   /** A plain chat reply. */
@@ -83,7 +84,10 @@ const FAKE_KEYS = [
 const FAKE_MAX_FINGERS = 5;
 
 /** Fake generator for M1: the challenge changes by day; the real text comes from ai later. */
-export const fakeChallengeGenerator: WakeDeps["generateChallenge"] = async (_userId, now) => {
+export const fakeChallengeGenerator = async (
+  _userId: string,
+  now: Date,
+): Promise<GeneratedChallenge> => {
   const dayIndex = Math.floor(now.getTime() / (24 * 60 * MINUTE_MS));
   const key = FAKE_KEYS[dayIndex % FAKE_KEYS.length] as string;
   return {
@@ -166,6 +170,7 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
   if (deps.store.forDay(userId, day)) return;
 
   const generated = await deps.generateChallenge(userId, now);
+  if (!generated) return;
   await deps.sendPhotoRequest(
     userId,
     { key: generated.key, params: generated.params },
