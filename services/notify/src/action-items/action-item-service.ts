@@ -72,7 +72,8 @@ export interface ActionItemService {
   /**
    * The digest rule: sends one digest of the items not yet messaged (plus those whose due time
    * came within the reminder window and were not reminded); nothing when there are none or
-   * `notify.todo_digest_enabled` is off.
+   * `notify.todo_digest_enabled` is off. Every item sent gets the time of the digest as its
+   * `messagedAt`.
    * Returns the number of items sent.
    */
   runDigest(userId: string, slot?: string): Promise<number>;
@@ -261,12 +262,14 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
         due.map((t) => t.item),
         slot,
       );
+      const messagedAt = deps.now().toISOString();
       for (const t of due) {
         // An item first messaged already inside the window counts as reminded too.
         await store.put(userId, {
           ...t,
           messaged: true,
           dueReminded: t.dueReminded || inWindow(t),
+          messagedAt,
         });
       }
       return due.length;
