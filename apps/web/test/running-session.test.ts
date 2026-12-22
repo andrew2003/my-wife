@@ -47,7 +47,7 @@ function server(tasks: Record<string, unknown[]>, sessions: Record<string, strin
     };
     return id
       ? json(200, { ok: true, data: { session } })
-      : json(404, { ok: false, error: { code: "schedule.session_not_found" } });
+      : json(200, { ok: true, data: { session: null } });
   });
 }
 
@@ -137,6 +137,9 @@ describe("findRunningSession", () => {
   it("reports none when nothing runs", async () => {
     const f = server({ "2026-11-28": [{ id: "t4", state: "in_progress" }] }, {});
     expect(await findRunningSession(null, NOW, f)).toEqual({ status: "none" });
+  });
+  it("reports none for a named task without a running session", async () => {
+    expect(await findRunningSession("t1", NOW, server({}, {}))).toEqual({ status: "none" });
   });
   it("reports an error when a read fails", async () => {
     const f = vi.fn(async () => json(500, { ok: false }));

@@ -539,7 +539,7 @@ describe("loadFocusTarget: which block and running session the screen follows", 
       const asked = u.pathname === "/api/sessions/active" ? u.searchParams.get("taskId") : running;
       return running && asked === running
         ? json(200, { ok: true, data: { session: sessionView(running) } })
-        : json(404, { ok: false, error: { code: "schedule.session_not_found" } });
+        : json(200, { ok: true, data: { session: null } });
     });
   const own = { id: OTHER, title: "Read the report", state: "in_progress" };
   const load = (f: ReturnType<typeof server>, sessionId = "", taskId: string | null = null) =>

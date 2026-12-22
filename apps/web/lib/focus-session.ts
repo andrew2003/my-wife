@@ -1,4 +1,5 @@
 import {
+  ActiveSessionResponseSchema,
   OpenReasonTicketResponseSchema,
   PauseSessionResponseSchema,
   ReasonKindSchema,
@@ -100,6 +101,12 @@ export function urgentSecondsLeft(deadlineMs: number, serverNowMs: number): numb
 export type RunningSession =
   { status: "found"; sessionId: string } | { status: "none" } | { status: "error" };
 
+/** True for the answer of `GET /sessions/active` that says nothing is running. */
+async function saysNoSession(res: Response): Promise<boolean> {
+  const parsed = ActiveSessionResponseSchema.safeParse(await res.json());
+  return res.ok && parsed.success && parsed.data.ok && parsed.data.data.session === null;
+}
+
 /**
  * Finds the running session: of the given task, or, when the screen is opened without one, of a
  * task in progress today, preferring one with time left over one that has run out. A day is read
@@ -126,8 +133,8 @@ export async function findRunningSession(
       const res = await doFetch(`/api/sessions/active?taskId=${encodeURIComponent(id)}`, {
         cache: "no-store",
       });
-      // A task in progress without a running session is normal; keep looking.
-      if (res.status === 404) continue;
+      // A task without a running session is normal; keep looking.
+      if (await saysNoSession(res.clone())) continue;
       const session = await readSessionView(res);
       if (!session) return { status: "error" };
       // A paused session has time left even when its planned end has passed.

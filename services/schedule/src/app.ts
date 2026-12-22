@@ -1009,14 +1009,16 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     }
     return fail(reply, 409, `schedule.leave_${res.error}`);
   });
-  /** Reload path: the running session of a task, so the countdown resumes from the stored end. */
+  /**
+   * Reload path: the running session of a task, so the countdown resumes from the stored end.
+   * None running is a normal answer, not an error (ADR 0131).
+   */
   app.get("/sessions/active", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
     const taskId = (req.query as { taskId?: string }).taskId;
     const s = taskId ? sessionDeps.sessions.activeForTask(userId, taskId) : undefined;
-    if (!s) return fail(reply, 404, "schedule.session_not_found");
-    return { ok: true, data: { session: viewSession(s, now()) } };
+    return { ok: true, data: { session: s ? viewSession(s, now()) : null } };
   });
   app.get("/sessions/:id", async (req, reply) => {
     const userId = userOf(req.headers);

@@ -41,6 +41,15 @@ describe("schedule focus session responses", () => {
   }
 });
 
+describe("no running session", () => {
+  const none = { ok: true, data: { session: null } };
+  it("is a normal answer of active only", () => {
+    expect(ActiveSessionResponseSchema.safeParse(none).success).toBe(true);
+    expect(GetSessionResponseSchema.safeParse(none).success).toBe(false);
+    expect(StopSessionResponseSchema.safeParse(none).success).toBe(false);
+  });
+});
+
 describe("monitor focus responses", () => {
   it("end answers the session id and end time", () => {
     const ok = (data: unknown) => MonitorEndSessionResponseSchema.safeParse({ ok: true, data });
