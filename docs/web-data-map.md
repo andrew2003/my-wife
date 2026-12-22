@@ -61,6 +61,7 @@ Artboards: `TopBar`, `Companion`, `Main`, `DarkMode`, `Skin*`, `Theme*`, `AppDar
 | Dark switch icon while the mode is `system` | browser `prefers-color-scheme` | none | web | LOCAL |
 | Skin | `GET /api/settings` | key `appearance.skin` (`SkinSchema`) | identity | OK |
 | "Sign out" in the account menu | `POST /api/auth/sign-out` (gateway ends the session and clears `mw_session`) | no body used | identity, gateway | OK (B-01 closed by #782) |
+| Activity report for the late-night reminder (nothing visible) | `POST /api/sleep/activity` | no body; response not read | schedule | OK |
 
 The `TopBar` artboard has no count badge on any tab; the earlier row "To do badge count in the nav" is removed because it is not on the canvas.
 
