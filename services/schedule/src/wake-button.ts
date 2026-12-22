@@ -1,4 +1,5 @@
 /** A tap on the I-am-up button of the wake message (spec 22 section 3). */
+import { isPastGrace } from "./checkin-lateness";
 import { recordRoutineCheckin } from "./routine-commit";
 import { localDate } from "./routine-defs";
 import { zoneSetting } from "./review";
@@ -25,7 +26,7 @@ export async function pressWakeButton(
 ): Promise<{ recorded: boolean }> {
   const raw = await deps.readSettings(userId);
   const ask = deps.store.getWakeAsk(userId, day);
-  const open = ask && at.getTime() <= Date.parse(ask.wakeAt) + ask.graceMinutes * MINUTE_MS;
+  const open = ask && !isPastGrace(Date.parse(ask.wakeAt), at.getTime(), ask.graceMinutes);
   // The check-in is saved whether or not the chat takes the answer.
   const answer = (message: MessageRef) => deps.sendReply(userId, message).catch(() => undefined);
   if (day !== localDate(at, raw) && !open) {

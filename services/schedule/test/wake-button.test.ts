@@ -188,8 +188,8 @@ describe("the I-am-up check-in (table)", () => {
       routine: "wake",
       faultType: "wake_late",
       // occurredAt minus minutesLate is the wake time.
-      occurredAt: at(15).toISOString(),
-      minutesLate: 15,
+      occurredAt: at(16).toISOString(),
+      minutesLate: 16,
       weight: 3,
       checkinWindow: { from: at(0).toISOString(), to: at(15).toISOString() },
     });

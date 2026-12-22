@@ -19,6 +19,7 @@ interface Options {
   /** null: ai gives no photo challenge (no vision model, or it refuses). */
   challenge?: null;
   noSender?: boolean;
+  onAcceptUntil?: (until: Date) => void;
 }
 
 async function setup(options: Options = {}) {
@@ -31,10 +32,12 @@ async function setup(options: Options = {}) {
     now: () => now,
     publish: (e: EventEnvelope) => void events.push(e),
     readSettings: async () => settings,
-    generateWakeChallenge: async () =>
-      options.challenge === null
+    generateWakeChallenge: async (_u: string, _now: Date, until?: Date) => {
+      if (until) options.onAcceptUntil?.(until);
+      return options.challenge === null
         ? null
-        : { challengeId: CID, key: "routine.wake_challenge.sink", params: {} },
+        : { challengeId: CID, key: "routine.wake_challenge.sink", params: {} };
+    },
     ...(options.noSender
       ? {}
       : {
@@ -276,8 +279,8 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
       {
         routine: "wake",
         faultType: "wake_late",
-        occurredAt: at(15).toISOString(),
-        minutesLate: 15,
+        occurredAt: at(16).toISOString(),
+        minutesLate: 16,
         weight: 2,
         checkinWindow: { from: at(0).toISOString(), to: at(15).toISOString() },
       },
@@ -362,6 +365,72 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
     await t.photo(20);
     await t.job(21);
     expect(t.faults()).toHaveLength(1);
+  });
+});
+
+describe("the deadline is judged by whole minutes late, photo and button alike (#1472)", () => {
+  // Grace 15: 15 whole minutes late is on time, 16 is late.
+  const methods: [string, Options, (t: Flow, minute: number) => Promise<unknown>][] = [
+    [
+      "photo",
+      {},
+      async (t, minute) => {
+        expect((await t.photo(minute)).data.accepted).toBe(minute < 16);
+        await t.graded(minute, "pass");
+      },
+    ],
+    ["button", { challenge: null }, async (t, minute) => t.press(minute)],
+  ];
+  const seconds = (s: number) => s / 60;
+  const moments: [string, number, number][] = [
+    ["06:15:00", 15, 0],
+    ["06:15:40", 15 + seconds(40), 0],
+    ["06:15:59", 15 + seconds(59), 0],
+    ["06:16:00", 16, 1],
+  ];
+  const rows = methods.flatMap(([method, options, checkIn]) =>
+    moments.map(([time, minute, faults]) => ({ method, options, checkIn, time, minute, faults })),
+  );
+
+  it.each(rows)("$method at $time: $faults fault(s)", async (row) => {
+    const t = await setup(row.options);
+    await t.job(0);
+    // The job ticks between the wake time plus grace and the check-in.
+    await t.job(Math.min(row.minute, 15 + seconds(30)));
+    await row.checkIn(t, row.minute);
+    await t.job(30);
+    expect(t.faults()).toHaveLength(row.faults);
+  });
+
+  it.each(methods)(
+    "%s: with no check-in, raises once when 16 whole minutes passed",
+    async (_method, options) => {
+      const t = await setup(options);
+      await t.job(0);
+      await t.job(15 + seconds(59));
+      expect(t.faults()).toHaveLength(0);
+      await t.job(16);
+      await t.job(20);
+      expect(t.faults().map((e) => e.payload)).toMatchObject([
+        { minutesLate: 16, occurredAt: at(16).toISOString() },
+      ]);
+    },
+  );
+
+  it("records a photo at 06:15:40 as 15 minutes late and on time", async () => {
+    const t = await setup();
+    await t.job(0);
+    await t.photo(15 + seconds(40));
+    await t.graded(16, "pass");
+    expect(await t.today()).toMatchObject({ minutesLate: 15, onTime: true });
+    expect(t.faults()).toHaveLength(0);
+  });
+
+  it("asks ai to keep the challenge open past the last on-time minute", async () => {
+    const asked: Date[] = [];
+    const t = await setup({ onAcceptUntil: (d) => void asked.push(d) });
+    await t.job(0);
+    expect(asked).toEqual([at(17)]);
   });
 });
 

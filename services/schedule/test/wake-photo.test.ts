@@ -135,7 +135,7 @@ describe("wake photo flow", () => {
   it("does not accept a photo after the window and replies in plain words", async () => {
     const { app, replies, ofType, photo } = await setup();
     await app.runWakeJob(new Date("2026-11-23T23:00:00.000Z"));
-    const res = await photo("2026-11-23T23:15:01.000Z");
+    const res = await photo("2026-11-23T23:16:00.000Z");
     expect(res.data.accepted).toBe(false);
     expect(replies.map((r) => r.key)).toEqual(["routine.wake_photo_late"]);
     expect(ofType("routine.wake_photo_received")).toHaveLength(0);
@@ -287,7 +287,8 @@ describe("wake photo flow", () => {
       ["2026-11-23T23:02:00.000Z", {}, true],
       ["2026-11-23T23:02:00.000Z", { "routine.wake_grace_minutes": 1 }, false],
       ["2026-11-23T23:02:00.000Z", { "routine.wake_grace_minutes": 2 }, true],
-      ["2026-11-23T23:02:59.000Z", { "routine.wake_grace_minutes": 2 }, false],
+      ["2026-11-23T23:02:59.000Z", { "routine.wake_grace_minutes": 2 }, true],
+      ["2026-11-23T23:03:00.000Z", { "routine.wake_grace_minutes": 2 }, false],
     ];
     for (const [sentAt, settings, expected] of cases) {
       const { app, photo, graded } = await setup(settings);

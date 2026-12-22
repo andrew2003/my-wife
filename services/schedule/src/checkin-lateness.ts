@@ -21,6 +21,21 @@ export function evaluateLateness(input: LatenessInput): LatenessResult {
   return { recordCheckin, fault };
 }
 
+const MINUTE_MS = 60_000;
+
+/**
+ * The first instant that is late for a commit deadline: lateness counts whole minutes, so the
+ * whole minute after `dueMs` plus grace still counts as within the grace.
+ */
+export function lateFromMs(dueMs: number, graceMinutes: number): number {
+  return dueMs + (graceMinutes + 1) * MINUTE_MS;
+}
+
+/** True once the whole minutes past `dueMs` exceed the grace. */
+export function isPastGrace(dueMs: number, atMs: number, graceMinutes: number): boolean {
+  return atMs >= lateFromMs(dueMs, graceMinutes);
+}
+
 /** `routine.wake_grace_minutes`; an invalid value falls back to the registry default. */
 export function wakeGraceMinutes(raw: Record<string, unknown>): number {
   const v = raw["routine.wake_grace_minutes"];

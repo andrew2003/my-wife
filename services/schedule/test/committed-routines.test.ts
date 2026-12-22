@@ -192,6 +192,46 @@ describe("sleep at commit with the web_activity method", () => {
   });
 });
 
+describe("commit deadlines count whole minutes late (#1472)", () => {
+  // Dinner window ends 13:00Z, grace 30.
+  it.each([
+    ["2026-11-23T13:30:40.000Z", 0],
+    ["2026-11-23T13:31:00.000Z", 1],
+  ])("dinner check-in at %s: %i fault(s)", async (at, faults) => {
+    const { app, late } = await setup(DINNER, at);
+    await app.inject({
+      method: "POST",
+      url: "/routines/checkins",
+      headers: H,
+      payload: { routineId: "dinner" },
+    });
+    expect(late()).toHaveLength(faults);
+  });
+
+  it("raises a missed dinner only once 31 whole minutes passed", async () => {
+    const { app, late, setNow } = await setup(DINNER, "2026-11-23T13:20:00.000Z");
+    const run = async (at: string) => {
+      setNow(at);
+      await app.inject({ method: "POST", url: "/jobs/routines", headers: H });
+    };
+    await run("2026-11-23T13:20:00.000Z");
+    await run("2026-11-23T13:30:59.000Z");
+    expect(late()).toHaveLength(0);
+    await run("2026-11-23T13:31:00.000Z");
+    expect(late().map((e) => e.payload)).toMatchObject([{ minutesLate: 31 }]);
+  });
+
+  // Bedtime 16:00Z, grace 20.
+  it.each([
+    ["2026-11-23T16:20:40.000Z", 0],
+    ["2026-11-23T16:21:00.000Z", 1],
+  ])("web activity at %s past bedtime: %i fault(s)", async (at, faults) => {
+    const { app, late } = await setup(SLEEP, "2026-11-23T15:00:00.000Z");
+    await app.inject({ method: "POST", url: "/sleep/activity", headers: H, payload: { at } });
+    expect(late()).toHaveLength(faults);
+  });
+});
+
 describe("lowering a committed routine", () => {
   // Wednesday; the week starts on Monday 2026-11-30 (UTC+7 midnight = 2026-11-29T17:00Z).
   const NEXT_WEEK = "2026-11-29T17:00:00.000Z";

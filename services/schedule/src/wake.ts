@@ -2,7 +2,7 @@ import { committedAfter, resolveCommitSettings } from "./routine-commit";
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, PhotoGrade } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS } from "@my-wife/contracts";
-import { evaluateLateness } from "./checkin-lateness";
+import { evaluateLateness, isPastGrace, lateFromMs } from "./checkin-lateness";
 import type { PlanDeps } from "./plan";
 import { wakeTimeOf } from "./routine-blocks";
 import type { RoutineLevel, RoutineStore } from "./routines";
@@ -274,8 +274,10 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
     nowMs + s.windowMinutes * MINUTE_MS,
     wakeMs + commit.graceMinutes * MINUTE_MS,
   );
-  // ai gets a minute of transport slack: the send time judged here is what decides.
-  const generated = await deps.generateChallenge(userId, now, new Date(acceptUntilMs + MINUTE_MS));
+  // A photo within the grace counts, so ai keeps the challenge that long, plus a minute of
+  // transport slack: the send time judged here is what decides.
+  const openUntilMs = Math.max(acceptUntilMs, lateFromMs(wakeMs, commit.graceMinutes));
+  const generated = await deps.generateChallenge(userId, now, new Date(openUntilMs + MINUTE_MS));
   // No vision model, or ai refuses: the button takes the photo's place.
   if (!generated) return sendText(true);
   // Sent so late that a full window no longer ends inside the grace: our delay, not the user's.
@@ -334,8 +336,8 @@ async function judgeWakeChallenge(
   const graceMinutes = c.graceMinutes ?? commit.graceMinutes;
   const wakeMs = Date.parse(c.wakeAt);
   const deadlineMs = wakeMs + graceMinutes * MINUTE_MS;
-  if (now.getTime() <= deadlineMs) return;
-  const inTime = c.receivedAt !== null && Date.parse(c.receivedAt) <= deadlineMs;
+  if (!isPastGrace(wakeMs, now.getTime(), graceMinutes)) return;
+  const inTime = c.receivedAt !== null && isWithinGrace(c.wakeAt, c.receivedAt, graceMinutes);
   if (inTime && c.state === "received") return;
   const passedInTime = inTime && c.grade === "pass";
   const ourFailure =
@@ -349,7 +351,7 @@ async function judgeWakeChallenge(
     !committedAfter(raw, "wake", deadlineMs)
   ) {
     // `occurredAt - minutesLate` is the wake time: rules counts one wake-up once by it.
-    const minutesLate = Math.max(1, graceMinutes);
+    const minutesLate = graceMinutes + 1;
     await deps.plan.publish(
       envelope(deps, `routine-late-wake-photo-${userId}-${day}`, "routine.late_detected", userId, {
         routine: "wake",
@@ -385,8 +387,11 @@ export type PhotoResult =
   | { ok: true; accepted: boolean; challengeKey: string }
   | { ok: false; error: "not_found" | "already_graded" };
 
+/** A photo still within the grace is taken even when the window closed at the nominal minute. */
 const isInWindow = (c: WakeChallenge, sentMs: number): boolean =>
-  sentMs >= Date.parse(c.sentAt) && sentMs <= Date.parse(c.windowEndsAt);
+  sentMs >= Date.parse(c.sentAt) &&
+  (sentMs <= Date.parse(c.windowEndsAt) ||
+    (c.graceMinutes !== undefined && !isPastGrace(Date.parse(c.wakeAt), sentMs, c.graceMinutes)));
 
 /**
  * A photo arrived in chat at `sentAt` (the channel's send time, the hard fact). Inside the window
@@ -596,9 +601,9 @@ function localTime(iso: string, zone: string): string {
   }).format(new Date(iso));
 }
 
-/** True when the photo came within the grace, compared in milliseconds (no flooring). */
+/** True while the whole minutes from wake time to `receivedAt` do not exceed the grace. */
 export function isWithinGrace(wakeAt: string, receivedAt: string, graceMinutes: number): boolean {
-  return Date.parse(receivedAt) - Date.parse(wakeAt) <= graceMinutes * MINUTE_MS;
+  return !isPastGrace(Date.parse(wakeAt), Date.parse(receivedAt), graceMinutes);
 }
 
 export interface WakeView {

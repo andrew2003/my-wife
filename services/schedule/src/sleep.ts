@@ -1,3 +1,4 @@
+import { isPastGrace } from "./checkin-lateness";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, type SleepNightStateSchema } from "@my-wife/contracts";
 import type { PlanDeps } from "./plan";
@@ -218,8 +219,10 @@ async function detectBedtimeMissed(
   if (level !== "commit" || night.bedtimeMissedAt) return;
   const c = resolveCommitSettings(raw, "sleep");
   if (c.method !== "web_activity") return;
-  const deadlineMs = new Date(night.bedtimeAt).getTime() + c.graceMinutes * MINUTE_MS;
-  if (at.getTime() <= deadlineMs || committedAfter(raw, "sleep", deadlineMs)) return;
+  const bedtimeMs = new Date(night.bedtimeAt).getTime();
+  const deadlineMs = bedtimeMs + c.graceMinutes * MINUTE_MS;
+  const late = isPastGrace(bedtimeMs, at.getTime(), c.graceMinutes);
+  if (!late || committedAfter(raw, "sleep", deadlineMs)) return;
   await deps.plan.publish({
     id: `routine-bedtime-missed-${night.userId}-${night.nightDate}`,
     type: "routine.late_detected",
