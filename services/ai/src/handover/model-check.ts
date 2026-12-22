@@ -70,7 +70,9 @@ export function createModelCheck(options: ModelCheckOptions) {
     if (!parsed.ok) throw new InternalCallError("rules", 200);
     const counts = new Map<string, number>();
     for (const fault of parsed.data.faults) {
-      if (fault.type !== "late_start" || !fault.block) continue;
+      // A fault the system waived (an outage, an incident) says nothing about the user.
+      if (fault.type !== "late_start" || fault.outcome === "waived_system" || !fault.block)
+        continue;
       const title = oneLine(fault.block.title);
       counts.set(title, (counts.get(title) ?? 0) + 1);
     }
@@ -80,6 +82,7 @@ export function createModelCheck(options: ModelCheckOptions) {
     return {
       id: "late_task",
       expected: top[0],
+      others: ranked.slice(1).map(([task]) => task),
       data: ranked.map(([task, count]) => ({
         key: "ai.handover.data.late",
         params: { task, count },

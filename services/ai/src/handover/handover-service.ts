@@ -12,6 +12,8 @@ export interface HandoverFact {
   params?: Record<string, string>;
   /** The user's current data the answer is found in, given to the model next to the question. */
   data?: MessageRef[];
+  /** Other names listed in the data; a longer one never counts as the expected name. */
+  others?: string[];
 }
 
 export interface HandoverResult {
@@ -26,13 +28,27 @@ export interface HandoverResult {
 /** Strips separators and case so "1.250.000", "1,250,000" and "1250000" compare equal. */
 const normalize = (text: string) => text.toLowerCase().replace(/[.,\s]/g, "");
 
-/** A whole figure in a text, with or without thousands separators. */
-const FIGURE = /\d{1,3}(?:[., \u00a0\u202f]\d{3})+(?!\d)|\d+/g;
+/**
+ * A whole figure in a text. Thousands are grouped by one kind of separator: dots or commas, or
+ * else spaces, so a day or a count before an amount is not read as part of it.
+ */
+const FIGURE =
+  /\d{1,3}([.,])\d{3}(?:\1\d{3})*(?!\d)|\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?![.,]?\d)|\d+/g;
 
-/** A figure must match a whole figure of the answer; a name must appear in it. */
-function answers(text: string, expected: string): boolean {
-  if (!/^\d[\d.,]*$/.test(expected)) return normalize(text).includes(normalize(expected));
-  return (text.match(FIGURE) ?? []).some((figure) => normalize(figure) === normalize(expected));
+/**
+ * A figure must match a whole figure of the answer. A name must appear in it outside every longer
+ * listed name that contains it.
+ */
+function answers(text: string, { expected, others = [] }: HandoverFact): boolean {
+  const wanted = normalize(expected);
+  if (/^\d[\d.,]*$/.test(expected))
+    return (text.match(FIGURE) ?? []).some((figure) => normalize(figure) === wanted);
+  return others
+    .map(normalize)
+    .filter((other) => other.length > wanted.length && other.includes(wanted))
+    .sort((a, b) => b.length - a.length)
+    .reduce((rest, other) => rest.split(other).join("|"), normalize(text))
+    .includes(wanted);
 }
 
 /**
@@ -79,7 +95,7 @@ export async function runHandoverTest(input: {
     }
     try {
       const answer = await provider.complete({ system, userText, locale });
-      if (!answers(answer.text, fact.expected)) failed.push(fact.id);
+      if (!answers(answer.text, fact)) failed.push(fact.id);
       if (answer.text.toLowerCase().includes(selfWord.toLowerCase())) voiced += 1;
     } catch {
       // A provider error counts as a failed answer; the message is dropped (it may quote a key).

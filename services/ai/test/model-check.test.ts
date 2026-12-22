@@ -187,6 +187,30 @@ describe("handover facts", () => {
     expect(await ids({ faults: tie })).toEqual(["time_zone"]);
   });
 
+  it("does not count faults the system waived", async () => {
+    const waived = (id: string, title: string) => ({
+      ...lateFault(id, title),
+      status: "final",
+      outcome: "waived_system",
+    });
+    const faults = ok({
+      faults: [waived("1", "Coding"), waived("2", "Coding"), lateFault("3", "Reading")],
+      nextCursor: null,
+    });
+    const [fact] = await world({ faults }).check.handoverFacts("u1");
+    expect(fact).toMatchObject({ id: "late_task", expected: "Reading" });
+    expect(JSON.stringify(fact!.data)).not.toContain("Coding");
+  });
+
+  it("names the other late tasks, so a longer title cannot stand in for the answer", async () => {
+    const faults = ok({
+      faults: [lateFault("1", "Code"), lateFault("2", "Code"), lateFault("3", "Code review")],
+      nextCursor: null,
+    });
+    const [fact] = await world({ faults }).check.handoverFacts("u1");
+    expect(fact).toMatchObject({ expected: "Code", others: ["Code review"] });
+  });
+
   it("skips the budget question when no category has money left", async () => {
     const budget = ok(overview([category("Food", 500000, -1000)]));
     expect(await ids({ budget })).toEqual(["time_zone"]);
@@ -203,10 +227,10 @@ describe("handover facts", () => {
 });
 
 describe("grading a figure", () => {
-  const grade = async (expected: string, text: string) => {
+  const grade = async (expected: string, text: string, others?: string[]) => {
     const result = await runHandoverTest({
       provider: new FakeLlmProvider({ reply: () => ({ text, toolCalls: [] }) }),
-      facts: [{ id: "budget_left", expected }],
+      facts: [{ id: "budget_left", expected, ...(others ? { others } : {}) }],
       locale: "en",
       role: "primary",
       passRatio: 1,
@@ -220,8 +244,33 @@ describe("grading a figure", () => {
     ["125000", "125 000 đ", "passed"],
     ["125000", "You have 1125000 VND", "failed"],
     ["125000", "1.250.000", "failed"],
+    ["125000", "As of 22 125.000 VND", "passed"],
+    ["125000", "On day 22 125,000 is left", "passed"],
+    ["1250000", "1 250 000 VND", "passed"],
   ])("%s in %s is %s", async (expected, text, state) => {
     expect(await grade(expected, text)).toBe(state);
+  });
+});
+
+describe("grading a name among longer titles", () => {
+  const grade = async (text: string) => {
+    const result = await runHandoverTest({
+      provider: new FakeLlmProvider({ reply: () => ({ text, toolCalls: [] }) }),
+      facts: [{ id: "late_task", expected: "Code", others: ["Code review", "Reading"] }],
+      locale: "en",
+      role: "primary",
+      passRatio: 1,
+    });
+    return result.state;
+  };
+
+  it.each([
+    ["You are often late for Code.", "passed"],
+    ["Code, more often than Code review.", "passed"],
+    ["You are often late for Code review.", "failed"],
+    ["CODE  REVIEW", "failed"],
+  ])("%s is %s", async (text, state) => {
+    expect(await grade(text)).toBe(state);
   });
 });
 
