@@ -3,7 +3,12 @@ import { subject } from "@my-wife/service-kit";
 import { AckPolicy, DeliverPolicy, nanos, type ConsumerConfig, type StreamConfig } from "nats";
 
 /** Subjects notify consumes; publishers send them with a plain publish, the stream keeps them. */
-export const NOTIFY_SUBJECTS = ["ask.*", "anomaly.resolved"] as const;
+export const NOTIFY_SUBJECTS = [
+  "ask.*",
+  "anomaly.resolved",
+  "routine.reminder_due",
+  "review.ready",
+] as const;
 /** Durable consumer name; replicas of notify share it so each event is handled once. */
 export const NOTIFY_DURABLE = "notify";
 const STREAM_BASE_NAME = "NOTIFY_EVENTS";
@@ -44,6 +49,7 @@ export interface JetStreamNats {
 export interface NotifyEventHandlers {
   onAsk: (event: EventEnvelope) => Promise<void>;
   onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
+  onScheduleNotice: (event: EventEnvelope) => Promise<void>;
 }
 
 export interface ConsumerLog {
@@ -73,7 +79,9 @@ export async function consumeNotifyEvents(
       ? handlers.onAsk
       : event?.type === "anomaly.resolved"
         ? handlers.onAnomalyResolved
-        : undefined;
+        : event?.type === "routine.reminder_due" || event?.type === "review.ready"
+          ? handlers.onScheduleNotice
+          : undefined;
     if (!event || !handler) {
       log.warn({}, "dropped invalid event");
       msg.term();

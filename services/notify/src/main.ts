@@ -79,6 +79,7 @@ const app = await createApp(config, {
     () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
   ),
   ...channels,
+  dispatchSettings: actionItemSettings,
   wakePhotos: createDeployedWakePhotos({
     scheduleUrl: () => process.env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`,
     aiUrl: () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
@@ -110,7 +111,7 @@ const questionExpiry = questionStore
     })
   : undefined;
 // Sends the action item digest at the morning and evening digest times; needs the table to find
-// the users, so only with the database.
+// the users, so only with the database. The same tick retries refused routine and review messages.
 const digestRunner = createActionItemDigestRunner({
   now: () => new Date(),
   userIds: () => actionItems.userIds(),
@@ -124,7 +125,10 @@ const digestJob = database
       schedulerId: "action-item-digest",
       redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
       keyPrefix: config.natsSubjectPrefix,
-      run: () => digestRunner.run(),
+      run: async () => {
+        await digestRunner.run();
+        await app.runNoticeRetries();
+      },
       now: () => new Date(),
       log: app.log,
     })
