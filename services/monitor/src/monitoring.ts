@@ -60,6 +60,12 @@ export interface ReasonTicket {
   state: TicketState;
   /** Server time the gap started (the last sign of life). */
   occurredAt: string;
+  /** When the signal ended; absent while it goes on or no end is known. */
+  signalEndedAt?: string;
+  /** Set once `rules` was told the end. */
+  signalEndAnnounced?: boolean;
+  /** Late start only: the end of the block, the latest the signal can last. */
+  blockEndsAt?: string;
   createdAt: string;
   /** Set when the user answers (`reason.given`). */
   answeredAt?: string;
@@ -416,8 +422,63 @@ export async function endMonitoring(
         endedAt: s.endedAt,
       }),
     );
+    await announceSignalEnds(deps, now);
   }
   return s;
+}
+
+/**
+ * The end of a ticket's signal as far as it is known by `now`: for a lost heartbeat the next sign
+ * of life, for a late start the first start of the block (a camera session starts with its first
+ * camera signal), else the end of the block; for a browser signal what the browser reported.
+ * The end of the session closes what is still open.
+ */
+function signalEnd(deps: MonitorDeps, t: ReasonTicket, now: Date): string | undefined {
+  if (t.signalEndedAt !== undefined) return t.signalEndedAt;
+  if (t.signal === "late_start") {
+    const blockEnd = Date.parse(t.blockEndsAt!);
+    const [first] = deps.state.sessions
+      .forUser(t.userId)
+      .map((s) => Date.parse((s.profile === "camera" ? s.firstSignalAt : s.startedAt) ?? ""))
+      .filter((at) => at > Date.parse(t.occurredAt))
+      .sort((a, b) => a - b);
+    const end = first !== undefined && first < blockEnd ? first : blockEnd;
+    return end < blockEnd || now.getTime() >= blockEnd ? new Date(end).toISOString() : undefined;
+  }
+  const back =
+    t.signal === "heartbeat_lost"
+      ? deps.state.heartbeats.list(t.sessionId).find((at) => at > t.occurredAt)
+      : undefined;
+  return back ?? deps.state.sessions.get(t.userId, t.sessionId)?.endedAt ?? undefined;
+}
+
+/**
+ * Idempotent: publishes `fault.signal_ended` once for every signal whose end became known after
+ * its fault was detected. A failed publish is retried by the next run with the same event id.
+ */
+export async function announceSignalEnds(
+  deps: MonitorDeps,
+  now: Date,
+): Promise<{ failed: string[] }> {
+  const failed: string[] = [];
+  for (const t of deps.state.tickets.all()) {
+    if (t.signalEndAnnounced) continue;
+    const endedAt = signalEnd(deps, t, now);
+    if (endedAt === undefined) continue;
+    t.signalEndedAt = endedAt;
+    try {
+      await deps.publish(
+        envelope(now, `fault-signal-ended-${t.signalRef}`, "fault.signal_ended", t.userId, {
+          signalRef: t.signalRef,
+          endedAt,
+        }),
+      );
+      t.signalEndAnnounced = true;
+    } catch {
+      failed.push(t.signalRef);
+    }
+  }
+  return { failed };
 }
 
 /** `monitor.ambiguous_confidence_below`: results under it never count (spec 21, section 1). */
@@ -658,6 +719,7 @@ async function publishFaultDetected(deps: MonitorDeps, t: ReasonTicket, now: Dat
       signalRef: t.signalRef,
       type: FAULT_TYPE_OF_SIGNAL[t.signal],
       occurredAt: t.occurredAt,
+      signalEndedAt: t.signalEndedAt ?? null,
       reason: "none",
       reasonRef: null,
       reasonKind: null,
@@ -711,6 +773,8 @@ export async function runGapCheck(
   now: Date,
 ): Promise<{ tickets: string[]; failed: string[] }> {
   const result = { tickets: [] as string[], failed: [] as string[] };
+  // Late starts whose block is over, and ends an earlier publish did not get through.
+  result.failed.push(...(await announceSignalEnds(deps, now)).failed);
   for (const s of deps.state.sessions.allActive()) {
     if (s.awaitingHeartbeat) continue;
     try {
@@ -805,7 +869,16 @@ export async function processHardSignals(
     if (!(profiles as readonly Profile[]).includes(session.profile)) continue;
     const signalRef = `${signal}-${session.id}-${e.startedAt}`;
     try {
-      if (deps.state.tickets.hasRef(signalRef)) continue;
+      const reportedEnd =
+        e.endedAt === undefined
+          ? undefined
+          : new Date(Math.max(serverMs(e.startedAt), serverMs(e.endedAt))).toISOString();
+      if (deps.state.tickets.hasRef(signalRef)) {
+        // A later report of a known episode only brings its end.
+        const known = deps.state.tickets.all().find((t) => t.signalRef === signalRef);
+        if (known && reportedEnd !== undefined) known.signalEndedAt ??= reportedEnd;
+        continue;
+      }
       if (e.confidence < (await minimumConfidence(deps, session.userId))) continue;
       const start = serverMs(e.startedAt);
       const end = Math.max(start, e.endedAt === undefined ? now.getTime() : serverMs(e.endedAt));
@@ -823,6 +896,10 @@ export async function processHardSignals(
         state: "open",
         occurredAt: new Date(counted[0]).toISOString(),
         createdAt: now.toISOString(),
+        // Known when the fault is detected, so no second event follows.
+        ...(reportedEnd === undefined
+          ? {}
+          : { signalEndedAt: reportedEnd, signalEndAnnounced: true }),
       };
       await publishFaultDetected(deps, ticket, now);
       // A concurrent heartbeat with the same event may have stored it meanwhile.
@@ -893,6 +970,7 @@ export async function runLateStartCheck(
         state: "open",
         occurredAt: b.startsAt,
         createdAt: now.toISOString(),
+        blockEndsAt: b.endsAt,
       };
       await publishFaultDetected(deps, ticket, now);
       openTicket(deps, ticket, { key: "monitor.urgent.late_start", params: { minutes: grace } });

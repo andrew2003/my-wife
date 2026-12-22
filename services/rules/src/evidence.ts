@@ -83,20 +83,31 @@ const SIGNAL_SECONDS: Partial<Record<FaultType, number>> = {
 const MINUTE_MS = 60_000;
 
 /**
- * Pure: the period evidence is compared with. The event of a monitor fault holds only its start,
- * so the period lasts as long as the signal had to last for the fault to open. A routine fault
- * carries its own period.
+ * Pure: the period evidence is compared with. A routine fault carries its own period. A monitor
+ * fault lasts from the start of its signal to its end, and never less than the signal had to last
+ * for the fault to open. While the signal goes on the period reaches `now`; with no knowledge of
+ * the end (an older event) it is that minimum. `coverTo` is what excusing evidence for a late
+ * start has to cover: the minimum, so a longer signal never asks for more.
  */
 export function faultSpan(
-  fault: { type: FaultType; occurredAt: string; evidenceSpan?: { from: string; to: string } },
+  fault: {
+    type: FaultType;
+    occurredAt: string;
+    evidenceSpan?: { from: string; to: string };
+    signalEnd?: string | null;
+  },
   settings: FaultSettings,
-): { from: Date; to: Date } {
+  now: Date,
+): { from: Date; to: Date; coverTo?: Date } {
   if (fault.evidenceSpan) {
     return { from: new Date(fault.evidenceSpan.from), to: new Date(fault.evidenceSpan.to) };
   }
   const from = new Date(fault.occurredAt);
   const seconds = settings.signalSeconds?.[fault.type] ?? SIGNAL_SECONDS[fault.type] ?? 0;
-  return { from, to: new Date(from.getTime() + seconds * 1000) };
+  const least = new Date(from.getTime() + seconds * 1000);
+  if (fault.signalEnd === undefined) return { from, to: least };
+  const end = fault.signalEnd === null ? now : new Date(fault.signalEnd);
+  return { from, to: end > least ? end : least, coverTo: least };
 }
 
 export type EvidenceFact = {
@@ -111,7 +122,7 @@ export type EvidenceFact = {
 export type ReviewEvidenceInput = {
   type: FaultType;
   weightSnapshot: number;
-  timeSpan: { from: Date; to: Date };
+  timeSpan: { from: Date; to: Date; coverTo?: Date };
   recordedFacts: {
     /** What the connected calendar says about the late period; absent when none is connected. */
     calendarCoversSpan?: boolean;
@@ -175,7 +186,7 @@ function judge(input: ReviewEvidenceInput, e: EvidenceFact, timeZone: string): V
   if (!overlaps) return "none";
   if (input.type === "tab_away") return e.contentMatches ? "full" : "none";
   if (input.type === "late_start") {
-    const covers = start <= from && end >= to;
+    const covers = start <= from && end >= whole(input.timeSpan.coverTo ?? input.timeSpan.to);
     if (!covers) return "partial";
     return input.recordedFacts.calendarCoversSpan === false ? "partial" : "full";
   }
@@ -384,7 +395,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
    * file nothing is decided: an answer is under review only when it came with files, so their
    * absence is a storage fault and must not count against the user.
    */
-  async function assess(userId: string, faultId: string) {
+  async function assess(userId: string, faultId: string, now: Date) {
     const fault = await findFault(userId, faultId);
     if (!fault) return { ok: false, error: "rules.fault_not_found" } as const;
     if (fault.status !== "under_review")
@@ -399,7 +410,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         : DEFAULT_FAULT_SETTINGS);
     const span = deps.readFaultSpan
       ? await deps.readFaultSpan(userId, fault)
-      : faultSpan(fault, faultSettings);
+      : faultSpan(fault, faultSettings, now);
     const recordedFacts = deps.readRecordedFacts
       ? await deps.readRecordedFacts(userId, faultId)
       : {};
@@ -506,7 +517,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
 
     /** Reviews a fault under review and finishes it with the result. */
     async review(userId: string, faultId: string, now: Date): Promise<SubmitResult> {
-      const a = await assess(userId, faultId);
+      const a = await assess(userId, faultId, now);
       return a.ok ? deps.faults.finishReview(userId, faultId, a.outcome, now) : a;
     },
 
@@ -526,7 +537,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
           try {
             drained ??= deps.eventsConsumedUpTo ? await deps.eventsConsumedUpTo(now) : true;
             if (!drained) return reviewed;
-            const a = await assess(userId, f.id);
+            const a = await assess(userId, f.id, now);
             if (!a.ok) {
               deps.onReviewError?.(f.id, new Error(a.error));
               continue;

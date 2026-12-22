@@ -16,7 +16,7 @@ import {
 type NatsConnection = Parameters<typeof ensureStream>[0];
 
 /** Consumed by `rules`; kept in JetStream so that none is lost while `rules` is down. */
-const FAULT_EVENTS = ["fault.detected", "reason.given"] as const;
+const FAULT_EVENTS = ["fault.detected", "fault.signal_ended", "reason.given"] as const;
 
 export async function ensureFaultStream(nats: NatsConnection, prefix: string): Promise<void> {
   await ensureStream(nats, {

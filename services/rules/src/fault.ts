@@ -174,6 +174,11 @@ export type FaultLedgerEntry = FaultEntry & {
   settings?: FaultSettings;
   /** The period evidence is compared with, when it is more than the instant of the fault. */
   evidenceSpan?: EvidenceSpan;
+  /**
+   * When the monitor signal ended; null while it goes on. Absent on a fault detected without
+   * this knowledge (an older event, a routine).
+   */
+  signalEnd?: string | null;
 };
 
 /** The entry as the contract shows it, without the internal bookkeeping. */
@@ -181,6 +186,7 @@ export function toPublicFault({
   honestReason: _honest,
   settings,
   evidenceSpan: _span,
+  signalEnd: _end,
   ...fault
 }: FaultLedgerEntry): FaultEntry {
   return {
@@ -213,6 +219,7 @@ export type FaultPatch = Partial<
     | "points"
     | "outcome"
     | "reasonRef"
+    | "signalEnd"
     | "honestReason"
     | "reasonText"
     | "evidenceKind"
@@ -228,7 +235,8 @@ export type FaultAuditRecord = {
     | "fault.recorded"
     | "fault.under_review"
     | "fault.final"
-    | "fault.waived_system";
+    | "fault.waived_system"
+    | "fault.signal_ended";
   at: string;
   detail: Record<string, unknown>;
 };
@@ -844,6 +852,7 @@ export function createFaultService(deps: FaultServiceDeps) {
         // Without a reader there is nothing of the user's to keep.
         ...(deps.readSettings ? { settings } : {}),
         ...(extra.evidenceSpan ? { evidenceSpan: extra.evidenceSpan } : {}),
+        ...(p.signalEndedAt !== undefined ? { signalEnd: p.signalEndedAt } : {}),
       };
       const record = audit(id, waived ? "fault.waived_system" : "fault.opened", now, {
         sourceEventId: event.id,
@@ -892,6 +901,34 @@ export function createFaultService(deps: FaultServiceDeps) {
      * The settings in force at `occurredAt` apply.
      */
     onFaultDetected: (event: EventEnvelope, now: Date) => openFault(event, now),
+
+    /**
+     * Consumes `fault.signal_ended`: keeps the end of the signal on its fault, so evidence is
+     * compared with the whole period. The first end stays; a final fault is never changed.
+     * `known` is false while the fault has not been detected here.
+     */
+    onSignalEnded(event: EventEnvelope, now: Date): Promise<{ known: boolean; applied: boolean }> {
+      const p = event.payload as EventPayload<"fault.signal_ended">;
+      return oneAtATime(event.userId, async () => {
+        const f = await deps.store.findBySignal(event.userId, p.signalRef);
+        if (!f) return { known: false, applied: false };
+        if (f.status === "final" || typeof f.signalEnd === "string") {
+          return { known: true, applied: false };
+        }
+        const moved = await deps.store.transition(
+          event.userId,
+          f.id,
+          [f.status],
+          f.status,
+          audit(f.id, "fault.signal_ended", now, {
+            sourceEventId: event.id,
+            endedAt: p.endedAt,
+          }),
+          { signalEnd: p.endedAt },
+        );
+        return { known: true, applied: moved !== undefined };
+      });
+    },
 
     /**
      * Consumes `routine.late_detected` (only published for a routine at `commit`): the same card

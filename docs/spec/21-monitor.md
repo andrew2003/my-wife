@@ -34,6 +34,8 @@ The cut-offs are settings (`02-defaults.md`, ADR 0084):
 - `yawn`: the `jawOpen` blendshape is above `monitor.yawn_jaw_open_above`.
 - `drowsy`: both eyes are closed (blink blendshape above `monitor.drowsy_eye_closed_above`) for `monitor.drowsy_seconds`.
 
+`fault.detected` says when the signal ended (`signalEndedAt`), or null while it goes on; `fault.signal_ended` then follows with the end (ADR 0137): the next heartbeat after a lost one, the end the browser reports for its signal, the first camera signal or the block end for a late start, and the session end for anything still open.
+
 ## 3. Urgent escalation
 
 On a hard signal the monitor opens a **reason ticket** and an urgent message that escalates:
@@ -90,7 +92,7 @@ Offline tasks use chat check-ins (see `20-schedule.md`). Consent `camera` is req
 
 ## 9. Events
 
-Published: `monitor.session_started`, `monitor.session_ended`, `focus.signal_detected` (soft included), `fault.detected` (hard only), `reason.given`, `reason.expired`, `urgent.sent`, `break.started`, `break.ended`, `supervision.level_changed`, `ask.supervision_taper` (question).
+Published: `monitor.session_started`, `monitor.session_ended`, `focus.signal_detected` (soft included), `fault.detected` (hard only), `fault.signal_ended`, `reason.given`, `reason.expired`, `urgent.sent`, `break.started`, `break.ended`, `supervision.level_changed`, `ask.supervision_taper` (question).
 
 Consumed: `task.started`/`task.ended`/`session.*`, `special_mode.*`, `incident.declared`/`incident.ended`, `user.updated` (windows, consents), `routine.*` (pause for meals/sleep).
 

@@ -507,6 +507,21 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     return { ok: true, data: await faults.onFaultDetected(parsed.data as EventEnvelope, now) };
   });
 
+  /** Internal entry for the bus bridge: the end of a signal reported after its fault. */
+  app.post("/events/fault-signal-ended", async (req, reply) => {
+    const parsed = parseEvent(req.body);
+    if (!parsed.success || parsed.data.type !== "fault.signal_ended") {
+      return reply.code(400).send({ ok: false, error: { code: "rules.invalid_event" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    const result = await faults.onSignalEnded(parsed.data as EventEnvelope, now);
+    // The fault is not there yet: the delivery is tried again.
+    if (!result.known) {
+      return reply.code(409).send({ ok: false, error: { code: "rules.fault_not_found" } });
+    }
+    return { ok: true, data: { applied: result.applied } };
+  });
+
   /** Internal entry for the bus bridge: `routine.late_detected` becomes a ledger entry. */
   app.post("/events/routine-late", async (req, reply) => {
     const parsed = parseEvent(req.body);
