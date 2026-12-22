@@ -673,6 +673,7 @@ describe("service-only wake photo routes", () => {
   it.each([
     // The send time and the image of the proof come from the chat channel, never a browser.
     ["POST", "/api/wake/photos"],
+    ["POST", "/api/wake/up"],
     ["POST", "/api/wake/photos/failed"],
     ["POST", "/api/ai/wake/challenges/7b0f6f58-0c52-4a3c-9a43-2a0f4b1b9a11/photo"],
     ["POST", "/api/ai/wake/challenges"],
