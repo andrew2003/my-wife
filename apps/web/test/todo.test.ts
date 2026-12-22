@@ -1,4 +1,6 @@
 import { ActionItemKindSchema, type ActionItemKind, type ActionItemView } from "@my-wife/contracts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -321,8 +323,11 @@ describe("To handle screen", () => {
     expect(html).not.toContain("Prototype");
   });
 
-  it("marks only urgent rows with the late border", () => {
-    expect(count(render(), "todo-row todo-row-urgent")).toBe(2);
+  it("gives every row the late border, urgent or not", () => {
+    const html = render();
+    expect(count(html, 'class="todo-row"')).toBe(6);
+    const css = readFileSync(join(__dirname, "../app/todo.css"), "utf8");
+    expect(css).toMatch(/\.todo-row \{[^}]*border: 1px solid var\(--mw-late-ink\);/);
   });
 
   it("is Vietnamese in vi", () => {

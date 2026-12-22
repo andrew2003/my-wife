@@ -180,7 +180,6 @@ export interface TodoRow {
   chip: BotChip | null;
   cta: string;
   link: string;
-  urgent: boolean;
 }
 
 /** Urgent rows first, then the newest opened. */
@@ -207,7 +206,6 @@ export function todoRows(
       chip: botChip(item, now, zone, locale),
       cta: translate(locale, ctaKey(item.kind)),
       link: homeLink(item.link),
-      urgent: item.urgent,
     };
   });
 }

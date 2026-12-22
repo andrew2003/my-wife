@@ -156,7 +156,7 @@ function Filtered(props: ViewProps & { data: TodoData }) {
 
 function Row({ row, t }: { row: TodoRow; t: Translate }) {
   return (
-    <div className={row.urgent ? "todo-row todo-row-urgent" : "todo-row"}>
+    <div className="todo-row">
       <span className="todo-row-text">
         <span className="todo-row-meta">
           {row.area ? <span className="todo-area">{t(areaKey(row.area))}</span> : null}

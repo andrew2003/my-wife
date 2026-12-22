@@ -115,12 +115,9 @@
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border: 1px solid var(--mw-color-line);
+  border: 1px solid var(--mw-late-ink);
   border-radius: 18px;
   background: var(--todo-row);
-}
-.todo-row-urgent {
-  border-color: var(--mw-late-ink);
 }
 .todo-row-text {
   display: flex;
