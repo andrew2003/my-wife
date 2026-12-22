@@ -84,6 +84,7 @@ import {
 import {
   createMemoryRoutineDefStore,
   ensureRoutineDefs,
+  seedRoutineDefs,
   isDeleted,
   orderRoutines,
   isStarter,
@@ -1272,6 +1273,31 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     wakeStore: wakeDeps.store,
     sleepStore: sleepDeps.store,
   });
+  /**
+   * The routines of a user, seeding them from the settings on the first read. A settings value
+   * cannot commit the photo wake-up without the consent: that starter is then seeded at the
+   * default level, and raising it goes through the consent check. Returns null when the consent
+   * cannot be read; nothing is stored, so a later read seeds again.
+   */
+  const routinesOf = async (
+    userId: string,
+    raw: Record<string, unknown>,
+  ): Promise<RoutineDef[] | null> => {
+    let seed = raw;
+    if (deps.hasWakePhotoConsent && routineDefs.list(userId).length === 0) {
+      const wake = seedRoutineDefs(userId, raw, now()).find((d) => d.id === "wake");
+      if (wake?.level === "commit" && wake.commit.method === "photo_challenge") {
+        try {
+          if (!(await deps.hasWakePhotoConsent(userId))) {
+            seed = { ...raw, "routine.wake.level": SETTINGS["routine.wake.level"].default };
+          }
+        } catch {
+          return null;
+        }
+      }
+    }
+    return ensureRoutineDefs(routineDefs, userId, seed, now());
+  };
   /** Routines with the level in force at `at` (default now); starters are seeded on first read. */
   app.get("/routines", async (req, reply) => {
     const userId = userOf(req.headers);
@@ -1280,7 +1306,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const at = atRaw ? new Date(atRaw) : now();
     if (Number.isNaN(at.getTime())) return fail(reply, 400, "schedule.invalid_request");
     const raw = await routineDeps.readSettings(userId);
-    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw, now()), at);
+    const stored = await routinesOf(userId, raw);
+    if (!stored) return fail(reply, 503, "schedule.consent_unavailable");
+    const defs = purgeDeleted(userId, stored, at);
     const routines = orderRoutines(defs).map((d) =>
       routineView(routineDeps.store, d, raw, at, weekFacts()),
     );
@@ -1317,7 +1345,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!body.success) return fail(reply, 400, "schedule.invalid_request");
     const at = now();
     const raw = await routineDeps.readSettings(userId);
-    ensureRoutineDefs(routineDefs, userId, raw, at);
+    if (!(await routinesOf(userId, raw))) {
+      return fail(reply, 503, "schedule.consent_unavailable");
+    }
     const c = resolveCommitSettings(raw, "custom");
     const created: RoutineDef = {
       userId,
@@ -1349,7 +1379,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!body.success) return fail(reply, 400, "schedule.invalid_request");
     const at = now();
     const raw = await routineDeps.readSettings(userId);
-    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw, now()), at);
+    const stored = await routinesOf(userId, raw);
+    if (!stored) return fail(reply, 503, "schedule.consent_unavailable");
+    const defs = purgeDeleted(userId, stored, at);
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
     const { name, time, leadMinutes, commit } = body.data;
@@ -1397,7 +1429,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const { id } = req.params as { id: string };
     const at = now();
     const raw = await routineDeps.readSettings(userId);
-    const defs = purgeDeleted(userId, ensureRoutineDefs(routineDefs, userId, raw, now()), at);
+    const stored = await routinesOf(userId, raw);
+    if (!stored) return fail(reply, 503, "schedule.consent_unavailable");
+    const defs = purgeDeleted(userId, stored, at);
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
     const level = effectiveLevel(routineDeps.store, userId, def, at);
@@ -1439,7 +1473,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return fail(reply, 400, "schedule.invalid_request");
     }
     const raw = await routineDeps.readSettings(userId);
-    ensureRoutineDefs(routineDefs, userId, raw, now());
+    if (!(await routinesOf(userId, raw))) {
+      return fail(reply, 503, "schedule.consent_unavailable");
+    }
     const held = routineDefs.get(userId, b.routineId);
     const at = now();
     if (!held || isDeleted(held, at)) return fail(reply, 404, "schedule.routine_not_found");

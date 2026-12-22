@@ -1,5 +1,7 @@
+import { CONSENT_TEXT_VERSIONS } from "@my-wife/identity";
 import type { ScheduleDeps, WakeStore } from "@my-wife/schedule";
 import { demoWeekFirstDay } from "./demo-faults";
+import { send } from "./demo-setup";
 
 /**
  * The Routines artboard (B-99). The levels are user settings the demo gives the canvas values;
@@ -107,10 +109,12 @@ const MEAL_TIMES = { lunch: "12:00", dinner: "19:00" } as const;
  * Gives the routine cards their artboard values through the schedule routes: the starter routines
  * are seeded on the first read and breakfast, which the artboard does not draw, is deleted. Then
  * lunch and dinner times, the wake fault weight, no grace for the other cards and the user's
- * Exercise routine (created at remind, then lowered to off) are set. Idempotent.
+ * Exercise routine (created at remind, then lowered to off) are set. The demo user's `wake_photo`
+ * consent comes first: without it wake-up is not seeded at `commit`. Idempotent.
  */
 export async function seedDemoRoutineCards(deps: {
   scheduleUrl: string;
+  identityUrl: string;
   userId: string;
   locale: "vi" | "en";
 }): Promise<void> {
@@ -127,6 +131,11 @@ export async function seedDemoRoutineCards(deps: {
     if (!res.ok) throw new Error(`demo seed: ${method} ${path} ${res.status}`);
     return ((await res.json()) as { data: T }).data;
   };
+  await send(
+    `${deps.identityUrl}/consents`,
+    { "x-user-id": deps.userId },
+    { kind: "wake_photo", textVersion: CONSENT_TEXT_VERSIONS.wake_photo ?? 1 },
+  );
   type Card = { id: string; name: string | null; kind: string; time: string; leadMinutes: number };
   const list = () => call<{ routines: Card[] }>("GET", "/routines").then((d) => d.routines);
   const cards = await list();
