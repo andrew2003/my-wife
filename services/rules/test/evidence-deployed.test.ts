@@ -1,0 +1,110 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/app";
+import { createDrizzleStores } from "../src/drizzle-stores";
+import { InMemoryEvidenceStore } from "../src/evidence";
+import { InMemoryFaultStore } from "../src/fault";
+import { createProductionDeps } from "../src/production";
+import { config, detected, iso, T0 } from "./fault-fixtures";
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.from("x")]);
+const FACTS = {
+  kind: "device_error",
+  startAt: iso(0),
+  endAt: null,
+  timeText: "03:00",
+  timeSource: "content",
+  text: "Camera error 03:00",
+  contentMatches: true,
+};
+
+type Call = { url: string; init?: RequestInit };
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** The deployed wiring with in-memory fault and evidence stores; only HTTP is faked. */
+async function deployed(ai: () => Response | Promise<Response>) {
+  const calls: Call[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    if (String(url).startsWith("http://ai:4007/")) return ai();
+    return json(200, { ok: true, data: { values: {} } });
+  });
+  const faultStore = new InMemoryFaultStore();
+  const evidenceStore = new InMemoryEvidenceStore();
+  const production = createProductionDeps({
+    config: { ...config, secretsMasterKey: Buffer.alloc(32, 1).toString("base64") },
+    env: { AI_URL: "http://ai:4007", IDENTITY_URL: "http://identity:4001" },
+    nats: { isClosed: () => false, publish: () => {} } as never,
+    stores: createDrizzleStores({} as never),
+  });
+  const app = createApp(config, {
+    faultStore,
+    evidenceStore,
+    evidenceSealKey: production.evidenceSealKey,
+    readEvidence: production.readEvidence,
+    now: () => T0,
+  });
+  await app.inject({
+    method: "POST",
+    url: "/events/fault-detected",
+    payload: detected(USER, "s1"),
+  });
+  const fault = faultStore.list(USER)[0]!;
+  const upload = () =>
+    app.inject({
+      method: "POST",
+      url: `/faults/${fault.id}/answer`,
+      headers: { "x-user-id": USER },
+      payload: {
+        reasonText: "the camera broke",
+        evidenceKind: "device_error",
+        files: [{ name: "a.png", mimeType: "image/png", dataBase64: PNG.toString("base64") }],
+      },
+    });
+  const status = () => faultStore.list(USER)[0]!.status;
+  return { calls, upload, status, evidenceStore, fault };
+}
+
+const aiCalls = (calls: Call[]) => calls.filter((c) => c.url.startsWith("http://ai:4007/"));
+
+describe("evidence reading in the deployed service", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads an uploaded file through ai and takes the fault under review", async () => {
+    const t = await deployed(() => json(200, { ok: true, data: { proposal: true, facts: FACTS } }));
+    const res = await t.upload();
+    expect(res.json()).toMatchObject({ ok: true });
+    expect(t.status()).toBe("under_review");
+    expect(t.evidenceStore.listByFault(USER, t.fault.id)).toHaveLength(1);
+    const [call] = aiCalls(t.calls);
+    expect(call!.url).toBe("http://ai:4007/evidence/read");
+    expect((call!.init!.headers as Record<string, string>)["x-user-id"]).toBe(USER);
+    expect(JSON.parse(String(call!.init!.body))).toEqual({
+      faultType: "camera_off",
+      mimeType: "image/png",
+      fileBase64: PNG.toString("base64"),
+    });
+  });
+
+  it.each([
+    ["consent refused", () => json(403, { ok: false, error: "consent_required" })],
+    ["provider failure", () => json(502, { ok: false, error: "reading_failed" })],
+    ["ai unreachable", () => Promise.reject(new Error("ECONNREFUSED"))],
+    ["unreadable file", () => json(200, { ok: true, data: { proposal: true, facts: null } })],
+    ["malformed answer", () => json(200, { ok: true, data: { facts: { kind: "nonsense" } } })],
+    [
+      "time not in the text",
+      () => json(200, { ok: true, data: { proposal: true, facts: { ...FACTS, text: "no time" } } }),
+    ],
+  ])("refuses the file and leaves the fault on %s", async (_name, ai) => {
+    const t = await deployed(ai);
+    const res = await t.upload();
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("rules.evidence_no_datetime");
+    expect(t.status()).toBe("pending_reason");
+    expect(t.evidenceStore.all()).toHaveLength(0);
+    // The call spends the user's tokens, so it is not repeated.
+    expect(aiCalls(t.calls)).toHaveLength(1);
+  });
+});

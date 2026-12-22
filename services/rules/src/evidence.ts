@@ -236,7 +236,13 @@ export type ExtractedEvidence = {
   contentMatches: boolean;
 };
 
-export type EvidenceReader = (file: EvidenceFileInput) => Promise<ExtractedEvidence | null>;
+/** Whose file it is and what it should prove; the reader needs both to read it. */
+export type EvidenceContext = { userId: string; faultType: FaultType };
+
+export type EvidenceReader = (
+  file: EvidenceFileInput,
+  context: EvidenceContext,
+) => Promise<ExtractedEvidence | null>;
 
 export type EvidenceError =
   | "rules.evidence_bad_format"
@@ -462,7 +468,9 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         if (f.bytes.length > settings.maxFileMb * MB) {
           return { ok: false, error: "rules.evidence_too_large" };
         }
-        const read = deps.reader ? await deps.reader(f) : null;
+        // A file that could not be stored is not sent anywhere.
+        if (!deps.sealKey) return { ok: false, error: "rules.evidence_storage_unavailable" };
+        const read = deps.reader ? await deps.reader(f, { userId, faultType: fault.type }) : null;
         const time = acceptedTime(read);
         if (!read || !time) return { ok: false, error: "rules.evidence_no_datetime" };
         if (
@@ -480,9 +488,6 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
           mimeType: f.mimeType,
         });
         clear.push(f.bytes);
-      }
-      if (prepared.length > 0 && !deps.sealKey) {
-        return { ok: false, error: "rules.evidence_storage_unavailable" };
       }
       const records: EvidenceRecord[] = prepared.map((p, i) => ({
         ...p,
