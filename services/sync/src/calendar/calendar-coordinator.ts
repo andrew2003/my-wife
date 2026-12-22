@@ -6,6 +6,8 @@ import type {
   Weekday,
 } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
+import { createHash } from "node:crypto";
+import type { CalendarState, CalendarStateStore } from "./calendar-state";
 import { kindWeek, weekOf, type WeekSettings } from "./calendar-week";
 import {
   actionItemsFor,
@@ -48,6 +50,12 @@ export type CalendarCoordinatorDeps = {
   weekSettings?(userId: string): Promise<WeekSettings>;
   /** Receives the complete open set after every sync, to hand it to `notify`. */
   publishActionItems?(userId: string, items: ActionItemReport[]): Promise<void>;
+  /** Keeps results and the last run across restarts; default: memory only. */
+  stateStore?: CalendarStateStore;
+  /** The `sync.debounce_seconds` that applies to the user; default: the registry default. */
+  debounceSeconds?(userId: string): Promise<number>;
+  /** Receives a code-like message when the automatic sync of one user fails. */
+  onError?(message: string): void;
 };
 
 /** Applies the one content setting to the schedule; the result is the same for every provider. */
@@ -69,6 +77,10 @@ export class CalendarCoordinator {
   private readonly reports = new Map<string, ReconciliationReport>();
   /** A compare-only result, shown until the next sync; it raises no action item. */
   private readonly compared = new Map<string, ReconciliationReport>();
+  /** What the last sync of every chosen provider was given; a difference is a change. */
+  private readonly synced = new Map<string, string>();
+  private readonly pending = new Map<string, { fingerprint: string; since: number }>();
+  private readonly loaded = new Map<string, Promise<void>>();
   constructor(private readonly deps: CalendarCoordinatorDeps) {}
 
   /** Last result per provider, for the calendar connection screen. */
@@ -85,6 +97,7 @@ export class CalendarCoordinator {
   async connectionStatus(
     userId: string,
   ): Promise<Record<CalendarProvider, CalendarProviderStatus>> {
+    await this.load(userId);
     const one = async (p: CalendarProvider): Promise<CalendarProviderStatus> => {
       const r = this.results.get(`${userId}:${p}`);
       const connected = (await this.deps.connected?.(userId, p)) ?? false;
@@ -103,6 +116,7 @@ export class CalendarCoordinator {
    * first sync or with no chosen calendar connected.
    */
   async nextAutoSyncAt(userId: string): Promise<string | null> {
+    await this.load(userId);
     const last = this.last.get(userId);
     if (last === undefined) return null;
     for (const p of await this.deps.chosen(userId)) {
@@ -121,6 +135,7 @@ export class CalendarCoordinator {
 
   /** Drops what is known about a disconnected provider and hands the new set to `notify`. */
   async forget(userId: string, provider: CalendarProvider): Promise<void> {
+    await this.load(userId);
     this.results.delete(`${userId}:${provider}`);
     for (const map of [this.reports, this.compared]) {
       const report = map.get(userId);
@@ -133,6 +148,7 @@ export class CalendarCoordinator {
         map.set(userId, { ...report, providers, inSync });
       }
     }
+    await this.save(userId);
     await this.publish(userId);
   }
 
@@ -147,6 +163,7 @@ export class CalendarCoordinator {
    * ones what the latest reconciliation left open.
    */
   async openActionItems(userId: string): Promise<ActionItemReport[]> {
+    await this.load(userId);
     const missing: ActionItemReport[] = [];
     const { connected } = this.deps;
     const chosen = new Set(await this.deps.chosen(userId));
@@ -185,11 +202,106 @@ export class CalendarCoordinator {
 
   /** Syncs users whose last sync is at least their interval ago (or who never synced). */
   async runDue(userIds: string[], now: Date): Promise<void> {
-    for (const userId of userIds) {
+    await this.eachUser(userIds, async (userId) => {
+      // Nothing chosen and nothing to clear: the schedule is not even read.
+      const nothing = !this.reports.has(userId) && (await this.deps.chosen(userId)).length === 0;
+      if (nothing) return;
       const last = this.last.get(userId);
       const interval = await this.deps.autoIntervalMinutes(userId);
-      if (last !== undefined && now.getTime() - last < interval * 60_000) continue;
+      if (last !== undefined && now.getTime() - last < interval * 60_000) return;
       await this.syncNow(userId, undefined, now);
+    });
+  }
+
+  /**
+   * The sync after a schedule change: what a sync would push is compared with what the last one
+   * was given, and a difference that stayed the same for `sync.debounce_seconds` is synced. It
+   * sees every kind of change (blocks, days off, content setting, a new connection).
+   */
+  async runChanged(userIds: string[], now: Date): Promise<void> {
+    await this.eachUser(userIds, async (userId) => {
+      const before = this.synced.get(userId);
+      if (before === undefined) return;
+      const connected = await this.connectedProviders(userId);
+      if (connected.length === 0) return;
+      const { items } = await this.schedule(userId, now);
+      const current = fingerprint(connected, items);
+      if (current === before) return void this.pending.delete(userId);
+      const waiting = this.pending.get(userId);
+      if (waiting?.fingerprint !== current) {
+        this.pending.set(userId, { fingerprint: current, since: now.getTime() });
+        return;
+      }
+      const quiet =
+        (await this.deps.debounceSeconds?.(userId)) ?? SETTINGS["sync.debounce_seconds"].default;
+      if (now.getTime() - waiting.since < quiet * 1000) return;
+      await this.syncNow(userId, undefined, now);
+    });
+  }
+
+  /** One user's failure never holds up the others. */
+  private async eachUser(userIds: string[], run: (userId: string) => Promise<void>) {
+    for (const userId of userIds) {
+      try {
+        await this.load(userId);
+        await run(userId);
+      } catch (e) {
+        this.deps.onError?.(errorCode(e));
+      }
+    }
+  }
+
+  private async connectedProviders(userId: string): Promise<CalendarProvider[]> {
+    const out: CalendarProvider[] = [];
+    for (const p of new Set(await this.deps.chosen(userId))) {
+      if (!this.deps.providers[p]) continue;
+      if (!this.deps.connected || (await this.deps.connected(userId, p))) out.push(p);
+    }
+    return out.sort();
+  }
+
+  /** Reads the stored state once per process, before anything is judged or overwritten. */
+  private load(userId: string): Promise<void> {
+    let loading = this.loaded.get(userId);
+    if (!loading) {
+      loading = this.restore(userId);
+      this.loaded.set(userId, loading);
+      // A failed read is tried again next time.
+      loading.catch(() => this.loaded.delete(userId));
+    }
+    return loading;
+  }
+
+  private async restore(userId: string): Promise<void> {
+    const state = await this.deps.stateStore?.load(userId);
+    if (!state) return;
+    if (state.lastRunAt) this.last.set(userId, Date.parse(state.lastRunAt));
+    if (state.fingerprint) this.synced.set(userId, state.fingerprint);
+    if (state.report) this.reports.set(userId, state.report);
+    if (state.compared) this.compared.set(userId, state.compared);
+    for (const r of Object.values(state.results)) {
+      if (r) this.results.set(`${userId}:${r.provider}`, r);
+    }
+  }
+
+  private async save(userId: string): Promise<void> {
+    if (!this.deps.stateStore) return;
+    const last = this.last.get(userId);
+    const results: CalendarState["results"] = {};
+    for (const [name, r] of Object.entries(this.status(userId))) {
+      // Provider error text is not stored.
+      results[name as CalendarProvider] = { provider: r.provider, ok: r.ok, at: r.at };
+    }
+    try {
+      await this.deps.stateStore.save(userId, {
+        ...(last === undefined ? {} : { lastRunAt: new Date(last).toISOString() }),
+        fingerprint: this.synced.get(userId),
+        report: this.reports.get(userId),
+        compared: this.compared.get(userId),
+        results,
+      });
+    } catch (e) {
+      this.deps.onError?.(errorCode(e));
     }
   }
 
@@ -199,10 +311,16 @@ export class CalendarCoordinator {
     provider: CalendarProvider | undefined,
     now: Date,
   ): Promise<ProviderResult[]> {
+    await this.load(userId);
     const chosen = [...new Set(await this.deps.chosen(userId))];
     if (provider && !chosen.includes(provider)) throw new Error("provider_not_chosen");
     const targets = provider ? [provider] : chosen;
-    const { source, content, items } = await this.schedule(userId, now);
+    const { source, content, items } =
+      chosen.length > 0 ? await this.schedule(userId, now) : NOTHING;
+    if (!provider) {
+      this.synced.set(userId, fingerprint(await this.connectedProviders(userId), items));
+      this.pending.delete(userId);
+    }
     this.last.set(userId, now.getTime());
     const out: ProviderResult[] = [];
     const prev = this.reports.get(userId);
@@ -244,12 +362,14 @@ export class CalendarCoordinator {
     // An empty report would read as "in sync"; show nothing instead.
     if (Object.keys(rows).length === 0) this.reports.delete(userId);
     else this.reports.set(userId, report(now, items, rows, source, content));
+    await this.save(userId);
     await this.publish(userId);
     return out;
   }
 
   /** Compare only: reads every chosen provider; writes nothing and raises no action item. */
   async compare(userId: string, now: Date): Promise<ReconciliationReport | undefined> {
+    await this.load(userId);
     const { source, content, items } = await this.schedule(userId, now);
     const rows: Partial<Record<CalendarProvider, ProviderReconciliation>> = {};
     for (const name of new Set(await this.deps.chosen(userId))) {
@@ -258,6 +378,7 @@ export class CalendarCoordinator {
     if (Object.keys(rows).length === 0) return undefined;
     const result = report(now, items, rows, source, content);
     this.compared.set(userId, result);
+    await this.save(userId);
     return result;
   }
 
@@ -285,6 +406,7 @@ export class CalendarCoordinator {
 
   /** The table as the screen reads it: counts only, this week per kind (ADR 0132). */
   async view(userId: string): Promise<CalendarReconciliation | null> {
+    await this.load(userId);
     const found = this.reconciliation(userId);
     if (!found) return null;
     const settings = (await this.deps.weekSettings?.(userId)) ?? DEFAULT_WEEK;
@@ -317,6 +439,26 @@ export class CalendarCoordinator {
     };
   }
 }
+
+const NOTHING = {
+  source: [] as CalendarSource[],
+  content: SETTINGS["sync.calendar_content"].default as CalendarContent,
+  items: [] as CalendarItem[],
+};
+
+/** The connected providers and what they are to hold; titles are only kept as part of a hash. */
+const fingerprint = (providers: CalendarProvider[], items: CalendarItem[]) =>
+  createHash("sha256")
+    .update(JSON.stringify([providers, [...items].sort((a, b) => a.id.localeCompare(b.id))]))
+    .digest("hex");
+
+/** A code-like message, else the error's class: never provider text in a log. */
+const errorCode = (e: unknown) =>
+  e instanceof Error && /^[a-z][a-z0-9_.]{0,60}$/.test(e.message)
+    ? e.message
+    : e instanceof Error
+      ? e.name
+      : "unknown";
 
 const DEFAULT_WEEK: WeekSettings = {
   timeZone: SETTINGS["calendar.time_zone"].default,

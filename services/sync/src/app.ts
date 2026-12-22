@@ -306,7 +306,12 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       const auto = deps.calendar.auto;
       let stop: (() => void) | undefined;
       app.addHook("onReady", async () => {
-        stop = startCalendarTimer({ coordinator, now, ...auto });
+        stop = startCalendarTimer({
+          coordinator,
+          now,
+          ...auto,
+          onError: () => app.log.error("calendar timer failed"),
+        });
       });
       app.addHook("onClose", async () => stop?.());
     }
