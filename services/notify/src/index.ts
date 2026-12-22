@@ -34,6 +34,7 @@ export {
   type ActionItemStore,
 } from "./action-items/action-item-service";
 export { createActionItemSettingsReader } from "./action-items/settings";
+export { createUserLocaleReader } from "./channels/user-locale";
 export { buildTodoDigestMessage, renderTodoDigest } from "./action-items/digest-message";
 export {
   createDiscordBotService,

@@ -33,6 +33,7 @@ import {
   StopSessionRequestSchema,
   StopSessionResponseSchema,
   RuleTermsResponseSchema,
+  SendTestMessageResponseSchema,
   UpdateRuleTermRequestSchema,
   AppleConnectRequestSchema,
   AppleConnectResponseSchema,
@@ -944,6 +945,15 @@ const WEB_ROUTES: WebRoute[] = [
       { status: 400, error: { code: "notify.invalid_code" } },
       { status: 400, error: { code: "notify.code_expired" } },
       { status: 429, error: { code: "notify.too_many_attempts" } },
+    ],
+  })),
+  ...["telegram", "discord"].map((channel) => ({
+    ...r("POST", `/api/notify/channels/${channel}/test`, "notify", SendTestMessageResponseSchema, {
+      delivered: true,
+    }),
+    errors: [
+      { status: 409, error: { code: "notify.not_linked" } },
+      { status: 502, error: { code: "notify.not_delivered" } },
     ],
   })),
   {

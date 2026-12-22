@@ -64,6 +64,8 @@ export type NotifyDeps = ServiceDeps & {
   commandSource?: (userId: string) => Promise<CommandDefinition[]>;
   /** Time is a parameter so it can be simulated; defaults to the system clock. */
   now?: () => Date;
+  /** The user's profile language; without it, or when it fails, `UI_LANGUAGE` is used. */
+  userLocale?: (userId: string) => Promise<Locale>;
 };
 
 const INBOX_MAX_PAGE = 100;
@@ -119,6 +121,8 @@ function confirmHandler(confirm: (userId: string, code: string) => Promise<void>
     return { ok: true, data: { linked: true } };
   };
 }
+
+type ChatSender = Pick<TelegramBotService, "linkedChatId" | "deliver">;
 
 /** Factory used by main.ts, the dev runner and tests; no process-level globals (ADR 0007). */
 export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
@@ -254,6 +258,53 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     }
     await deliverToChat(userId, message);
   });
+  const localeOf = async (userId: string): Promise<Locale> => {
+    try {
+      return (await deps.userLocale?.(userId)) ?? config.uiLanguage;
+    } catch (err) {
+      app.log.warn({ err }, "could not read the user's locale");
+      return config.uiLanguage;
+    }
+  };
+  /**
+   * `POST /channels/<kind>/test`: one message to that channel, at once even in quiet hours because
+   * the user asked for it, and not retried because the user sees the outcome (ADR 0136).
+   */
+  const testHandler =
+    (kind: "telegram" | "discord", bots: ChatSender) =>
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string" || userId === "") {
+        return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      }
+      const notLinked = { ok: false, error: { code: "notify.not_linked" } };
+      if ((await bots.linkedChatId(userId)) === undefined) {
+        return reply.code(409).send(notLinked);
+      }
+      const message: OutboundMessage = {
+        id: `channel-test-${randomUUID()}`,
+        class: "timed",
+        message: { key: "notify.test_message", params: {} },
+        locale: await localeOf(userId),
+        sourceService: "notify",
+        isWakeUp: false,
+        createdAt: (deps.now ?? (() => new Date()))().toISOString(),
+      };
+      // Listed in Messages whether or not the chat takes it (spec 31 section 1).
+      await inbox.add(userId, { message, pendingDigest: false });
+      let delivered = false;
+      try {
+        delivered = await bots.deliver(userId, message);
+      } catch (err) {
+        app.log.warn({ err }, `${kind} test message was not delivered`);
+      }
+      if (!delivered) {
+        return reply.code(502).send({ ok: false, error: { code: "notify.not_delivered" } });
+      }
+      await inbox.patch(userId, message.id, { delivery: kind });
+      return { ok: true, data: { delivered: true } };
+    };
+
   // A tap on a button of a linked chat answers the question; the first reply wins.
   for (const bots of chatBots) {
     bots.onLinkedUpdate(async (userId, update) => {
@@ -497,6 +548,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       confirmHandler((userId, code) => telegramBots.confirm(userId, code)),
     );
 
+    app.post("/channels/telegram/test", testHandler("telegram", telegramBots));
+
     // One route per user: the secret path segment identifies the user's bot, so it is not logged.
     app.post("/webhooks/telegram/:secret", { logLevel: "silent" }, async (req, reply) => {
       const { secret } = req.params as { secret: string };
@@ -546,6 +599,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       "/channels/discord/confirm",
       confirmHandler((userId, code) => discordBots.confirm(userId, code)),
     );
+
+    app.post("/channels/discord/test", testHandler("discord", discordBots));
 
     // Interactions are signed over the exact body, so this scope keeps the body as text.
     void app.register(async (scope) => {

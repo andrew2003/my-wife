@@ -126,6 +126,12 @@ export const LinkChannelResponseSchema = okOrError(
 const BotFieldSchema = z.string().min(1).max(256);
 export const LinkCodeSchema = z.string().regex(/^\d{6}$/);
 
+/**
+ * `POST /channels/{telegram,discord}/test` (ADR 0136), no body. Errors: `notify.not_linked` (409),
+ * `notify.not_delivered` (502).
+ */
+export const SendTestMessageResponseSchema = okOrError(z.object({ delivered: z.literal(true) }));
+
 export const ConnectTelegramBotRequestSchema = z.object({
   botToken: BotFieldSchema,
   botUsername: BotFieldSchema,

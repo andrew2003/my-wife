@@ -9,6 +9,7 @@ import { createActionItemSettingsReader } from "./action-items/settings";
 import { createApp, SERVICE_NAME } from "./app";
 import { createAiCommandSource } from "./commands/ai-source";
 import { createDrizzleChannelStores } from "./channels/drizzle-channel-store";
+import { createUserLocaleReader } from "./channels/user-locale";
 import { channelSecretKey, createChannelServices, webhookBaseUrl } from "./channels/wiring";
 import { startNotifyConsumer } from "./consumer";
 import { migrate } from "./migrate";
@@ -76,6 +77,9 @@ const app = await createApp(config, {
     () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
   ),
   ...channels,
+  userLocale: createUserLocaleReader(
+    process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
+  ),
 });
 deliverDigest = app.deliverOutbound;
 if (!channels) app.log.warn("SECRETS_MASTER_KEY is not set; chat channels are disabled");
