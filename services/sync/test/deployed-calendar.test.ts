@@ -67,6 +67,7 @@ function world() {
   const appleEvents = new Map<string, string>();
   const calls: string[] = [];
   const published: unknown[] = [];
+  const settingsReads = { count: 0 };
   const down = { identity: false, schedule: false, consent: false };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -83,6 +84,7 @@ function world() {
       if (url.pathname.startsWith("/consents/")) {
         return down.consent ? json({}, 503) : json({ ok: true, data: { granted: true } });
       }
+      settingsReads.count += 1;
       return json({ ok: true, data: { values: headers["x-user-id"] === "u1" ? settings : {} } });
     }
     if (url.hostname === "schedule") {
@@ -186,6 +188,9 @@ function world() {
     calls,
     published,
     down,
+    settingsReads,
+    stateStore,
+    maps,
     links,
     chosenStore,
     connect,
@@ -362,5 +367,79 @@ describe("deployed calendar", () => {
     const results = await w.start().coordinator.syncNow("u1", "google", T0);
     expect(results[0]).toMatchObject({ ok: false });
     expect(await w.links.get("u1", "calendar")).toMatchObject({ state: "ready" });
+  });
+
+  it("writes nothing when the schedule answers empty after a restart, until Sync now", async () => {
+    const w = world();
+    await w.connect();
+    await w.start().coordinator.syncNow("u1", undefined, T0);
+    const kept = w.blocks.splice(0);
+    w.calls.length = 0;
+    w.published.length = 0;
+
+    const { coordinator } = w.start();
+    await coordinator.runDue(["u1"], at(3600));
+    await coordinator.runChanged(["u1"], at(3610));
+    await coordinator.runChanged(["u1"], at(3700));
+    await coordinator.runDue(["u1"], at(7200));
+    expect(writes(w.calls)).toEqual([]);
+    expect(w.titles()).toEqual(["Run", "Write"]);
+    expect(w.appleEvents.size).toBe(2);
+    const status = await coordinator.connectionStatus("u1");
+    expect(status.google.lastResult).toBe("failed");
+    expect(status.apple.lastResult).toBe("failed");
+    expect(await coordinator.openActionItems("u1")).toHaveLength(2);
+    expect(w.published.length).toBeGreaterThan(0);
+
+    // Sync now for one provider clears that one only; the other stays protected.
+    await coordinator.syncNow("u1", "google", at(7300));
+    expect(w.titles()).toEqual([]);
+    await w.start().coordinator.runDue(["u1"], at(10_900));
+    expect(w.appleEvents.size).toBe(2);
+
+    // The timetable is back: it is mirrored again without anyone asking.
+    w.blocks.push(...kept);
+    const later = w.start().coordinator;
+    await later.runChanged(["u1"], at(11_000));
+    await later.runChanged(["u1"], at(11_040));
+    expect(w.titles()).toEqual(["Run", "Write"]);
+    expect((await later.connectionStatus("u1")).apple.lastResult).toBe("ok");
+  });
+
+  it("clears the calendar by itself when the user switches all content off", async () => {
+    const w = world();
+    await w.connect();
+    const { coordinator } = w.start();
+    await coordinator.runDue(["u1"], T0);
+    w.settings["sync.calendar_content"] = { blocks: false, routines: false, reminder_minutes: 0 };
+    await coordinator.runDue(["u1"], at(3600));
+    expect(w.titles()).toEqual([]);
+    expect(w.appleEvents.size).toBe(0);
+  });
+
+  it("stores no block title in the state or the event map", async () => {
+    const w = world();
+    await w.connect();
+    await w.start().coordinator.syncNow("u1", undefined, T0);
+    await w.start().coordinator.compare("u1", at(60));
+    const stored = JSON.stringify([
+      await w.stateStore.load("u1"),
+      await w.maps.google.list("u1"),
+      await w.maps.apple.list("u1"),
+    ]);
+    expect(stored).not.toContain("Write");
+  });
+
+  it("does not read the settings once per block", async () => {
+    const reads = async (extra: number) => {
+      const w = world();
+      await w.connect();
+      for (let i = 0; i < extra; i++) {
+        w.blocks.push({ id: `t${i}`, type: "task", name: `T${i}`, date: WEDNESDAY, hour: 7 });
+      }
+      await w.start().coordinator.syncNow("u1", undefined, T0);
+      return w.settingsReads.count;
+    };
+    expect(await reads(10)).toBe(await reads(0));
   });
 });

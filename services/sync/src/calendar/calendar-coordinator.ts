@@ -80,6 +80,7 @@ export class CalendarCoordinator {
   /** What the last sync of every chosen provider was given; a difference is a change. */
   private readonly synced = new Map<string, string>();
   private readonly pending = new Map<string, { fingerprint: string; since: number }>();
+  private readonly heldUntil = new Map<string, string>();
   private readonly loaded = new Map<string, Promise<void>>();
   constructor(private readonly deps: CalendarCoordinatorDeps) {}
 
@@ -209,7 +210,7 @@ export class CalendarCoordinator {
       const last = this.last.get(userId);
       const interval = await this.deps.autoIntervalMinutes(userId);
       if (last !== undefined && now.getTime() - last < interval * 60_000) return;
-      await this.syncNow(userId, undefined, now);
+      await this.sync(userId, undefined, now, true);
     });
   }
 
@@ -235,7 +236,7 @@ export class CalendarCoordinator {
       const quiet =
         (await this.deps.debounceSeconds?.(userId)) ?? SETTINGS["sync.debounce_seconds"].default;
       if (now.getTime() - waiting.since < quiet * 1000) return;
-      await this.syncNow(userId, undefined, now);
+      await this.sync(userId, undefined, now, true);
     });
   }
 
@@ -279,6 +280,9 @@ export class CalendarCoordinator {
     if (state.fingerprint) this.synced.set(userId, state.fingerprint);
     if (state.report) this.reports.set(userId, state.report);
     if (state.compared) this.compared.set(userId, state.compared);
+    for (const [name, until] of Object.entries(state.heldUntil ?? {})) {
+      this.heldUntil.set(`${userId}:${name}`, until);
+    }
     for (const r of Object.values(state.results)) {
       if (r) this.results.set(`${userId}:${r.provider}`, r);
     }
@@ -292,12 +296,18 @@ export class CalendarCoordinator {
       // Provider error text is not stored.
       results[name as CalendarProvider] = { provider: r.provider, ok: r.ok, at: r.at };
     }
+    const heldUntil: CalendarState["heldUntil"] = {};
+    for (const name of ["google", "apple"] as const) {
+      const until = this.heldUntil.get(`${userId}:${name}`);
+      if (until) heldUntil[name] = until;
+    }
     try {
       await this.deps.stateStore.save(userId, {
         ...(last === undefined ? {} : { lastRunAt: new Date(last).toISOString() }),
         fingerprint: this.synced.get(userId),
-        report: this.reports.get(userId),
-        compared: this.compared.get(userId),
+        report: untitled(this.reports.get(userId)),
+        compared: untitled(this.compared.get(userId)),
+        heldUntil,
         results,
       });
     } catch (e) {
@@ -310,6 +320,19 @@ export class CalendarCoordinator {
     userId: string,
     provider: CalendarProvider | undefined,
     now: Date,
+  ): Promise<ProviderResult[]> {
+    return this.sync(userId, provider, now, false);
+  }
+
+  /**
+   * An `automatic` sync never empties a calendar that still holds upcoming entries because the
+   * schedule answered with nothing (it may have lost its rows); only "sync now" does.
+   */
+  private async sync(
+    userId: string,
+    provider: CalendarProvider | undefined,
+    now: Date,
+    automatic: boolean,
   ): Promise<ProviderResult[]> {
     await this.load(userId);
     const chosen = [...new Set(await this.deps.chosen(userId))];
@@ -334,7 +357,20 @@ export class CalendarCoordinator {
       const target = this.deps.providers[name];
       if (!target) continue;
       const at = now.toISOString();
+      const key = `${userId}:${name}`;
+      const held = this.heldUntil.get(key);
       let result: ProviderResult;
+      if (automatic && source.length === 0 && held && Date.parse(held) > now.getTime()) {
+        this.deps.onError?.("schedule_empty");
+        rows[name] = failedRow(name);
+        result = { provider: name, ok: false, at, error: "schedule_empty" };
+        this.results.set(key, result);
+        out.push(result);
+        continue;
+      }
+      const latest = latestStart(items);
+      // Also covers a write that fails half way through.
+      if (latest && (!held || latest > held)) this.heldUntil.set(key, latest);
       try {
         const before = await target.verify?.(userId, items, now);
         await target.reconcile(userId, items, now);
@@ -342,6 +378,8 @@ export class CalendarCoordinator {
         // Without a way to read the provider back, equality is unproven: a failure.
         rows[name] = before && after ? rowFrom(name, before, after) : failedRow(name);
         result = { provider: name, ok: true, at };
+        if (latest) this.heldUntil.set(key, latest);
+        else this.heldUntil.delete(key);
       } catch (e) {
         rows[name] = failedRow(name);
         result = { provider: name, ok: false, at, error: e instanceof Error ? e.message : "error" };
@@ -445,6 +483,15 @@ const NOTHING = {
   content: SETTINGS["sync.calendar_content"].default as CalendarContent,
   items: [] as CalendarItem[],
 };
+
+const latestStart = (items: CalendarItem[]) =>
+  items.length === 0
+    ? undefined
+    : new Date(Math.max(...items.map((i) => Date.parse(i.startsAt)))).toISOString();
+
+/** The table reads ids and times only, so no title is stored with it. */
+const untitled = (r: ReconciliationReport | undefined) =>
+  r && { ...r, items: r.items.map((i) => ({ ...i, title: "" })) };
 
 /** The connected providers and what they are to hold; titles are only kept as part of a hash. */
 const fingerprint = (providers: CalendarProvider[], items: CalendarItem[]) =>

@@ -9,6 +9,8 @@ export type CalendarState = {
   fingerprint?: string;
   report?: ReconciliationReport;
   compared?: ReconciliationReport;
+  /** Per provider, the latest start of the entries it was last given. */
+  heldUntil?: Partial<Record<CalendarProvider, string>>;
   results: Partial<Record<CalendarProvider, ProviderResult>>;
 };
 
