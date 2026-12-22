@@ -16,7 +16,7 @@ import {
  * The bedtime reminder arrives once before bedtime; at wake time the bot sends a challenge; a
  * photo sent in chat is graded and confirmed back in the same chat. The wake time is the send
  * time of the photo (a hard fact), not the grade. The emulated chat servers receive locale keys
- * as text. Routines at the default level add no fault and no urgent message.
+ * as text. A wake-up photo inside the grace adds no fault and no urgent message.
  */
 async function step(name: string, run: () => Promise<void>): Promise<void> {
   try {
@@ -37,7 +37,8 @@ type Json = { ok: boolean; data: Record<string, any> };
 
 let world: RoutinesWorld;
 beforeAll(async () => {
-  world = await startRoutinesWorld({ start: START });
+  // The photo is asked at `commit` only; below it the wake message goes out.
+  world = await startRoutinesWorld({ start: START, settings: { "routine.wake.level": "commit" } });
 });
 afterAll(async () => {
   await world.stop();
