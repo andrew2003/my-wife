@@ -364,6 +364,18 @@ Artboard: `CalendarConnect`.
 | Apple: Apple ID, app-specific password, connect and write a test event, status | `POST /api/sync/link/apple`, `GET /api/sync/calendar/status` | `AppleConnectRequestSchema`, `AppleConnectResponseSchema`, `CalendarStatusResponseSchema` `apple.accountLabel` | sync | OK (ADR 0067, 0132) |
 | What to sync (shared choice) | `GET`/`PUT /api/settings` | key `sync.calendar_content` | identity | OK |
 | Reconciliation table: counts per kind for web, Google, Apple; mismatch note; "Reconcile again" | `GET /api/sync/calendar/reconciliation`, `POST /api/sync/calendar/compare` | `CalendarReconciliationResponseSchema` | sync | OK (ADR 0132) |
+| Web counts while the reconciliation is null (this week, `routine_block` is a routine, any other block a schedule block; reminders are the enabled kinds) | `GET /api/timetable-rows/days?from=&to=` | `DaysResponseSchema` `days[].blocks[].type` | schedule | DERIVED |
+| Consent before connecting | `POST /api/consents` `{ kind: "google_sync" }` or `{ kind: "apple_calendar_sync" }` | `ConsentGrantResponseSchema` | identity | OK |
+| Google return, then the query is removed from the address | `/schedule/calendar?calendar=google&result=&reason=` | `CalendarScreenReturnQuerySchema` | sync | OK (ADR 0132) |
+| Dates, times and the first day of the week | `GET /api/settings` | keys `calendar.time_zone`, `calendar.week_start_day` | identity | DERIVED |
+| Companion | `POST /api/ai/remarks`, screen `schedule-calendar` | `RemarkResponseSchema` | ai | OK |
+
+Notes for MW-273:
+
+- A null `data` from the reconciliation read means there is nothing to compare and is not an error. Cells then read "Not compared yet" for a connected calendar, and the note is hidden.
+- After a successful Apple connect or Google return the web calls `POST /api/sync/calendar/now` for that provider; after a change of what to sync it calls it once without a provider, and not at all when nothing is connected.
+- The connect refusals reuse the `onboarding.connect.error.calendar.*` texts.
+- Left in place until its test may be removed: `MonthCalendarScreen`, `MonthCalendarView`, `lib/month-calendar.ts` and the `calendar.*` keys of the old month grid (`test/month-calendar.test.ts` asserts them; no page renders them).
 
 ### Focus session (`/schedule/focus`)
 

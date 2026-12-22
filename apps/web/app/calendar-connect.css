@@ -1,0 +1,320 @@
+/* Calendar connection of the locked canvas. Every flex or grid child may shrink so 390 px never
+   scrolls sideways; only the table scrolls inside its own box. Colours come from the design
+   tokens, so every skin and mode follows. */
+.calconn {
+  --cal-line2: color-mix(in srgb, var(--mw-color-text) 22%, transparent);
+  --cal-row: color-mix(in srgb, var(--mw-color-surface) 70%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  max-width: 1020px;
+  margin: 0 auto;
+}
+@media (min-width: 1100px) {
+  .shell-body:has(.calconn) {
+    padding: 0 28px;
+    column-gap: 28px;
+  }
+  .shell-body:has(.calconn) > .shell-content {
+    padding: 24px 0 32px;
+  }
+  .shell-body:has(.calconn) .companion-panel {
+    padding-top: 24px;
+  }
+}
+.calconn-back {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--mw-touch-min);
+  color: var(--mw-color-primary);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.calconn-title {
+  margin: 0;
+  font-family: var(--mw-font-title);
+  font-size: 36px;
+  font-weight: 600;
+  color: var(--mw-color-primary);
+}
+.calconn-intro {
+  max-width: 720px;
+  margin: 0;
+  color: var(--mw-color-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.calconn-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 26px;
+  background: var(--mw-color-chip);
+}
+.calconn-comparison,
+.calconn-provider {
+  gap: 12px;
+}
+.calconn-heading {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+.calconn-text {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.calconn-muted {
+  color: var(--mw-color-muted);
+  font-size: 13px;
+}
+.calconn-muted-text {
+  color: var(--mw-color-muted);
+  line-height: 1.5;
+}
+.calconn-help {
+  line-height: 1.5;
+}
+.calconn-fine {
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.calconn-cycle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.calconn-cycle-label {
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.calconn-pill,
+.calconn-compare,
+.calconn-disconnect {
+  min-height: var(--mw-touch-min);
+  border: 1px solid var(--cal-line2);
+  border-radius: 999px;
+  background: var(--mw-color-surface);
+  font: 600 13px var(--mw-font-ui);
+  cursor: pointer;
+}
+.calconn-pill {
+  padding: 0 16px;
+  color: var(--mw-color-text);
+}
+.calconn-pill[aria-pressed="true"] {
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+}
+.calconn-compare {
+  padding: 0 18px;
+  color: var(--mw-color-primary);
+}
+.calconn-compare:disabled:not([aria-busy]) {
+  cursor: not-allowed;
+}
+.calconn-providers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 18px;
+}
+.calconn-provider {
+  flex: 1 1 380px;
+  padding: 24px;
+}
+.calconn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.calconn-provider-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+.calconn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--mw-color-soft);
+  color: var(--mw-color-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.calconn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mw-color-muted);
+}
+.calconn-chip[data-on] {
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.calconn-chip[data-on] .calconn-dot {
+  background: var(--mw-color-ok);
+}
+.calconn-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.calconn-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+.calconn-row-value {
+  min-width: 0;
+  font-weight: 600;
+  text-align: right;
+}
+.calconn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.calconn-actions > button {
+  flex: 1 1 140px;
+}
+.calconn-primary {
+  min-height: var(--mw-touch-min);
+  border: 0;
+  border-radius: 999px;
+  background: var(--mw-color-primary);
+  color: var(--mw-color-on-primary);
+  font: 600 14px var(--mw-font-ui);
+  cursor: pointer;
+}
+.calconn-disconnect {
+  color: var(--mw-late-ink);
+  font-size: 14px;
+}
+.calconn-connect {
+  align-self: flex-start;
+  min-height: 48px;
+  padding: 0 22px;
+  font-size: 15px;
+}
+.calconn-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.calconn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.calconn-field input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--cal-line2);
+  border-radius: 16px;
+  background: var(--mw-color-surface);
+  color: var(--mw-color-text);
+  font: 500 15px var(--mw-font-ui);
+}
+.calconn-waiting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.calconn-waiting {
+  min-height: 48px;
+  padding: 0 22px;
+  border: 1px dashed var(--cal-line2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--mw-color-muted);
+  font: 600 15px var(--mw-font-ui);
+  cursor: not-allowed;
+}
+.calconn-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+/* The 6 px spacing sits between the cells only, as the canvas grid gap does. */
+.calconn-table {
+  width: calc(100% + 12px);
+  min-width: 532px;
+  margin: -6px;
+  border-collapse: separate;
+  border-spacing: 6px;
+  table-layout: fixed;
+  font-size: 14px;
+  text-align: left;
+  overflow-wrap: normal;
+}
+.calconn-table th:first-child {
+  width: 31.8%;
+}
+.calconn-table th,
+.calconn-table td {
+  padding: 10px;
+  border-radius: 12px;
+  text-align: left;
+}
+.calconn-table thead th {
+  padding: 8px 10px;
+  color: var(--mw-color-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.calconn-table tbody th {
+  background: var(--cal-row);
+  font-weight: 600;
+}
+.calconn-table td {
+  background: var(--cal-row);
+  font-weight: 500;
+}
+.calconn-table td[data-tone="muted"] {
+  color: var(--mw-color-muted);
+}
+.calconn-table td[data-tone="ok"],
+.calconn-note[data-tone="ok"] {
+  background: var(--mw-color-ok-bg);
+  color: var(--mw-color-ok-ink);
+}
+.calconn-table td[data-tone="warn"],
+.calconn-note[data-tone="warn"] {
+  background: var(--mw-late-bg);
+  color: var(--mw-late-ink);
+}
+.calconn-note {
+  align-self: flex-start;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.calconn-alert {
+  margin: 0;
+  color: var(--mw-late-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
