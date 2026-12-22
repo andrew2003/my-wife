@@ -315,6 +315,10 @@ export type EvidenceServiceDeps = {
     userId: string,
     faultId: string,
   ) => Promise<ReviewEvidenceInput["recordedFacts"]>;
+  /** Whether the bus still holds an event published up to then; absent without a bus in between. */
+  eventsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
+  /** A fault under review that could not be reviewed in this run; the next run tries again. */
+  onReviewError?: (faultId: string, err: unknown) => void;
   newId?: () => string;
 };
 
@@ -341,6 +345,51 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         r.faultId === faultId && (r.action === "fault.final" || r.action === "fault.waived_system"),
     );
     return a ? Date.parse(a.at) : null;
+  }
+
+  /**
+   * Runs `reviewEvidence` on the stored files of a fault under review and finishes it. With no
+   * stored file nothing is decided: an answer is under review only when it came with files, so
+   * their absence is a storage fault and must not count against the user.
+   */
+  async function review(userId: string, faultId: string, now: Date): Promise<SubmitResult> {
+    const fault = await findFault(userId, faultId);
+    if (!fault) return { ok: false, error: "rules.fault_not_found" };
+    if (fault.status !== "under_review")
+      return { ok: false, error: "rules.fault_not_under_review" };
+    const files = await deps.store.listByFault(userId, faultId);
+    if (files.length === 0) return { ok: false, error: "rules.evidence_missing" };
+    const occurredAt = new Date(fault.occurredAt);
+    const span = deps.readFaultSpan
+      ? await deps.readFaultSpan(userId, fault)
+      : {
+          from: new Date(fault.evidenceSpan?.from ?? occurredAt),
+          to: new Date(fault.evidenceSpan?.to ?? occurredAt),
+        };
+    const recordedFacts = deps.readRecordedFacts
+      ? await deps.readRecordedFacts(userId, faultId)
+      : {};
+    const faultSettings =
+      fault.settings ??
+      (deps.readFaultSettings
+        ? await deps.readFaultSettings(userId, occurredAt)
+        : DEFAULT_FAULT_SETTINGS);
+    const result = reviewEvidence(
+      {
+        type: fault.type,
+        weightSnapshot: fault.weightSnapshot,
+        timeSpan: span,
+        recordedFacts,
+        evidence: files.map((r) => ({
+          kind: r.kind,
+          startAt: new Date(r.startAt),
+          endAt: r.endAt ? new Date(r.endAt) : null,
+          contentMatches: r.contentMatches,
+        })),
+      },
+      faultSettings,
+    );
+    return deps.faults.finishReview(userId, faultId, result.outcome, now);
   }
 
   return {
@@ -426,43 +475,31 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
       return openBytes(deps.sealKey, record.sealed, aad(record.userId, record.id));
     },
 
-    /** Runs `reviewEvidence` on the stored files of a fault under review and finishes it. */
-    async review(userId: string, faultId: string, now: Date): Promise<FaultActionResult> {
-      const fault = await findFault(userId, faultId);
-      if (!fault) return { ok: false, error: "rules.fault_not_found" };
-      if (fault.status !== "under_review")
-        return { ok: false, error: "rules.fault_not_under_review" };
-      const occurredAt = new Date(fault.occurredAt);
-      const span = deps.readFaultSpan
-        ? await deps.readFaultSpan(userId, fault)
-        : {
-            from: new Date(fault.evidenceSpan?.from ?? occurredAt),
-            to: new Date(fault.evidenceSpan?.to ?? occurredAt),
-          };
-      const recordedFacts = deps.readRecordedFacts
-        ? await deps.readRecordedFacts(userId, faultId)
-        : {};
-      const faultSettings =
-        fault.settings ??
-        (deps.readFaultSettings
-          ? await deps.readFaultSettings(userId, occurredAt)
-          : DEFAULT_FAULT_SETTINGS);
-      const result = reviewEvidence(
-        {
-          type: fault.type,
-          weightSnapshot: fault.weightSnapshot,
-          timeSpan: span,
-          recordedFacts,
-          evidence: (await deps.store.listByFault(userId, faultId)).map((r) => ({
-            kind: r.kind,
-            startAt: new Date(r.startAt),
-            endAt: r.endAt ? new Date(r.endAt) : null,
-            contentMatches: r.contentMatches,
-          })),
-        },
-        faultSettings,
-      );
-      return deps.faults.finishReview(userId, faultId, result.outcome, now);
+    review,
+
+    /**
+     * Reviews every fault that is under review. The status is the queue: a review that fails is
+     * tried again on the next run, also after a restart. An incident still on the bus may waive
+     * the fault, so nothing is decided until the events stored up to `now` are read.
+     */
+    async reviewPending(now: Date): Promise<number> {
+      let reviewed = 0;
+      let drained: boolean | undefined;
+      for (const userId of await deps.faultStore.listUserIds()) {
+        for (const f of await deps.faultStore.list(userId)) {
+          if (f.status !== "under_review") continue;
+          try {
+            drained ??= deps.eventsConsumedUpTo ? await deps.eventsConsumedUpTo(now) : true;
+            if (!drained) return reviewed;
+            const result = await review(userId, f.id, now);
+            if (result.ok) reviewed++;
+            else deps.onReviewError?.(f.id, new Error(result.error));
+          } catch (err) {
+            deps.onReviewError?.(f.id, err);
+          }
+        }
+      }
+      return reviewed;
     },
 
     /** Deletes files `evidence.retention_days` after their fault is final. Returns the count. */

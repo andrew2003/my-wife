@@ -208,7 +208,8 @@ declare module "fastify" {
     /** The trial job; the caller (scheduler or test clock) passes `now`. */
     runTrialJob?: (now: Date) => Promise<void>;
     /**
-     * The fault job: times out silent faults, finalises faults past their deadline, then issues
+     * The fault job: times out silent faults, finalises faults past their deadline, reviews the
+     * evidence of faults under review, then issues
      * the penalty and the reward of every week whose faults are all final.
      */
     runFaultJob?: (now: Date) => Promise<void>;
@@ -375,6 +376,12 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     sealKey: deps.evidenceSealKey,
     readSettings: deps.readEvidenceSettings,
     readFaultSettings: deps.readFaultSettings,
+    eventsConsumedUpTo: deps.reasonsConsumedUpTo,
+    onReviewError: (faultId, err) =>
+      app.log.warn(
+        { faultId, err: err instanceof Error ? err.message : "unknown" },
+        "evidence review not finished; it will be retried",
+      ),
   });
   app.decorate("runEvidencePurge", (now: Date) => evidence.purge(now));
 
@@ -582,6 +589,8 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
 
   app.decorate("runFaultJob", async (now: Date) => {
     await faults.runJob(now);
+    // Before the weeks: a week is computed only once all its faults are final.
+    await evidence.reviewPending(now);
     await weeklyPenalties.runDeferred(now);
     await rewards.runDeferred(now);
   });
