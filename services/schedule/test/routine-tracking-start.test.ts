@@ -154,6 +154,14 @@ describe("a routine raised from off or remind today", () => {
   });
 });
 
+/** A report every 5 minutes from bedtime 16:00Z to 16:50Z, so the activity continues (#1474). */
+async function activeSinceBedtime(post: (url: string, payload: { at: string }) => unknown) {
+  for (let minute = 0; minute <= 50; minute += 5) {
+    const at = `2026-11-28T16:${String(minute).padStart(2, "0")}:00.000Z`;
+    await post("/sleep/activity", { at });
+  }
+}
+
 describe("no fault for a deadline that passed before the commitment", () => {
   it.each(["remind", "track"])("meal raised from %s after its window", async (from) => {
     const { change, post, faults } = await setup(
@@ -212,6 +220,7 @@ describe("no fault for a deadline that passed before the commitment", () => {
       "2026-11-28T15:00:00.000Z", // Saturday 22:00.
     );
     await change("sleep", "track", "commit");
+    await activeSinceBedtime(post);
     await post("/sleep/activity", { at: "2026-11-28T16:55:00.000Z" });
     await post("/sleep/activity", { at: "2026-11-28T16:58:00.000Z" });
     expect(faults()).toHaveLength(1);
@@ -224,6 +233,7 @@ describe("no fault for a deadline that passed before the commitment", () => {
       "2026-11-28T16:50:00.000Z", // Saturday 23:50.
     );
     await change("sleep", "track", "commit");
+    await activeSinceBedtime(post);
     await post("/sleep/activity", { at: "2026-11-28T16:55:00.000Z" });
     expect(faults()).toEqual([]);
   });

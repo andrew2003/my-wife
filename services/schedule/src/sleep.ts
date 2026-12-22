@@ -13,6 +13,11 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 const NIGHT_SPAN_MS = 12 * 60 * MINUTE_MS;
 /** With no lead the reminder is due at bedtime itself; the job may tick this much later. */
 const BEDTIME_TICK_GRACE_MS = 5 * MINUTE_MS;
+/**
+ * Web activity "continues" while no more than this passes between two reports (spec 22 section 3).
+ * A technical constant, not a setting.
+ */
+const ACTIVITY_GAP_MS = 5 * MINUTE_MS;
 
 export type SleepNightState = ReturnType<typeof SleepNightStateSchema.parse>;
 
@@ -30,6 +35,22 @@ export interface SleepNight {
   lateNightLabelledAt?: string | null;
   /** Set once `routine.late_detected` (`bedtime_missed`) was emitted for the night. */
   bedtimeMissedAt?: string | null;
+}
+
+/** Unbroken web activity of one user, over all tabs and devices. */
+export interface ActivityRun {
+  startMs: number;
+  lastMs: number;
+  /** First report past the deadline of a night, kept in case the fault has to be retried. */
+  firstLate?: { nightDate: string; atMs: number };
+}
+
+/** The run that the report at `atMs` belongs to: the previous one, unless there was a gap. */
+export function extendActivityRun(run: ActivityRun | undefined, atMs: number): ActivityRun {
+  if (!run || Math.abs(atMs - run.lastMs) > ACTIVITY_GAP_MS) {
+    return { startMs: atMs, lastMs: atMs };
+  }
+  return { ...run, startMs: Math.min(run.startMs, atMs), lastMs: Math.max(run.lastMs, atMs) };
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic below. */
@@ -50,6 +71,8 @@ export function createMemorySleepStore(): SleepStore {
 export interface SleepDeps {
   plan: PlanDeps;
   store: SleepStore;
+  /** Current activity run per user. Held in memory only: a run lost in a restart proves nothing. */
+  activityRuns: Map<string, ActivityRun>;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
   /** Level of the sleep routine in force at `at` (a pending lowering keeps `commit`). */
   levelOf?: (userId: string, raw: Record<string, unknown>, at: Date) => RoutineLevel;
@@ -176,6 +199,9 @@ export async function recordWebActivity(
   at: Date,
 ): Promise<LateNightResult> {
   const none: LateNightResult = { labelled: false, label: null, quickReasons: [] };
+  // Every report counts towards the run, also one before bedtime.
+  const run = extendActivityRun(deps.activityRuns.get(userId), at.getTime());
+  deps.activityRuns.set(userId, run);
   const raw = await deps.readSettings(userId);
   const s = sleepSettings(raw);
   if (!s.active) return none;
@@ -197,20 +223,23 @@ export async function recordWebActivity(
       night.lateNightLabelledAt = at.toISOString();
       deps.store.put(night);
     }
-    await detectBedtimeMissed(deps, raw, night, at);
+    await detectBedtimeMissed(deps, raw, night, run, at);
     return { labelled: true, label: "late_night", quickReasons: LATE_NIGHT_QUICK_REASONS };
   }
   return none;
 }
 
 /**
- * At `commit` with the `web_activity` method, activity past bedtime plus the routine's grace is
- * the hard fact: emits `routine.late_detected` (`bedtime_missed`) once per night (spec 22 section 3).
+ * At `commit` with the `web_activity` method, activity that continues past bedtime plus the
+ * routine's grace is the hard fact: emits `routine.late_detected` (`bedtime_missed`) once per
+ * night (spec 22 section 3). The run must have started by the deadline. Its reports are at most
+ * ACTIVITY_GAP_MS apart, so it then also has one at most that long before bedtime or later.
  */
 async function detectBedtimeMissed(
   deps: SleepDeps,
   raw: Record<string, unknown>,
   night: SleepNight,
+  run: ActivityRun,
   at: Date,
 ): Promise<void> {
   const level = deps.levelOf
@@ -222,7 +251,11 @@ async function detectBedtimeMissed(
   const bedtimeMs = new Date(night.bedtimeAt).getTime();
   const deadlineMs = bedtimeMs + c.graceMinutes * MINUTE_MS;
   const late = isPastGrace(bedtimeMs, at.getTime(), c.graceMinutes);
-  if (!late || committedAfter(raw, "sleep", deadlineMs)) return;
+  if (!late || run.startMs > deadlineMs || committedAfter(raw, "sleep", deadlineMs)) return;
+  if (run.firstLate?.nightDate !== night.nightDate) {
+    run.firstLate = { nightDate: night.nightDate, atMs: at.getTime() };
+  }
+  const lateAt = new Date(run.firstLate.atMs);
   await deps.plan.publish({
     id: `routine-bedtime-missed-${night.userId}-${night.nightDate}`,
     type: "routine.late_detected",
@@ -232,12 +265,12 @@ async function detectBedtimeMissed(
     payload: {
       routine: "sleep",
       faultType: c.faultType,
-      occurredAt: at.toISOString(),
-      minutesLate: Math.floor((at.getTime() - new Date(night.bedtimeAt).getTime()) / MINUTE_MS),
+      occurredAt: lateAt.toISOString(),
+      minutesLate: Math.floor((lateAt.getTime() - bedtimeMs) / MINUTE_MS),
       weight: c.weight,
     },
   } as EventEnvelope);
-  night.bedtimeMissedAt = at.toISOString();
+  night.bedtimeMissedAt = lateAt.toISOString();
   deps.store.put(night);
 }
 

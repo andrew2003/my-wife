@@ -165,6 +165,7 @@ describe("sleep at commit with the web_activity method", () => {
     const { app, late } = await setup(SLEEP, "2026-11-23T15:00:00.000Z");
     await activity(app, "2026-11-23T16:15:00.000Z"); // inside grace
     expect(late()).toHaveLength(0);
+    await activity(app, "2026-11-23T16:20:00.000Z"); // no gap over 5 minutes (#1474)
     await activity(app, "2026-11-23T16:25:00.000Z");
     await activity(app, "2026-11-23T16:40:00.000Z");
     expect(late()).toHaveLength(1);
@@ -187,6 +188,8 @@ describe("sleep at commit with the web_activity method", () => {
     ],
   ])("emits nothing for %s", async (_n, settings) => {
     const { app, late } = await setup(settings, "2026-11-23T15:00:00.000Z");
+    await activity(app, "2026-11-23T16:20:00.000Z"); // a run past the deadline (#1474)
+    await activity(app, "2026-11-23T16:25:00.000Z");
     await activity(app, "2026-11-23T17:00:00.000Z");
     expect(late()).toHaveLength(0);
   });
@@ -227,7 +230,15 @@ describe("commit deadlines count whole minutes late (#1472)", () => {
     ["2026-11-23T16:21:00.000Z", 1],
   ])("web activity at %s past bedtime: %i fault(s)", async (at, faults) => {
     const { app, late } = await setup(SLEEP, "2026-11-23T15:00:00.000Z");
-    await app.inject({ method: "POST", url: "/sleep/activity", headers: H, payload: { at } });
+    // The run starts inside the grace (#1474).
+    for (const time of ["2026-11-23T16:18:00.000Z", at]) {
+      await app.inject({
+        method: "POST",
+        url: "/sleep/activity",
+        headers: H,
+        payload: { at: time },
+      });
+    }
     expect(late()).toHaveLength(faults);
   });
 });
