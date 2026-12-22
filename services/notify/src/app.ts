@@ -389,7 +389,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       try {
         await deps.wakePhotos({
           ...context,
-          bytes: await channel.receivePhoto(reply),
+          // Empty when the download failed: schedule must still learn that a photo was sent.
+          bytes: await channel.receivePhoto(reply).catch(() => new Uint8Array()),
           challengeId: reply.challengeId,
           sentAt: reply.sentAt,
         });

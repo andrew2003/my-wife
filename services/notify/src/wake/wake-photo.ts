@@ -37,6 +37,11 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
         photo.sentAt,
       );
       if (!verdict.accepted) return;
+      // The download failed: our side lost the proof, so the user is asked to send it again.
+      if (photo.bytes.length === 0) {
+        await deps.schedule.reportFailure(photo.userId, photo.challengeId);
+        return;
+      }
       try {
         await deps.ai.gradePhoto(photo.userId, {
           challengeId: photo.challengeId,

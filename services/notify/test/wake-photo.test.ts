@@ -53,6 +53,12 @@ describe("wake photo hand-off", () => {
     });
   });
 
+  it("tells schedule about a photo that could not be downloaded, without asking ai", async () => {
+    const { handler, calls } = setup(true);
+    await handler(photo({ bytes: new Uint8Array() }));
+    expect(calls).toEqual([`schedule:u1:${CID}:${SENT}`, "failed"]);
+  });
+
   it("does not send the photo to ai when schedule does not accept it", async () => {
     const { handler, calls } = setup(false);
     await handler(photo());
