@@ -28,6 +28,7 @@ const link = sync.table(
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
     maskTitles: boolean("mask_titles").notNull(),
     calendarId: text("calendar_id"),
+    accountEmailEnc: text("account_email_enc"),
   },
   (t) => [primaryKey({ columns: [t.userId, t.target] })],
 );
@@ -89,6 +90,7 @@ const toRecord = (row: typeof link.$inferSelect): LinkRecord => ({
   lastSyncedAt: row.lastSyncedAt ? row.lastSyncedAt.toISOString() : null,
   maskTitles: row.maskTitles,
   ...(row.calendarId ? { calendarId: row.calendarId } : {}),
+  ...(row.accountEmailEnc ? { accountEmailEnc: row.accountEmailEnc } : {}),
 });
 
 export function createDrizzleLinkStore(db: NodePgDatabase): LinkStore {
@@ -113,6 +115,7 @@ export function createDrizzleLinkStore(db: NodePgDatabase): LinkStore {
         lastSyncedAt: record.lastSyncedAt ? new Date(record.lastSyncedAt) : null,
         maskTitles: record.maskTitles,
         calendarId: record.calendarId ?? null,
+        accountEmailEnc: record.accountEmailEnc ?? null,
       };
       await asUser(record.userId, (tx) =>
         tx

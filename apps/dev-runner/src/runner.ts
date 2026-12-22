@@ -534,6 +534,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
             providers: {},
             chosen: [],
             chosenStore: chosenProviders,
+            encryptionKey: config.sessionSecret,
           });
         const now = opts.sync?.now ?? (() => new Date());
         const env = opts.env ?? process.env;

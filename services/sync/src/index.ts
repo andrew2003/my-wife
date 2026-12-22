@@ -19,6 +19,7 @@ export * from "./auth/google-auth";
 export { createActionItemPublisher } from "./calendar/publish-action-items";
 export * from "./apple/apple-connect";
 export * from "./auth/google-client";
+export { decryptToken } from "./auth/token-crypto";
 export * from "./auth/identity-consent";
 export * from "./setup-from-env";
 export * from "./drizzle-stores";

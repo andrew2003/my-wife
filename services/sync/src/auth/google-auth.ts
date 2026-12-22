@@ -13,9 +13,12 @@ export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 /** Creates the dedicated calendar and reads and writes events only in calendars the app made. */
 export const CALENDAR_APP_CREATED_SCOPE = "https://www.googleapis.com/auth/calendar.app.created";
 
+/** Lets the app read the address of the linked account, shown on the calendar screen. */
+export const EMAIL_SCOPE = "email";
+
 const SCOPES: Record<SyncTarget, string[]> = {
   sheets: [DRIVE_FILE_SCOPE],
-  calendar: [CALENDAR_APP_CREATED_SCOPE],
+  calendar: [CALENDAR_APP_CREATED_SCOPE, EMAIL_SCOPE],
 };
 
 export type TestWriteContext = {
@@ -32,6 +35,8 @@ export interface GoogleOAuthClient {
   testWrite(target: SyncTarget, accessToken: string, ctx?: TestWriteContext): Promise<void>;
   refreshAccessToken(refreshToken: string): Promise<{ accessToken: string }>;
   revoke(refreshToken: string): Promise<void>;
+  /** The address of the signed-in account, or null; a client without it gives no address. */
+  readAccountEmail?(accessToken: string): Promise<string | null>;
 }
 
 export type LinkRecord = {
@@ -45,6 +50,8 @@ export type LinkRecord = {
   maskTitles: boolean;
   /** The dedicated calendar the app created in the user's account. */
   calendarId?: string;
+  /** The linked account's address, encrypted at rest like the token. */
+  accountEmailEnc?: string | null;
 };
 
 export interface LinkStore {
@@ -127,6 +134,7 @@ export class GoogleAuthService {
       lastSyncedAt: prev?.lastSyncedAt ?? null,
       maskTitles: prev?.maskTitles ?? false,
       calendarId: prev?.calendarId,
+      accountEmailEnc: null,
     });
     const authorizationUrl = this.deps.google.buildAuthorizationUrl({
       scopes: SCOPES[target],
@@ -168,16 +176,28 @@ export class GoogleAuthService {
     } catch {
       throw await failed("test_event_failed");
     }
+    const email = await this.readEmail(target, tokens.accessToken);
     const next: LinkRecord = {
       ...link,
       calendarId,
       state: "ready",
       pendingState: null,
       refreshTokenEnc: encryptToken(tokens.refreshToken, this.deps.encryptionKey),
+      accountEmailEnc: email ? encryptToken(email, this.deps.encryptionKey) : null,
     };
     await this.deps.store.put(next);
     await this.deps.onConnected?.(userId, target);
     return toStatus(next);
+  }
+
+  /** The address is for display only, so failing to read it never fails a connection. */
+  private async readEmail(target: SyncTarget, accessToken: string): Promise<string | null> {
+    if (target !== "calendar") return null;
+    try {
+      return (await this.deps.google.readAccountEmail?.(accessToken)) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** The user refused on Google's screen: true when `state` was the pending one. */
@@ -202,6 +222,7 @@ export class GoogleAuthService {
       state: "unlinked",
       pendingState: null,
       refreshTokenEnc: null,
+      accountEmailEnc: null,
     });
   }
 
@@ -236,6 +257,7 @@ export class GoogleAuthService {
       state: "revoked",
       pendingState: null,
       refreshTokenEnc: null,
+      accountEmailEnc: null,
     });
   }
 }

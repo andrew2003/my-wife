@@ -160,6 +160,7 @@ const calendar = createDemoCalendar({
   chosenStore: chosenProviders,
   apple: appleCredentials,
   googleAccount: demoGoogleAccount(process.env),
+  encryptionKey: config.sessionSecret,
   services: {
     identityUrl: () => runner.urls.identity,
     scheduleUrl: () => runner.urls.schedule,
