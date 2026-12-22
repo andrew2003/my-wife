@@ -200,7 +200,7 @@ describe("evidence review in the deployed service", () => {
     let startAt = iso(-72 * HOUR);
     let now = new Date(T0.getTime() + MIN);
     const t = build("no_face", startAt, {
-      readEvidence: (f) => reader("no_face", startAt)(f),
+      readEvidence: (f, c) => reader("no_face", startAt)(f, c),
       now: () => now,
     });
     const id = await answered(t, "no_face");
@@ -260,8 +260,8 @@ describe("evidence review in the deployed service", () => {
   ] as const;
 
   it.each(periods)("$type evidence from $name ends $outcome", async (c) => {
-    const point: EvidenceReader = async (f) => ({
-      ...(await reader(c.type, iso(c.at))(f))!,
+    const point: EvidenceReader = async (f, context) => ({
+      ...(await reader(c.type, iso(c.at))(f, context))!,
       endAt: null,
     });
     const t = build(c.type, iso(c.at), { readEvidence: point });

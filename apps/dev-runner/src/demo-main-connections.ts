@@ -4,6 +4,7 @@
  * services' own routes. Demo only.
  */
 import type { ConsentKind } from "@my-wife/contracts";
+import { CONSENT_TEXT_VERSIONS } from "@my-wife/identity";
 import type { DemoFakes } from "./demo-fakes";
 import { localTimeToday, type createDemoNotifyClock } from "./demo-inbox";
 import { send } from "./demo-setup";
@@ -40,7 +41,10 @@ export async function seedDemoMainConnections(opts: {
   const user = { "x-user-id": DEMO_USER_ID };
 
   for (const kind of GRANTED_CONSENTS) {
-    await send(`${runner.urls.identity}/consents`, user, { kind, textVersion: 1 });
+    await send(`${runner.urls.identity}/consents`, user, {
+      kind,
+      textVersion: CONSENT_TEXT_VERSIONS[kind] ?? 1,
+    });
   }
 
   await aiClock.at(localTimeToday(now, KEY_TESTED_AT.hour, KEY_TESTED_AT.minute), () =>

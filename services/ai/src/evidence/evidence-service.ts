@@ -44,7 +44,7 @@ export class EvidenceReadService {
       if (!(await this.o.hasConsent(userId))) throw new EvidenceReadError("consent_required");
       let raw: unknown;
       try {
-        raw = await this.o.model.read({ file, mimeType, faultType });
+        raw = await this.o.model.read({ userId, file, mimeType, faultType });
       } catch {
         // The error text could carry file content; log only the fact.
         this.o.warn?.({ faultType }, "evidence reading failed");

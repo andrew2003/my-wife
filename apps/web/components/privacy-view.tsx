@@ -1,6 +1,6 @@
 import { ConsentKindSchema, REQUIRED_CONSENTS, type ConsentKind } from "@my-wife/contracts";
 import { translate, type Locale } from "../lib/i18n";
-import type { ConsentRecord, ExportResult } from "../lib/privacy";
+import { consentTextVersion, type ConsentRecord, type ExportResult } from "../lib/privacy";
 import { ScreenState, stateKeys } from "./screen-state";
 
 const PRIVACY_STATE_KEYS = stateKeys("privacy");
@@ -43,7 +43,12 @@ export function PrivacyView(props: PrivacyViewProps) {
       />
     );
   }
-  const active = new Set(props.consents.filter((c) => !c.revokedAt).map((c) => c.kind));
+  // A consent to an older text no longer counts, so it is asked again.
+  const active = new Set(
+    props.consents
+      .filter((c) => !c.revokedAt && c.textVersion >= consentTextVersion(c.kind))
+      .map((c) => c.kind),
+  );
   const exp = props.exportState;
   const deleting = props.deletionState === "working";
   const finished = props.deletionState === "closing" || props.deletionState === "closed";

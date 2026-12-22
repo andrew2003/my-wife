@@ -4,6 +4,8 @@
  * read. It goes through the services' own routes, so the seed cannot drift from them. Demo only.
  */
 import { randomUUID } from "node:crypto";
+import type { ConsentKind } from "@my-wife/contracts";
+import { CONSENT_TEXT_VERSIONS } from "@my-wife/identity";
 import {
   DEMO_BANK_DKIM_DOMAIN,
   DEMO_BANK_SENDER,
@@ -48,7 +50,7 @@ async function seedConnections(
   fakesUrl: string,
   userId: string,
   now: Date,
-  consents: readonly string[],
+  consents: readonly ConsentKind[],
 ) {
   const user = { "x-user-id": userId };
   await runner.publish({
@@ -82,7 +84,10 @@ async function seedConnections(
 
   await send(`${runner.urls.ai}/keys`, user, { apiKey: DEMO_LLM_API_KEY });
   for (const kind of consents) {
-    await send(`${runner.urls.identity}/consents`, user, { kind, textVersion: 1 });
+    await send(`${runner.urls.identity}/consents`, user, {
+      kind,
+      textVersion: CONSENT_TEXT_VERSIONS[kind] ?? 1,
+    });
   }
 }
 

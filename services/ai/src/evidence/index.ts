@@ -19,3 +19,8 @@ export {
   type EvidenceReadInput,
   type EvidenceReadModel,
 } from "./read-model";
+export {
+  ProviderEvidenceReadModel,
+  type ProviderEvidenceReadModelOptions,
+} from "./provider-read-model";
+export { createEvidenceProductionDeps } from "./production";

@@ -163,3 +163,50 @@ describe("PrivacyView", () => {
     expect(NAV_ITEMS.map((i) => i.href)).toContain("/settings/privacy");
   });
 });
+
+describe("evidence consent wording (Q-0038)", () => {
+  const record = (textVersion: number) => ({
+    kind: "evidence",
+    textVersion,
+    grantedAt: "2026-11-01T00:00:00.000Z",
+    revokedAt: null,
+  });
+
+  it("says that the files are sent to the AI provider", () => {
+    expect(vi["privacy.consent.evidence"]).toBe("Tệp bằng chứng gửi tới nhà cung cấp AI");
+    expect(vi["privacy.consent.evidence.help"]).toBe(
+      "Cho phép ứng dụng gửi tệp bằng chứng bạn tải lên tới nhà cung cấp AI của bạn để đọc.",
+    );
+    expect(en["privacy.consent.evidence"]).toBe("Evidence files sent to your AI provider");
+    expect(en["privacy.consent.evidence.help"]).toBe(
+      "Lets the app send evidence files you upload to your AI provider to be read.",
+    );
+  });
+
+  it("grants evidence under text version 2 and the other consents under version 1", async () => {
+    const sent: unknown[] = [];
+    const f = (async (_url: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return json(200, { ok: true, data: {} });
+    }) as never;
+    await grantConsent("evidence", f);
+    await grantConsent("google_sync", f);
+    expect(sent).toEqual([
+      { kind: "evidence", textVersion: 2 },
+      { kind: "google_sync", textVersion: 1 },
+    ]);
+  });
+
+  it("shows a consent to the old wording as not allowed, with the grant button", () => {
+    const html = render({ consents: [record(1)] });
+    expect(html).not.toContain(en["privacy.consent.on"]);
+    expect(html).not.toContain(en["privacy.consent.revoke"]);
+    expect(html).toContain(en["privacy.consent.grant"]);
+  });
+
+  it("shows a consent to the new wording as allowed", () => {
+    const html = render({ consents: [record(2)] });
+    expect(html).toContain(en["privacy.consent.on"]);
+    expect(html).toContain(en["privacy.consent.revoke"]);
+  });
+});
