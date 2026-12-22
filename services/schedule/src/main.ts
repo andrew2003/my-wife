@@ -4,6 +4,7 @@ import { connectNats, createDb, subject } from "@my-wife/service-kit";
 import { createActionItemPublisher } from "./action-items";
 import { createApp, SERVICE_NAME } from "./app";
 import { createDrizzleRoutineStores } from "./drizzle-routines";
+import { createDrizzleTimetableRows } from "./drizzle-timetable";
 import { migrate } from "./migrate";
 import { runOnboardingConsumer } from "./onboarding-consumer";
 import { startScheduledJobs } from "./scheduler";
@@ -13,12 +14,13 @@ const config = loadConfig(process.env);
 const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
 const notifyUrl = process.env.NOTIFY_URL ?? `http://localhost:${servicePort("notify")}`;
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
-// Routines live in PostgreSQL so they survive a restart.
+// Routines, timetable rows and days off live in PostgreSQL so they survive a restart.
 const database = createDb(config.databaseUrl);
 await migrate(database.db);
 const app = await createApp(config, {
   nats,
   ...createDrizzleRoutineStores(database.db),
+  ...createDrizzleTimetableRows(database.db),
   // Check-ins are still in memory, so nothing before this start can be judged as missed.
   checkinsHeldSince: new Date(),
   readSettings: createSettingsReader(identityUrl),

@@ -137,6 +137,7 @@ import {
   type SaveResult,
   type TimetableRows,
 } from "./timetable-rows";
+import type { TimetablePersistence } from "./timetable-persistence";
 import { addDays } from "./week-plan";
 import {
   covers,
@@ -172,8 +173,10 @@ export type ScheduleDeps = ServiceDeps & {
   sessionStore?: SessionStore;
   /** Granted leave storage port; in memory until the Drizzle store lands. */
   leaveStore?: LeaveStore;
-  /** Timetable rows and days off storage port; in memory for now. */
+  /** Timetable rows and days off storage port; in memory without one. */
   timetableRows?: TimetableRows;
+  /** Set together with durable timetable rows, which must be loaded before they are read. */
+  timetablePersistence?: TimetablePersistence;
   /** Block lengths of the generated day template; defaults in `day-template.ts`. */
   templateMinutes?: DayTemplateMinutes;
   /** Fault and overspend ledger copies for the weekly review; in memory for now. */
@@ -298,16 +301,24 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     zoneOf: async (userId) => zoneSetting((await readSettings(userId))["calendar.time_zone"]),
   };
   const timetableRows = deps.timetableRows ?? createTimetableRows();
-  app.decorate(
-    "onOnboardingStepCompleted",
-    createOnboardingHandler({
-      timetableRows,
-      readSettings,
-      locale: config.uiLanguage,
-      now,
-      templateMinutes: deps.templateMinutes,
-    }),
-  );
+  const { timetablePersistence } = deps;
+  const onboard = createOnboardingHandler({
+    timetableRows,
+    readSettings,
+    locale: config.uiLanguage,
+    now,
+    templateMinutes: deps.templateMinutes,
+  });
+  app.decorate("onOnboardingStepCompleted", async (event: EventEnvelope) => {
+    const unit = await timetablePersistence?.begin(event.userId);
+    try {
+      await onboard(event);
+    } catch (err) {
+      unit?.discard();
+      throw err;
+    }
+    await unit?.commit();
+  });
   const periods: SpecialModePeriod[] = [];
   /** Faults waived because they fall in a special-mode period: `userId:faultId` -> period id. */
   const specialWaivers = new Map<string, string>();
@@ -771,6 +782,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!deps.publishActionItems) return;
     const raw = await readJobSettings(userId);
     const date = todayOf(at, zoneSetting(raw["calendar.time_zone"]));
+    await timetablePersistence?.load(userId);
     const blocks = buildDayBlocks(
       dayBlocksDeps(),
       userId,
@@ -798,24 +810,26 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     }
     return { checked: users.length, failed };
   });
-  const { routinePersistence } = deps;
-  if (routinePersistence) {
-    const units = new WeakMap<object, RoutineUnit>();
-    app.addHook("preHandler", async (req) => {
-      const userId = req.routeOptions.url?.startsWith("/routines")
-        ? userOf(req.headers)
-        : undefined;
-      if (userId) units.set(req, await routinePersistence.begin(userId));
-    });
-    // No success is answered before the changes of this request are durable.
-    app.addHook("onSend", async (req, reply, payload) => {
-      const unit = units.get(req);
-      units.delete(req);
-      if (unit && reply.statusCode >= 500) unit.discard();
-      else await unit?.commit();
-      return payload;
-    });
-  }
+  // The stores a request may change, by the start of the route.
+  const persisted = [
+    { prefixes: ["/routines"], persistence: deps.routinePersistence },
+    { prefixes: ["/timetable-rows", "/days-off"], persistence: timetablePersistence },
+  ];
+  const units = new WeakMap<object, RoutineUnit>();
+  app.addHook("preHandler", async (req) => {
+    const url = req.routeOptions.url;
+    const match = persisted.find((p) => p.prefixes.some((prefix) => url?.startsWith(prefix)));
+    const userId = match?.persistence ? userOf(req.headers) : undefined;
+    if (userId) units.set(req, await match!.persistence!.begin(userId));
+  });
+  // No success is answered before the changes of this request are durable.
+  app.addHook("onSend", async (req, reply, payload) => {
+    const unit = units.get(req);
+    units.delete(req);
+    if (unit && reply.statusCode >= 500) unit.discard();
+    else await unit?.commit();
+    return payload;
+  });
   // A change to a task resolves or raises its item by the next read (spec 31, section 4).
   app.addHook("onSend", async (req, reply, payload) => {
     const userId = userOf(req.headers);
