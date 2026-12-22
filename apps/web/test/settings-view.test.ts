@@ -61,13 +61,12 @@ describe("section menu", () => {
       );
     }
   });
-  it("shows the coming-soon text in a card for a section that is not built yet", () => {
-    for (const id of ["privacy"] as const) {
-      const html = render({ section: id });
-      expect(html).toContain(en["settings.coming_soon"]);
-      expect(html).toContain('class="settings-card"');
+  it("has no coming-soon card in any section and shows the privacy slot", () => {
+    for (const id of SETTINGS_SECTIONS) {
+      const html = render({ section: id, privacy: h("p", null, "PRIVACY NODE") });
+      expect(html).not.toContain("coming soon");
+      expect(html.includes("PRIVACY NODE")).toBe(id === "privacy");
     }
-    expect(render({ section: "look" })).not.toContain(en["settings.coming_soon"]);
   });
 });
 
@@ -76,19 +75,17 @@ describe("model and channels sections", () => {
     const node = h("p", { id: "slot-body" }, "slot here");
     const html = render({ section: id, status: "loading", [id]: node });
     expect(html).toContain("slot here");
-    expect(html).not.toContain(en["settings.coming_soon"]);
   });
 });
 
 describe("chat commands section", () => {
-  it("shows the node it is given and no coming-soon text, without waiting for the look values", () => {
+  it("shows the node it is given, without waiting for the look values", () => {
     const html = render({
       section: "cmd",
       status: "loading",
       commands: h("p", { id: "cmd-body" }, "commands here"),
     });
     expect(html).toContain("commands here");
-    expect(html).not.toContain(en["settings.coming_soon"]);
   });
 });
 
@@ -272,9 +269,8 @@ describe("wiring", () => {
 });
 
 describe("memory section", () => {
-  it("shows the node it is given and no coming-soon text", () => {
+  it("shows the node it is given", () => {
     const html = render({ section: "memory", memory: h("p", null, "MEMORY NODE") });
     expect(html).toContain("MEMORY NODE");
-    expect(html).not.toContain(en["settings.coming_soon"]);
   });
 });
