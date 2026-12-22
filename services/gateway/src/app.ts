@@ -90,6 +90,11 @@ const BUDGET_PREFIXES = ["/budget"];
  * the proof must come from the chat channel: from a browser a user could forge both.
  */
 const INTERNAL_PREFIXES = ["/internal", "/notify/internal", "/ai/wake", "/wake/photos", "/wake/up"];
+/**
+ * Routes whose body never passes the gateway: it may carry the time of the event, which only the
+ * server may choose from a browser.
+ */
+const BODYLESS_ROUTES = new Set<string>(["/sleep/activity"]);
 /** Paths owned by the rules service (contracts, penalties, faults and appeals). */
 const RULES_PREFIXES = ["/contracts", "/penalties", "/faults", "/appeals", "/rewards"];
 
@@ -309,7 +314,7 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
           base,
           normalized.clean + suffix,
           req.method,
-          req.body,
+          BODYLESS_ROUTES.has(normalized.key) ? undefined : req.body,
           session.data.user.id,
           session.data.user.role,
         ),

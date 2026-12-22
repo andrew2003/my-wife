@@ -49,6 +49,8 @@ State machine of one night, `sleep_night`:
 | `late` | check-in arrives later | `awake` | Lateness is kept |
 | any | day ends with no check-in at all | `missed` | Record only |
 
+Web activity is a pointer press, key press or wheel input in the signed-in web app while the page is visible. Activity continues while no more than 5 minutes pass between two inputs; `bedtime_missed` needs such a run from no later than bedtime plus grace to past it.
+
 Optional anti-resleep: a second check-in after `routine.wake_second_check_minutes` (0 means off) by button or opening the web.
 
 ## 4. Wake-up photo proof

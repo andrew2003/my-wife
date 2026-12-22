@@ -118,7 +118,13 @@ import {
   type MenuSource,
   type RoutineStore,
 } from "./routines";
-import { createMemorySleepStore, recordWebActivity, runSleepJob, type SleepStore } from "./sleep";
+import {
+  createMemorySleepStore,
+  recordWebActivity,
+  runSleepJob,
+  type ActivityRun,
+  type SleepStore,
+} from "./sleep";
 import {
   applyPhotoGrade,
   createMemoryWakeStore,
@@ -1154,6 +1160,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const sleepDeps = {
     plan,
     store: deps.sleepStore ?? createMemorySleepStore(),
+    activityRuns: new Map<string, ActivityRun>(),
     readSettings: readSettings as (userId: string) => Promise<Record<string, unknown>>,
     levelOf: (userId: string, raw: Record<string, unknown>, at: Date) => {
       const sleep = buildStarterRoutines(raw).find((r) => r.id === "sleep");
