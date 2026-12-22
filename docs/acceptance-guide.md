@@ -211,11 +211,10 @@ wake challenge still arrives, a normal reminder passes at 06:30), an unclear pho
 is requested, nothing recorded) and a late wake (14 minutes is recorded, 16 minutes with a
 15 minute grace emits `routine.late_detected`).
 
-Manual, in the web app (screens: `/routines`, `/routines/sleep`):
+Manual, in the web app (screen: `/routines`):
 
-1. Open `/routines`. Expect: "Routine levels".
-2. Open `/routines/sleep`. Expect: the sleep and wake-up settings with the bedtime and the wake
-   time (defaults `routine.sleep.start` and `routine.wake.time`).
+1. Open `/routines`. Expect: "Routines", one card per routine with its level, time and week, and
+   the "Routine faults" card.
 
 Not implemented or partial: reminders and the wake-up photo go through chat channels. The demo
 uses emulated Telegram and Discord servers, so there is no real chat to read by hand; the chat
