@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
+  ConsentListResponseSchema,
   DiscordChannelStatusResponseSchema,
   SaveKeyResponseSchema,
   TelegramChannelStatusResponseSchema,
@@ -206,5 +207,28 @@ describe("receiving address of the main demo user", () => {
     expect(DEMO_MAIN_FORWARDING_ADDRESS).not.toBe(DEMO_FORWARDING_ADDRESS);
     const res = await call(`${runner.urls.ingest}/forwarding/address`, DEMO_USER_ID);
     expect(res.json).toMatchObject({ data: { address: DEMO_MAIN_FORWARDING_ADDRESS } });
+  });
+});
+
+describe("consents of the main demo user (MW-612)", () => {
+  const GRANTED = ["bank", "camera", "email", "evidence", "google_sync", "wake_photo"];
+
+  it("has every consent granted except Apple Calendar sync", async () => {
+    const res = await call(`${runner.urls.identity}/consents`, DEMO_USER_ID);
+    const body = ConsentListResponseSchema.parse(res.json);
+    if (!body.ok) throw new Error("no consents");
+    const granted = body.data.consents.filter((c) => c.revokedAt === null).map((c) => c.kind);
+    expect(granted.sort()).toEqual(GRANTED);
+  });
+
+  it("answers the consent check of other services accordingly", async () => {
+    const check = async (kind: string) =>
+      (await call(`${runner.urls.identity}/consents/${kind}/check`, DEMO_USER_ID)).json;
+    for (const kind of GRANTED) {
+      expect(await check(kind)).toMatchObject({ data: { granted: true } });
+    }
+    expect(await check("apple_calendar_sync")).toMatchObject({
+      data: { granted: false, reason: "never_granted" },
+    });
   });
 });

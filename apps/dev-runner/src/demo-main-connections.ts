@@ -1,8 +1,9 @@
 /**
- * What the model and channel cards of Settings show for the main demo user (B-134): a made-up key
- * tested at 09:12 with its model list, and a linked stand-in Telegram bot. It goes through the
+ * What Settings shows for the main demo user: a made-up key tested at 09:12 with its model list, a
+ * linked stand-in Telegram bot (B-134) and the granted consents (MW-612). It goes through the
  * services' own routes. Demo only.
  */
+import type { ConsentKind } from "@my-wife/contracts";
 import type { DemoFakes } from "./demo-fakes";
 import { localTimeToday, type createDemoNotifyClock } from "./demo-inbox";
 import { send } from "./demo-setup";
@@ -17,6 +18,16 @@ import type { Runner } from "./runner";
 /** Local time of the last test call and list fetch on the Settings artboard. */
 const KEY_TESTED_AT = { hour: 9, minute: 12 } as const;
 
+/** `apple_calendar_sync` stays out: the demo shows Apple Calendar as not connected. */
+const GRANTED_CONSENTS: readonly ConsentKind[] = [
+  "camera",
+  "email",
+  "bank",
+  "wake_photo",
+  "evidence",
+  "google_sync",
+];
+
 export async function seedDemoMainConnections(opts: {
   runner: Runner;
   /** The stand-in bots. */
@@ -27,6 +38,10 @@ export async function seedDemoMainConnections(opts: {
 }): Promise<void> {
   const { runner, fakes, aiClock, now } = opts;
   const user = { "x-user-id": DEMO_USER_ID };
+
+  for (const kind of GRANTED_CONSENTS) {
+    await send(`${runner.urls.identity}/consents`, user, { kind, textVersion: 1 });
+  }
 
   await aiClock.at(localTimeToday(now, KEY_TESTED_AT.hour, KEY_TESTED_AT.minute), () =>
     send(`${runner.urls.ai}/keys`, user, { apiKey: DEMO_MAIN_LLM_API_KEY }),
