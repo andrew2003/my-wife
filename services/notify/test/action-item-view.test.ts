@@ -91,6 +91,71 @@ describe("action item view", () => {
   });
 });
 
+describe("messaged by a digest", () => {
+  const times = async (service: ReturnType<typeof setup>["service"]) =>
+    (await service.view(USER)).items.map((i) => [i.ref, i.messagedAt]);
+
+  it("returns the digest time for its items and null for one not yet messaged", async () => {
+    const { service, setNow } = setup();
+    await service.sync(USER, "rules", [item("a"), item("b")]);
+    setNow("2026-11-02T01:05:00Z");
+    await service.runDigest(USER);
+    setNow("2026-11-02T02:00:00Z");
+    await service.sync(USER, "rules", [item("a"), item("b"), item("c")]);
+    expect(await times(service)).toEqual([
+      ["a", "2026-11-02T01:05:00.000Z"],
+      ["b", "2026-11-02T01:05:00.000Z"],
+      ["c", null],
+    ]);
+  });
+
+  it("keeps the time of an item a later digest does not mention again", async () => {
+    const { service, setNow } = setup();
+    await service.sync(USER, "rules", [item("a")]);
+    await service.runDigest(USER);
+    setNow("2026-11-02T13:00:00Z");
+    await service.sync(USER, "rules", [item("a"), item("b")]);
+    await service.runDigest(USER);
+    expect(await times(service)).toEqual([
+      ["a", "2026-11-02T01:00:00.000Z"],
+      ["b", "2026-11-02T13:00:00.000Z"],
+    ]);
+  });
+
+  it("moves the time to the digest that reminds of the due time", async () => {
+    const { service, setNow } = setup();
+    await service.sync(USER, "rules", [item("a", { dueAt: "2026-11-04T00:00:00.000Z" })]);
+    await service.runDigest(USER);
+    setNow("2026-11-03T02:00:00Z");
+    await service.runDigest(USER);
+    expect(await times(service)).toEqual([["a", "2026-11-03T02:00:00.000Z"]]);
+  });
+
+  it("leaves the time null when the digest could not be sent", async () => {
+    const service = createActionItemService({
+      now: () => new Date("2026-11-02T01:00:00Z"),
+      settings: { get: async () => ({}) },
+      sendDigest: async () => {
+        throw new Error("send failed");
+      },
+    });
+    await service.sync(USER, "rules", [item("a")]);
+    await expect(service.runDigest(USER)).rejects.toThrow("send failed");
+    expect((await service.view(USER)).items[0]).toMatchObject({
+      messagedAt: null,
+      inNextDigest: true,
+    });
+  });
+
+  it("keeps the time when a new service starts over the same store", async () => {
+    const first = setup();
+    await first.service.sync(USER, "rules", [item("a")]);
+    await first.service.runDigest(USER);
+    const second = setup(first.store);
+    expect(await times(second.service)).toEqual([["a", "2026-11-02T01:00:00.000Z"]]);
+  });
+});
+
 describe("done today", () => {
   it("counts items resolved since local midnight and keeps them out of the list", async () => {
     const { service, setNow } = setup();

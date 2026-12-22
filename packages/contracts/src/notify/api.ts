@@ -171,7 +171,10 @@ export const SyncActionItemsRequestSchema = z.object({
 });
 /** An open item as the To do screen reads it (ADR 0115). Defaults keep older payloads valid. */
 export const ActionItemViewSchema = ActionItemSchema.extend({
-  /** When the bot last messaged about this item on its own; null when it never did. */
+  /**
+   * When the bot last messaged about this item, on its own or in an action-item digest (ADR 0134);
+   * null when it never did.
+   */
   messagedAt: IsoDateTimeSchema.nullable().default(null),
   /** True when the next digest would mention the item (spec 31 section 4), decided by notify. */
   inNextDigest: z.boolean().default(false),
