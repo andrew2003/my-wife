@@ -66,6 +66,9 @@ const SENTENCES: Record<string, Sentence> = {
   todo: (_facts, locale) => renderMessage({ key: "ai.remark.todo", params: {} }, locale),
   // Messages artboard: a fixed sentence, it needs no facts.
   inbox: (_facts, locale) => renderMessage({ key: "ai.remark.inbox", params: {} }, locale),
+  // Calendar connection artboard: a fixed sentence, it needs no facts.
+  "schedule-calendar": (_facts, locale) =>
+    renderMessage({ key: "ai.remark.schedule_calendar", params: {} }, locale),
   // Schedule artboard: tasks today and the block after the running one.
   schedule: (facts, locale) => {
     const count = facts.tasksToday;
