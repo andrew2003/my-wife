@@ -17,7 +17,12 @@ import {
 const TELEGRAM_CHAT_ID = 1001;
 const DISCORD_CHANNEL_ID = "2001";
 
-export type DemoBots = { url: string; stop(): Promise<void> };
+export type DemoBots = {
+  url: string;
+  /** Forgets the connected Telegram bot and what was sent, as at start. */
+  resetTelegram(): void;
+  stop(): Promise<void>;
+};
 
 export async function startDemoBots(opts: {
   /** Where the runner's notify service listens; read per request. */
@@ -30,6 +35,8 @@ export async function startDemoBots(opts: {
 }): Promise<DemoBots> {
   const app = Fastify({ logger: false });
   const telegramSent: string[] = [];
+  /** Kept across a reset, so a message id is never used twice. */
+  let lastMessageId = 0;
   let webhook: { path: string; secretToken: string } | undefined;
 
   app.post("/*", async (req, reply) => {
@@ -47,7 +54,7 @@ export async function startDemoBots(opts: {
     }
     if (method === "sendMessage") {
       telegramSent.push(body.text ?? "");
-      return { ok: true, result: { message_id: telegramSent.length } };
+      return { ok: true, result: { message_id: ++lastMessageId } };
     }
     return { ok: true, result: true };
   });
@@ -134,5 +141,9 @@ export async function startDemoBots(opts: {
   await app.listen({ host: "127.0.0.1", port: opts.port });
   const address = app.server.address();
   const port = typeof address === "object" && address ? address.port : opts.port;
-  return { url: `http://127.0.0.1:${port}`, stop: () => app.close() };
+  const resetTelegram = () => {
+    webhook = undefined;
+    telegramSent.length = 0;
+  };
+  return { url: `http://127.0.0.1:${port}`, resetTelegram, stop: () => app.close() };
 }

@@ -27,7 +27,7 @@ const COMMITMENT_ACCOUNTS = [
   { kind: "spending", name: "Demo spending", code: "SP", accountNumber: "9990002222" },
 ] as const;
 
-async function send<T>(
+export async function send<T>(
   url: string,
   headers: Record<string, string>,
   body?: unknown,

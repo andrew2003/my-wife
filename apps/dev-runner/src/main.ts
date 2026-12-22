@@ -59,6 +59,7 @@ import { demoGoogleAccount } from "./offline-calendar";
 import { seedDemoWantDeductionOrder } from "./demo-want-order";
 import { withDemoRewardCategory } from "./demo-faults";
 import { demoConfigEnv, startDemoFakes } from "./demo-fakes";
+import { seedDemoMainConnections } from "./demo-main-connections";
 import { prepareDemoLogin } from "./demo-login";
 import { DEMO_BANK_MAIL_USER_ID, publishConnectionsSetup } from "./demo-onboarding";
 import { seedDemoSetupServices } from "./demo-setup";
@@ -180,6 +181,8 @@ const demoBank = await createDemoBankMail({
   budgetUrl: () => runner.urls.budget,
 });
 const notifyClock = createDemoNotifyClock(now);
+// ai keeps the real clock unless a simulated time is set; pinned while the demo key is saved.
+const aiClock = createDemoNotifyClock(demoNow ? now : () => new Date());
 // The stand-in bots and push of the demo; does nothing unless DEMO_LOGIN=1.
 const demoFakes = await startDemoFakes({
   env: process.env,
@@ -234,7 +237,7 @@ const runner: Runner = await startAll(config, {
   },
   ingest: { store: receiptStore, bankMail: bankMailStore, ...demoBank?.ingest },
   sync: { links: syncLinks, coordinator: calendar, chosenProviders, apple: appleCredentials, now },
-  ai: aiDemoOptions(process.env, demoMemories),
+  ai: { ...aiDemoOptions(process.env, demoMemories), now: aiClock.now },
   notify: { ...demoFakes?.notify, inbox: demoInbox, now: notifyClock.now },
 });
 // The seeded budget question is stamped 08:05, when the bot asked, not with the start time.
@@ -333,6 +336,7 @@ if (demoLogin) {
 notifyAt.url = runner.urls.notify;
 if (demoFakes && demoBank) {
   await seedDemoSetupServices({ runner, fakesUrl: demoFakes.url, bank: demoBank, now: now() });
+  await seedDemoMainConnections({ runner, fakes: demoFakes, aiClock, now: now() });
 }
 console.log(
   JSON.stringify({
