@@ -275,10 +275,12 @@ const OWN_CTA: ReadonlySet<ActionItemKind> = new Set<ActionItemKind>([
   "setup_incomplete",
 ]);
 
-const dayMonth = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+export const dayMonth = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
 
 /** `...Vnd` params read as money and `...Date` params as `DD/MM`. */
-function titleParams(params: ActionItem["title"]["params"]): Record<string, string | number> {
+export function titleParams(
+  params: ActionItem["title"]["params"],
+): Record<string, string | number> {
   return Object.fromEntries(
     Object.entries(params).map(([name, value]) => {
       if (name.endsWith("Vnd") && typeof value === "number") return [name, formatVnd(value)];
@@ -299,16 +301,22 @@ export interface TodoRow {
   ctaKey: string;
 }
 
+/** Locale key of the button of an item; kinds without their own words share "Open". */
+export const ctaKey = (kind: ActionItemKind) =>
+  `home.todo.cta.${OWN_CTA.has(kind) ? kind : "open"}`;
+
 /** Urgent rows first, then the newest opened. */
+export function byUrgencyThenNewest(a: ActionItem, b: ActionItem): number {
+  return Number(b.urgent) - Number(a.urgent) || Date.parse(b.openedAt) - Date.parse(a.openedAt);
+}
+
+/** The rows of the Home card. */
 export function todoRows(items: ActionItem[], now: Date, zone: string, locale: Locale): TodoRow[] {
   const today = localDayAndTime(now, zone).day;
   const yesterday = shiftDay(today, -1);
   return items
     .slice()
-    .sort(
-      (a, b) =>
-        Number(b.urgent) - Number(a.urgent) || Date.parse(b.openedAt) - Date.parse(a.openedAt),
-    )
+    .sort(byUrgencyThenNewest)
     .map((entry) => {
       const opened = localDayAndTime(new Date(entry.openedAt), zone);
       const title = translate(locale, entry.title.key, titleParams(entry.title.params));
@@ -325,7 +333,7 @@ export function todoRows(items: ActionItem[], now: Date, zone: string, locale: L
               ? text("home.todo.yesterday", { time: opened.time })
               : text("home.todo.date", { date: dayMonth(opened.day) }),
         title: title === entry.title.key ? translate(locale, "inbox.message_unavailable") : title,
-        ctaKey: `home.todo.cta.${OWN_CTA.has(entry.kind) ? entry.kind : "open"}`,
+        ctaKey: ctaKey(entry.kind),
       };
     });
 }
