@@ -42,6 +42,15 @@ const chosenProvider = sync.table(
   (t) => [primaryKey({ columns: [t.userId, t.provider] })],
 );
 
+const disconnectedProvider = sync.table(
+  "disconnected_provider",
+  {
+    userId: text("user_id").notNull(),
+    provider: text("provider").$type<CalendarProvider>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.provider] })],
+);
+
 type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
 
 function scoped(db: NodePgDatabase) {
@@ -136,9 +145,31 @@ export function createDrizzleChosenProviders(db: NodePgDatabase): ChosenProvider
   const asUser = scoped(db);
   return {
     async add(userId, provider) {
-      await asUser(userId, (tx) =>
-        tx.insert(chosenProvider).values({ userId, provider }).onConflictDoNothing(),
+      await asUser(userId, async (tx) => {
+        await tx
+          .delete(disconnectedProvider)
+          .where(
+            and(
+              eq(disconnectedProvider.userId, userId),
+              eq(disconnectedProvider.provider, provider),
+            ),
+          );
+        await tx.insert(chosenProvider).values({ userId, provider }).onConflictDoNothing();
+      });
+    },
+    async disconnect(userId, provider) {
+      await asUser(userId, async (tx) => {
+        await tx
+          .delete(chosenProvider)
+          .where(and(eq(chosenProvider.userId, userId), eq(chosenProvider.provider, provider)));
+        await tx.insert(disconnectedProvider).values({ userId, provider }).onConflictDoNothing();
+      });
+    },
+    async disconnected(userId) {
+      const rows = await asUser(userId, (tx) =>
+        tx.select().from(disconnectedProvider).where(eq(disconnectedProvider.userId, userId)),
       );
+      return rows.map((r) => r.provider);
     },
     async remove(userId, provider) {
       await asUser(userId, (tx) =>

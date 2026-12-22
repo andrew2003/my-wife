@@ -47,8 +47,14 @@ describe("GET /sync/calendar/status", () => {
     expect(body).toEqual({
       ok: true,
       data: {
-        google: { connected: true, lastSyncedAt: T0.toISOString(), lastResult: "ok" },
-        apple: { connected: false, lastSyncedAt: null, lastResult: null },
+        google: {
+          connected: true,
+          lastSyncedAt: T0.toISOString(),
+          lastResult: "ok",
+          accountLabel: null,
+        },
+        apple: { connected: false, lastSyncedAt: null, lastResult: null, accountLabel: null },
+        nextAutoSyncAt: new Date(T0.getTime() + 15 * 60_000).toISOString(),
       },
     });
   });
@@ -56,7 +62,12 @@ describe("GET /sync/calendar/status", () => {
   it("is connected with null sync fields before the first run", async () => {
     const { app } = setup(["google", "apple"]);
     const body = (await get(app)).json();
-    expect(body.data.google).toEqual({ connected: true, lastSyncedAt: null, lastResult: null });
+    expect(body.data.google).toEqual({
+      connected: true,
+      lastSyncedAt: null,
+      lastResult: null,
+      accountLabel: null,
+    });
   });
 
   it("reports a failed run without any error text", async () => {
@@ -67,6 +78,7 @@ describe("GET /sync/calendar/status", () => {
       connected: true,
       lastSyncedAt: T0.toISOString(),
       lastResult: "failed",
+      accountLabel: null,
     });
     expect(res.body).not.toContain("secret-token");
   });

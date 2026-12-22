@@ -40,5 +40,7 @@
   "notify.discord.received": "Received.",
   "notify.thread.user": "{text}",
   "notify.thread.reply": "{text}",
-  "notify.thread.answer_confirmed": "Done, I noted {label}."
+  "notify.thread.answer_confirmed": "Done, I noted {label}.",
+  "sync.calendar.action.failed": "Calendar sync with {provider} failed. Open the calendar connection and sync again.",
+  "sync.calendar.action.mismatch": "{provider} still differs from the schedule in {count} events after repair. Open the calendar connection to check."
 }

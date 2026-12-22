@@ -2,9 +2,14 @@ import type {
   ActionItemReport,
   CalendarProvider,
   CalendarProviderStatus,
+  CalendarReconciliation,
+  Weekday,
 } from "@my-wife/contracts";
+import { SETTINGS } from "@my-wife/contracts";
+import { kindWeek, weekOf, type WeekSettings } from "./calendar-week";
 import {
   actionItemsFor,
+  comparedRow,
   failedRow,
   notConnectedItem,
   rowFrom,
@@ -37,6 +42,10 @@ export type CalendarCoordinatorDeps = {
   autoIntervalMinutes(userId: string): Promise<number>;
   /** Whether the user has a working link or credentials for the provider; default: not connected. */
   connected?(userId: string, provider: CalendarProvider): Promise<boolean>;
+  /** Which account is connected, for the screen; never a secret. */
+  accountLabel?(userId: string, provider: CalendarProvider): Promise<string | null>;
+  /** The user's `calendar.time_zone` and `calendar.week_start_day`; default: registry defaults. */
+  weekSettings?(userId: string): Promise<WeekSettings>;
   /** Receives the complete open set after every sync, to hand it to `notify`. */
   publishActionItems?(userId: string, items: ActionItemReport[]): Promise<void>;
 };
@@ -45,9 +54,11 @@ export type CalendarCoordinatorDeps = {
 export function selectContent(source: CalendarSource[], content: CalendarContent): CalendarItem[] {
   return source
     .filter((s) => (s.kind === "block" ? content.blocks : content.routines))
-    .map(({ kind: _kind, ...item }) => ({
+    .map(({ kind, ...item }) => ({
       ...item,
-      ...(content.reminder_minutes > 0 ? { reminderMinutes: content.reminder_minutes } : {}),
+      ...(kind === "block" && content.reminder_minutes > 0
+        ? { reminderMinutes: content.reminder_minutes }
+        : {}),
     }));
 }
 
@@ -56,6 +67,8 @@ export class CalendarCoordinator {
   private readonly last = new Map<string, number>();
   private readonly results = new Map<string, ProviderResult>();
   private readonly reports = new Map<string, ReconciliationReport>();
+  /** A compare-only result, shown until the next sync; it raises no action item. */
+  private readonly compared = new Map<string, ReconciliationReport>();
   constructor(private readonly deps: CalendarCoordinatorDeps) {}
 
   /** Last result per provider, for the calendar connection screen. */
@@ -74,8 +87,10 @@ export class CalendarCoordinator {
   ): Promise<Record<CalendarProvider, CalendarProviderStatus>> {
     const one = async (p: CalendarProvider): Promise<CalendarProviderStatus> => {
       const r = this.results.get(`${userId}:${p}`);
+      const connected = (await this.deps.connected?.(userId, p)) ?? false;
       return {
-        connected: (await this.deps.connected?.(userId, p)) ?? false,
+        connected,
+        accountLabel: connected ? ((await this.deps.accountLabel?.(userId, p)) ?? null) : null,
         lastSyncedAt: r?.at ?? null,
         lastResult: r ? (r.ok ? "ok" : "failed") : null,
       };
@@ -83,9 +98,42 @@ export class CalendarCoordinator {
     return { google: await one("google"), apple: await one("apple") };
   }
 
-  /** The latest reconciliation table: web count and, per provider, what was repaired. */
+  /**
+   * The last sync plus `sync.calendar_auto_interval_minutes`, not clamped to now; null before the
+   * first sync or with no chosen calendar connected.
+   */
+  async nextAutoSyncAt(userId: string): Promise<string | null> {
+    const last = this.last.get(userId);
+    if (last === undefined) return null;
+    for (const p of await this.deps.chosen(userId)) {
+      if (await this.deps.connected?.(userId, p)) {
+        const interval = await this.deps.autoIntervalMinutes(userId);
+        return new Date(last + interval * 60_000).toISOString();
+      }
+    }
+    return null;
+  }
+
+  /** The latest table, from a sync or a compare. */
   reconciliation(userId: string): ReconciliationReport | undefined {
-    return this.reports.get(userId);
+    return this.compared.get(userId) ?? this.reports.get(userId);
+  }
+
+  /** Drops what is known about a disconnected provider and hands the new set to `notify`. */
+  async forget(userId: string, provider: CalendarProvider): Promise<void> {
+    this.results.delete(`${userId}:${provider}`);
+    for (const map of [this.reports, this.compared]) {
+      const report = map.get(userId);
+      if (!report) continue;
+      const providers = { ...report.providers };
+      delete providers[provider];
+      if (Object.keys(providers).length === 0) map.delete(userId);
+      else {
+        const inSync = Object.values(providers).every((r) => r?.inSync);
+        map.set(userId, { ...report, providers, inSync });
+      }
+    }
+    await this.publish(userId);
   }
 
   /** Open action items from the latest reconciliation; empty when everything is in sync. */
@@ -101,18 +149,34 @@ export class CalendarCoordinator {
   async openActionItems(userId: string): Promise<ActionItemReport[]> {
     const missing: ActionItemReport[] = [];
     const { connected } = this.deps;
+    const chosen = new Set(await this.deps.chosen(userId));
     if (connected) {
-      for (const p of new Set(await this.deps.chosen(userId))) {
+      for (const p of chosen) {
         if (!(await connected(userId, p))) missing.push(notConnectedItem(p));
       }
     }
     const refs = new Set(missing.map((i) => i.ref));
-    return [...this.actionItems(userId).filter((i) => !refs.has(i.ref)), ...missing];
+    const wanted = new Set([...chosen].map((p) => `calendar:${p}`));
+    const open = this.actionItems(userId).filter((i) => wanted.has(i.ref) && !refs.has(i.ref));
+    return [...open, ...missing];
+  }
+
+  /** A chosen, connected provider that no sync has looked at since this process started. */
+  private async hasUnchecked(userId: string): Promise<boolean> {
+    const rows = this.reports.get(userId)?.providers;
+    for (const p of await this.deps.chosen(userId)) {
+      if (!this.deps.providers[p] || rows?.[p]) continue;
+      if (await this.deps.connected?.(userId, p)) return true;
+    }
+    return false;
   }
 
   /** Publishing never fails a sync; the next sync sends the complete set again. */
   private async publish(userId: string): Promise<void> {
     try {
+      // A set without an unchecked provider would make notify close its problem and open it
+      // again at the next sync, with a second message.
+      if (await this.hasUnchecked(userId)) return;
       await this.deps.publishActionItems?.(userId, await this.openActionItems(userId));
     } catch {
       // notify is unreachable; nothing is lost.
@@ -138,10 +202,7 @@ export class CalendarCoordinator {
     const chosen = [...new Set(await this.deps.chosen(userId))];
     if (provider && !chosen.includes(provider)) throw new Error("provider_not_chosen");
     const targets = provider ? [provider] : chosen;
-    const items = selectContent(
-      await this.deps.source(userId, now),
-      await this.deps.content(userId),
-    );
+    const { source, content, items } = await this.schedule(userId, now);
     this.last.set(userId, now.getTime());
     const out: ProviderResult[] = [];
     const prev = this.reports.get(userId);
@@ -170,19 +231,112 @@ export class CalendarCoordinator {
       this.results.set(`${userId}:${name}`, result);
       out.push(result);
     }
-    if (Object.keys(rows).length === 0) {
-      // An empty report would read as "in sync"; show nothing instead.
-      this.reports.delete(userId);
-      await this.publish(userId);
-      return out;
+    this.compared.delete(userId);
+    // The others' last results belong to the web as it was then: read them again for the table.
+    if (provider) {
+      const table = { ...rows };
+      for (const name of chosen) {
+        if (name === provider || !this.deps.providers[name]) continue;
+        table[name] = await this.readRow(userId, name, items, now);
+      }
+      this.compared.set(userId, report(now, items, table, source, content));
     }
-    this.reports.set(userId, {
-      at: now.toISOString(),
-      webCount: items.length,
-      providers: rows,
-      inSync: Object.values(rows).every((r) => r?.inSync),
-    });
+    // An empty report would read as "in sync"; show nothing instead.
+    if (Object.keys(rows).length === 0) this.reports.delete(userId);
+    else this.reports.set(userId, report(now, items, rows, source, content));
     await this.publish(userId);
     return out;
   }
+
+  /** Compare only: reads every chosen provider; writes nothing and raises no action item. */
+  async compare(userId: string, now: Date): Promise<ReconciliationReport | undefined> {
+    const { source, content, items } = await this.schedule(userId, now);
+    const rows: Partial<Record<CalendarProvider, ProviderReconciliation>> = {};
+    for (const name of new Set(await this.deps.chosen(userId))) {
+      if (this.deps.providers[name]) rows[name] = await this.readRow(userId, name, items, now);
+    }
+    if (Object.keys(rows).length === 0) return undefined;
+    const result = report(now, items, rows, source, content);
+    this.compared.set(userId, result);
+    return result;
+  }
+
+  /** One provider's row from reading alone. */
+  private async readRow(
+    userId: string,
+    name: CalendarProvider,
+    items: CalendarItem[],
+    now: Date,
+  ): Promise<ProviderReconciliation> {
+    try {
+      const target = this.deps.providers[name];
+      const found = await target?.verify?.(userId, items, now, { readOnly: true });
+      return found ? comparedRow(name, found) : failedRow(name);
+    } catch {
+      return failedRow(name);
+    }
+  }
+
+  private async schedule(userId: string, now: Date) {
+    const source = await this.deps.source(userId, now);
+    const content = await this.deps.content(userId);
+    return { source, content, items: selectContent(source, content) };
+  }
+
+  /** The table as the screen reads it: counts only, this week per kind (ADR 0132). */
+  async view(userId: string): Promise<CalendarReconciliation | null> {
+    const found = this.reconciliation(userId);
+    if (!found) return null;
+    const settings = (await this.deps.weekSettings?.(userId)) ?? DEFAULT_WEEK;
+    const week = weekOf(new Date(found.at), settings);
+    const providers: CalendarReconciliation["providers"] = {};
+    // A sync that was running during a disconnect may still have left a row behind.
+    const chosen = await this.deps.chosen(userId);
+    for (const name of ["google", "apple"] as const) {
+      const row = chosen.includes(name) ? found.providers[name] : undefined;
+      if (!row) continue;
+      providers[name] = {
+        failed: row.failed,
+        week: row.held ? kindWeek(found, row, week) : null,
+        missing: row.differences.missing.length,
+        extra: row.differences.extra.length,
+        different: row.differences.different.length,
+        repaired: row.repaired,
+        remaining: row.remaining,
+        inSync: row.inSync,
+      };
+    }
+    const shown = Object.values(providers);
+    if (shown.length === 0) return null;
+    return {
+      at: found.at,
+      week: { firstDay: week.firstDay, lastDay: week.lastDay },
+      web: kindWeek(found, undefined, week),
+      providers,
+      inSync: shown.every((r) => r.inSync),
+    };
+  }
+}
+
+const DEFAULT_WEEK: WeekSettings = {
+  timeZone: SETTINGS["calendar.time_zone"].default,
+  weekStartDay: SETTINGS["calendar.week_start_day"].default as Weekday,
+};
+
+function report(
+  now: Date,
+  items: CalendarItem[],
+  rows: Partial<Record<CalendarProvider, ProviderReconciliation>>,
+  source: CalendarSource[],
+  content: CalendarContent,
+): ReconciliationReport {
+  return {
+    at: now.toISOString(),
+    webCount: items.length,
+    providers: rows,
+    inSync: Object.values(rows).every((r) => r?.inSync),
+    items,
+    kinds: Object.fromEntries(source.map((s) => [s.id, s.kind])),
+    reminders: content.reminder_minutes > 0,
+  };
 }

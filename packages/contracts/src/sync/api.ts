@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IdSchema, IsoDateTimeSchema, okOrError } from "../common";
+import { IdSchema, IsoDateSchema, IsoDateTimeSchema, okOrError } from "../common";
 import {
   CalendarProviderSchema,
   CellRejectReasonSchema,
@@ -9,7 +9,14 @@ import {
   SyncTargetSchema,
 } from "./enums";
 
-export const StartLinkRequestSchema = z.object({ target: SyncTargetSchema });
+/** Screen the browser returns to after Google sign-in (ADR 0132). Never a URL. */
+export const CalendarReturnDestinationSchema = z.enum(["setup", "calendar"]);
+export type CalendarReturnDestination = z.infer<typeof CalendarReturnDestinationSchema>;
+export const StartLinkRequestSchema = z.object({
+  target: SyncTargetSchema,
+  /** Only for the calendar link; absent means `setup`. */
+  returnTo: CalendarReturnDestinationSchema.optional(),
+});
 export const StartLinkResponseSchema = okOrError(z.object({ authorizationUrl: z.string().url() }));
 export const SyncStatusResponseSchema = okOrError(
   z.object({
@@ -43,6 +50,13 @@ export type CalendarSetupReturnReason = z.infer<typeof CalendarSetupReturnReason
 /** Query of the address the browser returns to after Google sign-in from setup (ADR 0067). */
 export const CalendarSetupReturnQuerySchema = z.object({
   step: z.literal("3"),
+  calendar: z.literal("google"),
+  result: z.enum(["connected", "failed"]),
+  reason: CalendarSetupReturnReasonSchema.optional(),
+});
+
+/** Query of `/schedule/calendar` after Google sign-in started there (ADR 0132). */
+export const CalendarScreenReturnQuerySchema = z.object({
   calendar: z.literal("google"),
   result: z.enum(["connected", "failed"]),
   reason: CalendarSetupReturnReasonSchema.optional(),
@@ -92,19 +106,88 @@ export const CalendarProviderStatusSchema = z.object({
   /** UTC time of the last sync run of this provider, or null before the first one. */
   lastSyncedAt: IsoDateTimeSchema.nullable(),
   lastResult: z.enum(["ok", "failed"]).nullable(),
+  /** Which account is connected (the Apple ID); null when not connected or not known. */
+  accountLabel: z.string().min(1).nullable(),
 });
 export type CalendarProviderStatus = z.infer<typeof CalendarProviderStatusSchema>;
 
-/** One entry per provider of `CalendarProviderSchema`. */
+/** One entry per provider of `CalendarProviderSchema`, and the next automatic sync. */
 export const CalendarStatusResponseSchema = okOrError(
-  z.object(
-    Object.fromEntries(CalendarProviderSchema.options.map((p) => [p, CalendarProviderStatusSchema])) as Record<
-      z.infer<typeof CalendarProviderSchema>,
-      typeof CalendarProviderStatusSchema
-    >,
-  ),
+  z.object({
+    ...(Object.fromEntries(
+      CalendarProviderSchema.options.map((p) => [p, CalendarProviderStatusSchema]),
+    ) as Record<z.infer<typeof CalendarProviderSchema>, typeof CalendarProviderStatusSchema>),
+    /** UTC time of the next automatic sync, or null before the first one or with none connected. */
+    nextAutoSyncAt: IsoDateTimeSchema.nullable(),
+  }),
 );
 export type CalendarStatusResponse = z.infer<typeof CalendarStatusResponseSchema>;
+
+const CountSchema = z.number().int().nonnegative();
+
+/** "Sync now": one provider, or every chosen one when absent (ADR 0132). */
+export const SyncCalendarNowRequestSchema = z
+  .object({ provider: CalendarProviderSchema.optional() })
+  .strict();
+/** No provider error text: a failure is only `ok: false`. */
+export const SyncCalendarNowResponseSchema = okOrError(
+  z.object({
+    results: z.array(
+      z.object({ provider: CalendarProviderSchema, ok: z.boolean(), at: IsoDateTimeSchema }),
+    ),
+  }),
+);
+
+/** Events of one kind a provider holds this week, and whether they differ from the web. */
+export const CalendarKindCellSchema = z.object({ count: CountSchema, differs: z.boolean() });
+export const CalendarProviderReconciliationSchema = z.object({
+  /** The provider could not be synced or read; nothing can be claimed about it. */
+  failed: z.boolean(),
+  /** This week's cells; null when the provider could not be read. */
+  week: z
+    .object({
+      blocks: CalendarKindCellSchema,
+      routines: CalendarKindCellSchema,
+      reminders: CalendarKindCellSchema.nullable(),
+    })
+    .nullable(),
+  /**
+   * Over the whole `sync.calendar_horizon_weeks` horizon: what was found before the repair, how
+   * much was repaired and what remains. A compare-only run repairs nothing.
+   */
+  missing: CountSchema,
+  extra: CountSchema,
+  different: CountSchema,
+  repaired: CountSchema,
+  remaining: CountSchema,
+  inSync: z.boolean(),
+});
+export const CalendarReconciliationSchema = z.object({
+  at: IsoDateTimeSchema,
+  /** The week the cells cover: local dates in the user's time zone. */
+  week: z.object({ firstDay: IsoDateSchema, lastDay: IsoDateSchema }),
+  /** This week's events on the web; `reminders` is null while reminders are off. */
+  web: z.object({
+    blocks: CountSchema,
+    routines: CountSchema,
+    reminders: CountSchema.nullable(),
+  }),
+  /** Only chosen providers. */
+  providers: z.object({
+    google: CalendarProviderReconciliationSchema.optional(),
+    apple: CalendarProviderReconciliationSchema.optional(),
+  }),
+  inSync: z.boolean(),
+});
+export type CalendarReconciliation = z.infer<typeof CalendarReconciliationSchema>;
+/** Answer of the read and of the compare-only action; null when there is nothing to compare. */
+export const CalendarReconciliationResponseSchema = okOrError(
+  CalendarReconciliationSchema.nullable(),
+);
+
+export const DisconnectCalendarResponseSchema = okOrError(
+  z.object({ disconnected: z.literal(true) }),
+);
 
 /** What can be exported to a Google Sheet on demand (ADR 0055). */
 export const SheetExportKindSchema = z.enum(["timetable", "history"]);

@@ -356,14 +356,14 @@ Artboard: `CalendarConnect`.
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
 | --- | --- | --- | --- | --- |
-| Auto sync interval and next auto sync time | `GET`/`PUT /api/settings` | key `sync.calendar_auto_interval_minutes`; next run time not exposed | identity, sync | F for next time (gap B-12) |
-| Google: status, account email, calendar name, last sync | `GET /api/sync/status`, `GET /api/sync/calendar/status` | `SyncStatusResponseSchema`; `ProviderResult.at`, `ok` local; no account email | sync | C, F (gap B-12) |
-| Google: connect | `POST /api/sync/link/start` | `StartLinkRequestSchema`, `StartLinkResponseSchema` | sync | OK |
-| Google: disconnect | none | none | sync | R (gap B-12) |
-| Sync now (per provider) | `POST /api/sync/calendar/now` | schema missing | sync | C |
-| Apple: Apple ID, app-specific password, connect and write a test event, status | none | none | sync | R (gap B-12) |
+| Auto sync interval and next auto sync time | `GET`/`PUT /api/settings`, `GET /api/sync/calendar/status` | key `sync.calendar_auto_interval_minutes`; `CalendarStatusResponseSchema.nextAutoSyncAt` | identity, sync | OK (ADR 0132) |
+| Google: status, account email, calendar name, last sync | `GET /api/sync/calendar/status` | `CalendarStatusResponseSchema` `google.connected`, `lastSyncedAt`, `accountLabel` (null for Google, Q-0035); calendar name is locale text | sync | OK (ADR 0132) |
+| Google: connect | `POST /api/sync/link/start` `{ target: "calendar", returnTo: "calendar" }` | `StartLinkRequestSchema`, `StartLinkResponseSchema`, `CalendarScreenReturnQuerySchema` | sync | OK (ADR 0132) |
+| Disconnect (per provider) | `DELETE /api/sync/calendar/connections/:provider` | `DisconnectCalendarResponseSchema` | sync | OK (ADR 0132) |
+| Sync now (per provider) | `POST /api/sync/calendar/now` | `SyncCalendarNowRequestSchema`, `SyncCalendarNowResponseSchema` | sync | OK (ADR 0132) |
+| Apple: Apple ID, app-specific password, connect and write a test event, status | `POST /api/sync/link/apple`, `GET /api/sync/calendar/status` | `AppleConnectRequestSchema`, `AppleConnectResponseSchema`, `CalendarStatusResponseSchema` `apple.accountLabel` | sync | OK (ADR 0067, 0132) |
 | What to sync (shared choice) | `GET`/`PUT /api/settings` | key `sync.calendar_content` | identity | OK |
-| Reconciliation table: counts per kind for web, Google, Apple; mismatch note; "Reconcile again" | none | none | sync | R (gap B-12) |
+| Reconciliation table: counts per kind for web, Google, Apple; mismatch note; "Reconcile again" | `GET /api/sync/calendar/reconciliation`, `POST /api/sync/calendar/compare` | `CalendarReconciliationResponseSchema` | sync | OK (ADR 0132) |
 
 ### Focus session (`/schedule/focus`)
 

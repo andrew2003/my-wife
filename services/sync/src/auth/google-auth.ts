@@ -1,5 +1,9 @@
+import type { CalendarReturnDestination } from "@my-wife/contracts";
 import { randomBytes } from "node:crypto";
 import { decryptToken, encryptToken } from "./token-crypto";
+
+/** Prefix of an OAuth state whose flow started on the calendar screen. */
+export const CALENDAR_SCREEN_STATE = "calendar.";
 
 export type SyncTarget = "sheets" | "calendar";
 export type SyncLinkState = "unlinked" | "linking" | "ready" | "syncing" | "error" | "revoked";
@@ -107,9 +111,12 @@ export class GoogleAuthService {
     userId: string,
     target: SyncTarget,
     _now: Date,
+    returnTo?: CalendarReturnDestination,
   ): Promise<{ authorizationUrl: string; state: string }> {
     if (!(await this.deps.hasConsent(userId))) throw new SyncAuthError("consent_required");
-    const state = randomBytes(24).toString("base64url");
+    // The destination travels in the state, which must match the stored one exactly.
+    const random = randomBytes(24).toString("base64url");
+    const state = returnTo === "calendar" ? `${CALENDAR_SCREEN_STATE}${random}` : random;
     const prev = await this.deps.store.get(userId, target);
     await this.deps.store.put({
       userId,
@@ -181,6 +188,21 @@ export class GoogleAuthService {
     }
     await this.deps.store.put({ ...link, state: "error", pendingState: null });
     return true;
+  }
+
+  /**
+   * Drops the tokens of one link. They are not revoked at Google: that would end the whole
+   * grant, the other link included.
+   */
+  async disconnect(userId: string, target: SyncTarget): Promise<void> {
+    const link = await this.deps.store.get(userId, target);
+    if (!link) return;
+    await this.deps.store.put({
+      ...link,
+      state: "unlinked",
+      pendingState: null,
+      refreshTokenEnc: null,
+    });
   }
 
   async status(userId: string): Promise<{ links: LinkStatus[] }> {
