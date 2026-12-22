@@ -2495,7 +2495,7 @@
   "settings.model.help": "You only enter the API key. The provider and the model list are requested from the provider on every test call and refreshed daily, so new or removed models always show correctly. Changing the model does not create a different wife.",
   "settings.model.key": "API key",
   "settings.model.key_saved": "Saved ••••. The key is never shown again.",
-  "settings.model.key_hint": "Saved, ends in ••••{lastFour}. The key is never shown again.",
+  "settings.model.key_hint": "Saved, ending in ••••{lastFour}. The key is never shown again.",
   "settings.model.key_editing": "The new key replaces the old one and is encrypted when saved. After saving I make a test call and fetch the model list again.",
   "settings.model.unset": "Not set up",
   "settings.model.new_key": "New API key",
