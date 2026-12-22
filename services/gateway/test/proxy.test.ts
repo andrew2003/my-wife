@@ -137,6 +137,24 @@ describe("gateway session proxy", () => {
     expect(forwarded?.body).toBeUndefined();
   });
 
+  it.each(["/api/sleep/activity", "/api/Sleep/Activity/", "/api//sleep/activity?x=1"])(
+    "drops the body of %s, so a browser cannot choose the time",
+    async (url) => {
+      const { app, calls } = setup();
+      await (
+        await app
+      ).inject({
+        method: "POST",
+        url,
+        headers: { cookie: `${SESSION_COOKIE}=good` },
+        payload: { at: "2026-01-01T16:30:00.000Z" },
+      });
+      const forwarded = calls.find((c) => c.url.startsWith("http://schedule/"));
+      expect(forwarded).toBeDefined();
+      expect(forwarded?.body).toBeUndefined();
+    },
+  );
+
   it("refuses a web activity report without a session", async () => {
     const { app, calls } = setup();
     const res = await (await app).inject({ method: "POST", url: "/api/sleep/activity" });
