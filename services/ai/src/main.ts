@@ -1,6 +1,8 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats, subject } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
+import { createEvidenceProductionDeps } from "./evidence";
+import { createSettingsReader } from "./settings";
 import { openKeyStore } from "./keys";
 import { createProvider } from "./llm";
 import { createEmailFetcher, runTemplateReadConsumer, TemplateReadService } from "./template";
@@ -10,7 +12,15 @@ const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const publish = async (event: { name: string; payload: unknown }) =>
   nats.publish(subject(config.natsSubjectPrefix, event.name), JSON.stringify(event));
 const keys = await openKeyStore(config.databaseUrl);
+const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
 const app = await createApp(config, {
+  // Evidence files are read by the user's own model, under the `evidence` consent.
+  ...createEvidenceProductionDeps({
+    identityUrl,
+    readSettings: createSettingsReader(identityUrl),
+    keys: () => app.llmKeys,
+    warn: (fields, message) => app.log.warn(fields, message),
+  }),
   keyStore: keys.store,
   memoryStore: keys.memories,
   nats,

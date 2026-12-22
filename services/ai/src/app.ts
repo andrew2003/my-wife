@@ -113,6 +113,11 @@ declare module "fastify" {
 }
 /** Largest accepted photo request body (base64 text), 10 MiB. */
 const WAKE_PHOTO_BODY_LIMIT = 10 * 1024 * 1024;
+/**
+ * Transport guard for one evidence file as base64 text. `rules` enforces `evidence.max_file_mb`;
+ * this only has to be above what it lets through.
+ */
+const EVIDENCE_BODY_LIMIT = 48 * 1024 * 1024;
 
 const EVIDENCE_STATUS = { consent_required: 403, empty_file: 400, reading_failed: 502 } as const;
 const DRAFT_STATUS = { not_found: 404, fault_final: 409 } as const;
@@ -161,11 +166,11 @@ export interface AiDeps extends ServiceDeps {
    * default allows it (the fake model sends the photo nowhere); see docs/decisions.md.
    */
   hasWakePhotoConsent?: (userId: string) => Promise<boolean>;
-  /** Vision model that reads evidence files into facts; the fake one until real adapters land. */
+  /** Vision model that reads evidence files into facts; fake by default, real in main.ts. */
   evidenceModel?: EvidenceReadModel;
   /**
-   * Whether the user gave the `evidence` consent. No read route exists in identity yet, so the
-   * default allows it (the fake model sends the file nowhere); see docs/decisions.md.
+   * Whether the user gave the `evidence` consent; asked of identity in main.ts. The default allows
+   * it, because the fake model sends the file nowhere.
    */
   hasEvidenceConsent?: (userId: string) => Promise<boolean>;
   /** Read-only view of the user's faults for `draft_fault_answer`; the rules routes by default. */
@@ -583,7 +588,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   });
   // The body holds an evidence file: it is never logged, stored or echoed. The reply is a
   // proposal of facts; `rules` decides the outcome.
-  app.post("/evidence/read", { bodyLimit: WAKE_PHOTO_BODY_LIMIT }, async (req, reply) => {
+  app.post("/evidence/read", { bodyLimit: EVIDENCE_BODY_LIMIT }, async (req, reply) => {
     const body = req.body as { faultType?: unknown; mimeType?: unknown; fileBase64?: unknown };
     if (
       !(EVIDENCE_FAULT_TYPES as readonly unknown[]).includes(body?.faultType) ||
