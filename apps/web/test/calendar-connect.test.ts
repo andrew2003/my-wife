@@ -218,19 +218,22 @@ describe("reconciliation table", () => {
     ]);
   });
 
-  it("counts reminders of the enabled kinds from the timetable", async () => {
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])("counts reminders on schedule blocks only (blocks on: %s)", async (blocksOn, count) => {
     const data = await loaded({
       "GET /api/settings": ok({
         values: {
           ...SETTINGS_VALUES,
-          "sync.calendar_content": { blocks: false, routines: true, reminder_minutes: 10 },
+          "sync.calendar_content": { blocks: blocksOn, routines: true, reminder_minutes: 10 },
         },
       }),
       "GET /api/sync/calendar/reconciliation": ok(null),
     });
     const [blocks, , reminders] = tableRows(data);
-    expect(blocks!.web.key).toBe("cell.off");
-    expect(reminders!.web).toMatchObject({ key: "cell.events", count: 2 });
+    expect(blocks!.web.key).toBe(blocksOn ? "cell.events" : "cell.off");
+    expect(reminders!.web).toMatchObject({ key: "cell.events", count });
   });
 });
 

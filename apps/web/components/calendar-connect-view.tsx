@@ -291,8 +291,9 @@ function Comparison({ props, t }: { props: Ready; t: Translate }) {
     const stamp = stampOf(note!.at, props.nowMs, data.settings.timeZone);
     const time = stamp.day === "today" ? stamp.time : t("next.date", { ...stamp });
     return note!.parts
-      .map((part) =>
-        counted(t, part.key, {
+      .map((part, index) =>
+        // Only the first sentence says when the comparison was made.
+        counted(t, index === 0 ? part.key : `${part.key}_more`, {
           time,
           ...(part.count === undefined ? {} : { count: part.count }),
           provider: (part.providers ?? [])
@@ -319,6 +320,12 @@ function Comparison({ props, t }: { props: Ready; t: Translate }) {
       <span className="calconn-muted calconn-help">{t("table.help")}</span>
       <div className="calconn-scroll" role="region" aria-label={t("table.title")} tabIndex={0}>
         <table className="calconn-table">
+          <colgroup>
+            <col className="calconn-col-kind" />
+            {["web", ...PROVIDERS].map((column) => (
+              <col key={column} className="calconn-col" />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               <th scope="col">{t("table.kind")}</th>

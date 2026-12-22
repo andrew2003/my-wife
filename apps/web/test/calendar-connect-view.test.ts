@@ -166,6 +166,35 @@ describe("calendar connection screen", () => {
     expect(view({ justCompared: true })).toContain("Just compared again: no event differs.");
   });
 
+  it.each([
+    ["en", 4, "could not check Apple Calendar. 4 events still differ."],
+    ["en", 1, "could not check Apple Calendar. 1 event still differs."],
+    ["vi", 4, "không kiểm tra được Apple Calendar. Còn 4 sự kiện lệch."],
+  ] as const)("says the time once when both amber sentences show (%s, %i)", (locale, n, text) => {
+    const compared = data.reconciliation!.providers.google!;
+    const html = view({
+      locale,
+      data: {
+        ...data,
+        status: { ...data.status, apple: google },
+        reconciliation: {
+          ...data.reconciliation!,
+          providers: {
+            google: { ...compared, remaining: n, inSync: false },
+            apple: { ...compared, failed: true, week: null, inSync: false },
+          },
+        },
+      },
+    });
+    expect(html).toContain(text);
+    expect(html.match(/09:01: /g)).toHaveLength(1);
+  });
+
+  it("gives the comparison columns the widths of the artboard", () => {
+    const widths = [...view().matchAll(/<col class="([^"]+)"/g)].map((m) => m[1]);
+    expect(widths).toEqual(["calconn-col-kind", "calconn-col", "calconn-col", "calconn-col"]);
+  });
+
   it("reads Just now after a sync", () => {
     expect(view({ justSynced: { google: true } })).toContain(t("just_now"));
   });

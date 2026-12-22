@@ -364,7 +364,7 @@ Artboard: `CalendarConnect`.
 | Apple: Apple ID, app-specific password, connect and write a test event, status | `POST /api/sync/link/apple`, `GET /api/sync/calendar/status` | `AppleConnectRequestSchema`, `AppleConnectResponseSchema`, `CalendarStatusResponseSchema` `apple.accountLabel` | sync | OK (ADR 0067, 0132) |
 | What to sync (shared choice) | `GET`/`PUT /api/settings` | key `sync.calendar_content` | identity | OK |
 | Reconciliation table: counts per kind for web, Google, Apple; mismatch note; "Reconcile again" | `GET /api/sync/calendar/reconciliation`, `POST /api/sync/calendar/compare` | `CalendarReconciliationResponseSchema` | sync | OK (ADR 0132) |
-| Web counts while the reconciliation is null (this week, `routine_block` is a routine, any other block a schedule block; reminders are the enabled kinds) | `GET /api/timetable-rows/days?from=&to=` | `DaysResponseSchema` `days[].blocks[].type` | schedule | DERIVED |
+| Web counts while the reconciliation is null (this week, `routine_block` is a routine, any other block a schedule block; reminders are the schedule blocks when blocks are on, else 0, as `sync` sets them on blocks only) | `GET /api/timetable-rows/days?from=&to=` | `DaysResponseSchema` `days[].blocks[].type` | schedule | DERIVED |
 | Consent before connecting | `POST /api/consents` `{ kind: "google_sync" }` or `{ kind: "apple_calendar_sync" }` | `ConsentGrantResponseSchema` | identity | OK |
 | Google return, then the query is removed from the address | `/schedule/calendar?calendar=google&result=&reason=` | `CalendarScreenReturnQuerySchema` | sync | OK (ADR 0132) |
 | Dates, times and the first day of the week | `GET /api/settings` | keys `calendar.time_zone`, `calendar.week_start_day` | identity | DERIVED |

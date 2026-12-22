@@ -194,8 +194,8 @@ function webCount({ settings, reconciliation, days }: CalendarData, kind: Conten
   const counts = reconciliation?.web ?? days;
   if (!counts) return 0;
   if (kind !== "reminders") return counts[kind];
-  const { content } = settings;
-  return (content.blocks ? counts.blocks : 0) + (content.routines ? counts.routines : 0);
+  // `sync` puts reminders on schedule blocks only.
+  return settings.content.blocks ? counts.blocks : 0;
 }
 
 function providerCell(data: CalendarData, provider: CalendarProvider, kind: ContentKind): Cell {

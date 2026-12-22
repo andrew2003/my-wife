@@ -2461,5 +2461,7 @@
   "calendar_connect.error.sync": "Không đồng bộ được. Anh thử lại nhé.",
   "calendar_connect.error.compare": "Không đối chiếu được. Anh thử lại nhé.",
   "calendar_connect.error.save": "Không lưu được. Anh thử lại nhé.",
-  "calendar_connect.error.disconnect": "Không ngắt kết nối được. Anh thử lại nhé."
+  "calendar_connect.error.disconnect": "Không ngắt kết nối được. Anh thử lại nhé.",
+  "calendar_connect.note.remaining_more": "Còn {count} sự kiện lệch.",
+  "calendar_connect.note.remaining_more_one": "Còn {count} sự kiện lệch."
 }

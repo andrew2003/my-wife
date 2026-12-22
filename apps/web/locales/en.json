@@ -2461,5 +2461,7 @@
   "calendar_connect.error.sync": "Could not sync. Please try again.",
   "calendar_connect.error.compare": "Could not compare. Please try again.",
   "calendar_connect.error.save": "Could not save that. Please try again.",
-  "calendar_connect.error.disconnect": "Could not disconnect. Please try again."
+  "calendar_connect.error.disconnect": "Could not disconnect. Please try again.",
+  "calendar_connect.note.remaining_more": "{count} events still differ.",
+  "calendar_connect.note.remaining_more_one": "{count} event still differs."
 }
