@@ -119,7 +119,6 @@ export const fakeChallengeGenerator = async (
 
 interface WakeSettings {
   level: RoutineLevel;
-  active: boolean;
   hour: number;
   minute: number;
   windowMinutes: number;
@@ -143,12 +142,20 @@ function wakeSettings(raw: Record<string, unknown>): WakeSettings {
   const [hour, minute] = timeValue.split(":").map(Number) as [number, number];
   return {
     level: levelValue as RoutineLevel,
-    active: levelValue !== "off",
     hour,
     minute,
     windowMinutes: windowValue,
     zone: zoneSetting(raw["calendar.time_zone"]),
   };
+}
+
+function levelInForce(
+  deps: WakeDeps,
+  userId: string,
+  raw: Record<string, unknown>,
+  now: Date,
+): RoutineLevel {
+  return deps.levelOf ? deps.levelOf(userId, raw, now) : wakeSettings(raw).level;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -177,7 +184,8 @@ function envelope<T extends EventEnvelope["type"]>(
 export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date): Promise<void> {
   const raw = await deps.readSettings(userId);
   const s = wakeSettings(raw);
-  if (!s.active) return;
+  // The level in force, so a pending lowering from `commit` still gets its photo this week.
+  if (levelInForce(deps, userId, raw, now) === "off") return;
   const nowMs = now.getTime();
   const today = zoneParts(nowMs, s.zone);
   const day = `${today.y}-${pad(today.mo)}-${pad(today.d)}`;
@@ -382,7 +390,7 @@ async function recordLateness(
   wakeTime: string,
   minutesLate: number,
 ): Promise<void> {
-  const level = deps.levelOf ? deps.levelOf(userId, raw, deps.plan.now()) : wakeSettings(raw).level;
+  const level = levelInForce(deps, userId, raw, deps.plan.now());
   const commit = resolveCommitSettings(raw, "wake");
   const result = evaluateLateness({
     level,

@@ -201,6 +201,8 @@ export type ScheduleDeps = ServiceDeps & {
   taperAskExpiryMs?: number;
   /** Today's dish from the budget menu (internal REST in production); none without budget. */
   menuSource?: MenuSource;
+  /** Identity's `wake_photo` consent. Without it wake-up is not asked for one (tests). */
+  hasWakePhotoConsent?: (userId: string) => Promise<boolean>;
   /** `wake` challenge storage port; in memory until the Drizzle store lands. */
   wakeStore?: WakeStore;
   /** Daily challenge text; the fake generator in M1. */
@@ -1294,6 +1296,20 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       }
       return false;
     });
+  /**
+   * A committed wake-up with the photo method needs the `wake_photo` consent (spec 40 section 3).
+   * Sends the refusal and returns it, or returns undefined when the change may go on.
+   */
+  const refuseWithoutWakeConsent = async (userId: string, reply: { code(n: number): unknown }) => {
+    if (!deps.hasWakePhotoConsent) return undefined;
+    let granted: boolean;
+    try {
+      granted = await deps.hasWakePhotoConsent(userId);
+    } catch {
+      return fail(reply, 503, "schedule.consent_unavailable");
+    }
+    return granted ? undefined : fail(reply, 409, "schedule.wake_photo_consent_required");
+  };
   app.post("/routines", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
@@ -1337,6 +1353,16 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
     const { name, time, leadMinutes, commit } = body.data;
+    // Checked before anything is changed: switching a committed wake-up to the photo method.
+    if (
+      def.id === "wake" &&
+      commit?.method === "photo_challenge" &&
+      def.commit.method !== "photo_challenge" &&
+      effectiveLevel(routineDeps.store, userId, def, at) === "commit"
+    ) {
+      const refusal = await refuseWithoutWakeConsent(userId, reply);
+      if (refusal) return refusal;
+    }
     if (name !== undefined) def.name = name;
     if (time !== undefined) {
       if (def.window) {
@@ -1420,6 +1446,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     // The level in force here, not the client's `from`: a stale page must not turn a lowering
     // from `commit` into an immediate one.
     const inForce = effectiveLevel(routineDeps.store, userId, held, at);
+    if (held.id === "wake" && to.data === "commit" && held.commit.method === "photo_challenge") {
+      const refusal = await refuseWithoutWakeConsent(userId, reply);
+      if (refusal) return refusal;
+    }
     try {
       const change = await changeRoutineLevel(
         routineDeps,

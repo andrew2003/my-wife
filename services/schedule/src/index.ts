@@ -15,6 +15,7 @@ export { createMemorySessionStore, type SessionStore } from "./sessions";
 export { createSettingsReader } from "./settings";
 export { createTimetableRows, type TimetableRows } from "./timetable-rows";
 export { createMemoryWakeStore, type WakeStore } from "./wake";
+export { createWakeConsentReader } from "./wake-consent";
 export { createActionItemPublisher } from "./action-items";
 export { createWakePorts, runPhotoGradedConsumer } from "./wake-wiring";
 export { createDrizzleRoutineStores } from "./drizzle-routines";
