@@ -16,6 +16,7 @@ import {
   OnboardingStepSchema,
   SupervisionLevelSchema,
   type ConsentKind,
+  type RoutineLevel,
   GoogleCallbackQuerySchema,
   type SignInErrorCode,
   SETTINGS,
@@ -99,6 +100,7 @@ import {
 } from "./rule-terms";
 import { createSigningLock } from "./signing-lock";
 import { hashToken, newToken, signSession, verifySession } from "./tokens";
+import type { WakeUpLevel } from "./wake-level";
 import { TIME_ZONE_SWITCH_KEY, isValidTimeZone, planTimeZoneChange } from "./time-zone";
 
 export const SERVICE_NAME = "identity";
@@ -121,6 +123,11 @@ export type IdentityDeps = ServiceDeps & {
   exportBaseUrl?: string;
   /** Current consent text version per kind (default 1); raising it asks for consent again. */
   consentTextVersions?: Partial<Record<ConsentKind, number>>;
+  /**
+   * The level of the wake-up routine in force (`schedule`); `wake_photo` stays while it is
+   * `commit`. Rejects when unknown. Without it no user is at `commit`.
+   */
+  wakeUpLevel?: WakeUpLevel;
   /** Real checks owned by other services (linked channel, verified forwarding). */
   checks?: ChecklistChecks;
   /** Whether a signed contract locks the user's signed settings (`rules`). Without it none is. */
@@ -1131,6 +1138,17 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       return fail(reply, 409, "identity.consent_required");
     if (!existing || existing.revokedAt)
       return { ok: true, data: { kind: kind.data, revoked: false } };
+    if (kind.data === "wake_photo" && deps.wakeUpLevel) {
+      let level: RoutineLevel | undefined;
+      try {
+        level = await deps.wakeUpLevel(userId);
+      } catch (err) {
+        // Keeping the consent is the safe side: a committed wake-up needs its photo.
+        req.log.warn({ err }, "wake-up level unavailable");
+        return fail(reply, 503, "identity.wake_level_unavailable");
+      }
+      if (level === "commit") return fail(reply, 409, "identity.consent_required");
+    }
     const at = now().toISOString();
     await consents.save(
       { ...existing, revokedAt: at },
