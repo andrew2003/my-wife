@@ -22,6 +22,7 @@ import {
   WeekPlannedItemSchema,
   type ActionItemReport,
   type EventEnvelope,
+  type EventPayload,
   LeaveRequestSchema,
   StopSessionRequestSchema,
   DayOffParamsSchema,
@@ -1609,10 +1610,13 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       ? { ok: true, data: { released: res.released } }
       : fail(reply, 404, "schedule.challenge_not_found");
   });
+  // In turn with the wake job: both decide `wake_late`, which one wake-up raises once.
+  const gradePhoto = (p: EventPayload<"ai.photo_graded">) =>
+    wakeQueue(() => applyPhotoGrade(wakeDeps, p.challengeId, p.grade));
   /** Internal entry for the bus bridge: `ai.photo_graded`. */
   app.decorate("onPhotoGraded", async (event: EventEnvelope) => {
     const { payload } = event as EventEnvelope<"ai.photo_graded">;
-    await applyPhotoGrade(wakeDeps, payload.challengeId, payload.grade);
+    await gradePhoto(payload);
   });
   app.post("/events/photo-graded", async (req, reply) => {
     const parsed = parseEvent(req.body);
@@ -1622,7 +1626,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const { payload } = parsed.data as EventEnvelope<"ai.photo_graded">;
     return {
       ok: true,
-      data: { result: await applyPhotoGrade(wakeDeps, payload.challengeId, payload.grade) },
+      data: { result: await gradePhoto(payload) },
     };
   });
   app.post("/jobs/session-end", async () => ({
