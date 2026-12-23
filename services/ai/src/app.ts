@@ -25,6 +25,7 @@ import type { Writable } from "node:stream";
 import type { FastifyReply } from "fastify";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { ChatService } from "./chat/chat-service";
+import { TokenMeter } from "./usage";
 import {
   CommandRegistryError,
   CommandService,
@@ -115,6 +116,8 @@ declare module "fastify" {
     /** The wake photo flow, for the event and timer wiring of the deployed service. */
     wakePhotos: WakeService;
     faultSource: FaultSource;
+    /** Wraps a model used outside `createApp` so that it shares the daily token count and cap. */
+    meterProvider: (provider: LlmProvider) => LlmProvider;
   }
 }
 /** Largest accepted photo request body (base64 text), 10 MiB. */
@@ -246,7 +249,17 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     },
     ...(deps.memoryLimits ?? loadMemoryLimits()),
   });
+  // One count for every model call, against the user's `ai.daily_token_cap`.
+  const usage = new TokenMeter({
+    readSettings,
+    publish,
+    now: deps.now,
+    warn: (fields, message) => app.log.warn(fields, message),
+  });
+  app.decorate("meterProvider", (inner: LlmProvider) => usage.meter(inner));
+  const recordUsage = (userId: string, tokens: number) => usage.record(userId, tokens);
   const chat = new ChatService({
+    usage,
     provider,
     publish,
     memory,
@@ -282,7 +295,10 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     validator: deps.keyValidator ?? createKeyValidator(),
     readSettings,
     handoverFacts: deps.handoverFacts,
-    providerFor: deps.providerFor,
+    // The test the user asked for is counted but never refused (docs/decisions.md).
+    providerFor:
+      deps.providerFor &&
+      ((candidate) => usage.meter(deps.providerFor!(candidate), { enforce: false })),
     locale: config.uiLanguage,
     publish,
   });
@@ -413,7 +429,8 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     },
   });
   const remarks = new RemarkService({
-    provider,
+    provider: usage.meter(provider, { enforce: false }),
+    isOverCap: (userId) => usage.overCap(userId),
     readSettings,
     now,
     isDegraded: (userId) => chat.statusOf(userId).degraded,
@@ -435,7 +452,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   const summaries = new SummaryService({
     conversations,
     memories: memoryStore,
-    provider,
+    provider: usage.meter(provider),
     publish,
     readSettings,
     maxLength: deps.summaryMaxLength ?? loadSummaryMaxLength(),
@@ -490,6 +507,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     ring,
     store: deps.challengeStore ?? new InMemoryChallengeStore(),
     vision: deps.visionModel ?? createVisionModel(),
+    recordUsage,
     publish,
     readSettings,
     hasConsent: deps.hasWakePhotoConsent ?? createWakeConsentReader(identityUrl),
@@ -508,8 +526,8 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   app.post("/wake/challenges", async (req, reply) => {
     try {
       const user = userOf(req.headers["x-user-id"]);
-      if (!(await wake.visionAvailable(user))) {
-        // No vision-capable model: a button plus a quick question, no photo.
+      if (!(await wake.visionAvailable(user)) || (await usage.overCap(user))) {
+        // No vision-capable model, or the daily token cap is reached: a button plus a quick question, no photo.
         const q = (key: string) => renderMessage({ key, params: {} }, config.uiLanguage);
         return reply.code(201).send({
           ok: true,
@@ -581,6 +599,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   );
   const evidence = new EvidenceReadService({
     model: deps.evidenceModel ?? new FakeEvidenceReadModel(),
+    recordUsage,
     hasConsent: deps.hasEvidenceConsent ?? createEvidenceConsentReader(identityUrl),
     warn: (fields, message) => app.log.warn(fields, message),
   });
@@ -593,7 +612,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   };
   app.decorate("faultSource", faultSource);
   const faultDrafts = new FaultAnswerDraftService({
-    provider,
+    provider: usage.meter(provider),
     locale: config.uiLanguage,
     faults: faultSource,
   });

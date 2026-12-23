@@ -6,6 +6,8 @@
 import { SETTINGS } from "@my-wife/contracts";
 import type { LlmProvider } from "../keys/key-validator";
 import type { ResolvedKey } from "../keys/key-service";
+import { usageTokens } from "../llm/usage-tokens";
+import { estimateTokens } from "../usage/token-usage";
 import { pickVisionModel } from "../wake/vision-picker";
 import { EVIDENCE_KINDS, type EvidenceReadInput, type EvidenceReadModel } from "./read-model";
 
@@ -173,11 +175,13 @@ export class ProviderEvidenceReadModel implements EvidenceReadModel {
       (await this.o.readSettings(input.userId))["calendar.time_zone"],
     );
     const today = (this.o.now?.() ?? new Date()).toISOString().slice(0, 10);
+    const system = systemPrompt(zone.success ? zone.data : setting.default, today);
+    const userText = `Fault type: ${input.faultType}. Read the attached file.`;
     const request = adapter.request({
       apiKey: key.apiKey,
       model,
-      system: systemPrompt(zone.success ? zone.data : setting.default, today),
-      userText: `Fault type: ${input.faultType}. Read the attached file.`,
+      system,
+      userText,
       mimeType: input.mimeType,
       data: input.file.toString("base64"),
     });
@@ -190,7 +194,9 @@ export class ProviderEvidenceReadModel implements EvidenceReadModel {
       signal: AbortSignal.timeout(this.o.timeoutMs ?? READ_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`provider_status_${res.status}`);
-    const text = adapter.text((await res.json()) as Reply);
+    const reply = (await res.json()) as Reply;
+    const text = adapter.text(reply);
+    input.onUsage?.(usageTokens(reply) ?? estimateTokens(system, userText, String(text ?? "")));
     return typeof text === "string" ? factsFrom(text) : null;
   }
 }

@@ -1,5 +1,6 @@
 import { postModel } from "./post-model";
 import type { LlmProvider, LlmRequest } from "./provider";
+import { usageTokens } from "./usage-tokens";
 
 /** Time limit of a call when the caller names none. */
 const CALL_TIMEOUT_MS = 30_000;
@@ -86,7 +87,12 @@ export function createHttpProvider(
         timeoutMs: options.timeoutMs ?? CALL_TIMEOUT_MS,
         backoffMs: options.backoffMs,
       });
-      return { text: spec.text(reply), toolCalls: [] };
+      const totalTokens = usageTokens(reply);
+      return {
+        text: spec.text(reply),
+        toolCalls: [],
+        ...(totalTokens ? { usage: { totalTokens } } : {}),
+      };
     },
   };
 }

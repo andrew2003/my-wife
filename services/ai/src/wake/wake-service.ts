@@ -48,6 +48,8 @@ export interface WakeServiceOptions {
   failedPhotos: FailedPhotoStore;
   /** Secrets keyring; without one a failing photo cannot be kept encrypted, so it is not kept. */
   ring: Keyring | null;
+  /** Counts the tokens of a grading towards the user's day. */
+  recordUsage?: (userId: string, tokens: number) => Promise<void>;
   /** Whether a vision-capable model is available for the user; without one the flow uses a button. */
   hasVision?: (userId: string) => Promise<boolean>;
   /** Random integer in [0, max); injectable so tests are deterministic. */
@@ -145,18 +147,21 @@ export class WakeService {
       if (challenge.status === "graded") throw new WakeError("already_graded");
       if (now.getTime() > challenge.expiresAt.getTime()) throw new WakeError("expired");
       let grade: PhotoGrade;
+      let tokens = 0;
       try {
         grade = await this.o.vision.grade({
           userId,
           image,
           challengeKey: challenge.messageKey,
           params: challenge.params,
+          onUsage: (used) => (tokens += used),
         });
       } catch {
         // The error text could carry request data; log only the fact.
         this.o.warn?.({ challengeId }, "wake photo grading failed");
         throw new WakeError("grading_failed");
       }
+      await this.o.recordUsage?.(userId, tokens);
       await this.o.publish({
         name: "ai.photo_graded",
         userId,

@@ -55,6 +55,7 @@ export function createModelSwitcher(deps: ModelSwitcherDeps) {
     const ratio = def.schema.safeParse((await deps.readSettings(userId))["ai.handover_pass_ratio"]);
     const result = await runHandoverTest({
       provider: deps.providerFor(input),
+      userId,
       facts,
       locale: deps.locale,
       role: input.role,

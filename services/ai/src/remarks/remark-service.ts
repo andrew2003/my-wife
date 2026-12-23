@@ -30,6 +30,8 @@ export interface RemarkServiceDeps {
   now: () => Date;
   /** True while the user's models are all failing; no call is made then. */
   isDegraded?: (userId: string) => boolean;
+  /** True once the daily token cap is reached; no call is made then. */
+  isOverCap?: (userId: string) => Promise<boolean>;
   /** Overrides `ai.request_timeout_seconds`, mainly for tests. */
   timeoutMs?: number;
   /** The least recently used remark is dropped beyond this size. */
@@ -88,15 +90,22 @@ export class RemarkService {
     }
     const pending = this.inFlight.get(key);
     if (pending) return pending;
-    const run = this.generate(request)
-      .then(async (result) => {
-        const hours = await this.cacheHours(userId);
-        this.store(key, { result, expiresAt: at.getTime() + hours * 3_600_000 });
-        return result;
-      })
-      .finally(() => this.inFlight.delete(key));
+    const run = this.generateAndCache(request, key, at).finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, run);
     return run;
+  }
+
+  private async generateAndCache(
+    request: RemarkRequest,
+    key: string,
+    at: Date,
+  ): Promise<RemarkResult> {
+    // Not cached: the cap lifts at midnight or when the user raises it.
+    if (await this.deps.isOverCap?.(request.userId)) return this.fallback(request.locale);
+    const result = await this.generate(request);
+    const hours = await this.cacheHours(request.userId);
+    this.store(key, { result, expiresAt: at.getTime() + hours * 3_600_000 });
+    return result;
   }
 
   /** Puts the entry last in insertion order, so the first one is the least recently used. */
