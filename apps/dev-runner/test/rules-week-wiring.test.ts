@@ -104,6 +104,15 @@ async function cameraLost(n: number): Promise<Fault> {
       overlapsOutage: false,
     },
   } as EventEnvelope);
+  // The question reaches the user as the ticket opens.
+  await runner.publish({
+    id: `55555555-5555-4555-8555-55555555551${n}`,
+    type: "urgent.sent",
+    userId: USER,
+    occurredAt: clock.toISOString(),
+    schemaVersion: 1,
+    payload: { ticketId: `ticket-${n}`, signalRef: `signal-${n}`, channel: "web" },
+  } as EventEnvelope);
   const opened = (await faults()).filter((f) => !before.has(f.id));
   expect(opened).toHaveLength(1);
   return opened[0]!;

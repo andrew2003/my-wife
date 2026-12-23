@@ -6,6 +6,7 @@ import {
   createFaultService,
   type FaultSettings,
 } from "../src/fault";
+import { askAtOnce } from "./fault-fixtures";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const REASON = "55555555-5555-4555-8555-555555555555";
@@ -19,15 +20,17 @@ function setup(initialGlobal: number) {
   const state = { global: initialGlobal };
   const store = new InMemoryFaultStore();
   let n = 0;
-  const svc = createFaultService({
-    store,
-    newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
-    readSettings: async (): Promise<FaultSettings> => ({
-      ...DEFAULT_FAULT_SETTINGS,
-      weights: { ...DEFAULT_FAULT_SETTINGS.weights, routine_missed: state.global },
+  const svc = askAtOnce(
+    createFaultService({
+      store,
+      newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
+      readSettings: async (): Promise<FaultSettings> => ({
+        ...DEFAULT_FAULT_SETTINGS,
+        weights: { ...DEFAULT_FAULT_SETTINGS.weights, routine_missed: state.global },
+      }),
+      publish: async () => {},
     }),
-    publish: async () => {},
-  });
+  );
   const detect = (over: Partial<Detected>) =>
     svc.onFaultDetected(
       {

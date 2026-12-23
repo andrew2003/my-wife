@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { createFaultService, DEFAULT_FAULT_SETTINGS, InMemoryFaultStore } from "../src/fault";
-import { detected, given, HOUR, iso, MIN, T0 } from "./fault-fixtures";
+import { detected, given, HOUR, iso, MIN, T0, askAtOnce } from "./fault-fixtures";
 
 const USER = "u-settle";
 const DAY = 24 * HOUR;
@@ -14,11 +14,13 @@ const LATE = at(30 * DAY);
 function setup(quotaPerWeek = DEFAULT_FAULT_SETTINGS.quotaPerWeek) {
   const store = new InMemoryFaultStore();
   const events: EventEnvelope[] = [];
-  const svc = createFaultService({
-    store,
-    publish: (e) => void events.push(e),
-    readSettings: async () => ({ ...DEFAULT_FAULT_SETTINGS, quotaPerWeek }),
-  });
+  const svc = askAtOnce(
+    createFaultService({
+      store,
+      publish: (e) => void events.push(e),
+      readSettings: async () => ({ ...DEFAULT_FAULT_SETTINGS, quotaPerWeek }),
+    }),
+  );
   const fault = () => store.list(USER)[0]!;
   /** A reason that is stored but never reached its fault (the process stopped in between). */
   const hold = (givenAt = MIN) =>
@@ -159,6 +161,7 @@ describe("two concurrent answers at the quota limit", () => {
     );
     expect(results.map((r) => r.ok)).toEqual([true, true]);
     expect(fault()).toMatchObject({ status, points, honestReason: true });
-    for (const a of store.audit(USER).slice(1)) expect(a.detail).toMatchObject({ honest: true });
+    // After the opening and the delivery of the question.
+    for (const a of store.audit(USER).slice(2)) expect(a.detail).toMatchObject({ honest: true });
   });
 });

@@ -10,7 +10,7 @@ import {
   createWeeklyPenaltyService,
   InMemoryWeeklyPenaltyStore,
 } from "../src/weekly-fault-penalty";
-import { detected, given, HOUR, iso, MIN, T0 } from "./fault-fixtures";
+import { detected, given, HOUR, iso, MIN, T0, askAtOnce } from "./fault-fixtures";
 
 const USER = "u-late";
 const FULL = DEFAULT_FAULT_SETTINGS.weights.camera_off;
@@ -23,20 +23,22 @@ function setup(options: { quotaPerWeek?: number } = {}) {
   const asked: Date[] = [];
   /** What the bus still holds: events published to `rules` and not yet consumed. */
   const bus = { queued: [] as EventEnvelope[], down: false };
-  const svc = createFaultService({
-    store,
-    publish: (e) => void events.push(e),
-    readSettings: async () => ({
-      ...DEFAULT_FAULT_SETTINGS,
-      quotaPerWeek: options.quotaPerWeek ?? DEFAULT_FAULT_SETTINGS.quotaPerWeek,
+  const svc = askAtOnce(
+    createFaultService({
+      store,
+      publish: (e) => void events.push(e),
+      readSettings: async () => ({
+        ...DEFAULT_FAULT_SETTINGS,
+        quotaPerWeek: options.quotaPerWeek ?? DEFAULT_FAULT_SETTINGS.quotaPerWeek,
+      }),
+      reasonsConsumedUpTo: async (upTo) => {
+        asked.push(upTo);
+        if (bus.down) throw new Error("bus down");
+        return bus.queued.every((e) => Date.parse(e.occurredAt) > upTo.getTime());
+      },
+      onConsumptionCheckError: (err) => void errors.push(err),
     }),
-    reasonsConsumedUpTo: async (upTo) => {
-      asked.push(upTo);
-      if (bus.down) throw new Error("bus down");
-      return bus.queued.every((e) => Date.parse(e.occurredAt) > upTo.getTime());
-    },
-    onConsumptionCheckError: (err) => void errors.push(err),
-  });
+  );
   const fault = () => store.list(USER)[0]!;
   const deadline = () => Date.parse(fault().faultDeadline) - T0.getTime();
   const at = (ms: number) => new Date(T0.getTime() + ms);

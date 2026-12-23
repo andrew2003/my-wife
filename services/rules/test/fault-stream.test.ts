@@ -86,4 +86,44 @@ describe.skipIf(!url)("fault events from monitor (NATS JetStream)", () => {
       signalEnd: ENDED_AT,
     });
   });
+
+  it("starts the silence limit at the delivery monitor publishes (ADR 0147)", async () => {
+    nats ??= await connectNats(url!, "rules-test");
+    const faultStore = new InMemoryFaultStore();
+    const app = await createApp(config, { faultStore, now: () => new Date(AT) });
+    const consumer = await startFaultConsumer({
+      nats,
+      prefix,
+      app,
+      log: { warn: () => {}, error: () => {} },
+    });
+    nats.publish(
+      subject(prefix, "fault.detected"),
+      envelope("e4", "fault.detected", {
+        signalRef: "no_face-s2",
+        type: "no_face",
+        occurredAt: AT,
+        reason: "none",
+        reasonRef: null,
+        reasonKind: null,
+        overlapsOutage: false,
+      }),
+    );
+    nats.publish(
+      subject(prefix, "urgent.sent"),
+      envelope("e5", "urgent.sent", {
+        ticketId: "66666666-6666-4666-8666-666666666666",
+        signalRef: "no_face-s2",
+        channel: "web",
+      }),
+    );
+    const deadline = Date.now() + 8_000;
+    const asked = () => faultStore.findBySignal(USER, "no_face-s2")?.askedAt;
+    while (!asked() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    await consumer.stop();
+    await app.close();
+    expect(asked()).toBe(AT);
+  });
 });

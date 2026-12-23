@@ -3,7 +3,7 @@ import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 import { createApp } from "../src/app";
 import { userWeekOf } from "../src/user-week";
 import { createUserSettingsReaders } from "../src/user-settings";
-import { config, detected } from "./fault-fixtures";
+import { config, detected, sentFor } from "./fault-fixtures";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const WEEK_ID = "aaaaaaaa-aaaa-4aaa-8aaa-000000000001";
@@ -46,15 +46,13 @@ async function setup(change: Change, deps: Parameters<typeof createApp>[1] = {})
   const open = async (signal: string, occurredAt: string) => {
     clock.now = new Date(occurredAt);
     const payload = detected(USER, signal, 0);
-    await app.inject({
-      method: "POST",
-      url: "/events/fault-detected",
-      payload: {
-        ...payload,
-        occurredAt,
-        payload: { ...(payload.payload as EventPayload<"fault.detected">), occurredAt },
-      },
-    });
+    const event: EventEnvelope = {
+      ...payload,
+      occurredAt,
+      payload: { ...(payload.payload as EventPayload<"fault.detected">), occurredAt },
+    } as EventEnvelope;
+    await app.inject({ method: "POST", url: "/events/fault-detected", payload: event });
+    await app.inject({ method: "POST", url: "/events/urgent-sent", payload: sentFor(event) });
     const list = (await app.inject({ url: "/faults?limit=100", headers })).json();
     return list.data.faults.find((f: { occurredAt: string }) => f.occurredAt === occurredAt);
   };
