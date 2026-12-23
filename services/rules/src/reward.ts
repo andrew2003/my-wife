@@ -31,12 +31,15 @@ export type RewardSettings = {
   unlockAmountVnd: number;
   /** Where the reward goes: a `want` category id, or null for the penalty fund. */
   categoryId: string | null;
+  /** `fault.clean_week_clears_points`; the registry default when absent. */
+  cleanWeekClearsPoints?: boolean;
 };
 
 export const DEFAULT_REWARD_SETTINGS: RewardSettings = {
   cleanStreakDays: SETTINGS["reward.clean_streak_days"].default,
   unlockAmountVnd: SETTINGS["reward.unlock_amount_vnd"].default,
   categoryId: null,
+  cleanWeekClearsPoints: SETTINGS["fault.clean_week_clears_points"].default,
 };
 
 /**
@@ -60,6 +63,32 @@ export function evaluateReward(input: {
   return { unlock: false, cleanWeeks: weeks };
 }
 
+/**
+ * Pure rule (spec 12 section 3, rule 5) for the accumulated fault points after one judged week: a
+ * clean week clears what earlier weeks left, when the setting says so; any other week adds its
+ * own points. The balance is informational: weekly penalties count each week's faults only.
+ */
+export function clearPoints(input: {
+  priorPoints: number;
+  weekPoints: number;
+  clean: boolean;
+  clearsOnCleanWeek: boolean;
+}): { cleared: number; after: number } {
+  const total = input.priorPoints + input.weekPoints;
+  const cleared = input.clean && input.clearsOnCleanWeek ? total : 0;
+  return { cleared, after: total - cleared };
+}
+
+/** One state of the accumulated points after a week. */
+export type PointBalance = {
+  at: string;
+  /** The event that led to this state. */
+  sourceEventId: string;
+  before: number;
+  cleared: number;
+  after: number;
+};
+
 export type RewardWeekRecord = {
   weekId: string;
   firstDay: string;
@@ -71,6 +100,10 @@ export type RewardWeekRecord = {
   unlocked: boolean;
   /** Clean weeks in the running streak after this week. */
   cleanWeeks: number;
+  /** Counting fault points of the week. Absent on weeks judged before the balance was kept. */
+  weekPoints?: number;
+  /** Audit trail of the accumulated points after this week; the last entry is current. */
+  pointLedger?: readonly PointBalance[];
   /** Audit trail: each later change of the judgement, with what it was before. */
   rejudgments?: readonly {
     at: string;
@@ -300,6 +333,45 @@ export function rejudgeWeeks(input: {
   return [...changed].sort((a, b) => a - b).map((i) => next[i]!);
 }
 
+/**
+ * Pure rule: the accumulated points of the stored weeks, counted in week order so that a week
+ * judged late takes its place. Weeks judged before the balance was kept hold no points. Returns
+ * only the weeks whose balance changes, each with a new audit entry; a repeat returns none.
+ */
+export function rebalancePoints(input: {
+  records: readonly RewardWeekRecord[];
+  sourceEventId: string;
+  at: Date;
+}): RewardWeekRecord[] {
+  let priorPoints = 0;
+  const changed: RewardWeekRecord[] = [];
+  for (const record of oldestFirst(input.records)) {
+    // A week without points and without an entry has nothing to keep current.
+    if (record.weekPoints === undefined && !record.pointLedger && priorPoints === 0) continue;
+    const { cleared, after } = clearPoints({
+      priorPoints,
+      weekPoints: record.weekPoints ?? 0,
+      clean: record.clean,
+      clearsOnCleanWeek:
+        record.settingsSnapshot.cleanWeekClearsPoints ??
+        SETTINGS["fault.clean_week_clears_points"].default,
+    });
+    const last = record.pointLedger?.at(-1);
+    if (last?.before !== priorPoints || last.cleared !== cleared || last.after !== after) {
+      const entry = {
+        at: input.at.toISOString(),
+        sourceEventId: input.sourceEventId,
+        before: priorPoints,
+        cleared,
+        after,
+      };
+      changed.push({ ...record, pointLedger: [...(record.pointLedger ?? []), entry] });
+    }
+    priorPoints = after;
+  }
+  return changed;
+}
+
 /** The unlocked weeks, newest first, each with the days of the streak that earned it. */
 export function listUnlockedRewards(records: readonly RewardWeekRecord[]) {
   const sorted = oldestFirst(records);
@@ -380,6 +452,13 @@ export function createRewardService(deps: RewardServiceDeps) {
     }
   }
 
+  /** Brings the stored point balances up to date; safe to repeat. */
+  async function settlePoints(userId: string, sourceEventId: string, now: Date) {
+    const records = await deps.store.list(userId);
+    const changed = rebalancePoints({ records, sourceEventId, at: now });
+    if (changed.length > 0) await deps.store.rewrite(userId, changed);
+  }
+
   return {
     /**
      * Consumes `week.closed`: once every fault of the week is `final`, a week with no counting
@@ -438,6 +517,7 @@ export function createRewardService(deps: RewardServiceDeps) {
           at: now,
         });
         if (changed.length > 0) await deps.store.rewrite(userId, changed);
+        await settlePoints(userId, sourceEventId, now);
         return { rejudged: changed.length };
       });
     },
@@ -449,6 +529,7 @@ export function createRewardService(deps: RewardServiceDeps) {
       const p = event.payload as EventPayload<"week.closed">;
       const existing = await deps.store.find(userId, p.weekId);
       if (existing) {
+        await settlePoints(userId, event.id, now);
         await publishOwed(userId, existing);
         return {
           weekId: p.weekId,
@@ -474,9 +555,8 @@ export function createRewardService(deps: RewardServiceDeps) {
       ) {
         return { weekId: p.weekId, clean: false, unlocked: false, duplicate: false, waiting: true };
       }
-      const faultIdsConsidered = inWeek
-        .filter((f) => countsTowardWeek(f) && f.points > 0)
-        .map((f) => f.id);
+      const counted = inWeek.filter((f) => countsTowardWeek(f) && f.points > 0);
+      const faultIdsConsidered = counted.map((f) => f.id);
       const specialPeriodIds = overlappingSpecialPeriods(
         from,
         to,
@@ -514,10 +594,12 @@ export function createRewardService(deps: RewardServiceDeps) {
         cleanWeeks,
         settingsSnapshot: { ...settings },
         faultIdsConsidered,
+        weekPoints: counted.reduce((sum, f) => sum + f.points, 0),
         event: rewardEvent,
         published: false,
       };
       const inserted = await deps.store.insertOnce(userId, record);
+      await settlePoints(userId, event.id, now);
       await publishOwed(userId, (await deps.store.find(userId, p.weekId))!);
       return { weekId: p.weekId, clean, unlocked: unlock, duplicate: !inserted, waiting: false };
     }
