@@ -117,7 +117,7 @@ describe("criterion 1: summary per closed week", () => {
       expect.objectContaining({
         weekIndex: 2,
         firstDay: "2026-03-09",
-        plannedVnd: 150_000, // 50,000 (after the deduction) + 100,000
+        plannedVnd: 200_000, // the original limits, not reduced by the 50,000 deduction
         spentVnd: 50_000,
         overLimitVnd: 0,
         penaltyVnd: 0,
@@ -154,7 +154,7 @@ describe("criterion 1: summary per cycle", () => {
         weeksClosed: 2,
         cleanWeeks: 2,
         weeks: 4,
-        plannedVnd: 350_000,
+        plannedVnd: 400_000,
         spentVnd: 200_000,
         overLimitVnd: 50_000,
         penaltyVnd: 50_000,
@@ -162,7 +162,7 @@ describe("criterion 1: summary per cycle", () => {
         faultPenaltyVnd: 0,
         categories: [
           expect.objectContaining({ name: s.other.name, limitVnd: 200_000, spentVnd: 20_000 }),
-          expect.objectContaining({ name: s.gt.name, limitVnd: 150_000, spentVnd: 180_000 }),
+          expect.objectContaining({ name: s.gt.name, limitVnd: 200_000, spentVnd: 180_000 }),
         ],
       },
     ]);
@@ -179,6 +179,59 @@ describe("criterion 1: summary per cycle", () => {
   it("is empty before any week closed", async () => {
     const s = await seeded();
     expect(buildHistory(s.store.get("u1")!, 1000).cycles).toEqual([]);
+  });
+});
+
+describe("MW-660: a closed cycle shows the limits before over-limit deductions", () => {
+  // Weekly limit of GT and of the other category: 100,000 each.
+  it.each([
+    { name: "deduction below the weekly limit", spentWeek1: 150_000, deductionVnd: 50_000 },
+    { name: "deduction of the whole weekly limit", spentWeek1: 200_000, deductionVnd: 100_000 },
+    { name: "deduction above the weekly limit", spentWeek1: 350_000, deductionVnd: 250_000 },
+  ])("$name", async ({ spentWeek1, deductionVnd }) => {
+    const s = await seeded();
+    await s.book("GT", spentWeek1, "2026-03-03T10:00:00Z");
+    await s.close(1, "2026-03-02");
+    await s.close(2, "2026-03-09");
+    s.record.cycle.state = "closed";
+    const record = s.store.get("u1")!;
+    expect(record.limitAdjustments).toEqual([{ categoryId: s.gt.id, weekIndex: 2, deductionVnd }]);
+
+    const { weeks, cycles } = buildHistory(record, 1000);
+
+    expect(cycles[0]).toMatchObject({
+      plannedVnd: 400_000,
+      spentVnd: spentWeek1,
+      penaltyVnd: deductionVnd,
+    });
+    expect(cycles[0]!.categories.find((c) => c.categoryId === s.gt.id)!.limitVnd).toBe(200_000);
+    expect(weeks[0]).toMatchObject({ weekIndex: 2, plannedVnd: 200_000 });
+    expect(weeks[0]!.categories.find((c) => c.categoryId === s.gt.id)!.limitVnd).toBe(100_000);
+  });
+
+  it("ignores a deduction carried into the first week from the cycle before", async () => {
+    const s = await history();
+    const record = s.store.get("u1")!;
+    record.limitAdjustments.push({ categoryId: s.gt.id, weekIndex: 1, deductionVnd: 40_000 });
+
+    const { weeks, cycles } = buildHistory(record, 1000);
+
+    expect(weeks[1]).toMatchObject({ weekIndex: 1, plannedVnd: 200_000 });
+    expect(cycles[0]!.plannedVnd).toBe(400_000);
+  });
+
+  it.each(["cycles", "export"])("/budget/history/%s answers the original limits", async (kind) => {
+    const s = await history();
+    const a = await createApp(config, { store: s.store, now: () => CLOSE });
+    const res = await a.inject({ method: "GET", url: `/budget/history/${kind}`, headers });
+    const { data } = res.json();
+    const cycle = kind === "export" ? data.cycles[0] : data.items[0];
+    expect(cycle).toMatchObject({
+      plannedVnd: 400_000,
+      spentVnd: 200_000,
+      overLimitVnd: 50_000,
+      penaltyVnd: 50_000,
+    });
   });
 });
 
