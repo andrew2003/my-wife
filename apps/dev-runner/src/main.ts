@@ -26,6 +26,7 @@ import {
   createMemorySessionStore,
   createMemoryWakeStore,
   createTimetableRows,
+  startScheduledJobs,
   type ScheduleDemoStores,
 } from "@my-wife/schedule";
 import { connectNats } from "@my-wife/service-kit";
@@ -265,14 +266,10 @@ for (const event of seededAsks) {
     () => runner.publish(narrowDemoQuestion(event)),
   );
 }
-// As in schedule's main.ts: an ended work session is announced, which also ends its monitoring.
-const sessionEndTimer = setInterval(() => {
-  runner
-    .runSessionJob(now())
-    .catch((err: unknown) =>
-      console.error(JSON.stringify({ msg: "session end failed", error: String(err) })),
-    );
-}, 5_000);
+// The timers of schedule's main.ts, on the demo's clock: session ends, routine reminders and
+// misses, day end, week boundary and the rest (MW-667).
+// Unlike a deployment, no `checkinsHeldSince`: a restart drops the routines with the check-ins.
+const stopScheduledJobs = startScheduledJobs(runner.scheduleJobs, now);
 // As in monitor's main.ts; monitor runs on the real clock here unless the simulated one runs.
 const monitorJobs = startMonitorJobs(runner.monitorJobs, {
   now: demoClock.mode === "shifted" ? now : () => new Date(),
@@ -369,7 +366,7 @@ console.log(
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(cycleCloseTimer);
-    clearInterval(sessionEndTimer);
+    stopScheduledJobs();
     monitorJobs.stop();
     void Promise.resolve(unknownDeadlines?.stop())
       .then(() => Promise.all([runner.stop(), demoLogin?.stop(), demoFakes?.stop()]))
