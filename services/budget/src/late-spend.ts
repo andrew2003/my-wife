@@ -125,7 +125,7 @@ function lateExceptions(
   record: SampleBudgetRecord,
   view: SampleBudgetRecord,
   categoryIds: ReadonlySet<string>,
-  options: LateSpendOptions,
+  options: Pick<LateSpendOptions, "exceptionQuota">,
 ) {
   const cycleId = view.cycle.id;
   const claims = record.exceptionClaims.filter((c) => c.cycleId === cycleId);
@@ -174,6 +174,25 @@ function lateExceptions(
   };
 
   return { fund, apply };
+}
+
+/**
+ * Mutates the exception claims of `record` and returns the recomputed closed weeks of the running
+ * cycle after a category correction. What the correction adds to the excess of a claimed category
+ * is funded like late spending; the caller stores the weeks in the same step.
+ */
+export function recomputeCorrectedWeeks(
+  record: SampleBudgetRecord,
+  categoryIds: ReadonlySet<string>,
+  fromWeek: number,
+  transactionId: string,
+  options: LateSpendOptions,
+  at: Date,
+) {
+  const exceptions = lateExceptions(record, record, categoryIds, options);
+  const weeks = recomputeClosedWeeks(record, fromWeek, { ...options, fund: exceptions.fund });
+  exceptions.apply(transactionId, at);
+  return weeks;
 }
 
 /**

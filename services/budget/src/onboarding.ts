@@ -312,6 +312,10 @@ export type FundingSourceLeg = Pick<
   "bankTransactionRef" | "bankAccountId" | "occurredAt"
 >;
 
+/** Recomputed closed weeks, or how to compute them from the record being written. */
+export type WeekRecomputation =
+  readonly WeekRecompute[] | ((record: SampleBudgetRecord) => readonly WeekRecompute[]);
+
 /** Persistence port. A Postgres store must enforce one sample draft per user by unique key. */
 export interface SampleBudgetStore {
   find(userId: string): Promise<SampleBudgetRecord | undefined>;
@@ -617,12 +621,13 @@ export interface SampleBudgetStore {
   >;
   /**
    * Atomically replaces the overspends, deductions and debts of recomputed closed weeks, with one
-   * audit record per week. A week that is not closed is skipped.
+   * audit record per week. A week that is not closed is skipped. `weeks` is computed from the
+   * record inside the same step, so what it funds from the contingency fund is stored with them.
    */
   applyWeekRecompute(
     userId: string,
     cycleId: string,
-    weeks: readonly WeekRecompute[],
+    weeks: WeekRecomputation,
     at: Date,
     cause: { transactionId: string; fromCategoryId: string; toCategoryId: string },
   ): Promise<void>;
@@ -1689,13 +1694,13 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   async applyWeekRecompute(
     userId: string,
     cycleId: string,
-    weeks: readonly WeekRecompute[],
+    weeks: WeekRecomputation,
     at: Date,
     cause: { transactionId: string; fromCategoryId: string; toCategoryId: string },
   ) {
     const r = this.records.get(userId);
     if (!r || r.cycle.id !== cycleId) return;
-    for (const w of weeks) {
+    for (const w of typeof weeks === "function" ? weeks(r) : weeks) {
       if (!r.closedWeeks.some((c) => c.cycleId === cycleId && c.weekIndex === w.weekIndex)) {
         continue;
       }
