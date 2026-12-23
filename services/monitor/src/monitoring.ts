@@ -1488,6 +1488,7 @@ export async function findOpenTicket(
 
 async function sendUrgentOnce(
   deps: MonitorDeps,
+  signalRef: string,
   msg: UrgentMessage,
   channel: "web" | "chat",
   now: Date,
@@ -1515,6 +1516,7 @@ async function sendUrgentOnce(
   await deps.publish(
     envelope(now, `urgent-sent-${msg.ticketId}-${channel}`, "urgent.sent", msg.userId, {
       ticketId: msg.ticketId,
+      signalRef,
       channel,
     }),
   );
@@ -1601,14 +1603,14 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         const minGap = await positiveSetting(deps, t.userId, "monitor.urgent_min_gap_minutes");
         const prev = lastSent.get(t.userId);
         if (prev !== undefined && now.getTime() - prev < minGap * 60 * SECOND_MS) continue;
-        if (await sendUrgentOnce(deps, msg, "web", now)) {
+        if (await sendUrgentOnce(deps, t.signalRef, msg, "web", now)) {
           lastSent.set(t.userId, now.getTime());
         } else failed.push(t.id);
         continue;
       }
       const chatAfter = await positiveSetting(deps, t.userId, "monitor.urgent_chat_after_seconds");
       if (t.state === "open" && age >= chatAfter * SECOND_MS) {
-        if (await sendUrgentOnce(deps, msg, "chat", now)) {
+        if (await sendUrgentOnce(deps, t.signalRef, msg, "chat", now)) {
           t.state = "escalated";
           t.escalatedAt = now.toISOString();
           deps.state.tickets.save(t);

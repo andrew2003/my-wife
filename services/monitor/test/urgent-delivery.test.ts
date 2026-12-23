@@ -196,3 +196,77 @@ describe("monitor in production", () => {
     expect(await sender({})).toBe("http://localhost:4008/internal/messages");
   });
 });
+
+// Issue 1610: `rules` starts the silence limit when it hears of the delivery.
+describe("the delivery report", () => {
+  const GAP_MS = SETTINGS["monitor.urgent_min_gap_minutes"].default * 60;
+
+  it("names the signal of the ticket, and waits while the minimum gap holds the message", async () => {
+    let now = new Date(T0);
+    const events: EventEnvelope[] = [];
+    const app = await createApp(config, {
+      now: () => now,
+      publish: (e) => void events.push(e),
+      // A silence limit long enough for a held message to be sent after the gap.
+      readSettings: async () => ({ "monitor.urgent_silent_fault_after_seconds": 2 * GAP_MS }),
+      sendUrgent: createUrgentSender("http://notify:4008", fakeNotify().fetch),
+    });
+    const at = (sec: number) => (now = new Date(T0 + sec * 1000));
+    for (const user of ["d1", "d2"]) {
+      await app.inject({
+        method: "POST",
+        url: "/sessions/start",
+        headers: { "x-user-id": "u1" },
+        payload: { taskId: null, profile: "camera", deviceId: user },
+      });
+      await app.runGapCheck(at((now.getTime() - T0) / 1000 + GAP));
+      await app.inject({
+        method: "POST",
+        url: `/sessions/${app.monitorState.tickets.all().at(-1)!.sessionId}/end`,
+        headers: { "x-user-id": "u1" },
+      });
+    }
+    const [first, second] = app.monitorState.tickets.all();
+    const reports = () =>
+      events.flatMap((e) =>
+        e.type === "urgent.sent" ? [{ ...(e.payload as object), at: e.occurredAt }] : [],
+      );
+
+    const sentAt = at(2 * GAP).toISOString();
+    await app.runUrgentJob(now);
+    expect(reports()).toEqual([
+      { ticketId: first!.id, signalRef: first!.signalRef, channel: "web", at: sentAt },
+    ]);
+
+    const heldUntil = at(2 * GAP + GAP_MS).toISOString();
+    await app.runUrgentJob(now);
+    expect(reports()).toContainEqual({
+      ticketId: second!.id,
+      signalRef: second!.signalRef,
+      channel: "web",
+      at: heldUntil,
+    });
+  });
+
+  it("is stored in the stream of the fault events", async () => {
+    const stored: string[] = [];
+    const core: string[] = [];
+    const deps = createProductionDeps({
+      nats: {
+        publish: (to: string) => void core.push(to),
+        jetstream: () => ({ publish: async (to: string) => void stored.push(to) }),
+      } as unknown as Parameters<typeof createProductionDeps>[0]["nats"],
+      prefix: "p",
+      env: {},
+    });
+    await deps.publish!({
+      id: "urgent-sent-t1-web",
+      type: "urgent.sent",
+      userId: "u1",
+      occurredAt: new Date(T0).toISOString(),
+      schemaVersion: 1,
+      payload: { ticketId: "t1", signalRef: "s1", channel: "web" },
+    } as EventEnvelope);
+    expect({ stored, core }).toEqual({ stored: ["p.urgent.sent"], core: [] });
+  });
+});
