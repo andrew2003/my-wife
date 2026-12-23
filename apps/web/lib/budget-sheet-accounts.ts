@@ -311,13 +311,12 @@ export const awaitsFunding = (cycle: CycleOfRows, rows: readonly FundingAccount[
   (cycle.state === "awaiting_funds" || (cycle.state === "draft" && !!cycle.signedAt)) &&
   pendingTransfer(rows);
 
-/** Whether the last row of a cycle waiting for money has just been funded, which opens it. */
-export const lastRowFunded = (
-  cycle: CycleOfRows,
-  before: readonly FundingAccount[],
-  after: readonly FundingAccount[],
-): boolean =>
-  cycle.state === "awaiting_funds" && pendingTransfer(before) && !pendingTransfer(after);
+/**
+ * Whether the sheet has to be read again: every row of a cycle waiting for money is funded, so
+ * the cycle is about to open, which can move its first day.
+ */
+export const rereadsSheet = (cycle: CycleOfRows, rows: readonly FundingAccount[]): boolean =>
+  cycle.state === "awaiting_funds" && rows.length > 0 && !pendingTransfer(rows);
 
 type Typed = Partial<AccountFields> | undefined;
 const orNone = (typed: Partial<AccountFields>): Typed =>

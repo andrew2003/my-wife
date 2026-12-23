@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   categoryLines,
   createWriteQueue,
+  keepsSheet,
   messagesAfter,
   readSheet,
   sheetPageUrl,
@@ -53,10 +54,20 @@ export function BudgetSheetScreen({
   /** The data last read for each cycle: what a write of that cycle was made from. */
   const known = useRef<Record<CycleKey, SheetData | null>>({ current: null, next: null });
 
-  const read = useCallback(async (which: CycleKey) => {
-    const seq = ++readSeq.current;
+  /** Reads under way that are not in the background. */
+  const reading = useRef(0);
+  /** The sheet the last background read showed. */
+  const fromBackground = useRef<SheetData | null>(null);
+
+  const read = useCallback(async (which: CycleKey, background = false) => {
+    // A background read never takes over from another read, before or after it starts.
+    if (background && reading.current > 0) return;
+    const seq = background ? readSeq.current : ++readSeq.current;
+    if (!background) reading.current++;
     const { now, shown, problems: checks } = await readSheet(which);
-    if (seq !== readSeq.current) return;
+    if (!background) reading.current--;
+    if (seq !== readSeq.current || keepsSheet(background, known.current[which], shown)) return;
+    if (background && shown.status === "ready") fromBackground.current = shown.data;
     if (now.status === "ready") {
       setCurrent({ firstDay: now.data.cycle.firstDay, weeks: now.data.cycle.weeks });
     }
@@ -138,6 +149,7 @@ export function BudgetSheetScreen({
     tab,
     sheet: readySheet,
     reread: read,
+    background: data !== null && data === fromBackground.current,
     write,
     openRows,
     setOpenRows,

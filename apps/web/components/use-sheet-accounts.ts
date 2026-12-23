@@ -11,10 +11,10 @@ import {
   editAccount,
   fieldErrorKey,
   fieldsOf,
-  lastRowFunded,
   loadAccountData,
   NEW_FIELDS,
   nextLoaded,
+  rereadsSheet,
   saveAccount,
   testAccount,
   unsaved,
@@ -40,8 +40,10 @@ export function useSheetAccounts(deps: {
   cycle: CycleKey;
   tab: SheetTab;
   sheet: SheetData | null;
-  /** Reads the sheet again, as after a write. */
-  reread: (cycle: CycleKey) => Promise<void>;
+  /** Reads the sheet again; in the background it changes nothing until the state does. */
+  reread: (cycle: CycleKey, background: boolean) => Promise<void>;
+  /** Whether `sheet` came from such a read. */
+  background: boolean;
   write: (field: string, send: () => Promise<WriteOutcome>) => unknown;
   openRows: ReadonlySet<string>;
   setOpenRows: (update: (prev: ReadonlySet<string>) => ReadonlySet<string>) => void;
@@ -83,18 +85,8 @@ export function useSheetAccounts(deps: {
         if (name) {
           latest.current.setNote({ key: "budget.sheet.accounts.note.test_read", params: { name } });
         }
-        const { cycle: viewed, sheet: shown, reread } = latest.current;
-        // The receipt for the last row opens the cycle, which can move its first day.
-        const opened =
-          poll &&
-          which === viewed &&
-          shown !== null &&
-          next !== null &&
-          data.current !== null &&
-          lastRowFunded(shown.cycle, data.current.funding, next.funding);
         if (next) data.current = next;
         setLoaded((prev) => nextLoaded(prev, which, next, poll));
-        if (opened) void reread(which);
       },
     ),
   );
@@ -105,22 +97,26 @@ export function useSheetAccounts(deps: {
 
   // The sheet is read first: a next cycle without its draft has no transfers to read.
   useEffect(() => {
-    if (active && sheet) void reload();
+    // A background read of the sheet must not cost the rows on screen when this one fails.
+    if (active && sheet) void reload(latest.current.background);
   }, [active, reload, sheet]);
 
   const current = loaded?.cycle === cycle ? loaded.data : null;
   const waiting = current ? awaitsMail(current.settings, current.accounts) : false;
-  const funding =
-    tab === "transfers" && sheet && current ? awaitsFunding(sheet.cycle, current.funding) : false;
-  const polling = waiting || funding;
+  const transfers = tab === "transfers" && sheet && current;
+  const funding = transfers ? awaitsFunding(sheet.cycle, current.funding) : false;
+  const opening = transfers ? rereadsSheet(sheet.cycle, current.funding) : false;
+  const polling = waiting || funding || opening;
   useEffect(() => {
     if (!active || !polling) return;
     // A poll never takes over from a read under way, such as the one after a write.
     const timer = setInterval(() => {
-      if (!reader.busy()) void reload(true);
+      if (reader.busy()) return;
+      if (opening) void latest.current.reread(cycle, true);
+      void reload(true);
     }, POLL_SECONDS * 1000);
     return () => clearInterval(timer);
-  }, [active, polling, reader, reload]);
+  }, [active, polling, opening, cycle, reader, reload]);
 
   const storedOf = (id: string) => data.current?.accounts.find((a) => a.id === id);
   const draftOf = (key: string) => drafts.current.find((d) => d.key === key);

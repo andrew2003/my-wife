@@ -33,9 +33,9 @@ import {
   NEW_FIELDS,
   saveAccount,
   testAccount,
-  lastRowFunded,
+  rereadsSheet,
 } from "../lib/budget-sheet-accounts";
-import { messagesAfter, type SheetData } from "../lib/budget-sheet";
+import { keepsSheet, messagesAfter, type SheetData } from "../lib/budget-sheet";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -352,18 +352,41 @@ describe("waiting for a transfer receipt", () => {
   });
 
   it.each([
-    ["last row funded", "awaiting_funds", [pendingRow], [fundedRow], true],
-    [
-      "one row still pending",
-      "awaiting_funds",
-      [pendingRow, pendingRow],
-      [fundedRow, pendingRow],
-      false,
-    ],
-    ["nothing was pending", "awaiting_funds", [fundedRow], [fundedRow], false],
-    ["signed next cycle", "draft", [pendingRow], [fundedRow], false],
-  ] as const)("reads the sheet again: %s", (_name, state, before, after, expected) => {
-    expect(lastRowFunded({ state }, before, after)).toBe(expected);
+    ["every row funded", "awaiting_funds", [fundedRow, fundedRow], true],
+    ["only zero-amount rows left", "awaiting_funds", [fundedRow, fundingRow(0, false)], true],
+    ["one row still pending", "awaiting_funds", [fundedRow, pendingRow], false],
+    ["no rows", "awaiting_funds", [], false],
+    ["signed draft", "draft", [fundedRow], false],
+    ["unsigned draft", "draft", [fundedRow], false],
+    ["running", "running", [fundedRow], false],
+    ["closing", "closing", [fundedRow], false],
+    ["closed", "closed", [fundedRow], false],
+  ] as const)("reads the sheet again: %s", (name, state, rows, expected) => {
+    const signed = name === "signed draft" ? { signedAt } : {};
+    expect(rereadsSheet({ state, ...signed }, rows)).toBe(expected);
+  });
+});
+
+describe("a background read of the sheet", () => {
+  const waiting: SheetData = { ...sheet, cycle: { ...sheet.cycle, state: "awaiting_funds" } };
+  const running: SheetData = { ...sheet, cycle: { ...sheet.cycle, state: "running" } };
+  const ready = (data: SheetData) => ({ status: "ready", data }) as const;
+
+  it.each([
+    ["failed", true, { status: "error" }, true],
+    ["found no cycle", true, { status: "empty" }, true],
+    ["found no next draft", true, { status: "no_next" }, true],
+    ["found the same state", true, ready(waiting), true],
+    ["found the cycle opened", true, ready(running), false],
+  ] as const)("keeps the shown sheet when it %s", (_name, background, result, expected) => {
+    expect(keepsSheet(background, waiting, result)).toBe(expected);
+  });
+
+  it.each([
+    ["a failure", { status: "error" }],
+    ["the same state", ready(waiting)],
+  ] as const)("a read after a write applies %s", (_name, result) => {
+    expect(keepsSheet(false, waiting, result)).toBe(false);
   });
 });
 
