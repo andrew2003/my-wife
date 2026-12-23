@@ -1,6 +1,6 @@
 # ADR 0032: Action items and the digest rule
 
-Status: accepted (2026-12-15). Implements issue #622 (MW-224); spec `docs/spec/31-notify.md`, section 4.
+Status: accepted (2026-12-15). Implements issue #622 (MW-224); spec `docs/spec/31-notify.md`, section 4. Amended by ADR 0142 (kinds that `notify` collects itself).
 
 ## Context
 

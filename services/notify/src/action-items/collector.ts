@@ -22,6 +22,8 @@ export interface ActionItemSources {
   /** Read per request, so a service that starts later can be named. */
   rulesUrl: () => string;
   fetch?: typeof fetch;
+  /** How long `GET /action-items` waits before it answers with the stored list. */
+  deadlineMs?: number;
 }
 
 export interface ActionItemCollectorDeps extends ActionItemSources {
@@ -32,6 +34,23 @@ export interface ActionItemCollectorDeps extends ActionItemSources {
   timeZoneOf: (userId: string) => Promise<string | undefined>;
   log: { warn: (details: object, message: string) => void };
 }
+
+/**
+ * Waits for a collection at most `ms`; it goes on in the background and what is stored is used
+ * meanwhile.
+ */
+export async function withDeadline(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+  try {
+    await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The longest a reader or a digest waits for a collection; a technical limit. */
+export const COLLECTION_DEADLINE_MS = 3_000;
 
 /** The active accounts, from identity's internal route. */
 export async function readActiveUserIds(
@@ -157,13 +176,24 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
     }
   };
 
-  return {
-    /** Brings every collected kind of the user up to date; never throws. */
-    refresh: (userId: string) =>
-      serialized(userId, async () => {
+  /** A refresh asked for but not started yet; later callers share it instead of queueing more. */
+  const waiting = new Map<string, Promise<void>>();
+  const refresh = (userId: string) => {
+    let next = waiting.get(userId);
+    if (!next) {
+      next = serialized(userId, async () => {
+        waiting.delete(userId);
         await attempt(userId, "notify", () => collectQuestions(userId));
         await attempt(userId, "rules", () => collectRules(userId));
-      }),
+      });
+      waiting.set(userId, next);
+    }
+    return next;
+  };
+
+  return {
+    /** Brings every collected kind of the user up to date; never throws. */
+    refresh,
     /** Only the questions, for the moment one reaches the chat; never throws. */
     refreshQuestions: (userId: string) =>
       serialized(userId, () => attempt(userId, "notify", () => collectQuestions(userId))),

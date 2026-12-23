@@ -52,7 +52,8 @@ export function createActionItemDigestRunner(deps: ActionItemDigestRunnerDeps) {
   const failures = new Map<string, { slot: string; attempts: number; nextAt: number }>();
   return {
     async run(): Promise<void> {
-      for (const userId of await deps.userIds()) {
+      // Users side by side: a slow one must not delay the others.
+      const runUser = async (userId: string) => {
         let tried: { slot: string; kinds: string[]; date: string; retries: number } | undefined;
         const markDone = (kinds: string[], date: string) => {
           for (const kind of kinds) runs.set(`${userId}:${kind}`, date);
@@ -76,10 +77,10 @@ export function createActionItemDigestRunner(deps: ActionItemDigestRunnerDeps) {
             ([digest, time]) =>
               minutes >= minutesOfDay(time) && runs.get(`${userId}:${digest}`) !== date,
           );
-          if (due.length === 0) continue;
+          if (due.length === 0) return;
           const slot = `${date}-${due.at(-1)![0]}`;
           const failed = failures.get(userId);
-          if (failed?.slot === slot && deps.now().getTime() < failed.nextAt) continue;
+          if (failed?.slot === slot && deps.now().getTime() < failed.nextAt) return;
           const kinds = due.map(([kind]) => kind);
           const retries = settings.deliveryRetries ?? SETTINGS["notify.delivery_retries"].default;
           tried = { slot, kinds, date, retries };
@@ -91,7 +92,7 @@ export function createActionItemDigestRunner(deps: ActionItemDigestRunnerDeps) {
           // Without the settings nothing was tried; the next run reads them again.
           if (!tried) {
             deps.log?.error(details, "action item digest failed");
-            continue;
+            return;
           }
           const { slot, kinds, date, retries } = tried;
           const failed = failures.get(userId);
@@ -107,7 +108,8 @@ export function createActionItemDigestRunner(deps: ActionItemDigestRunnerDeps) {
           }
           deps.log?.error({ ...details, slot, attempt, gaveUp }, "action item digest failed");
         }
-      }
+      };
+      await Promise.all((await deps.userIds()).map(runUser));
     },
   };
 }

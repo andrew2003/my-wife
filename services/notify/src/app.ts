@@ -32,7 +32,12 @@ import { answeredFacts } from "./questions/answered";
 import { optionLabel, renderMessage } from "./i18n";
 import { wakeButton, wakeButtonDay } from "./wake/wake-button";
 import type { ActionItemService } from "./action-items/action-item-service";
-import { createActionItemCollector, type ActionItemSources } from "./action-items/collector";
+import {
+  COLLECTION_DEADLINE_MS,
+  createActionItemCollector,
+  withDeadline,
+  type ActionItemSources,
+} from "./action-items/collector";
 import { calendarProblemMessage } from "./action-items/calendar-problem-message";
 import { createScheduleNotices, type NoticeSettings } from "./reminders/schedule-notices";
 import { InMemoryHeldStore, type HeldStore } from "./reminders/held-store";
@@ -66,7 +71,7 @@ export type NotifyDeps = ServiceDeps & {
   actionItems?: ActionItemService;
   /**
    * Collects the items no owner pushes (rules facts and open questions) on every read of the list
-   * and on `refreshActionItems`; needs `actionItems`.
+   * and on `refreshActionItems` (ADR 0142); needs `actionItems`.
    */
   collectActionItems?: ActionItemSources;
   /** Per-user Discord bots behind signed interaction webhooks (ADR 0022); mounted only when given. */
@@ -757,7 +762,10 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       const userId = userOf(req.headers["x-user-id"]);
       if (!userId)
         return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
-      await collector?.refresh(userId);
+      if (collector) {
+        const deadline = deps.collectActionItems?.deadlineMs ?? COLLECTION_DEADLINE_MS;
+        await withDeadline(collector.refresh(userId), deadline);
+      }
       return { ok: true, data: await actionItems.view(userId) };
     });
     app.put("/action-items", async (req, reply) => {

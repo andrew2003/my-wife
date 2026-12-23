@@ -152,7 +152,18 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
     return { due, inWindow };
   }
 
-  return {
+  /**
+   * Every change reads rows and writes them back, so the changes of one user run one after the
+   * other; otherwise a sync could undo a message mark made between its read and its write.
+   */
+  const queues = new Map<string, Promise<unknown>>();
+  const exclusive = <T>(userId: string, job: () => Promise<T>): Promise<T> => {
+    const next = (queues.get(userId) ?? Promise.resolve()).then(job, job);
+    queues.set(userId, next);
+    return next;
+  };
+
+  const service: ActionItemService = {
     async sync(userId, ownerService, items) {
       if (items.some((i) => i.ownerService !== ownerService)) {
         throw new Error("action item owner mismatch");
@@ -253,26 +264,42 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
     userIds: () => store.userIds(),
 
     async runDigest(userId, slot) {
-      const open = (await store.list(userId)).filter((r) => r.resolvedAt === null);
-      if (open.length === 0) return 0;
-      const { due, inWindow } = pending(await deps.settings.get(userId), open);
+      const { due, inWindow } = await exclusive(userId, async () => {
+        const open = (await store.list(userId)).filter((r) => r.resolvedAt === null);
+        if (open.length === 0) return { due: [], inWindow: () => false };
+        return pending(await deps.settings.get(userId), open);
+      });
       if (due.length === 0) return 0;
+      // Sent outside the queue: a slow chat must not hold up the list.
       await deps.sendDigest(
         userId,
         due.map((t) => t.item),
         slot,
       );
       const messagedAt = deps.now().toISOString();
-      for (const t of due) {
-        // An item first messaged already inside the window counts as reminded too.
-        await store.put(userId, {
-          ...t,
-          messaged: true,
-          dueReminded: t.dueReminded || inWindow(t),
-          messagedAt,
-        });
-      }
+      await exclusive(userId, async () => {
+        // Read again: what was resolved or changed while sending must stay as it is now.
+        const rows = new Map((await store.list(userId)).map((r) => [r.key, r]));
+        for (const t of due) {
+          const row = rows.get(t.key);
+          if (!row || row.resolvedAt !== null) continue;
+          // An item first messaged already inside the window counts as reminded too.
+          await store.put(userId, {
+            ...row,
+            messaged: true,
+            dueReminded: row.dueReminded || (row.item.dueAt === t.item.dueAt && inWindow(t)),
+            messagedAt,
+          });
+        }
+      });
       return due.length;
     },
+  };
+
+  return {
+    ...service,
+    sync: (userId, ownerService, items) =>
+      exclusive(userId, () => service.sync(userId, ownerService, items)),
+    markMessaged: (userId, ref) => exclusive(userId, () => service.markMessaged(userId, ref)),
   };
 }

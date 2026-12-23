@@ -64,6 +64,8 @@ function setup() {
     penalties: [] as ReturnType<typeof penalty>[],
     faults: [] as ReturnType<typeof fault>[],
     down: false,
+    faultsDown: false,
+    hang: false,
     calls: [] as { url: string; userId: string | null }[],
     digests: [] as string[][],
   };
@@ -73,6 +75,8 @@ function setup() {
       url: url.pathname + url.search,
       userId: new Headers(init?.headers).get("x-user-id"),
     });
+    if (state.hang) return new Promise<Response>(() => {});
+    if (state.faultsDown && url.pathname === "/faults") return new Response("{}", { status: 503 });
     if (state.down) return new Response("{}", { status: 503 });
     if (url.pathname === "/penalties") {
       return Response.json({
@@ -90,20 +94,25 @@ function setup() {
       },
     });
   }) as typeof fetch;
+  const clock = { now: NOW };
   const actionItems = createActionItemService({
-    now: () => new Date(NOW),
+    now: () => new Date(clock.now),
     settings: { get: async () => ({ timeZone: "Asia/Ho_Chi_Minh" }) },
     sendDigest: async (_userId, items) => void state.digests.push(items.map((i) => i.ref)),
   });
   const create = (extra: NotifyDeps = {}) =>
     createApp(config, {
       actionItems,
-      now: () => new Date(NOW),
+      now: () => new Date(clock.now),
       dispatchSettings: { get: async () => ({ timeZone: "Asia/Ho_Chi_Minh" }) },
-      collectActionItems: { rulesUrl: () => "http://rules", fetch: fetchFake },
+      collectActionItems: {
+        rulesUrl: () => "http://rules",
+        fetch: fetchFake,
+        deadlineMs: 50,
+      },
       ...extra,
     });
-  return { state, actionItems, create };
+  return { state, clock, actionItems, create };
 }
 
 async function todo(app: Awaited<ReturnType<typeof createApp>>, userId = USER) {
@@ -167,6 +176,26 @@ describe("fault_pending_reason", () => {
     expect((await todo(app)).map((i) => i.ref)).toEqual(["f1"]);
   });
 
+  it("applies neither rules kind when only the fault read fails", async () => {
+    const { state, create } = setup();
+    const app = await create();
+    state.penalties = [penalty("p1", "due")];
+    state.faults = [fault("f1")];
+    await todo(app);
+    state.penalties = [penalty("p2", "due")];
+    state.faultsDown = true;
+    expect((await todo(app)).map((i) => i.ref).sort()).toEqual(["f1", "p1"]);
+  });
+
+  it("answers with the stored list when rules hangs", async () => {
+    const { state, create } = setup();
+    const app = await create();
+    state.faults = [fault("f1")];
+    await todo(app);
+    state.hang = true;
+    expect((await todo(app)).map((i) => i.ref)).toEqual(["f1"]);
+  });
+
   it("does not duplicate an item on repeated or concurrent reads", async () => {
     const { state, create } = setup();
     const app = await create();
@@ -201,6 +230,15 @@ describe("question_open", () => {
       payload: { questionId: "q1", value: "food" },
     });
     expect(res.statusCode).toBeLessThan(300);
+    expect(await todo(app)).toEqual([]);
+  });
+
+  it("drops an expired question, also before the expiry sweep", async () => {
+    const { clock, create } = setup();
+    const app = await create();
+    await app.onAsk(ask("q1"));
+    expect(await todo(app)).toHaveLength(1);
+    clock.now = "2026-11-03T00:00:00.000Z";
     expect(await todo(app)).toEqual([]);
   });
 

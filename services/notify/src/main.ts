@@ -3,10 +3,9 @@ import type { EventEnvelope, OutboundMessage } from "@my-wife/contracts";
 import { connectNats, createDb, subject } from "@my-wife/service-kit";
 import { createDrizzleActionItemStore } from "./action-items/drizzle-action-item-store";
 import { buildTodoDigestMessage } from "./action-items/digest-message";
-import { createActionItemDigestRunner } from "./action-items/digest-runner";
+import { createActionItemDigestTick } from "./action-items/digest-tick";
 import { readActiveUserIds } from "./action-items/collector";
 import { createActionItemService } from "./action-items/action-item-service";
-import { errorDetails } from "./action-items/error-details";
 import { createActionItemSettingsReader } from "./action-items/settings";
 import { createApp, SERVICE_NAME } from "./app";
 import { createAiChat } from "./commands/ai-chat";
@@ -124,14 +123,17 @@ const questionExpiry = questionStore
       log: app.log,
     })
   : undefined;
-// Sends the action item digest at the morning and evening digest times; needs the table to find
-// the users, so only with the database. The same tick retries refused routine and review messages
-// and sends the digest of messages held by quiet hours.
-const digestRunner = createActionItemDigestRunner({
+// Sends the action item digest at the morning and evening digest times, collecting the user's
+// items first; needs the table to find the users, so only with the database. The same tick retries
+// refused routine and review messages and sends the digest of messages held by quiet hours.
+const digestTick = createActionItemDigestTick({
   now: () => new Date(),
-  userIds: () => actionItems.userIds(),
+  actionItems,
   settings: actionItemSettings,
-  runDigest: (userId, slot) => actionItems.runDigest(userId, slot),
+  activeUserIds: () =>
+    readActiveUserIds(process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`),
+  refresh: (userId) => app.refreshActionItems(userId),
+  runNoticeRetries: () => app.runNoticeRetries(),
   log: { error: (details, message) => app.log.error(details, message) },
 });
 const digestJob = database
@@ -140,20 +142,7 @@ const digestJob = database
       schedulerId: "action-item-digest",
       redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
       keyPrefix: config.natsSubjectPrefix,
-      run: async () => {
-        // Collected first, so a digest names what is open now, also if nobody opened the screen.
-        try {
-          const identityUrl =
-            process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
-          for (const userId of await readActiveUserIds(identityUrl)) {
-            await app.refreshActionItems(userId);
-          }
-        } catch (err) {
-          app.log.error(errorDetails(err), "action items not collected");
-        }
-        await digestRunner.run();
-        await app.runNoticeRetries();
-      },
+      run: () => digestTick.run(),
       now: () => new Date(),
       log: app.log,
     })
