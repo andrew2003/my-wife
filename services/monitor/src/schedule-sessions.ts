@@ -7,8 +7,10 @@ import {
   endLostSession,
   endMonitoring,
   openBreaks,
+  recordSessionOpened,
   type Break,
   type MonitorDeps,
+  type MonitoringSession,
 } from "./monitoring";
 
 const MINUTE_MS = 60_000;
@@ -27,7 +29,7 @@ const envelope = (deps: MonitorDeps, id: string, type: string, userId: string, p
 async function onStarted(deps: MonitorDeps, userId: string, p: EventPayload<"session.started">) {
   if (deps.state.sessions.get(userId, p.sessionId)) return;
   const previous = deps.state.sessions.activeForUser(userId);
-  deps.state.sessions.add({
+  const session: MonitoringSession = {
     id: p.sessionId,
     userId,
     taskId: p.taskId,
@@ -38,7 +40,9 @@ async function onStarted(deps: MonitorDeps, userId: string, p: EventPayload<"ses
     lastHeartbeatAt: p.startedAt,
     awaitingHeartbeat: true,
     followsSchedule: true,
-  });
+  };
+  deps.state.sessions.add(session);
+  recordSessionOpened(deps, session);
   if (previous) await endMonitoring(deps, userId, previous.id);
   await deps.publish(
     envelope(deps, `monitor-session-started-${p.sessionId}`, "monitor.session_started", userId, {
