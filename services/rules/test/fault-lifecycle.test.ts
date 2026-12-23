@@ -7,6 +7,7 @@ import {
   type FaultSettings,
 } from "../src/fault";
 import { computeFaultDeadline, defaultWeekClose } from "../src/fault-lifecycle";
+import { askAtOnce, sentFor } from "./fault-fixtures";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const REASON = "55555555-5555-4555-8555-555555555555";
@@ -77,12 +78,14 @@ function setup(settings: FaultSettings = DEFAULT_FAULT_SETTINGS) {
   const store = new InMemoryFaultStore();
   const events: EventEnvelope[] = [];
   let n = 0;
-  const svc = createFaultService({
-    store,
-    publish: (e) => void events.push(e),
-    readSettings: async () => settings,
-    newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
-  });
+  const svc = askAtOnce(
+    createFaultService({
+      store,
+      publish: (e) => void events.push(e),
+      readSettings: async () => settings,
+      newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
+    }),
+  );
   const only = () => store.list(USER)[0]!;
   return { svc, store, events, only };
 }
@@ -103,7 +106,10 @@ describe("a new fault", () => {
       faultId: only().id,
       faultDeadline: WEEK_CLOSE.toISOString(),
     });
-    expect(store.audit(USER).map((a) => a.action)).toEqual(["fault.opened"]);
+    expect(store.audit(USER).map((a) => a.action)).toEqual([
+      "fault.opened",
+      "fault.question_delivered",
+    ]);
   });
 
   it("with a reason already given is recorded with the honest multiplier", async () => {
@@ -149,7 +155,11 @@ describe("answering a fault", () => {
     await svc.answer(USER, only().id, { reasonRef: REASON, evidenceCount: 1 }, at(T0, H));
     expect(only()).toMatchObject({ status: "under_review", points: 0, outcome: null });
     expect(events.map((e) => e.type)).toEqual(["fault.opened", "fault.under_review"]);
-    expect(store.audit(USER).map((a) => a.action)).toEqual(["fault.opened", "fault.under_review"]);
+    expect(store.audit(USER).map((a) => a.action)).toEqual([
+      "fault.opened",
+      "fault.question_delivered",
+      "fault.under_review",
+    ]);
   });
 
   it("a recorded fault can still move to under_review when evidence arrives", async () => {
@@ -437,6 +447,7 @@ describe("runFaultJob in the app", () => {
     });
     const post = (url: string, body: object) => app.inject({ method: "POST", url, payload: body });
     await post("/events/fault-detected", env(detected()));
+    await post("/events/urgent-sent", sentFor(env(detected())));
     const weekClosed = {
       id: "66666666-6666-4666-8666-666666666666",
       type: "week.closed",

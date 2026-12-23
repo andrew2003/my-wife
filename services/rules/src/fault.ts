@@ -141,6 +141,35 @@ export const DEFAULT_FAULT_SETTINGS: FaultSettings = {
   incidentWaiver: SETTINGS["admin.incident_waiver_default"].default,
 };
 
+/**
+ * Pure: when the silence limit of a fault runs out, in epoch milliseconds. Null while the question
+ * is not delivered: the limit never starts.
+ */
+export function silentAt(
+  f: Pick<FaultLedgerEntry, "askedAt" | "occurredAt">,
+  silentAfterSeconds: number,
+): number | null {
+  if (f.askedAt === null) return null;
+  return Date.parse(f.askedAt ?? f.occurredAt) + silentAfterSeconds * 1000;
+}
+
+/**
+ * Pure: whether a fault left unanswered at its deadline is silent. It is when the question was
+ * delivered at least the silence limit before the deadline. A limit set above the registry default
+ * counts as the default here, so that the setting cannot exempt a delivered question.
+ */
+export function silentAtDeadline(
+  f: Pick<FaultLedgerEntry, "askedAt" | "occurredAt" | "faultDeadline">,
+  silentAfterSeconds: number,
+): boolean {
+  const seconds = Math.min(
+    silentAfterSeconds,
+    SETTINGS["monitor.urgent_silent_fault_after_seconds"].default,
+  );
+  const limit = silentAt(f, seconds);
+  return limit !== null && limit <= Date.parse(f.faultDeadline);
+}
+
 export type FaultReasonKind = "none" | "honest" | "quota_exceeded";
 
 /**
@@ -196,10 +225,11 @@ export type FaultLedgerEntry = FaultEntry & {
   /** The user's fault settings in force at detection; every later scoring of the fault uses them. */
   settings?: FaultSettings;
   /**
-   * When the user was first asked: the ticket opens later than the fact it is about. The silence
-   * limit counts from here. Absent on an entry stored before this was kept.
+   * When the user was first asked; the silence limit counts from here. Null while the urgent
+   * message of a monitor fault has not been delivered: such a fault is never silent. For a routine
+   * fault it is when the routine was reported late. Absent on an entry stored before this was kept.
    */
-  askedAt?: string;
+  askedAt?: string | null;
   /** The period evidence is compared with, when it is more than the instant of the fault. */
   evidenceSpan?: EvidenceSpan;
   /**
@@ -249,6 +279,7 @@ export type FaultPatch = Partial<
     | "outcome"
     | "reasonRef"
     | "signalEnd"
+    | "askedAt"
     | "honestReason"
     | "reasonText"
     | "evidenceKind"
@@ -265,7 +296,8 @@ export type FaultAuditRecord = {
     | "fault.under_review"
     | "fault.final"
     | "fault.waived_system"
-    | "fault.signal_ended";
+    | "fault.signal_ended"
+    | "fault.question_delivered";
   at: string;
   detail: Record<string, unknown>;
 };
@@ -707,6 +739,10 @@ export function createFaultService(deps: FaultServiceDeps) {
     return consumed(deps.reasonsConsumedUpTo, upTo);
   }
 
+  /** The points of an unanswered fault at its deadline: none unless the user could answer. */
+  const unansweredPoints = (f: FaultLedgerEntry, settings: FaultSettings) =>
+    silentAtDeadline(f, settings.urgentSilentAfterSeconds) ? fullPoints(f, settings) : 0;
+
   /**
    * Pending or recorded fault whose deadline passed becomes final with the points it has, after
    * any reason still held for its signal, and only once no reason given in time and no waiver
@@ -723,7 +759,9 @@ export function createFaultService(deps: FaultServiceDeps) {
       const f = await deps.store.findBySignal(userId, seen.signalRef);
       if (!f || !isOpen(f)) return { recorded, settled: undefined };
       const points =
-        f.status === "pending_reason" ? fullPoints(f, await settingsFor(userId, f)) : f.points;
+        f.status === "pending_reason"
+          ? unansweredPoints(f, await settingsFor(userId, f))
+          : f.points;
       const settled = await deps.store.transition(
         userId,
         f.id,
@@ -742,14 +780,17 @@ export function createFaultService(deps: FaultServiceDeps) {
 
   /**
    * A `pending_reason` fault left silent for `monitor.urgent_silent_fault_after_seconds` since the
-   * user was asked is recorded with full points, unless a reason is held for it: then the reason is recorded instead.
+   * question was delivered is recorded with full points, unless a reason is held for it: then the
+   * reason is recorded instead. A question never delivered never times out.
    */
   async function timeOutOne(userId: string, seen: FaultLedgerEntry, now: Date): Promise<boolean> {
     if (seen.status !== "pending_reason") return false;
     const settings = await settingsFor(userId, seen);
-    const asked = Date.parse(seen.askedAt ?? seen.occurredAt);
-    const limit = asked + settings.urgentSilentAfterSeconds * 1000;
-    if (now.getTime() < limit) return false;
+    const limit = silentAt(seen, settings.urgentSilentAfterSeconds);
+    // Past the deadline the settlement decides.
+    if (limit === null || limit > Date.parse(seen.faultDeadline) || now.getTime() < limit) {
+      return false;
+    }
     const { recorded, timedOut } = await oneAtATime(userId, async () => {
       const recorded = await writeHeldReason(userId, seen.signalRef, now);
       if (recorded) return { recorded, timedOut: undefined };
@@ -867,7 +908,12 @@ export function createFaultService(deps: FaultServiceDeps) {
   async function openFault(
     event: EventEnvelope,
     now: Date,
-    extra: { evidenceSpan?: EvidenceSpan; auditDetail?: Record<string, unknown> } = {},
+    extra: {
+      evidenceSpan?: EvidenceSpan;
+      auditDetail?: Record<string, unknown>;
+      /** When the user was asked; null until `urgent.sent` reports the delivery. */
+      askedAt: string | null;
+    },
   ): Promise<{ status: FaultLedgerEntry["status"]; duplicate: boolean }> {
     const { userId } = event;
     const p = event.payload as EventPayload<"fault.detected">;
@@ -920,9 +966,7 @@ export function createFaultService(deps: FaultServiceDeps) {
         id,
         type: p.type,
         occurredAt: p.occurredAt,
-        // The event is sent when the ticket opens; nobody is asked before the fact.
-        askedAt:
-          Date.parse(event.occurredAt) > occurredAt.getTime() ? event.occurredAt : p.occurredAt,
+        askedAt: extra.askedAt,
         signalRef: p.signalRef,
         reasonRef: p.reasonRef,
         weightSnapshot,
@@ -1035,7 +1079,39 @@ export function createFaultService(deps: FaultServiceDeps) {
      * multiplier; one overlapping an outage or an admin incident is `final` (`waived_system`).
      * The settings in force at `occurredAt` apply.
      */
-    onFaultDetected: (event: EventEnvelope, now: Date) => openFault(event, now),
+    onFaultDetected: (event: EventEnvelope, now: Date) => openFault(event, now, { askedAt: null }),
+
+    /**
+     * Consumes `urgent.sent`: the first delivery of the question starts the silence limit of its
+     * fault (never before the fact). A later delivery changes nothing, nor does a report without
+     * `signalRef`. `known` is false while the fault has not been detected here.
+     */
+    onUrgentSent(event: EventEnvelope, now: Date): Promise<{ known: boolean; applied: boolean }> {
+      const { signalRef, channel } = event.payload as EventPayload<"urgent.sent">;
+      return oneAtATime(event.userId, async () => {
+        if (signalRef === undefined) return { known: true, applied: false };
+        const f = await deps.store.findBySignal(event.userId, signalRef);
+        if (!f) return { known: false, applied: false };
+        if (f.status !== "pending_reason" || f.askedAt !== null) {
+          return { known: true, applied: false };
+        }
+        const askedAt =
+          Date.parse(event.occurredAt) > Date.parse(f.occurredAt) ? event.occurredAt : f.occurredAt;
+        const moved = await deps.store.transition(
+          event.userId,
+          f.id,
+          [f.status],
+          f.status,
+          audit(f.id, "fault.question_delivered", now, {
+            sourceEventId: event.id,
+            channel,
+            askedAt,
+          }),
+          { askedAt },
+        );
+        return { known: true, applied: moved !== undefined };
+      });
+    },
 
     /**
      * Consumes `fault.signal_ended`: keeps the end of the signal on its fault, so evidence is
@@ -1087,6 +1163,9 @@ export function createFaultService(deps: FaultServiceDeps) {
       return openFault({ ...event, type: "fault.detected", payload: detected }, now, {
         evidenceSpan,
         auditDetail: { routine: p.routine, minutesLate: p.minutesLate },
+        // A routine fault has no urgent message; nobody is asked before the fact.
+        askedAt:
+          Date.parse(event.occurredAt) > Date.parse(p.occurredAt) ? event.occurredAt : p.occurredAt,
       });
     },
 

@@ -127,7 +127,7 @@ describe("an urgent message that was never delivered", () => {
 
   it.each([
     ["the default", SILENT, {}],
-    ["the user's", 90, { "monitor.urgent_silent_fault_after_seconds": 90 }],
+    ["the user's longer", 900, { "monitor.urgent_silent_fault_after_seconds": 900 }],
   ])("is not sent past %s silence limit, and a newer one is", async (_name, limit, settings) => {
     const s = await outage(settings);
     const stale = await s.lose(0, "d1");
@@ -194,5 +194,180 @@ describe("monitor in production", () => {
 
   it("defaults to the local notify port", async () => {
     expect(await sender({})).toBe("http://localhost:4008/internal/messages");
+  });
+});
+
+// Issue 1610: `rules` starts the silence limit when it hears of the delivery.
+describe("the delivery report", () => {
+  const GAP_MS = SETTINGS["monitor.urgent_min_gap_minutes"].default * 60;
+
+  it("names the signal of the ticket, and waits while the minimum gap holds the message", async () => {
+    let now = new Date(T0);
+    const events: EventEnvelope[] = [];
+    const app = await createApp(config, {
+      now: () => now,
+      publish: (e) => void events.push(e),
+      // A silence limit long enough for a held message to be sent after the gap.
+      readSettings: async () => ({ "monitor.urgent_silent_fault_after_seconds": 2 * GAP_MS }),
+      sendUrgent: createUrgentSender("http://notify:4008", fakeNotify().fetch),
+    });
+    const at = (sec: number) => (now = new Date(T0 + sec * 1000));
+    for (const user of ["d1", "d2"]) {
+      await app.inject({
+        method: "POST",
+        url: "/sessions/start",
+        headers: { "x-user-id": "u1" },
+        payload: { taskId: null, profile: "camera", deviceId: user },
+      });
+      await app.runGapCheck(at((now.getTime() - T0) / 1000 + GAP));
+      await app.inject({
+        method: "POST",
+        url: `/sessions/${app.monitorState.tickets.all().at(-1)!.sessionId}/end`,
+        headers: { "x-user-id": "u1" },
+      });
+    }
+    const [first, second] = app.monitorState.tickets.all();
+    const reports = () =>
+      events.flatMap((e) =>
+        e.type === "urgent.sent" ? [{ ...(e.payload as object), at: e.occurredAt }] : [],
+      );
+
+    const sentAt = at(2 * GAP).toISOString();
+    await app.runUrgentJob(now);
+    expect(reports()).toEqual([
+      { ticketId: first!.id, signalRef: first!.signalRef, channel: "web", at: sentAt },
+    ]);
+
+    const heldUntil = at(2 * GAP + GAP_MS).toISOString();
+    await app.runUrgentJob(now);
+    expect(reports()).toContainEqual({
+      ticketId: second!.id,
+      signalRef: second!.signalRef,
+      channel: "web",
+      at: heldUntil,
+    });
+  });
+
+  it("is stored in the stream of the fault events", async () => {
+    const stored: string[] = [];
+    const core: string[] = [];
+    const deps = createProductionDeps({
+      nats: {
+        publish: (to: string) => void core.push(to),
+        jetstream: () => ({ publish: async (to: string) => void stored.push(to) }),
+      } as unknown as Parameters<typeof createProductionDeps>[0]["nats"],
+      prefix: "p",
+      env: {},
+    });
+    await deps.publish!({
+      id: "urgent-sent-t1-web",
+      type: "urgent.sent",
+      userId: "u1",
+      occurredAt: new Date(T0).toISOString(),
+      schemaVersion: 1,
+      payload: { ticketId: "t1", signalRef: "s1", channel: "web" },
+    } as EventEnvelope);
+    expect({ stored, core }).toEqual({ stored: ["p.urgent.sent"], core: [] });
+  });
+});
+
+// Issue 1610: the minimum gap delays a message; it never costs the question.
+describe("a message held by the minimum gap", () => {
+  const GAP_DEFAULT = SETTINGS["monitor.urgent_min_gap_minutes"].default * 60;
+
+  async function burst(count: number, settings: Record<string, number>) {
+    let now = new Date(T0);
+    const notify = fakeNotify();
+    const app = await createApp(config, {
+      now: () => now,
+      publish: () => {},
+      readSettings: async () => settings,
+      sendUrgent: createUrgentSender("http://notify:4008", notify.fetch),
+    });
+    const at = (sec: number) => (now = new Date(T0 + sec * 1000));
+    const headers = { "x-user-id": "u1" };
+    for (let i = 0; i < count; i++) {
+      await app.inject({
+        method: "POST",
+        url: "/sessions/start",
+        headers,
+        payload: { taskId: null, profile: "camera", deviceId: `d${i}` },
+      });
+      await app.runGapCheck(at((now.getTime() - T0) / 1000 + GAP));
+      await app.inject({
+        method: "POST",
+        url: `/sessions/${app.monitorState.tickets.all().at(-1)!.sessionId}/end`,
+        headers,
+      });
+    }
+    const webSends = () =>
+      new Set(notify.calls.filter((c) => c.channel === "web").map((c) => c.id));
+    const run = (sec: number) => app.runUrgentJob(at(sec));
+    return { app, notify, run, webSends, start: count * GAP };
+  }
+
+  it.each([
+    ["the default gap, in a burst", 3, {}],
+    ["a huge gap set by the user", 3, { "monitor.urgent_min_gap_minutes": 1_000_000 }],
+  ])("is sent in turn with %s", async (_name, count, settings) => {
+    const s = await burst(count, settings);
+    await s.run(s.start);
+    expect(s.webSends().size).toBe(1);
+    await s.run(s.start + GAP_DEFAULT - 1);
+    expect(s.webSends().size).toBe(1);
+    // Long past the silence limit of the later tickets.
+    for (let i = 1; i < count; i++) await s.run(s.start + i * GAP_DEFAULT);
+    expect(s.webSends().size).toBe(count);
+    expect(s.app.monitorState.urgent.all().every((m) => m.delivered)).toBe(true);
+  });
+
+  it("is still sent when notify fails once its turn has come", async () => {
+    const s = await burst(2, {});
+    await s.run(s.start);
+    await s.run(s.start + 1);
+    s.notify.mode = "down";
+    await s.run(s.start + GAP_DEFAULT);
+    s.notify.mode = "ok";
+    await s.run(s.start + 2 * GAP_DEFAULT);
+    expect(s.app.monitorState.urgent.all().every((m) => m.delivered)).toBe(true);
+  });
+
+  it("keeps a shorter gap set by the user", async () => {
+    const s = await burst(2, { "monitor.urgent_min_gap_minutes": 1 });
+    await s.run(s.start);
+    await s.run(s.start + 60);
+    expect(s.webSends().size).toBe(2);
+  });
+});
+
+// Issue 1610: a very short silence limit must not make a question too old to ask.
+describe("a silence limit shorter than the job tick", () => {
+  it.each([1, 90])("still sends the message when the limit is %i s", async (limit) => {
+    let now = new Date(T0);
+    const notify = fakeNotify();
+    const events: EventEnvelope[] = [];
+    const app = await createApp(config, {
+      now: () => now,
+      publish: (e) => void events.push(e),
+      readSettings: async () => ({ "monitor.urgent_silent_fault_after_seconds": limit }),
+      sendUrgent: createUrgentSender("http://notify:4008", notify.fetch),
+    });
+    const at = (sec: number) => (now = new Date(T0 + sec * 1000));
+    await app.inject({
+      method: "POST",
+      url: "/sessions/start",
+      headers: { "x-user-id": "u1" },
+      payload: { taskId: null, profile: "camera", deviceId: "d" },
+    });
+    await app.runGapCheck(at(GAP));
+    const expired = () => events.filter((e) => e.type === "reason.expired");
+
+    await app.runUrgentJob(at(GAP + limit + 5));
+    expect(notify.calls.map((c) => c.channel)).toEqual(["web"]);
+    // The silence limit after the delivery is still the user's.
+    await app.runUrgentJob(at(GAP + 2 * limit + 4));
+    expect(expired()).toEqual([]);
+    await app.runUrgentJob(at(GAP + 2 * limit + 5));
+    expect(expired()).toHaveLength(1);
   });
 });

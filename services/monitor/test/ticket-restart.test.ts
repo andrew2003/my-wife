@@ -185,6 +185,23 @@ const cases: Case[] = [
 ];
 
 describe("reason tickets across a restart", () => {
+  it("still sends a message the minimum gap held, past the silence limit", async () => {
+    const w = world();
+    const blocks = [block("b1"), block("b2")];
+    const first = await boot(w, 0, blocks);
+    await first.tick(LATE);
+    expect(w.sent).toHaveLength(1);
+    await first.stop();
+
+    const later = LATE + Math.max(SILENT, SETTINGS["monitor.urgent_min_gap_minutes"].default * 60);
+    const next = await boot(w, later, blocks);
+    await next.tick(later);
+    await next.tick(later + 1);
+    expect(new Set(w.sent.map((s) => s.message.id)).size).toBe(2);
+    expect(next.app.monitorState.urgent.all().every((m) => m.delivered)).toBe(true);
+    await next.stop();
+  });
+
   it.each(cases)("$name", async ({ before, restartAt, sends, state }) => {
     const w = world();
     const first = await boot(w, 0);

@@ -511,6 +511,21 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     return { ok: true, data: { applied: result.applied } };
   });
 
+  /** Internal entry for the bus bridge: the delivery of an urgent message starts the silence limit. */
+  app.post("/events/urgent-sent", async (req, reply) => {
+    const parsed = parseEvent(req.body);
+    if (!parsed.success || parsed.data.type !== "urgent.sent") {
+      return reply.code(400).send({ ok: false, error: { code: "rules.invalid_event" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    const result = await faults.onUrgentSent(parsed.data as EventEnvelope, now);
+    // The fault is not there yet: the delivery is tried again.
+    if (!result.known) {
+      return reply.code(409).send({ ok: false, error: { code: "rules.fault_not_found" } });
+    }
+    return { ok: true, data: { applied: result.applied } };
+  });
+
   /** Internal entry for the bus bridge: `routine.late_detected` becomes a ledger entry. */
   app.post("/events/routine-late", async (req, reply) => {
     const parsed = parseEvent(req.body);

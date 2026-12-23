@@ -7,9 +7,11 @@ import {
   toPublicFault,
   type FaultSettings,
 } from "../src/fault";
+import { askAtOnce } from "./fault-fixtures";
 
 // Issue 1604: a ticket opens some time after the fact it is about (a late start opens only once
-// the grace period is over), so the time to answer counts from the ticket, not from the fact.
+// the grace period is over), so the time to answer does not count from the fact. It counts from the
+// delivery of the question (issue 1610); here each one is delivered as its ticket opens.
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const S = 1000;
@@ -48,15 +50,17 @@ const ticket = (
 function setup(settings: Partial<FaultSettings> = {}) {
   const store = new InMemoryFaultStore();
   const events: EventEnvelope[] = [];
-  const svc = createFaultService({
-    store,
-    publish: (e) => void events.push(e),
-    readSettings: async () => ({ ...DEFAULT_FAULT_SETTINGS, ...settings }),
-  });
+  const svc = askAtOnce(
+    createFaultService({
+      store,
+      publish: (e) => void events.push(e),
+      readSettings: async () => ({ ...DEFAULT_FAULT_SETTINGS, ...settings }),
+    }),
+  );
   return { svc, store, events, only: () => store.list(USER)[0]! };
 }
 
-describe("the time to answer counts from the ticket", () => {
+describe("the time to answer a question delivered at once", () => {
   const cases = [
     { name: "late start, default grace and silence", type: "late_start", opened: 5 * MIN },
     { name: "late start, the job ran late", type: "late_start", opened: 40 * MIN },
@@ -86,7 +90,7 @@ describe("the time to answer counts from the ticket", () => {
     });
   });
 
-  it("counts from the ticket, not from when the event was consumed", async () => {
+  it("counts from the delivery, not from when the report was consumed", async () => {
     const { svc, only } = setup();
     await svc.onFaultDetected(ticket("late_start", 5 * MIN), at(60 * MIN));
     await svc.runJob(at(60 * MIN));
@@ -144,7 +148,7 @@ describe("the time to answer counts from the ticket", () => {
     expect(only()).toMatchObject({ status: "final", outcome: "waived_system" });
   });
 
-  it("the ticket time is not part of the public fault", async () => {
+  it("the delivery time is not part of the public fault", async () => {
     const { svc, only } = setup();
     await svc.onFaultDetected(ticket("late_start", 5 * MIN), at(5 * MIN));
     const shown = toPublicFault(only());

@@ -49,7 +49,13 @@ export const monitorEvents = {
     givenAt: IsoDateTimeSchema,
   }),
   "reason.expired": z.object({ ticketId: IdSchema, signalRef: z.string().min(1) }),
-  "urgent.sent": z.object({ ticketId: IdSchema, channel: z.enum(["web", "chat"]) }),
+  /** An urgent message was delivered. `rules` starts the silence limit here. ADR 0147. */
+  "urgent.sent": z.object({
+    ticketId: IdSchema,
+    channel: z.enum(["web", "chat"]),
+    /** The signal of the ticket's fault; absent on an older event. */
+    signalRef: z.string().min(1).optional(),
+  }),
   "break.started": sessionRef.extend({ maxMinutes: z.number().int().positive() }),
   "break.ended": sessionRef,
   "supervision.level_changed": z.object({

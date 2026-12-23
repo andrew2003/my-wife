@@ -253,7 +253,11 @@ describe("urgent escalation and reason ticket (MW-036)", () => {
     expect(s.sent[0]).toMatchObject({ class: "urgent", sourceService: "monitor", isWakeUp: false });
     const sentEvt = s.events.filter((e) => e.type === "urgent.sent");
     expect(sentEvt).toHaveLength(1);
-    expect(sentEvt[0]?.payload).toEqual({ ticketId: s.ticket.id, channel: "web" });
+    expect(sentEvt[0]?.payload).toEqual({
+      ticketId: s.ticket.id,
+      signalRef: s.ticket.signalRef,
+      channel: "web",
+    });
     expect(s.app.monitorState.urgent.all()[0]?.delivered).toBe(true);
   });
 

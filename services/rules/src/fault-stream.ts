@@ -1,5 +1,5 @@
 /**
- * The fault events `monitor` publishes, kept in JetStream so that none is lost while `rules` is
+ * The fault events `monitor` publishes (with the delivery of their urgent message), kept in JetStream so that none is lost while `rules` is
  * down. One consumer for all, so a fault is read before its reason and its signal end.
  */
 import type { FastifyInstance } from "fastify";
@@ -63,6 +63,7 @@ export async function startFaultConsumer(opts: {
     [subject(prefix, "fault.detected")]: "/events/fault-detected",
     [subject(prefix, "fault.signal_ended")]: "/events/fault-signal-ended",
     [subject(prefix, "reason.given")]: "/events/reason-given",
+    [subject(prefix, "urgent.sent")]: "/events/urgent-sent",
   };
   await ensureStream(nats, { name: stream, subjects: Object.keys(routes) });
   await ensureStream(nats, {

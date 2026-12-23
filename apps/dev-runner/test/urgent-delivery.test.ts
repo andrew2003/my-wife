@@ -8,6 +8,7 @@ import { startAll, type Runner } from "../src/runner";
 const CHAT = "5151";
 const GAP = SETTINGS["monitor.heartbeat_missing_seconds"].default;
 const CHAT_AFTER = SETTINGS["monitor.urgent_chat_after_seconds"].default;
+const SILENT = SETTINGS["monitor.urgent_silent_fault_after_seconds"].default;
 
 class WebhookTelegramFake extends TelegramFake {
   webhookUrl = "";
@@ -93,5 +94,14 @@ describe("urgent messages in the dev runner", () => {
     const items = ((await inbox.json()) as { data: { items: { messageKey: string }[] } }).data
       .items;
     expect(items.filter((i) => i.messageKey === "monitor.urgent.heartbeat_lost")).toHaveLength(1);
+
+    // `rules` heard of the delivery: the silence limit runs from it, not from the ticket alone.
+    const recorded = () => events.filter((e) => e.type === "fault.recorded");
+    await clock.advanceBy((SILENT - CHAT_AFTER - 1) * 1000);
+    await runner.runTrialJob(now());
+    expect(recorded()).toHaveLength(0);
+    await clock.advanceBy(1000);
+    await runner.runTrialJob(now());
+    expect(recorded()).toHaveLength(1);
   });
 });
