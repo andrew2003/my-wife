@@ -36,6 +36,11 @@ export function createProductionDeps(opts: {
       routineDrainTarget(prefix),
       specialModeDrainTarget(prefix),
     ]),
+    // A fault that has its reason still waits for the events that may waive it.
+    waiversConsumedUpTo: createDrainCheck(nats, [
+      incidentDrainTarget(prefix),
+      specialModeDrainTarget(prefix),
+    ]),
     ...createBudgetReaders({
       budgetUrl: () => budgetUrl,
       warn,

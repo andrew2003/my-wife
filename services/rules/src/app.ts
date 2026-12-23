@@ -155,6 +155,8 @@ export type RulesDeps = ServiceDeps & {
   faultStore?: FaultStore;
   /** Whether the bus still holds an event published up to then; absent without a bus in between. */
   reasonsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
+  /** The same for the events that waive faults (incidents and special modes) alone. */
+  waiversConsumedUpTo?: (upTo: Date) => Promise<boolean>;
   /** Fault settings in force at the given time (identity `GET /settings`); registry defaults when absent. */
   readFaultSettings?: (userId: string, at: Date) => Promise<FaultSettings>;
   /** Resolves the `MW-PH-...` payment code (cycle sequence and category code live in budget). */
@@ -335,6 +337,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     publish: deps.publish,
     readSettings: deps.readFaultSettings,
     reasonsConsumedUpTo: deps.reasonsConsumedUpTo,
+    waiversConsumedUpTo: deps.waiversConsumedUpTo,
     weekCloseOf: deps.readWeekCalendar
       ? async (userId, at) => {
           const { timeZone, weekStartDay } = await deps.readWeekCalendar!(userId);

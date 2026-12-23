@@ -468,6 +468,11 @@ export type FaultServiceDeps = {
    * events are delivered directly, with nothing in between that could hold one back.
    */
   reasonsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
+  /**
+   * The same for the events that waive faults (incidents and special modes). Every fault waits
+   * for these before the settle job makes it final, also one that has its reason.
+   */
+  waiversConsumedUpTo?: (upTo: Date) => Promise<boolean>;
   onConsumptionCheckError?: (err: unknown) => void;
 };
 
@@ -603,6 +608,12 @@ export function createFaultService(deps: FaultServiceDeps) {
    */
   const oneAtATime = createKeyedQueue();
 
+  /**
+   * Users who had a fault detected in this process. A user's first fault may still be on its way
+   * into the ledger when an incident for every user arrives.
+   */
+  const openingUsers = new Set<string>();
+
   async function withinQuota(userId: string, f: FaultLedgerEntry, settings: FaultSettings) {
     const to = new Date(f.occurredAt);
     const from = new Date(to.getTime() - WEEK_MS);
@@ -665,16 +676,14 @@ export function createFaultService(deps: FaultServiceDeps) {
   const pastDeadline = (f: FaultLedgerEntry, now: Date) =>
     now.getTime() >= Date.parse(f.faultDeadline);
 
-  /**
-   * False while a reason given before the deadline may still be on its way. A fault that has its
-   * reason waits for nothing: a later one changes nothing. No answer counts as "not yet".
-   */
-  async function noReasonOnItsWay(f: FaultLedgerEntry, now: Date): Promise<boolean> {
-    if (!deps.reasonsConsumedUpTo || f.reasonRef !== null) return true;
-    const upTo = new Date(Date.parse(f.faultDeadline) + REASON_ARRIVAL_GRACE_MS);
-    if (now.getTime() < upTo.getTime()) return false;
+  /** No answer from the bus counts as "not yet". */
+  async function consumed(
+    check: ((upTo: Date) => Promise<boolean>) | undefined,
+    upTo: Date,
+  ): Promise<boolean> {
+    if (!check) return true;
     try {
-      return await deps.reasonsConsumedUpTo(upTo);
+      return await check(upTo);
     } catch (err) {
       deps.onConsumptionCheckError?.(err);
       return false;
@@ -682,14 +691,27 @@ export function createFaultService(deps: FaultServiceDeps) {
   }
 
   /**
+   * False while a reason given before the deadline may still be on its way. A fault that has its
+   * reason waits for no other: a later one changes nothing.
+   */
+  async function noReasonOnItsWay(f: FaultLedgerEntry, now: Date): Promise<boolean> {
+    if (!deps.reasonsConsumedUpTo || f.reasonRef !== null) return true;
+    const upTo = new Date(Date.parse(f.faultDeadline) + REASON_ARRIVAL_GRACE_MS);
+    if (now.getTime() < upTo.getTime()) return false;
+    return consumed(deps.reasonsConsumedUpTo, upTo);
+  }
+
+  /**
    * Pending or recorded fault whose deadline passed becomes final with the points it has, after
-   * any reason still held for its signal, and only once no reason given in time can still be
-   * queued. `seen` only selects the fault: it may be out of date.
+   * any reason still held for its signal, and only once no reason given in time and no waiver
+   * published up to `now` can still be queued. `seen` only selects the fault: it may be out of date.
    */
   async function settleOne(userId: string, seen: FaultLedgerEntry, now: Date): Promise<boolean> {
     if (!isOpen(seen) || !pastDeadline(seen, now)) return false;
     // Asked before the queue: what was consumed by now is held and read inside it.
     if (!(await noReasonOnItsWay(seen, now))) return false;
+    // A queued waiver applies however late it was published: up to now, not up to the deadline.
+    if (!(await consumed(deps.waiversConsumedUpTo, now))) return false;
     const { recorded, settled } = await oneAtATime(userId, async () => {
       const recorded = await writeHeldReason(userId, seen.signalRef, now);
       const f = await deps.store.findBySignal(userId, seen.signalRef);
@@ -777,6 +799,9 @@ export function createFaultService(deps: FaultServiceDeps) {
     sourceEventId: string,
     now: Date,
   ): Promise<number> {
+    // Waits for a fault being opened: one opened earlier is listed below, a later one sees the
+    // incident itself.
+    await oneAtATime(userId, async () => undefined);
     let waived = 0;
     for (const seen of await deps.store.list(userId)) {
       if (seen.status === "final") continue;
@@ -848,6 +873,7 @@ export function createFaultService(deps: FaultServiceDeps) {
 
     const occurredAt = new Date(p.occurredAt);
     const settings = await readSettings(userId, occurredAt);
+    openingUsers.add(userId);
     const { id, entry, status, inserted } = await oneAtATime(userId, async () => {
       let reason: FaultReasonKind = "none";
       if (p.reason === "given") {
@@ -953,7 +979,9 @@ export function createFaultService(deps: FaultServiceDeps) {
       const incident = await oneAtATime("\0incidents", () => rememberIncident(event));
       if (!incident) return { waived: 0 };
       const users =
-        incident.scope === "all" ? await deps.store.listUserIds() : [...new Set(incident.scope)];
+        incident.scope === "all"
+          ? [...new Set([...(await deps.store.listUserIds()), ...openingUsers])]
+          : [...new Set(incident.scope)];
       let waived = 0;
       for (const userId of users) waived += await waiveOverlapping(userId, incident, event.id, now);
       return { waived };
