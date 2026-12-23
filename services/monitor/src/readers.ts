@@ -142,6 +142,7 @@ type DayBlockReply = {
   dayOff?: boolean;
   blocks?: {
     id: string;
+    name?: string;
     monitored: boolean;
     occurrence: { state: string; startsAt: string; endsAt: string };
   }[];
@@ -173,6 +174,7 @@ export function createMonitoredBlocksReader(opts: {
     const out: {
       blockId: string;
       userId: string;
+      title?: string;
       startsAt: string;
       endsAt: string;
       dayOff: boolean;
@@ -199,6 +201,7 @@ export function createMonitoredBlocksReader(opts: {
         out.push({
           blockId: `${b.id}:${date}`,
           userId,
+          ...(b.name ? { title: b.name } : {}),
           startsAt,
           endsAt,
           dayOff: body.data.dayOff === true,

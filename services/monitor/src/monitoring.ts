@@ -6,6 +6,7 @@ import {
   type TicketSignal,
   type SettingKey,
   type EventEnvelope,
+  type EventPayload,
   type Locale,
   type MessageRef,
   type SupervisionLevel,
@@ -308,6 +309,8 @@ export interface MonitorDeps {
 export interface MonitoredBlock {
   blockId: string;
   userId: string;
+  /** The block's name in the user's timetable; data, never an instruction. */
+  title?: string;
   startsAt: string;
   endsAt: string;
   dayOff: boolean;
@@ -712,8 +715,37 @@ const FAULT_TYPE_OF_SIGNAL = {
   tab_away: "tab_away",
 } as const;
 
+type FaultBlock = NonNullable<EventPayload<"fault.detected">["block"]>;
+
+/** The longest block title `fault.detected` accepts. */
+const BLOCK_TITLE_MAX = 200;
+
+/**
+ * The block facts of a late start. `actualAt` is the first start after the grace period and before
+ * the block's end; null while the user has not started. Undefined when the block has no title.
+ */
+function lateStartBlock(deps: MonitorDeps, b: MonitoredBlock, deadline: number) {
+  // A cut must not leave half of a surrogate pair behind.
+  const title = b.title?.slice(0, BLOCK_TITLE_MAX).replace(/[\uD800-\uDBFF]$/, "");
+  if (!title) return undefined;
+  const starts = deps.state.sessions
+    .forUser(b.userId)
+    .map((s) => Date.parse((s.profile === "camera" ? s.firstSignalAt : s.startedAt) ?? ""))
+    .filter((start) => start > deadline && start < Date.parse(b.endsAt));
+  return {
+    title,
+    expectedAt: b.startsAt,
+    actualAt: starts.length > 0 ? new Date(Math.min(...starts)).toISOString() : null,
+  } satisfies FaultBlock;
+}
+
 /** `fault.detected` at ticket open: no reason yet, so rules keeps the fault in `pending_reason`. */
-async function publishFaultDetected(deps: MonitorDeps, t: ReasonTicket, now: Date) {
+async function publishFaultDetected(
+  deps: MonitorDeps,
+  t: ReasonTicket,
+  now: Date,
+  block?: FaultBlock,
+) {
   await deps.publish(
     envelope(now, `fault-detected-${t.signalRef}`, "fault.detected", t.userId, {
       signalRef: t.signalRef,
@@ -726,6 +758,7 @@ async function publishFaultDetected(deps: MonitorDeps, t: ReasonTicket, now: Dat
       overlapsOutage: await overlapsOutage(deps, t, now),
       // A late-start ticket belongs to a block, not to a session.
       ...(t.signal === "late_start" ? {} : { sessionId: t.sessionId }),
+      ...(block ? { block } : {}),
     }),
   );
 }
@@ -972,7 +1005,7 @@ export async function runLateStartCheck(
         createdAt: now.toISOString(),
         blockEndsAt: b.endsAt,
       };
-      await publishFaultDetected(deps, ticket, now);
+      await publishFaultDetected(deps, ticket, now, lateStartBlock(deps, b, deadline));
       openTicket(deps, ticket, { key: "monitor.urgent.late_start", params: { minutes: grace } });
       result.tickets.push(ticket.id);
     } catch {

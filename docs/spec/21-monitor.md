@@ -34,7 +34,7 @@ The cut-offs are settings (`02-defaults.md`, ADR 0084):
 - `yawn`: the `jawOpen` blendshape is above `monitor.yawn_jaw_open_above`.
 - `drowsy`: both eyes are closed (blink blendshape above `monitor.drowsy_eye_closed_above`) for `monitor.drowsy_seconds`.
 
-`fault.detected` says when the signal ended (`signalEndedAt`), or null while it goes on; `fault.signal_ended` then follows with the end (ADR 0137): the next heartbeat after a lost one, the end the browser reports for its signal, the first camera signal or the block end for a late start, and the session end for anything still open.
+`fault.detected` says when the signal ended (`signalEndedAt`), or null while it goes on; `fault.signal_ended` then follows with the end (ADR 0137): the next heartbeat after a lost one, the end the browser reports for its signal, the first camera signal or the block end for a late start, and the session end for anything still open. For a late start it also carries `block` (ADR 0101): the block's title, its start as `expectedAt`, and as `actualAt` the start of a session begun after the grace period and before the event, else null.
 
 ## 3. Urgent escalation
 
