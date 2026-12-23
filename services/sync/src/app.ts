@@ -336,6 +336,10 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       if (!user) return reply.code(401).send(unauthorized());
       try {
         const results = await coordinator.syncNow(user, body.data.provider, now());
+        // A failed provider does not fail the request, so it is logged here; `error` is a code.
+        for (const { provider, ok, error } of results) {
+          if (!ok) app.log.error({ provider, code: error }, "calendar sync failed");
+        }
         // The provider's own error text stays inside the service.
         return {
           ok: true,

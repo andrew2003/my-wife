@@ -394,7 +394,7 @@ export class CalendarCoordinator {
         else this.heldUntil.delete(key);
       } catch (e) {
         rows[name] = failedRow(name);
-        result = { provider: name, ok: false, at, error: e instanceof Error ? e.message : "error" };
+        result = { provider: name, ok: false, at, error: errorCode(e) };
       }
       this.results.set(`${userId}:${name}`, result);
       out.push(result);
@@ -403,9 +403,16 @@ export class CalendarCoordinator {
     // The others' last results belong to the web as it was then: read them again for the table.
     if (provider) {
       const table = { ...rows };
+      const problem = rows[provider]?.inSync === false;
       for (const name of chosen) {
         if (name === provider || !(await this.target(userId, name))) continue;
-        table[name] = await this.readRow(userId, name, items, now);
+        const read = await this.readRow(userId, name, items, now);
+        table[name] = read;
+        // The set is published only when it covers every connected provider, so a problem found
+        // before the others were synced takes their state from this read.
+        if (problem && !rows[name] && (await this.deps.connected?.(userId, name))) {
+          rows[name] = read;
+        }
       }
       this.compared.set(userId, report(now, items, table, source, content));
     }
