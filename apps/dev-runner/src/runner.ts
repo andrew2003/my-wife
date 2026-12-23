@@ -76,6 +76,7 @@ import {
 } from "@my-wife/notify";
 import {
   createApp as rules,
+  createAiEvidenceReader,
   createBudgetReaders,
   createSigningGate,
   createFaultSettingsReader,
@@ -310,7 +311,14 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         );
         break;
       case "week.closed":
-        jobs.push(to("budget", () => budgetApp?.onWeekClosed(event)));
+        jobs.push(
+          to("budget", () => budgetApp?.onWeekClosed(event)),
+          // As in rules' event-streams.ts: the week's penalty, then the clean-week reward.
+          to("rules", async () => {
+            await post(`${urls.rules}/events/week-closed`, event, "rules");
+            await post(`${urls.rules}/events/week-closed-reward`, event, "rules");
+          }),
+        );
         break;
       case "week.planned":
         jobs.push(to("budget", () => budgetApp?.onWeekPlanned(event)));
@@ -398,12 +406,12 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           sendReply:
             opts.schedule?.sendReply ??
             ((userId, message) => wake.sendReply(userId, message).catch(() => undefined)),
-          // Only questions, focus sessions, reminders, the weekly review and special modes have a
-          // consumer here.
+          // Only questions, focus sessions, reminders, the week close, the weekly review and
+          // special modes have a consumer here.
           publish: async (event) => {
             await opts.schedule?.publish?.(event);
             if (
-              /^(ask|session)\.|^(routine\.reminder_due|review\.ready|special_mode\.started)$/.test(
+              /^(ask|session)\.|^(routine\.reminder_due|week\.closed|review\.ready|special_mode\.started)$/.test(
                 event.type,
               )
             ) {
@@ -533,6 +541,23 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           readFaultSettings:
             opts.rules?.readFaultSettings ??
             createFaultSettingsReader({ identityUrl: () => urls.identity }),
+          // Evidence files are read by ai, under the user's consent; its URL is read per request.
+          readEvidence:
+            opts.rules?.readEvidence ??
+            createAiEvidenceReader({
+              aiUrl: () => urls.ai,
+              warn: (msg, fields) =>
+                console.warn(JSON.stringify({ level: "warn", msg, ...fields })),
+            }),
+          // The deployment master key when set. Otherwise a key of this process: the files are
+          // held in memory, so nothing sealed outlives it.
+          evidenceSealKey:
+            opts.rules?.evidenceSealKey ??
+            channelSecretKey(config.secretsMasterKey) ??
+            randomBytes(32),
+          readEvidenceSettings:
+            opts.rules?.readEvidenceSettings ??
+            createUserSettingsReaders({ identityUrl: () => urls.identity }).readEvidenceSettings,
           // A signed contract records the user's own values; budget's URL is read per request.
           readContractSettings:
             opts.rules?.readContractSettings ??
@@ -543,6 +568,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           readRuleTerms:
             opts.rules?.readRuleTerms ??
             createUserSettingsReaders({ identityUrl: () => urls.identity }).readRuleTerms,
+          // Fault deadlines and weeks follow the user's time zone and first week day.
+          readWeekCalendar:
+            opts.rules?.readWeekCalendar ??
+            createUserSettingsReaders({ identityUrl: () => urls.identity }).readWeekCalendar,
           readDefaultSavingsUnlock:
             opts.rules?.readDefaultSavingsUnlock ??
             createBudgetReaders({ budgetUrl: () => urls.budget }).readDefaultSavingsUnlock,
