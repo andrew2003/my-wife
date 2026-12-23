@@ -19,7 +19,13 @@ import { createScope, type Tx } from "./drizzle-scope";
 import type { EvidenceRecord, EvidenceStore } from "./evidence";
 import type { FaultStore } from "./fault";
 import { migrate } from "./migrate";
-import type { PenaltyAuditRecord, PenaltyLedgerEntry, PenaltyStore } from "./penalty";
+import {
+  reinstated,
+  withoutRetraction,
+  type PenaltyAuditRecord,
+  type PenaltyLedgerEntry,
+  type PenaltyStore,
+} from "./penalty";
 import type { PenaltyDebtRecord, PenaltyDebtStore } from "./penalty-source";
 import type { RewardStore, RewardWeekRecord } from "./reward";
 import type { SuspendedEntry, TrialRecord, TrialStore } from "./trial";
@@ -224,7 +230,7 @@ function penaltyStore({ asUser }: Scope): PenaltyStore {
           tx,
           userId,
           {
-            ...row.entry,
+            ...withoutRetraction(row.entry),
             amountVnd: payment.amountVnd ?? row.entry.amountVnd,
             status: "paid",
             paymentTransactionId: payment.transactionId,
@@ -274,6 +280,21 @@ function penaltyStore({ asUser }: Scope): PenaltyStore {
           return undefined;
         }
         return change(tx, userId, { ...row.entry, amountVnd }, audit);
+      }),
+    retract: (userId, id, audit) =>
+      asUser(userId, async (tx) => {
+        const row = await locked(tx, userId, id);
+        if (!row || row.entry.status === "paid" || row.entry.retractedAt) return undefined;
+        return change(tx, userId, { ...row.entry, retractedAt: audit.at }, audit);
+      }),
+    reinstate: (userId, id, owed, audit) =>
+      asUser(userId, async (tx) => {
+        const row = await locked(tx, userId, id);
+        if (!row?.entry.retractedAt) return undefined;
+        const next = reinstated(row.entry, owed, audit);
+        await tx.update(penalty).set({ entry: next }).where(byId(userId, id));
+        await addAudit(tx, userId, audit);
+        return next;
       }),
     async addAudit(userId, audit) {
       await asUser(userId, async (tx) => {

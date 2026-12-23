@@ -391,7 +391,11 @@ describe("a receipt after the answer to its balance gap", () => {
   it("removes the deduction a closed week took for the answer", async () => {
     const { s, category, second } = await overspentByAnswer("mem-week");
     expect((await s.record()).overspends.map((o) => o.categoryId)).toEqual([category.id]);
+    s.published.length = 0;
     await s.receipt("late", 75_000, WEEK1, s.spending, second.shortCode);
+    expect(s.published.filter((e) => e.type === "overspend.detected")).toMatchObject([
+      { payload: { categoryId: category.id, excessVnd: 0 } },
+    ]);
     const after = await s.record();
     expect(after.overspends).toEqual([]);
     expect(after.limitAdjustments).toEqual([]);

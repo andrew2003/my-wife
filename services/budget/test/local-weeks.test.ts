@@ -159,7 +159,11 @@ describe("a spend belongs to the week of its local date", () => {
       readSettings: s.readSettings,
     });
     expect(await reclassify("u1", txn!.id, s.gt.id)).toBe("reclassified");
-    expect(s.store.get("u1")!.overspends).toMatchObject([{ weekIndex: 2, excessVnd: 50_000 }]);
+    // The excess moved category. No publisher here, so the removal stays owed as a record of 0.
+    expect(s.store.get("u1")!.overspends).toMatchObject([
+      { weekIndex: 2, categoryId: s.gt.id, excessVnd: 50_000 },
+      { weekIndex: 2, categoryId: other.id, excessVnd: 0, announced: false },
+    ]);
   });
 
   it("an exception claimed early on Monday is for the new week", async () => {

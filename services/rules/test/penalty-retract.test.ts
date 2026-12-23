@@ -1,0 +1,253 @@
+import { describe, expect, it } from "vitest";
+import type { EventEnvelope } from "@my-wife/contracts";
+import {
+  DEFAULT_PENALTY_SETTINGS,
+  InMemoryPenaltyStore,
+  createPenaltyService,
+  type PenaltySettings,
+} from "../src/penalty";
+import { InMemoryPenaltyDebtStore } from "../src/penalty-source";
+import { InMemoryTrialStore } from "../src/trial";
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const CYCLE = "22222222-2222-4222-8222-222222222222";
+const CAT = "55555555-5555-4555-8555-555555555555";
+const T0 = new Date("2026-11-30T03:00:00.000Z");
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const at = (hours: number) => new Date(T0.getTime() + hours * HOUR);
+
+/** `overspend.detected` as budget sends it; an excess of 0 says the overspend was removed. */
+function overspend(excessVnd: number, occurredAt: Date): EventEnvelope {
+  return {
+    id: `overspend-${CYCLE}-1-${CAT}`,
+    type: "overspend.detected",
+    userId: USER,
+    occurredAt: occurredAt.toISOString(),
+    schemaVersion: 1,
+    payload: {
+      cycleId: CYCLE,
+      weekIndex: 1,
+      categoryId: CAT,
+      priority: "want",
+      weeklyLimitVnd: 200_000,
+      spentVnd: 200_000 + excessVnd,
+      excessVnd,
+    },
+  } as EventEnvelope;
+}
+
+function receipt(amountVnd: number, memo: string, sentAt: Date, ref = "FT1"): EventEnvelope {
+  return {
+    id: `receipt-${ref}`,
+    type: "receipt.parsed",
+    userId: USER,
+    occurredAt: sentAt.toISOString(),
+    schemaVersion: 1,
+    payload: {
+      receiptId: "99999999-9999-4999-8999-999999999999",
+      bankTransactionRef: ref,
+      bankAccountHint: "PEN",
+      direction: "in",
+      amountVnd,
+      currency: "VND",
+      counterparty: null,
+      memo,
+      occurredAt: sentAt.toISOString(),
+      source: "parser",
+      fxProvisional: false,
+    },
+  } as EventEnvelope;
+}
+
+async function setup(opts: { trial?: boolean; publishFails?: () => boolean } = {}) {
+  const events: EventEnvelope[] = [];
+  const settings: PenaltySettings = { ...DEFAULT_PENALTY_SETTINGS, overspendPercent: 100 };
+  const trialStore = new InMemoryTrialStore();
+  if (opts.trial) {
+    trialStore.create({
+      userId: USER,
+      settings: { weeks: 4, installmentsK: 1 },
+      startedAt: T0.toISOString(),
+      endsAt: new Date(T0.getTime() + 28 * DAY).toISOString(),
+      state: "active",
+      startedPublished: true,
+      endedPublished: false,
+      settledPublished: false,
+    });
+  }
+  const store = new InMemoryPenaltyStore();
+  let n = 0;
+  const service = createPenaltyService({
+    store,
+    trialStore,
+    debtStore: new InMemoryPenaltyDebtStore(),
+    publish: (e) => {
+      if (opts.publishFails?.()) throw new Error("bus down");
+      events.push(e);
+    },
+    newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
+    readSettings: async () => ({ ...settings }),
+  });
+  const entry = () => {
+    expect(store.list(USER)).toHaveLength(1);
+    return store.list(USER)[0]!;
+  };
+  const audits = (action: string) => store.audit(USER).filter((a) => a.action === action);
+  return { service, store, trialStore, events, settings, entry, audits };
+}
+
+describe("a removed overspend (table)", () => {
+  const cases = [
+    { name: "a due entry is retracted", trial: false, pay: false, retracted: true },
+    { name: "a suspended entry is retracted", trial: true, pay: false, retracted: true },
+    { name: "a paid entry is left as it is", trial: false, pay: true, retracted: false },
+  ];
+  it.each(cases)("$name", async ({ trial, pay, retracted }) => {
+    const s = await setup({ trial });
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    if (pay) await s.service.onReceiptParsed(receipt(80_000, s.entry().transferCode, at(1)), at(1));
+    const before = s.entry();
+    const events = s.events.length;
+
+    await s.service.onOverspendDetected(overspend(0, at(2)), at(2));
+    await s.service.onOverspendDetected(overspend(0, at(3)), at(3));
+
+    expect(Boolean(s.entry().retractedAt)).toBe(retracted);
+    expect(s.entry()).toMatchObject({ amountVnd: before.amountVnd, status: before.status });
+    expect(s.audits("penalty.retracted")).toHaveLength(retracted ? 1 : 0);
+    expect(s.audits("penalty.retract_skipped")).toHaveLength(retracted ? 0 : 1);
+    expect(s.events).toHaveLength(events);
+  });
+
+  it("audits why, with the amount that is no longer due", async () => {
+    const s = await setup();
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    await s.service.onOverspendDetected(overspend(0, at(2)), at(2));
+    const audit = s.audits("penalty.retracted")[0]!;
+    expect(audit).toMatchObject({
+      at: at(2).toISOString(),
+      detail: {
+        reason: "overspend_removed",
+        sourceEventId: `overspend-${CYCLE}-1-${CAT}`,
+        fromVnd: 80_000,
+        excessVnd: 0,
+        status: "due",
+      },
+    });
+    expect(s.entry().auditRefs).toContain(audit.id);
+    expect(s.entry().retractedAt).toBe(at(2).toISOString());
+  });
+
+  it("takes a retracted suspended penalty out of the trial total", async () => {
+    const s = await setup({ trial: true });
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    await s.service.onOverspendDetected(overspend(0, at(1)), at(1));
+    expect(s.trialStore.suspended(USER)[0]).toMatchObject({ amountVnd: 0 });
+  });
+
+  it("sends no payment request when the trial settles a retracted entry", async () => {
+    const s = await setup({ trial: true });
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    await s.service.onOverspendDetected(overspend(0, at(1)), at(1));
+    const line = { entryId: s.entry().id, installments: [] };
+    await s.service.onTrialSettled(USER, [line], at(30 * 24));
+    expect(s.events.map((e) => e.type)).toEqual(["penalty.suspended"]);
+
+    // The overspend comes back after the trial: it is asked for then.
+    await s.service.onOverspendDetected(overspend(50_000, at(31 * 24)), at(31 * 24));
+    expect(s.entry()).toMatchObject({ status: "due", amountVnd: 50_000 });
+    expect(s.events.map((e) => e.type)).toEqual(["penalty.suspended", "penalty.issued"]);
+  });
+
+  it("does not send a request still owed for a retracted entry", async () => {
+    let down = true;
+    const s = await setup({ publishFails: () => down });
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    down = false;
+    await s.service.onOverspendDetected(overspend(0, at(1)), at(1));
+    expect(s.events).toHaveLength(0);
+  });
+
+  it("an older redelivery of the overspend does not bring the penalty back", async () => {
+    const s = await setup();
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    await s.service.onOverspendDetected(overspend(0, at(2)), at(2));
+    const r = await s.service.onOverspendDetected(overspend(80_000, at(0)), at(5));
+    expect(r).toMatchObject({ status: "none", amountVnd: 0 });
+    expect(s.entry().retractedAt).toBeDefined();
+  });
+
+  it("an older removal does not retract a newer amount", async () => {
+    const s = await setup();
+    await s.service.onOverspendDetected(overspend(80_000, at(4)), at(4));
+    await s.service.onOverspendDetected(overspend(0, at(1)), at(5));
+    expect(s.entry().retractedAt).toBeUndefined();
+  });
+
+  it("creates nothing for a removal that has no penalty", async () => {
+    const s = await setup();
+    const r = await s.service.onOverspendDetected(overspend(0, at(0)), at(0));
+    expect(r).toMatchObject({ status: "none", warnOnly: false });
+    expect(s.store.list(USER)).toHaveLength(0);
+  });
+});
+
+describe("the overspend comes back after a retraction", () => {
+  it.each([
+    { name: "with the same excess", next: 80_000 },
+    { name: "with a smaller excess", next: 30_000 },
+    { name: "with a larger excess", next: 90_000 },
+  ])("reinstates the same entry $name", async ({ next }) => {
+    const s = await setup();
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    const before = s.entry();
+    await s.service.onOverspendDetected(overspend(0, at(1)), at(1));
+    const r = await s.service.onOverspendDetected(overspend(next, at(48)), at(48));
+    expect(r).toMatchObject({ status: "due", amountVnd: next });
+    expect(s.entry()).toMatchObject({
+      id: before.id,
+      transferCode: before.transferCode,
+      amountVnd: next,
+      dueDate: new Date(at(48).getTime() + 7 * DAY).toISOString(),
+    });
+    expect(s.entry().retractedAt).toBeUndefined();
+    expect(s.audits("penalty.reinstated")[0]).toMatchObject({
+      detail: { fromVnd: 80_000, toVnd: next },
+    });
+  });
+
+  it("restores the suspended total", async () => {
+    const s = await setup({ trial: true });
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    await s.service.onOverspendDetected(overspend(0, at(1)), at(1));
+    await s.service.onOverspendDetected(overspend(30_000, at(2)), at(2));
+    expect(s.trialStore.suspended(USER)[0]).toMatchObject({ amountVnd: 30_000 });
+  });
+});
+
+describe("a transfer naming a retracted entry", () => {
+  it("pays it when it was sent while the penalty was still due", async () => {
+    const s = await setup();
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    await s.service.onOverspendDetected(overspend(0, at(2)), at(2));
+    const r = await s.service.onReceiptParsed(
+      receipt(80_000, s.entry().transferCode, at(1)),
+      at(3),
+    );
+    expect(r).toEqual({ status: "paid", duplicate: false });
+    expect(s.entry().status).toBe("paid");
+    expect(s.entry().retractedAt).toBeUndefined();
+  });
+
+  it("changes no status when sent afterwards, and is audited once", async () => {
+    const s = await setup();
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    await s.service.onOverspendDetected(overspend(0, at(2)), at(2));
+    const late = receipt(80_000, s.entry().transferCode, at(3));
+    expect(await s.service.onReceiptParsed(late, at(4))).toEqual({ status: "ignored" });
+    await s.service.onReceiptParsed(late, at(5));
+    expect(s.entry().status).toBe("due");
+    expect(s.audits("penalty.payment_after_retraction")).toHaveLength(1);
+  });
+});

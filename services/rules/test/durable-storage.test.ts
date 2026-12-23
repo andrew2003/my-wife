@@ -106,6 +106,28 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     return { app, stores: opened.stores, events, clock, stop, post, get, penalties };
   }
 
+  it("keeps a retraction across restarts, and a reinstatement lifts it", async () => {
+    const user = `retract-${run}`;
+    const first = await boot();
+    await first.post("/events/overspend-detected", overspend(user));
+    const [before] = await first.penalties(user);
+    await first.post("/events/overspend-detected", overspend(user, 0));
+    await first.stop();
+
+    const second = await boot();
+    expect(await second.penalties(user)).toEqual([]);
+    expect((await second.stores.penaltyStore.audit(user)).map((a) => a.action)).toEqual([
+      "penalty.created",
+      "penalty.retracted",
+    ]);
+    await second.post("/events/overspend-detected", overspend(user));
+    expect(await second.penalties(user)).toMatchObject([
+      { id: before.id, status: "due", amountVnd: before.amountVnd },
+    ]);
+    expect(second.events).toEqual([]);
+    await second.stop();
+  });
+
   it("keeps a penalty, its audit record and its debt, and never issues it twice", async () => {
     const user = `penalty-${run}`;
     const readWantList = async () => [{ categoryId: WANT, remainingLimitVnd: 30_000 }];

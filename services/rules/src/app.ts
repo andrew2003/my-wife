@@ -659,7 +659,8 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     if (typeof userId !== "string" || userId === "") {
       return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
     }
-    const list = await penaltyStore.list(userId);
+    // A retracted penalty is not due: it stays in the ledger and its audit trail only.
+    const list = (await penaltyStore.list(userId)).filter((p) => !p.retractedAt);
     const suspendedTotalVnd = list
       .filter((p) => p.status === "suspended")
       .reduce((sum, p) => sum + p.amountVnd, 0);

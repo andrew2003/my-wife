@@ -74,7 +74,7 @@ export function buildOverLimitList(record: SampleBudgetRecord): OverLimitItem[] 
   // Excess moved to the next cycle at the close is no longer a debt but is still this penalty.
   const carried = record.cycleCloses.flatMap((c) => c.carriedExcess ?? []);
   return record.overspends
-    .filter((o) => o.cycleId === record.cycle.id)
+    .filter((o) => o.cycleId === record.cycle.id && o.excessVnd > 0)
     .map((o) => {
       const deductionVnd = deductionOfRecord(o, record.cycle.weeks, record.limitAdjustments, [
         ...record.penaltyDebts,
@@ -256,6 +256,19 @@ export function recomputeClosedWeeks(
         };
       })
       .filter((f) => f.excessVnd > 0);
+    // An excess that is gone stays as a record of 0 until `rules` has been told (MW-676).
+    const gone: OverspendRecord[] = previous
+      .filter((o) => !found.some((f) => f.categoryId === o.categoryId))
+      .map((o) => {
+        const row = rows.find((r) => r.categoryId === o.categoryId);
+        return {
+          ...o,
+          weeklyLimitVnd: row?.weeklyLimitVnd ?? o.weeklyLimitVnd,
+          spentVnd: row?.spentVnd ?? o.spentVnd,
+          excessVnd: 0,
+          announced: o.excessVnd === 0 && o.announced,
+        };
+      });
     const overspends: OverspendRecord[] = found.map((f) => {
       const before = previous.find((o) => o.categoryId === f.categoryId);
       return {
@@ -283,7 +296,7 @@ export function recomputeClosedWeeks(
     adjustments = [...adjustments, ...next];
     results.push({
       weekIndex: week,
-      outcome: { overspends, adjustments: next, debts },
+      outcome: { overspends: [...overspends, ...gone], adjustments: next, debts },
       excessBeforeVnd: sum(previous.map((o) => o.excessVnd)),
       excessAfterVnd: sum(overspends.map((o) => o.excessVnd)),
       deductionBeforeVnd: sum(
