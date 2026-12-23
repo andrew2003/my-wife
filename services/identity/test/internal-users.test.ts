@@ -11,7 +11,7 @@ async function setup() {
     ["u2", "onboarding"],
     ["u3", "active"],
     ["u4", "closed"],
-  ] as const)
+  ] as const) {
     await store.insertUser({
       id,
       email: `${id}@example.com`,
@@ -21,6 +21,13 @@ async function setup() {
       lastSeenAt: null,
       activatedEventAt: null,
     });
+    // Every account has an allowlist entry until the admin removes it.
+    await store.insertAllowlistEntry({
+      email: `${id}@example.com`,
+      addedBy: "test",
+      addedAt: "2026-01-01T00:00:00.000Z",
+    });
+  }
   const config = loadConfig({ SESSION_SECRET: "s".repeat(32), SECRETS_MASTER_KEY: KEY });
   return createApp(config, { store });
 }

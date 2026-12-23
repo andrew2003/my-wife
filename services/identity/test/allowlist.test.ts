@@ -534,3 +534,104 @@ describe("sessions of an address that is no longer on the allowlist", () => {
     expect((await verify(app, token)).statusCode).toBe(200);
   });
 });
+
+describe("accounts left half suspended by a failed removal", () => {
+  const EMAIL = "a@gmail.com";
+  type Method = "saveUser" | "revokeSession" | "listSessions";
+
+  const listUsers = async (app: ReturnType<typeof setup>["app"]) => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/internal/users",
+      headers: { "x-internal-service": "monitor" },
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json().data.userIds as string[];
+  };
+
+  /** An active account whose removal fails at `method`; `heal` makes the store work again. */
+  async function failedRemoval(method: Method, extra: Partial<IdentityDeps> = {}) {
+    const t = setup(extra);
+    await t.add(EMAIL);
+    await t.signIn(EMAIL);
+    const user = (await t.store.findUserByEmail(EMAIL))!;
+    await t.store.saveUser({ ...user, state: "active", activatedEventAt: NOW.toISOString() });
+    t.events.length = 0;
+    const real = t.store[method];
+    t.store[method] = async () => {
+      throw new Error("database unavailable");
+    };
+    expect((await t.remove(EMAIL)).statusCode).toBe(500);
+    const heal = () => {
+      t.store[method] = real as never;
+    };
+    const account = async () => (await t.store.findUserByEmail(EMAIL))!;
+    const liveSessions = async () =>
+      (await t.store.listSessions(user.id)).filter((s) => !s.revokedAt);
+    return { ...t, id: user.id, heal, account, liveSessions };
+  }
+
+  it.each(["saveUser", "listSessions", "revokeSession"] as const)(
+    "does not list the user for background jobs after %s failed",
+    async (method) => {
+      const t = await failedRemoval(method);
+      expect(await listUsers(t.app)).not.toContain(t.id);
+    },
+  );
+
+  it.each(["saveUser", "listSessions", "revokeSession"] as const)(
+    "finishes the suspension and publishes user.suspended once after %s failed",
+    async (method) => {
+      const t = await failedRemoval(method);
+      t.heal();
+      await listUsers(t.app);
+      await listUsers(t.app);
+      expect((await t.account()).state).toBe("suspended");
+      expect(await t.liveSessions()).toEqual([]);
+      expect(t.types("user.suspended").map((e) => e.userId)).toEqual([t.id]);
+      expect(parseEvent(t.types("user.suspended")[0]).success).toBe(true);
+    },
+  );
+
+  it("still answers while the suspension cannot be finished, and finishes it later", async () => {
+    const t = await failedRemoval("saveUser");
+    expect(await listUsers(t.app)).toEqual([]);
+    expect(t.types("user.suspended")).toHaveLength(0);
+    t.heal();
+    await listUsers(t.app);
+    expect(t.types("user.suspended")).toHaveLength(1);
+  });
+
+  it("publishes once when two jobs list users at the same time", async () => {
+    const t = await failedRemoval("saveUser");
+    t.heal();
+    await Promise.all([listUsers(t.app), listUsers(t.app)]);
+    expect(t.types("user.suspended")).toHaveLength(1);
+  });
+
+  it("finishes an onboarding account as well", async () => {
+    const t = setup();
+    await t.add(EMAIL);
+    await t.signIn(EMAIL);
+    await t.store.deleteAllowlistEntry(EMAIL);
+    expect(await listUsers(t.app)).toEqual([]);
+    expect((await t.store.findUserByEmail(EMAIL))!.state).toBe("suspended");
+    expect(t.types("user.suspended")).toHaveLength(1);
+  });
+
+  it("leaves the bootstrap admin and closing accounts alone", async () => {
+    const t = setup({ bootstrapAdminEmail: "Root@x.com" });
+    await t.signIn("root@x.com");
+    await t.add(EMAIL);
+    await t.signIn(EMAIL);
+    const admin = (await t.store.findUserByEmail("root@x.com"))!;
+    await t.store.saveUser({ ...admin, state: "active" });
+    const other = (await t.store.findUserByEmail(EMAIL))!;
+    await t.store.saveUser({ ...other, state: "closing" });
+    await t.store.deleteAllowlistEntry("root@x.com");
+    await t.store.deleteAllowlistEntry(EMAIL);
+    expect(await listUsers(t.app)).toEqual([admin.id]);
+    expect((await t.store.findUserByEmail(EMAIL))!.state).toBe("closing");
+    expect(t.types("user.suspended")).toHaveLength(0);
+  });
+});
