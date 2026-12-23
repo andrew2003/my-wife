@@ -164,3 +164,107 @@ describe("PUT /settings calendar.time_zone", () => {
     expect(values["internal.time_zone_switch"]).toBeUndefined();
   });
 });
+
+// No zone below observes daylight saving. UTC offsets: HCM +7, Tokyo +9, Dubai +4, Kolkata +5:30.
+const HCM = "Asia/Ho_Chi_Minh";
+const TOKYO = "Asia/Tokyo";
+const DUBAI = "Asia/Dubai";
+const KOLKATA = "Asia/Kolkata";
+
+type Step = [at: string, toZone: string];
+type Expected = [fromZone: string, switchesAt: string, nextWeekClosesAt: string];
+
+// The week from Monday 2026-01-05 closes in HCM at 2026-01-11T17:00Z. Every user starts in HCM.
+const SEQUENCES: [name: string, steps: Step[], expected: Expected][] = [
+  [
+    "a second change",
+    [
+      ["2026-01-07T03:00:00Z", TOKYO],
+      ["2026-01-08T03:00:00Z", DUBAI],
+    ],
+    [HCM, "2026-01-11T17:00:00.000Z", "2026-01-18T20:00:00.000Z"],
+  ],
+  [
+    "a revert",
+    [
+      ["2026-01-07T03:00:00Z", TOKYO],
+      ["2026-01-08T03:00:00Z", HCM],
+    ],
+    [HCM, "2026-01-11T17:00:00.000Z", "2026-01-18T17:00:00.000Z"],
+  ],
+  [
+    "a third change after the new zone's own week end",
+    [
+      ["2026-01-07T03:00:00Z", DUBAI],
+      ["2026-01-08T03:00:00Z", TOKYO],
+      // Past Monday 00:00 in Tokyo, before the original close.
+      ["2026-01-11T16:00:00Z", KOLKATA],
+    ],
+    [HCM, "2026-01-11T17:00:00.000Z", "2026-01-18T18:30:00.000Z"],
+  ],
+  [
+    "a change at the instant the week closes",
+    [
+      ["2026-01-07T03:00:00Z", TOKYO],
+      ["2026-01-11T17:00:00Z", DUBAI],
+    ],
+    [TOKYO, "2026-01-18T15:00:00.000Z", "2026-01-25T20:00:00.000Z"],
+  ],
+  [
+    "a change in the next week while the new zone is still on the closed week's last day",
+    [
+      ["2026-01-07T03:00:00Z", DUBAI],
+      // Sunday 22:00 in Dubai.
+      ["2026-01-11T18:00:00Z", TOKYO],
+    ],
+    [DUBAI, "2026-01-18T20:00:00.000Z", "2026-01-25T15:00:00.000Z"],
+  ],
+  [
+    "a revert in the next week",
+    [
+      ["2026-01-07T03:00:00Z", DUBAI],
+      ["2026-01-11T18:00:00Z", HCM],
+      ["2026-01-14T03:00:00Z", DUBAI],
+    ],
+    [DUBAI, "2026-01-18T20:00:00.000Z", "2026-01-25T20:00:00.000Z"],
+  ],
+  [
+    "a change weeks later",
+    [
+      ["2026-01-07T03:00:00Z", TOKYO],
+      ["2026-01-21T03:00:00Z", DUBAI],
+    ],
+    [TOKYO, "2026-01-25T15:00:00.000Z", "2026-02-01T20:00:00.000Z"],
+  ],
+];
+
+describe("repeated time zone changes", () => {
+  it.each(SEQUENCES)("keeps the running week close: %s", async (_name, steps, expected) => {
+    const config = loadConfig({ SESSION_SECRET: "s".repeat(32), LOG_LEVEL: "silent" });
+    const clock = { now: WED };
+    const app = createApp(config, { store: createMemoryStore(), now: () => clock.now });
+    const headers = { "x-user-id": "u1" };
+    let effectiveFrom = "";
+    for (const [at, toZone] of steps) {
+      clock.now = new Date(at);
+      const res = await app.inject({
+        method: "PUT",
+        url: "/settings",
+        headers,
+        payload: { key: "calendar.time_zone", value: toZone },
+      });
+      expect(res.statusCode).toBe(200);
+      effectiveFrom = res.json().data.effectiveFrom;
+    }
+    const sw = await app.inject({ method: "GET", url: "/settings/time-zone-switch", headers });
+    const [fromZone, switchesAt, nextWeekClosesAt] = expected;
+    expect(sw.json().data.switch).toEqual({
+      fromZone,
+      toZone: steps.at(-1)![1],
+      changedAt: clock.now.toISOString(),
+      switchesAt,
+      nextWeekClosesAt,
+    });
+    expect(effectiveFrom).toBe(switchesAt);
+  });
+});

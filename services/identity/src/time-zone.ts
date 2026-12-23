@@ -71,27 +71,57 @@ function weekStartAfter(at: Date, zone: string, weekStartDay: Weekday, weeksAhea
   return localMidnight(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), zone);
 }
 
+/** The stored record of the latest zone change. */
+export type TimeZoneSwitch = {
+  fromZone: string;
+  toZone: string;
+  changedAt: string;
+  /** Until this instant `fromZone` still counts. */
+  switchesAt: string;
+  nextWeekClosesAt: string;
+};
+
 export type TimeZoneChangePlan = {
-  /** The running week keeps the instant it already had (old zone). */
+  /** The zone that still counts until the running week has closed. */
+  fromZone: string;
+  /** The running week keeps the instant it already had. */
   runningWeekClosesAt: string;
   /** The next week closes at the end of its last local day in the new zone. */
   nextWeekClosesAt: string;
 };
 
 /**
- * Clock times never move on a zone change; only the week boundaries matter. `now` is a
- * parameter so the result can be simulated.
+ * The close an earlier change already fixed for the week running at `now`, with the zone it was
+ * measured in. The stored zone alone cannot give it: until `switchesAt` the old zone counts, and
+ * just after it the new zone may still be on the last local day of the closed week.
+ */
+function fixedClose(now: Date, storedZone: string, previous: TimeZoneSwitch | undefined) {
+  if (!previous) return undefined;
+  if (now.getTime() < Date.parse(previous.switchesAt))
+    return { zone: previous.fromZone, closesAt: new Date(previous.switchesAt) };
+  if (now.getTime() < Date.parse(previous.nextWeekClosesAt))
+    return { zone: storedZone, closesAt: new Date(previous.nextWeekClosesAt) };
+  return undefined;
+}
+
+/**
+ * Clock times never move on a zone change; only the week boundaries matter. `fromZone` is the
+ * stored zone and `previous` the record of the latest change. `now` is a parameter so the result
+ * can be simulated.
  */
 export function planTimeZoneChange(input: {
   now: Date;
   fromZone: string;
   toZone: string;
   weekStartDay: Weekday;
+  previous?: TimeZoneSwitch;
 }): TimeZoneChangePlan {
-  const running = weekStartAfter(input.now, input.fromZone, input.weekStartDay, 1);
+  const fixed = fixedClose(input.now, input.fromZone, input.previous);
+  const fromZone = fixed?.zone ?? input.fromZone;
+  const running = fixed?.closesAt ?? weekStartAfter(input.now, fromZone, input.weekStartDay, 1);
   // The next week starts on the calendar day the running week ends; its last day ends 7 days
   // later, measured on that calendar in the new zone.
-  const start = localParts(running, input.fromZone);
+  const start = localParts(running, fromZone);
   const end = new Date(Date.UTC(start.y, start.m - 1, start.d) + 7 * DAY_MS);
   const nextEnd = localMidnight(
     end.getUTCFullYear(),
@@ -100,6 +130,7 @@ export function planTimeZoneChange(input: {
     input.toZone,
   );
   return {
+    fromZone,
     runningWeekClosesAt: running.toISOString(),
     nextWeekClosesAt: nextEnd.toISOString(),
   };
