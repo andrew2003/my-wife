@@ -129,6 +129,7 @@ export function createUserSettingsReaders(opts: {
         cleanStreakDays: pick(all, "reward.clean_streak_days"),
         unlockAmountVnd: pick(all, "reward.unlock_amount_vnd"),
         categoryId: null,
+        cleanWeekClearsPoints: pick(all, "fault.clean_week_clears_points"),
       };
     },
     readCycleSettings: async (userId) => {
