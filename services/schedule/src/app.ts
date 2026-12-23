@@ -771,6 +771,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     wakeStore: wakeDeps.store,
   });
 
+  /** `late` only feeds the day outcome; it is not part of the block answered. */
+  const withoutLate = <T extends { late?: boolean }>({ late: _late, ...block }: T) => block;
+
   app.get("/timetable-rows/day/:date", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
@@ -788,7 +791,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
           timetableRows.on(userId, date),
           await readSettings(userId),
           now(),
-        ),
+        ).map(withoutLate),
       },
     };
   });
@@ -894,7 +897,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         date,
         dayOff: timetableRows.isDayOff(userId, date),
         outcome: deriveDayOutcome(blocks, grace),
-        blocks,
+        blocks: blocks.map(withoutLate),
       };
     });
     return { ok: true, data: { from, to, days } };
