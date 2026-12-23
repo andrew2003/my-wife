@@ -14,9 +14,18 @@ function sources(dir: string): string[] {
   });
 }
 
+/** Keys a producer builds from the item kind, so no source file spells them out. */
+const BUILT_FROM_KIND = [
+  "balance_mismatch",
+  "cycle_funding",
+  "template_confirmation",
+  "transaction_unassigned",
+].map((kind) => `budget.action.${kind}`);
+
 /** Every `<owner>.…action.…` title key written in a producer or in the demo seed. */
-const published = new Set(
-  [
+const published = new Set([
+  ...BUILT_FROM_KIND,
+  ...[
     ...readdirSync(join(ROOT, "services")).flatMap((s) =>
       sources(join(ROOT, "services", s, "src")),
     ),
@@ -28,14 +37,17 @@ const published = new Set(
       ),
     ].map((m) => m[1]!),
   ),
-);
+]);
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 describe("action item titles", () => {
   it("finds the keys the producers publish", () => {
     expect([...published].sort()).toEqual([
+      "budget.action.balance_mismatch",
       "budget.action.commitment_unsigned",
+      "budget.action.cycle_funding",
+      "budget.action.template_confirmation",
       "budget.action.transaction_unassigned",
       "identity.action.setup_questions",
       "notify.action.question_open",

@@ -1,7 +1,7 @@
 /**
  * Collects the action items (spec 31 section 4) that no owner pushes to `PUT /action-items`:
- * `penalty_due` and `fault_pending_reason` are read from the routes of `rules`, `question_open`
- * from the questions notify keeps itself. Every read is the complete current set, so running it
+ * `penalty_due` and `fault_pending_reason` are read from the routes of `rules`, the budget kinds
+ * from the routes of `budget`, `question_open` from the questions notify keeps itself. Every read is the complete current set, so running it
  * again changes nothing and a resolved fact simply drops out.
  */
 import {
@@ -13,6 +13,7 @@ import {
 } from "@my-wife/contracts";
 import type { QuestionStore, StoredQuestion } from "../questions/question-service";
 import type { ActionItemService } from "./action-item-service";
+import { readBudgetItems } from "./budget-items";
 import { errorDetails } from "./error-details";
 
 /** A read the To do screen waits for; a technical limit, not a user rule. */
@@ -21,6 +22,7 @@ const READ_TIMEOUT_MS = 3_000;
 export interface ActionItemSources {
   /** Read per request, so a service that starts later can be named. */
   rulesUrl: () => string;
+  budgetUrl: () => string;
   fetch?: typeof fetch;
   /** How long `GET /action-items` waits before it answers with the stored list. */
   deadlineMs?: number;
@@ -68,11 +70,14 @@ export async function readActiveUserIds(
 export function createActionItemCollector(deps: ActionItemCollectorDeps) {
   const send = deps.fetch ?? fetch;
 
-  const read = async (userId: string, path: string): Promise<unknown> => {
-    const res = await send(`${deps.rulesUrl()}${path}`, {
+  const get = (base: string, userId: string, path: string) =>
+    send(`${base}${path}`, {
       headers: { "x-user-id": userId },
       signal: AbortSignal.timeout(READ_TIMEOUT_MS),
     });
+
+  const read = async (userId: string, path: string): Promise<unknown> => {
+    const res = await get(deps.rulesUrl(), userId, path);
     if (!res.ok) throw new Error(`rules answered ${res.status}`);
     return res.json();
   };
@@ -144,15 +149,36 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
         link: "/inbox",
       })),
     );
-    // A question that reached the chat is a message about its item, so no digest repeats it.
-    const delivered = new Set(
-      open.filter((q) => q.question.state === "delivered").map((q) => q.question.id),
+    await markAsked(userId, open);
+  }
+
+  /**
+   * A question that reached the chat is a message about its item, so no digest repeats it: about
+   * the question itself, and about the payment budget asks the category of.
+   */
+  async function markAsked(userId: string, open: StoredQuestion[]): Promise<void> {
+    const delivered = open.filter((q) => q.question.state === "delivered");
+    if (delivered.length === 0) return;
+    const questions = new Set(delivered.map((q) => q.question.id));
+    // `anomaly:<id>` and `transaction:<id>` carry the ref of the budget item.
+    const payments = new Set(
+      delivered.flatMap(
+        (q) => /^(?:anomaly|transaction):(.+)$/.exec(q.subjectRef ?? "")?.[1] ?? [],
+      ),
     );
-    if (delivered.size === 0) return;
     for (const item of (await deps.actionItems.view(userId)).items) {
-      if (item.kind !== "question_open" || item.messagedAt || !delivered.has(item.ref)) continue;
-      await deps.actionItems.markMessaged(userId, item);
+      if (item.messagedAt) continue;
+      const asked =
+        (item.kind === "question_open" && questions.has(item.ref)) ||
+        (item.kind === "transaction_unassigned" && payments.has(item.ref));
+      if (asked) await deps.actionItems.markMessaged(userId, item);
     }
+  }
+
+  async function collectBudget(userId: string): Promise<void> {
+    const items = await readBudgetItems((path) => get(deps.budgetUrl(), userId, path));
+    await deps.actionItems.sync(userId, "budget", items);
+    await markAsked(userId, await openQuestions(userId));
   }
 
   async function collectRules(userId: string): Promise<void> {
@@ -185,6 +211,7 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
         waiting.delete(userId);
         await attempt(userId, "notify", () => collectQuestions(userId));
         await attempt(userId, "rules", () => collectRules(userId));
+        await attempt(userId, "budget", () => collectBudget(userId));
       });
       waiting.set(userId, next);
     }
