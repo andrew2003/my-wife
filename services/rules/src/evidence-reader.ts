@@ -9,8 +9,8 @@ import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
 import type { EvidenceReader, ExtractedEvidence } from "./evidence";
 
 /**
- * Longer than `ai` waits for the provider, and within the time the web proxy keeps a request
- * open.
+ * Longest one read may take, longer than `ai` waits for the provider. The time for all files of
+ * an answer (`EVIDENCE_READ_BUDGET_MS`) usually ends first.
  */
 export const EVIDENCE_READ_TIMEOUT_MS = 28_000;
 
@@ -52,6 +52,12 @@ export function createAiEvidenceReader(opts: {
   warn?: (msg: string, fields: Record<string, unknown>) => void;
 }): EvidenceReader {
   return async (file, context) => {
+    const doFetch = opts.fetchFn ?? ((u: string, i?: RequestInit) => fetch(u, i));
+    const { signal } = context;
+    // Also dropped when the time for the whole answer is over, not only after this read's own.
+    const fetchFn: FetchPolicy["fetchFn"] = signal
+      ? (u, i) => doFetch(u, { ...i, signal: AbortSignal.any([signal, i!.signal!]) })
+      : doFetch;
     try {
       // Not idempotent: each call spends the user's tokens.
       const res = await fetchWithPolicy(
@@ -65,7 +71,7 @@ export function createAiEvidenceReader(opts: {
             fileBase64: file.bytes.toString("base64"),
           }),
         },
-        { timeoutMs: EVIDENCE_READ_TIMEOUT_MS, fetchFn: opts.fetchFn },
+        { timeoutMs: EVIDENCE_READ_TIMEOUT_MS, fetchFn },
       );
       const facts = parseAnswer(res.ok ? await res.json() : null);
       if (facts === undefined) opts.warn?.("evidence not read", { status: res.status });

@@ -197,6 +197,10 @@ export type RulesDeps = ServiceDeps & {
   evidenceSealKey?: Buffer;
   /** `evidence.max_file_mb` and `evidence.retention_days` (identity `GET /settings`); registry defaults when absent. */
   readEvidenceSettings?: (userId: string) => Promise<EvidenceSettings>;
+  /** Time to read the files of one answer, in ms; must stay below the web proxy's request limit. */
+  evidenceReadBudgetMs?: number;
+  /** Files of one answer read at a time. */
+  evidenceReadConcurrency?: number;
   /** Transport guard for the JSON upload body, in bytes; the size limit itself is `evidence.max_file_mb`. */
   evidenceBodyLimitBytes?: number;
   /**
@@ -373,6 +377,8 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     reader: deps.readEvidence,
     sealKey: deps.evidenceSealKey,
     readSettings: deps.readEvidenceSettings,
+    readBudgetMs: deps.evidenceReadBudgetMs,
+    readConcurrency: deps.evidenceReadConcurrency,
     readFaultSettings: deps.readFaultSettings,
     eventsConsumedUpTo: deps.reasonsConsumedUpTo,
     onReviewError: (faultId, err) =>

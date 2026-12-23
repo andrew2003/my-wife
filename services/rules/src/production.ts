@@ -34,6 +34,8 @@ export function createProductionDeps(opts: {
     }),
     evidenceSealKey: evidenceSealKey(config.secretsMasterKey),
     readEvidence: createAiEvidenceReader({ aiUrl: () => aiUrl, warn }),
+    evidenceReadBudgetMs: positiveInt(env, "EVIDENCE_READ_BUDGET_MS"),
+    evidenceReadConcurrency: positiveInt(env, "EVIDENCE_READ_CONCURRENCY"),
     ...opts.stores,
     // A fault is final, and a week is computed, only once the fault, incident, routine
     // and special-mode events stored up to then are read.
@@ -58,6 +60,15 @@ export function createProductionDeps(opts: {
     publish: (event) =>
       nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event)),
   };
+}
+
+/** An optional operational limit; unset keeps the default, anything else must be a whole number. */
+function positiveInt(env: NodeJS.ProcessEnv, name: string): number | undefined {
+  const value = env[name];
+  if (!value) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`${name} must be a positive whole number`);
+  return n;
 }
 
 /** The deployment master key seals evidence files; without it evidence is refused, never stored clear. */
