@@ -30,6 +30,11 @@
   font-size: 36px;
   font-weight: 600;
 }
+@media (max-width: 820px) {
+  .bsheet h1 {
+    font-size: 28px;
+  }
+}
 .bsheet h2 {
   font-family: var(--mw-font-ui);
   font-size: 17px;
