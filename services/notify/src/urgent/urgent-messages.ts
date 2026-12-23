@@ -1,7 +1,9 @@
 /**
  * Delivery of an urgent message another service hands over (spec 21 section 3, spec 31). The chat
- * gets at most one per user per minimum gap; a refused send is retried with the backoff and then
- * announced as `notify.delivery_failed`. All of this is in memory, like the set of sent messages.
+ * gets at most one per user per minimum gap. A send happens only when the caller asks, since only
+ * it knows whether the message is still wanted (answered, expired, pause); a refused one may be
+ * asked for again after the backoff. `notify.delivery_failed` announces that the tries ran out, or
+ * that a due retry was not asked for. All of this is in memory, like the set of sent messages.
  */
 import {
   notifyEvents,
@@ -27,13 +29,16 @@ export interface UrgentSettings {
 
 /** How many chat sends and refused messages are remembered; technical. */
 const REMEMBERED_MAX = 1000;
+/** How long a due retry waits to be asked for; technical, far above the caller's job tick. */
+const UNASKED_MS = 60_000;
 
 interface Refused {
   userId: string;
   message: OutboundMessage;
   attempts: number;
-  /** Infinity once no tries are left. */
+  /** Not tried again before this; Infinity once given up. */
   nextAt: number;
+  askedAt: number;
 }
 
 export function createUrgentDelivery(deps: {
@@ -90,13 +95,16 @@ export function createUrgentDelivery(deps: {
     if (!refused.has(key) && refused.size >= REMEMBERED_MAX) {
       refused.delete(refused.keys().next().value!);
     }
-    refused.set(key, { userId, message, attempts, nextAt });
-    if (left) return;
+    refused.set(key, { userId, message, attempts, nextAt, askedAt: deps.now().getTime() });
+    if (!left) await announceFailure(userId, message.id, attempts);
+  }
+
+  async function announceFailure(userId: string, messageId: string, attempts: number) {
     try {
       const channel = (await deps.channel(userId)) ?? SETTINGS["notify.channel"].default;
       await deps.publishFailed(
         userId,
-        notifyEvents["notify.delivery_failed"].parse({ messageId: message.id, channel, attempts }),
+        notifyEvents["notify.delivery_failed"].parse({ messageId, channel, attempts }),
       );
     } catch (err) {
       deps.log.warn({ err }, "could not announce a failed urgent message");
@@ -131,6 +139,8 @@ export function createUrgentDelivery(deps: {
   }
 
   function sendToChat(userId: string, message: OutboundMessage): Promise<boolean> {
+    const pending = refused.get(`${userId}:${message.id}`);
+    if (pending) pending.askedAt = deps.now().getTime();
     const run = (queues.get(userId) ?? Promise.resolve()).then(() => attempt(userId, message));
     queues.set(
       userId,
@@ -175,13 +185,13 @@ export function createUrgentDelivery(deps: {
       }
       return run;
     },
-    /** Retries the refused messages that are due, asked again or not; run from a timer. */
+    /** Gives up on due retries nobody asks for, and never sends; run from a timer. */
     async runRetries(): Promise<void> {
-      for (const { userId, message, nextAt } of [...refused.values()]) {
-        if (nextAt > deps.now().getTime()) continue;
-        await sendToChat(userId, message).catch((err: unknown) =>
-          deps.log.warn({ err }, "could not retry an urgent message"),
-        );
+      for (const retry of [...refused.values()]) {
+        const waitingSince = Math.max(retry.nextAt, retry.askedAt);
+        if (deps.now().getTime() - waitingSince < UNASKED_MS) continue;
+        retry.nextAt = Infinity;
+        await announceFailure(retry.userId, retry.message.id, retry.attempts);
       }
     },
   };

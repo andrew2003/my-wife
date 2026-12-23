@@ -249,9 +249,15 @@ describe("the minimum gap between urgent messages", () => {
 });
 
 describe("a chat that refuses an urgent message", () => {
+  /** Time passes and the timer runs; nobody asks for the message. */
   const tick = async (seconds: number) => {
     await clock.advanceBy(seconds * 1000);
     await app.runNoticeRetries();
+  };
+  /** Time passes, the timer runs and monitor asks again. */
+  const askAfter = async (seconds: number) => {
+    await tick(seconds);
+    return delivered("chat");
   };
   const failures = () => events.filter((e) => e.type === "notify.delivery_failed");
 
@@ -261,27 +267,53 @@ describe("a chat that refuses an urgent message", () => {
     expect(await delivered("chat")).toBe(false);
     expect(urgentChats()).toBe(1);
     // monitor asks every few seconds: nothing is tried before the backoff has passed.
-    await tick(29);
-    expect(await delivered("chat")).toBe(false);
+    await askAfter(29);
     expect(urgentChats()).toBe(1);
-    await tick(1);
+    await askAfter(1);
     expect(urgentChats()).toBe(2);
-    await tick(119);
+    await askAfter(119);
     expect(urgentChats()).toBe(2);
-    await tick(1);
+    await askAfter(1);
     expect(urgentChats()).toBe(3);
     expect(failures()).toEqual([]);
-    await tick(600);
+    await askAfter(600);
     expect(urgentChats()).toBe(4);
     expect(failures()).toMatchObject([
       { userId: "u1", payload: { messageId: "urgent-t1", channel: "telegram", attempts: 4 } },
     ]);
     telegram.refusing = false;
-    await tick(3600);
-    expect(await delivered("chat")).toBe(false);
+    expect(await askAfter(3600)).toBe(false);
     expect(urgentChats()).toBe(4);
     expect(failures()).toHaveLength(1);
     expect(await listed()).toHaveLength(1);
+  });
+
+  it("never sends from the timer once monitor stops asking", async () => {
+    await link();
+    telegram.refusing = true;
+    await delivered("chat");
+    telegram.refusing = false;
+    // The ticket was answered, or its session is in a pause.
+    for (let i = 0; i < 20; i++) await tick(60);
+    expect(urgentChats()).toBe(1);
+    expect(failures()).toMatchObject([{ payload: { messageId: "urgent-t1", attempts: 1 } }]);
+    // Given up: the message is not tried again, and it took no place in the gap.
+    expect(await delivered("chat")).toBe(false);
+    expect(await delivered("chat", second())).toBe(true);
+    expect(urgentChats()).toBe(2);
+  });
+
+  it("emits the failure when the ticket expires before the last retry", async () => {
+    await link();
+    telegram.refusing = true;
+    await delivered("chat");
+    // monitor asks until the ticket expires, 240 s after the chat stage starts by default.
+    for (let asked = 5; asked <= 240; asked += 5) await askAfter(5);
+    expect(urgentChats()).toBe(3);
+    expect(failures()).toEqual([]);
+    for (let i = 0; i < 15; i++) await tick(60);
+    expect(urgentChats()).toBe(3);
+    expect(failures()).toMatchObject([{ payload: { attempts: 3 } }]);
   });
 
   it("counts the retries the user set", async () => {
@@ -297,10 +329,8 @@ describe("a chat that refuses an urgent message", () => {
     telegram.refusing = true;
     await delivered("chat");
     telegram.refusing = false;
-    await tick(30);
-    expect(urgentChats()).toBe(2);
-    expect(await delivered("chat")).toBe(true);
-    await tick(600);
+    expect(await askAfter(30)).toBe(true);
+    expect(await askAfter(600)).toBe(true);
     expect(urgentChats()).toBe(2);
     expect(failures()).toEqual([]);
   });
@@ -311,11 +341,12 @@ describe("a chat that refuses an urgent message", () => {
     await delivered("chat");
     telegram.refusing = false;
     expect(await delivered("chat", second())).toBe(true);
-    await tick(30);
+    // Due, asked for and held by the gap: not given up.
+    for (let asked = 5; asked < GAP_MS / 1000; asked += 5) expect(await askAfter(5)).toBe(false);
     expect(urgentChats()).toBe(2);
-    await tick(GAP_MS / 1000);
+    expect(await askAfter(5)).toBe(true);
     expect(urgentChats()).toBe(3);
-    expect(await delivered("chat")).toBe(true);
+    expect(failures()).toEqual([]);
   });
 });
 
