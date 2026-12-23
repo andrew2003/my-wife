@@ -342,6 +342,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           to("rules", () => post(`${urls.rules}/events/fault-signal-ended`, event, "rules")),
         );
         break;
+      case "routine.late_detected":
+        jobs.push(to("rules", () => post(`${urls.rules}/events/routine-late`, event, "rules")));
+        break;
       case "reason.given":
         jobs.push(to("rules", () => post(`${urls.rules}/events/reason-given`, event, "rules")));
         break;
@@ -406,12 +409,12 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           sendReply:
             opts.schedule?.sendReply ??
             ((userId, message) => wake.sendReply(userId, message).catch(() => undefined)),
-          // Only questions, focus sessions, reminders, the week close, the weekly review and
-          // special modes have a consumer here.
+          // Only questions, focus sessions, reminders, late routines, the week close, the weekly
+          // review and special modes have a consumer here.
           publish: async (event) => {
             await opts.schedule?.publish?.(event);
             if (
-              /^(ask|session)\.|^(routine\.reminder_due|week\.closed|review\.ready|special_mode\.started)$/.test(
+              /^(ask|session)\.|^(routine\.(reminder_due|late_detected)|week\.closed|review\.ready|special_mode\.started)$/.test(
                 event.type,
               )
             ) {

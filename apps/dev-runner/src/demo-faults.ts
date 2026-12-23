@@ -225,7 +225,12 @@ export function buildDemoFaults(now: Date, locale: "vi" | "en"): DemoFault[] {
       id,
       type: spec.type,
       occurredAt: occurredAt.toISOString(),
-      signalRef: `demo-signal-${id}`,
+      // A wake-up has the signal rules derives from its scheduled time (`routineSignal`), so a
+      // late event of the same morning is this fault, not a second one.
+      signalRef:
+        spec.type === "wake_late" && spec.block
+          ? `routine:wake_late:${instant(monday, spec.day, spec.block.expected).toISOString()}`
+          : `demo-signal-${id}`,
       reasonRef: reason === null ? null : `demo-reason-${id}`,
       weightSnapshot: silent.weightSnapshot,
       // The values the fault ends with; `seedDemoFaults` opens it at zero and moves it on.
