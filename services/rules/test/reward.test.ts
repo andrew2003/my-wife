@@ -10,6 +10,7 @@ import {
   evaluateReward,
   type RewardSettings,
 } from "../src/reward";
+import { weekWindow } from "../src/weekly-fault-penalty";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const CATEGORY = "33333333-3333-4333-8333-333333333333";
@@ -261,7 +262,8 @@ describe("week.closed reward", () => {
     const days = ["2026-11-16", "2026-11-23", "2026-11-30", "2026-12-07"];
     const counts: number[] = [];
     for (const [i, d] of days.entries()) {
-      await t.svc.onWeekClosed(weekClosed(i + 1, d), NOW);
+      // Each close arrives after its own week has ended.
+      await t.svc.onWeekClosed(weekClosed(i + 1, d), weekWindow(d).to);
       counts.push(t.published.length);
     }
     expect(counts).toEqual([0, 1, 1, 2]);
