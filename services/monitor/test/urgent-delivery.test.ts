@@ -15,13 +15,20 @@ type Call = { url: string; user: string; channel: string; id: string };
 
 function fakeNotify() {
   const calls: Call[] = [];
-  const notify = { mode: "ok" as Mode, calls, fetch: undefined as unknown as typeof fetch };
+  const notify = {
+    mode: "ok" as Mode,
+    /** One message id that is refused whatever the mode. */
+    refuse: undefined as string | undefined,
+    calls,
+    fetch: undefined as unknown as typeof fetch,
+  };
   notify.fetch = (async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
     const headers = init.headers as Record<string, string>;
     calls.push({ url, user: headers["x-user-id"]!, channel: body.channel, id: body.message.id });
     if (notify.mode === "down") throw new Error("down");
-    if (notify.mode === "refused") return new Response("{}", { status: 500 });
+    if (notify.mode === "refused" || body.message.id === notify.refuse)
+      return new Response("{}", { status: 500 });
     return new Response(
       JSON.stringify({ ok: true, data: { delivered: notify.mode !== "undelivered" } }),
     );
@@ -337,6 +344,104 @@ describe("a message held by the minimum gap", () => {
     await s.run(s.start);
     await s.run(s.start + 60);
     expect(s.webSends().size).toBe(2);
+  });
+});
+
+// Issue 1621: a held message has an age limit, so an outage or a huge burst sends nothing stale.
+describe("the age of a message held by the minimum gap", () => {
+  const GAP_DEFAULT = SETTINGS["monitor.urgent_min_gap_minutes"].default * 60;
+  const ANSWER = SETTINGS["fault.min_answer_hours"].default * 3600;
+
+  async function held(settings: Record<string, number> = {}) {
+    let now = new Date(T0);
+    const notify = fakeNotify();
+    const app = await createApp(config, {
+      now: () => now,
+      publish: () => {},
+      readSettings: async () => settings,
+      sendUrgent: createUrgentSender("http://notify:4008", notify.fetch),
+    });
+    const at = (sec: number) => (now = new Date(T0 + sec * 1000));
+    const headers = { "x-user-id": "u1" };
+    const lose = async (sec: number) => {
+      at(sec);
+      await app.inject({
+        method: "POST",
+        url: "/sessions/start",
+        headers,
+        payload: { taskId: null, profile: "camera", deviceId: `d${sec}` },
+      });
+      await app.runGapCheck(at(sec + GAP));
+      const ticket = app.monitorState.tickets.all().at(-1)!;
+      await app.inject({ method: "POST", url: `/sessions/${ticket.sessionId}/end`, headers });
+      return ticket;
+    };
+    const run = (sec: number) => app.runUrgentJob(at(sec));
+    const delivered = (t: { id: string }) =>
+      app.monitorState.urgent.all().find((m) => m.ticketId === t.id)!.delivered;
+    const first = await lose(0);
+    const second = await lose(GAP);
+    const start = 2 * GAP;
+    // The first is sent and the second is held.
+    await run(start);
+    expect([delivered(first), delivered(second)]).toEqual([true, false]);
+    return { app, notify, lose, run, delivered, second, start, created: GAP + GAP };
+  }
+
+  it("is not sent after notify failed for the silence limit since its turn, and a new one is", async () => {
+    const s = await held();
+    s.notify.mode = "down";
+    const turn = s.start + GAP_DEFAULT;
+    await s.run(turn);
+    await s.run(turn + SILENT);
+    s.notify.mode = "ok";
+    s.notify.calls.length = 0;
+    await s.run(turn + SILENT + 5);
+    expect(s.notify.calls).toEqual([]);
+    expect(s.delivered(s.second)).toBe(false);
+    expect(s.second.state).toBe("open");
+    const fresh = await s.lose(turn + SILENT + 5);
+    await s.run(turn + SILENT + 5 + GAP);
+    expect(s.delivered(fresh)).toBe(true);
+  });
+
+  it("is sent when notify recovers within the silence limit", async () => {
+    const s = await held();
+    s.notify.mode = "down";
+    const turn = s.start + GAP_DEFAULT;
+    await s.run(turn);
+    s.notify.mode = "ok";
+    await s.run(turn + SILENT - 1);
+    expect(s.delivered(s.second)).toBe(true);
+  });
+
+  it("does not count one failure against it once the gap holds it again", async () => {
+    const s = await held();
+    const third = await s.lose(2 * GAP);
+    const turn = s.start + GAP_DEFAULT;
+    s.notify.mode = "down";
+    // The second fails at its turn; the third is then delivered first.
+    await s.run(turn);
+    s.notify.mode = "ok";
+    s.notify.refuse = s.app.monitorState.urgent.all().find((m) => m.ticketId === s.second.id)!.id;
+    await s.run(turn + 5);
+    s.notify.refuse = undefined;
+    await s.run(turn + 10);
+    await s.run(turn + 5 + GAP_DEFAULT + SILENT);
+    expect([s.delivered(third), s.delivered(s.second)]).toEqual([true, true]);
+  });
+
+  it.each([
+    ["the shortest answer time of a fault", ANSWER, {}],
+    ["a shorter one set by the user", 3600, { "fault.min_answer_hours": 1 }],
+    ["the default, not a longer one", ANSWER, { "fault.min_answer_hours": 1000 }],
+  ])("is not sent at the age of %s", async (_name, limit, settings) => {
+    const late = await held(settings);
+    await late.run(late.created + limit);
+    expect(late.delivered(late.second)).toBe(false);
+    const inTime = await held(settings);
+    await inTime.run(inTime.created + limit - 1);
+    expect(inTime.delivered(inTime.second)).toBe(true);
   });
 });
 
