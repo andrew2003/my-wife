@@ -472,3 +472,65 @@ describe("retrying a follow-up that failed after the audited change", () => {
     expect((await t.verify()).statusCode).toBe(200);
   });
 });
+
+describe("sessions of an address that is no longer on the allowlist", () => {
+  type App = ReturnType<typeof setup>["app"];
+  const verify = (app: App, token: string) =>
+    app.inject({ method: "POST", url: "/sessions/verify", payload: { token } });
+
+  it.each(["saveUser", "listSessions", "revokeSession"] as const)(
+    "rejects the old session without a retry after a removal failed at %s",
+    async (method) => {
+      const { add, remove, signIn, app, store } = setup();
+      await add("a@gmail.com");
+      const token = (await signIn("a@gmail.com")).json().data.sessionToken;
+      store[method] = async () => {
+        throw new Error("database unavailable");
+      };
+      expect((await remove("a@gmail.com")).statusCode).toBe(500);
+      expect(await store.findAllowlistEntry("a@gmail.com")).toBeUndefined();
+      const res = await verify(app, token);
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe("identity.invalid_session");
+    },
+  );
+
+  it.each(["onboarding", "active"] as const)(
+    "rejects an %s account that has no entry, whatever its role",
+    async (state) => {
+      const { add, signIn, app, store } = setup({ bootstrapAdminEmail: "root@x.com" });
+      await add("a@gmail.com");
+      const token = (await signIn("a@gmail.com")).json().data.sessionToken;
+      const user = (await store.findUserByEmail("a@gmail.com"))!;
+      await store.saveUser({ ...user, state, role: "admin" });
+      await store.deleteAllowlistEntry("a@gmail.com");
+      expect((await verify(app, token)).statusCode).toBe(401);
+    },
+  );
+
+  it("accepts the bootstrap admin, with or without an entry", async () => {
+    const { signIn, app, store } = setup({ bootstrapAdminEmail: "Root@x.com" });
+    const token = (await signIn("root@x.com")).json().data.sessionToken;
+    expect((await verify(app, token)).statusCode).toBe(200);
+    await store.deleteAllowlistEntry("root@x.com");
+    const res = await verify(app, token);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.user.role).toBe("admin");
+  });
+
+  it("keeps a former bootstrap admin signed in through the entry made for them", async () => {
+    const first = setup({ bootstrapAdminEmail: "root@x.com" });
+    const token = (await first.signIn("root@x.com")).json().data.sessionToken;
+    const changed = setup({ store: first.store, bootstrapAdminEmail: "other@x.com" });
+    expect((await verify(changed.app, token)).statusCode).toBe(200);
+  });
+
+  it("compares a stored address with the allowlist whatever its case", async () => {
+    const { add, signIn, app, store } = setup();
+    await add("a@gmail.com");
+    const token = (await signIn("a@gmail.com")).json().data.sessionToken;
+    const user = (await store.findUserByEmail("a@gmail.com"))!;
+    await store.saveUser({ ...user, email: "A@Gmail.com" });
+    expect((await verify(app, token)).statusCode).toBe(200);
+  });
+});
