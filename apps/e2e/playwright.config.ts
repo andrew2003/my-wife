@@ -32,6 +32,7 @@ export default defineConfig({
     "**/time-extended.spec.ts",
     "**/routines.spec.ts",
     "**/routines-extended.spec.ts",
+    "**/routines-committed.spec.ts",
     "**/ai-extended.spec.ts",
     "**/fault-evidence.spec.ts",
     "**/onboarding-extended.spec.ts",
