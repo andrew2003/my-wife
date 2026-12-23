@@ -249,6 +249,20 @@ describe("to handle rows", () => {
     expect(areaKey(link)).toBe(key);
   });
 
+  it.each([
+    ["/receipts/r1", "budget", "Budget"],
+    ["/inbox", "budget", "Budget"],
+    ["/budget/sheet", "budget", "Budget sheet"],
+    ["/inbox", "notify", "Messages"],
+  ] as const)("chips %s owned by %s as %s", (link, ownerService, chip) => {
+    const owned = {
+      ...item("transaction_unassigned", "2026-11-28T00:00:00.000Z", link, true),
+      ownerService,
+    };
+    const [row] = todoRows([owned], now, ZONE, "en");
+    expect([translate("en", row!.areaKey!), row!.link]).toEqual([chip, link]);
+  });
+
   it.each<[ActionItemKind, string]>([
     ["task_late", "Open today's schedule"],
     ["calendar_not_connected", "Connect calendars"],

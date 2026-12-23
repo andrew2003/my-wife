@@ -86,6 +86,30 @@ describe("area of a link", () => {
     expect(todoArea(link)).toBe(area);
   });
 
+  it.each([
+    ["/receipts/r1", "budget", "budget"],
+    ["/inbox", "budget", "budget"],
+    ["/budget/funding", "budget", "budget"],
+    ["/inbox", "notify", "messages"],
+    ["/receipts/r1", "notify", null],
+  ] as const)("%s owned by %s is %s", (link, ownerService, area) => {
+    expect(todoArea(link, ownerService)).toBe(area);
+  });
+
+  it("shows and counts budget items under Budget, whatever their link", () => {
+    const items = [
+      view("template_confirmation", "2026-11-28T00:00:00Z", "/receipts/r1", {
+        ownerService: "budget",
+      }),
+      view("transaction_unassigned", "2026-11-27T00:00:00Z", "/inbox", { ownerService: "budget" }),
+    ];
+    expect(todoCounts(items).budget).toBe(2);
+    expect(todoRows(items, NOW, ZONE, "en").map((r) => [r.area, r.link])).toEqual([
+      ["budget", "/receipts/r1"],
+      ["budget", "/inbox"],
+    ]);
+  });
+
   it("counts the four areas, also at zero, and everything under all", () => {
     const items = [...demo(), view("question_open", "2026-11-28T00:00:00Z", "/inbox")];
     expect(todoCounts(items)).toEqual({

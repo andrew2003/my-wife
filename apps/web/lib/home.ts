@@ -259,11 +259,17 @@ const AREAS: readonly (readonly [string, string])[] = [
   ["/inbox", "home.area.messages"],
 ];
 
-/** Locale key of the area chip of a link, matched by whole path segments. */
-export function areaKey(link: string): string | null {
+/**
+ * Locale key of the area chip of a link, matched by whole path segments. A budget item whose link
+ * names no budget area (a receipt, its question) is still chipped Budget.
+ */
+export function areaKey(link: string, ownerService?: ActionItem["ownerService"]): string | null {
   const path = link.split(/[?#]/)[0] ?? "";
   const found = AREAS.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`));
-  return found ? found[1] : null;
+  const key = found ? found[1] : null;
+  return ownerService === "budget" && (key === null || key === "home.area.messages")
+    ? "home.area.budget"
+    : key;
 }
 
 const OWN_CTA: ReadonlySet<ActionItemKind> = new Set<ActionItemKind>([
@@ -325,7 +331,7 @@ export function todoRows(items: ActionItem[], now: Date, zone: string, locale: L
         id: `${entry.ownerService}:${entry.kind}:${entry.ref}`,
         link: homeLink(entry.link),
         urgent: entry.urgent,
-        areaKey: areaKey(homeLink(entry.link)),
+        areaKey: areaKey(homeLink(entry.link), entry.ownerService),
         time:
           opened.day === today
             ? text("home.todo.today", { time: opened.time })
