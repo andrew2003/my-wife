@@ -84,6 +84,17 @@ export function findCoveringSpecialPeriod(
   return periods.find((p) => t >= Date.parse(p.from) && t < Date.parse(p.to));
 }
 
+/** Pure: the periods that share any time with the window [from, to). */
+export function overlappingSpecialPeriods(
+  from: Date,
+  to: Date,
+  periods: readonly SpecialPeriod[],
+): SpecialPeriod[] {
+  return periods.filter(
+    (p) => Date.parse(p.from) < to.getTime() && Date.parse(p.to) > from.getTime(),
+  );
+}
+
 export type WaivedFaultReport = {
   items: { faultId: string; type: FaultType; occurredAt: string; points: number; cause: string }[];
   totalPointsWaived: number;

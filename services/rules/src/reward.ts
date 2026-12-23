@@ -5,7 +5,12 @@ import {
   type EventPayload,
 } from "@my-wife/contracts";
 import type { SignedTerms } from "./contract";
-import { countsTowardWeek, type FaultStore } from "./fault";
+import {
+  countsTowardWeek,
+  overlappingSpecialPeriods,
+  type FaultStore,
+  type SpecialPeriod,
+} from "./fault";
 import type { Awaitable } from "./keyed-queue";
 import {
   DeferredWeeks,
@@ -37,13 +42,16 @@ export const DEFAULT_REWARD_SETTINGS: RewardSettings = {
 /**
  * Pure rule. A clean week extends the streak by one week; a week with counting fault points resets
  * it. The reward unlocks once the streak covers `cleanStreakDays`, and the streak then starts
- * again so the same weeks never pay twice.
+ * again so the same weeks never pay twice. A neutral (special-mode) week leaves the streak as it
+ * was, whatever its faults.
  */
 export function evaluateReward(input: {
   clean: boolean;
+  neutral?: boolean;
   priorCleanWeeks: number;
   settings: Pick<RewardSettings, "cleanStreakDays">;
 }): { unlock: boolean; cleanWeeks: number } {
+  if (input.neutral) return { unlock: false, cleanWeeks: input.priorCleanWeeks };
   if (!input.clean) return { unlock: false, cleanWeeks: 0 };
   const weeks = input.priorCleanWeeks + 1;
   if (weeks * DAYS_PER_WEEK >= input.settings.cleanStreakDays) {
@@ -56,6 +64,10 @@ export type RewardWeekRecord = {
   weekId: string;
   firstDay: string;
   clean: boolean;
+  /** The week overlaps a special-mode period: neither clean nor dirty. Absent on older rows. */
+  neutral?: boolean;
+  /** Audit trail: the periods that made the week neutral. */
+  specialPeriodIds?: string[];
   unlocked: boolean;
   /** Clean weeks in the running streak after this week. */
   cleanWeeks: number;
@@ -132,14 +144,22 @@ export type RewardProgressInput = {
   now: Date;
   /** `occurredAt` of the running week's faults that count toward the week (points above zero). */
   countingFaultTimes: readonly Date[];
+  /** The running week overlaps a special-mode period. */
+  runningWeekNeutral?: boolean;
   settings: RewardSettings;
 };
+
+/** Clean weeks a stored week hands on to the next one; a neutral week carries what it received. */
+export function carriedCleanWeeks(record: RewardWeekRecord | undefined): number {
+  return record && (record.clean || record.neutral) ? record.cleanWeeks : 0;
+}
 
 /**
  * Pure rule for the streak shown on the budget page. Whole clean weeks come from the stored week
  * directly before the running one; the running week adds the full days since its start, or since
  * the end of the day of its last counting fault, which also drops the whole weeks. Only
- * `wholeWeeks` counts for the bonus money; `streakDays` is display only.
+ * `wholeWeeks` counts for the bonus money; `streakDays` is display only. A neutral running week
+ * adds no days and drops nothing.
  */
 export function computeRewardProgress(input: RewardProgressInput) {
   const previous = input.records.find((r) => r.firstDay === input.priorFirstDay);
@@ -148,9 +168,11 @@ export function computeRewardProgress(input: RewardProgressInput) {
     null,
   );
   const start = input.weekStart.getTime();
-  let wholeWeeks = previous?.clean ? previous.cleanWeeks : 0;
+  let wholeWeeks = carriedCleanWeeks(previous);
   let base = start;
-  if (lastFault !== null) {
+  if (input.runningWeekNeutral) {
+    base = input.now.getTime();
+  } else if (lastFault !== null) {
     wholeWeeks = 0;
     base = start + (Math.floor((lastFault - start) / DAY_MS) + 1) * DAY_MS;
   }
@@ -185,8 +207,8 @@ export function listUnlockedRewards(records: readonly RewardWeekRecord[]) {
       const adjacent =
         Date.parse(`${earlier.firstDay}T00:00:00.000Z`) + DAYS_PER_WEEK * DAY_MS ===
         Date.parse(`${next.firstDay}T00:00:00.000Z`);
-      if (!earlier.clean || earlier.unlocked || !adjacent) break;
-      weeks += 1;
+      if (!(earlier.clean || earlier.neutral) || earlier.unlocked || !adjacent) break;
+      if (!earlier.neutral) weeks += 1;
     }
     const payload = record.event.payload as EventPayload<"reward.unlocked">;
     items.push({
@@ -210,7 +232,7 @@ export type RewardResult = {
 };
 
 export type RewardServiceDeps = {
-  faultStore: Pick<FaultStore, "list">;
+  faultStore: Pick<FaultStore, "list" | "listSpecialPeriods">;
   store: RewardStore;
   /** Reward settings in force for the user; registry defaults when absent. */
   readSettings?: (userId: string, at: Date) => Promise<RewardSettings>;
@@ -254,7 +276,8 @@ export function createRewardService(deps: RewardServiceDeps) {
   return {
     /**
      * Consumes `week.closed`: once every fault of the week is `final`, a week with no counting
-     * fault points (outcomes `accepted` and `waived_system` do not count) is clean. Once the clean
+     * fault points (outcomes `accepted` and `waived_system` do not count) is clean, unless it
+     * overlaps a special-mode period: then it is neutral and the streak is unchanged. Once the clean
      * streak covers `reward.clean_streak_days` it emits `reward.unlocked` with
      * `reward.unlock_amount_vnd`. Once per (user, week); a redelivery only retries a
      * publish that failed. The reward only unlocks money: the bot never moves it.
@@ -313,7 +336,13 @@ export function createRewardService(deps: RewardServiceDeps) {
       const faultIdsConsidered = inWeek
         .filter((f) => countsTowardWeek(f) && f.points > 0)
         .map((f) => f.id);
-      const clean = faultIdsConsidered.length === 0;
+      const specialPeriodIds = overlappingSpecialPeriods(
+        from,
+        to,
+        await deps.faultStore.listSpecialPeriods(userId),
+      ).map((s: SpecialPeriod) => s.id);
+      const neutral = specialPeriodIds.length > 0;
+      const clean = !neutral && faultIdsConsidered.length === 0;
       const prev = await deps.store.previous(userId, p.firstDay);
       // Only the directly preceding week continues a streak; a skipped week breaks it.
       const contiguous =
@@ -322,7 +351,8 @@ export function createRewardService(deps: RewardServiceDeps) {
           Date.parse(`${p.firstDay}T00:00:00.000Z`);
       const { unlock, cleanWeeks } = evaluateReward({
         clean,
-        priorCleanWeeks: contiguous ? prev.cleanWeeks : 0,
+        neutral,
+        priorCleanWeeks: contiguous ? carriedCleanWeeks(prev) : 0,
         settings,
       });
       const rewardEvent = unlock
@@ -342,6 +372,8 @@ export function createRewardService(deps: RewardServiceDeps) {
         weekId: p.weekId,
         firstDay: p.firstDay,
         clean,
+        neutral,
+        specialPeriodIds,
         unlocked: unlock,
         cleanWeeks,
         settingsSnapshot: { ...settings },
