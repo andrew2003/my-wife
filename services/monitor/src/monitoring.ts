@@ -93,8 +93,12 @@ export interface UrgentMessage {
   delivered: boolean;
   /** Server time notify accepted the first send; the minimum gap counts from it. */
   sentAt?: string;
-  /** Set once the minimum gap held the message: it is then late, never too late to send. */
+  /** Set once the minimum gap held the message: it may then be sent past the silence limit. */
   heldByGap?: boolean;
+  /** The first failed send of a held message since its turn came; cleared while it waits again. */
+  failedSince?: string;
+  /** Set once a held message kept failing for too long: it is never sent. */
+  givenUp?: boolean;
 }
 
 /** Ports: Drizzle stores replace the in-memory ones without touching the logic below. */
@@ -1546,6 +1550,39 @@ function askableFrom(deps: MonitorDeps, t: ReasonTicket, limitMs: number): numbe
   return from;
 }
 
+function clearFailedSince(deps: MonitorDeps, msg: UrgentMessage) {
+  if (msg.failedSince === undefined) return;
+  delete msg.failedSince;
+  deps.state.urgent.save(msg);
+}
+
+/** A held message whose sends kept failing for `sendMs` is given up. */
+function noteFailedSend(deps: MonitorDeps, msg: UrgentMessage, sendMs: number, now: Date) {
+  msg.failedSince ??= now.toISOString();
+  if (now.getTime() - Date.parse(msg.failedSince) >= sendMs) msg.givenUp = true;
+  deps.state.urgent.save(msg);
+}
+
+/**
+ * True when a first message must no longer be sent. A message the gap held may wait for its turn
+ * past `sendMs`, but an outage or a huge backlog must not send it stale: it is dropped once it was
+ * given up, or at the shortest time a fault can be answered in. That time is the registry default of
+ * `fault.min_answer_hours`: a lowered setting must not drop questions about faults already held.
+ */
+function tooLateToAsk(
+  deps: MonitorDeps,
+  t: ReasonTicket,
+  msg: UrgentMessage,
+  sendMs: number,
+  now: Date,
+): boolean {
+  if (!msg.heldByGap) return now.getTime() - askableFrom(deps, t, sendMs) >= sendMs;
+  if (msg.givenUp) return true;
+  const hours = SETTINGS["fault.min_answer_hours"].default;
+  const maxMs = Math.max(hours * 3600 * SECOND_MS, sendMs);
+  return now.getTime() - askableFrom(deps, t, maxMs) >= maxMs;
+}
+
 /**
  * Idempotent escalation job: (1) the first urgent message goes through notify (web banner) unless
  * another one went out within `monitor.urgent_min_gap_minutes`; (2) after the chat delay the same
@@ -1554,8 +1591,9 @@ function askableFrom(deps: MonitorDeps, t: ReasonTicket, limitMs: number): numbe
  * (the fault exists since the ticket opened; rules times out a silent fault itself).
  * The chat delay counts from the ticket creation, the silence delay from the delivered first send.
  * A first message not delivered within the silence delay (at least the registry default) of the
- * creation, or of the end of a pause that held it, is never sent, unless the minimum gap held it: that one is only late. The gap
- * applied here is never longer than the registry default.
+ * creation, or of the end of a pause that held it, is never sent. One the minimum gap held may be
+ * sent later, but not after its sends kept failing for that same delay as the head of the user's
+ * queue, nor at the default `fault.min_answer_hours` of age. The gap applied here is never longer than the registry default.
  * Nothing is sent or escalated while the ticket's session is in a pause.
  * State changes after the events are published. `now` is a parameter.
  */
@@ -1568,7 +1606,13 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
       lastSent.set(m.userId, Math.max(lastSent.get(m.userId) ?? 0, at));
     }
   }
-  for (const t of deps.state.tickets.all()) {
+  /** Users whose first message already failed in this run: that one is the head of their queue. */
+  const failing = new Set<string>();
+  // Oldest first, so that the head stays the same also after a restart loaded them in any order.
+  const oldestFirst = deps.state.tickets
+    .all()
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  for (const t of oldestFirst) {
     if (t.state !== "open" && t.state !== "escalated") continue;
     try {
       const msg = deps.state.urgent.all().find((m) => m.ticketId === t.id);
@@ -1597,7 +1641,11 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
       // Nothing is sent while it is not known whether a pause from before a restart still runs.
       // The ticket of a late start names a block, which is never paused.
       if (t.signal !== "late_start" && !deps.state.breaks.ready()) continue;
-      if (openBreaks(deps, t.sessionId).some((b) => Date.parse(b.allowedUntil) > +now)) continue;
+      if (openBreaks(deps, t.sessionId).some((b) => Date.parse(b.allowedUntil) > +now)) {
+        // A pause is not time the message failed to get through.
+        clearFailedSince(deps, msg);
+        continue;
+      }
       if (!msg.delivered) {
         // Too late to ask: the ticket can no longer be answered on the session screen. It stays as
         // it is, because expiring it would record a silence the user had no chance to break.
@@ -1605,7 +1653,7 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         const sendMs =
           Math.max(silent, SETTINGS["monitor.urgent_silent_fault_after_seconds"].default) *
           SECOND_MS;
-        if (!msg.heldByGap && now.getTime() - askableFrom(deps, t, sendMs) >= sendMs) continue;
+        if (tooLateToAsk(deps, t, msg, sendMs, now)) continue;
         // A gap longer than the default would hold questions back past their fault's deadline,
         // where an unasked one costs nothing: the setting can only shorten it here.
         const minGap = Math.min(
@@ -1614,6 +1662,8 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         );
         const prev = lastSent.get(t.userId);
         if (prev !== undefined && now.getTime() - prev < minGap * 60 * SECOND_MS) {
+          // Another message got through, so the earlier failures were no outage.
+          clearFailedSince(deps, msg);
           if (!msg.heldByGap) {
             msg.heldByGap = true;
             deps.state.urgent.save(msg);
@@ -1622,7 +1672,13 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         }
         if (await sendUrgentOnce(deps, t.signalRef, msg, "web", now)) {
           lastSent.set(t.userId, now.getTime());
-        } else failed.push(t.id);
+        } else {
+          // Only the head has had its turn; those behind it are still waiting.
+          if (failing.has(t.userId)) clearFailedSince(deps, msg);
+          else if (msg.heldByGap) noteFailedSend(deps, msg, sendMs, now);
+          failing.add(t.userId);
+          failed.push(t.id);
+        }
         continue;
       }
       const chatAfter = await positiveSetting(deps, t.userId, "monitor.urgent_chat_after_seconds");
