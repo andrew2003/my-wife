@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 import { countsTowardWeek, type FaultStore } from "./fault";
-import { localMidnight } from "./rule-change";
+import { userWeekWindow, type WeekZone } from "./user-week";
 import type { Awaitable } from "./keyed-queue";
 import type { PenaltyService } from "./penalty";
 import {
@@ -20,10 +20,7 @@ export function weekWindow(firstDay: string): { from: Date; to: Date } {
   return { from, to: new Date(from.getTime() + WEEK_MS) };
 }
 
-/** The user's week: seven local days from the local midnight of `firstDay`, end exclusive. */
-export function userWeekWindow(firstDay: string, timeZone: string): { from: Date; to: Date } {
-  return { from: localMidnight(firstDay, timeZone, 0), to: localMidnight(firstDay, timeZone, 7) };
-}
+export { userWeekWindow };
 
 /**
  * Whether every fault event published up to `now` has been consumed. Without a check (no bus in
@@ -157,8 +154,11 @@ export type WeeklyPenaltyServiceDeps = {
   ) => Promise<SignedPenaltyTerms | undefined>;
   /** Thresholds and cap of the user's settings, for a week nothing was signed for. */
   readSettings?: (userId: string, at: Date) => Promise<WeeklyPenaltySettings>;
-  /** `calendar.time_zone` of the user; the week is seven UTC days from `firstDay` when absent. */
-  readTimeZone?: (userId: string) => Promise<string>;
+  /**
+   * `calendar.time_zone` of the user, with the zone a running week still keeps after a change;
+   * the week is seven UTC days from `firstDay` when absent.
+   */
+  readTimeZone?: (userId: string) => Promise<string | WeekZone>;
   /** Whether the fault stream is read up to a time; the week waits while it is not. */
   faultsDrained?: (upTo: Date) => Promise<boolean>;
   newId?: () => string;

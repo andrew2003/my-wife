@@ -19,6 +19,7 @@ import {
   weekIdOf,
   weekWindow,
 } from "./weekly-fault-penalty";
+import type { WeekZone } from "./user-week";
 
 /** Days in one closed week; the streak is counted in whole weeks. */
 const DAYS_PER_WEEK = 7;
@@ -415,8 +416,11 @@ export type RewardServiceDeps = {
     userId: string,
     week: { firstDay: string; end: Date },
   ) => Promise<SignedTerms | undefined>;
-  /** `calendar.time_zone` of the user; the week is seven UTC days from `firstDay` when absent. */
-  readTimeZone?: (userId: string) => Promise<string>;
+  /**
+   * `calendar.time_zone` of the user, with the zone a running week still keeps after a change;
+   * the week is seven UTC days from `firstDay` when absent.
+   */
+  readTimeZone?: (userId: string) => Promise<string | WeekZone>;
   /** Whether the fault stream is read up to a time; the week waits while it is not. */
   faultsDrained?: (upTo: Date) => Promise<boolean>;
   publish?: (event: EventEnvelope) => void | Promise<void>;

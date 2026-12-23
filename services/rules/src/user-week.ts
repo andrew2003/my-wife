@@ -1,0 +1,59 @@
+/**
+ * The boundaries of the user's weeks. After a time zone change every week that ends no later than
+ * the close the running week had in the old zone keeps the old zone; later boundaries are local
+ * midnights of the new zone (spec 40 section 2). Weeks stay contiguous: the first week in the new
+ * zone starts at the instant the running week closed.
+ */
+import { localMidnight, nextWeekStart, type Weekday } from "./rule-change";
+
+export type WeekZone = {
+  timeZone: string;
+  /** The zone before the latest change, and the last week close that still belongs to it. */
+  previousZone?: { timeZone: string; until: string };
+};
+
+export type WeekCalendar = WeekZone & { weekStartDay: Weekday };
+
+const DAY_MS = 86_400_000;
+
+const addDays = (day: string, days: number) =>
+  new Date(Date.parse(`${day}T00:00:00.000Z`) + days * DAY_MS).toISOString().slice(0, 10);
+
+/** The calendar day of an instant in `timeZone`, `YYYY-MM-DD`. */
+export const localDay = (at: Date, timeZone: string) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(at);
+
+/** The instant at which the week that starts on `day` begins. */
+function weekBoundary(day: string, zone: WeekZone): Date {
+  const previous = zone.previousZone;
+  if (previous) {
+    const old = localMidnight(day, previous.timeZone);
+    if (old.getTime() <= Date.parse(previous.until)) return old;
+  }
+  return localMidnight(day, zone.timeZone);
+}
+
+/** The user's week: seven local days from the start of `firstDay`, end exclusive. */
+export function userWeekWindow(firstDay: string, zone: string | WeekZone) {
+  const weekZone = typeof zone === "string" ? { timeZone: zone } : zone;
+  return {
+    from: weekBoundary(firstDay, weekZone),
+    to: weekBoundary(addDays(firstDay, 7), weekZone),
+  };
+}
+
+/** The user's week that contains the instant `at`. */
+export function userWeekOf(at: Date, calendar: WeekCalendar) {
+  const { timeZone, weekStartDay } = calendar;
+  // A first guess in the current zone; around a zone change it can be one week off.
+  let endDay = localDay(nextWeekStart(at, timeZone, weekStartDay), timeZone);
+  while (weekBoundary(endDay, calendar) <= at) endDay = addDays(endDay, 7);
+  while (weekBoundary(addDays(endDay, -7), calendar) > at) endDay = addDays(endDay, -7);
+  const firstDay = addDays(endDay, -7);
+  return { firstDay, ...userWeekWindow(firstDay, calendar) };
+}

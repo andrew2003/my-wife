@@ -16,11 +16,11 @@ import type { EvidenceSettings } from "./evidence";
 import type { PenaltySettings } from "./penalty";
 import type { RewardSettings } from "./reward";
 import type { TrialSettings } from "./trial";
-import type { Weekday } from "./rule-change";
+import type { WeekCalendar, WeekZone } from "./user-week";
 import type { WeeklyPenaltySettings } from "./weekly-penalty";
 
 export type UserSettingsReaders = {
-  readWeekCalendar: (userId: string) => Promise<{ timeZone: string; weekStartDay: Weekday }>;
+  readWeekCalendar: (userId: string) => Promise<WeekCalendar>;
   readPenaltySettings: (userId: string, cycleId?: string) => Promise<PenaltySettings>;
   readWeeklyPenaltySettings: (userId: string, at: Date) => Promise<WeeklyPenaltySettings>;
   readRewardSettings: (userId: string, at: Date, cycleId?: string) => Promise<RewardSettings>;
@@ -65,11 +65,31 @@ export function createUserSettingsReaders(opts: {
     const parsed = SETTINGS[key].schema.safeParse(all[key]);
     return (parsed.success ? parsed.data : SETTINGS[key].default) as never;
   };
+  /** The latest zone switch-over; a failed read throws like any other settings read. */
+  async function previousZone(userId: string): Promise<WeekZone["previousZone"]> {
+    const res = await fetchWithPolicy(
+      `${opts.identityUrl()}/settings/time-zone-switch`,
+      { headers: { "x-user-id": userId } },
+      { idempotent: true, fetchFn: opts.fetchFn },
+    );
+    const body = (res.ok ? await res.json() : null) as {
+      ok?: boolean;
+      data?: { switch?: { fromZone?: unknown; switchesAt?: unknown } | null };
+    } | null;
+    if (!body?.ok) throw new Error(`identity time zone switch unavailable (${res.status})`);
+    const { fromZone, switchesAt } = body.data?.switch ?? {};
+    const zone = SETTINGS["calendar.time_zone"].schema.safeParse(fromZone);
+    return zone.success && typeof switchesAt === "string" && !Number.isNaN(Date.parse(switchesAt))
+      ? { timeZone: zone.data, until: switchesAt }
+      : undefined;
+  }
   const calendar = async (userId: string) => {
     const all = await values(userId);
+    const previous = await previousZone(userId);
     return {
       timeZone: pick(all, "calendar.time_zone"),
       weekStartDay: pick(all, "calendar.week_start_day"),
+      ...(previous ? { previousZone: previous } : {}),
     };
   };
   return {
