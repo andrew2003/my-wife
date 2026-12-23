@@ -2,8 +2,14 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import type { Locale, OutboundMessage } from "@my-wife/contracts";
-import { SimClock, type RouteContext } from "@my-wife/test-kit";
+import {
+  SETTINGS,
+  type EventEnvelope,
+  type Locale,
+  type OutboundMessage,
+} from "@my-wife/contracts";
+import { sendJson, SimClock, type RouteContext } from "@my-wife/test-kit";
+import { createActionItemSettingsReader } from "../src/action-items/settings";
 import { createApp } from "../src/app";
 import { InMemoryChannelLinkStore } from "../src/channels/channel-service";
 import { createTelegramBotService, InMemoryBotStore } from "../src/channels/telegram-bots";
@@ -15,9 +21,13 @@ import { WebhookTelegramFake } from "./helpers/telegram-webhook-fake";
 /** Counts what was asked to be sent, the refused requests aside. */
 class CountingTelegramFake extends WebhookTelegramFake {
   readonly sentTexts: string[] = [];
+  refusing = false;
 
   protected override async handle(ctx: RouteContext): Promise<void> {
     if (ctx.url.pathname.endsWith("/sendMessage")) this.sentTexts.push(String(ctx.body?.text));
+    if (this.refusing && ctx.url.pathname.endsWith("/sendMessage")) {
+      return sendJson(ctx.res, 403, { ok: false, description: "bot was blocked" });
+    }
     return super.handle(ctx);
   }
 }
@@ -30,6 +40,8 @@ let telegram: CountingTelegramFake;
 let inbox: InMemoryInbox;
 let pushed: string[];
 let pushFails: boolean;
+let events: EventEnvelope[];
+let settings: { deliveryRetries?: number; urgentMinGapMinutes?: number };
 let app: ReturnType<typeof createApp>;
 
 beforeEach(async () => {
@@ -40,6 +52,8 @@ beforeEach(async () => {
   inbox = new InMemoryInbox();
   pushed = [];
   pushFails = false;
+  events = [];
+  settings = {};
   const push = {
     publicKey: "k",
     send: async (_userId: string, m: OutboundMessage) => {
@@ -62,6 +76,8 @@ beforeEach(async () => {
     push,
     userLocale: async (): Promise<Locale> => "en",
     now: () => clock.now(),
+    publish: async (event) => void events.push(event),
+    dispatchSettings: { get: async () => settings },
   });
 });
 afterEach(async () => {
@@ -165,6 +181,141 @@ describe("POST /internal/messages", () => {
     expect((await post("/internal/messages", { channel: "web" })).statusCode).toBe(400);
     expect((await send("web", urgent({ class: "timed" }))).statusCode).toBe(400);
     expect(await inbox.list("u1")).toEqual([]);
+  });
+});
+
+const GAP_MS = SETTINGS["monitor.urgent_min_gap_minutes"].default * 60_000;
+const second = () => urgent({ id: "urgent-t2" });
+const delivered = async (channel: "web" | "chat", message = urgent()) =>
+  (await send(channel, message)).json().data.delivered as boolean;
+
+describe("the minimum gap between urgent messages", () => {
+  it("does not send a second urgent message to the chat within the gap", async () => {
+    await link();
+    expect(await delivered("chat")).toBe(true);
+    await clock.advanceBy(GAP_MS - 1_000);
+    expect(await delivered("web", second())).toBe(true);
+    expect(await delivered("chat", second())).toBe(false);
+    expect(urgentChats()).toBe(1);
+    // Still listed, and the first one is still reported as delivered.
+    expect((await inbox.list("u1")).map((e) => e.message.id)).toContain("urgent-t2");
+    expect(await delivered("chat")).toBe(true);
+    await clock.advanceBy(1_000);
+    expect(await delivered("chat", second())).toBe(true);
+    expect(urgentChats()).toBe(2);
+    expect(events.filter((e) => e.type === "notify.delivery_failed")).toEqual([]);
+  });
+
+  it("sends one of two different urgent messages asked at the same time", async () => {
+    await link();
+    const both = await Promise.all([delivered("chat"), delivered("chat", second())]);
+    expect(both.sort()).toEqual([false, true]);
+    expect(urgentChats()).toBe(1);
+  });
+
+  it("keeps a gap per user", async () => {
+    await link();
+    await delivered("chat");
+    // u2 has no chat: refused for that reason alone, and u1 is unaffected.
+    const res = await post(
+      "/internal/messages",
+      { message: urgent({ id: "urgent-u2" }), channel: "chat" },
+      "u2",
+    );
+    expect(res.json().data).toEqual({ delivered: false });
+    expect(urgentChats()).toBe(1);
+  });
+
+  it.each([
+    { set: 2, applied: 2 },
+    // monitor never applies a longer gap than the default (ADR 0147).
+    { set: 60, applied: SETTINGS["monitor.urgent_min_gap_minutes"].default },
+  ])("applies $applied minutes when the user set $set", async ({ set, applied }) => {
+    settings = { urgentMinGapMinutes: set };
+    await link();
+    await delivered("chat");
+    await clock.advanceBy(applied * 60_000 - 1_000);
+    expect(await delivered("chat", second())).toBe(false);
+    await clock.advanceBy(1_000);
+    expect(await delivered("chat", second())).toBe(true);
+  });
+
+  it("reads the user's gap from the settings", async () => {
+    const read = createActionItemSettingsReader("http://identity.test", async () =>
+      Response.json({ data: { values: { "monitor.urgent_min_gap_minutes": 2 } } }),
+    );
+    expect(await read("u1")).toEqual({ urgentMinGapMinutes: 2 });
+  });
+});
+
+describe("a chat that refuses an urgent message", () => {
+  const tick = async (seconds: number) => {
+    await clock.advanceBy(seconds * 1000);
+    await app.runNoticeRetries();
+  };
+  const failures = () => events.filter((e) => e.type === "notify.delivery_failed");
+
+  it("retries with the backoff, then emits notify.delivery_failed once", async () => {
+    await link();
+    telegram.refusing = true;
+    expect(await delivered("chat")).toBe(false);
+    expect(urgentChats()).toBe(1);
+    // monitor asks every few seconds: nothing is tried before the backoff has passed.
+    await tick(29);
+    expect(await delivered("chat")).toBe(false);
+    expect(urgentChats()).toBe(1);
+    await tick(1);
+    expect(urgentChats()).toBe(2);
+    await tick(119);
+    expect(urgentChats()).toBe(2);
+    await tick(1);
+    expect(urgentChats()).toBe(3);
+    expect(failures()).toEqual([]);
+    await tick(600);
+    expect(urgentChats()).toBe(4);
+    expect(failures()).toMatchObject([
+      { userId: "u1", payload: { messageId: "urgent-t1", channel: "telegram", attempts: 4 } },
+    ]);
+    telegram.refusing = false;
+    await tick(3600);
+    expect(await delivered("chat")).toBe(false);
+    expect(urgentChats()).toBe(4);
+    expect(failures()).toHaveLength(1);
+    expect(await listed()).toHaveLength(1);
+  });
+
+  it("counts the retries the user set", async () => {
+    settings = { deliveryRetries: 0 };
+    await link();
+    telegram.refusing = true;
+    await delivered("chat");
+    expect(failures()).toMatchObject([{ payload: { attempts: 1 } }]);
+  });
+
+  it("reports the delivery once a retry got through, without sending twice", async () => {
+    await link();
+    telegram.refusing = true;
+    await delivered("chat");
+    telegram.refusing = false;
+    await tick(30);
+    expect(urgentChats()).toBe(2);
+    expect(await delivered("chat")).toBe(true);
+    await tick(600);
+    expect(urgentChats()).toBe(2);
+    expect(failures()).toEqual([]);
+  });
+
+  it("does not count a refused message for the gap, and holds its retry for it", async () => {
+    await link();
+    telegram.refusing = true;
+    await delivered("chat");
+    telegram.refusing = false;
+    expect(await delivered("chat", second())).toBe(true);
+    await tick(30);
+    expect(urgentChats()).toBe(2);
+    await tick(GAP_MS / 1000);
+    expect(urgentChats()).toBe(3);
+    expect(await delivered("chat")).toBe(true);
   });
 });
 

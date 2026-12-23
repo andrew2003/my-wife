@@ -27,7 +27,7 @@ import {
   type OutboundMessage,
   OutboundMessageSchema,
 } from "@my-wife/contracts";
-import { createUrgentDelivery, URGENT_STAGES } from "./urgent/urgent-messages";
+import { createUrgentDelivery, URGENT_STAGES, type UrgentSettings } from "./urgent/urgent-messages";
 import type { PhotoHandoff } from "./channels/channel-service";
 import { topicOf } from "./topic";
 import { answeredFacts } from "./questions/answered";
@@ -101,8 +101,11 @@ export type NotifyDeps = ServiceDeps & {
   now?: () => Date;
   /** The user's profile language; without it, or when it fails, `UI_LANGUAGE` is used. */
   userLocale?: (userId: string) => Promise<Locale>;
-  /** Quiet hours, time zone and retries of routine and review messages; registry defaults without it. */
-  dispatchSettings?: { get(userId: string): Promise<NoticeSettings> };
+  /**
+   * Quiet hours, time zone and retries of routine and review messages, and the retries and
+   * minimum gap of urgent ones; registry defaults without it.
+   */
+  dispatchSettings?: { get(userId: string): Promise<NoticeSettings & UrgentSettings> };
 };
 
 const INBOX_MAX_PAGE = 100;
@@ -346,26 +349,50 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       return config.uiLanguage;
     }
   };
+  const channelOf = async (userId: string) => {
+    for (const bots of chatBots) {
+      if ((await bots.linkedChatId(userId)) === undefined) continue;
+      return bots === deps.discordBots ? "discord" : "telegram";
+    }
+    return undefined;
+  };
   const notices = createScheduleNotices({
     inbox,
     held: deps.heldMessages ?? new InMemoryHeldStore(),
     now: deps.now ?? (() => new Date()),
     locale: localeOf,
     settings: deps.dispatchSettings,
-    channel: async (userId) => {
-      for (const bots of chatBots) {
-        if ((await bots.linkedChatId(userId)) === undefined) continue;
-        return bots === deps.discordBots ? "discord" : "telegram";
-      }
-      return undefined;
-    },
+    channel: channelOf,
     deliver: deliverToChat,
     publish: deps.publish,
     onChatRefused: (userId) => chatHealth?.failed(userId) ?? Promise.resolve(),
     log: app.log,
   });
   app.decorate("onScheduleNotice", async (event: EventEnvelope) => notices.handle(event));
-  app.decorate("runNoticeRetries", async () => notices.runRetries());
+  const urgent = createUrgentDelivery({
+    inbox,
+    push: deps.push,
+    now: deps.now ?? (() => new Date()),
+    locale: localeOf,
+    settings: deps.dispatchSettings && ((userId) => deps.dispatchSettings!.get(userId)),
+    chat: deliverToChat,
+    channel: channelOf,
+    onChatRefused: (userId) => chatHealth?.failed(userId),
+    publishFailed: (userId, payload) =>
+      deps.publish?.({
+        id: randomUUID(),
+        type: "notify.delivery_failed",
+        occurredAt: (deps.now ?? (() => new Date()))().toISOString(),
+        userId,
+        schemaVersion: EVENT_SCHEMA_VERSION,
+        payload,
+      } as EventEnvelope),
+    log: app.log,
+  });
+  app.decorate("runNoticeRetries", async () => {
+    await urgent.runRetries();
+    await notices.runRetries();
+  });
   /**
    * `POST /channels/<kind>/test`: one message to that channel, at once even in quiet hours because
    * the user asked for it, and not retried because the user sees the outcome (ADR 0136).
@@ -555,14 +582,6 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     });
   }
 
-  const deliverUrgent = createUrgentDelivery({
-    inbox,
-    push: deps.push,
-    locale: localeOf,
-    chat: deliverToChat,
-    onChatRefused: (userId) => chatHealth?.failed(userId),
-    log: app.log,
-  });
   /**
    * Internal (never reachable through the gateway): monitor's urgent message. It passes quiet
    * hours, and `delivered` is false until the stage asked for reached the user.
@@ -578,7 +597,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     if (!message.success || message.data.class !== "urgent" || !stage) {
       return reply.code(400).send({ ok: false, error: { code: "notify.invalid_request" } });
     }
-    return { ok: true, data: { delivered: await deliverUrgent(userId, message.data, stage) } };
+    return { ok: true, data: { delivered: await urgent.deliver(userId, message.data, stage) } };
   });
 
   // Internal (never reachable through the gateway): schedule asks for the wake photo and replies.
