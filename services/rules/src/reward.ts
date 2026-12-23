@@ -346,7 +346,8 @@ export function rebalancePoints(input: {
   let priorPoints = 0;
   const changed: RewardWeekRecord[] = [];
   for (const record of oldestFirst(input.records)) {
-    if (record.weekPoints === undefined && priorPoints === 0) continue;
+    // A week without points and without an entry has nothing to keep current.
+    if (record.weekPoints === undefined && !record.pointLedger && priorPoints === 0) continue;
     const { cleared, after } = clearPoints({
       priorPoints,
       weekPoints: record.weekPoints ?? 0,

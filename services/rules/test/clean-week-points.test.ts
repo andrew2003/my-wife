@@ -162,6 +162,26 @@ describe("accumulated points at week close", () => {
     });
   });
 
+  it.each([
+    ["the old week alone", [] as string[], 2],
+    ["a clean week judged late in between", [WEEKS[1]], 0],
+  ])("keeps a week judged before the balance current: %s", async (_name, later, expected) => {
+    const t = setup([fault("2026-12-08", 2)]);
+    t.store.insertOnce(USER, {
+      weekId: `w-${WEEKS[2]}`,
+      firstDay: WEEKS[2],
+      clean: false,
+      unlocked: false,
+      cleanWeeks: 0,
+      settingsSnapshot: DEFAULT_REWARD_SETTINGS,
+      faultIdsConsidered: [],
+      event: null,
+      published: false,
+    });
+    await t.close(WEEKS[0], ...later);
+    expect(t.latest(WEEKS[2])).toMatchObject({ before: expected, after: expected });
+  });
+
   it("starts the balance at zero for weeks judged before it was kept", () => {
     const old = {
       weekId: "w-old",
