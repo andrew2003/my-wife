@@ -571,7 +571,17 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       return reply.code(400).send({ ok: false, error: { code: "rules.invalid_event" } });
     }
     const now = (deps.now ?? (() => new Date()))();
-    return { ok: true, data: await faults.onSpecialModeStarted(parsed.data as EventEnvelope, now) };
+    const event = parsed.data as EventEnvelope;
+    const data = await faults.onSpecialModeStarted(event, now);
+    // After the faults: the period is stored by then, so a week judged from now on sees it.
+    const period = event.payload as EventPayload<"special_mode.started">;
+    await rewards.onSpecialPeriod(
+      event.userId,
+      { id: period.periodId, from: period.from, to: period.to },
+      event.id,
+      now,
+    );
+    return { ok: true, data };
   });
 
   const readTimeZone = deps.readWeekCalendar

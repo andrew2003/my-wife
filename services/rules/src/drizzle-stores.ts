@@ -679,6 +679,14 @@ function rewardStore(scope: Scope): RewardStore {
           .where(of(userId, weekId)),
       );
     },
+    async rewrite(userId, records) {
+      // One transaction, so a streak is never left half counted.
+      await asUser(userId, async (tx) => {
+        for (const record of records) {
+          await tx.update(rewardWeek).set({ record }).where(of(userId, record.weekId));
+        }
+      });
+    },
   };
 }
 
