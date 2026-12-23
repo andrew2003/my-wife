@@ -103,14 +103,23 @@ export interface SessionStore {
   allActive(): MonitoringSession[];
   forUser(userId: string): MonitoringSession[];
 }
+/** Call `save` after changing a ticket or message in place, or a restart forgets the change. */
 export interface TicketStore {
   add(t: ReasonTicket): void;
+  save(t: ReasonTicket): void;
+  /** False until the tickets stored before this process are known. */
+  ready(): boolean;
+  /** Resolves once every change so far survives a restart, or could not be written; never rejects. */
+  journaled(): Promise<void>;
+  /** Loads the stored tickets and writes what is not stored; never throws. */
+  flush(): Promise<void>;
   hasRef(signalRef: string): boolean;
   get(userId: string, id: string): ReasonTicket | undefined;
   all(): ReasonTicket[];
 }
 export interface UrgentStore {
   add(m: UrgentMessage): void;
+  save(m: UrgentMessage): void;
   all(): UrgentMessage[];
 }
 
@@ -132,6 +141,10 @@ export function createMemoryTicketStore(): TicketStore {
   const tickets: ReasonTicket[] = [];
   return {
     add: (t) => void tickets.push(t),
+    save: () => {},
+    ready: () => true,
+    journaled: async () => {},
+    flush: async () => {},
     hasRef: (ref) => tickets.some((t) => t.signalRef === ref),
     get: (userId, id) => tickets.find((t) => t.id === id && t.userId === userId),
     all: () => [...tickets],
@@ -139,7 +152,7 @@ export function createMemoryTicketStore(): TicketStore {
 }
 export function createMemoryUrgentStore(): UrgentStore {
   const messages: UrgentMessage[] = [];
-  return { add: (m) => void messages.push(m), all: () => [...messages] };
+  return { add: (m) => void messages.push(m), save: () => {}, all: () => [...messages] };
 }
 
 /** A nudge given for a soft signal. It is a hint only: no ticket, no fault, no urgent message. */
@@ -1019,6 +1032,7 @@ export async function runGapCheck(
   const result = { tickets: [] as string[], failed: [] as string[] };
   // Writes a database outage held back.
   void deps.state.signals.flush();
+  void deps.state.tickets.flush();
   // Late starts whose block is over, and ends an earlier publish did not get through.
   result.failed.push(...(await announceSignalEnds(deps, now)).failed);
   for (const s of deps.state.sessions.allActive()) {
@@ -1170,8 +1184,9 @@ export async function runLateStartCheck(
   now: Date,
 ): Promise<{ tickets: string[]; failed: string[] }> {
   const result = { tickets: [] as string[], failed: [] as string[] };
-  // Loads the stored starts, or writes what a database outage held back.
+  // Loads the stored starts and tickets, or writes what a database outage held back.
   void deps.state.starts.flush();
+  void deps.state.tickets.flush();
   // The standing is read once per user in a run, however many blocks the user has.
   const standings = new Map<string, ReturnType<NonNullable<MonitorDeps["readAccountStanding"]>>>();
   for (const b of await deps.listMonitoredBlocks(now)) {
@@ -1209,6 +1224,10 @@ export async function runLateStartCheck(
       if (!deps.state.starts.ready()) throw new Error("session starts unknown");
       // Nor without the answer about a lost session.
       if (lost.unanswered) throw new Error("lost session unknown");
+      // Nor can a block reported before a restart be told apart without the stored tickets.
+      if (!deps.state.tickets.ready()) throw new Error("tickets unknown");
+      // They may have been loaded only while this block was judged.
+      if (deps.state.tickets.hasRef(signalRef)) continue;
       const ticket: ReasonTicket = {
         id: randomUUID(),
         userId: b.userId,
@@ -1313,8 +1332,11 @@ export async function giveReason(
     delete t.reasonKind;
     delete t.reasonText;
     delete t.scoredAs;
+    // The urgent job may have stored the ticket with the answer in the meantime.
+    deps.state.tickets.save(t);
     throw err;
   }
+  deps.state.tickets.save(t);
   return { ok: true, ticket: t };
 }
 
@@ -1357,6 +1379,8 @@ async function sendUrgentOnce(
   channel: "web" | "chat",
   now: Date,
 ): Promise<boolean> {
+  // Sent only once a restart would know the ticket, so that it is not sent for it again.
+  await deps.state.tickets.journaled();
   try {
     await deps.sendUrgent({
       id: msg.id,
@@ -1380,6 +1404,8 @@ async function sendUrgentOnce(
   );
   msg.delivered = true;
   msg.sentAt ??= now.toISOString();
+  deps.state.urgent.save(msg);
+  await deps.state.tickets.journaled();
   return true;
 }
 
@@ -1424,6 +1450,7 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         );
         t.state = "expired";
         t.expiredAt = now.toISOString();
+        deps.state.tickets.save(t);
         continue;
       }
       if (!msg) continue;
@@ -1443,6 +1470,8 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         if (await sendUrgentOnce(deps, msg, "chat", now)) {
           t.state = "escalated";
           t.escalatedAt = now.toISOString();
+          deps.state.tickets.save(t);
+          await deps.state.tickets.journaled();
         } else failed.push(t.id);
       }
     } catch {
