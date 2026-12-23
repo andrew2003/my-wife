@@ -108,17 +108,24 @@ const AREA_PATHS: readonly (readonly [string, TodoArea | "messages"])[] = [
   ["/inbox", "messages"],
 ];
 
-/** Area of a link, matched by whole path segments; "messages" shows only under All. */
-export function todoArea(link: string): TodoArea | "messages" | null {
+/**
+ * Area of a link, matched by whole path segments; "messages" shows only under All. A budget item
+ * whose link names no area of its own (a receipt, its question) is still under Budget.
+ */
+export function todoArea(
+  link: string,
+  ownerService?: ActionItemView["ownerService"],
+): TodoArea | "messages" | null {
   const path = link.split(/[?#]/)[0] ?? "";
   const found = AREA_PATHS.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`));
-  return found ? found[1] : null;
+  const area = found ? found[1] : null;
+  return ownerService === "budget" && (area === null || area === "messages") ? "budget" : area;
 }
 
 export function todoCounts(items: ActionItemView[]): Record<TodoFilter, number> {
   const counts = { all: items.length, budget: 0, schedule: 0, routines: 0, settings: 0 };
   for (const item of items) {
-    const area = todoArea(item.link);
+    const area = todoArea(item.link, item.ownerService);
     if (area && area !== "messages") counts[area] += 1;
   }
   return counts;
@@ -196,7 +203,7 @@ export function todoRows(
       // Unique: a producer reports each of its items by kind and reference.
       id: `${item.ownerService}:${item.kind}:${item.ref}`,
       kind: item.kind,
-      area: todoArea(item.link),
+      area: todoArea(item.link, item.ownerService),
       since:
         opened.day === today
           ? translate(locale, "todo.today", { time: opened.time })

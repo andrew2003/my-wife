@@ -75,9 +75,10 @@ const questionStore = database && createDrizzleQuestionStore(database.db);
 const app = await createApp(config, {
   nats,
   actionItems,
-  // Penalties, faults and open questions are collected here; other owners push their own sets.
+  // Rules and budget facts and open questions are collected here; other owners push their sets.
   collectActionItems: {
     rulesUrl: () => process.env.RULES_URL ?? `http://localhost:${servicePort("rules")}`,
+    budgetUrl: () => process.env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`,
   },
   push,
   publish,

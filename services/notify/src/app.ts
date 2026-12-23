@@ -70,8 +70,8 @@ export type NotifyDeps = ServiceDeps & {
   /** Action items ("To do") and the digest rule; routes are mounted only when given. */
   actionItems?: ActionItemService;
   /**
-   * Collects the items no owner pushes (rules facts and open questions) on every read of the list
-   * and on `refreshActionItems` (ADR 0142); needs `actionItems`.
+   * Collects the items no owner pushes (rules and budget facts, open questions) on every read of the list
+   * and on `refreshActionItems` (ADR 0142, 0144); needs `actionItems`.
    */
   collectActionItems?: ActionItemSources;
   /** Per-user Discord bots behind signed interaction webhooks (ADR 0022); mounted only when given. */

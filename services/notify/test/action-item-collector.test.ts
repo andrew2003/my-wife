@@ -78,6 +78,12 @@ function setup() {
     if (state.hang) return new Promise<Response>(() => {});
     if (state.faultsDown && url.pathname === "/faults") return new Response("{}", { status: 503 });
     if (state.down) return new Response("{}", { status: 503 });
+    if (url.pathname === "/budget/overview") {
+      return Response.json(
+        { ok: false, error: { code: "budget.cycle_not_found" } },
+        { status: 404 },
+      );
+    }
     if (url.pathname === "/penalties") {
       return Response.json({
         ok: true,
@@ -107,6 +113,7 @@ function setup() {
       dispatchSettings: { get: async () => ({ timeZone: "Asia/Ho_Chi_Minh" }) },
       collectActionItems: {
         rulesUrl: () => "http://rules",
+        budgetUrl: () => "http://budget",
         fetch: fetchFake,
         deadlineMs: 50,
       },

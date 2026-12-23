@@ -882,7 +882,7 @@ Regions, top to bottom: heading "To handle" (`vi` "Việc cần xử lý") and t
 | "Already messaged" tile | same | count of items with `messagedAt` (a separate message or a digest, ADR 0134) | notify | OK |
 | "Done today" tile | same | `doneTodayCount` | notify | OK |
 | Channel name | `GET /api/notify/channels/telegram`, `/discord`, `GET /api/settings` | `TelegramChannelStatusResponseSchema`, `DiscordChannelStatusResponseSchema` `linked`; `notify.channel` when both are linked; "Telegram" when none is linked or a status cannot be read | notify, identity | OK (Q-BP) |
-| Filter pills, counts, area chip | action-items | `link` by path prefix: `/budget*`, `/anomalies`, `/penalties`, `/faults`, `/debts` Budget; `/schedule*`, `/routines*`, `/settings*` as named; `/inbox` only under All with "Messages" (Q-BL); unknown only under All, no chip | web | DERIVED |
+| Filter pills, counts, area chip | action-items | `link` by path prefix: `/budget*`, `/anomalies`, `/penalties`, `/faults`, `/debts` Budget; `/schedule*`, `/routines*`, `/settings*` as named; `/inbox` only under All with "Messages" (Q-BL); unknown only under All, no chip; an item of `ownerService` budget whose link would give "Messages" or no area (`/receipts/<id>`, `/inbox`) is Budget | web | DERIVED |
 | Selected filter | browser state | none | web | LOCAL |
 | Row order | same | urgent first, then newest `openedAt`; differs from the canvas order, accepted | web | DERIVED |
 | "Open since" | same; zone from `GET /api/settings` | `openedAt`; `calendar.time_zone`; "today HH:MM", any older day `DD/MM` | notify, identity | OK |

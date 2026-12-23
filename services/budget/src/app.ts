@@ -821,6 +821,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         data.anomalies,
         deps.readReceiptState,
         deps.isReceiptRejected,
+        // The rows may be incomplete: notify then keeps the action items it has (ADR 0144).
+        () => reply.header("x-receipt-state", "unavailable"),
       );
     }
     return { ok: true, data };
