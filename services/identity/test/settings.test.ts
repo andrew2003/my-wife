@@ -223,8 +223,8 @@ describe("admin settings are platform-wide", () => {
         actorId: "admin1",
         action: "setting.changed",
         targetId: "evidence.max_file_mb",
-        before: { value: SETTINGS["evidence.max_file_mb"].default },
-        after: { value: 3 },
+        before: { key: "evidence.max_file_mb", value: SETTINGS["evidence.max_file_mb"].default },
+        after: { key: "evidence.max_file_mb", value: 3 },
         at: NOW.toISOString(),
       },
     ]);

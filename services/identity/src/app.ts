@@ -117,11 +117,11 @@ export type IdentityDeps = ServiceDeps & {
   consentStore?: ConsentStore;
   /** Open (suspended or due) penalties of a user, from `rules`. Without it none are assumed. */
   penalties?: PenaltyPort;
-  /** Incidents and the admin audit log; in memory until the Drizzle store lands. */
+  /** Incidents and the admin audit log; in memory unless a persistent store is passed. */
   incidentStore?: IncidentStore;
-  /** The global bank sender map; in memory until the Drizzle store lands. */
+  /** The global bank sender map; in memory unless a persistent store is passed. */
   senderMapStore?: SenderMapStore;
-  /** Per-user feature flags; in memory until the Drizzle store lands. */
+  /** Per-user feature flags; in memory unless a persistent store is passed. */
   featureFlagStore?: FeatureFlagStore;
   /** Built export archives; in memory until the Drizzle store lands. */
   exportStore?: ExportStore;
@@ -1451,13 +1451,15 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       actorId: r.actorId,
       action: "setting.changed",
       targetId: r.key,
-      before: { value: r.before },
-      after: { value: r.after },
+      before: { key: r.key, value: r.before },
+      after: { key: r.key, value: r.after },
       at: r.at,
     }));
-    const all = [...(await incidents.listAudit()), ...settingChanges].sort(
-      (a, b) => Date.parse(a.at) - Date.parse(b.at),
-    );
+    // Newest first, so a page holds the latest actions and `offset` walks back in time. Both
+    // sources are oldest first: reversing before the stable sort puts the later write first.
+    const all = [...(await incidents.listAudit()), ...settingChanges]
+      .reverse()
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     const entries = queryAudit(all, query);
     return { ok: true, data: { entries: entries.map(redactAuditEntry) } };
   });

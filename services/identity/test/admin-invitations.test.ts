@@ -42,7 +42,7 @@ describe("sender map curation", () => {
     const res = await put(app, { ...entry, dkimDomain: "new.vcb.com.vn" });
     expect(res.statusCode).toBe(200);
     const audit = (await app.inject({ method: "GET", url: "/admin/audit", headers: ADMIN })).json();
-    const last = audit.data.entries.at(-1);
+    const last = audit.data.entries[0];
     expect(last.before.dkimDomain).toBe("vcb.com.vn");
     expect(last.after.dkimDomain).toBe("new.vcb.com.vn");
   });
