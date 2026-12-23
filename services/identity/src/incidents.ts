@@ -13,7 +13,7 @@ export type AuditEntry = {
   at: string;
 };
 
-/** Incidents and their audit trail; in memory until the Drizzle store lands. */
+/** Incidents and the admin audit log; `drizzle-store.ts` persists them. */
 export interface IncidentStore {
   save(incident: Incident, audit: AuditEntry): Promise<void>;
   find(id: string): Promise<Incident | undefined>;

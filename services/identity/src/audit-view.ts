@@ -91,7 +91,7 @@ export function parseAuditQuery(raw: unknown): AuditQuery | undefined {
   return q;
 }
 
-/** Filters entries (kept in time order) and applies offset and limit. */
+/** Filters entries, keeping the order given, and applies offset and limit. */
 export function queryAudit(entries: AuditEntry[], q: AuditQuery): AuditEntry[] {
   const from = q.from ? Date.parse(q.from) : undefined;
   const to = q.to ? Date.parse(q.to) : undefined;

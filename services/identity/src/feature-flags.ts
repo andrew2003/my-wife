@@ -2,7 +2,7 @@ import type { FeatureFlagSchema } from "@my-wife/contracts";
 
 export type FeatureFlag = ReturnType<typeof FeatureFlagSchema.parse>;
 
-/** Per-user feature switches set by admins; in memory until the Drizzle store lands. */
+/** Per-user feature switches set by admins; `drizzle-store.ts` persists them. */
 export interface FeatureFlagStore {
   /** Absent means the feature is enabled (the default). */
   get(userId: string, flag: FeatureFlag): Promise<boolean | undefined>;

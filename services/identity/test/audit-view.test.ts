@@ -136,11 +136,37 @@ describe("GET /admin/audit", () => {
     await app.inject(flag);
     const res = await app.inject({ method: "GET", url: "/admin/audit", headers: ADMIN });
     expect(res.json().data.entries.map((e: AuditEntry) => e.action)).toEqual([
-      "allowlist.added",
-      "incident.declared",
       "feature_flag.changed",
+      "incident.declared",
+      "allowlist.added",
     ]);
     expect(res.body).not.toContain("secret@x.com");
+  });
+
+  it("returns the newest entries first, so a full page never hides new actions", async () => {
+    let clock = Date.parse("2026-11-27T10:00:00Z");
+    const app = createApp(loadConfig({ SESSION_SECRET: "s".repeat(32), LOG_LEVEL: "silent" }), {
+      store: createMemoryStore(),
+      now: () => new Date(clock),
+      publish: () => undefined,
+    });
+    const toggle = async (userId: string) => {
+      await app.inject({ ...flag, payload: { ...flag.payload, userId } });
+    };
+    const targets = async (q: string) =>
+      (await app.inject({ method: "GET", url: `/admin/audit?${q}`, headers: ADMIN }))
+        .json()
+        .data.entries.map((e: AuditEntry) => e.targetId);
+    for (const userId of ["u1", "u2", "u3"]) {
+      await toggle(userId);
+      clock += 1000;
+    }
+    expect(await targets("limit=2")).toEqual(["u3", "u2"]);
+    expect(await targets("limit=2&offset=2")).toEqual(["u1"]);
+    // Same instant: the one written later comes first.
+    await toggle("u4");
+    await toggle("u5");
+    expect(await targets("limit=2")).toEqual(["u5", "u4"]);
   });
 
   it("filters by query and rejects a bad limit", async () => {

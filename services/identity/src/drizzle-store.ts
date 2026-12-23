@@ -10,10 +10,15 @@ import type {
 } from "./store";
 import type { ConsentAuditRecord, ConsentRecord, ConsentStore } from "./consents";
 import type { SenderMapStore } from "./sender-map";
+import type { AuditEntry, Incident, IncidentStore } from "./incidents";
+import type { FeatureFlag, FeatureFlagStore } from "./feature-flags";
 import {
+  adminAudit,
   allowlist,
   consentAudit,
   consents,
+  featureFlags,
+  incidents,
   onboardingSteps,
   secrets,
   senderMap,
@@ -200,7 +205,8 @@ export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
           })
           .from(settingAudit)
           .where(eq(settingAudit.userId, userId))
-          .orderBy(asc(settingAudit.at)),
+          // The id makes entries of the same instant come back in the same order every time.
+          .orderBy(asc(settingAudit.at), asc(settingAudit.id)),
       );
       return rows.map((r): SettingAuditRecord => ({ ...r, at: r.at.toISOString() }));
     },
@@ -382,11 +388,98 @@ export function createDrizzleSenderMapStore(db: NodePgDatabase): SenderMapStore 
   };
 }
 
+/** Incidents and the admin audit log; an incident and its audit entry commit together. */
+export function createDrizzleIncidentStore(db: NodePgDatabase): IncidentStore {
+  const columns = { ...getTableColumns(incidents), scope: asStored(incidents.scope) };
+  const toIncident = (r: Omit<typeof incidents.$inferSelect, "seq">): Incident => ({
+    id: r.id,
+    state: r.state as Incident["state"],
+    startsAt: r.startsAt.toISOString(),
+    endsAt: iso(r.endsAt),
+    scope: r.scope as Incident["scope"],
+    reason: r.reason,
+  });
+  const auditRow = (e: AuditEntry) => ({ ...e, at: new Date(e.at) });
+  return {
+    async save(incident, entry) {
+      const row = {
+        ...incident,
+        startsAt: new Date(incident.startsAt),
+        endsAt: date(incident.endsAt),
+      };
+      await db.transaction(async (tx) => {
+        await tx.insert(incidents).values(row).onConflictDoUpdate({
+          target: incidents.id,
+          set: row,
+        });
+        await tx.insert(adminAudit).values(auditRow(entry));
+      });
+    },
+    async find(id) {
+      const [r] = await db.select(columns).from(incidents).where(eq(incidents.id, id));
+      return r && toIncident(r);
+    },
+    async list() {
+      return (await db.select(columns).from(incidents).orderBy(asc(incidents.seq))).map(toIncident);
+    },
+    async addAudit(entry) {
+      await db.insert(adminAudit).values(auditRow(entry));
+    },
+    async listAudit() {
+      const rows = await db.select().from(adminAudit).orderBy(asc(adminAudit.seq));
+      return rows.map((r): AuditEntry => ({
+        id: r.id,
+        actorId: r.actorId,
+        action: r.action,
+        targetId: r.targetId,
+        before: r.before,
+        after: r.after,
+        at: r.at.toISOString(),
+      }));
+    },
+  };
+}
+
+/** Per-user feature switches, confined to their user by row-level security. */
+export function createDrizzleFeatureFlagStore(rootDb: NodePgDatabase): FeatureFlagStore {
+  const scoped = scopedTo(rootDb);
+  return {
+    async get(userId, flag) {
+      const [r] = await scoped(userId, (tx) =>
+        tx
+          .select()
+          .from(featureFlags)
+          .where(and(eq(featureFlags.userId, userId), eq(featureFlags.flag, flag))),
+      );
+      return r?.enabled;
+    },
+    async set(userId, flag, enabled) {
+      await scoped(userId, (tx) =>
+        tx
+          .insert(featureFlags)
+          .values({ userId, flag, enabled })
+          .onConflictDoUpdate({
+            target: [featureFlags.userId, featureFlags.flag],
+            set: { enabled },
+          }),
+      );
+    },
+    async list(userId) {
+      const rows = await scoped(userId, (tx) =>
+        tx.select().from(featureFlags).where(eq(featureFlags.userId, userId)),
+      );
+      return Object.fromEntries(rows.map((r) => [r.flag as FeatureFlag, r.enabled]));
+    },
+  };
+}
+
 /** Everything a deployed `identity` service keeps in PostgreSQL, as `createApp` dependencies. */
 export function createPersistentStores(db: NodePgDatabase) {
   return {
     store: createDrizzleStore(db),
     consentStore: createDrizzleConsentStore(db),
     senderMapStore: createDrizzleSenderMapStore(db),
+    incidentStore: createDrizzleIncidentStore(db),
+    featureFlagStore: createDrizzleFeatureFlagStore(db),
   };
 }
