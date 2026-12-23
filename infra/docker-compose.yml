@@ -174,6 +174,8 @@ services:
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
       SECRETS_KEY_ID: ${SECRETS_KEY_ID:-k1}
       SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
+      # Evidence reads for one open fault once the user's daily token cap is reached.
+      AI_EVIDENCE_READS_OVER_CAP: ${AI_EVIDENCE_READS_OVER_CAP:-5}
   notify:
     <<: *service
     build: { context: .., dockerfile: services/notify/Dockerfile }
