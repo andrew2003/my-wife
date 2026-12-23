@@ -30,3 +30,21 @@ describe("createSettingsReader", () => {
     await expect(read("u1")).rejects.toThrow("schedule.settings_unavailable");
   });
 });
+
+describe("createSettingsReader when identity hangs", () => {
+  /** Answers only when the request is aborted, as a hung connection would. */
+  const hanging = ((_url: string, init: RequestInit) =>
+    new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    })) as unknown as typeof fetch;
+
+  it("gives up and falls back to an empty object", async () => {
+    const read = createSettingsReader("http://identity", hanging, { timeoutMs: 20 });
+    expect(await read("u1")).toEqual({});
+  });
+
+  it("gives up and throws when the caller must not act on defaults", async () => {
+    const read = createSettingsReader("http://identity", hanging, { strict: true, timeoutMs: 20 });
+    await expect(read("u1")).rejects.toThrow("schedule.settings_unavailable");
+  });
+});

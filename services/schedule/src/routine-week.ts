@@ -1,4 +1,6 @@
 import { isPastGrace } from "./checkin-lateness";
+import { overlapsOutage, type Outage } from "./outages";
+import { wakeTimeOf } from "./routine-blocks";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import type { RoutineDef } from "./routine-defs";
 import type { RoutineLevel, RoutineStore, WakeAsk } from "./routines";
@@ -12,7 +14,7 @@ const NIGHT_SPAN_MS = 12 * 60 * MINUTE_MS;
 export type WeekMark = "kept" | "late" | "none";
 
 /** What the recorded facts say about one routine on one local day. */
-export type DayOutcome = "on_time" | "late" | "none";
+export type DayOutcome = "on_time" | "late" | "none" | "excused";
 
 /**
  * Mark of one chip of the routine week strip (Q-BF, option A). Green (`kept`) is on time, amber
@@ -35,6 +37,8 @@ export interface WeekFacts {
   routineStore: RoutineStore;
   wakeStore: WakeStore;
   sleepStore: SleepStore;
+  /** A day whose window overlaps one is never late and does not break the streak. */
+  outages?: readonly Outage[];
 }
 
 function dayParts(date: string) {
@@ -82,6 +86,47 @@ export function wakeChallengeOutcome(
   return c.state === "graded" || missed ? "late" : "none";
 }
 
+/** From when a check-in of the day was possible to its deadline (UTC ms). */
+function checkinSpan(
+  facts: WeekFacts,
+  def: RoutineDef,
+  raw: Record<string, unknown>,
+  date: string,
+): [number, number] {
+  const grace = def.commit.graceMinutes * MINUTE_MS;
+  const { y, mo, d } = dayParts(date);
+  const zone = zoneSetting(raw["calendar.time_zone"]);
+  const at = (hhmm: string) =>
+    zonedInstant(y, mo, d, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5)), zone);
+  if (def.id === "wake") {
+    const sent =
+      facts.wakeStore.forDay(def.userId, date) ?? facts.routineStore.getWakeAsk(def.userId, date);
+    const wakeMs = sent ? Date.parse(sent.wakeAt) : at(wakeTimeOf(raw, date));
+    return [wakeMs, wakeMs + (sent?.graceMinutes ?? def.commit.graceMinutes) * MINUTE_MS];
+  }
+  if (def.id === "sleep") {
+    const night = facts.sleepStore.get(def.userId, date);
+    const bedtimeMs = night ? Date.parse(night.bedtimeAt) : at(def.time);
+    return [bedtimeMs, bedtimeMs + grace];
+  }
+  return [at(def.window?.from ?? def.time), at(def.window?.to ?? def.time) + grace];
+}
+
+/** The recorded outcome of the day, `excused` when an outage overlaps it and it is not on time. */
+export function dayOutcome(
+  facts: WeekFacts,
+  def: RoutineDef,
+  raw: Record<string, unknown>,
+  date: string,
+  now: Date,
+): DayOutcome {
+  const outcome = recordedOutcome(facts, def, raw, date, now);
+  if (outcome === "on_time" || !facts.outages?.length) return outcome;
+  // Activity seen past bedtime is positive evidence, outage or not.
+  if (def.id === "sleep" && facts.sleepStore.get(def.userId, date)?.bedtimeMissedAt) return outcome;
+  return overlapsOutage(facts.outages, ...checkinSpan(facts, def, raw, date)) ? "excused" : outcome;
+}
+
 /**
  * Outcome of one routine on one local day, from hard facts only: the wake photo grade or button check-in, the
  * bedtime-missed fact of the night, or the check-in time against the deadline (window end, or the
@@ -89,7 +134,7 @@ export function wakeChallengeOutcome(
  * so is a day whose deadline passed before the routine was tracked (`def.trackedSince`). A meal or
  * custom day with no check-in is also `none` when its deadline passed before `def.seededAt`.
  */
-export function dayOutcome(
+function recordedOutcome(
   facts: WeekFacts,
   def: RoutineDef,
   raw: Record<string, unknown>,
@@ -154,15 +199,16 @@ export const STREAK_LOOKBACK_DAYS = 366;
 
 /**
  * Consecutive on-time days from stored outcomes, newest first (index 0 is today). Today still
- * undecided (`none`) does not break the streak, it is skipped; any other day that is not on time
- * ends it. Pure.
+ * undecided (`none`) does not break the streak, it is skipped, and so is every excused day; any
+ * other day that is not on time ends it. Pure.
  */
 export function countStreak(newestFirst: readonly DayOutcome[]): number {
   let i = newestFirst[0] === "none" ? 1 : 0;
   let n = 0;
-  while (i < newestFirst.length && newestFirst[i] === "on_time") {
+  for (; i < newestFirst.length; i++) {
+    if (newestFirst[i] === "excused") continue;
+    if (newestFirst[i] !== "on_time") break;
     n++;
-    i++;
   }
   return n;
 }
@@ -186,7 +232,7 @@ export function routineStreak(
     const date = new Date(base - k * 86_400_000).toISOString().slice(0, 10);
     const o = dayOutcome(facts, def, raw, date, now);
     outcomes.push(o);
-    if (k > 0 && o !== "on_time") break;
+    if (k > 0 && o !== "on_time" && o !== "excused") break;
     if (k === 0 && o === "late") break;
   }
   return countStreak(outcomes);

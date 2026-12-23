@@ -100,6 +100,8 @@ import {
   type RoutineDefStore,
 } from "./routine-defs";
 import type { RoutinePersistence, RoutineUnit } from "./routine-persistence";
+import type { FactPersistence } from "./fact-persistence";
+import type { Outage, OutageDeps } from "./outages";
 import {
   createMemoryHabitStore,
   runTaperingReview,
@@ -198,12 +200,16 @@ export type ScheduleDeps = ServiceDeps & {
   routineDefStore?: RoutineDefStore;
   /** Set together with durable routine stores, which must be loaded before they are read. */
   routinePersistence?: RoutinePersistence;
+  /** Set together with durable check-in, wake, sleep and habit stores. */
+  factPersistence?: FactPersistence;
   /**
-   * Since when routine check-ins are held, set by a process that keeps them in memory. A day
-   * that began earlier is never judged as missed: its check-in may have been lost.
+   * Since when routine check-ins are held. A day that began earlier is never judged as missed,
+   * and only a window the service saw open at `commit` is judged; the epoch when durable.
    */
   checkinsHeldSince?: Date;
-  /** Regular-day flags for routine tapering; in memory for now. */
+  /** When the service was not running; nothing is blamed on a window that overlaps one. */
+  outages?: readonly Outage[];
+  /** Regular-day flags for routine tapering; in memory without one. */
   habitStore?: HabitStore;
   /** How long a routine tapering proposal stays open; defaults to one week. */
   taperAskExpiryMs?: number;
@@ -303,6 +309,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     async (userId: string): Promise<Record<string, unknown>> => {
       const base = await read(userId);
       await deps.routinePersistence?.load(userId);
+      await deps.factPersistence?.load(userId);
       return overlayRoutineSettings(base, routineDefs.list(userId), now());
     };
   const readSettings = withRoutines(baseSettings);
@@ -769,6 +776,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     leaves: (u: string) => leaveDeps.leaves.all(u),
     routineStore,
     wakeStore: wakeDeps.store,
+    ...(deps.outages ? { outages: deps.outages } : {}),
   });
 
   /** `late` only feeds the day outcome; it is not part of the block answered. */
@@ -840,12 +848,21 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const userId = match?.persistence ? userOf(req.headers) : undefined;
     if (userId) units.set(req, await match!.persistence!.begin(userId));
   });
+  /** Routes that read or write the facts without reading the settings first. */
+  app.addHook("preHandler", async (req) => {
+    const userId = userOf(req.headers);
+    const url = req.routeOptions.url;
+    if (userId && url && /^\/(routines|sleep|wake)\b/.test(url))
+      await deps.factPersistence?.load(userId);
+  });
   // No success is answered before the changes of this request are durable.
   app.addHook("onSend", async (req, reply, payload) => {
     const unit = units.get(req);
     units.delete(req);
     if (unit && reply.statusCode >= 500) unit.discard();
     else await unit?.commit();
+    const userId = userOf(req.headers);
+    if (userId && reply.statusCode < 500) await deps.factPersistence?.flush(userId);
     return payload;
   });
   // A change to a task resolves or raises its item by the next read (spec 31, section 4).
@@ -1159,6 +1176,25 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const res = await resumeSession(sessionDeps, userId, (req.params as { id: string }).id);
     return pauseReply(reply, res);
   });
+  /** A job is done when what it recorded is durable; a user still unsaved counts as failed. */
+  const saved = async <T extends { failed: string[] }>(result: T): Promise<T> => {
+    const unsaved = (await deps.factPersistence?.flushAll()) ?? [];
+    return { ...result, failed: [...new Set([...result.failed, ...unsaved])] };
+  };
+  /** A waived fault is logged once per process; it is decided again on every tick. */
+  const waivedLogged = new Set<string>();
+  const outageDeps: OutageDeps = {
+    ...(deps.outages ? { outages: deps.outages } : {}),
+    onOutageWaiver: (userId, routine, date) => {
+      const key = `${userId}|${routine}|${date}`;
+      if (waivedLogged.has(key)) return;
+      waivedLogged.add(key);
+      app.log.info(
+        { userId, routine, date, outcome: "waived_outage" },
+        "routine fault not raised: platform outage",
+      );
+    },
+  };
   const sleepDeps = {
     plan,
     store: deps.sleepStore ?? createMemorySleepStore(),
@@ -1171,7 +1207,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   };
   const sleepQueue = oneAtATime();
   const jobSleepDeps = { ...sleepDeps, readSettings: readJobSettings };
-  const sleepJob = (at: Date) => sleepQueue(() => runSleepJob(jobSleepDeps, at));
+  const sleepJob = (at: Date) => sleepQueue(async () => saved(await runSleepJob(jobSleepDeps, at)));
   app.decorate("runSleepJob", sleepJob);
   app.post("/jobs/sleep", async () => ({ ok: true, data: await sleepJob(now()) }));
   /** Web activity report; after bedtime it sets the soft `late_night` label and sends one reminder. */
@@ -1209,6 +1245,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     sessions: sessionDeps.sessions,
     ...(deps.menuSource ? { menuSource: deps.menuSource } : {}),
     ...(deps.checkinsHeldSince ? { checkinsHeldSince: deps.checkinsHeldSince } : {}),
+    ...outageDeps,
     readSettings: readSettings as (userId: string) => Promise<Record<string, unknown>>,
   };
   const jobRoutineDeps = { ...routineDeps, readSettings: readJobSettings };
@@ -1218,7 +1255,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     ...(deps.taperAskExpiryMs ? { askExpiryMs: deps.taperAskExpiryMs } : {}),
   };
   const weekQueue = oneAtATime();
-  const taperingReview = (at: Date) => weekQueue(() => runTaperingReview(taperDeps, at));
+  const taperingReview = (at: Date) =>
+    weekQueue(async () => saved(await runTaperingReview(taperDeps, at)));
   app.decorate("runTaperingReview", taperingReview);
   /** Records whether a routine was kept regularly on one local day (check-in sources feed it). */
   app.post("/routines/habit-days", async (req, reply) => {
@@ -1242,7 +1280,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     routineQueue(async () => {
       const reminders = await runRoutineReminderJob(jobRoutineDeps, at);
       const missed = await runMissedCheckinsJob(jobRoutineDeps, at);
-      return { ...reminders, failed: [...new Set([...reminders.failed, ...missed.failed])] };
+      return saved({ ...reminders, failed: [...new Set([...reminders.failed, ...missed.failed])] });
     });
   app.decorate("runRoutineJob", runRoutines);
   app.post("/jobs/routines", async () => ({ ok: true, data: await runRoutines(now()) }));
@@ -1319,6 +1357,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     routineStore: routineDeps.store,
     wakeStore: wakeDeps.store,
     sleepStore: sleepDeps.store,
+    ...(deps.outages ? { outages: deps.outages } : {}),
   });
   /**
    * The routines of a user, seeding them from the settings on the first read. A settings value
@@ -1570,6 +1609,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     sendReply: deps.sendReply ?? (async () => undefined),
     ...(deps.sendWakeMessage ? { sendWakeMessage: deps.sendWakeMessage } : {}),
     routineStore,
+    ...outageDeps,
     levelOf: (userId, raw, at) => {
       const wake = buildStarterRoutines(raw).find((r) => r.id === "wake");
       return wake ? effectiveLevel(routineStore, userId, wake, at) : "off";
@@ -1577,7 +1617,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   };
   const wakeQueue = oneAtATime();
   const jobWakeDeps = { ...wakeDeps, readSettings: readJobSettings as WakeDeps["readSettings"] };
-  const wakeJob = (at: Date) => wakeQueue(() => runWakeJob(jobWakeDeps, at));
+  const wakeJob = (at: Date) => wakeQueue(async () => saved(await runWakeJob(jobWakeDeps, at)));
   app.decorate(
     "sendsWakePhotoRequests",
     deps.sendPhotoRequest !== undefined || deps.sendWakeMessage !== undefined,
@@ -1620,22 +1660,27 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       : fail(reply, 404, "schedule.challenge_not_found");
   });
   // In turn with the wake job: both decide `wake_late`, which one wake-up raises once.
-  const gradePhoto = (p: EventPayload<"ai.photo_graded">) =>
-    wakeQueue(() => applyPhotoGrade(wakeDeps, p.challengeId, p.grade));
+  const gradePhoto = (userId: string, p: EventPayload<"ai.photo_graded">) =>
+    wakeQueue(async () => {
+      await deps.factPersistence?.load(userId);
+      const result = await applyPhotoGrade(wakeDeps, p.challengeId, p.grade);
+      await deps.factPersistence?.flush(userId);
+      return result;
+    });
   /** Internal entry for the bus bridge: `ai.photo_graded`. */
   app.decorate("onPhotoGraded", async (event: EventEnvelope) => {
-    const { payload } = event as EventEnvelope<"ai.photo_graded">;
-    await gradePhoto(payload);
+    const { userId, payload } = event as EventEnvelope<"ai.photo_graded">;
+    await gradePhoto(userId, payload);
   });
   app.post("/events/photo-graded", async (req, reply) => {
     const parsed = parseEvent(req.body);
     if (!parsed.success || parsed.data.type !== "ai.photo_graded") {
       return fail(reply, 400, "schedule.invalid_event");
     }
-    const { payload } = parsed.data as EventEnvelope<"ai.photo_graded">;
+    const { userId, payload } = parsed.data as EventEnvelope<"ai.photo_graded">;
     return {
       ok: true,
-      data: { result: await gradePhoto(payload) },
+      data: { result: await gradePhoto(userId, payload) },
     };
   });
   app.post("/jobs/session-end", async () => ({
@@ -1667,7 +1712,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
           failed.push(userId);
         }
       }
-      return { closed: boundary.closed, reviewed: review.ready, failed };
+      return saved({ closed: boundary.closed, reviewed: review.ready, failed });
     }),
   );
   /** Internal entry for the scheduler; safe to run any number of times. */
@@ -1675,7 +1720,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     weekQueue(async () => {
       const at = now();
       const { boundary, review } = await closeWeeks(at);
-      const taper = await runTaperingReview(taperDeps, at);
+      const taper = await saved(await runTaperingReview(taperDeps, at));
       return {
         ok: true,
         data: {
@@ -1801,6 +1846,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
             now: now(),
             zone: zoneSetting(settings["calendar.time_zone"]),
             wake: wakeDeps.store,
+            ...(deps.outages ? { outages: deps.outages } : {}),
             wakeButton: (day) => {
               const ask = routineStore.getWakeAsk(userId, day);
               return ask && { ask, checkinAt: routineStore.getCheckin(userId, "wake", day) };

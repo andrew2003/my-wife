@@ -23,8 +23,8 @@ const ORDER: readonly RoutineLevel[] = ["off", "remind", "track", "commit"];
 export interface HabitStore {
   recordDay(userId: string, routineId: string, date: string, regular: boolean): void;
   isRegular(userId: string, routineId: string, date: string): boolean;
-  hasProposed(key: string): boolean;
-  markProposed(key: string): void;
+  hasProposed(userId: string, key: string): boolean;
+  markProposed(userId: string, key: string): void;
 }
 
 export function createMemoryHabitStore(): HabitStore {
@@ -33,8 +33,8 @@ export function createMemoryHabitStore(): HabitStore {
   return {
     recordDay: (u, r, d, regular) => void days.set(`${u}|${r}|${d}`, regular),
     isRegular: (u, r, d) => days.get(`${u}|${r}|${d}`) === true,
-    hasProposed: (k) => proposed.has(k),
-    markProposed: (k) => void proposed.add(k),
+    hasProposed: (_u, k) => proposed.has(k),
+    markProposed: (_u, k) => void proposed.add(k),
   };
 }
 
@@ -92,7 +92,7 @@ export async function runTaperingReviewForUser(
     while (deps.habits.isRegular(userId, r.id, isoDay(today - (streak + 1) * DAY_MS))) streak++;
     if (streak < stable) continue;
     const key = `${userId}|${r.id}|${from}|${isoDay(today - streak * DAY_MS)}`;
-    if (deps.habits.hasProposed(key)) continue;
+    if (deps.habits.hasProposed(userId, key)) continue;
     const id = `ask-routine-taper-${key.replaceAll("|", "-")}`;
     await deps.plan.publish({
       id,
@@ -120,7 +120,7 @@ export async function runTaperingReviewForUser(
         },
       },
     } as EventEnvelope);
-    deps.habits.markProposed(key);
+    deps.habits.markProposed(userId, key);
     proposed.push(r.id);
   }
   return proposed;

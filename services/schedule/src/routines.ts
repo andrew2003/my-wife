@@ -1,5 +1,6 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, WeekdaySchema } from "@my-wife/contracts";
+import type { OutageDeps } from "./outages";
 import type { PlanDeps } from "./plan";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { sessionEndMs, type SessionStore } from "./sessions";
@@ -146,8 +147,8 @@ export interface RoutineStore {
   getChange(userId: string, routineId: string): LevelChange | undefined;
   putChange(change: LevelChange): void;
   deleteChange(userId: string, routineId: string): void;
-  hasReminded(id: string): boolean;
-  markReminded(id: string): void;
+  hasReminded(userId: string, id: string): boolean;
+  markReminded(userId: string, id: string): void;
   /** UTC ISO time of the first check-in of a local day, if any. */
   getCheckin(userId: string, routineId: string, date: string): string | undefined;
   putCheckin(userId: string, routineId: string, date: string, at: string): void;
@@ -165,8 +166,8 @@ export function createMemoryRoutineStore(): RoutineStore {
     getChange: (u, r) => changes.get(key(u, r)),
     putChange: (c) => void changes.set(key(c.userId, c.routineId), c),
     deleteChange: (u, r) => void changes.delete(key(u, r)),
-    hasReminded: (id) => reminded.has(id),
-    markReminded: (id) => void reminded.add(id),
+    hasReminded: (u, id) => reminded.has(key(u, id)),
+    markReminded: (u, id) => void reminded.add(key(u, id)),
     getCheckin: (u, r, d) => checkins.get(`${u}|${r}|${d}`),
     putCheckin: (u, r, d, at) => void checkins.set(`${u}|${r}|${d}`, at),
     getWakeAsk: (u, d) => wakeAsks.get(key(u, d)),
@@ -182,8 +183,11 @@ export interface RoutineDeps {
   sessions?: SessionStore;
   /** Today's dish for a meal from the budget menu; undefined when there is none. */
   menuSource?: MenuSource;
-  /** Since when check-ins are held; unset when they are durable. */
+  /** Since when check-ins are held; the epoch when they are durable. */
   checkinsHeldSince?: Date;
+  /** When the service was not running; a window that overlaps one raises no fault. */
+  outages?: OutageDeps["outages"];
+  onOutageWaiver?: OutageDeps["onOutageWaiver"];
 }
 
 /** Port: budget's weekly menu. `date` is the user's local day (YYYY-MM-DD). */
@@ -336,7 +340,7 @@ export async function runRoutineRemindersForUser(
     const endMs = zonedInstant(p.y, p.mo, p.d, th, tm, zone);
     if (nowMs < startMs || nowMs >= endMs) continue;
     const id = `routine-reminder-${userId}-${r.id}-${date}`;
-    if (deps.store.hasReminded(id)) continue;
+    if (deps.store.hasReminded(userId, id)) continue;
     await deps.plan.publish({
       id,
       type: "routine.reminder_due",
@@ -350,7 +354,7 @@ export async function runRoutineRemindersForUser(
         params: { from: r.window.from, to: r.window.to, minutes: r.window.durationMinutes },
       },
     } as EventEnvelope);
-    deps.store.markReminded(id);
+    deps.store.markReminded(userId, id);
   }
 }
 
@@ -380,7 +384,7 @@ export async function runMealBreakPromptsForUser(
     const endMs = zonedInstant(p.y, p.mo, p.d, th, tm, zone);
     if (nowMs < endMs) continue;
     const id = `routine-meal-break-${userId}-${r.id}-${date}`;
-    if (deps.store.hasReminded(id)) continue;
+    if (deps.store.hasReminded(userId, id)) continue;
     const worked = mine.some(
       (s) => Date.parse(s.startedAt) < endMs && sessionEndMs(s, nowMs) > startMs,
     );
@@ -405,7 +409,7 @@ export async function runMealBreakPromptsForUser(
         params: { minutes: r.window.durationMinutes, ...(dish ? { dish } : {}) },
       },
     } as EventEnvelope);
-    deps.store.markReminded(id);
+    deps.store.markReminded(userId, id);
   }
 }
 

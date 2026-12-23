@@ -1,6 +1,7 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
 import { isDueForVerdict, isPastGrace, wakeGraceMinutes } from "./checkin-lateness";
+import { waivedByOutage } from "./outages";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { wakeTimeOf } from "./routine-blocks";
 import { buildStarterRoutines, effectiveLevel, type RoutineDeps } from "./routines";
@@ -121,12 +122,14 @@ async function emitMissedIfDue(
   if (committedAfter(raw, routine.id, deadlineMs)) return;
   // A ticking service blames only a window it saw open at `commit`: raising a routine after the
   // window, on the screen or in the settings, asks nothing of that day.
-  if (deps.checkinsHeldSince && !deps.store.hasReminded(openId(userId, routine, date))) return;
+  if (deps.checkinsHeldSince && !deps.store.hasReminded(userId, openId(userId, routine, date)))
+    return;
   const checkin = deps.store.getCheckin(userId, routine.id, date);
   const refMs = checkin ? Date.parse(checkin) : now.getTime();
   if (!isPastGrace(endMs, refMs, c.graceMinutes)) return;
   const id = `routine-missed-${userId}-${routine.id}-${date}`;
-  if (deps.store.hasReminded(id)) return;
+  if (deps.store.hasReminded(userId, id)) return;
+  if (waivedByOutage(deps, userId, routine.id, date, startMs, deadlineMs)) return;
   await deps.plan.publish({
     id,
     type: "routine.late_detected",
@@ -145,7 +148,7 @@ async function emitMissedIfDue(
       },
     },
   } as EventEnvelope);
-  deps.store.markReminded(id);
+  deps.store.markReminded(userId, id);
 }
 
 /**
@@ -173,6 +176,8 @@ async function emitWakeMissedIfDue(
     effectiveLevel(deps.store, userId, routine, new Date(deadlineMs)) === "commit" &&
     !committedAfter(raw, "wake", deadlineMs)
   ) {
+    // Not marked as judged: the waiver is decided again from the recorded outages.
+    if (waivedByOutage(deps, userId, "wake", date, wakeMs, deadlineMs)) return;
     const c = resolveCommitSettings(raw, "wake");
     // `occurredAt - minutesLate` is the wake time: rules counts one wake-up once by it.
     const minutesLate = checkin
@@ -278,17 +283,17 @@ export async function runMissedCheckinsForUser(
     for (const r of buildStarterRoutines(raw)) {
       // Yesterday is scanned only if the routine was seen at commit that day, so raising a routine
       // to commit today does not blame the days before.
-      if (day !== today && !deps.store.hasReminded(seenId(r.id, day))) continue;
+      if (day !== today && !deps.store.hasReminded(userId, seenId(r.id, day))) continue;
       if (day === today && r.window && effectiveLevel(deps.store, userId, r, now) === "commit") {
         const zone = zoneSetting(raw["calendar.time_zone"]);
         const [h, m] = r.window.to.split(":").map(Number) as [number, number];
         if (now.getTime() < zonedInstant(day.y, day.mo, day.d, h, m, zone)) {
-          deps.store.markReminded(openId(userId, r, dateOf(day)));
+          deps.store.markReminded(userId, openId(userId, r, dateOf(day)));
         }
       }
       await emitMissedIfDue(deps, userId, raw, r, day, now);
       if (day === today && effectiveLevel(deps.store, userId, r, now) === "commit") {
-        deps.store.markReminded(seenId(r.id, day));
+        deps.store.markReminded(userId, seenId(r.id, day));
       }
     }
   }

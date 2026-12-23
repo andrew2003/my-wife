@@ -3,12 +3,14 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { connectNats, createDb, subject } from "@my-wife/service-kit";
 import { createActionItemPublisher } from "./action-items";
 import { createApp, SERVICE_NAME } from "./app";
-import { createDrizzleRoutineStores } from "./drizzle-routines";
+import { createDrizzleScheduleStores } from "./drizzle-facts";
 import { createDrizzleTimetableRows } from "./drizzle-timetable";
+import { createDrizzleUptimeBackend } from "./drizzle-uptime";
 import { migrate } from "./migrate";
 import { runOnboardingConsumer } from "./onboarding-consumer";
 import { startScheduledJobs } from "./scheduler";
 import { createSettingsReader } from "./settings";
+import { HEARTBEAT_MS, startUptime } from "./uptime";
 import { createWakeConsentReader } from "./wake-consent";
 import { createWakePorts, runPhotoGradedConsumer } from "./wake-wiring";
 
@@ -17,15 +19,18 @@ const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort(
 const notifyUrl = process.env.NOTIFY_URL ?? `http://localhost:${servicePort("notify")}`;
 const aiUrl = process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`;
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
-// Routines, timetable rows and days off live in PostgreSQL so they survive a restart.
+// Routines, their check-ins and reminders, timetable rows and days off survive a restart.
 const database = createDb(config.databaseUrl);
 await migrate(database.db);
+const uptime = await startUptime(createDrizzleUptimeBackend(database.db), () => new Date());
 const app = await createApp(config, {
   nats,
-  ...createDrizzleRoutineStores(database.db),
+  ...createDrizzleScheduleStores(database.db),
   ...createDrizzleTimetableRows(database.db),
-  // Check-ins are still in memory, so nothing before this start can be judged as missed.
-  checkinsHeldSince: new Date(),
+  // Check-ins are durable; only a window seen open at `commit` is judged.
+  checkinsHeldSince: new Date(0),
+  // Nothing is blamed on a time when we were not running.
+  outages: uptime.outages,
   readSettings: createSettingsReader(identityUrl),
   // The jobs skip a user whose settings cannot be read, rather than act on defaults.
   readJobSettings: createSettingsReader(identityUrl, fetch, { strict: true }),
@@ -51,12 +56,17 @@ void runPhotoGradedConsumer({
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
 
 const stopScheduledJobs = startScheduledJobs(app);
+// A missed beat only widens the next outage, which errs towards the user.
+const beat = () =>
+  uptime.beat().catch(() => app.log.warn("schedule.heartbeat_failed: will try again"));
+const heartbeat = setInterval(() => void beat(), HEARTBEAT_MS);
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     stopScheduledJobs();
-    void app
-      .close()
+    clearInterval(heartbeat);
+    void beat()
+      .then(() => app.close())
       .then(() => nats.drain())
       .then(() => database.close());
   });
