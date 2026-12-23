@@ -190,6 +190,7 @@ describe("transaction_unassigned", () => {
         ownerService: "budget",
         ref: "n1",
         title: { key: "budget.action.transaction_unassigned", params: { amountVnd: 40_000 } },
+        openedAt: AT,
         link: "/anomalies",
         urgent: true,
       },
@@ -214,6 +215,7 @@ describe("transaction_unassigned", () => {
     expect(items.map((i) => i.ref)).toEqual(["t1", "t2"]);
     // Their category is asked as a question; the anomaly list does not show them.
     expect(items.map((i) => i.link)).toEqual(["/inbox", "/inbox"]);
+    expect(items.map((i) => i.openedAt)).toEqual([AT, AT]);
     state.transactions = [transaction("t1", { categoryId: "food" })];
     expect(await todo(app)).toEqual([]);
   });
@@ -280,6 +282,7 @@ describe("template_confirmation", () => {
         ownerService: "budget",
         ref: "k1",
         title: { key: "budget.action.template_confirmation", params: { amountVnd: 90_000 } },
+        openedAt: AT,
         link: "/receipts/r-k1",
       },
     ]);

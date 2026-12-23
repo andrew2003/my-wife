@@ -34,7 +34,8 @@ function anomalyItems(overview: Overview): ActionItemReport[] {
   return overview.anomalies.flatMap((a): ActionItemReport[] => {
     if (a.expense) {
       const params = { amountVnd: a.expense.amountVnd };
-      return [item("transaction_unassigned", a.id, params, "/anomalies")];
+      const unknown = item("transaction_unassigned", a.id, params, "/anomalies");
+      return [{ ...unknown, openedAt: a.expense.occurredAt }];
     }
     if (a.missingReceipt) {
       const params = { amountVnd: a.missingReceipt.gapVnd };
@@ -44,7 +45,8 @@ function anomalyItems(overview: Overview): ActionItemReport[] {
     if (a.receipt) {
       const params = { amountVnd: a.receipt.amountVnd };
       const link = `/receipts/${encodeURIComponent(a.receipt.receiptId)}`;
-      return [item("template_confirmation", a.id, params, link)];
+      const waiting = item("template_confirmation", a.id, params, link);
+      return [{ ...waiting, openedAt: a.receipt.occurredAt }];
     }
     return [];
   });
@@ -62,7 +64,10 @@ function uncategorisedItems(overview: Overview): ActionItemReport[] {
           (t.transactionType === "cash_withdrawal" || t.transactionType === "foreign_card"),
       )
       // Answered through its question in the conversation; the anomaly list does not show it.
-      .map((t) => item("transaction_unassigned", t.id, { amountVnd: t.amountVnd }, "/inbox"))
+      .map((t) => ({
+        ...item("transaction_unassigned", t.id, { amountVnd: t.amountVnd }, "/inbox"),
+        openedAt: t.occurredAt,
+      }))
   );
 }
 
