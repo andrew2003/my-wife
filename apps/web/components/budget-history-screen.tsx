@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   exportPeriod,
   exportUrls,
@@ -9,6 +9,7 @@ import {
   loadPeriodExports,
   type HistoryItems,
   type HistoryMode,
+  type HistoryResult,
   type HistoryRow,
 } from "../lib/budget-history";
 import { loadOverview } from "../lib/budget-overview";
@@ -26,8 +27,9 @@ export function BudgetHistoryScreen({
   mode: HistoryMode;
   onMode: (mode: HistoryMode) => void;
 }) {
-  const [status, setStatus] = useState<BudgetHistoryViewProps["status"]>("loading");
-  const [items, setItems] = useState<HistoryItems>([]);
+  // The periods are kept with the mode they were read in: a week list is not a cycle list.
+  const [loaded, setLoaded] = useState<{ mode: HistoryMode; history: HistoryResult } | null>(null);
+  const request = useRef(0);
   const [currentCycleId, setCurrentCycleId] = useState<string | null>(null);
   const [exports, setExports] = useState<Record<string, string>>({});
   const [link, setLink] = useState<SheetsLink>("unknown");
@@ -36,7 +38,8 @@ export function BudgetHistoryScreen({
   const [errorKey, setErrorKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setStatus("loading");
+    const current = ++request.current;
+    setLoaded(null);
     setErrorKey(null);
     const [history, overview, periods, sheets] = await Promise.all([
       loadHistory(mode),
@@ -44,11 +47,12 @@ export function BudgetHistoryScreen({
       loadPeriodExports(),
       loadSheetsLink(),
     ]);
+    // A newer load has started (the mode changed): this answer is out of date.
+    if (current !== request.current) return;
     setCurrentCycleId(overview.status === "ready" ? overview.overview.cycle.id : null);
     setExports(exportUrls(periods));
     setLink(sheets);
-    if (history.status === "ready") setItems(history.items);
-    setStatus(history.status);
+    setLoaded({ mode, history });
   }, [mode]);
 
   useEffect(() => {
@@ -65,6 +69,9 @@ export function BudgetHistoryScreen({
     setBusyKey(null);
   };
 
+  const history = loaded?.mode === mode ? loaded.history : null;
+  const status: BudgetHistoryViewProps["status"] = history?.status ?? "loading";
+  const items: HistoryItems = history?.status === "ready" ? history.items : [];
   const rows = historyRows(mode, items, currentCycleId);
   const onExport = (row: HistoryRow) =>
     void run(
@@ -79,7 +86,7 @@ export function BudgetHistoryScreen({
       locale={locale}
       status={status}
       mode={mode}
-      rows={status === "ready" ? rows : []}
+      rows={rows}
       exports={exports}
       link={link}
       openKeys={openKeys}

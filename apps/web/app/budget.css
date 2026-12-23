@@ -58,6 +58,11 @@
   font-size: 36px;
   font-weight: 600;
 }
+@media (max-width: 820px) {
+  .budget-title {
+    font-size: 28px;
+  }
+}
 .budget-primary,
 .budget-secondary,
 .budget-choice {
