@@ -81,13 +81,14 @@ afterEach(async () => {
   await discord.stop();
 });
 
-const update = (message: object, chat = CHAT) =>
+let nextId = 0;
+const update = (message: object, chat = CHAT, updateId = ++nextId) =>
   app.inject({
     method: "POST",
     url: new URL(telegram.webhookUrl!).pathname,
     headers: { "x-telegram-bot-api-secret-token": telegram.webhookSecretToken! },
     payload: {
-      update_id: 1,
+      update_id: updateId,
       message: { message_id: 1, chat: { id: Number(chat), type: "private" }, ...message },
     },
   });
@@ -97,11 +98,18 @@ const interaction = (body: object) => {
   return app.inject({ method: "POST", url: discordPath, headers, payload });
 };
 
-const sayDiscord = (text: string, extra: object = {}) =>
+/** A command typed in the DM with the bot: channel type 1, context BOT_DM. */
+const inBotDm = (command: object, extra: object = {}) =>
   interaction({
-    ...slashCommand("chat", { options: [{ name: "message", type: 3, value: text }] }),
+    ...command,
+    id: String(++nextId),
+    channel: { id: CHANNEL, type: 1 },
+    context: 1,
     ...extra,
   });
+const chatCommand = (text: string) =>
+  slashCommand("chat", { options: [{ name: "message", type: 3, value: text }] });
+const sayDiscord = (text: string, extra: object = {}) => inBotDm(chatCommand(text), extra);
 
 describe("free text in a linked Telegram chat", () => {
   it("is answered by the user's model in that chat", async () => {
@@ -136,6 +144,15 @@ describe("free text in a linked Telegram chat", () => {
     await update({ text: "/spend 500k", [field]: value });
     await app.chatIdle();
     expect(asked[0]!.untrusted).toBe(true);
+  });
+
+  it("is answered once when the same update is delivered again", async () => {
+    await update({ text: "/spend 45k" }, CHAT, 77);
+    expect((await update({ text: "/spend 45k" }, CHAT, 77)).statusCode).toBe(200);
+    await app.chatIdle();
+    await update({ text: "/spend 45k" }, CHAT, 77);
+    await app.chatIdle();
+    expect(asked).toHaveLength(1);
   });
 
   it("is ignored from another chat", async () => {
@@ -177,13 +194,25 @@ describe("a message in a linked Discord chat", () => {
   });
 
   it("forwards another slash command as its text", async () => {
-    await interaction(slashCommand("today"));
+    await inBotDm(slashCommand("today"));
     await app.chatIdle();
     expect(asked.map((m) => m.text)).toEqual(["/today"]);
   });
 
-  it("is not answered in a server channel, where others can write", async () => {
-    await sayDiscord("show my budget", { guild_id: "1" });
+  it("is answered once when the same interaction is delivered again", async () => {
+    await sayDiscord("hi", { id: "4242" });
+    await sayDiscord("hi", { id: "4242" });
+    await app.chatIdle();
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each([
+    ["a server channel", { guild_id: "1", channel: { id: CHANNEL, type: 0 }, context: 0 }],
+    ["a group DM", { channel: { id: CHANNEL, type: 3 }, context: 2 }],
+    ["a DM between two users", { channel: { id: CHANNEL, type: 1 }, context: 2 }],
+    ["an unnamed kind of channel", { channel: undefined, context: undefined }],
+  ])("is not answered in %s", async (_name, where) => {
+    await sayDiscord("show my budget", where);
     await app.chatIdle();
     expect(asked).toEqual([]);
     expect(discord.lastBotMessage(CHANNEL)?.text).toContain("direct message");

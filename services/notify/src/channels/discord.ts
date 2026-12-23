@@ -90,6 +90,23 @@ function commandText(raw: DiscordJson): string {
   return ["/" + String(raw.data.name), ...values].join(" ");
 }
 
+/** Channel type of a direct message between two; a group DM is 3. */
+const CHANNEL_DM = 1;
+/** Interaction context of the DM with the app's own bot; other DMs and group DMs are 2. */
+const CONTEXT_BOT_DM = 1;
+
+/**
+ * Whether an interaction was made in the direct message with the bot, where nobody else can
+ * write. A group DM has no `guild_id` either, so the channel type is asked; unknown is no.
+ */
+export function isBotDirectMessage(raw: DiscordJson): boolean {
+  return (
+    raw?.guild_id === undefined &&
+    raw?.channel?.type === CHANNEL_DM &&
+    (raw.context === undefined || raw.context === CONTEXT_BOT_DM)
+  );
+}
+
 /** Button custom ids are `<questionId>:<value>`. */
 function parseButton(data: string): { questionId: string; value: string } | null {
   const i = data.indexOf(":");

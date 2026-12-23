@@ -39,6 +39,7 @@ import { suggestCommands } from "./commands/menu";
 import type { AiChat, AiChatMessage } from "./commands/ai-chat";
 import { splitChatText } from "./channels/chat-text";
 import { isForwardedMessage } from "./channels/telegram";
+import { isBotDirectMessage } from "./channels/discord";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { markMessagedOnDelivery } from "./action-items/messaged-on-delivery";
 import { inboxKey, InMemoryInbox, type Inbox, type InboxEntry } from "./dispatch/dispatcher";
@@ -143,6 +144,9 @@ function confirmHandler(confirm: (userId: string, code: string) => Promise<void>
     return { ok: true, data: { linked: true } };
   };
 }
+
+/** How many chat updates are remembered; a platform redelivers within minutes. */
+const SEEN_UPDATES_MAX = 1000;
 
 type ChatSender = Pick<TelegramBotService, "linkedChatId" | "deliver">;
 
@@ -385,6 +389,19 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       });
     }
   };
+  /** Ids of the text updates taken, oldest first; in memory, like the queue. */
+  const seenUpdates = new Set<string>();
+  const seenBefore = (userId: string, channel: string, update: unknown): boolean => {
+    const { update_id, id } = update as { update_id?: unknown; id?: unknown };
+    const updateId = channel === "telegram" ? update_id : id;
+    if (updateId === undefined) return false;
+    // Each user has their own bot, so the id is unique per user and channel.
+    const key = `${channel}:${userId}:${String(updateId)}`;
+    if (seenUpdates.has(key)) return true;
+    seenUpdates.add(key);
+    if (seenUpdates.size > SEEN_UPDATES_MAX) seenUpdates.delete(seenUpdates.values().next().value!);
+    return false;
+  };
   // Not awaited by the webhook: a model takes longer than a chat waits, and an update it sends
   // again would be answered, and recorded, twice.
   const answerLater = (
@@ -427,8 +444,10 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       };
       if (reply.kind === "text") {
         if (!deps.chat || reply.text.trim() === "") return;
+        // A platform may deliver an update again; answering it would record and bill it twice.
+        if (seenBefore(userId, context.channel, update)) return;
         // Others can write in a server channel; the answers hold the user's own data.
-        if (bots === deps.discordBots && (update as { guild_id?: unknown }).guild_id) {
+        if (bots === deps.discordBots && !isBotDirectMessage(update)) {
           await sendChatText(userId, bots, "notify.chat.direct_only").catch((err: unknown) =>
             app.log.warn({ err }, "could not answer in a server channel"),
           );

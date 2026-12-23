@@ -40,7 +40,7 @@
   "notify.discord.received": "Received.",
   "notify.chat.reply": "{text}",
   "notify.chat.unavailable": "I could not answer just now. Please try again in a moment.",
-  "notify.chat.direct_only": "I only chat in a direct message, because others can write here.",
+  "notify.chat.direct_only": "I only chat in a direct message with me, because others can write here.",
   "notify.discord.command_chat": "Write something to me.",
   "notify.discord.option_message": "What you want to say.",
   "notify.thread.user": "{text}",
