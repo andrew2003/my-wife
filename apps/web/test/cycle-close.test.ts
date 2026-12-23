@@ -126,12 +126,12 @@ describe("closing cycle page", () => {
     expect(html).toContain(en["cycle_close.exceptions.none_allowed"]);
   });
 
-  it("renders Vietnamese and has matching keys and a nav entry", () => {
+  it("renders Vietnamese, has matching keys and no nav entry", () => {
     expect(render({ locale: "vi" })).toContain(vi["cycle_close.surplus.title"]);
     for (const k of Object.keys(en).filter((key) => key.startsWith("cycle_close."))) {
       expect(vi).toHaveProperty([k]);
     }
-    expect(NAV_ITEMS.some((i) => i.href === "/cycle-close")).toBe(true);
+    expect(NAV_ITEMS.some((i) => i.href === "/cycle-close")).toBe(false);
   });
 });
 

@@ -40,7 +40,9 @@ base(
 
     await base.step("2: the money screens open without an error", async () => {
       await opens(page, "/budget", vi("budget.title"));
-      await opens(page, "/budget/funding", vi("funding.title"));
+      // The transfer list is a tab of the budget sheet; the old address leads there.
+      await opens(page, "/budget/funding", vi("budget.sheet.title"));
+      await expect(page).toHaveURL(/\/budget\/sheet\?tab=transfers&cycle=current$/);
       await opens(page, "/inbox", vi("inbox.title"));
       // Unusual transactions are a tab of the budget screen; the old address leads there.
       await opens(page, "/anomalies", vi("budget.title"));

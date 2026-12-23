@@ -1,15 +1,8 @@
-import { FundingScreen } from "../../../components/funding-screen";
-import { translate } from "../../../lib/i18n";
-import { getRequestContext } from "../../../lib/request-context";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function FundingPage() {
-  const { locale } = await getRequestContext();
-  return (
-    <main>
-      <h1>{translate(locale, "funding.title")}</h1>
-      <FundingScreen locale={locale} />
-    </main>
-  );
+/** The transfer list is a tab of the budget sheet; the old address leads there. */
+export default function FundingPage(): never {
+  return redirect("/budget/sheet?tab=transfers&cycle=current");
 }

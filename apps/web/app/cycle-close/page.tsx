@@ -1,15 +1,8 @@
-import { CycleCloseScreen } from "../../components/cycle-close-screen";
-import { translate } from "../../lib/i18n";
-import { getRequestContext } from "../../lib/request-context";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function CycleClosePage() {
-  const { locale } = await getRequestContext();
-  return (
-    <main>
-      <h1>{translate(locale, "cycle_close.title")}</h1>
-      <CycleCloseScreen locale={locale} />
-    </main>
-  );
+/** The cycle close screen is not on the canvas; past cycles are on the budget history tab. */
+export default function CycleClosePage(): never {
+  return redirect("/budget?tab=history");
 }
