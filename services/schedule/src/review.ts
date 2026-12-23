@@ -337,7 +337,7 @@ export interface ReviewClock {
   wakeButton?: (day: string) => { ask: WakeAsk; checkinAt: string | undefined } | undefined;
   /** `monitor.late_start_grace_minutes`. */
   lateGraceMinutes: number;
-  /** `routine.wake_grace_minutes`. */
+  /** The wake routine's grace; a challenge keeps the one in force when it was sent. */
   wakeGraceMinutes: number;
   /** Stretches when wake-up was not tracked (ISO, UTC); their days are not counted. */
   wakeUntracked?: readonly { from: string; to: string }[];
@@ -378,9 +378,10 @@ function timelineFacts(
     }
     if (isWakeNeutral(c)) continue;
     // A photo still awaited inside its window is not a miss yet.
-    const late = (ms: number) => isPastGrace(Date.parse(c.wakeAt), ms, clock.wakeGraceMinutes);
+    const grace = c.graceMinutes ?? clock.wakeGraceMinutes;
+    const late = (ms: number) => isPastGrace(Date.parse(c.wakeAt), ms, grace);
     if (c.state === "sent" && (Date.parse(c.windowEndsAt) > nowMs || !late(nowMs))) continue;
-    const deadlineMs = Date.parse(c.wakeAt) + clock.wakeGraceMinutes * MINUTE_MS;
+    const deadlineMs = Date.parse(c.wakeAt) + grace * MINUTE_MS;
     if (untrackedAt(clock, deadlineMs)) continue;
     wakeDays.push({
       day,
