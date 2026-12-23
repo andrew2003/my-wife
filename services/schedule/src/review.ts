@@ -1,3 +1,4 @@
+import { overlapsOutage, type Outage } from "./outages";
 import { isPastGrace } from "./checkin-lateness";
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import type { PlanDeps, PlanStore, PlanWeek } from "./plan";
@@ -337,6 +338,8 @@ export interface ReviewClock {
   wakeButton?: (day: string) => { ask: WakeAsk; checkinAt: string | undefined } | undefined;
   /** `monitor.late_start_grace_minutes`. */
   lateGraceMinutes: number;
+  /** A wake-up that overlaps one is not counted unless it was on time. */
+  outages?: readonly Outage[];
   /** The wake routine's grace; a challenge keeps the one in force when it was sent. */
   wakeGraceMinutes: number;
   /** Stretches when wake-up was not tracked (ISO, UTC); their days are not counted. */
@@ -373,6 +376,7 @@ function timelineFacts(
       const onTime =
         ask.excused ||
         (checkinAt !== undefined && checkinAt !== null && !late(Date.parse(checkinAt)));
+      if (!onTime && overlapsOutage(clock.outages, Date.parse(ask.wakeAt), deadlineMs)) continue;
       wakeDays.push({ day, onTime });
       continue;
     }
@@ -383,6 +387,12 @@ function timelineFacts(
     if (c.state === "sent" && (Date.parse(c.windowEndsAt) > nowMs || !late(nowMs))) continue;
     const deadlineMs = Date.parse(c.wakeAt) + grace * MINUTE_MS;
     if (untrackedAt(clock, deadlineMs)) continue;
+    const passedInTime =
+      c.state === "graded" &&
+      c.grade === "pass" &&
+      !!c.receivedAt &&
+      !late(Date.parse(c.receivedAt));
+    if (!passedInTime && overlapsOutage(clock.outages, Date.parse(c.wakeAt), deadlineMs)) continue;
     wakeDays.push({
       day,
       onTime:

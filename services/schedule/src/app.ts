@@ -101,6 +101,7 @@ import {
 } from "./routine-defs";
 import type { RoutinePersistence, RoutineUnit } from "./routine-persistence";
 import type { FactPersistence } from "./fact-persistence";
+import type { Outage, OutageDeps } from "./outages";
 import {
   createMemoryHabitStore,
   runTaperingReview,
@@ -206,8 +207,8 @@ export type ScheduleDeps = ServiceDeps & {
    * and only a window the service saw open at `commit` is judged; the epoch when durable.
    */
   checkinsHeldSince?: Date;
-  /** Start of this process: a deadline that passed before it, with no check-in, is no fault. */
-  runningSince?: Date;
+  /** When the service was not running; nothing is blamed on a window that overlaps one. */
+  outages?: readonly Outage[];
   /** Regular-day flags for routine tapering; in memory without one. */
   habitStore?: HabitStore;
   /** How long a routine tapering proposal stays open; defaults to one week. */
@@ -775,6 +776,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     leaves: (u: string) => leaveDeps.leaves.all(u),
     routineStore,
     wakeStore: wakeDeps.store,
+    ...(deps.outages ? { outages: deps.outages } : {}),
   });
 
   /** `late` only feeds the day outcome; it is not part of the block answered. */
@@ -1179,6 +1181,20 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const unsaved = (await deps.factPersistence?.flushAll()) ?? [];
     return { ...result, failed: [...new Set([...result.failed, ...unsaved])] };
   };
+  /** A waived fault is logged once per process; it is decided again on every tick. */
+  const waivedLogged = new Set<string>();
+  const outageDeps: OutageDeps = {
+    ...(deps.outages ? { outages: deps.outages } : {}),
+    onOutageWaiver: (userId, routine, date) => {
+      const key = `${userId}|${routine}|${date}`;
+      if (waivedLogged.has(key)) return;
+      waivedLogged.add(key);
+      app.log.info(
+        { userId, routine, date, outcome: "waived_outage" },
+        "routine fault not raised: platform outage",
+      );
+    },
+  };
   const sleepDeps = {
     plan,
     store: deps.sleepStore ?? createMemorySleepStore(),
@@ -1229,7 +1245,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     sessions: sessionDeps.sessions,
     ...(deps.menuSource ? { menuSource: deps.menuSource } : {}),
     ...(deps.checkinsHeldSince ? { checkinsHeldSince: deps.checkinsHeldSince } : {}),
-    ...(deps.runningSince ? { runningSince: deps.runningSince } : {}),
+    ...outageDeps,
     readSettings: readSettings as (userId: string) => Promise<Record<string, unknown>>,
   };
   const jobRoutineDeps = { ...routineDeps, readSettings: readJobSettings };
@@ -1341,6 +1357,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     routineStore: routineDeps.store,
     wakeStore: wakeDeps.store,
     sleepStore: sleepDeps.store,
+    ...(deps.outages ? { outages: deps.outages } : {}),
   });
   /**
    * The routines of a user, seeding them from the settings on the first read. A settings value
@@ -1592,7 +1609,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     sendReply: deps.sendReply ?? (async () => undefined),
     ...(deps.sendWakeMessage ? { sendWakeMessage: deps.sendWakeMessage } : {}),
     routineStore,
-    ...(deps.runningSince ? { runningSince: deps.runningSince } : {}),
+    ...outageDeps,
     levelOf: (userId, raw, at) => {
       const wake = buildStarterRoutines(raw).find((r) => r.id === "wake");
       return wake ? effectiveLevel(routineStore, userId, wake, at) : "off";
@@ -1829,6 +1846,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
             now: now(),
             zone: zoneSetting(settings["calendar.time_zone"]),
             wake: wakeDeps.store,
+            ...(deps.outages ? { outages: deps.outages } : {}),
             wakeButton: (day) => {
               const ask = routineStore.getWakeAsk(userId, day);
               return ask && { ask, checkinAt: routineStore.getCheckin(userId, "wake", day) };

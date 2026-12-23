@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
+import type { EventEnvelope } from "@my-wife/contracts";
+import { createMemoryRoutineDefStore } from "../src/routine-defs";
 import { createApp } from "../src/app";
 import { createMemoryRoutineStore } from "../src/routines";
 import { createPersistentFactStores, type Fact, type FactBackend } from "../src/fact-persistence";
@@ -39,7 +41,62 @@ function service(backend: FactBackend) {
   return { app, stores, checkIn };
 }
 
+/** A process over the shared rows, with a week so the jobs visit the user. */
+async function restarted(backend: FactBackend) {
+  const stores = createPersistentFactStores(backend);
+  const events: EventEnvelope[] = [];
+  const app = createApp(loadConfig({ SESSION_SECRET: "k".repeat(32), LOG_LEVEL: "silent" }), {
+    ...stores,
+    routineStore: { ...createMemoryRoutineStore(), ...stores.routineFacts },
+    routineDefStore: createMemoryRoutineDefStore(),
+    now: () => new Date("2026-12-21T05:00:00Z"),
+    publish: (e: EventEnvelope) => void events.push(e),
+  });
+  const call = async (method: "GET" | "POST", url: string, payload?: object) => {
+    const headers = { "x-user-id": "u1" };
+    const res = await app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
+    expect(res.statusCode, res.body).toBeLessThan(300);
+    return res.json().data;
+  };
+  await call("POST", "/weeks", { firstDay: "2026-12-21" });
+  const sent = (type: string) => events.filter((e) => e.type === type).length;
+  const jobs = async () => {
+    await app.runRoutineJob(new Date("2026-12-21T05:00:00Z"));
+    await app.runTaperingReview(new Date("2026-12-21T05:00:00Z"));
+  };
+  return { call, jobs, sent };
+}
+
 describe("durable facts over a backend", () => {
+  it("keeps marks, reminders and habit days across a restart", async () => {
+    const db = fakeBackend();
+    const a = await restarted(db.backend);
+    for (let day = 1; day <= 20; day++) {
+      const date = `2026-12-${String(day).padStart(2, "0")}`;
+      const habit = { routineId: "lunch", date, regular: true };
+      await a.call("POST", "/routines/habit-days", habit);
+    }
+    await a.call("POST", "/routines/checkins", { routineId: "lunch" });
+    await a.call("GET", "/routines");
+    const lunch = async (p: typeof a) =>
+      (await p.call("GET", "/routines")).routines.find((r: { id: string }) => r.id === "lunch");
+    const before = await lunch(a);
+    await a.call("POST", "/jobs/routines", {});
+    expect(a.sent("routine.reminder_due")).toBe(1);
+
+    // The proposal of the second process rests on habit days recorded by the first.
+    const b = await restarted(db.backend);
+    expect((await lunch(b)).week).toEqual(before.week);
+    expect((await lunch(b)).streak).toBe(before.streak);
+    await b.jobs();
+    expect(b.sent("routine.reminder_due")).toBe(0);
+    expect(b.sent("ask.routine_checkin")).toBe(1);
+
+    const c = await restarted(db.backend);
+    await c.jobs();
+    expect(c.sent("ask.routine_checkin")).toBe(0);
+  });
+
   it("answers an error without the query when a check-in cannot be saved, and saves it later", async () => {
     const db = fakeBackend();
     const { checkIn } = service(db.backend);

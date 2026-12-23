@@ -3,7 +3,9 @@ import { sql } from "drizzle-orm";
 import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { createDb } from "@my-wife/service-kit";
+import { createDrizzleUptimeBackend } from "../src/drizzle-uptime";
 import { createApp, createDrizzleScheduleStores, migrate } from "../src/index";
+import { startUptime } from "../src/uptime";
 
 const url = process.env.DATABASE_URL;
 const at = (iso: string) => new Date(iso);
@@ -164,6 +166,19 @@ describe.skipIf(!url)("durable check-ins, reminders and habit days (PostgreSQL)"
     await b.app.runWakeJob(at(WAKE));
     expect(b.sent).toEqual([]);
     await b.stop();
+  });
+
+  it("keeps the heartbeat and the outages", async () => {
+    const handle = createDb(url!);
+    const backend = createDrizzleUptimeBackend(handle.db);
+    const clock = { now: at("2026-12-21T04:00:00Z") };
+    await (await startUptime(backend, () => clock.now)).beat();
+    clock.now = at("2026-12-21T06:00:00Z");
+    const { outages } = await startUptime(backend, () => clock.now);
+    expect(outages).toContainEqual({ from: at("2026-12-21T04:00:00Z"), to: clock.now });
+    await handle.db.execute(sql.raw('DELETE FROM "schedule"."service_outage"'));
+    await handle.db.execute(sql.raw('DELETE FROM "schedule"."service_heartbeat"'));
+    await handle.close();
   });
 
   it("isolates facts by user with row-level security", async () => {

@@ -1,5 +1,6 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, WeekdaySchema } from "@my-wife/contracts";
+import type { OutageDeps } from "./outages";
 import type { PlanDeps } from "./plan";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { sessionEndMs, type SessionStore } from "./sessions";
@@ -184,8 +185,9 @@ export interface RoutineDeps {
   menuSource?: MenuSource;
   /** Since when check-ins are held; the epoch when they are durable. */
   checkinsHeldSince?: Date;
-  /** Start of this process: a deadline that passed before it, with no check-in, is no fault. */
-  runningSince?: Date;
+  /** When the service was not running; a window that overlaps one raises no fault. */
+  outages?: OutageDeps["outages"];
+  onOutageWaiver?: OutageDeps["onOutageWaiver"];
 }
 
 /** Port: budget's weekly menu. `date` is the user's local day (YYYY-MM-DD). */

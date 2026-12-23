@@ -1,3 +1,4 @@
+import { overlapsOutage, type Outage } from "./outages";
 import { SETTINGS } from "@my-wife/contracts";
 import type { LeaveRecord } from "./leave";
 import type { PlanTask } from "./plan";
@@ -83,6 +84,8 @@ export interface DayBlocksDeps {
   leaves(userId: string): LeaveRecord[];
   routineStore: RoutineStore;
   wakeStore: WakeStore;
+  /** A routine block that overlaps one is never missed or late. */
+  outages?: readonly Outage[];
 }
 
 const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
@@ -268,7 +271,19 @@ export function buildDayBlocks(
           late = isPastGrace(at(routine.due), checkinMs ?? nowMs, graceMinutes);
         }
       }
-      if (neutral) minutesLate = null;
+      let waived = false;
+      if (confirms && (late || state === "missed")) {
+        const grace =
+          challenge?.graceMinutes ??
+          ask?.graceMinutes ??
+          resolveCommitSettings(raw, routine.routineId).graceMinutes;
+        waived = overlapsOutage(deps.outages, startMs, at(routine.due) + grace * MINUTE_MS);
+        if (waived) {
+          late = false;
+          if (state === "missed") state = "done";
+        }
+      }
+      if (neutral || waived) minutesLate = null;
       else if ((challenge?.excused || ask?.excused) && checkinMs !== null) minutesLate = 0;
       return {
         ...row,

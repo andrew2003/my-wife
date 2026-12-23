@@ -20,6 +20,10 @@ vi.mock("@my-wife/service-kit", async (original) => ({
   createDb: () => ({ db: {}, close: async () => undefined }),
 }));
 vi.mock("../src/migrate", () => ({ migrate: async () => undefined }));
+vi.mock("../src/uptime", async (original) => ({
+  ...(await original<typeof import("../src/uptime")>()),
+  startUptime: async () => ({ outages: [], beat: async () => undefined }),
+}));
 
 afterAll(async () => {
   await app?.close();

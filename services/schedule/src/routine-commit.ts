@@ -1,6 +1,7 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
 import { isDueForVerdict, isPastGrace, wakeGraceMinutes } from "./checkin-lateness";
+import { waivedByOutage } from "./outages";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { wakeTimeOf } from "./routine-blocks";
 import { buildStarterRoutines, effectiveLevel, type RoutineDeps } from "./routines";
@@ -78,13 +79,6 @@ export function committedAfter(
 
 const dateOf = (p: { y: number; mo: number; d: number }) => `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
 
-/**
- * True when the deadline passed before this process started: the user may have had no way to
- * check in, so a missing check-in proves nothing (product principle 3).
- */
-export const missedWhileDown = (runningSince: Date | undefined, deadlineMs: number): boolean =>
-  runningSince !== undefined && deadlineMs < runningSince.getTime();
-
 /** Wake time (UTC ms) of a local day, weekend profile applied. */
 function wakeInstant(raw: Record<string, unknown>, date: string): number {
   const [y, mo, d] = date.split("-").map(Number) as [number, number, number];
@@ -131,11 +125,11 @@ async function emitMissedIfDue(
   if (deps.checkinsHeldSince && !deps.store.hasReminded(userId, openId(userId, routine, date)))
     return;
   const checkin = deps.store.getCheckin(userId, routine.id, date);
-  if (!checkin && missedWhileDown(deps.runningSince, deadlineMs)) return;
   const refMs = checkin ? Date.parse(checkin) : now.getTime();
   if (!isPastGrace(endMs, refMs, c.graceMinutes)) return;
   const id = `routine-missed-${userId}-${routine.id}-${date}`;
   if (deps.store.hasReminded(userId, id)) return;
+  if (waivedByOutage(deps, userId, routine.id, date, startMs, deadlineMs)) return;
   await deps.plan.publish({
     id,
     type: "routine.late_detected",
@@ -179,10 +173,11 @@ async function emitWakeMissedIfDue(
   if (
     late &&
     !ask.excused &&
-    (checkin !== undefined || !missedWhileDown(deps.runningSince, deadlineMs)) &&
     effectiveLevel(deps.store, userId, routine, new Date(deadlineMs)) === "commit" &&
     !committedAfter(raw, "wake", deadlineMs)
   ) {
+    // Not marked as judged: the waiver is decided again from the recorded outages.
+    if (waivedByOutage(deps, userId, "wake", date, wakeMs, deadlineMs)) return;
     const c = resolveCommitSettings(raw, "wake");
     // `occurredAt - minutesLate` is the wake time: rules counts one wake-up once by it.
     const minutesLate = checkin

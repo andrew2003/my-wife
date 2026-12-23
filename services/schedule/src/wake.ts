@@ -1,8 +1,9 @@
-import { committedAfter, missedWhileDown, resolveCommitSettings } from "./routine-commit";
+import { committedAfter, resolveCommitSettings } from "./routine-commit";
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, PhotoGrade } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS } from "@my-wife/contracts";
 import { evaluateLateness, isDueForVerdict, isPastGrace, lateFromMs } from "./checkin-lateness";
+import { waivedByOutage, type OutageDeps } from "./outages";
 import type { PlanDeps } from "./plan";
 import { wakeTimeOf } from "./routine-blocks";
 import type { RoutineLevel, RoutineStore } from "./routines";
@@ -103,8 +104,9 @@ export interface WakeDeps {
   sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) => Promise<void>;
   /** False when `sendPhotoRequest` reaches nobody: a request nobody got makes no fault. */
   delivers?: boolean;
-  /** Start of this process: no photo by a deadline that passed before it is no fault. */
-  runningSince?: Date;
+  /** When the service was not running; a window that overlaps one raises no fault. */
+  outages?: OutageDeps["outages"];
+  onOutageWaiver?: OutageDeps["onOutageWaiver"];
   /**
    * notify sends the wake message: with the I-am-up button, or plain. A button must fail unless
    * the chat took it. Without this port only the photo challenge is sent.
@@ -345,14 +347,15 @@ async function judgeWakeChallenge(
   const ourFailure =
     c.excused === true ||
     c.unclearExcused === true ||
-    (c.unchecked === true && c.state !== "graded") ||
-    (c.state === "sent" && missedWhileDown(deps.runningSince, deadlineMs));
+    (c.unchecked === true && c.state !== "graded");
   if (
     !passedInTime &&
     !ourFailure &&
     levelInForce(deps, userId, raw, new Date(deadlineMs)) === "commit" &&
     !committedAfter(raw, "wake", deadlineMs)
   ) {
+    // Not marked as judged: the waiver is decided again from the recorded outages.
+    if (waivedByOutage(deps, userId, "wake", day, wakeMs, deadlineMs)) return;
     // `occurredAt - minutesLate` is the wake time: rules counts one wake-up once by it.
     const minutesLate = graceMinutes + 1;
     await deps.plan.publish(
@@ -582,7 +585,15 @@ async function recordLateness(
   }
   const deadlineMs = Date.parse(challenge.wakeAt) + graceMinutes * MINUTE_MS;
   const excused = challenge.judged || challenge.unclearExcused;
-  if (result.fault && !excused && !committedAfter(raw, "wake", deadlineMs)) {
+  const wakeMs = Date.parse(challenge.wakeAt);
+  const p = zoneParts(wakeMs, zoneSetting(raw["calendar.time_zone"]));
+  const day = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+  if (
+    result.fault &&
+    !excused &&
+    !committedAfter(raw, "wake", deadlineMs) &&
+    !waivedByOutage(deps, userId, "wake", day, wakeMs, deadlineMs)
+  ) {
     await deps.plan.publish(
       envelope(deps, `routine-late-wake-${wakeTime}-${userId}`, "routine.late_detected", userId, {
         routine: "wake",
