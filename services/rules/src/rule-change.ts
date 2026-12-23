@@ -93,7 +93,7 @@ export function classifyRuleChange(key: string, from: unknown, to: unknown): Rul
   return isLooseningChange(key, from, to) ? "loosening" : "tightening";
 }
 
-const WEEKDAYS: readonly Weekday[] = [
+export const WEEKDAYS: readonly Weekday[] = [
   "sunday",
   "monday",
   "tuesday",

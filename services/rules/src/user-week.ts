@@ -4,7 +4,7 @@
  * midnights of the new zone (spec 40 section 2). Weeks stay contiguous: the first week in the new
  * zone starts at the instant the running week closed.
  */
-import { localMidnight, nextWeekStart, type Weekday } from "./rule-change";
+import { localMidnight, WEEKDAYS, type Weekday } from "./rule-change";
 
 export type WeekZone = {
   timeZone: string;
@@ -50,8 +50,12 @@ export function userWeekWindow(firstDay: string, zone: string | WeekZone) {
 /** The user's week that contains the instant `at`. */
 export function userWeekOf(at: Date, calendar: WeekCalendar) {
   const { timeZone, weekStartDay } = calendar;
-  // A first guess in the current zone; around a zone change it can be one week off.
-  let endDay = localDay(nextWeekStart(at, timeZone, weekStartDay), timeZone);
+  // A first guess by calendar days in the current zone; around a zone change it can be one week
+  // off. Never derived from an instant: where daylight saving skips midnight, the computed week
+  // start can fall on the day before.
+  const today = localDay(at, timeZone);
+  const weekday = new Date(`${today}T00:00:00.000Z`).getUTCDay();
+  let endDay = addDays(today, (WEEKDAYS.indexOf(weekStartDay) - weekday + 7) % 7 || 7);
   while (weekBoundary(endDay, calendar) <= at) endDay = addDays(endDay, 7);
   while (weekBoundary(addDays(endDay, -7), calendar) > at) endDay = addDays(endDay, -7);
   const firstDay = addDays(endDay, -7);

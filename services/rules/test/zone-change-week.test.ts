@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 import { createApp } from "../src/app";
+import { userWeekOf } from "../src/user-week";
 import { createUserSettingsReaders } from "../src/user-settings";
 import { config, detected } from "./fault-fixtures";
 
@@ -34,11 +35,12 @@ const readers = (change: Change | null, switchStatus?: number) =>
     fetchFn: identity(change, switchStatus),
   });
 
-async function setup(change: Change) {
+async function setup(change: Change, deps: Parameters<typeof createApp>[1] = {}) {
   const clock = { now: new Date("2026-12-02T12:00:00.000Z") };
   const app = await createApp(config, {
     now: () => clock.now,
     readWeekCalendar: readers(change).readWeekCalendar,
+    ...deps,
   });
   const headers = { "x-user-id": USER };
   const open = async (signal: string, occurredAt: string) => {
@@ -129,6 +131,69 @@ describe("the week close after a mid-week time zone change", () => {
     const summary = (await app.inject({ url: "/faults/summary", headers })).json();
     expect(summary.data.weekFirstDay).toBe(week);
     await app.close();
+  });
+});
+
+describe("the penalty of a zone-change week", () => {
+  // Faults on both sides of the close the running week keeps; `camera_off` weighs the same.
+  it.each([
+    ["west", "2026-12-06T16:00:00.000Z", "2026-12-06T18:00:00.000Z"],
+    ["east", "2026-12-07T04:00:00.000Z", "2026-12-07T06:00:00.000Z"],
+  ] as const)("%s change: only the fault before the close is charged", async (name, in_, out) => {
+    const { app, clock, open } = await setup(changes[name], {
+      readWeeklyPenaltySettings: async () => ({
+        thresholds: [
+          { points: 1, amountVnd: 50_000 },
+          { points: 1000, amountVnd: 90_000 },
+        ],
+        weeklyCapVnd: 500_000,
+      }),
+    });
+    const first = await open("s1", in_);
+    await open("s2", out);
+    clock.now = new Date("2026-12-09T00:00:00.000Z");
+    await app.runFaultJob!(clock.now);
+    const res = await app.inject({
+      method: "POST",
+      url: "/events/week-closed",
+      payload: weekClosed("2026-11-30"),
+    });
+    const scored = (await app.inject({ url: "/faults", headers: { "x-user-id": USER } }))
+      .json()
+      .data.faults.find((f: { id: string }) => f.id === first.id);
+    expect(scored.points).toBeGreaterThan(0);
+    expect(res.json().data).toMatchObject({
+      waiting: false,
+      points: scored.points,
+      issuedVnd: 50_000,
+    });
+    await app.close();
+  });
+});
+
+describe("a week in a zone where daylight saving skips midnight", () => {
+  it.each([
+    [
+      "America/Havana",
+      "2026-03-04T12:00:00.000Z",
+      "2026-03-01",
+      "2026-03-01T05:00:00.000Z",
+      "2026-03-08T04:00:00.000Z",
+    ],
+    [
+      "America/Santiago",
+      "2026-09-02T12:00:00.000Z",
+      "2026-08-30",
+      "2026-08-30T04:00:00.000Z",
+      "2026-09-06T03:00:00.000Z",
+    ],
+  ])("%s at %s starts on Sunday %s", (timeZone, at, firstDay, from, to) => {
+    const week = userWeekOf(new Date(at), { timeZone, weekStartDay: "sunday" });
+    expect([week.firstDay, week.from.toISOString(), week.to.toISOString()]).toEqual([
+      firstDay,
+      from,
+      to,
+    ]);
   });
 });
 
