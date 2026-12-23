@@ -46,6 +46,21 @@ function parseButton(data: string): { questionId: string; value: string } | null
   return i > 0 ? { questionId: data.slice(0, i), value: data.slice(i + 1) } : null;
 }
 
+/** Fields Telegram sets on content that someone else wrote. */
+const FORWARD_FIELDS = [
+  "forward_origin",
+  "forward_from",
+  "forward_from_chat",
+  "forward_sender_name",
+  "forward_date",
+  "via_bot",
+];
+
+/** Whether the message of an update was forwarded or sent through another bot. */
+export function isForwardedMessage(raw: TelegramJson): boolean {
+  return FORWARD_FIELDS.some((field) => raw?.message?.[field] !== undefined);
+}
+
 /** Telegram implementation of the shared `ChatChannel` interface. `raw` updates are untrusted. */
 export function createTelegramChannel(opts: TelegramChannelOptions): MenuChannel {
   const challenges = opts.challenges ?? new Map<string, string>();

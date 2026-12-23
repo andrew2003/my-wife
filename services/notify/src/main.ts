@@ -7,6 +7,7 @@ import { createActionItemDigestRunner } from "./action-items/digest-runner";
 import { createActionItemService } from "./action-items/action-item-service";
 import { createActionItemSettingsReader } from "./action-items/settings";
 import { createApp, SERVICE_NAME } from "./app";
+import { createAiChat } from "./commands/ai-chat";
 import { createAiCommandSource } from "./commands/ai-source";
 import { createDrizzleChannelStores } from "./channels/drizzle-channel-store";
 import { createUserLocaleReader } from "./channels/user-locale";
@@ -81,6 +82,7 @@ const app = await createApp(config, {
   commandSource: createAiCommandSource(
     () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
   ),
+  chat: createAiChat(() => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`),
   ...channels,
   dispatchSettings: actionItemSettings,
   wakePhotos: createDeployedWakePhotos({
