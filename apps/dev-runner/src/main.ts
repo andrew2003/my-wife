@@ -238,7 +238,13 @@ const runner: Runner = await startAll(config, {
   ingest: { store: receiptStore, bankMail: bankMailStore, ...demoBank?.ingest },
   sync: { links: syncLinks, coordinator: calendar, chosenProviders, apple: appleCredentials, now },
   ai: { ...aiDemoOptions(process.env, demoMemories), now: aiClock.now },
-  notify: { ...demoFakes?.notify, inbox: demoInbox, now: notifyClock.now },
+  notify: {
+    ...demoFakes?.notify,
+    inbox: demoInbox,
+    now: notifyClock.now,
+    // The demo's To do list is seeded to match the design; elsewhere it is collected.
+    collectActionItems: !demoLogin,
+  },
 });
 // The seeded budget question is stamped 08:05, when the bot asked, not with the start time.
 for (const event of seededAsks) {

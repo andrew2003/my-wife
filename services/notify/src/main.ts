@@ -4,7 +4,9 @@ import { connectNats, createDb, subject } from "@my-wife/service-kit";
 import { createDrizzleActionItemStore } from "./action-items/drizzle-action-item-store";
 import { buildTodoDigestMessage } from "./action-items/digest-message";
 import { createActionItemDigestRunner } from "./action-items/digest-runner";
+import { readActiveUserIds } from "./action-items/collector";
 import { createActionItemService } from "./action-items/action-item-service";
+import { errorDetails } from "./action-items/error-details";
 import { createActionItemSettingsReader } from "./action-items/settings";
 import { createApp, SERVICE_NAME } from "./app";
 import { createAiChat } from "./commands/ai-chat";
@@ -74,6 +76,10 @@ const questionStore = database && createDrizzleQuestionStore(database.db);
 const app = await createApp(config, {
   nats,
   actionItems,
+  // Penalties, faults and open questions are collected here; other owners push their own sets.
+  collectActionItems: {
+    rulesUrl: () => process.env.RULES_URL ?? `http://localhost:${servicePort("rules")}`,
+  },
   push,
   publish,
   questionStore,
@@ -135,6 +141,16 @@ const digestJob = database
       redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
       keyPrefix: config.natsSubjectPrefix,
       run: async () => {
+        // Collected first, so a digest names what is open now, also if nobody opened the screen.
+        try {
+          const identityUrl =
+            process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
+          for (const userId of await readActiveUserIds(identityUrl)) {
+            await app.refreshActionItems(userId);
+          }
+        } catch (err) {
+          app.log.error(errorDetails(err), "action items not collected");
+        }
         await digestRunner.run();
         await app.runNoticeRetries();
       },

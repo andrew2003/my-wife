@@ -1,0 +1,171 @@
+/**
+ * Collects the action items (spec 31 section 4) that no owner pushes to `PUT /action-items`:
+ * `penalty_due` and `fault_pending_reason` are read from the routes of `rules`, `question_open`
+ * from the questions notify keeps itself. Every read is the complete current set, so running it
+ * again changes nothing and a resolved fact simply drops out.
+ */
+import {
+  ListFaultsResponseSchema,
+  ListPenaltiesResponseSchema,
+  SETTINGS,
+  type ActionItemReport,
+  type ServiceName,
+} from "@my-wife/contracts";
+import type { QuestionStore, StoredQuestion } from "../questions/question-service";
+import type { ActionItemService } from "./action-item-service";
+import { errorDetails } from "./error-details";
+
+/** A read the To do screen waits for; a technical limit, not a user rule. */
+const READ_TIMEOUT_MS = 3_000;
+
+export interface ActionItemSources {
+  /** Read per request, so a service that starts later can be named. */
+  rulesUrl: () => string;
+  fetch?: typeof fetch;
+}
+
+export interface ActionItemCollectorDeps extends ActionItemSources {
+  actionItems: ActionItemService;
+  questions: QuestionStore;
+  now: () => Date;
+  /** `calendar.time_zone` of the user; the registry default when absent. */
+  timeZoneOf: (userId: string) => Promise<string | undefined>;
+  log: { warn: (details: object, message: string) => void };
+}
+
+/** The active accounts, from identity's internal route. */
+export async function readActiveUserIds(
+  identityUrl: string,
+  send: typeof fetch = fetch,
+): Promise<string[]> {
+  const res = await send(`${identityUrl}/internal/users`, {
+    headers: { "x-internal-service": "notify" },
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`identity answered ${res.status}`);
+  return ((await res.json()) as { data: { userIds: string[] } }).data.userIds;
+}
+
+export function createActionItemCollector(deps: ActionItemCollectorDeps) {
+  const send = deps.fetch ?? fetch;
+
+  const read = async (userId: string, path: string): Promise<unknown> => {
+    const res = await send(`${deps.rulesUrl()}${path}`, {
+      headers: { "x-user-id": userId },
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`rules answered ${res.status}`);
+    return res.json();
+  };
+
+  async function penaltyItems(userId: string): Promise<ActionItemReport[]> {
+    const body = ListPenaltiesResponseSchema.parse(await read(userId, "/penalties"));
+    if (!body.ok) throw new Error(body.error.code);
+    const due = body.data.penalties.filter((p) => p.status === "due");
+    if (due.length === 0) return [];
+    const timeZone = (await deps.timeZoneOf(userId)) ?? SETTINGS["calendar.time_zone"].default;
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone });
+    return due.map((p): ActionItemReport => ({
+      kind: "penalty_due",
+      ownerService: "rules",
+      ref: p.id,
+      title: p.dueDate
+        ? {
+            key: "rules.action.penalty_due",
+            params: { amountVnd: p.amountVnd, dueDate: day.format(new Date(p.dueDate)) },
+          }
+        : { key: "rules.action.penalty_due_undated", params: { amountVnd: p.amountVnd } },
+      dueAt: p.dueDate,
+      link: "/penalties",
+    }));
+  }
+
+  async function faultItems(userId: string): Promise<ActionItemReport[]> {
+    const items: ActionItemReport[] = [];
+    let cursor: string | null | undefined;
+    do {
+      const after = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+      const body = ListFaultsResponseSchema.parse(
+        await read(userId, `/faults?status=pending_reason${after}`),
+      );
+      if (!body.ok) throw new Error(body.error.code);
+      for (const fault of body.data.faults) {
+        items.push({
+          kind: "fault_pending_reason",
+          ownerService: "rules",
+          ref: fault.id,
+          title: { key: "rules.action.fault_pending_reason", params: {} },
+          openedAt: fault.occurredAt,
+          dueAt: fault.faultDeadline,
+          link: "/faults",
+        });
+      }
+      cursor = body.data.nextCursor;
+    } while (cursor);
+    return items;
+  }
+
+  async function openQuestions(userId: string): Promise<StoredQuestion[]> {
+    const now = deps.now().getTime();
+    const open = await deps.questions.listByState(["delivered", "delivered_inbox_only"]);
+    return open.filter((q) => q.userId === userId && Date.parse(q.question.expiresAt) > now);
+  }
+
+  async function collectQuestions(userId: string): Promise<void> {
+    const open = await openQuestions(userId);
+    await deps.actionItems.sync(
+      userId,
+      "notify",
+      open.map(({ question }) => ({
+        kind: "question_open",
+        ownerService: "notify",
+        ref: question.id,
+        title: { key: "notify.action.question_open", params: {} },
+        dueAt: question.expiresAt,
+        link: "/inbox",
+      })),
+    );
+    // A question that reached the chat is a message about its item, so no digest repeats it.
+    const delivered = new Set(
+      open.filter((q) => q.question.state === "delivered").map((q) => q.question.id),
+    );
+    if (delivered.size === 0) return;
+    for (const item of (await deps.actionItems.view(userId)).items) {
+      if (item.kind !== "question_open" || item.messagedAt || !delivered.has(item.ref)) continue;
+      await deps.actionItems.markMessaged(userId, item);
+    }
+  }
+
+  async function collectRules(userId: string): Promise<void> {
+    // Both kinds belong to one owner set, so a failed read of either keeps what is listed.
+    const items = [...(await penaltyItems(userId)), ...(await faultItems(userId))];
+    await deps.actionItems.sync(userId, "rules", items);
+  }
+
+  /** One after the other per user, so an older read never overwrites a newer one. */
+  const queues = new Map<string, Promise<void>>();
+  const serialized = (userId: string, job: () => Promise<void>) => {
+    const next = (queues.get(userId) ?? Promise.resolve()).then(job);
+    queues.set(userId, next);
+    return next;
+  };
+  const attempt = async (userId: string, owner: ServiceName, job: () => Promise<void>) => {
+    try {
+      await job();
+    } catch (err) {
+      deps.log.warn({ userId, owner, ...errorDetails(err) }, "action items not collected");
+    }
+  };
+
+  return {
+    /** Brings every collected kind of the user up to date; never throws. */
+    refresh: (userId: string) =>
+      serialized(userId, async () => {
+        await attempt(userId, "notify", () => collectQuestions(userId));
+        await attempt(userId, "rules", () => collectRules(userId));
+      }),
+    /** Only the questions, for the moment one reaches the chat; never throws. */
+    refreshQuestions: (userId: string) =>
+      serialized(userId, () => attempt(userId, "notify", () => collectQuestions(userId))),
+  };
+}
