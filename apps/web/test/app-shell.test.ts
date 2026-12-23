@@ -75,11 +75,12 @@ describe("shell rendering", () => {
     // The old settings pages only redirect into the Settings section menu (MW-287, MW-288);
     // the old debts page only redirects into the Debts tab of the budget (MW-279), and the old
     // anomalies and receipt pages into the Unusual transactions tab (MW-277), and the old contract
-    // page into the budget sheet (MW-283).
+    // page into the budget sheet (MW-283). The old cycle close page redirects to the budget history.
     expect(unlinked.sort()).toEqual([
       "/anomalies",
       "/budget/funding",
       "/contract",
+      "/cycle-close",
       "/debts",
       "/faults",
       "/monitor",
