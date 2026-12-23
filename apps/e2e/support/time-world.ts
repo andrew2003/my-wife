@@ -1,6 +1,11 @@
+import { randomBytes } from "node:crypto";
 import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope, OutboundMessage } from "@my-wife/contracts";
+import { createUserSettingsReaders } from "@my-wife/rules";
 import { SimClock } from "@my-wife/test-kit";
+// The ai and rules services export no entry point for these parts; mount them from sources.
+import type { EvidenceReadModel } from "../../../services/ai/src/evidence";
+import { createAiEvidenceReader } from "../../../services/rules/src/evidence-reader";
 import type { MonitorDeps, MonitorState } from "../../../services/monitor/src/monitoring";
 import {
   createMemoryBreakStore,
@@ -24,6 +29,18 @@ import {
   startAll,
 } from "../../dev-runner/src/runner";
 
+/** First bytes of a PNG file: `rules` accepts an upload only when they match its type. */
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** An evidence "screenshot": a PNG signature followed by the facts a model would read in it. */
+export const evidenceScreenshot = (facts: Record<string, unknown>) =>
+  Buffer.concat([PNG_SIGNATURE, Buffer.from(JSON.stringify(facts))]).toString("base64");
+
+/** Stands for the user's vision model: it reports what the screenshot above shows. */
+const screenshotReader: EvidenceReadModel = {
+  read: async ({ file }) => JSON.parse(file.subarray(PNG_SIGNATURE.length).toString("utf8")),
+};
+
 export const TIME_USER = "0190a0a0-0000-7000-8000-0000000000f3";
 const SECOND_MS = 1000;
 const MINUTE_MS = 60_000;
@@ -38,6 +55,10 @@ const MINUTE_MS = 60_000;
  * The dev runner routes `fault.detected` and `reason.given` (monitor to rules) itself. It does not
  * route `fault.recorded` and `fault.final` (rules to the schedule ledger), so this file bridges
  * them the way the bus would.
+ *
+ * With `faultAnswers`, a fault can also be answered with evidence: `rules` gets the file reader
+ * (through `ai`, with a fake vision model), a key to seal the files and the user's week calendar,
+ * as the deployed container has them, and `week.closed` is bridged to it.
  */
 export async function startTimeWorld(opts: {
   start: string;
@@ -45,6 +66,7 @@ export async function startTimeWorld(opts: {
   settings?: Record<string, unknown>;
   /** Also run the day-end (carry-over) and special-mode jobs on the clock, hourly. */
   extended?: boolean;
+  faultAnswers?: boolean;
 }) {
   const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
   const clock = new SimClock(opts.start);
@@ -83,8 +105,11 @@ export async function startTimeWorld(opts: {
     sendUrgent: async () => undefined,
   });
 
-  const runner = await startAll(config, {
+  // Identity's URL is read per request: the runner assigns it while the services start.
+  const userSettings = createUserSettingsReaders({ identityUrl: () => runner.urls.identity });
+  const runner: Awaited<ReturnType<typeof startAll>> = await startAll(config, {
     ephemeralPorts: true,
+    ...(opts.faultAnswers ? { ai: { now, evidenceModel: screenshotReader } } : {}),
     schedule: {
       now,
       readSettings,
@@ -92,6 +117,8 @@ export async function startTimeWorld(opts: {
         events.push(e);
         // Bus bridges the dev runner does not have: week.closed to monitor, special_mode.* to monitor.
         if (e.type === "week.closed") await post(`${runner.urls.monitor}/events/week-closed`, e);
+        if (e.type === "week.closed" && opts.faultAnswers)
+          await post(`${runner.urls.rules}/events/week-closed`, e);
         if (e.type === "special_mode.started" || e.type === "special_mode.ended")
           await trackSpecialMode(monitorDeps(), e);
       },
@@ -105,6 +132,13 @@ export async function startTimeWorld(opts: {
     },
     rules: {
       now,
+      ...(opts.faultAnswers
+        ? {
+            evidenceSealKey: randomBytes(32),
+            readEvidence: createAiEvidenceReader({ aiUrl: () => runner.urls.ai }),
+            readWeekCalendar: userSettings.readWeekCalendar,
+          }
+        : {}),
       publish: async (e) => {
         events.push(e);
         if (e.type === "fault.recorded" || e.type === "fault.final")

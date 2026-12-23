@@ -12,6 +12,7 @@ export default defineConfig({
       "tests/routines.spec.ts",
       "tests/routines-extended.spec.ts",
       "tests/ai-extended.spec.ts",
+      "tests/fault-evidence.spec.ts",
       "tests/onboarding-extended.spec.ts",
       "support/server-env.test.ts",
       "support/e2e-clock.test.ts",
