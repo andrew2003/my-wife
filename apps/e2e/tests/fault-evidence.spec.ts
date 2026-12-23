@@ -71,6 +71,8 @@ const weeklyResults = async () =>
   (await data(await world.get(`${world.urls.rules}/weekly-penalties`))).weeks;
 const eventsOf = (type: EventEnvelope["type"], faultId: string) =>
   world.ofType(type).filter((e) => (e.payload as { faultId: string }).faultId === faultId);
+const webUrgentSent = () =>
+  world.ofType("urgent.sent").filter((e) => (e.payload as { channel: string }).channel === "web");
 
 /** Loses the camera for a minute and returns the fault that opens for it. */
 async function loseCamera(): Promise<Fault> {
@@ -180,10 +182,25 @@ it("faults: a hard signal answered with evidence, and a penalty only after every
   await step("a second fault nobody answers is recorded with full points", async () => {
     world.setCamera(true);
     await world.clock.advanceBy(2 * MIN);
+    const sentBefore = webUrgentSent().length;
     silent = await loseCamera();
-    await world.clock.advanceBy(
-      SETTINGS["monitor.urgent_silent_fault_after_seconds"].default * SEC,
-    );
+    // The minimum gap between urgent messages can hold this one back: wait until it is delivered.
+    const gap = SETTINGS["monitor.urgent_min_gap_minutes"].default * MIN;
+    for (let waited = 0; waited < gap && webUrgentSent().length === sentBefore; waited += 5 * SEC)
+      await world.clock.advanceBy(5 * SEC);
+    expect(webUrgentSent()).toHaveLength(sentBefore + 1);
+    const delivered = webUrgentSent().at(-1)!;
+    expect(delivered.payload).toMatchObject({
+      signalRef: world.ofType("fault.detected").at(-1)!.payload.signalRef,
+    });
+    // The silence limit counts from that delivery (ADR 0147).
+    const silenceEnds =
+      Date.parse(delivered.occurredAt) +
+      SETTINGS["monitor.urgent_silent_fault_after_seconds"].default * SEC;
+    await world.clock.advanceTo(new Date(silenceEnds - SEC).toISOString());
+    expect(await faultById(silent.id)).toMatchObject({ status: "pending_reason", points: 0 });
+    // The silent-fault job of `rules` ticks once a minute.
+    await world.clock.advanceTo(new Date(silenceEnds + MIN).toISOString());
     expect(await faultById(silent.id)).toMatchObject({ status: "recorded", points: WEIGHT });
     await endMonitoring(sessionId);
   });
