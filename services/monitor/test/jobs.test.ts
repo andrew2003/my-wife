@@ -102,6 +102,15 @@ describe("the urgent job and a session in a pause", () => {
     expect(s.sent).toHaveLength(1);
   });
 
+  it("does not send a stale message because of a pause that began too late", async () => {
+    const s = await ticketed();
+    const silent = SETTINGS["monitor.urgent_silent_fault_after_seconds"].default;
+    s.setNow(GAP + silent);
+    await s.post("/breaks/start", { sessionId: s.sessionId });
+    await s.app.runUrgentJob(s.setNow(GAP + silent + BREAK_MIN * 60));
+    expect(s.sent).toEqual([]);
+  });
+
   it("does not escalate during the pause", async () => {
     const s = await ticketed();
     await s.app.runUrgentJob(s.setNow(GAP));

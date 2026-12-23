@@ -146,3 +146,11 @@ test("every service that seals user secrets receives the master key and its rota
     assert.equal(env.SECRETS_PREVIOUS_KEYS, "k1:dummy-old", name);
   }
 });
+
+test("monitor reaches notify for urgent messages by its compose name", () => {
+  const services = config(BASE);
+  assert.equal(
+    services.monitor.environment.NOTIFY_URL,
+    `http://notify:${services.notify.environment.PORT}`,
+  );
+});

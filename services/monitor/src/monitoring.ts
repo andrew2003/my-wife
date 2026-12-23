@@ -303,6 +303,12 @@ export interface MonitorState {
   supervision: SupervisionStore;
 }
 
+/** Whom an urgent message is for, and the escalation stage it is sent at. */
+export interface UrgentRecipient {
+  userId: string;
+  channel: "web" | "chat";
+}
+
 export interface MonitorDeps {
   state: MonitorState;
   /** Clock for request handlers only; the gap check takes `now` as a parameter. */
@@ -313,8 +319,8 @@ export interface MonitorDeps {
   /** Reads the user's settings; every answer falls back to its registry default. */
   readSettings: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
   locale: Locale;
-  /** Hands an urgent message to notify (`POST /messages`); throws when it was not accepted. */
-  sendUrgent: (message: OutboundMessage) => Promise<void>;
+  /** Hands an urgent message to notify; throws unless notify reports it delivered. */
+  sendUrgent: (message: OutboundMessage, to: UrgentRecipient) => Promise<void>;
   /** Declared incidents and platform outages that apply to the user; none until wired. */
   listOutages: (userId: string) => Promise<readonly Outage[]>;
   /** Asks `schedule` about a focus session; absent where `monitor` runs alone. */
@@ -1489,15 +1495,18 @@ async function sendUrgentOnce(
   // Sent only once a restart would know the ticket, so that it is not sent for it again.
   await deps.state.tickets.journaled();
   try {
-    await deps.sendUrgent({
-      id: msg.id,
-      class: "urgent",
-      message: msg.message,
-      locale: msg.locale,
-      sourceService: "monitor",
-      isWakeUp: false,
-      createdAt: msg.createdAt,
-    });
+    await deps.sendUrgent(
+      {
+        id: msg.id,
+        class: "urgent",
+        message: msg.message,
+        locale: msg.locale,
+        sourceService: "monitor",
+        isWakeUp: false,
+        createdAt: msg.createdAt,
+      },
+      { userId: msg.userId, channel },
+    );
   } catch {
     return false;
   }
@@ -1517,12 +1526,31 @@ async function sendUrgentOnce(
 }
 
 /**
+ * When the time to ask about a ticket starts: its creation, or the end of a pause of its session
+ * that began before that time ran out, because nothing is sent during a pause.
+ */
+function askableFrom(deps: MonitorDeps, t: ReasonTicket, limitMs: number): number {
+  let from = Date.parse(t.createdAt);
+  const pauses = deps.state.breaks
+    .all()
+    .filter((b) => b.userId === t.userId && b.sessionId === t.sessionId)
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  for (const b of pauses) {
+    if (Date.parse(b.startedAt) >= from + limitMs) break;
+    from = Math.max(from, Date.parse(b.endedAt ?? b.allowedUntil));
+  }
+  return from;
+}
+
+/**
  * Idempotent escalation job: (1) the first urgent message goes through notify (web banner) unless
  * another one went out within `monitor.urgent_min_gap_minutes`; (2) after the chat delay the same
  * message is sent as a chat message and the ticket is `escalated`; (3) after the silence delay a
  * ticket whose urgent message was delivered is `expired` with an informational `reason.expired`
  * (the fault exists since the ticket opened; rules times out a silent fault itself).
  * The chat delay counts from the ticket creation, the silence delay from the delivered first send.
+ * A first message not delivered within the silence delay of the creation, or of the end of a pause
+ * that held it, is never sent.
  * Nothing is sent or escalated while the ticket's session is in a pause.
  * State changes after the events are published. `now` is a parameter.
  */
@@ -1566,6 +1594,10 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
       if (t.signal !== "late_start" && !deps.state.breaks.ready()) continue;
       if (openBreaks(deps, t.sessionId).some((b) => Date.parse(b.allowedUntil) > +now)) continue;
       if (!msg.delivered) {
+        // Too late to ask: the ticket can no longer be answered on the session screen. It stays as
+        // it is, because expiring it would record a silence the user had no chance to break.
+        if (now.getTime() - askableFrom(deps, t, silent * SECOND_MS) >= silent * SECOND_MS)
+          continue;
         const minGap = await positiveSetting(deps, t.userId, "monitor.urgent_min_gap_minutes");
         const prev = lastSent.get(t.userId);
         if (prev !== undefined && now.getTime() - prev < minGap * 60 * SECOND_MS) continue;
