@@ -18,7 +18,9 @@ const changes = {
   west: { fromZone: HCM, toZone: NY, switchesAt: "2026-12-06T17:00:00.000Z" },
   east: { fromZone: NY, toZone: HCM, switchesAt: "2026-12-07T05:00:00.000Z" },
 };
-type Change = (typeof changes)[keyof typeof changes];
+type Change = (typeof changes)[keyof typeof changes] & {
+  earlier?: { fromZone: string; switchesAt: string }[];
+};
 
 const identity = (change: Change | null, switchStatus = 200) =>
   (async (url: string) =>
@@ -211,5 +213,64 @@ describe("reading the time zone switch-over", () => {
   });
   it("throws when the switch-over cannot be read, so the event is redelivered", async () => {
     await expect(readers(changes.west, 500).readWeekCalendar(USER)).rejects.toThrow();
+  });
+});
+
+// HCM to New York in one week, then New York to Tokyo in the next: the first switch-over is only
+// kept in `earlier`, and the week from 2026-12-07 still starts at the instant it closed.
+const twice = {
+  fromZone: NY,
+  toZone: "Asia/Tokyo",
+  switchesAt: "2026-12-14T05:00:00.000Z",
+  earlier: [{ fromZone: HCM, switchesAt: "2026-12-06T17:00:00.000Z" }],
+};
+
+describe("week boundaries after repeated time zone changes", () => {
+  it.each([
+    [
+      "the last hours of the closed week",
+      "2026-12-06T16:59:59.999Z",
+      "2026-11-30",
+      "2026-11-29T17:00:00.000Z",
+      "2026-12-06T17:00:00.000Z",
+    ],
+    [
+      "the closing instant itself",
+      "2026-12-06T17:00:00.000Z",
+      "2026-12-07",
+      "2026-12-06T17:00:00.000Z",
+      "2026-12-14T05:00:00.000Z",
+    ],
+    [
+      "before New York's midnight",
+      "2026-12-06T20:00:00.000Z",
+      "2026-12-07",
+      "2026-12-06T17:00:00.000Z",
+      "2026-12-14T05:00:00.000Z",
+    ],
+    [
+      "the week in the newest zone",
+      "2026-12-14T05:00:00.000Z",
+      "2026-12-14",
+      "2026-12-14T05:00:00.000Z",
+      "2026-12-20T15:00:00.000Z",
+    ],
+  ])("%s", async (_name, at, firstDay, from, to) => {
+    const calendar = await readers(twice).readWeekCalendar(USER);
+    const week = userWeekOf(new Date(at), calendar);
+    expect([week.firstDay, week.from.toISOString(), week.to.toISOString()]).toEqual([
+      firstDay,
+      from,
+      to,
+    ]);
+  });
+
+  it("ignores a malformed earlier entry", async () => {
+    const broken = { ...twice, earlier: [{ fromZone: HCM, switchesAt: "soon" }, null] };
+    expect(await readers(broken as never).readWeekCalendar(USER)).toEqual({
+      timeZone: "Asia/Tokyo",
+      weekStartDay: "monday",
+      previousZone: { timeZone: NY, until: "2026-12-14T05:00:00.000Z" },
+    });
   });
 });

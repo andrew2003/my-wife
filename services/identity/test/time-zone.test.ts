@@ -172,7 +172,12 @@ const DUBAI = "Asia/Dubai";
 const KOLKATA = "Asia/Kolkata";
 
 type Step = [at: string, toZone: string];
-type Expected = [fromZone: string, switchesAt: string, nextWeekClosesAt: string];
+type Expected = [
+  fromZone: string,
+  switchesAt: string,
+  nextWeekClosesAt: string,
+  earlier?: [fromZone: string, switchesAt: string][],
+];
 
 // The week from Monday 2026-01-05 closes in HCM at 2026-01-11T17:00Z. Every user starts in HCM.
 const SEQUENCES: [name: string, steps: Step[], expected: Expected][] = [
@@ -208,7 +213,12 @@ const SEQUENCES: [name: string, steps: Step[], expected: Expected][] = [
       ["2026-01-07T03:00:00Z", TOKYO],
       ["2026-01-11T17:00:00Z", DUBAI],
     ],
-    [TOKYO, "2026-01-18T15:00:00.000Z", "2026-01-25T20:00:00.000Z"],
+    [
+      TOKYO,
+      "2026-01-18T15:00:00.000Z",
+      "2026-01-25T20:00:00.000Z",
+      [[HCM, "2026-01-11T17:00:00.000Z"]],
+    ],
   ],
   [
     "a change in the next week while the new zone is still on the closed week's last day",
@@ -217,7 +227,12 @@ const SEQUENCES: [name: string, steps: Step[], expected: Expected][] = [
       // Sunday 22:00 in Dubai.
       ["2026-01-11T18:00:00Z", TOKYO],
     ],
-    [DUBAI, "2026-01-18T20:00:00.000Z", "2026-01-25T15:00:00.000Z"],
+    [
+      DUBAI,
+      "2026-01-18T20:00:00.000Z",
+      "2026-01-25T15:00:00.000Z",
+      [[HCM, "2026-01-11T17:00:00.000Z"]],
+    ],
   ],
   [
     "a revert in the next week",
@@ -226,7 +241,12 @@ const SEQUENCES: [name: string, steps: Step[], expected: Expected][] = [
       ["2026-01-11T18:00:00Z", HCM],
       ["2026-01-14T03:00:00Z", DUBAI],
     ],
-    [DUBAI, "2026-01-18T20:00:00.000Z", "2026-01-25T20:00:00.000Z"],
+    [
+      DUBAI,
+      "2026-01-18T20:00:00.000Z",
+      "2026-01-25T20:00:00.000Z",
+      [[HCM, "2026-01-11T17:00:00.000Z"]],
+    ],
   ],
   [
     "a change weeks later",
@@ -234,7 +254,29 @@ const SEQUENCES: [name: string, steps: Step[], expected: Expected][] = [
       ["2026-01-07T03:00:00Z", TOKYO],
       ["2026-01-21T03:00:00Z", DUBAI],
     ],
-    [TOKYO, "2026-01-25T15:00:00.000Z", "2026-02-01T20:00:00.000Z"],
+    [
+      TOKYO,
+      "2026-01-25T15:00:00.000Z",
+      "2026-02-01T20:00:00.000Z",
+      [[HCM, "2026-01-11T17:00:00.000Z"]],
+    ],
+  ],
+  [
+    "a change in each of three weeks",
+    [
+      ["2026-01-07T03:00:00Z", TOKYO],
+      ["2026-01-14T03:00:00Z", DUBAI],
+      ["2026-01-21T03:00:00Z", KOLKATA],
+    ],
+    [
+      DUBAI,
+      "2026-01-25T20:00:00.000Z",
+      "2026-02-01T18:30:00.000Z",
+      [
+        [HCM, "2026-01-11T17:00:00.000Z"],
+        [TOKYO, "2026-01-18T15:00:00.000Z"],
+      ],
+    ],
   ],
 ];
 
@@ -257,13 +299,14 @@ describe("repeated time zone changes", () => {
       effectiveFrom = res.json().data.effectiveFrom;
     }
     const sw = await app.inject({ method: "GET", url: "/settings/time-zone-switch", headers });
-    const [fromZone, switchesAt, nextWeekClosesAt] = expected;
+    const [fromZone, switchesAt, nextWeekClosesAt, earlier] = expected;
     expect(sw.json().data.switch).toEqual({
       fromZone,
       toZone: steps.at(-1)![1],
       changedAt: clock.now.toISOString(),
       switchesAt,
       nextWeekClosesAt,
+      ...(earlier ? { earlier: earlier.map(([z, at]) => ({ fromZone: z, switchesAt: at })) } : {}),
     });
     expect(effectiveFrom).toBe(switchesAt);
   });
