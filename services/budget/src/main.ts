@@ -40,6 +40,7 @@ const ledger = await openBudgetStore(config.databaseUrl);
 const app = await createApp(config, {
   nats,
   store: ledger.store,
+  balances: ledger.balances,
   publish: (event: EventEnvelope) => {
     nats.publish(subject(prefix, event.type), JSON.stringify(event));
   },
