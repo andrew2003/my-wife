@@ -11,6 +11,8 @@ export type CalendarState = {
   compared?: ReconciliationReport;
   /** Per provider, the latest start of the entries it was last given. */
   heldUntil?: Partial<Record<CalendarProvider, string>>;
+  /** Connected since the last sync that showed what the schedule holds. */
+  newlyConnected?: CalendarProvider[];
   results: Partial<Record<CalendarProvider, ProviderResult>>;
 };
 
