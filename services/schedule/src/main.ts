@@ -31,6 +31,7 @@ const app = await createApp(config, {
   checkinsHeldSince: new Date(0),
   // Nothing is blamed on a time when we were not running.
   outages: uptime.outages,
+  observeStall: uptime.observe,
   readSettings: createSettingsReader(identityUrl),
   // The jobs skip a user whose settings cannot be read, rather than act on defaults.
   readJobSettings: createSettingsReader(identityUrl, fetch, { strict: true }),

@@ -1,7 +1,8 @@
 /**
- * Stretches in which the service was not running (last heartbeat to the next start). Nothing that
- * rests on a missing or late action is blamed on a window that overlaps one (spec 12, spec 21
- * section 5: a platform outage is never the user's fault).
+ * Stretches in which the service was not running (last heartbeat to the next start, or to the
+ * resume of a stalled process). Nothing that rests on a missing or late action is blamed on a
+ * window that overlaps one (spec 12, spec 21 section 5: a platform outage is never the user's
+ * fault).
  */
 export interface Outage {
   from: Date;
@@ -17,6 +18,8 @@ export const overlapsOutage = (
 /** What a fault rule needs to waive and to say so. */
 export interface OutageDeps {
   outages?: readonly Outage[];
+  /** Brings `outages` up to date before a fault is decided. */
+  observeStall?: () => void;
   /** Told of every fault that was not raised because of an outage. */
   onOutageWaiver?: (userId: string, routineId: string, date: string) => void;
 }
@@ -30,6 +33,7 @@ export function waivedByOutage(
   fromMs: number,
   deadlineMs: number,
 ): boolean {
+  deps.observeStall?.();
   if (!overlapsOutage(deps.outages, fromMs, deadlineMs)) return false;
   deps.onOutageWaiver?.(userId, routineId, date);
   return true;

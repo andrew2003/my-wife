@@ -187,6 +187,7 @@ export interface RoutineDeps {
   checkinsHeldSince?: Date;
   /** When the service was not running; a window that overlaps one raises no fault. */
   outages?: OutageDeps["outages"];
+  observeStall?: OutageDeps["observeStall"];
   onOutageWaiver?: OutageDeps["onOutageWaiver"];
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Outage } from "../src/outages";
-import { startUptime, type UptimeBackend } from "../src/uptime";
+import { HEARTBEAT_MS, startUptime, type UptimeBackend } from "../src/uptime";
 
 function fakeBackend(): UptimeBackend {
   let alive: Date | undefined;
@@ -19,8 +19,11 @@ describe("service uptime", () => {
     const clock = { now: new Date("2026-12-21T04:00:00Z") };
     const first = await startUptime(backend, () => clock.now);
     expect(first.outages).toEqual([]);
-    clock.now = new Date("2026-12-21T04:05:00Z");
-    await first.beat();
+    // A running service beats on time until it stops at 04:05.
+    while (clock.now < new Date("2026-12-21T04:05:00Z")) {
+      clock.now = new Date(clock.now.getTime() + HEARTBEAT_MS);
+      await first.beat();
+    }
     clock.now = new Date("2026-12-21T06:00:00Z");
     const second = await startUptime(backend, () => clock.now);
     const down = { from: new Date("2026-12-21T04:05:00Z"), to: clock.now };
