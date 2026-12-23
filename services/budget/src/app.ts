@@ -310,11 +310,17 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     readSettings: deps.readSettings,
     locale: config.uiLanguage,
   });
+  /** The deadline books unknown purchases too, which an answered gap may hold (MW-673). */
+  const bookUnknownDeadlines: typeof unknownDeadline.run = async (userId, at) => {
+    const result = await unknownDeadline.run(userId, at);
+    await balanceCheck.settleAnswers(userId, at);
+    return result;
+  };
   app.decorate(
     "runUnknownDeadlines",
     createUnknownDeadlineSweep({
       store,
-      run: unknownDeadline.run,
+      run: bookUnknownDeadlines,
       onError: (err) => app.log.error({ err }, "unknown-deadline job failed"),
     }),
   );
@@ -324,7 +330,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     if (typeof userId !== "string" || userId === "") {
       return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
     }
-    return { ok: true, data: await unknownDeadline.run(userId, now()) };
+    return { ok: true, data: await bookUnknownDeadlines(userId, now()) };
   });
   app.decorate("onReceiptUnknown", async (event: EventEnvelope) => {
     await unknownSpend.onReceiptUnknown(event);
@@ -334,6 +340,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
   app.decorate("onReceiptFailed", createReceiptFailedHandler({ store, now }));
   app.decorate("onReplyReceived", async (event: EventEnvelope) => {
     if (!(await categoryReply(event))) await unknownSpend.onReplyReceived(event);
+    // The reply can book a purchase that an answer to a balance gap already counted (MW-673).
+    await balanceCheck.settleAnswers(event.userId, now());
   });
   // Web answer to an open unknown expense (ADR 0062): the same booking as the chat reply.
   const ANSWER_ERRORS = {
@@ -359,6 +367,10 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       const [status, code] = ANSWER_ERRORS[result.status];
       return reply.code(status).send({ ok: false, error: { code } });
     }
+    // As above. A failure here does not undo the booking; the next receipt or check repeats it.
+    await balanceCheck
+      .settleAnswers(userId, now())
+      .catch((err) => app.log.error({ err }, "gap answer reversal failed"));
     const { categoryId, transactionId } = result;
     return { ok: true, data: { anomalyId: id, categoryId, transactionId } };
   });

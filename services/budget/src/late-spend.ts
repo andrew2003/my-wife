@@ -8,6 +8,7 @@ import { type BudgetCategory, type EventEnvelope, type SettingKey } from "@my-wi
 import { weekIndexIn, weekNumberIn } from "./cycle-week";
 import { contingencyBalanceOf, exceptionQuotaFrom, type ExceptionClaim } from "./exceptions";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
+import { appendGapReversals, planGapReversals, type GapReversal } from "./gap-reversals";
 import { linkReversals } from "./reversals";
 import { recomputeClosedWeeks, type RecomputeOptions } from "./over-limit";
 import {
@@ -123,7 +124,7 @@ function followingCycle(record: SampleBudgetRecord, cycleId: string) {
 function lateExceptions(
   record: SampleBudgetRecord,
   view: SampleBudgetRecord,
-  categoryId: string,
+  categoryIds: ReadonlySet<string>,
   options: LateSpendOptions,
 ) {
   const cycleId = view.cycle.id;
@@ -133,7 +134,7 @@ function lateExceptions(
   const added = new Map<ExceptionClaim, number>();
 
   const fund = (weekIndex: number, category: string, excessVnd: number) => {
-    if (category !== categoryId) return 0;
+    if (!categoryIds.has(category)) return 0;
     const claim = claims.find((c) => c.weekIndex === weekIndex && c.categoryId === category);
     if (!claim) return 0;
     const penalized = record.overspends.find(
@@ -163,7 +164,7 @@ function lateExceptions(
           claimId: claim.id,
           cycleId,
           weekIndex: claim.weekIndex,
-          categoryId,
+          categoryId: claim.categoryId,
           fundedVnd: claim.fundedVnd,
           addedVnd,
           transactionId,
@@ -176,73 +177,150 @@ function lateExceptions(
 }
 
 /**
- * Recomputes the closed weeks of one category after `txn` was added to it. Only weeks whose excess
- * changed are touched; spending was added, so an excess only grows.
+ * Recomputes the closed weeks of `categoryIds` from `fromWeek` on, over the ledger as it is now.
+ * Only weeks whose excess changed are touched; an excess, with its deduction or debt, is raised,
+ * lowered or removed. `transactionId` names the cause in the audit records.
  */
 function recomputeOverspend(
   record: SampleBudgetRecord,
   view: SampleBudgetRecord,
-  txn: TransactionRecord,
+  categoryIds: ReadonlySet<string>,
+  fromWeek: number,
+  transactionId: string,
   options: LateSpendOptions,
   at: Date,
 ) {
   const cycleId = view.cycle.id;
-  const categoryId = txn.categoryId;
-  const fromWeek = weekIndexIn(view, new Date(txn.occurredAt), options.timeZone);
   const close = record.cycleCloses.find((c) => c.cycleId === cycleId);
-  const mine = (x: { cycleId: string; categoryId: string }) =>
-    x.cycleId === cycleId && x.categoryId === categoryId;
 
   // A closed cycle is recomputed with the terms of its close, not with today's settings.
   const terms = { ...options, ...close?.overspendTerms };
-  const exceptions = lateExceptions(record, view, categoryId!, terms);
+  const exceptions = lateExceptions(record, view, categoryIds, terms);
   const weeks = recomputeClosedWeeks(view, fromWeek, { ...terms, fund: exceptions.fund });
-  exceptions.apply(txn.id, at);
+  exceptions.apply(transactionId, at);
 
-  for (const week of weeks) {
-    const { weekIndex, outcome } = week;
-    const previous = record.overspends.find((o) => mine(o) && o.weekIndex === weekIndex);
-    const found = outcome.overspends.find((o) => o.categoryId === categoryId);
-    if (!found || found.excessVnd === previous?.excessVnd) continue;
-    record.overspends = record.overspends.filter((o) => o !== previous);
-    record.overspends.push({ ...found });
+  for (const categoryId of categoryIds) {
+    const mine = (x: { cycleId: string; categoryId: string }) =>
+      x.cycleId === cycleId && x.categoryId === categoryId;
+    for (const { weekIndex, outcome } of weeks) {
+      const previous = record.overspends.find((o) => mine(o) && o.weekIndex === weekIndex);
+      const found = outcome.overspends.find((o) => o.categoryId === categoryId);
+      if (found?.excessVnd === previous?.excessVnd) continue;
+      record.overspends = record.overspends.filter((o) => o !== previous);
+      if (found) record.overspends.push({ ...found });
 
-    const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
-    let before: number;
-    let after: number;
-    if (weekIndex < view.cycle.weeks) {
-      const next = (a: { categoryId: string; weekIndex: number }) =>
-        a.categoryId === categoryId && a.weekIndex === weekIndex + 1;
-      const added = outcome.adjustments.filter(next);
-      before = sum(record.limitAdjustments.filter(next).map((a) => a.deductionVnd));
-      after = sum(added.map((a) => a.deductionVnd));
-      record.limitAdjustments = record.limitAdjustments.filter((a) => !next(a));
-      record.limitAdjustments.push(...added.map((a) => ({ ...a })));
-    } else {
-      before = sum(
-        [...record.penaltyDebts, ...(close?.carriedExcess ?? [])]
-          .filter(mine)
-          .map((d) => d.amountVnd),
-      );
-      after = sum(outcome.debts.filter(mine).map((d) => d.amountVnd));
-      settleAddedExcess(record, view, close, categoryId!, after - before, at);
+      const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
+      let before: number;
+      let after: number;
+      if (weekIndex < view.cycle.weeks) {
+        const next = (a: { categoryId: string; weekIndex: number }) =>
+          a.categoryId === categoryId && a.weekIndex === weekIndex + 1;
+        const added = outcome.adjustments.filter(next);
+        before = sum(record.limitAdjustments.filter(next).map((a) => a.deductionVnd));
+        after = sum(added.map((a) => a.deductionVnd));
+        record.limitAdjustments = record.limitAdjustments.filter((a) => !next(a));
+        record.limitAdjustments.push(...added.map((a) => ({ ...a })));
+      } else {
+        before = sum(
+          [...record.penaltyDebts, ...(close?.carriedExcess ?? [])]
+            .filter(mine)
+            .map((d) => d.amountVnd),
+        );
+        after = sum(outcome.debts.filter(mine).map((d) => d.amountVnd));
+        if (after > before) {
+          settleAddedExcess(record, view, close, categoryId, after - before, at);
+        } else {
+          removeSettledExcess(
+            record,
+            view,
+            close,
+            categoryId,
+            before - after,
+            transactionId,
+            options,
+            at,
+          );
+        }
+      }
+      record.audit.push({
+        at: at.toISOString(),
+        userId: record.userId,
+        action: "overspend_recomputed",
+        detail: {
+          cycleId,
+          weekIndex,
+          transactionId,
+          toCategoryId: categoryId,
+          excessBeforeVnd: previous?.excessVnd ?? 0,
+          excessAfterVnd: found?.excessVnd ?? 0,
+          deductionBeforeVnd: before,
+          deductionAfterVnd: after,
+        },
+      });
     }
-    record.audit.push({
-      at: at.toISOString(),
-      userId: record.userId,
-      action: "overspend_recomputed",
-      detail: {
-        cycleId,
-        weekIndex,
-        transactionId: txn.id,
-        toCategoryId: categoryId!,
-        excessBeforeVnd: previous?.excessVnd ?? 0,
-        excessAfterVnd: found.excessVnd,
-        deductionBeforeVnd: before,
-        deductionAfterVnd: after,
-      },
-    });
   }
+}
+
+/**
+ * Takes `vnd` off the deduction of the last week: first from the penalty debt, then from what was
+ * carried into the first week of the next cycle, which is recomputed if it closed meanwhile.
+ */
+function removeSettledExcess(
+  record: SampleBudgetRecord,
+  view: SampleBudgetRecord,
+  close: CycleCloseRecord | undefined,
+  categoryId: string,
+  vnd: number,
+  transactionId: string,
+  options: LateSpendOptions,
+  at: Date,
+) {
+  if (vnd <= 0) return;
+  const cycleId = view.cycle.id;
+  const mine = (x: { cycleId: string; categoryId: string }) =>
+    x.cycleId === cycleId && x.categoryId === categoryId;
+  let left = vnd;
+  const take = (amountVnd: number) => {
+    const taken = Math.min(amountVnd, left);
+    left -= taken;
+    return taken;
+  };
+  for (const debt of record.penaltyDebts.filter(mine)) debt.amountVnd -= take(debt.amountVnd);
+  record.penaltyDebts = record.penaltyDebts.filter((d) => d.amountVnd > 0);
+  const debtVnd = vnd - left;
+  if (!close) return;
+
+  const next = followingCycle(record, cycleId);
+  const code = view.categories.find((c) => c.id === categoryId)?.shortCode;
+  const target = next?.categories.find((c) => c.shortCode === code);
+  let deductedVnd = 0;
+  for (const carried of (close.carriedExcess ?? []).filter(mine)) {
+    const taken = take(carried.amountVnd);
+    carried.amountVnd -= taken;
+    deductedVnd += taken;
+  }
+  if (close.carriedExcess) {
+    close.carriedExcess = close.carriedExcess.filter((c) => c.amountVnd > 0);
+  }
+  let owed = deductedVnd;
+  for (const a of record.limitAdjustments) {
+    if (a.categoryId !== target?.id || a.weekIndex !== 1) continue;
+    const taken = Math.min(a.deductionVnd, owed);
+    a.deductionVnd -= taken;
+    owed -= taken;
+  }
+  record.limitAdjustments = record.limitAdjustments.filter((a) => a.deductionVnd > 0);
+  record.audit.push({
+    at: at.toISOString(),
+    userId: record.userId,
+    action: "last_week_excess_settled",
+    detail: { cycleId, deductedVnd: -deductedVnd, debtVnd: -debtVnd },
+  });
+
+  if (deductedVnd === 0 || !next || !target) return;
+  const nextView = next.cycle.id === record.cycle.id ? record : endedViewOf(record, next.cycle.id);
+  if (!nextView) return;
+  settleClosedWeeks(record, nextView, 1, transactionId, options, at, () => [target.id]);
 }
 
 /**
@@ -289,7 +367,10 @@ function settleAddedExcess(
   });
 }
 
-/** Appends the lower surplus split of a closed cycle; the split of the close stays as it was. */
+/**
+ * Appends the new surplus split of a closed cycle; the split of the close stays as it was.
+ * `reducedVnd` is negative when spending was taken back.
+ */
 function correctSurplus(
   record: SampleBudgetRecord,
   cycleId: string,
@@ -299,7 +380,7 @@ function correctSurplus(
   at: Date,
 ) {
   const close = record.cycleCloses.find((c) => c.cycleId === cycleId);
-  if (!close || reducedVnd <= 0) return;
+  if (!close || reducedVnd === 0) return;
   const current = effectiveAllocation(close);
   const totalVnd = Math.max(0, current.totalVnd - reducedVnd);
   if (totalVnd === current.totalVnd) return;
@@ -394,7 +475,8 @@ export function bookToEndedCycle(
 
 /**
  * Applies `add`, which makes `txn` count in its category of the cycle `view`, and what follows from
- * it: closed weeks are recomputed and a closed surplus split gets a correction.
+ * it: closed weeks are recomputed and a closed surplus split gets a correction. An answer to a
+ * balance gap that `txn` explains is reversed in the same step, so its money is penalised once.
  */
 export function addSpendToCycle(
   record: SampleBudgetRecord,
@@ -404,13 +486,101 @@ export function addSpendToCycle(
   at: Date,
   add: () => void,
 ) {
+  const fromWeek = weekIndexIn(view, new Date(txn.occurredAt), options.timeZone);
+  settleClosedWeeks(record, view, fromWeek, txn.id, options, at, () => {
+    add();
+    // Read after `add`: a booking by deadline gives the transaction its category there.
+    return [txn.categoryId!];
+  });
+}
+
+/**
+ * Runs `change` on the ledger of `view`, reverses the gap answers of that cycle it explains,
+ * recomputes the closed weeks of every category concerned and corrects a closed surplus split.
+ */
+function settleClosedWeeks(
+  record: SampleBudgetRecord,
+  view: SampleBudgetRecord,
+  fromWeek: number,
+  transactionId: string,
+  options: LateSpendOptions,
+  at: Date,
+  /** Changes the ledger and names the categories it changed. */
+  change: () => readonly string[],
+) {
   const before = surplusTotalVnd(asClosed(view));
-  add();
-  recomputeOverspend(record, view, txn, options, at);
+  const categoryIds = new Set(change());
+  const reversals = appendGapReversals(record, at, view.cycle.id);
+  const touched = touchedBy(record, view, reversals, options.timeZone);
+  for (const id of touched.categoryIds) categoryIds.add(id);
+  const from = Math.min(fromWeek, ...touched.weeks);
+  recomputeOverspend(record, view, categoryIds, from, transactionId, options, at);
   // After the recompute, which may have funded an exception from the contingency fund. `view`
   // may be a copy of the record, but it reads the same transaction and claim lists.
-  const after = surplusTotalVnd(asClosed(view));
-  correctSurplus(record, view.cycle.id, txn.id, before - after, options, at);
+  const reducedVnd = before - surplusTotalVnd(asClosed(view));
+  // Spending alone never raises a surplus; only a reversal does.
+  if (reducedVnd > 0 || reversals.length > 0) {
+    correctSurplus(record, view.cycle.id, transactionId, reducedVnd, options, at);
+  }
+}
+
+/**
+ * The categories and first weeks `reversals` can change: those of the answers, and of the spending
+ * of their periods, which may be the money that explains them.
+ */
+function touchedBy(
+  record: SampleBudgetRecord,
+  view: SampleBudgetRecord,
+  reversals: readonly GapReversal[],
+  timeZone: string,
+) {
+  const categoryIds = new Set<string>();
+  const weeks: number[] = [];
+  for (const { answer } of reversals) {
+    const since = answer.balanceGap!.previousAt;
+    weeks.push(weekIndexIn(view, new Date(since), timeZone));
+    categoryIds.add(answer.categoryId!);
+    for (const t of record.transactions) {
+      if (
+        t.cycleId === view.cycle.id &&
+        t.direction === "out" &&
+        t.categoryId !== null &&
+        t.bankAccountId === answer.bankAccountId &&
+        Date.parse(t.occurredAt) > Date.parse(since) &&
+        Date.parse(t.occurredAt) <= Date.parse(answer.occurredAt)
+      ) {
+        categoryIds.add(t.categoryId);
+      }
+    }
+  }
+  return { categoryIds, weeks };
+}
+
+/**
+ * Mutates the record: reverses every gap answer that booked money explains and recomputes what
+ * that changes, in the running cycle and in an ended one (spec 12 section 3: there is no appeal
+ * window). The reversing entries are appended; nothing booked is edited.
+ */
+export function reverseGapAnswers(
+  record: SampleBudgetRecord,
+  options: LateSpendOptions,
+  at: Date,
+): void {
+  for (const { answer } of planGapReversals(record)) {
+    const { cycleId } = answer;
+    const view =
+      cycleId === record.cycle.id && record.cycle.state === "running"
+        ? record
+        : endedViewOf(record, cycleId);
+    if (!view) {
+      appendGapReversals(record, at, cycleId);
+      continue;
+    }
+    // A second answer of the same cycle was reversed by the first pass: nothing is left to do.
+    if (!planGapReversals(record).some((p) => p.answer.cycleId === cycleId)) continue;
+    const fromWeek = view.cycle.weeks;
+    settleClosedWeeks(record, view, fromWeek, answer.id, options, at, () => []);
+  }
 }
 
 /** Publishes the `overspend.detected` and `exception.used` a late booking of `cycleId` owes. */

@@ -51,6 +51,7 @@ import {
   applyLateSpend,
   type LateSpendOptions,
   bookToEndedCycle,
+  reverseGapAnswers,
   endedViewOf,
   isEndedCycle,
 } from "./late-spend";
@@ -101,6 +102,7 @@ export interface AuditRecord {
     | "reversal_linked"
     | "reversal_reevaluated"
     | "overspend_recomputed"
+    | "balance_gap_reversed"
     | "surplus_corrected"
     | "next_cycle_draft_created"
     | "cycle_became_current"
@@ -471,6 +473,12 @@ export interface SampleBudgetStore {
     txn: TransactionRecord,
     at: Date,
   ): Promise<"recorded" | "duplicate" | "not_gap">;
+  /**
+   * Books a reversing entry, with an audit record, for every answered balance gap that receipts
+   * booked since explain, and recomputes what that changes (see `reverseGapAnswers` in
+   * `late-spend`); one atomic step that changes nothing when repeated.
+   */
+  reverseGapAnswers(userId: string, options: LateSpendOptions, at: Date): Promise<void>;
   markTransactionAnnounced(userId: string, transactionId: string): Promise<void>;
   markIncomeAnnounced(userId: string, entryId: string): Promise<void>;
   /** Keeps a receipt leg until its pair arrives; the same `bankTransactionRef` is kept once. */
@@ -1249,6 +1257,11 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     return applyLateSpend(r, txn, options, at, newCategory)
       ? ("recorded" as const)
       : ("not_late" as const);
+  }
+
+  async reverseGapAnswers(userId: string, options: LateSpendOptions, at: Date) {
+    const r = this.records.get(userId);
+    if (r) reverseGapAnswers(r, options, at);
   }
 
   async markIncomeAnnounced(userId: string, entryId: string) {

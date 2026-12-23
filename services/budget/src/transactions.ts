@@ -52,6 +52,16 @@ export interface TransactionRecord {
   currency?: string;
   /** Foreign card only: the amount in the currency's minor units, as printed in the email. */
   foreignAmountMinor?: number;
+  /**
+   * Answer to a balance gap only: the two balances of its period, and the purchases already
+   * counted as explaining them that were not booked yet (see `planGapReversals`).
+   */
+  balanceGap?: {
+    previousAt: string;
+    previousVnd: number;
+    actualVnd: number;
+    pending: { ref: string; bankAccountId: string; amountVnd: number; occurredAt: string }[];
+  };
   /** False until `txn.recorded` was published, so a failed publish is retried. */
   announced: boolean;
   /** False from a deadline booking until its events were published; absent otherwise. */

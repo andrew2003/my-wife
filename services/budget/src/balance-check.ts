@@ -9,20 +9,28 @@ import {
 } from "@my-wife/contracts";
 import { BANK_FEES_SHORT_CODE } from "./bank-events";
 import { bankFeesCategory } from "./bank-event-wiring";
-import { isDebtWriteOffRef } from "./debts";
 import { unbookedHeldReceipts } from "./held-receipts";
+import { GAP_REVERSAL_PREFIX } from "./gap-reversals";
+import { lateSpendOptions, announceLateOverspends } from "./late-spend";
 import { isUnbookedPurchase } from "./reversals";
-import type { FundingRecord, SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import type { TransactionRecord } from "./transactions";
 import { offeredCategories, txnRecordedEvent } from "./unknown-spend";
 
-/** A balance of one account at one moment (contracts: BalanceSnapshotSchema). */
-export interface BalanceSnapshot {
-  bankAccountId: string;
-  balanceVnd: number;
-  source: "user" | "email";
-  takenAt: string;
-}
+import {
+  evaluateBalance,
+  isBetween,
+  type BalanceEvaluation,
+  type BalanceSnapshot,
+  type Movement,
+} from "./balance-evaluation";
+
+export {
+  evaluateBalance,
+  type BalanceSnapshot,
+  type EvaluateBalanceInput,
+} from "./balance-evaluation";
+export type { BalanceEvaluation };
 type Settings = Partial<Record<SettingKey, unknown>>;
 
 /** Allowed gap in whole VND between the ledger and the account balance (spec 10 section 9). */
@@ -31,63 +39,6 @@ export function balanceToleranceVnd(settings: Settings): number {
   return Number.isSafeInteger(raw) && (raw as number) >= 0
     ? (raw as number)
     : SETTINGS["budget.balance_tolerance_vnd"].default;
-}
-
-export interface BalanceEvaluation {
-  expectedVnd: number;
-  /** actual minus expected: negative means money left that the ledger does not explain. */
-  differenceVnd: number;
-  exceeds: boolean;
-}
-
-export interface EvaluateBalanceInput {
-  bankAccountId: string;
-  previous: Pick<BalanceSnapshot, "balanceVnd" | "takenAt">;
-  actual: Pick<BalanceSnapshot, "balanceVnd" | "takenAt">;
-  transactions: readonly (Pick<
-    TransactionRecord,
-    "direction" | "amountVnd" | "occurredAt" | "bankAccountId"
-  > & { bankTransactionRef?: string })[];
-  /** Funding receipts are not booked as transactions, so they are passed separately. */
-  fundings?: readonly Pick<
-    FundingRecord,
-    | "bankAccountId"
-    | "bankTransactionRef"
-    | "amountVnd"
-    | "occurredAt"
-    | "sourceLegRef"
-    | "sourceLeg"
-  >[];
-  toleranceVnd: number;
-}
-
-type Movement = EvaluateBalanceInput["transactions"][number];
-
-/**
- * The money funding receipts moved: into the funded account and, once the sending leg is known,
- * out of its source account. A side already booked as a transaction is left out.
- */
-function fundingMovements(input: EvaluateBalanceInput): Movement[] {
-  const sides = (input.fundings ?? []).flatMap((f): Movement[] => {
-    const incoming: Movement = { ...f, direction: "in" };
-    if (!f.sourceLeg || !f.sourceLegRef) return [incoming];
-    const outgoing: Movement = {
-      ...f.sourceLeg,
-      bankTransactionRef: f.sourceLegRef,
-      amountVnd: f.amountVnd,
-      direction: "out",
-    };
-    return [incoming, outgoing];
-  });
-  return sides.filter(
-    (m) =>
-      !input.transactions.some(
-        (t) =>
-          t.bankTransactionRef === m.bankTransactionRef &&
-          t.bankAccountId === m.bankAccountId &&
-          t.direction === m.direction,
-      ),
-  );
 }
 
 /**
@@ -133,36 +84,6 @@ function unknownOutflows(record: SampleBudgetRecord): UnknownOutflow[] {
     if (shown) return [];
     return [{ ...receipt, bankAccountId: account.id, receiptId, confirmed: Boolean(bookAs) }];
   });
-}
-
-/** Whether a movement of this account falls after the previous snapshot, up to the new one. */
-function isBetween(
-  m: Pick<Movement, "bankAccountId" | "occurredAt">,
-  bankAccountId: string,
-  previousAt: string,
-  actualAt: string,
-): boolean {
-  const at = Date.parse(m.occurredAt);
-  return (
-    m.bankAccountId === bankAccountId && at > Date.parse(previousAt) && at <= Date.parse(actualAt)
-  );
-}
-
-/**
- * Pure: `expected = previous snapshot + inflows - outflows` of the account for transactions
- * and funding receipts after the previous snapshot up to and including the new one (spec 10
- * section 9). The gap exceeds the tolerance only when strictly larger.
- */
-export function evaluateBalance(input: EvaluateBalanceInput): BalanceEvaluation {
-  let expectedVnd = input.previous.balanceVnd;
-  for (const t of [...input.transactions, ...fundingMovements(input)]) {
-    if (!isBetween(t, input.bankAccountId, input.previous.takenAt, input.actual.takenAt)) continue;
-    // A debt write-off is booked as an expense but no money left the account.
-    if (isDebtWriteOffRef(t.bankTransactionRef)) continue;
-    expectedVnd += t.direction === "in" ? t.amountVnd : -t.amountVnd;
-  }
-  const differenceVnd = input.actual.balanceVnd - expectedVnd;
-  return { expectedVnd, differenceVnd, exceeds: Math.abs(differenceVnd) > input.toleranceVnd };
 }
 
 /**
@@ -365,6 +286,29 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       },
     }) as EventEnvelope;
 
+  /**
+   * Takes back what a receipt booked since now shows an answer to have counted twice (MW-673),
+   * then publishes what the reversals owe. Safe to repeat.
+   */
+  async function settleAnswers(userId: string, now: Date) {
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    await deps.store.reverseGapAnswers(userId, lateSpendOptions(settings), now);
+    const record = await deps.store.find(userId);
+    const reversals =
+      record?.transactions.filter((t) => t.bankTransactionRef?.startsWith(GAP_REVERSAL_PREFIX)) ??
+      [];
+    if (reversals.length === 0) return;
+    // A recompute can also reach the next cycle, through a deduction carried into it.
+    const owed = record!.overspends.filter((o) => !o.announced);
+    for (const cycleId of new Set([...reversals, ...owed].map((x) => x.cycleId))) {
+      await announceLateOverspends(deps, userId, cycleId, now);
+    }
+    for (const txn of reversals.filter((t) => !t.announced)) {
+      await deps.publish(txnRecordedEvent(userId, txn));
+      await deps.store.markTransactionAnnounced(userId, txn.id);
+    }
+  }
+
   /** The period's evaluation against the ledger as it is now; `unknown` was counted earlier. */
   function evaluatePeriod(
     record: SampleBudgetRecord,
@@ -428,6 +372,34 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       }));
   }
 
+  /** The balances of the gap's period, kept with the answer so a later receipt can undo it. */
+  async function answeredBalances(
+    userId: string,
+    record: SampleBudgetRecord,
+    { bankAccountId, takenAt }: BalancePeriod,
+  ): Promise<Pick<TransactionRecord, "balanceGap">> {
+    const snapshots = await deps.snapshots.periodAt(userId, bankAccountId, takenAt);
+    if (!snapshots) return {};
+    const { previous, actual } = snapshots;
+    const unknown = await unknownOf(userId, record, bankAccountId, previous, actual);
+    const pending = [...heldOutflows(record), ...unknown].filter((m) =>
+      isBetween(m, bankAccountId, previous.takenAt, actual.takenAt),
+    );
+    return {
+      balanceGap: {
+        previousAt: previous.takenAt,
+        previousVnd: previous.balanceVnd,
+        actualVnd: actual.balanceVnd,
+        pending: pending.map((m) => ({
+          ref: m.bankTransactionRef!,
+          bankAccountId,
+          amountVnd: m.amountVnd,
+          occurredAt: m.occurredAt,
+        })),
+      },
+    };
+  }
+
   /**
    * The user's answer to a gap: the ledger entry is built here from the gap held, never from the
    * request, booked to the category or to the bank fees category, and the anomaly closes. The
@@ -439,6 +411,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     answer: AnswerGapTarget,
     now: Date,
   ): Promise<AnswerGapResult> {
+    await settleAnswers(userId, now);
     let gap = await deps.snapshots.period(userId, anomalyId);
     let record = await deps.store.find(userId);
     // Judged against the ledger as it is now, so money booked since the last check is not booked
@@ -483,6 +456,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       reconciliationResult: answer.target === "bank_fee" ? "unplanned" : "unknown",
       categoryId: target.id,
       announced: false,
+      ...(await answeredBalances(userId, record, gap)),
     };
     // Marked first: if the process stops after the booking, the gap is not listed again.
     await deps.snapshots.save(userId, { ...gap, bookingRef: txn.bankTransactionRef });
@@ -524,6 +498,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
   }
 
   async function run(userId: string, balances: readonly BalanceInput[], now: Date) {
+    await settleAnswers(userId, now);
     const record = await deps.store.find(userId);
     const toleranceVnd = await toleranceOf(userId);
     let discrepancies = 0;
@@ -627,6 +602,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
    * is published when nothing changed, so it is safe to call after every receipt.
    */
   async function recheck(userId: string, now: Date) {
+    await settleAnswers(userId, now);
     const record = await deps.store.find(userId);
     if (!record) return { revised: 0, resolved: 0 };
     const toleranceVnd = await toleranceOf(userId);
@@ -646,6 +622,8 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     return counts;
   }
   return {
+    /** Not queued: the reversal is one atomic step, and an answer must not wait for a check. */
+    settleAnswers,
     run: (userId: string, balances: readonly BalanceInput[], now: Date) =>
       queued(userId, () => run(userId, balances, now)),
     recheck: (userId: string, now: Date) => queued(userId, () => recheck(userId, now)),
