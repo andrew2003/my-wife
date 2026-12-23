@@ -50,16 +50,20 @@ import {
   createRulesClient,
   createScheduleClient,
   createSummaryClient,
+  type FaultSummary,
 } from "./clients";
 import {
   createEvidenceConsentReader,
+  createEvidenceReadGate,
   DraftError,
   EVIDENCE_FAULT_TYPES,
   EvidenceReadError,
   EvidenceReadService,
   FakeEvidenceReadModel,
   FaultAnswerDraftService,
+  loadEvidenceLimits,
   parseEvidenceFacts,
+  type EvidenceLimits,
   type EvidenceFaultType,
   type EvidenceFacts,
   type EvidenceReadModel,
@@ -130,7 +134,12 @@ const WAKE_PHOTO_BODY_LIMIT = 10 * 1024 * 1024;
  */
 const EVIDENCE_BODY_LIMIT = 48 * 1024 * 1024;
 
-const EVIDENCE_STATUS = { consent_required: 403, empty_file: 400, reading_failed: 502 } as const;
+const EVIDENCE_STATUS = {
+  consent_required: 403,
+  empty_file: 400,
+  reading_failed: 502,
+  token_cap: 429,
+} as const;
 const DRAFT_STATUS = { not_found: 404, fault_final: 409 } as const;
 /** How many newest faults are searched for the one to draft an answer for. */
 const FAULT_LOOKUP_LIMIT = 100;
@@ -180,6 +189,10 @@ export interface AiDeps extends ServiceDeps {
   hasVisionModel?: (userId: string) => Promise<boolean>;
   /** Whether the user gave the `wake_photo` consent; asked of identity by default. */
   hasWakePhotoConsent?: (userId: string) => Promise<boolean>;
+  /** The user's newest faults, asked before an evidence read over the token cap; `rules` by default. */
+  latestFaults?: (userId: string) => Promise<readonly FaultSummary[]>;
+  /** Bounds the evidence reads over the token cap; read from the environment by default. */
+  evidenceLimits?: EvidenceLimits;
   /** Vision model that reads evidence files into facts; fake by default, real in main.ts. */
   evidenceModel?: EvidenceReadModel;
   /** Whether the user gave the `evidence` consent; asked of identity by default. */
@@ -618,16 +631,25 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       }
     },
   );
+  const rulesForFaults = createRulesClient(rulesUrl);
+  const latestFaults =
+    deps.latestFaults ??
+    ((userId: string) => rulesForFaults.latestFaults(userId, FAULT_LOOKUP_LIMIT));
   const evidence = new EvidenceReadService({
     model: deps.evidenceModel ?? new FakeEvidenceReadModel(),
+    mayRead: createEvidenceReadGate({
+      isOverCap: (userId) => usage.overCap(userId),
+      faults: latestFaults,
+      limits: deps.evidenceLimits ?? loadEvidenceLimits(),
+      warn: (fields, message) => app.log.warn(fields, message),
+    }),
     recordUsage,
     hasConsent: deps.hasEvidenceConsent ?? createEvidenceConsentReader(identityUrl),
     warn: (fields, message) => app.log.warn(fields, message),
   });
-  const rulesForDraft = createRulesClient(rulesUrl);
   const faultSource: FaultSource = deps.faultSource ?? {
     get: async (userId, faultId) =>
-      (await rulesForDraft.latestFaults(userId, FAULT_LOOKUP_LIMIT)).find(
+      (await rulesForFaults.latestFaults(userId, FAULT_LOOKUP_LIMIT)).find(
         (f) => f.id === faultId,
       ) ?? null,
   };
