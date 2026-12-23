@@ -297,7 +297,10 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     const reversals =
       record?.transactions.filter((t) => t.bankTransactionRef?.startsWith(GAP_REVERSAL_PREFIX)) ??
       [];
-    for (const cycleId of new Set(reversals.map((t) => t.cycleId))) {
+    if (reversals.length === 0) return;
+    // A recompute can also reach the next cycle, through a deduction carried into it.
+    const owed = record!.overspends.filter((o) => !o.announced);
+    for (const cycleId of new Set([...reversals, ...owed].map((x) => x.cycleId))) {
       await announceLateOverspends(deps, userId, cycleId, now);
     }
     for (const txn of reversals.filter((t) => !t.announced)) {

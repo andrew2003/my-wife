@@ -4,9 +4,7 @@
  * reversing entry. Nothing is edited or deleted. Pure; integer VND only.
  */
 import { evaluateBalance, type Movement } from "./balance-evaluation";
-import { weekIndexIn } from "./cycle-week";
 import type { SampleBudgetRecord } from "./onboarding";
-import { applyRecomputedWeeks, recomputeClosedWeeks, type RecomputeOptions } from "./over-limit";
 import type { TransactionRecord } from "./transactions";
 
 export const GAP_REVERSAL_PREFIX = "balance-gap-reversal:";
@@ -122,31 +120,4 @@ export function appendGapReversals(
     });
   }
   return planned;
-}
-
-/**
- * Mutates the record: `appendGapReversals`, then recomputes the closed weeks of the running cycle
- * in which a reversed category was over its limit, as a category correction does (spec 12 section
- * 3). The settled weeks of an ended cycle are not rewritten.
- */
-export function reverseGapAnswers(
-  record: SampleBudgetRecord,
-  options: RecomputeOptions,
-  at: Date,
-): void {
-  for (const { answer } of appendGapReversals(record, at)) {
-    const { cycle } = record;
-    if (cycle.state !== "running" || answer.cycleId !== cycle.id) continue;
-    const week = weekIndexIn(record, new Date(answer.occurredAt), options.timeZone);
-    const overLimit = record.overspends.some(
-      (o) => o.cycleId === cycle.id && o.weekIndex >= week && o.categoryId === answer.categoryId,
-    );
-    if (!overLimit) continue;
-    const weeks = recomputeClosedWeeks(record, week, options);
-    applyRecomputedWeeks(record, weeks, at, {
-      transactionId: answer.id,
-      fromCategoryId: answer.categoryId!,
-      toCategoryId: answer.categoryId!,
-    });
-  }
 }

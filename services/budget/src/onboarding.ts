@@ -31,7 +31,6 @@ import {
 } from "./account-changes";
 import { isGapSpend, type TransactionRecord } from "./transactions";
 import { applyDeadlineAllocation, awaitsCategory, canBeAllocated } from "./deadline-allocation";
-import { reverseGapAnswers } from "./gap-reversals";
 import { linkReversals, netHeldReversals, reevaluateReversals } from "./reversals";
 import { acceptsSettlement, unbookableReason, type AnomalyRecord } from "./unknown-spend";
 import type { DebtRecord } from "./debts";
@@ -43,7 +42,7 @@ import type {
   DeferredWeekClose,
   WeekCloseOutcome,
 } from "./overspend";
-import { applyRecomputedWeeks, type RecomputeOptions, type WeekRecompute } from "./over-limit";
+import type { WeekRecompute } from "./over-limit";
 import type { ExceptionClaim } from "./exceptions";
 import { sameReceipt, type HeldReceipt } from "./held-receipts";
 import type { AllocateSurplus, CycleCloseRecord, OverspendTerms, SurplusShares } from "./surplus";
@@ -52,6 +51,7 @@ import {
   applyLateSpend,
   type LateSpendOptions,
   bookToEndedCycle,
+  reverseGapAnswers,
   endedViewOf,
   isEndedCycle,
 } from "./late-spend";
@@ -475,10 +475,10 @@ export interface SampleBudgetStore {
   ): Promise<"recorded" | "duplicate" | "not_gap">;
   /**
    * Books a reversing entry, with an audit record, for every answered balance gap that receipts
-   * booked since explain, and recomputes the closed weeks of the running cycle it changes; one
-   * atomic step that changes nothing when repeated.
+   * booked since explain, and recomputes what that changes (see `reverseGapAnswers` in
+   * `late-spend`); one atomic step that changes nothing when repeated.
    */
-  reverseGapAnswers(userId: string, options: RecomputeOptions, at: Date): Promise<void>;
+  reverseGapAnswers(userId: string, options: LateSpendOptions, at: Date): Promise<void>;
   markTransactionAnnounced(userId: string, transactionId: string): Promise<void>;
   markIncomeAnnounced(userId: string, entryId: string): Promise<void>;
   /** Keeps a receipt leg until its pair arrives; the same `bankTransactionRef` is kept once. */
@@ -1259,7 +1259,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
       : ("not_late" as const);
   }
 
-  async reverseGapAnswers(userId: string, options: RecomputeOptions, at: Date) {
+  async reverseGapAnswers(userId: string, options: LateSpendOptions, at: Date) {
     const r = this.records.get(userId);
     if (r) reverseGapAnswers(r, options, at);
   }
@@ -1468,7 +1468,6 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
           },
         });
         linkReversals(r, r.transactions.at(-1)!, at);
-        if (late) reverseGapAnswers(r, late, at);
       };
       // A purchase of a week that already closed (the cycle still running) changes that week.
       const week = late ? weekIndexIn(r, new Date(txn.occurredAt), late.timeZone) : 0;
@@ -1696,8 +1695,43 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   ) {
     const r = this.records.get(userId);
     if (!r || r.cycle.id !== cycleId) return;
-    applyRecomputedWeeks(r, weeks, at, cause);
+    for (const w of weeks) {
+      if (!r.closedWeeks.some((c) => c.cycleId === cycleId && c.weekIndex === w.weekIndex)) {
+        continue;
+      }
+      r.overspends = r.overspends.filter(
+        (o) => !(o.cycleId === cycleId && o.weekIndex === w.weekIndex),
+      );
+      r.overspends.push(...w.outcome.overspends.map((o) => ({ ...o })));
+      if (w.weekIndex >= r.cycle.weeks) {
+        r.penaltyDebts = r.penaltyDebts.filter((d) => d.cycleId !== cycleId);
+        r.penaltyDebts.push(...w.outcome.debts.map((d) => ({ ...d })));
+      } else {
+        // Adjustments carry no cycle id; the category ids tell this cycle's from earlier ones.
+        const current = new Set(r.categories.map((c) => c.id));
+        r.limitAdjustments = r.limitAdjustments.filter(
+          (a) => a.weekIndex !== w.weekIndex + 1 || !current.has(a.categoryId),
+        );
+        r.limitAdjustments.push(...w.outcome.adjustments.map((a) => ({ ...a })));
+      }
+      r.audit.push({
+        at: at.toISOString(),
+        userId,
+        action: "overspend_recomputed",
+        detail: {
+          cycleId,
+          weekIndex: w.weekIndex,
+          ...cause,
+          excessBeforeVnd: w.excessBeforeVnd,
+          excessAfterVnd: w.excessAfterVnd,
+          deductionBeforeVnd: w.deductionBeforeVnd,
+          deductionAfterVnd: w.deductionAfterVnd,
+        },
+      });
+    }
   }
+
+  // Synchronous check-and-set: no await between the test and the write.
   async claimOverspends(userId: string, cycleId: string, weekIndex: number) {
     const r = this.records.get(userId);
     if (!r) return [];
