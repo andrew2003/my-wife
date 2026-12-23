@@ -91,5 +91,8 @@
   "monitor.urgent.late_start": "You have not started the focus session for your block {minutes} minutes after it began. Start it now and tell me what happened.",
   "monitor.urgent.camera_off": "Your camera is off or covered. Tell me what happened.",
   "monitor.urgent.no_face": "I have not seen your face for {seconds} seconds. Tell me what happened.",
-  "monitor.urgent.tab_away": "You were away from your focus window for {seconds} seconds or more. Tell me what happened."
+  "monitor.urgent.tab_away": "You were away from your focus window for {seconds} seconds or more. Tell me what happened.",
+  "rules.question.wake_late": "You did not check in for your wake-up on time on {date} at {time}. Tell me why on the fault card in the app.",
+  "rules.question.bedtime_missed": "You missed your bedtime on {date} at {time}. Tell me why on the fault card in the app.",
+  "rules.question.routine_missed": "You missed a routine on {date} at {time}. Tell me why on the fault card in the app."
 }

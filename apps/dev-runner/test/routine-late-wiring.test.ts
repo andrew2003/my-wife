@@ -70,6 +70,34 @@ describe("routine lateness in the dev runner", () => {
     ]);
   });
 
+  it("asks notify about a routine fault; without a linked chat it is not asked", async () => {
+    // Monday 09:00 in Asia/Ho_Chi_Minh, outside quiet hours.
+    const now = new Date("2026-12-07T02:00:00.000Z");
+    const faultStore = new InMemoryFaultStore();
+    runner = await startAll(config, {
+      ephemeralPorts: true,
+      rules: { now: () => now, faultStore },
+    });
+    await runner.publish({
+      id: "late-dinner",
+      type: "routine.late_detected",
+      userId: USER,
+      occurredAt: now.toISOString(),
+      schemaVersion: 1,
+      payload: {
+        routine: "meal",
+        faultType: "routine_missed",
+        occurredAt: new Date(now.getTime() - 60_000).toISOString(),
+        minutesLate: 1,
+      },
+    } as EventEnvelope);
+    await runner.runTrialJob(now);
+
+    const inbox = await send("GET", `${runner.urls.notify}/inbox?limit=20`);
+    expect(JSON.stringify(inbox)).toContain(`fault-question-${faultStore.list(USER)[0]!.id}`);
+    expect(faultStore.list(USER)[0]!.askedAt).toBeNull();
+  });
+
   it("does not count the seeded demo wake fault a second time", async () => {
     // Saturday 2026-11-28 09:35 local, the clock of the canvas.
     const now = new Date("2026-11-28T02:35:00.000Z");

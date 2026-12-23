@@ -225,9 +225,9 @@ export type FaultLedgerEntry = FaultEntry & {
   /** The user's fault settings in force at detection; every later scoring of the fault uses them. */
   settings?: FaultSettings;
   /**
-   * When the user was first asked; the silence limit counts from here. Null while the urgent
-   * message of a monitor fault has not been delivered: such a fault is never silent. For a routine
-   * fault it is when the routine was reported late. Absent on an entry stored before this was kept.
+   * When the question reached the user; the silence limit counts from here. Null while it has not
+   * been delivered (the urgent message of a monitor fault, the question about a routine fault):
+   * such a fault is never silent. Absent on an entry stored before this was kept.
    */
   askedAt?: string | null;
   /** The period evidence is compared with, when it is more than the instant of the fault. */
@@ -488,6 +488,16 @@ export class InMemoryFaultStore implements FaultStore {
   }
 }
 
+/** The faults of a missed routine: no urgent message asks about them, `rules` does (ADR 0148). */
+const ROUTINE_FAULT_TYPES: ReadonlySet<FaultType> = new Set([
+  "wake_late",
+  "bedtime_missed",
+  "routine_missed",
+]);
+
+/** What the question about a routine fault is made of. */
+export type FaultQuestion = Pick<FaultEntry, "id" | "type" | "occurredAt" | "faultDeadline">;
+
 export type FaultServiceDeps = {
   store: FaultStore;
   publish?: (event: EventEnvelope) => void | Promise<void>;
@@ -512,6 +522,12 @@ export type FaultServiceDeps = {
    */
   waiversConsumedUpTo?: (upTo: Date) => Promise<boolean>;
   onConsumptionCheckError?: (err: unknown) => void;
+  /**
+   * Asks the user for the reason of a routine fault. Resolves with the instant the chat took the
+   * question, or null while it has not. Absent, no routine fault is asked about or ever silent.
+   */
+  askReason?: (userId: string, question: FaultQuestion) => Promise<Date | null>;
+  onAskError?: (err: unknown) => void;
 };
 
 export type AnswerInput = {
@@ -779,6 +795,44 @@ export function createFaultService(deps: FaultServiceDeps) {
   }
 
   /**
+   * Asks about a pending routine fault nobody was asked about, until its deadline. The send is
+   * outside the user's queue, so a slow chat never holds up an answer.
+   */
+  async function askOne(userId: string, seen: FaultLedgerEntry, now: Date): Promise<void> {
+    if (!deps.askReason || !ROUTINE_FAULT_TYPES.has(seen.type)) return;
+    if (seen.status !== "pending_reason" || seen.askedAt !== null || pastDeadline(seen, now))
+      return;
+    // It may have been answered or waived since the job listed it.
+    const current = await deps.store.findBySignal(userId, seen.signalRef);
+    if (current?.status !== "pending_reason" || current.askedAt !== null) return;
+    let deliveredAt: Date | null;
+    try {
+      const { id, type, occurredAt, faultDeadline } = current;
+      deliveredAt = await deps.askReason(userId, { id, type, occurredAt, faultDeadline });
+    } catch (err) {
+      deps.onAskError?.(err);
+      return;
+    }
+    if (!deliveredAt) return;
+    const askedAt =
+      deliveredAt.getTime() > Date.parse(current.occurredAt)
+        ? deliveredAt.toISOString()
+        : current.occurredAt;
+    await oneAtATime(userId, async () => {
+      const f = await deps.store.findBySignal(userId, seen.signalRef);
+      if (f?.status !== "pending_reason" || f.askedAt !== null) return;
+      await deps.store.transition(
+        userId,
+        f.id,
+        [f.status],
+        f.status,
+        audit(f.id, "fault.question_delivered", now, { askedAt }),
+        { askedAt },
+      );
+    });
+  }
+
+  /**
    * A `pending_reason` fault left silent for `monitor.urgent_silent_fault_after_seconds` since the
    * question was delivered is recorded with full points, unless a reason is held for it: then the
    * reason is recorded instead. A question never delivered never times out.
@@ -911,7 +965,7 @@ export function createFaultService(deps: FaultServiceDeps) {
     extra: {
       evidenceSpan?: EvidenceSpan;
       auditDetail?: Record<string, unknown>;
-      /** When the user was asked; null until `urgent.sent` reports the delivery. */
+      /** When the user was asked; null until the question is delivered. */
       askedAt: string | null;
     },
   ): Promise<{ status: FaultLedgerEntry["status"]; duplicate: boolean }> {
@@ -1163,9 +1217,8 @@ export function createFaultService(deps: FaultServiceDeps) {
       return openFault({ ...event, type: "fault.detected", payload: detected }, now, {
         evidenceSpan,
         auditDetail: { routine: p.routine, minutesLate: p.minutesLate },
-        // A routine fault has no urgent message; nobody is asked before the fact.
-        askedAt:
-          Date.parse(event.occurredAt) > Date.parse(p.occurredAt) ? event.occurredAt : p.occurredAt,
+        // Being reported late is no question: the fault job asks (ADR 0148).
+        askedAt: null,
       });
     },
 
@@ -1343,7 +1396,7 @@ export function createFaultService(deps: FaultServiceDeps) {
     },
 
     /**
-     * The periodic job: a `pending_reason` fault left silent for
+     * The periodic job: asks about each routine fault not asked about yet; a `pending_reason` fault left silent for
      * `monitor.urgent_silent_fault_after_seconds` becomes `recorded` with full points, and a
      * pending or recorded fault past its deadline becomes `final`. A fault under review is
      * left to its review. Safe to run repeatedly.
@@ -1353,6 +1406,7 @@ export function createFaultService(deps: FaultServiceDeps) {
       let settled = 0;
       for (const userId of await deps.store.listUserIds()) {
         for (const f of await deps.store.list(userId)) {
+          await askOne(userId, f, now);
           if (await timeOutOne(userId, f, now)) timedOut++;
           if (await settleOne(userId, f, now)) settled++;
         }
