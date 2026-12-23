@@ -326,6 +326,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       case "reason.given":
         jobs.push(to("rules", () => post(`${urls.rules}/events/reason-given`, event, "rules")));
         break;
+      case "special_mode.started":
+        jobs.push(to("rules", () => post(`${urls.rules}/events/special-mode`, event, "rules")));
+        break;
       case "anomaly.resolved":
         jobs.push(to("notify", () => notifyApp?.onAnomalyResolved(event)));
         break;
@@ -384,10 +387,15 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           sendReply:
             opts.schedule?.sendReply ??
             ((userId, message) => wake.sendReply(userId, message).catch(() => undefined)),
-          // Only questions, focus sessions, reminders and the weekly review have a consumer here.
+          // Only questions, focus sessions, reminders, the weekly review and special modes have a
+          // consumer here.
           publish: async (event) => {
             await opts.schedule?.publish?.(event);
-            if (/^(ask|session)\.|^(routine\.reminder_due|review\.ready)$/.test(event.type)) {
+            if (
+              /^(ask|session)\.|^(routine\.reminder_due|review\.ready|special_mode\.started)$/.test(
+                event.type,
+              )
+            ) {
               await deliver(event);
             }
           },

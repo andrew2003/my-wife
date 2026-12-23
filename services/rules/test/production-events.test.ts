@@ -5,6 +5,7 @@ import { createApp } from "../src/app";
 import { createBudgetReaders, CycleNotFoundError } from "../src/budget-readers";
 import {
   CONSUMER_GROUPS,
+  specialModeDrainTarget,
   EVENT_ROUTES,
   deliverToRoutes,
   startRulesEventConsumers,
@@ -369,5 +370,48 @@ describe.skipIf(!url)("rules events from the bus (NATS JetStream)", () => {
     await consumers.stop();
     await app.close();
     expect(found).toBe(true);
+  });
+
+  it("delivers special_mode.started published by schedule while rules was down", async () => {
+    nats ??= await connectNats(url!, "rules-test-1081");
+    const at = "2026-11-26T03:00:00.000Z";
+    const app = await createApp(config, { now: () => new Date(at) });
+    await app.inject({
+      method: "POST",
+      url: "/events/fault-detected",
+      payload: detected(USER, "s1", 0),
+    });
+    const log = { warn: () => {}, error: () => {} };
+    await (await startRulesEventConsumers({ nats, prefix, app, log })).stop();
+    // `schedule` publishes on the core connection; the stream keeps it.
+    nats.publish(
+      subject(prefix, "special_mode.started"),
+      JSON.stringify(
+        envelope(
+          "special_mode.started",
+          {
+            periodId: "period-1",
+            kind: "travel",
+            from: "2026-11-26T00:00:00.000Z",
+            to: "2026-11-27T00:00:00.000Z",
+            retroactive: false,
+          },
+          at,
+        ),
+      ),
+    );
+    await nats.flush();
+    const drain = createDrainCheck(nats, [specialModeDrainTarget(prefix)]);
+    expect(await drain(new Date(Date.now() + 60_000))).toBe(false);
+    const consumers = await startRulesEventConsumers({ nats, prefix, app, log });
+    const first = async () =>
+      (await app.inject({ url: "/faults", headers: { "x-user-id": USER } })).json().data.faults[0];
+    const deadline = Date.now() + 8_000;
+    while ((await first()).status !== "final" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await consumers.stop();
+    expect(await first()).toMatchObject({ outcome: "waived_system", waiver: "special_mode" });
+    await app.close();
   });
 });

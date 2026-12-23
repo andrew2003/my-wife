@@ -244,6 +244,14 @@ it("special mode: a retroactive sick day waives the fault of that day", async ()
   const period = (await json(res)).data.period;
   expect(period.waivedFaults).toEqual([{ faultId: faultIds[2], reason: "special_mode" }]);
   expect(world.ofType("special_mode.started")).toHaveLength(1);
+  // `rules` waived its own fault too.
+  expect(world.ofType("fault.final").map((e) => e.payload)).toEqual([
+    expect.objectContaining({
+      faultId: faultIds[2],
+      outcome: "waived_system",
+      cause: "special_mode",
+    }),
+  ]);
 
   await world.clock.advanceBy(2 * HOUR);
   expect(world.ofType("special_mode.ended")).toHaveLength(1);
@@ -276,11 +284,15 @@ it("review: week 1 closes once and lists the faults that stand, then they are fi
 
   // At the deadline (the week close) the unanswered faults become final with their points.
   await world.clock.advanceBy(5 * MIN);
-  const finals = world.ofType("fault.final").map((e) => e.payload as { faultId: string });
-  expect(finals.map((f) => f.faultId)).toEqual(
-    expect.arrayContaining([faultIds[0]!, faultIds[1]!]),
+  const finals = world
+    .ofType("fault.final")
+    .map((e) => e.payload as { faultId: string; outcome: string });
+  expect(finals.map((f) => [f.faultId, f.outcome])).toEqual(
+    expect.arrayContaining([
+      [faultIds[0]!, "kept"],
+      [faultIds[1]!, "kept"],
+    ]),
   );
-  expect(world.ofType("fault.final")[0]!.payload).toMatchObject({ outcome: "kept" });
 });
 
 it("tapering: clean weeks propose a lower level and the user accepts", async () => {

@@ -114,4 +114,45 @@ describe("cycle and fault events in the dev runner", () => {
       { type: "camera_off", status: "recorded", reasonRef: ticketId },
     ]);
   });
+
+  it("waives a fault in rules when schedule activates a retroactive sick day", async () => {
+    const delivered: string[] = [];
+    const now = () => new Date("2026-12-12T02:00:00.000Z");
+    runner = await startAll(config, {
+      ephemeralPorts: true,
+      schedule: { now },
+      rules: { now },
+      onDelivered: (service, e) => void delivered.push(`${service}:${e.type}`),
+    });
+    await runner.publish(
+      envelope("fault.detected", "66666666-6666-4666-8666-666666666666", {
+        signalRef: "sig-sick",
+        type: "camera_off",
+        occurredAt: "2026-12-11T05:00:00.000Z",
+        reason: "none",
+        reasonRef: null,
+        reasonKind: null,
+        overlapsOutage: false,
+      }),
+    );
+    const json = { "content-type": "application/json", "x-user-id": USER };
+    const res = await fetch(`${runner.urls.schedule}/special-modes`, {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({
+        kind: "sick",
+        fromDay: "2026-12-11",
+        toDay: "2026-12-11",
+        reason: "fever",
+      }),
+    });
+    expect(res.status).toBe(201);
+    expect(delivered).toContain("rules:special_mode.started");
+    const faults = (await (
+      await fetch(`${runner.urls.rules}/faults`, { headers: json })
+    ).json()) as { data: { faults: unknown[] } };
+    expect(faults.data.faults).toMatchObject([
+      { status: "final", outcome: "waived_system", waiver: "special_mode" },
+    ]);
+  });
 });

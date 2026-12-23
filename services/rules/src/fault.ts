@@ -72,6 +72,18 @@ export function findCoveringIncident(
   );
 }
 
+/** A sick, travel or holiday period as `special_mode.started` announces it. */
+export type SpecialPeriod = { id: string; from: string; to: string };
+
+/** Pure: the first period whose window holds `occurredAt`; `from` is inclusive, `to` exclusive. */
+export function findCoveringSpecialPeriod(
+  occurredAt: string,
+  periods: readonly SpecialPeriod[],
+): SpecialPeriod | undefined {
+  const t = Date.parse(occurredAt);
+  return periods.find((p) => t >= Date.parse(p.from) && t < Date.parse(p.to));
+}
+
 export type WaivedFaultReport = {
   items: { faultId: string; type: FaultType; occurredAt: string; points: number; cause: string }[];
   totalPointsWaived: number;
@@ -293,6 +305,9 @@ export interface FaultStore {
   saveIncident(incident: IncidentWindow): Awaitable<void>;
   findIncident(id: string): Awaitable<IncidentWindow | undefined>;
   listIncidents(): Awaitable<readonly IncidentWindow[]>;
+  /** A user's special-mode period; a repeat of the same id changes nothing. */
+  saveSpecialPeriod(userId: string, period: SpecialPeriod): Awaitable<void>;
+  listSpecialPeriods(userId: string): Awaitable<readonly SpecialPeriod[]>;
 }
 
 /** Append-only: entries are frozen and the store has no update or delete. */
@@ -303,6 +318,16 @@ export class InMemoryFaultStore implements FaultStore {
   private readonly byRecency = new Map<string, Stored[]>();
   private readonly reasons = new Map<string, HeldReason>();
   private readonly incidents = new Map<string, IncidentWindow>();
+  private readonly specialPeriods = new Map<string, SpecialPeriod[]>();
+
+  saveSpecialPeriod(userId: string, period: SpecialPeriod) {
+    const list = this.specialPeriods.get(userId) ?? [];
+    if (list.some((p) => p.id === period.id)) return;
+    this.specialPeriods.set(userId, [...list, Object.freeze(period)]);
+  }
+  listSpecialPeriods(userId: string) {
+    return this.specialPeriods.get(userId) ?? [];
+  }
 
   saveIncident(incident: IncidentWindow) {
     this.incidents.set(incident.id, incident);
@@ -706,6 +731,32 @@ export function createFaultService(deps: FaultServiceDeps) {
   }
 
   /**
+   * Makes one open fault `final` and `waived_system`; undefined when it is final already. The
+   * points it would have had stay on the entry for the weekly report. No waiver card is used.
+   * The caller holds the user's queue.
+   */
+  async function writeWaiver(
+    userId: string,
+    signalRef: string,
+    settings: FaultSettings,
+    waiver: { waiver: "admin_incident" | "special_mode"; systemCause: string },
+    detail: Record<string, unknown>,
+    now: Date,
+  ): Promise<FaultLedgerEntry | undefined> {
+    const f = await deps.store.findBySignal(userId, signalRef);
+    if (!f || f.status === "final") return undefined;
+    const points = f.status === "recorded" ? f.points : fullPoints(f, settings);
+    return deps.store.transition(
+      userId,
+      f.id,
+      ["pending_reason", "recorded", "under_review"],
+      "final",
+      audit(f.id, "fault.waived_system", now, { ...detail, from: f.status, points }),
+      { outcome: "waived_system", ...waiver, points },
+    );
+  }
+
+  /**
    * Waives the user's open faults (pending, recorded or under review) that fall in the
    * incident window. Only a move to `final` is allowed, so a repeat finds nothing to do.
    */
@@ -721,30 +772,16 @@ export function createFaultService(deps: FaultServiceDeps) {
       if (!findCoveringIncident(seen.occurredAt, userId, [incident])) continue;
       const settings = await settingsFor(userId, seen);
       if (!(settings.incidentWaiver ?? DEFAULT_FAULT_SETTINGS.incidentWaiver)) continue;
-      const moved = await oneAtATime(userId, async () => {
-        const f = await deps.store.findBySignal(userId, seen.signalRef);
-        if (!f || f.status === "final") return undefined;
-        // The points the fault would have had stay on the entry for the weekly report.
-        const points = f.status === "recorded" ? f.points : fullPoints(f, settings);
-        return deps.store.transition(
+      const moved = await oneAtATime(userId, () =>
+        writeWaiver(
           userId,
-          f.id,
-          ["pending_reason", "recorded", "under_review"],
-          "final",
-          audit(f.id, "fault.waived_system", now, {
-            sourceEventId,
-            incidentId: incident.id,
-            from: f.status,
-            points,
-          }),
-          {
-            outcome: "waived_system",
-            waiver: "admin_incident",
-            systemCause: `incident:${incident.id}`,
-            points,
-          },
-        );
-      });
+          seen.signalRef,
+          settings,
+          { waiver: "admin_incident", systemCause: `incident:${incident.id}` },
+          { sourceEventId, incidentId: incident.id },
+          now,
+        ),
+      );
       if (!moved) continue;
       waived++;
       await emitNow(userId, `fault-final-${moved.id}`, "fault.final", moved, now);
@@ -819,7 +856,11 @@ export function createFaultService(deps: FaultServiceDeps) {
         !p.overlapsOutage && (settings.incidentWaiver ?? DEFAULT_FAULT_SETTINGS.incidentWaiver)
           ? findCoveringIncident(p.occurredAt, userId, await allIncidents(userId))
           : undefined;
-      const waived = p.overlapsOutage || incident !== undefined;
+      const period =
+        p.overlapsOutage || incident !== undefined
+          ? undefined
+          : findCoveringSpecialPeriod(p.occurredAt, await deps.store.listSpecialPeriods(userId));
+      const waived = p.overlapsOutage || incident !== undefined || period !== undefined;
       const status: FaultLedgerEntry["status"] = waived
         ? "final"
         : p.reason === "given"
@@ -843,8 +884,20 @@ export function createFaultService(deps: FaultServiceDeps) {
         status,
         outcome: waived ? "waived_system" : null,
         faultDeadline,
-        waiver: !waived ? null : incident ? "admin_incident" : "heartbeat_gap_outage",
-        systemCause: !waived ? null : incident ? `incident:${incident.id}` : "overlaps_outage",
+        waiver: !waived
+          ? null
+          : incident
+            ? "admin_incident"
+            : period
+              ? "special_mode"
+              : "heartbeat_gap_outage",
+        systemCause: !waived
+          ? null
+          : incident
+            ? `incident:${incident.id}`
+            : period
+              ? `special_mode:${period.id}`
+              : "overlaps_outage",
         ...(p.sessionId !== undefined ? { sessionId: p.sessionId } : {}),
         block: p.block ? blockFacts(p.block) : null,
         weekFirstDay: await weekFirstDayOf(userId, occurredAt),
@@ -861,6 +914,7 @@ export function createFaultService(deps: FaultServiceDeps) {
         weightSnapshot,
         points: entry.points,
         incidentId: incident?.id ?? null,
+        ...(period ? { periodId: period.id } : {}),
         faultDeadline,
         ...extra.auditDetail,
       });
@@ -892,6 +946,38 @@ export function createFaultService(deps: FaultServiceDeps) {
       let waived = 0;
       for (const userId of users) waived += await waiveOverlapping(userId, incident, event.id, now);
       return { waived };
+    },
+
+    /**
+     * Consumes `special_mode.started`, also for a retroactive period. Remembers the window (so
+     * faults detected later inside it are waived at detection) and waives the user's open faults
+     * in it; a final fault is never changed. Idempotent: a redelivery changes nothing.
+     */
+    async onSpecialModeStarted(event: EventEnvelope, now: Date): Promise<{ waived: number }> {
+      const { userId } = event;
+      const p = event.payload as EventPayload<"special_mode.started">;
+      const period: SpecialPeriod = { id: p.periodId, from: p.from, to: p.to };
+      // One step in the user's queue: a fault being opened is either listed here or sees the period.
+      const moved = await oneAtATime(userId, async () => {
+        await deps.store.saveSpecialPeriod(userId, period);
+        const changed: FaultLedgerEntry[] = [];
+        for (const seen of await deps.store.list(userId)) {
+          if (seen.status === "final") continue;
+          if (!findCoveringSpecialPeriod(seen.occurredAt, [period])) continue;
+          const f = await writeWaiver(
+            userId,
+            seen.signalRef,
+            await settingsFor(userId, seen),
+            { waiver: "special_mode", systemCause: `special_mode:${period.id}` },
+            { sourceEventId: event.id, periodId: period.id, cause: "special_mode" },
+            now,
+          );
+          if (f) changed.push(f);
+        }
+        return changed;
+      });
+      for (const f of moved) await emitNow(userId, `fault-final-${f.id}`, "fault.final", f, now);
+      return { waived: moved.length };
     },
 
     /**

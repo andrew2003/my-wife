@@ -14,6 +14,7 @@ import {
   type HeldReason,
   type IncidentWindow,
   type OwedFaultEvent,
+  type SpecialPeriod,
 } from "./fault";
 import { createScope, type Tx } from "./drizzle-scope";
 import { migrate } from "./migrate";
@@ -51,6 +52,12 @@ const heldReason = schema.table("held_reason", {
 const incident = schema.table("incident", {
   id: text("id").notNull(),
   window: jsonb("incident_window").$type<IncidentWindow>().notNull(),
+});
+
+const specialPeriod = schema.table("special_period", {
+  userId: text("user_id").notNull(),
+  id: text("id").notNull(),
+  period: jsonb("period").$type<SpecialPeriod>().notNull(),
 });
 
 export function createDrizzleFaultStore(db: NodePgDatabase): FaultStore {
@@ -226,6 +233,18 @@ export function createDrizzleFaultStore(db: NodePgDatabase): FaultStore {
 
     listIncidents: () =>
       asJob("rules", async (tx) => (await tx.select().from(incident)).map((r) => r.window)),
+
+    async saveSpecialPeriod(userId, period) {
+      await asUser(userId, (tx) =>
+        tx.insert(specialPeriod).values({ userId, id: period.id, period }).onConflictDoNothing(),
+      );
+    },
+
+    listSpecialPeriods: (userId) =>
+      asUser(userId, async (tx) => {
+        const rows = await tx.select().from(specialPeriod).where(eq(specialPeriod.userId, userId));
+        return rows.map((r) => r.period);
+      }),
 
     audit: (userId) =>
       asUser(userId, async (tx) => {

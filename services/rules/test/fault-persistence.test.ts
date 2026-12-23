@@ -5,7 +5,7 @@ import { createDb } from "@my-wife/service-kit";
 import { createApp } from "../src/app";
 import { openFaultStore } from "../src/drizzle-faults";
 import { DEFAULT_FAULT_SETTINGS, type FaultSettings } from "../src/fault";
-import { config, detected, given, HOUR, MIN, T0 } from "./fault-fixtures";
+import { config, detected, given, HOUR, iso, MIN, T0 } from "./fault-fixtures";
 
 const url = process.env.DATABASE_URL;
 
@@ -165,6 +165,39 @@ describe.skipIf(!url)("fault ledger (PostgreSQL)", () => {
     expect(rest.faults.map((f: { signalRef: string }) => f.signalRef)).toEqual(["a"]);
     expect(rest.nextCursor).toBeNull();
     await app.stop();
+  });
+
+  it("keeps a special-mode period across a restart and waives later faults", async () => {
+    const user = `special-${run}`;
+    const started = {
+      id: `special-mode-started-${user}`,
+      type: "special_mode.started",
+      userId: user,
+      occurredAt: T0.toISOString(),
+      schemaVersion: 1,
+      payload: {
+        periodId: `period-${run}`,
+        kind: "sick",
+        from: iso(-HOUR),
+        to: iso(HOUR),
+        retroactive: false,
+      },
+    };
+    const first = await boot();
+    await first.post("/events/fault-detected", detected(user, "s1"));
+    expect(await first.post("/events/special-mode", started)).toEqual({ waived: 1 });
+    await first.stop();
+
+    const second = await boot();
+    expect(await second.post("/events/special-mode", started)).toEqual({ waived: 0 });
+    await second.post("/events/fault-detected", detected(user, "s2", MIN));
+    expect((await second.faults(user)).faults).toMatchObject([
+      { signalRef: "s2", outcome: "waived_system", waiver: "special_mode" },
+      { signalRef: "s1", outcome: "waived_system", waiver: "special_mode" },
+    ]);
+    expect(await second.store.listSpecialPeriods(user)).toHaveLength(1);
+    expect(await second.store.listSpecialPeriods(`other-${run}`)).toEqual([]);
+    await second.stop();
   });
 
   it("lets the service role see only one user and never rewrite the audit trail", async () => {
