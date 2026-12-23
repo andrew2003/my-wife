@@ -1056,14 +1056,6 @@ const WEB_ROUTES: WebRoute[] = [
     ],
   },
   // monitor
-  r("POST", "/api/monitor/sessions/start", "monitor", MonitorStartSessionResponseSchema, {
-    sessionId: "ms1",
-    startedAt: "2026-11-28T02:00:00.000Z",
-  }),
-  r("POST", "/api/monitor/sessions/:id/end", "monitor", MonitorEndSessionResponseSchema, {
-    sessionId: "ms1",
-    endedAt: "2026-11-28T02:25:00.000Z",
-  }),
   r("GET", "/api/monitor/sessions/:id/summary", "monitor", SessionSummaryResponseSchema, {
     sessionId: "ms1",
     distractionCount: 1,
@@ -1960,6 +1952,22 @@ const WEB_ROUTES: WebRoute[] = [
 ];
 
 /**
+ * Routes of the web data map that only services call: the gateway answers 404 (#1493), so they are
+ * checked against monitor directly. monitor/test/focus-route-schemas.test.ts validates its real
+ * responses against the same schemas.
+ */
+const MONITOR_SERVICE_ROUTES: WebRoute[] = [
+  r("POST", "/api/monitor/sessions/start", "monitor", MonitorStartSessionResponseSchema, {
+    sessionId: "ms1",
+    startedAt: "2026-11-28T02:00:00.000Z",
+  }),
+  r("POST", "/api/monitor/sessions/:id/end", "monitor", MonitorEndSessionResponseSchema, {
+    sessionId: "ms1",
+    endedAt: "2026-11-28T02:25:00.000Z",
+  }),
+];
+
+/**
  * Routes that do not work yet. The key is `METHOD path`; the value names the backend gap in
  * docs/web-data-map.md ("Backend gaps") that will add it. ADR 0041 describes the rule: a gap
  * that starts to exist fails the test until it is removed here, so this table only shrinks.
@@ -2177,6 +2185,18 @@ describe("web route contract (docs/web-data-map.md)", () => {
     expect(upstreamQuery).toBe(path.slice(path.indexOf("?")));
   });
 
+  it.each(MONITOR_SERVICE_ROUTES.map((route) => [keyOf(route), route] as const))(
+    "service-only route exists on monitor and not at the gateway: %s",
+    async (name, route) => {
+      const upstreamPath = sample(route.path).replace(/^\/api\/monitor/, "");
+      expect(serves("monitor", route.method, upstreamPath), name).toBe(true);
+      expect(route.schema!.safeParse({ ok: true, data: route.fixture }).success, name).toBe(true);
+      const { res, service } = await probe(route);
+      expect(res.statusCode, name).toBe(404);
+      expect(service, name).toBeUndefined();
+    },
+  );
+
   it.each(Object.entries(KNOWN_GAPS))("known gap still missing: %s (%s)", async (name, gap) => {
     const route = WEB_ROUTES.find((candidate) => keyOf(candidate) === name);
     expect(route, `KNOWN_GAPS lists ${name}, which is not in WEB_ROUTES`).toBeDefined();
@@ -2204,7 +2224,9 @@ describe("web route contract (docs/web-data-map.md)", () => {
 
   it("lists every route and path named in docs/web-data-map.md", () => {
     const doc = readFileSync(join(__dirname, "..", "..", "..", "docs", "web-data-map.md"), "utf8");
-    const known = new Set(WEB_ROUTES.map((route) => canonical(route.path)));
+    const known = new Set(
+      [...WEB_ROUTES, ...MONITOR_SERVICE_ROUTES].map((route) => canonical(route.path)),
+    );
     const missing = new Set<string>();
     for (const m of doc.matchAll(/`([^`]*\/api\/[^`]*)`/g)) {
       for (const part of (m[1] as string).split(/[\s,]+/)) {
