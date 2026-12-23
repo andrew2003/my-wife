@@ -408,8 +408,8 @@ describe("channel_unhealthy: the chat bot", () => {
     await app.onScheduleNotice(lunch("r1"));
     await clock.advanceBy(60_000);
     await app.runNoticeRetries();
-    // Both tries reached the chat.
-    expect(state.sent).toHaveLength(2);
+    // The chat took it, so there is no second try.
+    expect(state.sent).toHaveLength(1);
     expect(await of("channel_unhealthy")).toEqual([]);
   });
 

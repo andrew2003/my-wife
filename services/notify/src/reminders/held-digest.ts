@@ -94,13 +94,28 @@ function chunksOf(lines: { id: string; line: string }[], limit: number) {
 export function createHeldDigest(deps: HeldDigestDeps) {
   const failures = new Map<string, { attempts: number; nextAt: number }>();
 
+  /** Messages per user that the chat took and whose record is still to be written. */
+  const taken = new Map<string, Set<string>>();
+
   async function digested(userId: string, ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     await deps.markDigested(userId, ids);
     await deps.held.remove(userId, ids);
   }
 
+  /** Never throws: a failed write is tried again on the next run, without sending again. */
+  async function recordTaken(userId: string): Promise<void> {
+    const ids = [...(taken.get(userId) ?? [])];
+    try {
+      await digested(userId, ids);
+      taken.delete(userId);
+    } catch (err) {
+      deps.log.warn({ err }, "could not record a sent digest of held messages");
+    }
+  }
+
   async function send(userId: string): Promise<void> {
+    await recordTaken(userId);
     const settings = await deps.settings(userId);
     const now = deps.now();
     if (isInQuietHours(now, settings.quietHours, settings.timeZone)) return;
@@ -109,6 +124,7 @@ export function createHeldDigest(deps: HeldDigestDeps) {
 
     const due: (HeldMessage & { kind: DigestKind })[] = [];
     for (const held of await deps.held.list(userId)) {
+      if (taken.get(userId)?.has(held.message.id)) continue;
       const kind = digestDue(new Date(held.since), now, settings);
       if (kind) due.push({ ...held, kind });
     }
@@ -140,8 +156,11 @@ export function createHeldDigest(deps: HeldDigestDeps) {
           isWakeUp: false,
           createdAt: now.toISOString(),
         });
-        await digested(userId, chunk.ids);
-        for (const id of chunk.ids) unsent.delete(id);
+        for (const id of chunk.ids) {
+          unsent.delete(id);
+          taken.set(userId, (taken.get(userId) ?? new Set()).add(id));
+        }
+        await recordTaken(userId);
       }
     } catch (err) {
       deps.log.warn({ err }, "could not send the digest of held messages");
