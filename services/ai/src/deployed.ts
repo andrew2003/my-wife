@@ -5,7 +5,7 @@ import { subject } from "@my-wife/service-kit";
 import { createApp, type AiDeps } from "./app";
 import { pickFallbackModel } from "./keys";
 import { createEvidenceConsentReader } from "./evidence";
-import { createKeyedProvider } from "./llm";
+import { createKeyedProvider, createProvider, type LlmProvider } from "./llm";
 import { createSettingsReader } from "./settings";
 import { createWakeConsentReader } from "./wake/consent-reader";
 import { ProviderVisionModel, visionTarget } from "./wake/provider-vision-model";
@@ -21,6 +21,17 @@ export type DeployedDeps = Omit<AiDeps, "nats"> & {
   fetchFn?: typeof fetch;
   sweepIntervalMs?: number;
 };
+
+/**
+ * The provider of the deployed mail template reader. The fake provider costs nothing, so its
+ * estimated tokens do not count towards the user's day; any other provider is metered and capped.
+ */
+export function createTemplateReadProvider(
+  app: { meterProvider: (inner: LlmProvider) => LlmProvider },
+  provider: LlmProvider = createProvider(),
+): LlmProvider {
+  return provider.id === "fake" ? provider : app.meterProvider(provider);
+}
 
 /**
  * The app of the container entry point: `createApp` with the user's own model for chat and wake

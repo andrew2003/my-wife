@@ -4,6 +4,7 @@ import { createApp } from "../src/index";
 import { InMemoryConversationStore } from "../src/conversation";
 import { ProviderEvidenceReadModel } from "../src/evidence/provider-read-model";
 import { createHttpProvider, FakeLlmProvider } from "../src/llm";
+import { createTemplateReadProvider } from "../src/deployed";
 import { TemplateReadService } from "../src/template";
 import { ProviderVisionModel } from "../src/wake/provider-vision-model";
 
@@ -46,7 +47,24 @@ function model(reply: string, tokens: number) {
   return { fetchFn, calls };
 }
 
-async function setup(o: { tokens?: number; settings?: Record<string, unknown> } = {}) {
+const fault = (id: string, status = "pending_reason", type = "late_start") => ({
+  id,
+  type,
+  status,
+  outcome: null,
+  points: 3,
+  occurredAt: "2026-11-28T08:00:00Z",
+  systemCause: null,
+});
+
+async function setup(
+  o: {
+    tokens?: number;
+    settings?: Record<string, unknown>;
+    faults?: () => Promise<ReturnType<typeof fault>[]>;
+    readsOverCap?: number;
+  } = {},
+) {
   let now = new Date("2026-11-28T10:00:00Z");
   const provider = new FakeLlmProvider({
     reply: () => ({ text: "good day", toolCalls: [], usage: { totalTokens: o.tokens ?? 150 } }),
@@ -71,6 +89,8 @@ async function setup(o: { tokens?: number; settings?: Record<string, unknown> } 
     recordThreadEntry: async () => {},
     conversationStore: conversations,
     now: () => now,
+    latestFaults: o.faults ?? (async () => [fault("f1")]),
+    ...(o.readsOverCap ? { evidenceLimits: { readsOverCapPerFault: o.readsOverCap } } : {}),
     faultSource: {
       get: async () => ({
         id: "f1",
@@ -172,11 +192,80 @@ describe("over the daily cap", () => {
     expect((await t.photo(challengeId)).data.grade).toBe("pass");
   });
 
-  it("still reads an evidence file", async () => {
+  it("still reads an evidence file for an open fault", async () => {
     const t = await setup();
     await t.chat();
     expect((await t.evidence()).ok).toBe(true);
     expect(t.reading.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["no fault", []],
+    ["only a final fault", [fault("f1", "final")]],
+    ["only an open fault of another type", [fault("f1", "pending_reason", "no_face")]],
+  ])("makes no paid evidence read with %s", async (_name, faults) => {
+    const t = await setup({ faults: async () => faults });
+    await t.chat();
+    expect(await t.evidence()).toEqual({ ok: false, error: "token_cap" });
+    expect(t.reading.calls).toHaveLength(0);
+    expect(capEvents(t.events)).toHaveLength(1);
+  });
+
+  it("makes no paid evidence read when the faults cannot be asked", async () => {
+    const t = await setup({
+      faults: async () => {
+        throw new Error("rules down");
+      },
+    });
+    await t.chat();
+    expect((await t.evidence()).error).toBe("token_cap");
+    expect(t.reading.calls).toHaveLength(0);
+  });
+
+  it.each([
+    ["the default of 5", undefined, 1, 5],
+    ["the configured number", 2, 1, 2],
+    ["the number for each open fault", 2, 3, 6],
+  ])("limits the reads to %s", async (_name, readsOverCap, open, allowed) => {
+    const faults = Array.from({ length: open }, (_, i) => fault(`f${i}`, "under_review"));
+    const t = await setup({ readsOverCap, faults: async () => faults });
+    await t.chat();
+    const results = await Promise.all(Array.from({ length: allowed + 2 }, () => t.evidence()));
+    expect(results.filter((r) => r.ok)).toHaveLength(allowed);
+    expect(t.reading.calls).toHaveLength(allowed);
+  });
+
+  it("does not use up the reads of a fault while under the cap", async () => {
+    const t = await setup({ readsOverCap: 1, settings: { "ai.daily_token_cap": 200 } });
+    expect((await t.evidence()).ok).toBe(true); // 150 used
+    expect((await t.evidence()).ok).toBe(true); // 300 used
+    expect((await t.evidence()).ok).toBe(true);
+    expect((await t.evidence()).ok).toBe(false);
+  });
+
+  it("counts no tokens for the deployed template reader on the fake provider", async () => {
+    const t = await setup();
+    const results: unknown[] = [];
+    const service = new TemplateReadService({
+      provider: createTemplateReadProvider(t.app),
+      fetchEmail: async () => ({ sender: "a@b.c", subject: "s", body: "b".repeat(4000) }),
+      publish: async (e) => void results.push(e.payload),
+    });
+    await service.read("u1", { receiptId: "r1", templateFingerprint: "f" });
+    expect(results).toHaveLength(1);
+    expect(isCapReply(await t.chat())).toBe(false);
+  });
+
+  it("counts the tokens of a template read on a paid provider", async () => {
+    const t = await setup();
+    const paid = { id: "anthropic", complete: t.provider.complete.bind(t.provider) };
+    await createTemplateReadProvider(t.app, paid).complete({
+      userId: "u1",
+      system: "s",
+      userText: "u",
+      locale: "en",
+    });
+    expect(isCapReply(await t.chat())).toBe(true);
   });
 
   it("reads no mail template and reports no fields", async () => {

@@ -24,3 +24,9 @@ export {
   type ProviderEvidenceReadModelOptions,
 } from "./provider-read-model";
 export { createEvidenceConsentReader, createEvidenceProductionDeps } from "./production";
+export {
+  createEvidenceReadGate,
+  DEFAULT_EVIDENCE_LIMITS,
+  loadEvidenceLimits,
+  type EvidenceLimits,
+} from "./over-cap-reads";

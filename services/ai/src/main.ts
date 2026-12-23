@@ -1,11 +1,10 @@
 import { loadConfig, servicePort } from "@my-wife/config";
 import { connectNats, subject } from "@my-wife/service-kit";
 import { createEvidenceProductionDeps } from "./evidence";
-import { createDeployedApp } from "./deployed";
+import { createDeployedApp, createTemplateReadProvider } from "./deployed";
 import { createModelCheck } from "./handover";
 import { SERVICE_NAME } from "./app";
 import { openKeyStore } from "./keys";
-import { createProvider } from "./llm";
 import { createSettingsReader } from "./settings";
 import { createEmailFetcher, runTemplateReadConsumer, TemplateReadService } from "./template";
 
@@ -41,7 +40,7 @@ void runTemplateReadConsumer({
   nats,
   prefix: config.natsSubjectPrefix,
   service: new TemplateReadService({
-    provider: app.meterProvider(createProvider()),
+    provider: createTemplateReadProvider(app),
     fetchEmail: createEmailFetcher(
       process.env.INGEST_URL ?? `http://localhost:${servicePort("ingest")}`,
     ),
