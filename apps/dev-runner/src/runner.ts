@@ -8,7 +8,12 @@ import {
   type ServiceName,
 } from "@my-wife/contracts";
 import type { CreateApp, ServiceDeps } from "@my-wife/service-kit";
-import { createApp as ai, createModelCheck } from "@my-wife/ai";
+import {
+  createApp as ai,
+  createEvidenceConsentReader,
+  createModelCheck,
+  createWakeConsentReader as createAiWakeConsentReader,
+} from "@my-wife/ai";
 import {
   createApp as budget,
   createReceiptReader,
@@ -579,6 +584,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
             rulesUrl: () => urls.rules,
             readSettings: opts.ai?.readSettings ?? createSettingsReader(() => urls.identity),
           }),
+          // ai asks identity before it reads a photo or an evidence file; the URL is read per
+          // request.
+          hasWakePhotoConsent: (userId: string) => createAiWakeConsentReader(urls.identity)(userId),
+          hasEvidenceConsent: (userId: string) =>
+            createEvidenceConsentReader(urls.identity)(userId),
           ...deps,
         } as ServiceDeps;
       }

@@ -4,7 +4,10 @@ import { EVENT_SCHEMA_VERSION } from "@my-wife/contracts";
 import { subject } from "@my-wife/service-kit";
 import { createApp, type AiDeps } from "./app";
 import { createEvidenceConsentReader } from "./evidence";
+import { createKeyedProvider } from "./llm";
+import { createSettingsReader } from "./settings";
 import { createWakeConsentReader } from "./wake/consent-reader";
+import { ProviderVisionModel, visionTarget } from "./wake/provider-vision-model";
 import { startWakePrivacy, type EventSource } from "./wake/privacy-wiring";
 
 /** One minute: far below any retention time, which is set in hours. */
@@ -19,13 +22,31 @@ export type DeployedDeps = Omit<AiDeps, "nats"> & {
 };
 
 /**
- * The app of the container entry point: `createApp` plus what keeps wake photos and evidence files
- * private: the real consent checks and the deletion of wake photos on events and on time. Everything stops with `app.close()`.
+ * The app of the container entry point: `createApp` with the user's own model for chat and wake
+ * photos, plus what keeps wake photos and evidence files private: the real consent checks and the
+ * deletion of wake photos on events and on time. Everything stops with `app.close()`.
  */
 export async function createDeployedApp(config: AppConfig, deps: DeployedDeps) {
   const { identityUrl, fetchFn, sweepIntervalMs = SWEEP_INTERVAL_MS, ...rest } = deps;
+  const vision = {
+    resolveKey: (userId: string) => app.llmKeys.resolve(userId, "primary"),
+    listModels: async (userId: string) => (await app.llmKeys.models(userId)).models,
+    fetchFn,
+  };
   const app = await createApp(config, {
     ...rest,
+    provider:
+      rest.provider ??
+      createKeyedProvider({
+        resolveKey: vision.resolveKey,
+        readSettings: rest.readSettings ?? createSettingsReader(identityUrl),
+        fetchFn,
+      }),
+    visionModel: rest.visionModel ?? new ProviderVisionModel(vision),
+    // Without a model that can look at a photo the wake check-in is a button, not a photo.
+    hasVisionModel:
+      rest.hasVisionModel ??
+      (async (userId) => (await visionTarget(vision, userId).catch(() => null)) !== null),
     publish: async (event) => {
       if (event.name !== "ai.photo_graded" || !event.userId || !deps.nats.publish) {
         return rest.publish?.(event);

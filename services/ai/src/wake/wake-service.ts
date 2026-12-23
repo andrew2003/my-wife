@@ -146,7 +146,12 @@ export class WakeService {
       if (now.getTime() > challenge.expiresAt.getTime()) throw new WakeError("expired");
       let grade: PhotoGrade;
       try {
-        grade = await this.o.vision.grade({ image, challengeKey: challenge.messageKey });
+        grade = await this.o.vision.grade({
+          userId,
+          image,
+          challengeKey: challenge.messageKey,
+          params: challenge.params,
+        });
       } catch {
         // The error text could carry request data; log only the fact.
         this.o.warn?.({ challengeId }, "wake photo grading failed");

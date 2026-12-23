@@ -1,6 +1,7 @@
+import { postModel } from "./post-model";
 import type { LlmProvider, LlmRequest } from "./provider";
 
-/** A model that does not answer within this counts as unreachable. */
+/** Time limit of a call when the caller names none. */
 const CALL_TIMEOUT_MS = 30_000;
 /** Upper bound of one answer; the Anthropic API requires the field. */
 const MAX_ANSWER_TOKENS = 1024;
@@ -68,20 +69,24 @@ const SPECS: Record<string, Spec> = {
  * One text answer from the user's provider over `fetch`. It offers no tools. Errors carry the
  * status only, never the key or the reply body.
  */
-export function createHttpProvider(target: Model, fetchFn: typeof fetch = fetch): LlmProvider {
+export function createHttpProvider(
+  target: Model,
+  fetchFn: typeof fetch = fetch,
+  options: { timeoutMs?: number; backoffMs?: number } = {},
+): LlmProvider {
   return {
     id: target.provider,
     async complete(request) {
       const spec = SPECS[target.provider];
       if (!spec) throw new Error("provider_unsupported");
-      const res = await fetchFn(spec.url(target.model), {
-        method: "POST",
-        headers: { "content-type": "application/json", ...spec.headers(target.apiKey) },
-        body: JSON.stringify(spec.body(target.model, request)),
-        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      const reply = await postModel(fetchFn, {
+        url: spec.url(target.model),
+        headers: spec.headers(target.apiKey),
+        body: spec.body(target.model, request),
+        timeoutMs: options.timeoutMs ?? CALL_TIMEOUT_MS,
+        backoffMs: options.backoffMs,
       });
-      if (!res.ok) throw new Error(`llm_call_failed_${res.status}`);
-      return { text: spec.text(await res.json()), toolCalls: [] };
+      return { text: spec.text(reply), toolCalls: [] };
     },
   };
 }

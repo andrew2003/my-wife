@@ -1,4 +1,5 @@
 export { InMemoryChallengeStore, type ChallengeStore, type WakeChallenge } from "./challenge-store";
+export { createWakeConsentReader } from "./consent-reader";
 export { createVisionModel, FakeVisionModel, type VisionInput, type VisionModel } from "./vision";
 export {
   WakeError,
@@ -13,3 +14,8 @@ export {
   type FailedPhotoStore,
 } from "./failed-photo-store";
 export { pickVisionModel } from "./vision-picker";
+export {
+  ProviderVisionModel,
+  visionTarget,
+  type ProviderVisionModelOptions,
+} from "./provider-vision-model";

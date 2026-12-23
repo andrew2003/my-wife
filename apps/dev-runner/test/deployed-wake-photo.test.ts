@@ -125,6 +125,8 @@ async function deploy() {
     readSettings,
     now,
     publish: async () => undefined,
+    // No key is saved here; the injected model stands for one that can look at a photo.
+    hasVisionModel: async () => true,
     visionModel: {
       grade: async ({ image }) => {
         if (visionDown) throw new Error("model unavailable");

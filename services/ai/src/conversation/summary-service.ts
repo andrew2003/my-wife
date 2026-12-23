@@ -66,6 +66,7 @@ export class SummaryService {
       system: renderMessage({ key: "ai.summary.instruction", params: {} }, locale),
       userText: transcript,
       locale,
+      userId,
     });
     const fact = response.text.trim();
     // Same guards as proposed facts: blank and oversized text is dropped, turns stay.

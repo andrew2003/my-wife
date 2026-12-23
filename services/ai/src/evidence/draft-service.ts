@@ -47,7 +47,7 @@ export class FaultAnswerDraftService {
     const fault = await this.o.faults.get(userId, faultId);
     if (!fault) throw new DraftError("not_found");
     if (fault.status === "final") throw new DraftError("fault_final");
-    const text = await this.model(fault, evidenceFacts, locale);
+    const text = await this.model(userId, fault, evidenceFacts, locale);
     return {
       faultId,
       draft: text || this.template(fault, locale),
@@ -57,6 +57,7 @@ export class FaultAnswerDraftService {
   }
 
   private async model(
+    userId: string,
     fault: FaultSummary,
     facts: readonly EvidenceFacts[],
     locale: Locale,
@@ -76,6 +77,7 @@ export class FaultAnswerDraftService {
         system: `${instruction}\n${rule}`,
         userText: lines.join("\n"),
         locale,
+        userId,
       });
       // Only the text is used; any tool call the model proposes is ignored.
       return response.text.trim();

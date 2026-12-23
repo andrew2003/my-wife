@@ -6,6 +6,8 @@ export interface LlmRequest {
   /** The user message, passed as data. */
   userText: string;
   locale: Locale;
+  /** Whose turn it is: their own key and model answer it. */
+  userId?: string;
 }
 
 export interface LlmResponse {
