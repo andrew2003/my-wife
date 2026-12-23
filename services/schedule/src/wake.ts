@@ -106,6 +106,7 @@ export interface WakeDeps {
   delivers?: boolean;
   /** When the service was not running; a window that overlaps one raises no fault. */
   outages?: OutageDeps["outages"];
+  observeStall?: OutageDeps["observeStall"];
   onOutageWaiver?: OutageDeps["onOutageWaiver"];
   /**
    * notify sends the wake message: with the I-am-up button, or plain. A button must fail unless

@@ -209,6 +209,7 @@ export type ScheduleDeps = ServiceDeps & {
   checkinsHeldSince?: Date;
   /** When the service was not running; nothing is blamed on a window that overlaps one. */
   outages?: readonly Outage[];
+  observeStall?: OutageDeps["observeStall"];
   /** Regular-day flags for routine tapering; in memory without one. */
   habitStore?: HabitStore;
   /** How long a routine tapering proposal stays open; defaults to one week. */
@@ -1185,6 +1186,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const waivedLogged = new Set<string>();
   const outageDeps: OutageDeps = {
     ...(deps.outages ? { outages: deps.outages } : {}),
+    ...(deps.observeStall ? { observeStall: deps.observeStall } : {}),
     onOutageWaiver: (userId, routine, date) => {
       const key = `${userId}|${routine}|${date}`;
       if (waivedLogged.has(key)) return;
