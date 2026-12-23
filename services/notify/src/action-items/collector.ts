@@ -1,8 +1,9 @@
 /**
  * Collects the action items (spec 31 section 4) that no owner pushes to `PUT /action-items`:
- * `penalty_due` and `fault_pending_reason` are read from the routes of `rules`, the budget kinds
- * from the routes of `budget`, `question_open` from the questions notify keeps itself. Every read is the complete current set, so running it
- * again changes nothing and a resolved fact simply drops out.
+ * those of `rules`, `budget`, `identity`, `ai` and `ingest` are read from their routes, and
+ * `question_open` comes from the questions notify keeps itself. Every read is the complete current
+ * set of one owner, so running it again changes nothing and a resolved fact simply drops out. The
+ * item of a failing chat bot is kept by the deliveries (`chat-health`), not here.
  */
 import {
   ListFaultsResponseSchema,
@@ -14,7 +15,9 @@ import {
 import type { QuestionStore, StoredQuestion } from "../questions/question-service";
 import type { ActionItemService } from "./action-item-service";
 import { readBudgetItems } from "./budget-items";
+import { readBankMailItems, readLlmKeyItems } from "./channel-items";
 import { errorDetails } from "./error-details";
+import { readSetupItems } from "./setup-items";
 
 /** A read the To do screen waits for; a technical limit, not a user rule. */
 const READ_TIMEOUT_MS = 3_000;
@@ -23,6 +26,10 @@ export interface ActionItemSources {
   /** Read per request, so a service that starts later can be named. */
   rulesUrl: () => string;
   budgetUrl: () => string;
+  /** The items of an owner without a URL are not collected. */
+  identityUrl?: () => string;
+  aiUrl?: () => string;
+  ingestUrl?: () => string;
   fetch?: typeof fetch;
   /** How long `GET /action-items` waits before it answers with the stored list. */
   deadlineMs?: number;
@@ -82,13 +89,22 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
     return res.json();
   };
 
+  const readFrom = async (owner: ServiceName, base: string, userId: string, path: string) => {
+    const res = await get(base, userId, path);
+    if (!res.ok) throw new Error(`${owner} answered ${res.status}`);
+    return res.json() as Promise<unknown>;
+  };
+
+  const timeZone = async (userId: string) =>
+    (await deps.timeZoneOf(userId)) ?? SETTINGS["calendar.time_zone"].default;
+
   async function penaltyItems(userId: string): Promise<ActionItemReport[]> {
     const body = ListPenaltiesResponseSchema.parse(await read(userId, "/penalties"));
     if (!body.ok) throw new Error(body.error.code);
     const due = body.data.penalties.filter((p) => p.status === "due");
     if (due.length === 0) return [];
-    const timeZone = (await deps.timeZoneOf(userId)) ?? SETTINGS["calendar.time_zone"].default;
-    const day = new Intl.DateTimeFormat("en-CA", { timeZone });
+    const zone = await timeZone(userId);
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
     return due.map((p): ActionItemReport => ({
       kind: "penalty_due",
       ownerService: "rules",
@@ -148,6 +164,8 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
         dueAt: question.expiresAt,
         link: "/inbox",
       })),
+      // The owner set also holds the failing chat bot, which the deliveries keep.
+      (item) => item.kind === "question_open",
     );
     await markAsked(userId, open);
   }
@@ -176,7 +194,10 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
   }
 
   async function collectBudget(userId: string): Promise<void> {
-    const items = await readBudgetItems((path) => get(deps.budgetUrl(), userId, path));
+    const items = await readBudgetItems(
+      (path) => get(deps.budgetUrl(), userId, path),
+      () => timeZone(userId),
+    );
     await deps.actionItems.sync(userId, "budget", items);
     await markAsked(userId, await openQuestions(userId));
   }
@@ -186,6 +207,39 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
     const items = [...(await penaltyItems(userId)), ...(await faultItems(userId))];
     await deps.actionItems.sync(userId, "rules", items);
   }
+
+  /** The owners read over an optional URL. */
+  const optional = [
+    {
+      owner: "identity" as const,
+      url: deps.identityUrl,
+      read: (userId: string, base: string) =>
+        readSetupItems({
+          read: (path) => readFrom("identity", base, userId, path),
+          isActive: async () => (await readActiveUserIds(base, send)).includes(userId),
+        }),
+    },
+    {
+      owner: "ai" as const,
+      url: deps.aiUrl,
+      read: (userId: string, base: string) =>
+        readLlmKeyItems((path) => readFrom("ai", base, userId, path)),
+    },
+    {
+      owner: "ingest" as const,
+      url: deps.ingestUrl,
+      read: (userId: string, base: string) =>
+        readBankMailItems((path) => readFrom("ingest", base, userId, path)),
+    },
+  ];
+  const collectOptional = (userId: string) =>
+    optional.map(({ owner, url, read }) =>
+      url
+        ? attempt(userId, owner, async () => {
+            await deps.actionItems.sync(userId, owner, await read(userId, url()));
+          })
+        : undefined,
+    );
 
   /** One after the other per user, so an older read never overwrites a newer one. */
   const queues = new Map<string, Promise<void>>();
@@ -210,8 +264,12 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
       next = serialized(userId, async () => {
         waiting.delete(userId);
         await attempt(userId, "notify", () => collectQuestions(userId));
-        await attempt(userId, "rules", () => collectRules(userId));
-        await attempt(userId, "budget", () => collectBudget(userId));
+        // Side by side, so that one slow service does not use up the time of the others.
+        await Promise.all([
+          attempt(userId, "rules", () => collectRules(userId)),
+          attempt(userId, "budget", () => collectBudget(userId)),
+          ...collectOptional(userId),
+        ]);
       });
       waiting.set(userId, next);
     }

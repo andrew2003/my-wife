@@ -472,7 +472,15 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           push,
           actionItems,
           ...(opts.notify?.collectActionItems
-            ? { collectActionItems: { rulesUrl: () => urls.rules, budgetUrl: () => urls.budget } }
+            ? {
+                collectActionItems: {
+                  rulesUrl: () => urls.rules,
+                  budgetUrl: () => urls.budget,
+                  identityUrl: () => urls.identity,
+                  aiUrl: () => urls.ai,
+                  ingestUrl: () => urls.ingest,
+                },
+              }
             : {}),
           ...(opts.notify?.inbox ? { inbox: opts.notify.inbox } : {}),
           // The ai service is started later; its URL is read per request.

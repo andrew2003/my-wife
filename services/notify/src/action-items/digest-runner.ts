@@ -12,6 +12,8 @@ export interface ActionItemDigestRunnerDeps {
   /** The digest rule of the action item service. */
   /** `slot` names the digest (local date and morning or evening); a retry repeats it. */
   runDigest: (userId: string, slot: string) => Promise<unknown>;
+  /** A digest was given up after its last try, which failed with `err`. */
+  onGiveUp?: (userId: string, err: unknown) => Promise<void>;
   log?: { error: (details: object, message: string) => void };
 }
 
@@ -100,6 +102,7 @@ export function createActionItemDigestRunner(deps: ActionItemDigestRunnerDeps) {
           const gaveUp = attempt > retries;
           if (gaveUp) {
             markDone(kinds, date);
+            await deps.onGiveUp?.(userId, err);
           } else {
             const backoff = DEFAULT_RETRY_BACKOFF_SECONDS;
             const delay = backoff[Math.min(attempt, backoff.length) - 1]!;

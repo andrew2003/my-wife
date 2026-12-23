@@ -38,6 +38,8 @@ export interface ScheduleNoticeDeps {
   /** Sends to the linked chat, if any (false without one); throws when the chat refuses. */
   deliver: (userId: string, message: OutboundMessage) => Promise<unknown>;
   publish?: (event: EventEnvelope) => Promise<void>;
+  /** A message used up its tries: the fact behind `notify.delivery_failed`. */
+  onDeliveryFailed?: (userId: string) => Promise<void>;
   log: { warn(obj: object, msg: string): void };
 }
 
@@ -92,6 +94,7 @@ export function createScheduleNotices(deps: ScheduleNoticeDeps): ScheduleNotices
   const owners = new Map<string, string>();
 
   const publishFor = async (userId: string, { name, payload }: DispatchEvent): Promise<void> => {
+    if (name === "notify.delivery_failed") await deps.onDeliveryFailed?.(userId);
     await deps.publish?.({
       id: randomUUID(),
       type: name,

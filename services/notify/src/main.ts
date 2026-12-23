@@ -75,10 +75,13 @@ const questionStore = database && createDrizzleQuestionStore(database.db);
 const app = await createApp(config, {
   nats,
   actionItems,
-  // Rules and budget facts and open questions are collected here; other owners push their sets.
+  // Facts of these services and open questions are collected here; other owners push their sets.
   collectActionItems: {
     rulesUrl: () => process.env.RULES_URL ?? `http://localhost:${servicePort("rules")}`,
     budgetUrl: () => process.env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`,
+    identityUrl: () => process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
+    aiUrl: () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
+    ingestUrl: () => process.env.INGEST_URL ?? `http://localhost:${servicePort("ingest")}`,
   },
   push,
   publish,
@@ -135,6 +138,7 @@ const digestTick = createActionItemDigestTick({
     readActiveUserIds(process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`),
   refresh: (userId) => app.refreshActionItems(userId),
   runNoticeRetries: () => app.runNoticeRetries(),
+  onDigestGivenUp: (userId, err) => app.digestGivenUp(userId, err),
   log: { error: (details, message) => app.log.error(details, message) },
 });
 const digestJob = database

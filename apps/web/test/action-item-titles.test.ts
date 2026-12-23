@@ -33,7 +33,7 @@ const published = new Set([
   ].flatMap((file) =>
     [
       ...readFileSync(file, "utf8").matchAll(
-        /["']((?:budget|rules|identity|notify|schedule|sync)(?:\.[a-z_]+)*\.action\.[a-z_]+)["']/g,
+        /["']((?:ai|budget|ingest|rules|identity|notify|schedule|sync)(?:\.[a-z_]+)*\.action\.[a-z_]+)["']/g,
       ),
     ].map((m) => m[1]!),
   ),
@@ -44,12 +44,15 @@ const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) 
 describe("action item titles", () => {
   it("finds the keys the producers publish", () => {
     expect([...published].sort()).toEqual([
+      "ai.action.llm_key_failed",
       "budget.action.balance_mismatch",
       "budget.action.commitment_unsigned",
       "budget.action.cycle_funding",
       "budget.action.template_confirmation",
       "budget.action.transaction_unassigned",
       "identity.action.setup_questions",
+      "ingest.action.bank_mail_failed",
+      "notify.action.chat_bot_failed",
       "notify.action.question_open",
       "rules.action.fault_pending_reason",
       "rules.action.penalty_due",

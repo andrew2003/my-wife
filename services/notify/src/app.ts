@@ -39,6 +39,7 @@ import {
   type ActionItemSources,
 } from "./action-items/collector";
 import { calendarProblemMessage } from "./action-items/calendar-problem-message";
+import { ChatDeliveryError, createChatHealth } from "./action-items/chat-health";
 import { createScheduleNotices, type NoticeSettings } from "./reminders/schedule-notices";
 import { InMemoryHeldStore, type HeldStore } from "./reminders/held-store";
 import { suggestCommands } from "./commands/menu";
@@ -171,10 +172,20 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   const inbox = deps.inbox ?? new InMemoryInbox();
   const questionStore = deps.questionStore ?? new InMemoryQuestionStore();
   const chatBots = [deps.telegramBots, deps.discordBots].filter((b) => b !== undefined);
+  const chatHealth =
+    deps.actionItems &&
+    createChatHealth({
+      actionItems: deps.actionItems,
+      log: (err) => app.log.warn({ err }, "could not record the state of the chat bot"),
+    });
   /** Sends to the first chat that takes the message and records which one it was. */
   const deliverToChat = async (userId: string, message: OutboundMessage, question?: Question) => {
     for (const bots of chatBots) {
-      if (!(await bots.deliver(userId, message, question))) continue;
+      const taken = await bots.deliver(userId, message, question).catch((err: unknown) => {
+        throw new ChatDeliveryError(err);
+      });
+      if (!taken) continue;
+      await chatHealth?.restored(userId);
       const delivery = bots === deps.discordBots ? "discord" : "telegram";
       await inbox.patch(userId, message.id, { delivery });
       return true;
@@ -254,7 +265,13 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     },
     deliver: async (userId, message, question) => {
       await inbox.add(userId, { message, pendingDigest: false });
-      if (await deliverToChat(userId, message, question)) return;
+      try {
+        if (await deliverToChat(userId, message, question)) return;
+      } catch (err) {
+        // A question is not sent again, so one refusal uses up its tries.
+        if (err instanceof ChatDeliveryError) await chatHealth?.failed(userId);
+        throw err;
+      }
       // Thrown so the question is marked inbox only: no linked chat, or no chat channel wired.
       throw new Error("no linked chat channel");
     },
@@ -313,6 +330,9 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     }
     await deliverToChat(userId, message);
   });
+  app.decorate("digestGivenUp", async (userId: string, err: unknown) => {
+    if (err instanceof ChatDeliveryError) await chatHealth?.failed(userId);
+  });
   const localeOf = async (userId: string): Promise<Locale> => {
     try {
       return (await deps.userLocale?.(userId)) ?? config.uiLanguage;
@@ -336,6 +356,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     },
     deliver: deliverToChat,
     publish: deps.publish,
+    onDeliveryFailed: (userId) => chatHealth?.failed(userId) ?? Promise.resolve(),
     log: app.log,
   });
   app.decorate("onScheduleNotice", async (event: EventEnvelope) => notices.handle(event));
@@ -375,6 +396,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       if (!delivered) {
         return reply.code(502).send({ ok: false, error: { code: "notify.not_delivered" } });
       }
+      await chatHealth?.restored(userId);
       await inbox.patch(userId, message.id, { delivery: kind });
       return { ok: true, data: { delivered: true } };
     };
@@ -407,7 +429,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     text = "",
   ) => {
     for (const part of key === "notify.chat.reply" ? splitChatText(text) : [""]) {
-      await bots.deliver(userId, {
+      const taken = await bots.deliver(userId, {
         id: `chat-${randomUUID()}`,
         class: "reply",
         message: { key, params: { text: part } },
@@ -416,6 +438,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         isWakeUp: false,
         createdAt: (deps.now ?? (() => new Date()))().toISOString(),
       });
+      if (taken) await chatHealth?.restored(userId);
     }
   };
   /** Ids of the text updates taken, oldest first; in memory, like the queue. */
@@ -602,7 +625,9 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     }
     const message = await scheduleMessage(userId, ref.data);
     for (const bots of chatBots) {
-      if (await bots.deliver(userId, message)) return { ok: true, data: { sent: true } };
+      if (!(await bots.deliver(userId, message))) continue;
+      await chatHealth?.restored(userId);
+      return { ok: true, data: { sent: true } };
     }
     return reply.code(409).send({ ok: false, error: { code: "notify.not_linked" } });
   });
@@ -836,7 +861,11 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
 
     app.post(
       "/channels/telegram/confirm",
-      confirmHandler((userId, code) => telegramBots.confirm(userId, code)),
+      confirmHandler(async (userId, code) => {
+        await telegramBots.confirm(userId, code);
+        // The new link replaces the one that failed.
+        await chatHealth?.restored(userId);
+      }),
     );
 
     app.post("/channels/telegram/test", testHandler("telegram", telegramBots));
@@ -888,7 +917,10 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
 
     app.post(
       "/channels/discord/confirm",
-      confirmHandler((userId, code) => discordBots.confirm(userId, code)),
+      confirmHandler(async (userId, code) => {
+        await discordBots.confirm(userId, code);
+        await chatHealth?.restored(userId);
+      }),
     );
 
     app.post("/channels/discord/test", testHandler("discord", discordBots));
@@ -984,6 +1016,8 @@ declare module "fastify" {
     refreshActionItems: (userId: string) => Promise<void>;
     /** Records a notify bot message in the inbox and sends it to the linked chat, if any. */
     deliverOutbound: (userId: string, message: OutboundMessage) => Promise<void>;
+    /** Told when the action item digest is given up; records a chat that refused it. */
+    digestGivenUp: (userId: string, err: unknown) => Promise<void>;
     /** Consumer of `anomaly.resolved`; closes the pending chat question. Wired by main.ts. */
     onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `routine.reminder_due` and `review.ready`. Wired by main.ts. */
