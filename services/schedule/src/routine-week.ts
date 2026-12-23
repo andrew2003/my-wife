@@ -1,9 +1,9 @@
 import { isPastGrace } from "./checkin-lateness";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import type { RoutineDef } from "./routine-defs";
-import type { RoutineLevel, RoutineStore } from "./routines";
+import type { RoutineLevel, RoutineStore, WakeAsk } from "./routines";
 import type { SleepStore } from "./sleep";
-import { isWakeNeutral, isWithinGrace, type WakeStore } from "./wake";
+import { isWakeNeutral, isWithinGrace, type WakeChallenge, type WakeStore } from "./wake";
 
 const MINUTE_MS = 60_000;
 /** A night counts as over this long after bedtime; the sleep job ignores later arrivals too. */
@@ -55,13 +55,31 @@ function buttonOutcome(
 ): DayOutcome {
   const ask = facts.routineStore.getWakeAsk(userId, date);
   if (!ask) return "none";
-  const wakeMs = Date.parse(ask.wakeAt);
-  const deadline = wakeMs + ask.graceMinutes * MINUTE_MS;
-  if (deadline < trackedMs) return "none";
-  const late = (ms: number) => isPastGrace(wakeMs, ms, ask.graceMinutes);
-  const at = facts.routineStore.getCheckin(userId, "wake", date);
+  if (Date.parse(ask.wakeAt) + ask.graceMinutes * MINUTE_MS < trackedMs) return "none";
+  return wakeAskOutcome(ask, facts.routineStore.getCheckin(userId, "wake", date), nowMs);
+}
+
+/** The I-am-up button of one morning, judged with the grace it was sent with. */
+export function wakeAskOutcome(ask: WakeAsk, at: string | undefined, nowMs: number): DayOutcome {
+  const late = (ms: number) => isPastGrace(Date.parse(ask.wakeAt), ms, ask.graceMinutes);
   if (at) return ask.excused || !late(Date.parse(at)) ? "on_time" : "late";
   return !ask.excused && late(nowMs) ? "late" : "none";
+}
+
+/** The photo challenge of one morning; `graceMinutes` is the grace it was sent with. */
+export function wakeChallengeOutcome(
+  c: WakeChallenge,
+  graceMinutes: number,
+  nowMs: number,
+): DayOutcome {
+  if (isWakeNeutral(c)) return "none";
+  if (c.state === "graded" && c.grade === "pass" && c.receivedAt) {
+    if (c.excused) return "on_time";
+    return isWithinGrace(c.wakeAt, c.receivedAt, graceMinutes) ? "on_time" : "late";
+  }
+  // With no accepted photo by the grace the morning is late, also while photos are still taken.
+  const missed = isPastGrace(Date.parse(c.wakeAt), nowMs, graceMinutes);
+  return c.state === "graded" || missed ? "late" : "none";
 }
 
 /**
@@ -87,15 +105,7 @@ export function dayOutcome(
     // A challenge keeps the grace in force when it was sent; the card may have changed since.
     const graceMinutes = c.graceMinutes ?? def.commit.graceMinutes;
     if (Date.parse(c.wakeAt) + graceMinutes * MINUTE_MS < trackedMs) return "none";
-    if (isWakeNeutral(c)) return "none";
-    if (c.state === "graded" && c.grade === "pass" && c.receivedAt) {
-      if (c.excused) return "on_time";
-      return isWithinGrace(c.wakeAt, c.receivedAt, graceMinutes) ? "on_time" : "late";
-    }
-    // With no accepted photo by the grace the morning is late, also while photos are still taken.
-    const missed = isPastGrace(Date.parse(c.wakeAt), nowMs, graceMinutes);
-    if (c.state === "graded" || missed) return "late";
-    return "none";
+    return wakeChallengeOutcome(c, graceMinutes, nowMs);
   }
   if (def.id === "sleep") {
     const night = facts.sleepStore.get(def.userId, date);

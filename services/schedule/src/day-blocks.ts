@@ -12,6 +12,8 @@ import { planRoutineBlocks, wakeTimeOf } from "./routine-blocks";
 import { resolveCommitSettings } from "./routine-commit";
 import { pomodoroCount, resolvePomodoroSettings } from "./pomodoro";
 import { completedNaturally, type WorkSession } from "./sessions";
+import { isPastGrace } from "./checkin-lateness";
+import { wakeAskOutcome, wakeChallengeOutcome } from "./routine-week";
 import { isWakeNeutral } from "./wake";
 import type { WakeStore } from "./wake";
 import type { TimetableRow } from "./timetable-rows";
@@ -161,7 +163,10 @@ export interface DayBlockOccurrence {
   pomodoroCount: number | null;
 }
 
-/** Adds the occurrence (ids, state, lateness, routine facts) to each block of one local day. */
+/**
+ * Adds the occurrence (ids, state, lateness, routine facts) to each block of one local day. A
+ * routine block that asks for a check-in also gets `late`, judged with the routine's grace.
+ */
 export function buildDayBlocks(
   deps: DayBlocksDeps,
   userId: string,
@@ -169,7 +174,7 @@ export function buildDayBlocks(
   rows: TimetableRow[],
   raw: Record<string, unknown>,
   now: Date,
-): Array<TimetableRow & { occurrence: DayBlockOccurrence }> {
+): Array<TimetableRow & { occurrence: DayBlockOccurrence; late?: boolean }> {
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const [y, mo, d] = date.split("-").map(Number) as [number, number, number];
   const at = (hhmm: string) =>
@@ -246,10 +251,28 @@ export function buildDayBlocks(
         };
         if (neutral || after("tracked_since") || (!challenge && after("seeded_at"))) state = "done";
       }
+      // Whether the check-in was late: the same rules as the routine week marks.
+      let late: boolean | undefined;
+      if (confirms) {
+        const { graceMinutes } = resolveCommitSettings(raw, routine.routineId);
+        if (neutral || state === "upcoming" || (state === "done" && checkinMs === null)) {
+          late = false;
+        } else if (challenge) {
+          late =
+            wakeChallengeOutcome(challenge, challenge.graceMinutes ?? graceMinutes, nowMs) ===
+            "late";
+        } else if (ask) {
+          const rec = deps.routineStore.getCheckin(userId, routine.routineId, date);
+          late = wakeAskOutcome(ask, rec, nowMs) === "late";
+        } else {
+          late = isPastGrace(at(routine.due), checkinMs ?? nowMs, graceMinutes);
+        }
+      }
       if (neutral) minutesLate = null;
       else if ((challenge?.excused || ask?.excused) && checkinMs !== null) minutesLate = 0;
       return {
         ...row,
+        ...(late === undefined ? {} : { late }),
         occurrence: {
           id: occurrenceId,
           state,
