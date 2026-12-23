@@ -1754,8 +1754,13 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
   }
 
   async markOverspendAnnounced(userId: string, overspendId: string, excessVnd?: number) {
-    const o = this.records.get(userId)?.overspends.find((x) => x.id === overspendId);
-    if (o && (excessVnd === undefined || o.excessVnd === excessVnd)) o.announced = true;
+    const r = this.records.get(userId);
+    const o = r?.overspends.find((x) => x.id === overspendId);
+    if (o && (excessVnd === undefined || o.excessVnd === excessVnd)) {
+      o.announced = true;
+      // An excess of 0 only says the overspend is gone: once said, nothing is left of it.
+      if (o.excessVnd === 0) r!.overspends = r!.overspends.filter((x) => x !== o);
+    }
     // A later recompute may owe the same overspend again, with a higher excess.
     this.held.overspends.delete(overspendId);
   }

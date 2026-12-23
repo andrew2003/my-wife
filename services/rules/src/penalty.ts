@@ -101,6 +101,11 @@ export type PenaltyLedgerEntry = {
   paymentTransactionId?: string;
   /** First local day of the week a weekly (`monitoring`) penalty is for. */
   weekFirstDay?: string;
+  /**
+   * Set while the overspend behind an unpaid entry is removed: the penalty is not due, is left
+   * out of every read and takes no payment sent from this instant on.
+   */
+  retractedAt?: string;
   /** Set on a withdrawal from penalty savings: a serious violation shown flagged. */
   flagged?: true;
   /**
@@ -119,7 +124,11 @@ export type PenaltyAuditRecord = {
     | "penalty.paid"
     | "penalty.raised"
     | "penalty.lowered"
-    | "penalty.raise_skipped";
+    | "penalty.raise_skipped"
+    | "penalty.retracted"
+    | "penalty.retract_skipped"
+    | "penalty.reinstated"
+    | "penalty.payment_after_retraction";
   at: string;
   detail: Record<string, unknown>;
 };
@@ -141,7 +150,18 @@ export type PenaltyPayment = {
   amountVnd?: number;
 };
 
+/** A removed overspend that had no entry, kept so an older delivery cannot create one. */
+export type OverspendRemoval = {
+  sourceKey: string;
+  sourceEventId: string;
+  sourceOccurredAt: string;
+  at: string;
+};
+
 export interface PenaltyStore {
+  /** Keeps the removal of the source with the latest `sourceOccurredAt`. */
+  noteRemoval(userId: string, removal: OverspendRemoval): Awaitable<void>;
+  findRemoval(userId: string, sourceKey: string): Awaitable<OverspendRemoval | undefined>;
   /** Atomically inserts the entry with its audit record unless (user, sourceKey) exists. */
   insertOnce(
     userId: string,
@@ -192,6 +212,25 @@ export interface PenaltyStore {
     amountVnd: number,
     audit: PenaltyAuditRecord,
   ): Awaitable<PenaltyLedgerEntry | undefined>;
+  /**
+   * Atomically retracts an unpaid entry with its audit record. Returns undefined when the entry
+   * is `paid` or already retracted. Amount and status stay as they are.
+   */
+  retract(
+    userId: string,
+    penaltyId: string,
+    audit: PenaltyAuditRecord,
+  ): Awaitable<PenaltyLedgerEntry | undefined>;
+  /**
+   * Atomically makes a retracted entry owed again, with its amount, due date and audit record.
+   * Returns undefined when the entry is not retracted.
+   */
+  reinstate(
+    userId: string,
+    penaltyId: string,
+    owed: { amountVnd: number; dueDate: string },
+    audit: PenaltyAuditRecord,
+  ): Awaitable<PenaltyLedgerEntry | undefined>;
   /** Adds an audit record to an entry without changing its money or status. */
   addAudit(userId: string, audit: PenaltyAuditRecord): Awaitable<void>;
   claimPaidEvent(userId: string, penaltyId: string): Awaitable<PenaltyLedgerEntry | undefined>;
@@ -201,11 +240,47 @@ export interface PenaltyStore {
   audit(userId: string): Awaitable<readonly PenaltyAuditRecord[]>;
 }
 
+export function withoutRetraction(entry: PenaltyLedgerEntry): PenaltyLedgerEntry {
+  const { retractedAt: _retractedAt, ...rest } = entry;
+  return rest;
+}
+
+/**
+ * Pure: a retracted entry owed again. A larger amount on a `due` entry is recorded as a raise, so
+ * a transfer sent for the earlier amount still settles it.
+ */
+export function reinstated(
+  entry: PenaltyLedgerEntry,
+  owed: { amountVnd: number; dueDate: string },
+  audit: PenaltyAuditRecord,
+): PenaltyLedgerEntry {
+  const raised = entry.status === "due" && owed.amountVnd > entry.amountVnd;
+  return {
+    ...withoutRetraction(entry),
+    ...owed,
+    ...(raised
+      ? { raises: [...(entry.raises ?? []), { at: audit.at, fromVnd: entry.amountVnd }] }
+      : {}),
+    auditRefs: [...entry.auditRefs, audit.id],
+  };
+}
+
 /** Entries are frozen; a status change replaces the entry and adds an audit record. */
 export class InMemoryPenaltyStore implements PenaltyStore {
   private readonly rows = new Map<string, Stored[]>();
   private readonly audits = new Map<string, PenaltyAuditRecord[]>();
   private readonly paidRefs = new Map<string, Set<string>>();
+  private readonly removals = new Map<string, OverspendRemoval>();
+
+  noteRemoval(userId: string, removal: OverspendRemoval) {
+    const key = JSON.stringify([userId, removal.sourceKey]);
+    const known = this.removals.get(key);
+    if (known && Date.parse(known.sourceOccurredAt) >= Date.parse(removal.sourceOccurredAt)) return;
+    this.removals.set(key, Object.freeze({ ...removal }));
+  }
+  findRemoval(userId: string, sourceKey: string) {
+    return this.removals.get(JSON.stringify([userId, sourceKey]));
+  }
 
   insertOnce(userId: string, entry: PenaltyLedgerEntry, audit: PenaltyAuditRecord) {
     const list = this.rows.get(userId) ?? [];
@@ -246,7 +321,7 @@ export class InMemoryPenaltyStore implements PenaltyStore {
     refs.add(payment.bankTransactionRef);
     this.paidRefs.set(userId, refs);
     row.entry = Object.freeze({
-      ...row.entry,
+      ...withoutRetraction(row.entry),
       amountVnd: payment.amountVnd ?? row.entry.amountVnd,
       status: "paid" as const,
       paymentTransactionId: payment.transactionId,
@@ -304,6 +379,29 @@ export class InMemoryPenaltyStore implements PenaltyStore {
     this.audits.set(userId, [...(this.audits.get(userId) ?? []), Object.freeze(audit)]);
     return row.entry;
   }
+  retract(userId: string, penaltyId: string, audit: PenaltyAuditRecord) {
+    const row = this.rows.get(userId)?.find((r) => r.entry.id === penaltyId);
+    if (!row || row.entry.status === "paid" || row.entry.retractedAt) return undefined;
+    row.entry = Object.freeze({
+      ...row.entry,
+      retractedAt: audit.at,
+      auditRefs: [...row.entry.auditRefs, audit.id],
+    });
+    this.audits.set(userId, [...(this.audits.get(userId) ?? []), Object.freeze(audit)]);
+    return row.entry;
+  }
+  reinstate(
+    userId: string,
+    penaltyId: string,
+    owed: { amountVnd: number; dueDate: string },
+    audit: PenaltyAuditRecord,
+  ) {
+    const row = this.rows.get(userId)?.find((r) => r.entry.id === penaltyId);
+    if (!row?.entry.retractedAt) return undefined;
+    row.entry = Object.freeze(reinstated(row.entry, owed, audit));
+    this.audits.set(userId, [...(this.audits.get(userId) ?? []), Object.freeze(audit)]);
+    return row.entry;
+  }
   addAudit(userId: string, audit: PenaltyAuditRecord) {
     const row = this.rows.get(userId)?.find((r) => r.entry.id === audit.penaltyId);
     if (!row) return;
@@ -335,7 +433,7 @@ export class InMemoryPenaltyStore implements PenaltyStore {
 
 export type PenaltyServiceDeps = {
   store: PenaltyStore;
-  trialStore: Pick<TrialStore, "find" | "addSuspended" | "setSuspendedAmount">;
+  trialStore: Pick<TrialStore, "find" | "addSuspended" | "setSuspendedAmount" | "suspended">;
   /** Source of the signed contract carried by new entries; entries get null when absent. */
   contractStore?: Pick<ContractStore, "findSigned">;
   /** Contract id of the user's open cycle; used by entries that carry no cycle id. */
@@ -391,6 +489,15 @@ export type PenaltyServiceDeps = {
 };
 
 export const DEFAULT_PENALTY_SAVINGS_CODE = "PEN";
+
+/** Audit actions that decide what an entry asks for; an older report cannot undo them. */
+const AMOUNT_ACTIONS: readonly PenaltyAuditRecord["action"][] = [
+  "penalty.created",
+  "penalty.raised",
+  "penalty.lowered",
+  "penalty.retracted",
+  "penalty.reinstated",
+];
 
 /** Uppercase, strip diacritics (including d-stroke) and every non-alphanumeric. Same as budget. */
 export function normalizeMemo(memo: string): string {
@@ -461,6 +568,11 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
   async function emitOwed(userId: string, sourceKey: string, now: Date): Promise<void> {
     const e = await deps.store.claimOwedEvent(userId, sourceKey);
     if (!e) return;
+    // Nothing is asked for a retracted entry; the request stays owed in case it is reinstated.
+    if (e.retractedAt) {
+      await deps.store.releaseEventClaim(userId, e.id);
+      return;
+    }
     const base = { userId, schemaVersion: EVENT_SCHEMA_VERSION, occurredAt: now.toISOString() };
     const ref = { penaltyId: e.id, source: e.source, amountVnd: e.amountVnd };
     // Suspended penalties never send a payment request: only `penalty.suspended` goes out.
@@ -559,7 +671,8 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
 
   /**
    * True when the event is older than the report that set the current amount: the time of the
-   * latest created, raised or lowered record (its source event time, else its processing time).
+   * latest created, raised, lowered, retracted or reinstated record (its source event time, else
+   * its processing time).
    */
   async function isStale(
     userId: string,
@@ -570,10 +683,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     if (Number.isNaN(eventAt)) return false;
     let last = -Infinity;
     for (const a of await deps.store.audit(userId)) {
-      if (
-        a.penaltyId !== entry.id ||
-        !["penalty.created", "penalty.raised", "penalty.lowered"].includes(a.action)
-      ) {
+      if (a.penaltyId !== entry.id || !AMOUNT_ACTIONS.includes(a.action)) {
         continue;
       }
       const source = Date.parse(String(a.detail.sourceOccurredAt ?? ""));
@@ -585,9 +695,10 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
   /**
    * Budget reported the week of an existing overspend penalty again. A larger excess raises the
    * same entry, with the percent and need mode in force when it was created. A smaller excess
-   * (a category correction) lowers an unpaid entry, audited; a zero excess leaves it, as there
-   * is no cancelled status. A report older than the last applied one changes nothing. A paid entry is
-   * closed: the larger amount is only audited, once, and no more money is asked for.
+   * (a category correction) lowers an unpaid entry, audited. A zero excess retracts an unpaid
+   * entry, and a later excess reinstates it. A report older than the last applied one changes
+   * nothing. A paid entry is closed: a larger or removed excess is only audited, once, and no
+   * money is asked for or given back.
    */
   async function raiseOverspend(
     userId: string,
@@ -607,6 +718,49 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     });
     // A report older than the one last applied is a late redelivery: it changes nothing.
     if (await isStale(userId, entry, event)) return entry;
+    const cause = {
+      sourceEventId: event.id,
+      sourceOccurredAt: event.occurredAt,
+      fromVnd: entry.amountVnd,
+      excessVnd: result.excessVnd,
+      status: entry.status,
+    };
+    const record = (
+      action: PenaltyAuditRecord["action"],
+      detail: Record<string, unknown>,
+    ): PenaltyAuditRecord => ({
+      id: newId(),
+      penaltyId: entry.id,
+      action,
+      at: now.toISOString(),
+      detail: { ...cause, ...detail },
+    });
+    // The user gets the full payment window again for a larger or reinstated amount.
+    const freshDueDate = () =>
+      new Date(Math.max(Date.parse(entry.dueDate), now.getTime() + dueDays * DAY_MS)).toISOString();
+
+    if (result.excessVnd === 0) {
+      if (entry.status === "paid") {
+        const noted = (await deps.store.audit(userId)).some(
+          (a) => a.penaltyId === entry.id && a.action === "penalty.retract_skipped",
+        );
+        if (noted) return entry;
+        await deps.store.addAudit(
+          userId,
+          record("penalty.retract_skipped", { reason: "already_paid" }),
+        );
+        return (await deps.store.findBySource(userId, entry.sourceKey))!;
+      }
+      const audit = record("penalty.retracted", { reason: "overspend_removed" });
+      return (await deps.store.retract(userId, entry.id, audit)) ?? entry;
+    }
+    if (entry.retractedAt) {
+      // An excess whose penalty rounds to nothing, or only warns, owes nothing still.
+      if (result.penaltyVnd <= 0) return entry;
+      const audit = record("penalty.reinstated", { toVnd: result.penaltyVnd });
+      const owed = { amountVnd: result.penaltyVnd, dueDate: freshDueDate() };
+      return (await deps.store.reinstate(userId, entry.id, owed, audit)) ?? entry;
+    }
     if (entry.status !== "paid" && result.penaltyVnd > 0 && result.penaltyVnd < entry.amountVnd) {
       const lowered: PenaltyAuditRecord = {
         id: newId(),
@@ -650,10 +804,7 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       if (!noted) await deps.store.addAudit(userId, audit);
       return (await deps.store.findBySource(userId, entry.sourceKey))!;
     }
-    // The user gets the full payment window again for the larger amount.
-    const dueDate = new Date(
-      Math.max(Date.parse(entry.dueDate), now.getTime() + dueDays * DAY_MS),
-    ).toISOString();
+    const dueDate = freshDueDate();
     const raised = await deps.store.raiseAmount(
       userId,
       entry.id,
@@ -679,15 +830,44 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
   async function repairTrial(userId: string, e: PenaltyLedgerEntry): Promise<void> {
     if (e.status !== "suspended") return;
     await addToTrial(userId, e);
-    await deps.trialStore.setSuspendedAmount(userId, e.id, e.amountVnd);
+    await deps.trialStore.setSuspendedAmount(userId, e.id, e.retractedAt ? 0 : e.amountVnd);
   }
 
-  const repeated = (e: PenaltyLedgerEntry): OverspendResult => ({
-    status: e.status === "suspended" ? "suspended" : "due",
-    warnOnly: false,
-    amountVnd: e.amountVnd,
-    duplicate: true,
-  });
+  const repeated = (e: PenaltyLedgerEntry): OverspendResult =>
+    e.retractedAt
+      ? { status: "none", warnOnly: false, amountVnd: 0, duplicate: false }
+      : {
+          status: e.status === "suspended" ? "suspended" : "due",
+          warnOnly: false,
+          amountVnd: e.amountVnd,
+          duplicate: true,
+        };
+
+  /**
+   * The trial settles only what is owed at that moment, so a suspended entry reinstated after it
+   * would stay suspended for good: it becomes due here. One the trial ledger no longer holds as
+   * suspended was passed over by the settlement, also when a crash interrupted an earlier try.
+   */
+  async function dueAfterTrial(
+    userId: string,
+    entry: PenaltyLedgerEntry,
+    wasRetracted: boolean,
+    now: Date,
+  ): Promise<PenaltyLedgerEntry> {
+    if (entry.status !== "suspended") return entry;
+    const waiting = (await deps.trialStore.suspended(userId)).some((e) => e.id === entry.id);
+    const settled = (await deps.trialStore.find(userId))?.state === "settled";
+    if (waiting && !(wasRetracted && settled)) return entry;
+    const audit: PenaltyAuditRecord = {
+      id: newId(),
+      penaltyId: entry.id,
+      action: "penalty.due",
+      at: now.toISOString(),
+      detail: { reason: "reinstated_after_trial", amountVnd: entry.amountVnd },
+    };
+    const dueDate = new Date(now.getTime() + dueDays * DAY_MS).toISOString();
+    return (await deps.store.markDue(userId, entry.id, dueDate, audit)) ?? entry;
+  }
 
   /** Redelivery or a later report for a week that already has its penalty. */
   async function onExistingOverspend(
@@ -697,15 +877,18 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     now: Date,
   ): Promise<OverspendResult> {
     const settings = await overspendSettings(userId, event);
-    const entry = await raiseOverspend(userId, existing, event, settings, now);
+    let entry = await raiseOverspend(userId, existing, event, settings, now);
     await repairTrial(userId, entry);
-    await recordSources(
-      userId,
-      entry,
-      event.payload as EventPayload<"overspend.detected">,
-      settings.wantDeductionOrder ?? [],
-      now,
-    );
+    if (!entry.retractedAt) {
+      entry = await dueAfterTrial(userId, entry, Boolean(existing.retractedAt), now);
+      await recordSources(
+        userId,
+        entry,
+        event.payload as EventPayload<"overspend.detected">,
+        settings.wantDeductionOrder ?? [],
+        now,
+      );
+    }
     return repeated(entry);
   }
 
@@ -817,6 +1000,37 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     }
   }
 
+  /**
+   * Keeps a trace of money sent for a retracted penalty, once per bank reference. No rule says
+   * what happens to it, so nothing else changes.
+   */
+  async function noteLatePayment(
+    userId: string,
+    e: PenaltyLedgerEntry,
+    event: EventEnvelope,
+    now: Date,
+  ): Promise<void> {
+    const p = event.payload as EventPayload<"receipt.parsed">;
+    const noted = (await deps.store.audit(userId)).some(
+      (a) =>
+        a.action === "penalty.payment_after_retraction" &&
+        a.detail.bankTransactionRef === p.bankTransactionRef,
+    );
+    if (noted) return;
+    await deps.store.addAudit(userId, {
+      id: newId(),
+      penaltyId: e.id,
+      action: "penalty.payment_after_retraction",
+      at: now.toISOString(),
+      detail: {
+        sourceEventId: event.id,
+        receiptId: p.receiptId,
+        bankTransactionRef: p.bankTransactionRef,
+        paidVnd: p.amountVnd,
+      },
+    });
+  }
+
   async function pay(
     event: EventEnvelope,
     now: Date,
@@ -845,6 +1059,11 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
         const settles = settledAmountVnd(e, p.amountVnd, p.occurredAt, graceMs);
         if (e.status !== "due" || code === "" || !memo.includes(code) || code.length <= best)
           continue;
+        // Sent once the penalty was no longer due: nothing to settle.
+        if (e.retractedAt && Date.parse(p.occurredAt) >= Date.parse(e.retractedAt)) {
+          await noteLatePayment(userId, e, event, now);
+          continue;
+        }
         best = code.length;
         if (settles !== undefined) {
           match = e;
@@ -852,7 +1071,8 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
           short = undefined;
         } else {
           match = undefined;
-          short = e;
+          // Nothing is asked for a retracted entry, so too little for it is not chased.
+          short = e.retractedAt ? undefined : e;
         }
       }
     }
@@ -903,7 +1123,8 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     now: Date,
   ): Promise<string | undefined> {
     const entry = (await deps.store.list(userId)).find((e) => e.id === line.entryId);
-    if (!entry) return undefined;
+    // A retracted entry owes nothing when the trial settles; it is made due if reinstated.
+    if (!entry || entry.retractedAt) return undefined;
     const lastInstallment = Math.max(
       0,
       ...line.installments.map((i) => Date.parse(i.dueDate)).filter(Number.isFinite),
@@ -952,9 +1173,24 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       },
       settings,
     );
-    if (result.penaltyVnd <= 0) {
-      return { status: "none", warnOnly: result.warnOnly, amountVnd: 0, duplicate: false };
+    const none: OverspendResult = {
+      status: "none",
+      warnOnly: result.warnOnly,
+      amountVnd: 0,
+      duplicate: false,
+    };
+    if (result.excessVnd === 0) {
+      await deps.store.noteRemoval(userId, {
+        sourceKey,
+        sourceEventId: event.id,
+        sourceOccurredAt: event.occurredAt,
+        at: now.toISOString(),
+      });
     }
+    if (result.penaltyVnd <= 0) return none;
+    // An overspend delivered again after its removal was already applied.
+    const removal = await deps.store.findRemoval(userId, sourceKey);
+    if (removal && Date.parse(event.occurredAt) < Date.parse(removal.sourceOccurredAt)) return none;
 
     const at = factTime(event.occurredAt, now);
     const trial = await deps.trialStore.find(userId);
