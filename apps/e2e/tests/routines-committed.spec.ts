@@ -61,12 +61,18 @@ const clock = new SimClock(local(FIRST_DAY, "09:00"));
 const events: EventEnvelope[] = [];
 let runner: Awaited<ReturnType<typeof startAll>>;
 
-const send = (method: string, url: string, payload?: unknown) =>
-  fetch(url, {
+/** Like the web app, a request without a body declares no content type. */
+const send = (method: string, url: string, payload?: unknown) => {
+  const bodyless = method === "GET" || method === "DELETE";
+  return fetch(url, {
     method,
-    headers: { "content-type": "application/json", "x-user-id": USER },
-    ...(method === "GET" || method === "DELETE" ? {} : { body: JSON.stringify(payload ?? {}) }),
+    headers: {
+      "x-user-id": USER,
+      ...(bodyless ? {} : { "content-type": "application/json" }),
+    },
+    ...(bodyless ? {} : { body: JSON.stringify(payload ?? {}) }),
   });
+};
 
 beforeAll(async () => {
   const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
