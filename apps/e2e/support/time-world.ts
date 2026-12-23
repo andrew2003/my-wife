@@ -58,7 +58,7 @@ const MINUTE_MS = 60_000;
  *
  * With `faultAnswers`, a fault can also be answered with evidence: `rules` gets the file reader
  * (through `ai`, with a fake vision model), a key to seal the files and the user's week calendar,
- * as the deployed container has them, and `week.closed` is bridged to it.
+ * as the deployed container has them. The dev runner delivers `week.closed` to `rules` itself.
  */
 export async function startTimeWorld(opts: {
   start: string;
@@ -117,8 +117,6 @@ export async function startTimeWorld(opts: {
         events.push(e);
         // Bus bridges the dev runner does not have: week.closed to monitor, special_mode.* to monitor.
         if (e.type === "week.closed") await post(`${runner.urls.monitor}/events/week-closed`, e);
-        if (e.type === "week.closed" && opts.faultAnswers)
-          await post(`${runner.urls.rules}/events/week-closed`, e);
         if (e.type === "special_mode.started" || e.type === "special_mode.ended")
           await trackSpecialMode(monitorDeps(), e);
       },

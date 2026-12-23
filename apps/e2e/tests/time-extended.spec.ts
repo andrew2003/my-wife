@@ -154,9 +154,9 @@ it("fault card: the fault opened first, was recorded with full points, and canno
   const opened = world.ofType("fault.opened");
   expect(opened).toHaveLength(1);
   expect(opened[0]!.payload).toMatchObject({ faultId: faultIds[0], type: "camera_off" });
-  // Weeks close on UTC Monday; the deadline is the week close.
+  // The deadline is the week close: Monday 00:00 in the user's zone, Asia/Ho_Chi_Minh (UTC+7).
   expect((opened[0]!.payload as { faultDeadline: string }).faultDeadline).toBe(
-    "2026-12-14T00:00:00.000Z",
+    "2026-12-13T17:00:00.000Z",
   );
   // The separate appeal is gone: the only way to contest a fault is the answer on its card.
   const gone = await world.post(`${rules}/appeals`, {
