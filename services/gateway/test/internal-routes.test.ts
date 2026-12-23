@@ -53,6 +53,20 @@ describe("gateway internal routes", () => {
     ["POST", "/api/ai/evidence/read"],
     ["GET", "/api/ai/commands/definitions"],
     ["GET", "/api/ingest/receipts/r1/raw-email"],
+    // Focus sessions of monitor open and close from schedule's events; a browser that could do
+    // it would avoid heartbeat_lost and late_start faults.
+    ["POST", "/api/monitor/sessions/start"],
+    ["POST", "/api/monitor/sessions/ms1/end"],
+    ["POST", "/api/monitor/sessions/start/"],
+    ["POST", "/api/monitor/sessions/ms1/end/?a=1"],
+    ["POST", "/api/Monitor/Sessions/START"],
+    ["POST", "/api/MONITOR/sessions/ms1/End"],
+    ["POST", "/api//monitor//sessions//start"],
+    ["POST", "/api/monitor/sessions//ms1//end//"],
+    ["POST", "/api/%6Donitor/%73essions/%73tart"],
+    ["POST", "/api/monitor/sessions/ms1/%65nd"],
+    ["POST", "/api/monitor/sessions/ms1%3F/end"],
+    ["POST", "/api/monitor/sessions/%2e/start"],
   ])("answers 404 to %s %s without calling a service", async (method, url) => {
     const { app, urls } = await setup();
     const res = await app.inject({
@@ -66,7 +80,24 @@ describe("gateway internal routes", () => {
     expect(urls).toEqual([]);
   });
 
+  it.each([
+    "/api/monitor/sessions%2Fstart",
+    "/api/monitor/sessions/ms1%2Fend",
+    "/api/monitor%5Csessions%5Cstart",
+    "/api/monitor/sessions/ms1/%2565nd",
+  ])("answers 400 to POST %s without calling a service", async (url) => {
+    const { app, urls } = await setup();
+    const res = await app.inject({ method: "POST", url, headers, payload: {} });
+    expect(res.statusCode).toBe(400);
+    expect(urls).toEqual([]);
+  });
+
   it.each<[Method, string, string]>([
+    ["GET", "/api/monitor/sessions/ms1/summary", "http://monitor/sessions/ms1/summary"],
+    ["POST", "/api/monitor/breaks/start", "http://monitor/breaks/start"],
+    ["POST", "/api/monitor/breaks/end", "http://monitor/breaks/end"],
+    ["POST", "/api/monitor/heartbeat", "http://monitor/heartbeat"],
+    ["POST", "/api/sessions/start", "http://schedule/sessions/start"],
     ["GET", "/api/notify/action-items", "http://notify/action-items"],
     ["GET", "/api/ingest/receipts/r1", "http://ingest/receipts/r1"],
     ["GET", "/api/ai/commands/system", "http://ai/commands/system"],

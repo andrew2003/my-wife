@@ -112,6 +112,11 @@ const INTERNAL_SEGMENTS =
   /^(?:\/(?:ai|budget|ingest|monitor|notify|sync))?\/(?:jobs|events)(?:\/|$)/;
 /** The raw bank email, read by ai to learn a template. */
 const RAW_EMAIL_ROUTE = /^\/ingest\/receipts\/[^/]+\/raw-email$/;
+/**
+ * Opening and closing monitor's focus session, which follows schedule's events. From a browser it
+ * would stop the heartbeat_lost faults of a running session, or suppress late_start.
+ */
+const MONITOR_SESSION_ROUTES = /^\/monitor\/sessions\/(?:start|[^/]+\/end)$/;
 /** Paths a browser may only read; other methods are for services. */
 const READ_ONLY_ROUTES = new Set<string>(["/notify/action-items"]);
 /**
@@ -158,6 +163,7 @@ function isInternal(method: string, key: string): boolean {
     isUnder(key, INTERNAL_PREFIXES) ||
     INTERNAL_SEGMENTS.test(key) ||
     RAW_EMAIL_ROUTE.test(key) ||
+    MONITOR_SESSION_ROUTES.test(key) ||
     (method !== "GET" && READ_ONLY_ROUTES.has(key))
   );
 }

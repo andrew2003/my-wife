@@ -69,7 +69,13 @@ async function setup() {
   const beat = () =>
     post("/api/monitor/heartbeat", { sessionId, sentAt: clock.now().toISOString(), events: [] });
   const faults = () => events.filter((e) => e.type === "fault.detected");
-  return { clock, events, post, sessionId, beat, faults };
+  // monitor's end route is for services only, so it is called on monitor's own port.
+  const end = (id: string) =>
+    fetch(`${runner!.urls.monitor}/sessions/${id}/end`, {
+      method: "POST",
+      headers: { "x-user-id": "u1" },
+    });
+  return { clock, events, post, sessionId, beat, faults, end };
 }
 
 describe("focus monitoring in the dev runner", () => {
@@ -80,7 +86,8 @@ describe("focus monitoring in the dev runner", () => {
     expect((await s.post("/api/monitor/breaks/start", { sessionId })).statusCode).toBe(200);
     expect((await s.post("/api/monitor/breaks/end", { sessionId })).statusCode).toBe(200);
     expect((await s.post(`/api/sessions/${sessionId}/stop`)).statusCode).toBe(200);
-    expect((await s.post(`/api/monitor/sessions/${sessionId}/end`)).statusCode).toBe(200);
+    expect((await s.post(`/api/monitor/sessions/${sessionId}/end`)).statusCode).toBe(404);
+    expect((await s.end(sessionId)).status).toBe(200);
   });
 
   it("returns the end entries of a stopped session, not the session_ended fallback", async () => {
@@ -88,7 +95,7 @@ describe("focus monitoring in the dev runner", () => {
     await s.beat();
     await s.clock.advanceBy(4 * MIN);
     expect((await s.post(`/api/sessions/${s.sessionId}/stop`)).statusCode).toBe(200);
-    expect((await s.post(`/api/monitor/sessions/${s.sessionId}/end`)).statusCode).toBe(200);
+    expect((await s.end(s.sessionId)).status).toBe(200);
     const res = await fetch(`${runner!.urls.monitor}/sessions/${s.sessionId}/summary`, {
       headers: { "x-user-id": "u1" },
     });
