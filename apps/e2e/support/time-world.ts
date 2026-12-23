@@ -8,6 +8,7 @@ import type { EvidenceReadModel } from "../../../services/ai/src/evidence";
 import { createAiEvidenceReader } from "../../../services/rules/src/evidence-reader";
 import type { MonitorDeps, MonitorState } from "../../../services/monitor/src/monitoring";
 import { createMemorySignalStore } from "../../../services/monitor/src/signals";
+import { createMemoryStartStore } from "../../../services/monitor/src/session-starts";
 import {
   createMemoryBreakStore,
   createMemoryHeartbeatStore,
@@ -94,11 +95,17 @@ export async function startTimeWorld(opts: {
     tickets: createMemoryTicketStore(),
     urgent: createMemoryUrgentStore(),
     signals: createMemorySignalStore(),
+    starts: createMemoryStartStore(),
     supervision: createMemorySupervisionStore(),
   };
+  // One process: these stay the same for every bridged call.
+  const bootedAt = now().getTime();
+  const lostSigns = new Map<string, number>();
   const monitorDeps = (): MonitorDeps => ({
     state: monitorState,
     now,
+    bootedAt,
+    lostSigns,
     publish: (e) => void events.push(e),
     readSettings,
     locale: "en",
