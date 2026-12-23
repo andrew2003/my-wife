@@ -300,6 +300,54 @@ export function recomputeClosedWeeks(
   return results;
 }
 
+/**
+ * Mutates the record: replaces what the closed weeks of the running cycle hold with their
+ * recomputed outcome, with an audit record each naming the cause.
+ */
+export function applyRecomputedWeeks(
+  record: SampleBudgetRecord,
+  weeks: readonly WeekRecompute[],
+  at: Date,
+  cause: { transactionId: string; fromCategoryId: string; toCategoryId: string },
+): void {
+  const cycleId = record.cycle.id;
+  const userId = record.userId;
+  for (const w of weeks) {
+    if (!record.closedWeeks.some((c) => c.cycleId === cycleId && c.weekIndex === w.weekIndex)) {
+      continue;
+    }
+    record.overspends = record.overspends.filter(
+      (o) => !(o.cycleId === cycleId && o.weekIndex === w.weekIndex),
+    );
+    record.overspends.push(...w.outcome.overspends.map((o) => ({ ...o })));
+    if (w.weekIndex >= record.cycle.weeks) {
+      record.penaltyDebts = record.penaltyDebts.filter((d) => d.cycleId !== cycleId);
+      record.penaltyDebts.push(...w.outcome.debts.map((d) => ({ ...d })));
+    } else {
+      // Adjustments carry no cycle id; the category ids tell this cycle's from earlier ones.
+      const current = new Set(record.categories.map((c) => c.id));
+      record.limitAdjustments = record.limitAdjustments.filter(
+        (a) => a.weekIndex !== w.weekIndex + 1 || !current.has(a.categoryId),
+      );
+      record.limitAdjustments.push(...w.outcome.adjustments.map((a) => ({ ...a })));
+    }
+    record.audit.push({
+      at: at.toISOString(),
+      userId,
+      action: "overspend_recomputed",
+      detail: {
+        cycleId,
+        weekIndex: w.weekIndex,
+        ...cause,
+        excessBeforeVnd: w.excessBeforeVnd,
+        excessAfterVnd: w.excessAfterVnd,
+        deductionBeforeVnd: w.deductionBeforeVnd,
+        deductionAfterVnd: w.deductionAfterVnd,
+      },
+    });
+  }
+}
+
 export type ReclassifyResult =
   "reclassified" | "unchanged" | "not_found" | "category_not_found" | "not_allowed";
 

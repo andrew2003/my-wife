@@ -8,6 +8,7 @@ import { type BudgetCategory, type EventEnvelope, type SettingKey } from "@my-wi
 import { weekIndexIn, weekNumberIn } from "./cycle-week";
 import { contingencyBalanceOf, exceptionQuotaFrom, type ExceptionClaim } from "./exceptions";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
+import { appendGapReversals } from "./gap-reversals";
 import { linkReversals } from "./reversals";
 import { recomputeClosedWeeks, type RecomputeOptions } from "./over-limit";
 import {
@@ -389,6 +390,8 @@ export function bookToEndedCycle(
         lateBooking: 1,
       },
     });
+    // Part of the same change, so money an answer already counted raises no second excess.
+    appendGapReversals(record, at, view.cycle.id);
   });
 }
 
