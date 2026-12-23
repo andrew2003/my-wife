@@ -218,6 +218,9 @@ const runner: Runner = await startAll(config, {
     sessionStore: scheduleStores.sessions,
     wakeStore: scheduleStores.wake,
     routineStore: scheduleStores.routines,
+    // The ticking jobs blame only a window they saw open at `commit`. The epoch leaves no day out:
+    // unlike in a deployment, a restart drops the routines together with the check-ins.
+    checkinsHeldSince: new Date(0),
     sleepStore,
     ledgerStore: scheduleStores.ledger,
     timetableRows: scheduleStores.timetableRows,
@@ -268,7 +271,6 @@ for (const event of seededAsks) {
 }
 // The timers of schedule's main.ts, on the demo's clock: session ends, routine reminders and
 // misses, day end, week boundary and the rest (MW-667).
-// Unlike a deployment, no `checkinsHeldSince`: a restart drops the routines with the check-ins.
 const stopScheduledJobs = startScheduledJobs(runner.scheduleJobs, now);
 // As in monitor's main.ts; monitor runs on the real clock here unless the simulated one runs.
 const monitorJobs = startMonitorJobs(runner.monitorJobs, {
