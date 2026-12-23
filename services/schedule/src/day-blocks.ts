@@ -234,7 +234,11 @@ export function buildDayBlocks(
       // No check-in was asked before the routine was tracked. A sent wake challenge is a
       // recorded fact, which the seeding instant of a starter does not hide.
       if (state === "missed") {
-        const grace = resolveCommitSettings(raw, routine.routineId).graceMinutes;
+        // A sent challenge or button keeps the grace it was sent with.
+        const grace =
+          challenge?.graceMinutes ??
+          ask?.graceMinutes ??
+          resolveCommitSettings(raw, routine.routineId).graceMinutes;
         const deadlineMs = at(routine.due) + grace * MINUTE_MS;
         const after = (key: string) => {
           const since = raw[`routine.${key}.${routine.routineId}`];
