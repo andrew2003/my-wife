@@ -22,11 +22,19 @@ export interface SignalStore {
   remove(signalRef: string): void;
   get(signalRef: string): OpenSignal | undefined;
   all(): OpenSignal[];
-  /** Writes what is not stored yet; never throws, a failed write is tried again next time. */
+  /** False until the stored signals are known; nothing is announced before. */
+  ready(): boolean;
+  /** Runs `apply` once the stored signals are known: at once when they are. */
+  whenReady(apply: () => void): void;
+  /**
+   * Loads the stored signals if that has not worked yet, then writes what is not stored; never
+   * throws, what failed is tried again next time.
+   */
   flush(): Promise<void>;
 }
 
 export interface SignalBackend {
+  /** Also prepares the storage; called again until it succeeds. */
   load(): Promise<OpenSignal[]>;
   save(s: OpenSignal): Promise<void>;
   delete(signalRef: string): Promise<void>;
@@ -39,23 +47,44 @@ export function createMemorySignalStore(): SignalStore {
     remove: (ref) => void rows.delete(ref),
     get: (ref) => rows.get(ref),
     all: () => [...rows.values()],
+    ready: () => true,
+    whenReady: (apply) => apply(),
     flush: async () => {},
   };
 }
 
 /**
- * The memory store written through to a backend. Loaded once at the start; a database outage
- * delays the writes but never a fault.
+ * The memory store written through to a backend. It starts empty and works without the database:
+ * an outage delays loading, writes and announcements, never a fault or a heartbeat.
  */
-export async function createDurableSignalStore(
+export function createDurableSignalStore(
   backend: SignalBackend,
   onError: (err: unknown) => void,
-): Promise<SignalStore> {
+): SignalStore {
   const memory = createMemorySignalStore();
-  for (const s of await backend.load()) memory.put(s);
   const dirty = new Set<string>();
-  let writing = Promise.resolve();
-  const write = async () => {
+  const waiting: (() => void)[] = [];
+  let loaded = false;
+
+  const load = async () => {
+    for (const stored of await backend.load()) {
+      // A signal opened again meanwhile never replaces the end that was stored first.
+      const mine = memory.get(stored.signalRef);
+      memory.put({ ...mine, ...stored });
+    }
+    loaded = true;
+    for (const apply of waiting.splice(0)) apply();
+  };
+
+  const pass = async () => {
+    if (!loaded) {
+      // Writing before this could overwrite a stored end.
+      try {
+        await load();
+      } catch (err) {
+        return onError(err);
+      }
+    }
     for (const ref of [...dirty]) {
       dirty.delete(ref);
       const s = memory.get(ref);
@@ -67,12 +96,26 @@ export async function createDurableSignalStore(
       }
     }
   };
-  // One write pass at a time, so the latest state of a signal is the one that stays.
-  const flush = () => (writing = writing.then(write));
+
+  // One pass at a time, and at most one more queued behind it.
+  let running: Promise<void> | undefined;
+  let again = false;
+  const flush = () => {
+    again = true;
+    running ??= (async () => {
+      while (again) {
+        again = false;
+        await pass();
+      }
+      running = undefined;
+    })();
+    return running;
+  };
   const changed = (ref: string) => {
     dirty.add(ref);
     void flush();
   };
+
   return {
     ...memory,
     put: (s) => {
@@ -83,6 +126,8 @@ export async function createDurableSignalStore(
       memory.remove(ref);
       changed(ref);
     },
+    ready: () => loaded,
+    whenReady: (apply) => (loaded ? apply() : void waiting.push(apply)),
     flush,
   };
 }

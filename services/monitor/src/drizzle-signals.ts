@@ -4,6 +4,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { text, timestamp } from "drizzle-orm/pg-core";
 import type { TicketSignal } from "@my-wife/contracts";
 import { serviceSchema } from "@my-wife/service-kit";
+import { migrate } from "./migrate";
 import type { SignalBackend } from "./signals";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
@@ -23,6 +24,7 @@ const date = (iso: string | undefined) => (iso === undefined ? null : new Date(i
 export function createDrizzleSignalBackend(db: NodePgDatabase): SignalBackend {
   return {
     async load() {
+      await migrate(db);
       const rows = await db.select().from(openSignal);
       return rows.map(({ occurredAt, blockEndsAt, endedAt, ...r }) => ({
         ...r,

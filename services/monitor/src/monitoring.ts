@@ -488,6 +488,8 @@ export async function announceSignalEnds(
   now: Date,
 ): Promise<{ failed: string[] }> {
   const failed: string[] = [];
+  // A stored signal may already have an earlier end than the one this process would give.
+  if (!deps.state.signals.ready()) return { failed };
   for (const o of deps.state.signals.all()) {
     const endedAt = signalEnd(deps, o, now);
     if (endedAt === undefined) continue;
@@ -524,10 +526,12 @@ export async function endLostSession(
   sessionId: string,
   endedAt: string,
 ): Promise<{ failed: string[] }> {
-  for (const o of lostSignals(deps, userId, sessionId)) {
-    const at = Math.max(Date.parse(o.occurredAt), Date.parse(endedAt));
-    noteSignalEnd(deps, o.signalRef, new Date(at).toISOString());
-  }
+  deps.state.signals.whenReady(() => {
+    for (const o of lostSignals(deps, userId, sessionId)) {
+      const at = Math.max(Date.parse(o.occurredAt), Date.parse(endedAt));
+      noteSignalEnd(deps, o.signalRef, new Date(at).toISOString());
+    }
+  });
   return announceSignalEnds(deps, deps.now());
 }
 
@@ -548,18 +552,20 @@ export async function hearFromLostSession(
   beat: { sessionId: string; sentAt: string; events: FocusEvent[] },
   now: Date,
 ): Promise<{ failed: string[] }> {
-  for (const o of lostSignals(deps, userId, beat.sessionId)) {
-    if (o.signal === "heartbeat_lost") {
-      noteSignalEnd(deps, o.signalRef, now.toISOString());
-      continue;
+  deps.state.signals.whenReady(() => {
+    for (const o of lostSignals(deps, userId, beat.sessionId)) {
+      if (o.signal === "heartbeat_lost") {
+        noteSignalEnd(deps, o.signalRef, now.toISOString());
+        continue;
+      }
+      const report = beat.events.find(
+        (e) => `${e.type}-${beat.sessionId}-${e.startedAt}` === o.signalRef,
+      );
+      if (report?.endedAt === undefined) continue;
+      const end = serverTime(report.endedAt, beat.sentAt, Date.parse(o.occurredAt), now);
+      noteSignalEnd(deps, o.signalRef, new Date(end).toISOString());
     }
-    const report = beat.events.find(
-      (e) => `${e.type}-${beat.sessionId}-${e.startedAt}` === o.signalRef,
-    );
-    if (report?.endedAt === undefined) continue;
-    const end = serverTime(report.endedAt, beat.sentAt, Date.parse(o.occurredAt), now);
-    noteSignalEnd(deps, o.signalRef, new Date(end).toISOString());
-  }
+  });
   return announceSignalEnds(deps, now);
 }
 

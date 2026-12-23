@@ -20,7 +20,10 @@ function database() {
     if (down) throw new Error("database down");
   };
   const backend: SignalBackend = {
-    load: async () => [...rows.values()].map((r) => ({ ...r })),
+    load: async () => {
+      check();
+      return [...rows.values()].map((r) => ({ ...r }));
+    },
     save: async (s) => {
       check();
       rows.set(s.signalRef, { ...s });
@@ -38,7 +41,8 @@ async function start(db: ReturnType<typeof database>, blocks: MonitoredBlock[] =
   let nowMs = T0;
   let busDown = false;
   const events: EventEnvelope[] = [];
-  const signals = await createDurableSignalStore(db.backend, () => undefined);
+  const signals = createDurableSignalStore(db.backend, () => undefined);
+  await signals.flush();
   const app = await createApp(config, {
     now: () => new Date(nowMs),
     publish: (e: EventEnvelope) => {
@@ -73,6 +77,7 @@ async function start(db: ReturnType<typeof database>, blocks: MonitoredBlock[] =
   };
   return {
     app,
+    signals,
     events,
     setNow,
     post,
@@ -258,6 +263,91 @@ describe("the end of a fault signal across a restart", () => {
     db.setDown(false);
     await first.app.runGapCheck(at(100 + NO_FACE + 5));
     await first.app.close();
+    expect(db.rows.size).toBe(1);
+  });
+});
+
+describe("while the stored signals are not loaded yet (database down at the start)", () => {
+  /** A `monitor` that starts while the database is down; `recover` brings it back and loads. */
+  async function startWithoutDatabase(db: ReturnType<typeof database>, blocks?: MonitoredBlock[]) {
+    db.setDown(true);
+    const next = await start(db, blocks);
+    const recover = async (sec: number) => {
+      db.setDown(false);
+      await next.signals.flush();
+      next.setNow(sec);
+      await next.app.runGapCheck(at(sec));
+    };
+    return { ...next, recover };
+  }
+
+  it("still takes heartbeats", async () => {
+    const next = await startWithoutDatabase(database());
+    const sessionId = await next.startSession(0);
+    expect((await next.beat(sessionId, 10)).statusCode).toBe(200);
+  });
+
+  it("keeps the end the browser reported for a lost session", async () => {
+    const db = database();
+    const { sessionId, signalRef } = await withOpenNoFace(db);
+    const next = await startWithoutDatabase(db);
+    await next.beat(sessionId, 900, [ev("no_face", 100, 890)]);
+    expect(next.ends()).toEqual([]);
+    await next.recover(1000);
+    expect(next.ends()).toEqual([{ signalRef, endedAt: iso(890) }]);
+  });
+
+  it("keeps the first heartbeat of a lost session", async () => {
+    const db = database();
+    const { sessionId, signalRef } = await withLostHeartbeat(db);
+    const next = await startWithoutDatabase(db);
+    await next.beat(sessionId, 700);
+    await next.beat(sessionId, 710);
+    await next.recover(1000);
+    expect(next.ends()).toEqual([{ signalRef, endedAt: iso(700) }]);
+  });
+
+  it("keeps the end of a focus session and the end request", async () => {
+    for (const end of ["event", "request"]) {
+      const db = database();
+      const { sessionId, signalRef } = await withOpenNoFace(db);
+      const next = await startWithoutDatabase(db);
+      next.setNow(800);
+      if (end === "event") await next.app.onScheduleSession(sessionEnded(sessionId, 800));
+      else await next.post(`/sessions/${sessionId}/end`, {});
+      await next.recover(1000);
+      expect(next.ends()).toEqual([{ signalRef, endedAt: iso(800) }]);
+    }
+  });
+
+  it("does not replace a stored end with a signal opened again", async () => {
+    const db = database();
+    const first = await start(db, [block]);
+    await first.app.runLateStartCheck(at(GRACE_SEC));
+    first.setBusDown(true);
+    await first.beat(await first.startSession(400), 410);
+    await first.app.runGapCheck(at(415));
+    await first.app.close();
+    const next = await startWithoutDatabase(db, [block]);
+    await next.app.runLateStartCheck(at(1000));
+    await next.app.runGapCheck(at(3700));
+    // Nothing is announced or written before the stored signals are known.
+    expect(next.ends()).toEqual([]);
+    expect([...db.rows.values()]).toMatchObject([{ endedAt: iso(410) }]);
+    await next.recover(3800);
+    expect(next.ends()).toEqual([{ signalRef: "late_start-b1", endedAt: iso(410) }]);
+    await next.app.close();
+    expect(db.rows.size).toBe(0);
+  });
+
+  it("stores a signal opened meanwhile once the database is back", async () => {
+    const db = database();
+    const next = await startWithoutDatabase(db);
+    const sessionId = await next.startSession(0);
+    await next.beat(sessionId, 100 + NO_FACE, [ev("no_face", 100)]);
+    expect(db.rows.size).toBe(0);
+    await next.recover(100 + NO_FACE + 5);
+    await next.app.close();
     expect(db.rows.size).toBe(1);
   });
 });
