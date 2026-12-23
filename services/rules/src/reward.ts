@@ -11,7 +11,7 @@ import {
   type FaultStore,
   type SpecialPeriod,
 } from "./fault";
-import type { Awaitable } from "./keyed-queue";
+import { createKeyedQueue, type Awaitable } from "./keyed-queue";
 import {
   DeferredWeeks,
   faultsReadUpTo,
@@ -71,6 +71,15 @@ export type RewardWeekRecord = {
   unlocked: boolean;
   /** Clean weeks in the running streak after this week. */
   cleanWeeks: number;
+  /** Audit trail: each later change of the judgement, with what it was before. */
+  rejudgments?: readonly {
+    at: string;
+    sourceEventId: string;
+    periodId: string;
+    before: { clean: boolean; neutral: boolean; cleanWeeks: number };
+  }[];
+  /** Clean weeks of the streak that earned the reward, kept before an earlier week is re-judged. */
+  unlockedStreakWeeks?: number;
   /** Audit trail: the settings in force and the ids of the faults that made the week dirty. */
   settingsSnapshot: RewardSettings;
   faultIdsConsidered: string[];
@@ -88,6 +97,8 @@ export interface RewardStore {
   /** Atomically inserts unless (user, weekId) exists; returns whether it did. */
   insertOnce(userId: string, record: RewardWeekRecord): Awaitable<boolean>;
   markPublished(userId: string, weekId: string): Awaitable<void>;
+  /** Replaces the stored weeks of the same ids, all or none. */
+  rewrite(userId: string, records: readonly RewardWeekRecord[]): Awaitable<void>;
   /** Keeps a `week.closed` whose faults are not all `final`; one per user and week. */
   defer(event: EventEnvelope): Awaitable<void>;
   undefer(userId: string, weekId: string): Awaitable<void>;
@@ -130,6 +141,13 @@ export class InMemoryRewardStore implements RewardStore {
     const list = this.rows.get(userId) ?? [];
     const i = list.findIndex((r) => r.weekId === weekId);
     if (i >= 0) list[i] = Object.freeze({ ...list[i]!, published: true });
+  }
+  rewrite(userId: string, records: readonly RewardWeekRecord[]) {
+    const list = this.rows.get(userId) ?? [];
+    for (const record of records) {
+      const i = list.findIndex((r) => r.weekId === record.weekId);
+      if (i >= 0) list[i] = Object.freeze(record);
+    }
   }
 }
 
@@ -188,9 +206,103 @@ export function computeRewardProgress(input: RewardProgressInput) {
   };
 }
 
+const startOfDay = (firstDay: string) => Date.parse(`${firstDay}T00:00:00.000Z`);
+
+/** Only the directly preceding week continues a streak; a skipped week breaks it. */
+function continues(earlier: RewardWeekRecord | undefined, firstDay: string): boolean {
+  return (
+    earlier !== undefined &&
+    startOfDay(earlier.firstDay) + DAYS_PER_WEEK * DAY_MS === startOfDay(firstDay)
+  );
+}
+
+/** Clean weeks of the streak that ends at `sorted[i]`, an unlocked week. */
+function earnedWeeks(sorted: readonly RewardWeekRecord[], i: number): number {
+  const kept = sorted[i]!.unlockedStreakWeeks;
+  if (kept !== undefined) return kept;
+  let weeks = 1;
+  for (let j = i - 1; j >= 0; j -= 1) {
+    const earlier = sorted[j]!;
+    const adjacent = continues(earlier, sorted[j + 1]!.firstDay);
+    if (!(earlier.clean || earlier.neutral) || earlier.unlocked || !adjacent) break;
+    if (!earlier.neutral) weeks += 1;
+  }
+  return weeks;
+}
+
+const oldestFirst = (records: readonly RewardWeekRecord[]) =>
+  [...records].sort((a, b) => (a.firstDay < b.firstDay ? -1 : 1));
+
+/**
+ * Pure rule for a special-mode period declared after weeks were judged: the covered weeks become
+ * neutral and the streak is counted again from the first of them. An unlocked week keeps its
+ * reward, and no reward is unlocked for a past week: a streak that now covers the threshold pays
+ * with the next judged clean week. Returns only the weeks that change; a repeat returns none.
+ */
+export function rejudgeWeeks(input: {
+  records: readonly RewardWeekRecord[];
+  /** Ids of the judged weeks the period overlaps. */
+  covered: ReadonlySet<string>;
+  periodId: string;
+  sourceEventId: string;
+  at: Date;
+}): RewardWeekRecord[] {
+  const sorted = oldestFirst(input.records);
+  const first = sorted.findIndex((r) => input.covered.has(r.weekId));
+  if (first < 0) return [];
+  const next = [...sorted];
+  const changed = new Set<number>();
+  for (let i = first; i < sorted.length; i += 1) {
+    const record = sorted[i]!;
+    if (record.unlocked) continue;
+    const covered = input.covered.has(record.weekId);
+    const neutral = covered || record.neutral === true;
+    const clean = !neutral && record.clean;
+    const earlier = next[i - 1];
+    const { cleanWeeks } = evaluateReward({
+      clean,
+      neutral,
+      priorCleanWeeks: continues(earlier, record.firstDay) ? carriedCleanWeeks(earlier) : 0,
+      settings: { cleanStreakDays: Number.POSITIVE_INFINITY },
+    });
+    const periodIds = record.specialPeriodIds ?? [];
+    const newPeriod = covered && !periodIds.includes(input.periodId);
+    if (!newPeriod && cleanWeeks === record.cleanWeeks) continue;
+    changed.add(i);
+    next[i] = {
+      ...record,
+      clean,
+      neutral,
+      cleanWeeks,
+      ...(newPeriod ? { specialPeriodIds: [...periodIds, input.periodId] } : {}),
+      rejudgments: [
+        ...(record.rejudgments ?? []),
+        {
+          at: input.at.toISOString(),
+          sourceEventId: input.sourceEventId,
+          periodId: input.periodId,
+          before: {
+            clean: record.clean,
+            neutral: record.neutral === true,
+            cleanWeeks: record.cleanWeeks,
+          },
+        },
+      ],
+    };
+  }
+  if (changed.size === 0) return [];
+  // What an earlier unlock showed must not shrink with the weeks before it.
+  sorted.forEach((record, i) => {
+    if (!record.unlocked || record.unlockedStreakWeeks !== undefined) return;
+    changed.add(i);
+    next[i] = { ...record, unlockedStreakWeeks: earnedWeeks(sorted, i) };
+  });
+  return [...changed].sort((a, b) => a - b).map((i) => next[i]!);
+}
+
 /** The unlocked weeks, newest first, each with the days of the streak that earned it. */
 export function listUnlockedRewards(records: readonly RewardWeekRecord[]) {
-  const sorted = [...records].sort((a, b) => (a.firstDay < b.firstDay ? -1 : 1));
+  const sorted = oldestFirst(records);
   const items: {
     weekId: string;
     unlockedAt: string;
@@ -200,21 +312,11 @@ export function listUnlockedRewards(records: readonly RewardWeekRecord[]) {
   }[] = [];
   sorted.forEach((record, i) => {
     if (!record.unlocked || !record.event) return;
-    let weeks = 1;
-    for (let j = i - 1; j >= 0; j -= 1) {
-      const earlier = sorted[j]!;
-      const next = sorted[j + 1]!;
-      const adjacent =
-        Date.parse(`${earlier.firstDay}T00:00:00.000Z`) + DAYS_PER_WEEK * DAY_MS ===
-        Date.parse(`${next.firstDay}T00:00:00.000Z`);
-      if (!(earlier.clean || earlier.neutral) || earlier.unlocked || !adjacent) break;
-      if (!earlier.neutral) weeks += 1;
-    }
     const payload = record.event.payload as EventPayload<"reward.unlocked">;
     items.push({
       weekId: record.weekId,
       unlockedAt: record.event.occurredAt,
-      streakDays: weeks * DAYS_PER_WEEK,
+      streakDays: earnedWeeks(sorted, i) * DAYS_PER_WEEK,
       amountVnd: payload.amountVnd,
       categoryId: payload.categoryId,
     });
@@ -263,6 +365,11 @@ export function withSignedReward(
 export function createRewardService(deps: RewardServiceDeps) {
   const readSettings = deps.readSettings ?? (async () => DEFAULT_REWARD_SETTINGS);
 
+  // A week being judged and a period arriving for it must not interleave.
+  const oneAtATime = createKeyedQueue();
+  const judgeInTurn = (event: EventEnvelope, now: Date) =>
+    oneAtATime(event.userId, () => judge(event, now));
+
   async function publishOwed(userId: string, record: RewardWeekRecord) {
     if (!record.event || record.published) return;
     try {
@@ -283,7 +390,7 @@ export function createRewardService(deps: RewardServiceDeps) {
      * publish that failed. The reward only unlocks money: the bot never moves it.
      */
     async onWeekClosed(event: EventEnvelope, now: Date): Promise<RewardResult> {
-      const result = await judge(event, now);
+      const result = await judgeInTurn(event, now);
       if (result.waiting) await deps.store.defer(event);
       else await deps.store.undefer(event.userId, weekIdOf(event));
       return result;
@@ -293,12 +400,46 @@ export function createRewardService(deps: RewardServiceDeps) {
     async runDeferred(now: Date): Promise<RewardResult[]> {
       const done: RewardResult[] = [];
       for (const event of await deps.store.deferred()) {
-        const result = await judge(event, now);
+        const result = await judgeInTurn(event, now);
         if (result.waiting) continue;
         await deps.store.undefer(event.userId, weekIdOf(event));
         done.push(result);
       }
       return done;
+    },
+
+    /**
+     * Consumes `special_mode.started` once the period is stored: the weeks already judged that it
+     * overlaps become neutral for the streak from now on. Idempotent. Returns how many weeks
+     * changed.
+     */
+    onSpecialPeriod(
+      userId: string,
+      period: SpecialPeriod,
+      sourceEventId: string,
+      now: Date,
+    ): Promise<{ rejudged: number }> {
+      return oneAtATime(userId, async () => {
+        const records = await deps.store.list(userId);
+        const zone = await deps.readTimeZone?.(userId);
+        const covered = new Set(
+          records
+            .filter(({ firstDay }) => {
+              const { from, to } = zone ? userWeekWindow(firstDay, zone) : weekWindow(firstDay);
+              return overlappingSpecialPeriods(from, to, [period]).length > 0;
+            })
+            .map((r) => r.weekId),
+        );
+        const changed = rejudgeWeeks({
+          records,
+          covered,
+          periodId: period.id,
+          sourceEventId,
+          at: now,
+        });
+        if (changed.length > 0) await deps.store.rewrite(userId, changed);
+        return { rejudged: changed.length };
+      });
     },
   };
 
@@ -344,15 +485,10 @@ export function createRewardService(deps: RewardServiceDeps) {
       const neutral = specialPeriodIds.length > 0;
       const clean = !neutral && faultIdsConsidered.length === 0;
       const prev = await deps.store.previous(userId, p.firstDay);
-      // Only the directly preceding week continues a streak; a skipped week breaks it.
-      const contiguous =
-        prev !== undefined &&
-        Date.parse(`${prev.firstDay}T00:00:00.000Z`) + DAYS_PER_WEEK * DAY_MS ===
-          Date.parse(`${p.firstDay}T00:00:00.000Z`);
       const { unlock, cleanWeeks } = evaluateReward({
         clean,
         neutral,
-        priorCleanWeeks: contiguous ? carriedCleanWeeks(prev) : 0,
+        priorCleanWeeks: continues(prev, p.firstDay) ? carriedCleanWeeks(prev) : 0,
         settings,
       });
       const rewardEvent = unlock

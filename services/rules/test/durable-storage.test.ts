@@ -369,6 +369,36 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     await second.stop();
   });
 
+  it("keeps a re-judged reward week after a late special-mode declaration", async () => {
+    const user = `rejudge-${run}`;
+    const weekId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
+    const readRewardSettings = async () => ({
+      cleanStreakDays: 28,
+      unlockAmountVnd: 80_000,
+      categoryId: null,
+    });
+    const first = await boot({ readRewardSettings });
+    await first.post("/events/week-closed-reward", weekClosed(user, weekId, "2026-11-23"));
+    await first.post(
+      "/events/special-mode",
+      event(user, "special_mode.started", {
+        periodId: "99999999-9999-4999-8999-999999999999",
+        kind: "sick",
+        from: "2026-11-24T00:00:00.000Z",
+        to: "2026-11-25T00:00:00.000Z",
+        retroactive: true,
+      }),
+    );
+    await first.stop();
+    const second = await boot();
+    expect(await second.stores.rewardStore.find(user, weekId)).toMatchObject({
+      neutral: true,
+      cleanWeeks: 0,
+      rejudgments: [{ before: { clean: true, cleanWeeks: 1 } }],
+    });
+    await second.stop();
+  });
+
   it("keeps evidence sealed and purges it after its retention", async () => {
     const user = `evidence-${run}`;
     const deps = {
