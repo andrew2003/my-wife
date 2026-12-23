@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { AdminAction, AdminData, IncidentDraft } from "../lib/admin";
 import { translate, type Locale } from "../lib/i18n";
 import { ScreenState, stateKeys } from "./screen-state";
-import { Button, Input, ScrollArea } from "./ui";
+import { Button, Input, ScrollArea, Select } from "./ui";
 
 const ADMIN_STATE_KEYS = stateKeys("admin");
 
@@ -137,20 +137,16 @@ export function AdminView(props: AdminViewProps) {
             value={flagUser}
             onChange={(e) => setFlagUser(e.target.value)}
           />
-          <label className="mw-field">
-            {t("admin.flags.flag")}
-            <select
-              className="mw-select"
-              value={flag}
-              onChange={(e) => setFlag(FeatureFlagSchema.parse(e.target.value))}
-            >
-              {FeatureFlagSchema.options.map((f) => (
-                <option key={f} value={f}>
-                  {t(`admin.flag.${f}`)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <Select
+            id="admin-flag-name"
+            label={t("admin.flags.flag")}
+            value={flag}
+            onChange={(e) => setFlag(FeatureFlagSchema.parse(e.target.value))}
+            options={FeatureFlagSchema.options.map((f) => ({
+              value: f,
+              label: t(`admin.flag.${f}`),
+            }))}
+          />
           {[true, false].map((enabled) => (
             <Button
               key={String(enabled)}
