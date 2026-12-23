@@ -18,12 +18,14 @@ import {
   SaveLlmKeyRequestSchema,
   SwitchModelRequestSchema,
   SETTINGS,
+  ChannelKindSchema,
   IsoDateTimeSchema,
 } from "@my-wife/contracts";
 import { randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
 import type { FastifyReply } from "fastify";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
+import { createCaptureBackends } from "./chat/capture-tools";
 import { ChatService } from "./chat/chat-service";
 import { TokenMeter } from "./usage";
 import {
@@ -137,6 +139,10 @@ export interface AiDeps extends ServiceDeps {
   provider?: LlmProvider;
   /** Second model for failover; none until a fallback key has a real adapter. */
   fallbackProvider?: LlmProvider;
+  /** Whether the user has a model for `fallbackProvider`; true by default. */
+  hasFallback?: (userId: string) => Promise<boolean>;
+  /** HTTP of the quick-capture tools; the global `fetch` by default. */
+  fetchFn?: typeof fetch;
   publish?: (event: {
     name:
       | "ai.message_sent"
@@ -215,7 +221,7 @@ export interface AiDeps extends ServiceDeps {
   rulesPorts?: RulesPorts;
   /** Stores a web chat entry in the notify thread; defaults to notify `POST /thread/entries`. */
   recordThreadEntry?: (userId: string, entry: unknown) => Promise<void>;
-  /** REST wrappers for quick capture; none are wired yet, so a capture is audited as failed. */
+  /** REST wrappers of the quick-capture tools; the budget and schedule routes by default. */
   toolBackends?: ToolBackends;
 }
 
@@ -258,6 +264,19 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   });
   app.decorate("meterProvider", (inner: LlmProvider) => usage.meter(inner));
   const recordUsage = (userId: string, tokens: number) => usage.record(userId, tokens);
+  const budgetUrl = process.env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`;
+  const scheduleUrl = process.env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`;
+  const captureBackends = createCaptureBackends({
+    budget: createBudgetClient(budgetUrl, deps.fetchFn),
+    schedule: createScheduleClient(scheduleUrl, deps.fetchFn),
+    now: deps.now ?? (() => new Date()),
+    timeZone: async (userId) => {
+      const def = SETTINGS["calendar.time_zone"];
+      const values = await readSettings(userId).catch(() => ({}) as Record<string, unknown>);
+      const parsed = def.schema.safeParse(values["calendar.time_zone"]);
+      return parsed.success ? parsed.data : def.default;
+    },
+  });
   const chat = new ChatService({
     usage,
     provider,
@@ -265,9 +284,10 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     memory,
     conversations,
     fallback: deps.fallbackProvider,
+    hasFallback: deps.hasFallback,
     tools: new ToolExecutor({
       audit: new InMemoryAuditLog(),
-      backends: deps.toolBackends ?? {},
+      backends: deps.toolBackends ?? captureBackends,
       now: deps.now ?? (() => new Date()),
     }),
     now: deps.now,
@@ -321,7 +341,10 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       if (outcome.kind === "not_ready" || outcome.kind === "provider_unavailable")
         return { state: "not_ready" };
       if (outcome.kind === "key_invalid") return { state: "key_invalid" };
-      if (outcome.result.state === "passed") return { state: "passed" };
+      if (outcome.result.state === "passed") {
+        chat.resetFailover(userId);
+        return { state: "passed" };
+      }
       return {
         state: "failed",
         passRatio: outcome.result.passRatio,
@@ -375,8 +398,6 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   const unavailable = async (): Promise<never> => {
     throw new Error("control port unavailable");
   };
-  const budgetUrl = process.env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`;
-  const scheduleUrl = process.env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`;
   const rulesUrl = process.env.RULES_URL ?? `http://localhost:${servicePort("rules")}`;
   const notifyUrl = process.env.NOTIFY_URL ?? `http://localhost:${servicePort("notify")}`;
   const recordThreadEntry =
@@ -709,6 +730,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       if (!parsed.success)
         return reply.code(400).send({ ok: false, error: { code: "ai.invalid_request" } });
       const saved = await keys.save(userOf(req.headers["x-user-id"]), parsed.data);
+      chat.resetFailover(userOf(req.headers["x-user-id"]));
       return { ok: true, data: saved };
     },
   );
@@ -755,6 +777,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         return reply.code(409).send({ ok: false, error: "not_ready" });
       if (outcome.kind === "key_invalid")
         return reply.code(422).send({ ok: false, error: "key_invalid" });
+      if (outcome.result.state === "passed") chat.resetFailover(header);
       return { ok: true, data: outcome.result };
     } catch (error) {
       if (error instanceof SecretsUnavailableError)
@@ -891,6 +914,9 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     const header = req.headers["x-user-id"];
     const userId = typeof header === "string" && header !== "" ? header : "local";
     const locale = await localeOf(userId);
+    // notify names the chat the message came from; anything else is the web app.
+    const from = ChannelKindSchema.safeParse(req.headers["x-chat-channel"]);
+    const channel = from.success ? from.data : "web";
     const userEntryId = randomUUID();
     // The thread is a record, not part of the answer: a notify failure never loses the reply.
     const record = async (entry: Record<string, unknown>) => {
@@ -907,7 +933,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       await record({
         id: userEntryId,
         author: "user",
-        origin: "web",
+        origin: channel,
         text: sticker ?? parsed.data.text,
         ...(sticker ? { sticker } : {}),
         createdAt: new Date().toISOString(),
@@ -933,14 +959,18 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       });
     }
     const text0 = parsed.data.text ?? "";
-    let commandResult: Awaited<ReturnType<typeof commands.handle>>;
+    // Forwarded content is data: no command, no tool (principle 6). The schema defaults the flag
+    // to true, so only a sender that says so is meant.
+    const untrusted = (req.body as { untrusted?: unknown }).untrusted === true;
+    let commandResult: Awaited<ReturnType<typeof commands.handle>> = null;
     try {
-      commandResult = await commands.handle({
-        channel: "web",
-        userId,
-        text: text0,
-        locale: locale,
-      });
+      if (!untrusted)
+        commandResult = await commands.handle({
+          channel,
+          userId,
+          text: text0,
+          locale: locale,
+        });
     } catch (error) {
       app.log.warn(
         { errorName: error instanceof Error ? error.name : "unknown" },
@@ -965,7 +995,9 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         },
       });
     }
-    const result = await chat.handleMessage(text0, locale, userId);
+    const result = untrusted
+      ? await chat.handleUntrusted(text0, "chat_paste", locale, userId)
+      : await chat.handleMessage(text0, locale, userId);
     const text = "key" in result.reply ? renderMessage(result.reply, locale) : result.reply.text;
     await recordTurn(result.messageId, text);
     return ChatMessageResponseSchema.parse({ ok: true, data: { ...result, reply: { text } } });

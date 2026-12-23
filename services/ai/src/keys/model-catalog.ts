@@ -52,6 +52,28 @@ export function pickDefaultModel(provider: LlmProvider, models: string[]): strin
   return models.find((m) => PREFERRED[provider].test(m)) ?? models[0] ?? null;
 }
 
+/** Models of a list that answer chat; other kinds (speech, images, embeddings) never do. */
+const CHAT_MODEL: Record<LlmProvider, RegExp> = {
+  anthropic: /^claude/i,
+  openai: /^(gpt-|o\d)/i,
+  google: /^gemini/i,
+  openrouter: PREFERRED.openrouter,
+  other: /./,
+};
+const NOT_CHAT = /audio|realtime|transcribe|tts|image|embed|search|instruct|moderation|live/i;
+
+/** The next suitable model of the same key, or null when the list offers no other. */
+export function pickFallbackModel(
+  provider: LlmProvider,
+  models: string[],
+  current: string,
+): string | null {
+  const others = models.filter(
+    (m) => m !== current && CHAT_MODEL[provider].test(m) && !NOT_CHAT.test(m),
+  );
+  return others.find((m) => PREFERRED[provider].test(m)) ?? others[0] ?? null;
+}
+
 type ListSpec = {
   url: string;
   headers: (key: string) => Record<string, string>;

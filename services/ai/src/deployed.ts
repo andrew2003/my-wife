@@ -3,6 +3,7 @@ import type { AppConfig } from "@my-wife/config";
 import { EVENT_SCHEMA_VERSION } from "@my-wife/contracts";
 import { subject } from "@my-wife/service-kit";
 import { createApp, type AiDeps } from "./app";
+import { pickFallbackModel } from "./keys";
 import { createEvidenceConsentReader } from "./evidence";
 import { createKeyedProvider } from "./llm";
 import { createSettingsReader } from "./settings";
@@ -33,13 +34,29 @@ export async function createDeployedApp(config: AppConfig, deps: DeployedDeps) {
     listModels: async (userId: string) => (await app.llmKeys.models(userId)).models,
     fetchFn,
   };
+  const readSettings = rest.readSettings ?? createSettingsReader(identityUrl);
+  // A saved fallback key, else the next suitable model of the primary key (spec 30 section 3).
+  const fallbackKey = async (userId: string) => {
+    const saved = await app.llmKeys.resolve(userId, "fallback");
+    if (saved) return saved;
+    const key = await app.llmKeys.resolve(userId, "primary");
+    if (!key) return null;
+    const { models } = await app.llmKeys.models(userId);
+    const model = pickFallbackModel(key.provider, models, key.model);
+    return model ? { ...key, model } : null;
+  };
   const app = await createApp(config, {
     ...rest,
+    fetchFn,
+    fallbackProvider:
+      rest.fallbackProvider ??
+      createKeyedProvider({ resolveKey: fallbackKey, readSettings, fetchFn }),
+    hasFallback: rest.hasFallback ?? (async (userId) => (await fallbackKey(userId)) !== null),
     provider:
       rest.provider ??
       createKeyedProvider({
         resolveKey: vision.resolveKey,
-        readSettings: rest.readSettings ?? createSettingsReader(identityUrl),
+        readSettings,
         fetchFn,
       }),
     visionModel: rest.visionModel ?? new ProviderVisionModel(vision),

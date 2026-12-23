@@ -18,4 +18,4 @@ export { createKeyedProvider } from "./keyed-provider";
 export function createDemoHandoverProvider(): LlmProvider {
   return new FakeLlmProvider({ reply: (request) => ({ text: request.system, toolCalls: [] }) });
 }
-export type { LlmProvider, LlmRequest, LlmResponse } from "./provider";
+export type { LlmProvider, LlmRequest, LlmResponse, LlmTool, LlmTurn } from "./provider";
