@@ -422,4 +422,53 @@ describe("retrying a follow-up that failed after the audited change", () => {
     await t.add(EMAIL);
     expect((await t.account()).state).toBe("active");
   });
+
+  it.each(["saveUser", "listSessions", "revokeSession"] as const)(
+    "rejects the old sessions when added again after a removal failed at %s",
+    async (method) => {
+      const t = await signedIn();
+      t.breakOnce(method);
+      expect((await t.remove(EMAIL)).statusCode).toBe(500);
+      expect((await t.add(EMAIL)).statusCode).toBe(201);
+      expect((await t.verify()).statusCode).toBe(401);
+      expect(await t.liveSessions()).toEqual([]);
+      // The account itself is usable again, through a new sign-in.
+      const token = (await t.signIn(EMAIL)).json().data.sessionToken;
+      const fresh = await t.app.inject({
+        method: "POST",
+        url: "/sessions/verify",
+        payload: { token },
+      });
+      expect(fresh.statusCode).toBe(200);
+    },
+  );
+
+  it("does not list the address again while its old sessions cannot be ended", async () => {
+    const t = await signedIn();
+    t.breakOnce("revokeSession");
+    await t.remove(EMAIL);
+    t.breakOnce("revokeSession");
+    expect((await t.add(EMAIL)).statusCode).toBe(500);
+    expect(await t.store.findAllowlistEntry(EMAIL)).toBeUndefined();
+    expect((await t.verify()).statusCode).toBe(401);
+    expect((await t.add(EMAIL)).statusCode).toBe(201);
+    expect((await t.verify()).statusCode).toBe(401);
+  });
+
+  it("ends a session still live on a listed, suspended account before restoring it", async () => {
+    const t = await signedIn();
+    await t.store.saveUser({ ...(await t.account()), state: "suspended" });
+    t.breakOnce("revokeSession");
+    expect((await t.add(EMAIL)).statusCode).toBe(500);
+    expect((await t.account()).state).toBe("suspended");
+    expect((await t.add(EMAIL)).statusCode).toBe(200);
+    expect((await t.verify()).statusCode).toBe(401);
+    expect((await t.account()).state).toBe("onboarding");
+  });
+
+  it("keeps the sessions when a listed account is added once more", async () => {
+    const t = await signedIn();
+    expect((await t.add(EMAIL)).statusCode).toBe(200);
+    expect((await t.verify()).statusCode).toBe(200);
+  });
 });

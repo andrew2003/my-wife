@@ -1534,10 +1534,19 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
   // The follow-ups below run after the audited change is committed, so one can fail on its own.
   // Repeating the request finishes it, without a second audit entry.
 
+  /** Revokes every session still live on the account and says how many there were. */
+  async function endSessions(userId: string): Promise<number> {
+    const live = (await store.listSessions(userId)).filter((s) => !s.revokedAt);
+    for (const s of live) await store.revokeSession(s.id, now().toISOString());
+    return live.length;
+  }
+
   /** Restores the suspended account of a listed address; false when there is nothing to restore. */
   async function reactivateAccount(email: string): Promise<boolean> {
     const account = await store.findUserByEmail(email);
     if (account?.state !== "suspended") return false;
+    // Before the restore: a session left live by a failed removal would be accepted again.
+    await endSessions(account.id);
     // Active, or onboarding when setup was never finished.
     await store.saveUser({
       ...account,
@@ -1552,9 +1561,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     if (!account) return false;
     const suspend = account.state !== "suspended";
     if (suspend) await store.saveUser({ ...account, state: "suspended" });
-    const live = (await store.listSessions(account.id)).filter((s) => !s.revokedAt);
-    for (const s of live) await store.revokeSession(s.id, now().toISOString());
-    if (!suspend && live.length === 0) return false;
+    const ended = await endSessions(account.id);
+    if (!suspend && ended === 0) return false;
     await emit("user.suspended", account.id, {});
     return true;
   }
@@ -1583,6 +1591,10 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     }
     if ((await store.countAllowlist()) >= setting("identity.max_users"))
       return fail(reply, 403, "identity.user_limit_reached");
+    // An account at an unlisted address was removed, perhaps only in part. Its old sessions end
+    // before the address is listed, so a failure here leaves it unlisted.
+    const account = await store.findUserByEmail(email);
+    if (account) await endSessions(account.id);
     const entry: AllowlistEntryRecord = { email, addedBy: admin, addedAt: now().toISOString() };
     const added = adminChange(admin, "allowlist.added", email, null, { email });
     if (!(await store.insertAllowlistEntry(entry, added))) {
