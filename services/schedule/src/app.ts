@@ -68,7 +68,6 @@ import {
   type PauseResult,
 } from "./sessions";
 import { zoneSetting } from "./review";
-import { wakeGraceMinutes } from "./checkin-lateness";
 import {
   buildReview,
   type ReviewOverrunOptions,
@@ -1807,7 +1806,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
               Number.isInteger(lateGrace) && (lateGrace as number) > 0
                 ? (lateGrace as number)
                 : SETTINGS["monitor.late_start_grace_minutes"].default,
-            wakeGraceMinutes: wakeGraceMinutes(settings),
+            wakeGraceMinutes: resolveCommitSettings(settings, "wake").graceMinutes,
             wakeUntracked: settings["routine.untracked_spans.wake"] as TimeSpan[] | undefined,
           },
         ),
