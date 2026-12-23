@@ -222,7 +222,10 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
       const res = await app.inject({
         method,
         url: path,
-        headers: { "x-user-id": userId, ...(role ? { "x-user-role": role } : {}) },
+        headers: {
+          "x-user-id": userId,
+          ...(role ? { "x-user-role": role, "x-session-fresh": "true" } : {}),
+        },
         ...(payload ? { payload } : {}),
       });
       return res.json().data;
@@ -322,6 +325,110 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
     const keys = (await senders(second)).map((e: { senderKey: string }) => e.senderKey);
     expect(keys).toContain("bank-d");
     expect(keys).not.toContain("bank-c");
+    await second.stop();
+  });
+
+  const asAdmin = (
+    service: Service,
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    path: string,
+    payload?: object,
+  ) => service.call(method, path, "admin-1", payload, "admin");
+  type Entry = { action: string; targetId: string; before: unknown; after: unknown };
+  const auditOf = async (service: Service, action: string): Promise<Entry[]> =>
+    (await asAdmin(service, "GET", `/admin/audit?action=${action}`)).entries;
+  const window = {
+    startsAt: "2026-02-01T14:00:00.000Z",
+    endsAt: null,
+    scope: "all" as string | string[],
+    reason: "Bank outage",
+  };
+
+  it("still lists recorded admin actions after a restart", async () => {
+    const first = await start();
+    await asAdmin(first, "POST", "/admin/allowlist", { email: "kept@example.org" });
+    await asAdmin(first, "DELETE", "/admin/allowlist/kept%40example.org");
+    await putSender(first, bank("bank-audit"));
+    const before = (await asAdmin(first, "GET", "/admin/audit?limit=500")).entries;
+    await first.stop();
+
+    const second = await start();
+    const after = (await asAdmin(second, "GET", "/admin/audit?limit=500")).entries;
+    expect(after).toEqual(before);
+    expect(after.map((e: Entry) => e.action)).toEqual(
+      expect.arrayContaining(["allowlist.added", "allowlist.removed", "sender_map.saved"]),
+    );
+    await second.stop();
+  });
+
+  it("keeps incidents, their latest state and their audit trail after a restart", async () => {
+    const first = await start();
+    const open = (await asAdmin(first, "POST", "/admin/incidents", window)).incident;
+    const scoped = (await asAdmin(first, "POST", "/admin/incidents", { ...window, scope: ["c1"] }))
+      .incident;
+    await asAdmin(first, "POST", `/admin/incidents/${open.id}/end`, {
+      endsAt: "2026-02-01T15:00:00.000Z",
+    });
+    await first.stop();
+
+    const second = await start();
+    expect((await asAdmin(second, "GET", "/admin/incidents")).incidents).toEqual([
+      { ...open, state: "ended", endsAt: "2026-02-01T15:00:00.000Z" },
+      scoped,
+    ]);
+    expect((await second.call("GET", `/incidents/${scoped.id}`, "c1")).incident).toEqual(scoped);
+    const trail = await auditOf(second, "incident");
+    expect(trail.map((e) => [e.action, e.targetId])).toEqual([
+      ["incident.declared", open.id],
+      ["incident.declared", scoped.id],
+      ["incident.ended", open.id],
+    ]);
+    expect(trail[2]).toMatchObject({
+      before: { state: "active", endsAt: null, scope: "all" },
+      after: { state: "ended", endsAt: "2026-02-01T15:00:00.000Z" },
+    });
+    await second.stop();
+  });
+
+  it("keeps feature flags after a restart, only for their user", async () => {
+    const put = (service: Service, flag: string, enabled: boolean) =>
+      asAdmin(service, "PUT", "/admin/feature-flags", { userId: "f1", flag, enabled });
+    const first = await start();
+    await put(first, "sync", false);
+    await put(first, "wake_photo", false);
+    await put(first, "wake_photo", true);
+    await first.stop();
+
+    const second = await start();
+    expect((await second.call("GET", "/feature-flags", "f1")).flags).toMatchObject({
+      sync: false,
+      wake_photo: true,
+    });
+    expect((await second.call("GET", "/feature-flags", "f2")).flags).toMatchObject({ sync: true });
+    expect((await auditOf(second, "feature_flag")).at(-1)).toMatchObject({
+      targetId: "f1",
+      before: { flag: "wake_photo", enabled: false },
+      after: { flag: "wake_photo", enabled: true },
+    });
+    await second.stop();
+  });
+
+  it("carries the setting key and value in a setting.changed entry", async () => {
+    const first = await start();
+    const put = (value: number) =>
+      first.call("PUT", "/settings", "admin-1", { key: "evidence.max_file_mb", value }, "admin");
+    await put(3);
+    await put(4);
+    await first.stop();
+
+    const second = await start();
+    const changes = (await auditOf(second, "setting.changed")).filter(
+      (e) => e.targetId === "evidence.max_file_mb",
+    );
+    expect(changes.at(-1)).toMatchObject({
+      before: { key: "evidence.max_file_mb", value: 3 },
+      after: { key: "evidence.max_file_mb", value: 4 },
+    });
     await second.stop();
   });
 });

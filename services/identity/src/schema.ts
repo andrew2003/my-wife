@@ -140,3 +140,36 @@ export const consentAudit = identity.table(
   },
   (t) => [index("consent_audit_user_idx").on(t.userId, t.seq)],
 );
+
+/** One admin action (spec 50 section 4); append-only, `seq` keeps the order of writing. */
+export const adminAudit = identity.table("admin_audit", {
+  id: text("id").primaryKey(),
+  seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+  actorId: text("actor_id").notNull(),
+  action: text("action").notNull(),
+  targetId: text("target_id").notNull(),
+  before: jsonb("before").$type<Record<string, unknown>>(),
+  after: jsonb("after").$type<Record<string, unknown>>(),
+  at: timestamp("at", { withTimezone: true }).notNull(),
+});
+
+export const incidents = identity.table("incidents", {
+  id: text("id").primaryKey(),
+  seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+  state: text("state").notNull(),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }),
+  /** `"all"` or a list of user ids. */
+  scope: jsonb("scope").notNull(),
+  reason: text("reason").notNull(),
+});
+
+export const featureFlags = identity.table(
+  "feature_flags",
+  {
+    userId: text("user_id").notNull(),
+    flag: text("flag").notNull(),
+    enabled: boolean("enabled").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.flag] })],
+);

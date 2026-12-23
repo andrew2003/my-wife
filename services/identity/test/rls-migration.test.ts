@@ -41,3 +41,15 @@ describe("migration 0005 consents", () => {
     );
   });
 });
+
+describe("migration 0007 admin audit, incidents and feature flags", () => {
+  const adminSql = () =>
+    readFileSync(new URL("../drizzle/0007_admin_records.sql", import.meta.url), "utf8");
+
+  it("enables, forces and isolates feature_flags, the table with a user_id", () => {
+    const t = `"identity"."feature_flags"`;
+    expect(adminSql()).toContain(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`);
+    expect(adminSql()).toContain(`ALTER TABLE ${t} FORCE ROW LEVEL SECURITY`);
+    expect(adminSql()).toContain(`CREATE POLICY user_isolation ON ${t}`);
+  });
+});
