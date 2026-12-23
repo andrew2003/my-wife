@@ -8,6 +8,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { integer, jsonb, primaryKey, text } from "drizzle-orm/pg-core";
 import { createDb, serviceSchema } from "@my-wife/service-kit";
+import { createDrizzleBalanceStore } from "./drizzle-balances";
 import { createPersistentBudgetStore, type LedgerRepository } from "./ledger-store";
 import { migrate } from "./migrate";
 import type { AuditRecord, SampleBudgetRecord } from "./onboarding";
@@ -132,7 +133,7 @@ export function createDrizzleLedgerRepository(db: NodePgDatabase): LedgerReposit
   };
 }
 
-/** Applies the migrations and returns the store `main.ts` runs on. */
+/** Applies the migrations and returns the stores `main.ts` runs on. */
 export async function openBudgetStore(databaseUrl: string) {
   const handle = createDb(databaseUrl);
   try {
@@ -143,6 +144,7 @@ export async function openBudgetStore(databaseUrl: string) {
   }
   return {
     store: createPersistentBudgetStore(createDrizzleLedgerRepository(handle.db)),
+    balances: createDrizzleBalanceStore(handle.db),
     close: handle.close,
   };
 }
