@@ -123,6 +123,24 @@ describe.skipIf(!url)("fault ledger (PostgreSQL)", () => {
     await second.stop();
   });
 
+  it("counts the silence limit from the ticket across a restart", async () => {
+    const user = `asked-${run}`;
+    const first = await boot();
+    // The ticket opened ten minutes after the fact it is about.
+    await first.post("/events/fault-detected", {
+      ...detected(user, "s1"),
+      occurredAt: iso(10 * MIN),
+    });
+    await first.stop();
+    const second = await boot();
+    const silent = DEFAULT_FAULT_SETTINGS.urgentSilentAfterSeconds * 1000;
+    await second.app.runFaultJob!(new Date(T0.getTime() + 10 * MIN + silent - 1));
+    expect((await second.faults(user)).faults[0]).toMatchObject({ status: "pending_reason" });
+    await second.app.runFaultJob!(new Date(T0.getTime() + 10 * MIN + silent));
+    expect((await second.faults(user)).faults[0]).toMatchObject({ status: "recorded" });
+    await second.stop();
+  });
+
   it("finalises a stored fault with the job after its deadline, once", async () => {
     const user = `job-${run}`;
     const first = await boot();

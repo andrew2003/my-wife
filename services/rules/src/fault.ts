@@ -195,6 +195,11 @@ export type FaultLedgerEntry = FaultEntry & {
   honestReason: boolean;
   /** The user's fault settings in force at detection; every later scoring of the fault uses them. */
   settings?: FaultSettings;
+  /**
+   * When the user was first asked: the ticket opens later than the fact it is about. The silence
+   * limit counts from here. Absent on an entry stored before this was kept.
+   */
+  askedAt?: string;
   /** The period evidence is compared with, when it is more than the instant of the fault. */
   evidenceSpan?: EvidenceSpan;
   /**
@@ -210,6 +215,7 @@ export function toPublicFault({
   settings,
   evidenceSpan: _span,
   signalEnd: _end,
+  askedAt: _asked,
   ...fault
 }: FaultLedgerEntry): FaultEntry {
   return {
@@ -735,13 +741,14 @@ export function createFaultService(deps: FaultServiceDeps) {
   }
 
   /**
-   * A silent `pending_reason` fault past `monitor.urgent_silent_fault_after_seconds` is recorded
-   * with full points, unless a reason is held for it: then the reason is recorded instead.
+   * A `pending_reason` fault left silent for `monitor.urgent_silent_fault_after_seconds` since the
+   * user was asked is recorded with full points, unless a reason is held for it: then the reason is recorded instead.
    */
   async function timeOutOne(userId: string, seen: FaultLedgerEntry, now: Date): Promise<boolean> {
     if (seen.status !== "pending_reason") return false;
     const settings = await settingsFor(userId, seen);
-    const limit = Date.parse(seen.occurredAt) + settings.urgentSilentAfterSeconds * 1000;
+    const asked = Date.parse(seen.askedAt ?? seen.occurredAt);
+    const limit = asked + settings.urgentSilentAfterSeconds * 1000;
     if (now.getTime() < limit) return false;
     const { recorded, timedOut } = await oneAtATime(userId, async () => {
       const recorded = await writeHeldReason(userId, seen.signalRef, now);
@@ -913,6 +920,9 @@ export function createFaultService(deps: FaultServiceDeps) {
         id,
         type: p.type,
         occurredAt: p.occurredAt,
+        // The event is sent when the ticket opens; nobody is asked before the fact.
+        askedAt:
+          Date.parse(event.occurredAt) > occurredAt.getTime() ? event.occurredAt : p.occurredAt,
         signalRef: p.signalRef,
         reasonRef: p.reasonRef,
         weightSnapshot,
@@ -1254,7 +1264,7 @@ export function createFaultService(deps: FaultServiceDeps) {
     },
 
     /**
-     * The periodic job: a silent `pending_reason` fault past
+     * The periodic job: a `pending_reason` fault left silent for
      * `monitor.urgent_silent_fault_after_seconds` becomes `recorded` with full points, and a
      * pending or recorded fault past its deadline becomes `final`. A fault under review is
      * left to its review. Safe to run repeatedly.
