@@ -5,13 +5,13 @@ import { createDb } from "@my-wife/service-kit";
 import { createApp } from "../src/app";
 import { openFaultStore } from "../src/drizzle-faults";
 import { DEFAULT_FAULT_SETTINGS, type FaultSettings } from "../src/fault";
-import { config, detected, given, HOUR, iso, MIN, T0 } from "./fault-fixtures";
+import { config, detected, given, HOUR, iso, MIN, ownUsersOnly, T0 } from "./fault-fixtures";
 
 const url = process.env.DATABASE_URL;
 
 // Runs against the shared stack with a per-branch database; skipped only without DATABASE_URL.
 describe.skipIf(!url)("fault ledger (PostgreSQL)", () => {
-  const run = Date.now().toString(36);
+  const run = `ledger-${Date.now().toString(36)}`;
   const closers: (() => Promise<unknown>)[] = [];
   let admin: ReturnType<typeof createDb>;
 
@@ -29,7 +29,7 @@ describe.skipIf(!url)("fault ledger (PostgreSQL)", () => {
     const opened = await openFaultStore(url!);
     const events: EventEnvelope[] = [];
     const app = createApp(config, {
-      faultStore: opened.store,
+      faultStore: ownUsersOnly(opened.store, run),
       readFaultSettings: async () => ({ ...DEFAULT_FAULT_SETTINGS, ...opts.settings }),
       publish: (e) => {
         if (opts.publishFails) throw new Error("bus down");
@@ -71,6 +71,16 @@ describe.skipIf(!url)("fault ledger (PostgreSQL)", () => {
     expect((await second.store.audit(user)).map((a) => a.action)).toEqual(["fault.opened"]);
     expect(second.events).toEqual([]);
     await second.stop();
+  });
+
+  it("runs the fault job only over the users of this run", async () => {
+    // The database is shared with other test files: their faults are not this job's to close.
+    const stranger = `${run}-stranger`;
+    const app = await boot();
+    await app.post("/events/fault-detected", detected(stranger, "s1"));
+    await app.app.runFaultJob!(new Date(T0.getTime() + 30 * 24 * HOUR));
+    expect((await app.store.audit(stranger)).map((a) => a.action)).toEqual(["fault.opened"]);
+    await app.stop();
   });
 
   it("publishes an owed event after a restart", async () => {
