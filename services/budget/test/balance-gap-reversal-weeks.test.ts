@@ -242,11 +242,13 @@ describe("closed weeks after a reversed gap answer", () => {
     await s.receipt(75_000, IN_WEEK1, s[to].shortCode);
     expect(s.overspends()).toEqual(overspends);
     expect(s.deductions()).toEqual(deductions);
-    // Every excess that is new or changed is reported, once.
-    expect(s.detected()).toHaveLength(overspends.length);
+    // Every excess that is new or changed is reported once, and so is the removed one of week 2.
+    const excesses = () => s.detected().map((e) => (e.payload as { excessVnd: number }).excessVnd);
+    expect(excesses().filter((vnd) => vnd > 0)).toHaveLength(overspends.length);
+    expect(excesses().filter((vnd) => vnd === 0)).toHaveLength(1);
     await s.receipt(75_000, IN_WEEK1, s[to].shortCode);
     expect(s.overspends()).toEqual(overspends);
-    expect(s.detected()).toHaveLength(overspends.length);
+    expect(s.detected()).toHaveLength(overspends.length + 1);
   });
 
   it.each([

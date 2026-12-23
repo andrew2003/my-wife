@@ -142,7 +142,7 @@ export function buildBudgetSheet(
         ),
       // Week numbers repeat per cycle; earlier overspends are read from the history.
       ...record.overspends
-        .filter((o) => o.cycleId === cycle.id)
+        .filter((o) => o.cycleId === cycle.id && o.excessVnd > 0)
         .map((o) =>
           row(o.id, [
             cell("weekIndex", o.weekIndex),

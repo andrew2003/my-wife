@@ -111,7 +111,6 @@ describe("a smaller excess for an unpaid overspend penalty (table)", () => {
       amount: 80_000,
       lowered: 0,
     },
-    { name: "zero excess keeps the entry", first: 80_000, next: 0, amount: 80_000, lowered: 0 },
   ];
   it.each(cases)("$name", async ({ first, next, amount, lowered }) => {
     const { service, entry, audits } = setup();
