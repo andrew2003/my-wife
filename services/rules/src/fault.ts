@@ -142,16 +142,32 @@ export const DEFAULT_FAULT_SETTINGS: FaultSettings = {
 };
 
 /**
- * Pure: when the silence limit of a fault runs out, in epoch milliseconds. Null when it never does:
- * the question was not delivered, or too late for the limit to pass before the fault's deadline.
+ * Pure: when the silence limit of a fault runs out, in epoch milliseconds. Null while the question
+ * is not delivered: the limit never starts.
  */
 export function silentAt(
-  f: Pick<FaultLedgerEntry, "askedAt" | "occurredAt" | "faultDeadline">,
+  f: Pick<FaultLedgerEntry, "askedAt" | "occurredAt">,
   silentAfterSeconds: number,
 ): number | null {
   if (f.askedAt === null) return null;
-  const limit = Date.parse(f.askedAt ?? f.occurredAt) + silentAfterSeconds * 1000;
-  return limit <= Date.parse(f.faultDeadline) ? limit : null;
+  return Date.parse(f.askedAt ?? f.occurredAt) + silentAfterSeconds * 1000;
+}
+
+/**
+ * Pure: whether a fault left unanswered at its deadline is silent. It is when the question was
+ * delivered at least the silence limit before the deadline. A limit set above the registry default
+ * counts as the default here, so that the setting cannot exempt a delivered question.
+ */
+export function silentAtDeadline(
+  f: Pick<FaultLedgerEntry, "askedAt" | "occurredAt" | "faultDeadline">,
+  silentAfterSeconds: number,
+): boolean {
+  const seconds = Math.min(
+    silentAfterSeconds,
+    SETTINGS["monitor.urgent_silent_fault_after_seconds"].default,
+  );
+  const limit = silentAt(f, seconds);
+  return limit !== null && limit <= Date.parse(f.faultDeadline);
 }
 
 export type FaultReasonKind = "none" | "honest" | "quota_exceeded";
@@ -723,9 +739,9 @@ export function createFaultService(deps: FaultServiceDeps) {
     return consumed(deps.reasonsConsumedUpTo, upTo);
   }
 
-  /** The points of an unanswered fault at its deadline: none unless its silence limit passed. */
+  /** The points of an unanswered fault at its deadline: none unless the user could answer. */
   const unansweredPoints = (f: FaultLedgerEntry, settings: FaultSettings) =>
-    silentAt(f, settings.urgentSilentAfterSeconds) === null ? 0 : fullPoints(f, settings);
+    silentAtDeadline(f, settings.urgentSilentAfterSeconds) ? fullPoints(f, settings) : 0;
 
   /**
    * Pending or recorded fault whose deadline passed becomes final with the points it has, after
@@ -771,7 +787,10 @@ export function createFaultService(deps: FaultServiceDeps) {
     if (seen.status !== "pending_reason") return false;
     const settings = await settingsFor(userId, seen);
     const limit = silentAt(seen, settings.urgentSilentAfterSeconds);
-    if (limit === null || now.getTime() < limit) return false;
+    // Past the deadline the settlement decides.
+    if (limit === null || limit > Date.parse(seen.faultDeadline) || now.getTime() < limit) {
+      return false;
+    }
     const { recorded, timedOut } = await oneAtATime(userId, async () => {
       const recorded = await writeHeldReason(userId, seen.signalRef, now);
       if (recorded) return { recorded, timedOut: undefined };

@@ -128,18 +128,33 @@ describe("a question that was never delivered", () => {
     expect(only()).toMatchObject({ status: "pending_reason", points: 0 });
   });
 
+  const DEFAULT = DEFAULT_FAULT_SETTINGS.urgentSilentAfterSeconds;
+  const HUGE = 1_000_000;
+  // `left` is the time between the delivery and the deadline; undefined means never delivered.
   const atDeadline = [
-    { name: "never delivered", delivered: undefined, points: 0 },
-    { name: "delivered with too little time left", delivered: -SILENT + 1, points: 0 },
-    { name: "delivered with exactly the silence limit left", delivered: -SILENT, points: WEIGHT },
+    { name: "never delivered", silent: DEFAULT, left: undefined, points: 0 },
+    { name: "never delivered, huge limit", silent: HUGE, left: undefined, points: 0 },
+    { name: "less than the default limit left", silent: DEFAULT, left: SILENT - 1, points: 0 },
+    { name: "exactly the default limit left", silent: DEFAULT, left: SILENT, points: WEIGHT },
+    { name: "huge limit, delivered hours before", silent: HUGE, left: HOUR, points: WEIGHT },
+    { name: "huge limit, default limit left", silent: HUGE, left: SILENT, points: WEIGHT },
+    { name: "huge limit, less than the default left", silent: HUGE, left: SILENT - 1, points: 0 },
+    { name: "short limit, exactly it left", silent: 60, left: MIN, points: WEIGHT },
+    { name: "short limit, less than it left", silent: 60, left: MIN - 1, points: 0 },
+    {
+      name: "long limit, between default and it left",
+      silent: 900,
+      left: 2 * SILENT,
+      points: WEIGHT,
+    },
   ];
 
   it.each(atDeadline)("at the deadline: $name", async (c) => {
-    const { svc, only, store } = setup();
+    const { svc, only, store } = setup({ urgentSilentAfterSeconds: c.silent });
     await svc.onFaultDetected(detected(), T0);
     const deadline = Date.parse(only().faultDeadline) - T0.getTime();
-    if (c.delivered !== undefined) {
-      const ms = deadline + c.delivered;
+    if (c.left !== undefined) {
+      const ms = deadline - c.left;
       await svc.onUrgentSent(sent(ms), at(ms));
     }
     await svc.runJob(at(deadline));
@@ -148,6 +163,28 @@ describe("a question that was never delivered", () => {
       action: "fault.final",
       detail: { points: c.points },
     });
+  });
+
+  const lateReports = [
+    { name: "answered", settle: false, status: "recorded" },
+    { name: "final", settle: true, status: "final" },
+  ];
+
+  it.each(lateReports)("is not changed by a report after it is $name", async (c) => {
+    const { svc, only, store } = setup();
+    await svc.onFaultDetected(detected(), T0);
+    if (c.settle) await svc.runJob(new Date(only().faultDeadline));
+    else await svc.answer(USER, only().id, { reasonRef: "r1", evidenceCount: 0 }, at(MIN));
+    const before = only();
+    const audits = store.audit(USER).length;
+
+    expect(await svc.onUrgentSent(sent(2 * MIN), at(2 * MIN))).toEqual({
+      known: true,
+      applied: false,
+    });
+    expect(only()).toEqual(before);
+    expect(only().status).toBe(c.status);
+    expect(store.audit(USER)).toHaveLength(audits);
   });
 
   it("can still be answered on its card", async () => {
