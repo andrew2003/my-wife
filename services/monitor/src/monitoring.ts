@@ -16,6 +16,7 @@ import {
   type ReasonTicketStateSchema,
 } from "@my-wife/contracts";
 import type { SupervisionStore } from "./tapering";
+import type { OpenSignal, SignalStore } from "./signals";
 import type { AccountStanding, FocusSessionStatus, SessionOutcome } from "./readers";
 import { decideReasonOutcome, localWeekStart } from "./reason-quota";
 
@@ -61,12 +62,8 @@ export interface ReasonTicket {
   state: TicketState;
   /** Server time the gap started (the last sign of life). */
   occurredAt: string;
-  /** When the signal ended; absent while it goes on or no end is known. */
+  /** Set when the signal had already ended as the ticket opened; else see `SignalStore`. */
   signalEndedAt?: string;
-  /** Set once `rules` was told the end. */
-  signalEndAnnounced?: boolean;
-  /** Late start only: the end of the block, the latest the signal can last. */
-  blockEndsAt?: string;
   createdAt: string;
   /** Set when the user answers (`reason.given`). */
   answeredAt?: string;
@@ -268,6 +265,8 @@ export interface MonitorState {
   nudges: NudgeStore;
   sessions: SessionStore;
   tickets: TicketStore;
+  /** Signals whose end `rules` has not been told; durable in production. */
+  signals: SignalStore;
   urgent: UrgentStore;
   supervision: SupervisionStore;
 }
@@ -430,29 +429,54 @@ export async function endMonitoring(
   return s;
 }
 
+/** The starts of the user's monitoring sessions; a camera session starts with its first signal. */
+const sessionStarts = (deps: MonitorDeps, userId: string) =>
+  deps.state.sessions
+    .forUser(userId)
+    .map((s) => ({
+      profile: s.profile,
+      at: Date.parse((s.profile === "camera" ? s.firstSignalAt : s.startedAt) ?? ""),
+    }))
+    .filter((s) => !Number.isNaN(s.at));
+
 /**
- * The end of a ticket's signal as far as it is known by `now`: for a lost heartbeat the next sign
- * of life, for a late start the first start of the block (a camera session starts with its first
- * camera signal), else the end of the block; for a browser signal what the browser reported.
- * The end of the session closes what is still open.
+ * The end of a signal as far as it is known by `now`: for a lost heartbeat the next sign of life,
+ * for a late start the first start of the block, else the end of the block; for a browser signal
+ * what the browser reported. The end of the session closes what is still open. A session lost in
+ * a restart of `monitor` is over once the user starts another one.
  */
-function signalEnd(deps: MonitorDeps, t: ReasonTicket, now: Date): string | undefined {
-  if (t.signalEndedAt !== undefined) return t.signalEndedAt;
-  if (t.signal === "late_start") {
-    const blockEnd = Date.parse(t.blockEndsAt!);
-    const [first] = deps.state.sessions
-      .forUser(t.userId)
-      .map((s) => Date.parse((s.profile === "camera" ? s.firstSignalAt : s.startedAt) ?? ""))
-      .filter((at) => at > Date.parse(t.occurredAt))
+function signalEnd(deps: MonitorDeps, o: OpenSignal, now: Date): string | undefined {
+  if (o.endedAt !== undefined) return o.endedAt;
+  const occurred = Date.parse(o.occurredAt);
+  if (o.signal === "late_start") {
+    const blockEnd = Date.parse(o.blockEndsAt!);
+    const [first] = sessionStarts(deps, o.userId)
+      .map((s) => s.at)
+      .filter((at) => at > occurred)
       .sort((a, b) => a - b);
     const end = first !== undefined && first < blockEnd ? first : blockEnd;
     return end < blockEnd || now.getTime() >= blockEnd ? new Date(end).toISOString() : undefined;
   }
+  const session = deps.state.sessions.get(o.userId, o.sessionId);
+  if (!session) {
+    const next = deps.state.sessions
+      .forUser(o.userId)
+      .map((s) => Date.parse(s.startedAt))
+      .filter((at) => at > occurred)
+      .sort((a, b) => a - b)[0];
+    return next === undefined ? undefined : new Date(next).toISOString();
+  }
   const back =
-    t.signal === "heartbeat_lost"
-      ? deps.state.heartbeats.list(t.sessionId).find((at) => at > t.occurredAt)
+    o.signal === "heartbeat_lost"
+      ? deps.state.heartbeats.list(o.sessionId).find((at) => at > o.occurredAt)
       : undefined;
-  return back ?? deps.state.sessions.get(t.userId, t.sessionId)?.endedAt ?? undefined;
+  return back ?? session.endedAt ?? undefined;
+}
+
+/** Keeps the first end known for a signal that still waits for one. */
+function noteSignalEnd(deps: MonitorDeps, signalRef: string, endedAt: string) {
+  const open = deps.state.signals.get(signalRef);
+  if (open && open.endedAt === undefined) deps.state.signals.put({ ...open, endedAt });
 }
 
 /**
@@ -464,24 +488,85 @@ export async function announceSignalEnds(
   now: Date,
 ): Promise<{ failed: string[] }> {
   const failed: string[] = [];
-  for (const t of deps.state.tickets.all()) {
-    if (t.signalEndAnnounced) continue;
-    const endedAt = signalEnd(deps, t, now);
+  // A stored signal may already have an earlier end than the one this process would give.
+  if (!deps.state.signals.ready()) return { failed };
+  for (const o of deps.state.signals.all()) {
+    const endedAt = signalEnd(deps, o, now);
     if (endedAt === undefined) continue;
-    t.signalEndedAt = endedAt;
+    noteSignalEnd(deps, o.signalRef, endedAt);
     try {
       await deps.publish(
-        envelope(now, `fault-signal-ended-${t.signalRef}`, "fault.signal_ended", t.userId, {
-          signalRef: t.signalRef,
+        envelope(now, `fault-signal-ended-${o.signalRef}`, "fault.signal_ended", o.userId, {
+          signalRef: o.signalRef,
           endedAt,
         }),
       );
-      t.signalEndAnnounced = true;
+      deps.state.signals.remove(o.signalRef);
     } catch {
-      failed.push(t.signalRef);
+      failed.push(o.signalRef);
     }
   }
   return { failed };
+}
+
+/** The signals of a session this process does not know: it was lost in a restart. */
+const lostSignals = (deps: MonitorDeps, userId: string, sessionId: string) =>
+  deps.state.sessions.get(userId, sessionId)
+    ? []
+    : deps.state.signals
+        .all()
+        .filter(
+          (o) => o.userId === userId && o.sessionId === sessionId && o.signal !== "late_start",
+        );
+
+/** The session lost in a restart is over at `endedAt`, which ends what was still open in it. */
+export async function endLostSession(
+  deps: MonitorDeps,
+  userId: string,
+  sessionId: string,
+  endedAt: string,
+): Promise<{ failed: string[] }> {
+  deps.state.signals.whenReady(() => {
+    for (const o of lostSignals(deps, userId, sessionId)) {
+      const at = Math.max(Date.parse(o.occurredAt), Date.parse(endedAt));
+      noteSignalEnd(deps, o.signalRef, new Date(at).toISOString());
+    }
+  });
+  return announceSignalEnds(deps, deps.now());
+}
+
+/** A browser time shifted by the clock difference seen in `sentAt`, never later than `now`. */
+const serverTime = (iso: string, sentAt: string, notBefore: number, now: Date) =>
+  Math.min(
+    now.getTime(),
+    Math.max(notBefore, Date.parse(iso) + now.getTime() - Date.parse(sentAt)),
+  );
+
+/**
+ * A heartbeat of a session lost in a restart: it is the sign of life that ends a lost heartbeat,
+ * and it may report the end of a browser signal. Nothing else is judged.
+ */
+export async function hearFromLostSession(
+  deps: MonitorDeps,
+  userId: string,
+  beat: { sessionId: string; sentAt: string; events: FocusEvent[] },
+  now: Date,
+): Promise<{ failed: string[] }> {
+  deps.state.signals.whenReady(() => {
+    for (const o of lostSignals(deps, userId, beat.sessionId)) {
+      if (o.signal === "heartbeat_lost") {
+        noteSignalEnd(deps, o.signalRef, now.toISOString());
+        continue;
+      }
+      const report = beat.events.find(
+        (e) => `${e.type}-${beat.sessionId}-${e.startedAt}` === o.signalRef,
+      );
+      if (report?.endedAt === undefined) continue;
+      const end = serverTime(report.endedAt, beat.sentAt, Date.parse(o.occurredAt), now);
+      noteSignalEnd(deps, o.signalRef, new Date(end).toISOString());
+    }
+  });
+  return announceSignalEnds(deps, now);
 }
 
 /** `monitor.ambiguous_confidence_below`: results under it never count (spec 21, section 1). */
@@ -767,8 +852,28 @@ const gapSeconds = (deps: MonitorDeps, userId: string) =>
   positiveSetting(deps, userId, "monitor.heartbeat_missing_seconds");
 
 /** Stores the ticket with its urgent message, which `runUrgentJob` delivers. */
-function openTicket(deps: MonitorDeps, ticket: ReasonTicket, message: MessageRef) {
+function openTicket(
+  deps: MonitorDeps,
+  ticket: ReasonTicket,
+  message: MessageRef,
+  blockEndsAt?: string,
+) {
   deps.state.tickets.add(ticket);
+  const { signalRef, userId, sessionId, signal, occurredAt, signalEndedAt } = ticket;
+  if (signalEndedAt === undefined) {
+    // A restored signal of the same episode keeps an end it already has.
+    deps.state.signals.put({
+      signalRef,
+      userId,
+      sessionId,
+      signal,
+      occurredAt,
+      ...(blockEndsAt === undefined ? {} : { blockEndsAt }),
+      ...deps.state.signals.get(signalRef),
+    });
+  } else {
+    noteSignalEnd(deps, signalRef, signalEndedAt);
+  }
   deps.state.urgent.add({
     id: randomUUID(),
     userId: ticket.userId,
@@ -806,6 +911,8 @@ export async function runGapCheck(
   now: Date,
 ): Promise<{ tickets: string[]; failed: string[] }> {
   const result = { tickets: [] as string[], failed: [] as string[] };
+  // Writes a database outage held back.
+  void deps.state.signals.flush();
   // Late starts whose block is over, and ends an earlier publish did not get through.
   result.failed.push(...(await announceSignalEnds(deps, now)).failed);
   for (const s of deps.state.sessions.allActive()) {
@@ -891,10 +998,8 @@ export async function processHardSignals(
   now: Date,
 ): Promise<{ failed: string[] }> {
   const failed: string[] = [];
-  const offset = now.getTime() - Date.parse(sentAt);
   const sessionStart = Date.parse(session.startedAt);
-  const serverMs = (iso: string) =>
-    Math.min(now.getTime(), Math.max(sessionStart, Date.parse(iso) + offset));
+  const serverMs = (iso: string) => serverTime(iso, sentAt, sessionStart, now);
   for (const e of events) {
     const signal = e.type;
     if (!isClientHardSignal(signal)) continue;
@@ -908,8 +1013,7 @@ export async function processHardSignals(
           : new Date(Math.max(serverMs(e.startedAt), serverMs(e.endedAt))).toISOString();
       if (deps.state.tickets.hasRef(signalRef)) {
         // A later report of a known episode only brings its end.
-        const known = deps.state.tickets.all().find((t) => t.signalRef === signalRef);
-        if (known && reportedEnd !== undefined) known.signalEndedAt ??= reportedEnd;
+        if (reportedEnd !== undefined) noteSignalEnd(deps, signalRef, reportedEnd);
         continue;
       }
       if (e.confidence < (await minimumConfidence(deps, session.userId))) continue;
@@ -930,9 +1034,7 @@ export async function processHardSignals(
         occurredAt: new Date(counted[0]).toISOString(),
         createdAt: now.toISOString(),
         // Known when the fault is detected, so no second event follows.
-        ...(reportedEnd === undefined
-          ? {}
-          : { signalEndedAt: reportedEnd, signalEndAnnounced: true }),
+        ...(reportedEnd === undefined ? {} : { signalEndedAt: reportedEnd }),
       };
       await publishFaultDetected(deps, ticket, now);
       // A concurrent heartbeat with the same event may have stored it meanwhile.
@@ -1003,10 +1105,14 @@ export async function runLateStartCheck(
         state: "open",
         occurredAt: b.startsAt,
         createdAt: now.toISOString(),
-        blockEndsAt: b.endsAt,
       };
       await publishFaultDetected(deps, ticket, now, lateStartBlock(deps, b, deadline));
-      openTicket(deps, ticket, { key: "monitor.urgent.late_start", params: { minutes: grace } });
+      openTicket(
+        deps,
+        ticket,
+        { key: "monitor.urgent.late_start", params: { minutes: grace } },
+        b.endsAt,
+      );
       result.tickets.push(ticket.id);
     } catch {
       result.failed.push(b.blockId);

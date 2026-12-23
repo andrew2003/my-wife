@@ -5,6 +5,8 @@ export {
   createMemoryUrgentStore,
 } from "./monitoring";
 export type { MonitoredBlock, SessionStore } from "./monitoring";
+export { createDurableSignalStore, createMemorySignalStore } from "./signals";
+export type { OpenSignal, SignalBackend, SignalStore } from "./signals";
 export * from "./jobs";
 export * from "./readers";
 export { createProductionDeps } from "./production";

@@ -7,6 +7,7 @@ import { SimClock } from "@my-wife/test-kit";
 import type { EvidenceReadModel } from "../../../services/ai/src/evidence";
 import { createAiEvidenceReader } from "../../../services/rules/src/evidence-reader";
 import type { MonitorDeps, MonitorState } from "../../../services/monitor/src/monitoring";
+import { createMemorySignalStore } from "../../../services/monitor/src/signals";
 import {
   createMemoryBreakStore,
   createMemoryHeartbeatStore,
@@ -92,6 +93,7 @@ export async function startTimeWorld(opts: {
     sessions: createMemorySessionStore(),
     tickets: createMemoryTicketStore(),
     urgent: createMemoryUrgentStore(),
+    signals: createMemorySignalStore(),
     supervision: createMemorySupervisionStore(),
   };
   const monitorDeps = (): MonitorDeps => ({

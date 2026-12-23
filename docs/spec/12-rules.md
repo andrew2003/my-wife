@@ -68,7 +68,7 @@ Each fault type accepts only the kinds below. A file is a JPG, PNG or PDF of at 
 
 | Fault type | Accepted evidence | Matching rule |
 | --- | --- | --- |
-| `late_start` | Screenshot of a meeting or work calendar with the time; screenshot of a work message with the time; a confirmation letter from the workplace (PDF) | The time on the evidence covers the late period; a connected calendar is compared too |
+| `late_start` | Screenshot of a meeting or work calendar with the time; screenshot of a work message with the time; a confirmation letter from the workplace (PDF) | The time on the evidence covers the late period, at least the grace time (see the paragraph on the time span of a monitor fault below); a connected calendar is compared too |
 | `no_face` | Screenshot of the call log with the time; screenshot of a message with the time; related documents (PDF) | The time matches the period with no face |
 | `camera_off` | Photo of the device's error message; outage notice from the network provider | The server log is checked first; a platform fault is waived without evidence |
 | `tab_away` | Screenshot of the work application that was open, with the time | The time falls inside the period away and the content is the work of that block |

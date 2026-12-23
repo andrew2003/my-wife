@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { connectNats, jetstreamName, subject } from "@my-wife/service-kit";
 import { createApp } from "../src/app";
+import { InMemoryFaultStore } from "../src/fault";
 import { createReasonDrainCheck, startFaultConsumer } from "../src/fault-stream";
 
 const url = process.env.NATS_URL;
@@ -9,6 +10,7 @@ const prefix = `t1061_${process.pid}_${Date.now()}`;
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const USER = "11111111-1111-4111-8111-111111111111";
 const AT = "2026-11-26T03:00:00.000Z";
+const ENDED_AT = "2026-11-26T03:05:00.000Z";
 const envelope = (id: string, type: string, payload: object) =>
   JSON.stringify({ id, type, userId: USER, occurredAt: AT, schemaVersion: 1, payload });
 
@@ -26,7 +28,8 @@ describe.skipIf(!url)("fault events from monitor (NATS JetStream)", () => {
 
   it("records a fault and its reason, also when published while rules was down", async () => {
     nats = await connectNats(url!, "rules-test");
-    const app = await createApp(config, { now: () => new Date(AT) });
+    const faultStore = new InMemoryFaultStore();
+    const app = await createApp(config, { faultStore, now: () => new Date(AT) });
     const start = () =>
       startFaultConsumer({ nats, prefix, app, log: { warn: () => {}, error: () => {} } });
     await (await start()).stop();
@@ -53,7 +56,7 @@ describe.skipIf(!url)("fault events from monitor (NATS JetStream)", () => {
     );
     nats.publish(
       subject(prefix, "fault.signal_ended"),
-      envelope("e3", "fault.signal_ended", { signalRef: "heartbeat_lost-s1", endedAt: AT }),
+      envelope("e3", "fault.signal_ended", { signalRef: "heartbeat_lost-s1", endedAt: ENDED_AT }),
     );
     await nats.flush();
     const drained = createReasonDrainCheck(nats, prefix);
@@ -79,5 +82,8 @@ describe.skipIf(!url)("fault events from monitor (NATS JetStream)", () => {
     await app.close();
     expect(listed).toContain('"recorded"');
     expect(listed).toContain("heartbeat_lost-s1");
+    expect(faultStore.findBySignal(USER, "heartbeat_lost-s1")).toMatchObject({
+      signalEnd: ENDED_AT,
+    });
   });
 });

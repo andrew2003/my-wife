@@ -3,7 +3,13 @@
  * monitoring session carries the same id and follows the session events (ADR 0087).
  */
 import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
-import { endMonitoring, openBreaks, type Break, type MonitorDeps } from "./monitoring";
+import {
+  endLostSession,
+  endMonitoring,
+  openBreaks,
+  type Break,
+  type MonitorDeps,
+} from "./monitoring";
 
 const MINUTE_MS = 60_000;
 
@@ -97,7 +103,10 @@ async function onResumed(deps: MonitorDeps, userId: string, p: EventPayload<"ses
 
 /** A stop publishes no resume, so the end of the session also ends every pause and break. */
 async function onEnded(deps: MonitorDeps, userId: string, p: EventPayload<"session.ended">) {
-  if (!deps.state.sessions.get(userId, p.sessionId)) return;
+  if (!deps.state.sessions.get(userId, p.sessionId)) {
+    await endLostSession(deps, userId, p.sessionId, p.endedAt);
+    return;
+  }
   for (const b of openBreaks(deps, p.sessionId)) {
     b.endedAt = Date.parse(b.allowedUntil) < Date.parse(p.endedAt) ? b.allowedUntil : p.endedAt;
     await announceBreakEnd(deps, b);
