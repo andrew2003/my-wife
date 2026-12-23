@@ -4,7 +4,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { createDb } from "@my-wife/service-kit";
 import { createApp, type RulesDeps } from "../src/app";
 import { openRulesStores } from "../src/drizzle-stores";
-import { config, detected, HOUR, MIN, T0 } from "./fault-fixtures";
+import { config, detected, HOUR, MIN, ownUsersOnly, T0 } from "./fault-fixtures";
 
 const url = process.env.DATABASE_URL;
 
@@ -59,7 +59,7 @@ const weekClosed = (userId: string, weekId: string, firstDay: string) =>
 
 // Runs against the shared stack with a per-branch database; skipped only without DATABASE_URL.
 describe.skipIf(!url)("rules records (PostgreSQL)", () => {
-  const run = Date.now().toString(36);
+  const run = `records-${Date.now().toString(36)}`;
   let admin: ReturnType<typeof createDb>;
   const running = new Set<() => Promise<void>>();
 
@@ -79,6 +79,7 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     const clock = { now: deps.at ?? T0 };
     const app = createApp(config, {
       ...opened.stores,
+      faultStore: ownUsersOnly(opened.stores.faultStore, run),
       publish: (e) => void events.push(e),
       now: () => clock.now,
       ...deps,
