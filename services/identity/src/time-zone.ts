@@ -71,6 +71,9 @@ function weekStartAfter(at: Date, zone: string, weekStartDay: Weekday, weeksAhea
   return localMidnight(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), zone);
 }
 
+/** An earlier switch-over: week boundaries up to `switchesAt` were measured in `fromZone`. */
+export type PastZoneSwitch = { fromZone: string; switchesAt: string };
+
 /** The stored record of the latest zone change. */
 export type TimeZoneSwitch = {
   fromZone: string;
@@ -79,6 +82,8 @@ export type TimeZoneSwitch = {
   /** Until this instant `fromZone` still counts. */
   switchesAt: string;
   nextWeekClosesAt: string;
+  /** The switch-overs before this one, oldest first; absent when there are none. */
+  earlier?: PastZoneSwitch[];
 };
 
 export type TimeZoneChangePlan = {
@@ -88,7 +93,21 @@ export type TimeZoneChangePlan = {
   runningWeekClosesAt: string;
   /** The next week closes at the end of its last local day in the new zone. */
   nextWeekClosesAt: string;
+  earlier?: PastZoneSwitch[];
 };
+
+/**
+ * The switch-overs to keep beside the new one. A change before the running week has closed
+ * replaces the latest record; any other change moves it into the history, so a week that
+ * closed at it keeps that instant.
+ */
+function history(running: Date, previous: TimeZoneSwitch | undefined): PastZoneSwitch[] {
+  if (!previous) return [];
+  const { fromZone, switchesAt, earlier = [] } = previous;
+  return Date.parse(switchesAt) === running.getTime()
+    ? earlier
+    : [...earlier, { fromZone, switchesAt }];
+}
 
 /**
  * The close an earlier change already fixed for the week running at `now`, with the zone it was
@@ -129,7 +148,9 @@ export function planTimeZoneChange(input: {
     end.getUTCDate(),
     input.toZone,
   );
+  const earlier = history(running, input.previous);
   return {
+    ...(earlier.length > 0 ? { earlier } : {}),
     fromZone,
     runningWeekClosesAt: running.toISOString(),
     nextWeekClosesAt: nextEnd.toISOString(),

@@ -755,7 +755,10 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return { ok: true, data: { changedKeys } };
   });
 
-  /** The latest time zone switch-over (old zone, new zone, instants), or null when none. */
+  /**
+   * The latest time zone switch-over (old zone, new zone, instants, earlier switch-overs), or
+   * null when none.
+   */
   app.get("/settings/time-zone-switch", async (req, reply) => {
     const userId = callerId(req.headers);
     if (!userId) return fail(reply, 401, "identity.unauthenticated");
@@ -845,6 +848,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
               changedAt: at,
               switchesAt: plan.runningWeekClosesAt,
               nextWeekClosesAt: plan.nextWeekClosesAt,
+              ...(plan.earlier ? { earlier: plan.earlier } : {}),
             },
             audit: audit(TIME_ZONE_SWITCH_KEY, previous, plan),
           },
