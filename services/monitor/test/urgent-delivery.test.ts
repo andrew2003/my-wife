@@ -7,6 +7,7 @@ import { createApp, createProductionDeps, createUrgentSender } from "../src/inde
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const GAP = SETTINGS["monitor.heartbeat_missing_seconds"].default;
 const CHAT = SETTINGS["monitor.urgent_chat_after_seconds"].default;
+const SILENT = SETTINGS["monitor.urgent_silent_fault_after_seconds"].default;
 const T0 = Date.parse("2026-11-26T03:00:00.000Z");
 
 type Mode = "ok" | "down" | "undelivered" | "refused";
@@ -89,6 +90,73 @@ describe("urgent delivery through notify", () => {
       expect(notify.calls).toHaveLength(4);
     },
   );
+});
+
+describe("an urgent message that was never delivered", () => {
+  async function outage(settings: Record<string, number> = {}) {
+    let now = new Date(T0);
+    const notify = fakeNotify();
+    notify.mode = "down";
+    const events: EventEnvelope[] = [];
+    const app = await createApp(config, {
+      now: () => now,
+      publish: (e) => void events.push(e),
+      readSettings: async () => settings,
+      sendUrgent: createUrgentSender("http://notify:4008", notify.fetch),
+    });
+    const at = (sec: number) => (now = new Date(T0 + sec * 1000));
+    /** A session that starts at `sec` and is then not heard from, so a ticket opens. */
+    const lose = async (sec: number, deviceId: string) => {
+      at(sec);
+      await app.inject({
+        method: "POST",
+        url: "/sessions/start",
+        headers: { "x-user-id": "u1" },
+        payload: { taskId: null, profile: "camera", deviceId },
+      });
+      await app.runGapCheck(at(sec + GAP));
+      return app.monitorState.tickets.all().at(-1)!;
+    };
+    const run = (sec: number) => app.runUrgentJob(at(sec));
+    const open = async () =>
+      (
+        await app.inject({ method: "GET", url: "/tickets/open", headers: { "x-user-id": "u1" } })
+      ).json().data.ticket as { id: string } | null;
+    return { app, notify, events, lose, run, open };
+  }
+
+  it.each([
+    ["the default", SILENT, {}],
+    ["the user's", 90, { "monitor.urgent_silent_fault_after_seconds": 90 }],
+  ])("is not sent past %s silence limit, and a newer one is", async (_name, limit, settings) => {
+    const s = await outage(settings);
+    const stale = await s.lose(0, "d1");
+    expect(await s.run(GAP + limit - 1)).toEqual({ failed: [stale.id] });
+    await s.app.inject({
+      method: "POST",
+      url: `/sessions/${stale.sessionId}/end`,
+      headers: { "x-user-id": "u1" },
+    });
+    const fresh = await s.lose(GAP + limit, "d2");
+    s.notify.mode = "ok";
+    s.notify.calls.length = 0;
+    expect(await s.run(GAP + limit + GAP)).toEqual({ failed: [] });
+    expect(s.notify.calls.map((c) => c.id)).toEqual([
+      s.app.monitorState.urgent.all().find((m) => m.ticketId === fresh.id)!.id,
+    ]);
+    // The stale ticket is left as it was: nothing says the user stayed silent.
+    expect(stale.state).toBe("open");
+    expect(s.events.filter((e) => e.type === "reason.expired")).toEqual([]);
+    expect((await s.open())?.id).toBe(fresh.id);
+  });
+
+  it("stops being reported as incomplete once the silence limit passed", async () => {
+    const s = await outage();
+    await s.lose(0, "d1");
+    expect(await s.run(GAP + SILENT)).toEqual({ failed: [] });
+    expect(s.notify.calls).toEqual([]);
+    expect(await s.open()).toBeNull();
+  });
 });
 
 describe("monitor in production", () => {
