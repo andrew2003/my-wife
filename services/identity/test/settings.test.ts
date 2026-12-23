@@ -130,3 +130,64 @@ describe("user settings", () => {
     ]);
   });
 });
+
+describe("admin settings are platform-wide", () => {
+  const ADMIN = { "x-user-id": "admin1", "x-user-role": "admin" };
+  const putAs = (app: App, headers: Record<string, string>, key: string, value: unknown) =>
+    app.inject({ method: "PUT", url: "/settings", headers, payload: { key, value } });
+  const valueFor = async (app: App, userId: string, key: string) =>
+    (await get(app, { "x-user-id": userId })).json().data.values[key] as unknown;
+
+  it.each([
+    ["evidence.retention_days", 7],
+    ["evidence.max_file_mb", 3],
+  ])("an admin change of %s applies to every user", async (key, value) => {
+    const { app } = setup();
+    expect((await putAs(app, ADMIN, key, value)).statusCode).toBe(200);
+    expect(await valueFor(app, "u1", key)).toBe(value);
+    expect(await valueFor(app, "admin1", key)).toBe(value);
+  });
+
+  it("lets another admin change it again, with an audit record naming the actor", async () => {
+    const { app, store } = setup();
+    await putAs(app, ADMIN, "evidence.retention_days", 7);
+    await putAs(app, { ...ADMIN, "x-user-id": "admin2" }, "evidence.retention_days", 9);
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(9);
+    const audit = await store.listSettingAudit("platform");
+    expect(audit.map((a) => [a.actorId, a.before, a.after])).toEqual([
+      ["admin1", SETTINGS["evidence.retention_days"].default, 7],
+      ["admin2", 7, 9],
+    ]);
+  });
+
+  it("keeps the value when the admin account is erased", async () => {
+    const { app, store } = setup();
+    await putAs(app, ADMIN, "evidence.retention_days", 7);
+    await store.eraseUserData("admin1", "erased@invalid");
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(7);
+  });
+
+  it("refuses a change by a non-admin", async () => {
+    const { app } = setup();
+    expect((await putAs(app, USER, "evidence.retention_days", 7)).statusCode).toBe(403);
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(
+      SETTINGS["evidence.retention_days"].default,
+    );
+  });
+
+  it("ignores a row of an admin setting stored under a user", async () => {
+    const { app, store } = setup();
+    await store.saveSetting("u1", "evidence.retention_days", 1, {
+      id: "a1",
+      userId: "u1",
+      actorId: "u1",
+      key: "evidence.retention_days",
+      before: 30,
+      after: 1,
+      at: NOW.toISOString(),
+    });
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(
+      SETTINGS["evidence.retention_days"].default,
+    );
+  });
+});

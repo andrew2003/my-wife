@@ -62,6 +62,26 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
     expect(await store.countAllowlist()).toBe(0);
   });
 
+  it("stores an admin setting for the platform, readable by every user", async () => {
+    const app = createApp(loadConfig({ SESSION_SECRET: "s".repeat(32), LOG_LEVEL: "silent" }), {
+      store,
+    });
+    const put = await app.inject({
+      method: "PUT",
+      url: "/settings",
+      headers: { "x-user-id": "admin-1", "x-user-role": "admin" },
+      payload: { key: "evidence.retention_days", value: 7 },
+    });
+    expect(put.statusCode).toBe(200);
+    const res = await app.inject({
+      method: "GET",
+      url: "/settings",
+      headers: { "x-user-id": "someone-else" },
+    });
+    expect(res.json().data.values["evidence.retention_days"]).toBe(7);
+    await app.close();
+  });
+
   it("no longer has the invitation and login token tables", async () => {
     const res = await handle.db.execute<{ table_name: string }>(
       sql.raw(

@@ -160,6 +160,12 @@ const SECRET_KINDS = ["llm_key", "google_token"] as const;
 
 const DAY = 86_400_000;
 
+/**
+ * Owner of the admin-setting rows (spec 02: platform-wide). Not a user id, so erasing an account,
+ * the admin's included, leaves them in place.
+ */
+const PLATFORM_SETTINGS_ID = "platform";
+
 type TermSources = {
   context: RuleContext;
   signedOf: (cycleId: string | undefined) => Promise<SignedCycleTerms | null>;
@@ -486,11 +492,16 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return { ok: true, data: { locale } };
   });
 
-  /** Registry default merged with the user's own overrides. */
+  /**
+   * Registry default merged with the overrides: the user's own for user settings, the
+   * platform's for admin settings, which apply to everyone (spec 02).
+   */
   async function readSettings(userId: string) {
-    const overrides = await store.getSettingOverrides(userId);
+    const own = await store.getSettingOverrides(userId);
+    const platform = await store.getSettingOverrides(PLATFORM_SETTINGS_ID);
     const values: Record<string, unknown> = {};
     for (const key of SETTING_KEYS) {
+      const overrides = SETTINGS[key].scope === "admin" ? platform : own;
       values[key] = Object.prototype.hasOwnProperty.call(overrides, key)
         ? overrides[key]
         : SETTINGS[key].default;
@@ -753,6 +764,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
         });
     }
     const at = now().toISOString();
+    // An admin setting is stored once for the platform, so it survives the admin's account.
+    const owner = SETTINGS[key].scope === "admin" ? PLATFORM_SETTINGS_ID : userId;
     // A zone change keeps every clock time. The running week closes at the instant it already
     // had; the new zone applies from the next week (spec 40 section 2).
     const zoneChanged =
@@ -769,7 +782,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     if (JSON.stringify(before) !== JSON.stringify(checked.data)) {
       const audit = (k: string, b: unknown, a: unknown) => ({
         id: randomUUID(),
-        userId,
+        userId: owner,
         actorId: userId,
         key: k,
         before: b,
@@ -794,7 +807,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
           },
         ]);
       } else {
-        await store.saveSetting(userId, key, checked.data, audit(key, before, checked.data));
+        await store.saveSetting(owner, key, checked.data, audit(key, before, checked.data));
       }
       await emit("user.updated", userId, { changedKeys: [key] });
     }

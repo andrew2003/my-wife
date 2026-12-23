@@ -1,3 +1,4 @@
+import { SETTINGS } from "@my-wife/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
 import { createDrizzleStores } from "../src/drizzle-stores";
@@ -23,12 +24,15 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** The deployed wiring with in-memory fault and evidence stores; only HTTP is faked. */
-async function deployed(ai: () => Response | Promise<Response>) {
+async function deployed(
+  ai: () => Response | Promise<Response>,
+  settings: () => Response = () => json(200, { ok: true, data: { values: {} } }),
+) {
   const calls: Call[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     calls.push({ url: String(url), init });
     if (String(url).startsWith("http://ai:4007/")) return ai();
-    return json(200, { ok: true, data: { values: {} } });
+    return settings();
   });
   const faultStore = new InMemoryFaultStore();
   const evidenceStore = new InMemoryEvidenceStore();
@@ -43,6 +47,7 @@ async function deployed(ai: () => Response | Promise<Response>) {
     evidenceStore,
     evidenceSealKey: production.evidenceSealKey,
     readEvidence: production.readEvidence,
+    readEvidenceSettings: production.readEvidenceSettings,
     now: () => T0,
   });
   await app.inject({
@@ -51,7 +56,7 @@ async function deployed(ai: () => Response | Promise<Response>) {
     payload: detected(USER, "s1"),
   });
   const fault = faultStore.list(USER)[0]!;
-  const upload = () =>
+  const upload = (file: Buffer = PNG) =>
     app.inject({
       method: "POST",
       url: `/faults/${fault.id}/answer`,
@@ -59,11 +64,11 @@ async function deployed(ai: () => Response | Promise<Response>) {
       payload: {
         reasonText: "the camera broke",
         evidenceKind: "device_error",
-        files: [{ name: "a.png", mimeType: "image/png", dataBase64: PNG.toString("base64") }],
+        files: [{ name: "a.png", mimeType: "image/png", dataBase64: file.toString("base64") }],
       },
     });
   const status = () => faultStore.list(USER)[0]!.status;
-  return { calls, upload, status, evidenceStore, fault };
+  return { app, calls, upload, status, evidenceStore, fault };
 }
 
 const aiCalls = (calls: Call[]) => calls.filter((c) => c.url.startsWith("http://ai:4007/"));
@@ -106,5 +111,60 @@ describe("evidence reading in the deployed service", () => {
     expect(t.evidenceStore.all()).toHaveLength(0);
     // The call spends the user's tokens, so it is not repeated.
     expect(aiCalls(t.calls)).toHaveLength(1);
+  });
+});
+
+describe("configured evidence settings in the deployed service", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const MB = 1024 * 1024;
+  const DAY_MS = 24 * 3_600_000;
+  const read = () => json(200, { ok: true, data: { proposal: true, facts: FACTS } });
+  const values = (v: Record<string, unknown>) => () => json(200, { ok: true, data: { values: v } });
+  const pngOf = (bytes: number) => Buffer.concat([PNG, Buffer.alloc(bytes - PNG.length)]);
+  const maxMb = SETTINGS["evidence.max_file_mb"].default;
+  const keepDays = SETTINGS["evidence.retention_days"].default;
+
+  it.each([
+    { name: "a lowered limit refuses", limit: 1, bytes: MB + 1, status: 422 },
+    { name: "a lowered limit accepts up to it", limit: 1, bytes: MB, status: 200 },
+    { name: "a raised limit accepts", limit: maxMb + 2, bytes: maxMb * MB + 1, status: 200 },
+  ])("evidence.max_file_mb: $name", async ({ limit, bytes, status }) => {
+    const t = await deployed(read, values({ "evidence.max_file_mb": limit }));
+    const res = await t.upload(pngOf(bytes));
+    expect(res.statusCode).toBe(status);
+    if (status === 422) expect(res.json().error.code).toBe("rules.evidence_too_large");
+    const call = t.calls.find((c) => c.url === "http://identity:4001/settings");
+    expect((call!.init!.headers as Record<string, string>)["x-user-id"]).toBe(USER);
+  });
+
+  it.each([
+    { name: "shorter than the default", days: 2 },
+    { name: "longer than the default", days: keepDays + 15 },
+  ])("evidence.retention_days: $name", async ({ days }) => {
+    const t = await deployed(read, values({ "evidence.retention_days": days }));
+    await t.upload();
+    const finalAt = new Date(T0.getTime() + 7 * DAY_MS);
+    await t.app.runFaultJob!(finalAt);
+    expect(t.status()).toBe("final");
+    await t.app.runEvidencePurge!(new Date(finalAt.getTime() + days * DAY_MS - 1));
+    expect(t.evidenceStore.all()).toHaveLength(1);
+    await t.app.runEvidencePurge!(new Date(finalAt.getTime() + days * DAY_MS));
+    expect(t.evidenceStore.all()).toHaveLength(0);
+  });
+
+  it("deletes nothing while the settings cannot be read", async () => {
+    let down = false;
+    const t = await deployed(read, () =>
+      down ? json(500, { ok: false }) : json(200, { ok: true, data: { values: {} } }),
+    );
+    await t.upload();
+    const finalAt = new Date(T0.getTime() + 7 * DAY_MS);
+    await t.app.runFaultJob!(finalAt);
+    down = true;
+    await expect(
+      t.app.runEvidencePurge!(new Date(finalAt.getTime() + keepDays * DAY_MS)),
+    ).rejects.toThrow("identity settings unavailable");
+    expect(t.evidenceStore.all()).toHaveLength(1);
   });
 });
