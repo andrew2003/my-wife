@@ -77,6 +77,7 @@ import {
 } from "@my-wife/notify";
 import {
   createApp as rules,
+  createFaultQuestionSender,
   createAiEvidenceReader,
   createBudgetReaders,
   createSigningGate,
@@ -557,6 +558,13 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           readFaultSettings:
             opts.rules?.readFaultSettings ??
             createFaultSettingsReader({ identityUrl: () => urls.identity }),
+          // The question about a routine fault; notify's URL is read per request.
+          askReason:
+            opts.rules?.askReason ??
+            createFaultQuestionSender({
+              notifyUrl: () => urls.notify,
+              now: opts.rules?.now ?? opts.schedule?.now ?? (() => new Date()),
+            }),
           // Evidence files are read by ai, under the user's consent; its URL is read per request.
           readEvidence:
             opts.rules?.readEvidence ??

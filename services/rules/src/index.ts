@@ -13,5 +13,6 @@ export * from "./evidence";
 export * from "./signed-cycle-lock";
 export { createAiEvidenceReader } from "./evidence-reader";
 export { createFaultSettingsReader } from "./settings-reader";
+export { createFaultQuestionSender } from "./fault-question";
 export { createBudgetReaders, createSigningGate } from "./budget-readers";
 export { createUserSettingsReaders } from "./user-settings";

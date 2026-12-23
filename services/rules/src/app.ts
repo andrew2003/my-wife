@@ -49,6 +49,7 @@ import {
   InMemoryFaultStore,
   toPublicFault,
   type FaultLedgerEntry,
+  type FaultServiceDeps,
   type FaultSettings,
   type FaultStore,
 } from "./fault";
@@ -159,6 +160,8 @@ export type RulesDeps = ServiceDeps & {
   waiversConsumedUpTo?: (upTo: Date) => Promise<boolean>;
   /** Fault settings in force at the given time (identity `GET /settings`); registry defaults when absent. */
   readFaultSettings?: (userId: string, at: Date) => Promise<FaultSettings>;
+  /** Asks for the reason of a routine fault through `notify`; without it none is ever silent. */
+  askReason?: FaultServiceDeps["askReason"];
   /** Resolves the `MW-PH-...` payment code (cycle sequence and category code live in budget). */
   resolveTransferCode?: PenaltyServiceDeps["resolveTransferCode"];
   /**
@@ -337,6 +340,12 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     store: faultStore,
     publish: deps.publish,
     readSettings: deps.readFaultSettings,
+    askReason: deps.askReason,
+    onAskError: (err) =>
+      app.log.warn(
+        { err: err instanceof Error ? err.message : "unknown" },
+        "a fault question was not sent",
+      ),
     reasonsConsumedUpTo: deps.reasonsConsumedUpTo,
     waiversConsumedUpTo: deps.waiversConsumedUpTo,
     weekCloseOf: deps.readWeekCalendar

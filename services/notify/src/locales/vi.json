@@ -91,5 +91,8 @@
   "monitor.urgent.late_start": "Bạn chưa bắt đầu phiên tập trung cho khối việc sau {minutes} phút kể từ lúc khối bắt đầu. Hãy bắt đầu ngay và cho mình biết có chuyện gì nhé.",
   "monitor.urgent.camera_off": "Camera của bạn đang tắt hoặc bị che. Cho mình biết có chuyện gì nhé.",
   "monitor.urgent.no_face": "Mình không thấy khuôn mặt bạn trong {seconds} giây. Cho mình biết có chuyện gì nhé.",
-  "monitor.urgent.tab_away": "Bạn đã rời cửa sổ tập trung từ {seconds} giây trở lên. Cho mình biết có chuyện gì nhé."
+  "monitor.urgent.tab_away": "Bạn đã rời cửa sổ tập trung từ {seconds} giây trở lên. Cho mình biết có chuyện gì nhé.",
+  "rules.question.wake_late": "Bạn không điểm danh thức dậy đúng giờ (ngày {date}, {time}). Vào thẻ lỗi trong ứng dụng cho mình biết lý do nhé.",
+  "rules.question.bedtime_missed": "Bạn đã lỡ giờ đi ngủ (ngày {date}, {time}). Vào thẻ lỗi trong ứng dụng cho mình biết lý do nhé.",
+  "rules.question.routine_missed": "Bạn đã bỏ lỡ một thói quen (ngày {date}, {time}). Vào thẻ lỗi trong ứng dụng cho mình biết lý do nhé."
 }

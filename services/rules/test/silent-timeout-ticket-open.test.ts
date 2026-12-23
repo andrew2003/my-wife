@@ -156,8 +156,10 @@ describe("the time to answer a question delivered at once", () => {
     expect(FaultEntrySchema.strict().safeParse(shown).success).toBe(true);
   });
 
-  it("a routine fault counts from when the routine was reported late", async () => {
-    const { svc, only } = setup();
+  it("a routine fault counts from when the question was delivered, not the late report", async () => {
+    const store = new InMemoryFaultStore();
+    const svc = createFaultService({ store, askReason: async () => at(20 * MIN) });
+    const only = () => store.list(USER)[0]!;
     await svc.onRoutineLate(
       {
         id: "22222222-2222-4222-8222-222222222222",
@@ -174,9 +176,11 @@ describe("the time to answer a question delivered at once", () => {
       } as EventEnvelope,
       at(10 * MIN),
     );
-    await svc.runJob(at(10 * MIN + SILENT - 1));
-    expect(only().status).toBe("pending_reason");
     await svc.runJob(at(10 * MIN + SILENT));
+    expect(only().status).toBe("pending_reason");
+    await svc.runJob(at(20 * MIN + SILENT - 1));
+    expect(only().status).toBe("pending_reason");
+    await svc.runJob(at(20 * MIN + SILENT));
     expect(only().status).toBe("recorded");
   });
 });

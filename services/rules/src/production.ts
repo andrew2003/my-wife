@@ -2,6 +2,7 @@ import { servicePort, type AppConfig } from "@my-wife/config";
 import { jetstreamName, subject } from "@my-wife/service-kit";
 import { createBudgetReaders, createSigningGate } from "./budget-readers";
 import type { RulesDeps } from "./app";
+import { createFaultQuestionSender } from "./fault-question";
 import { createAiEvidenceReader } from "./evidence-reader";
 import type { RulesStores } from "./drizzle-stores";
 import { incidentDrainTarget, routineDrainTarget, specialModeDrainTarget } from "./event-streams";
@@ -21,10 +22,16 @@ export function createProductionDeps(opts: {
   const identityUrl = env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
   const budgetUrl = env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`;
   const aiUrl = env.AI_URL ?? `http://localhost:${servicePort("ai")}`;
+  const notifyUrl = env.NOTIFY_URL ?? `http://localhost:${servicePort("notify")}`;
   const warn = (msg: string, fields: Record<string, unknown>) =>
     console.warn(JSON.stringify({ level: "warn", msg, ...fields }));
   return {
     nats,
+    askReason: createFaultQuestionSender({
+      notifyUrl: () => notifyUrl,
+      now: () => new Date(),
+      warn,
+    }),
     evidenceSealKey: evidenceSealKey(config.secretsMasterKey),
     readEvidence: createAiEvidenceReader({ aiUrl: () => aiUrl, warn }),
     ...opts.stores,

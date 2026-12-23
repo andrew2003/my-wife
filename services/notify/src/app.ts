@@ -42,6 +42,7 @@ import {
 } from "./action-items/collector";
 import { calendarProblemMessage } from "./action-items/calendar-problem-message";
 import { ChatDeliveryError, createChatHealth } from "./action-items/chat-health";
+import { createFaultQuestionDelivery, isFaultQuestion } from "./questions/fault-question";
 import { createScheduleNotices, type NoticeSettings } from "./reminders/schedule-notices";
 import { InMemoryHeldStore, type HeldStore } from "./reminders/held-store";
 import { suggestCommands } from "./commands/menu";
@@ -389,6 +390,15 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       } as EventEnvelope),
     log: app.log,
   });
+  const faultQuestions = createFaultQuestionDelivery({
+    inbox,
+    now: deps.now ?? (() => new Date()),
+    locale: localeOf,
+    settings: deps.dispatchSettings && ((userId) => deps.dispatchSettings!.get(userId)),
+    chat: deliverToChat,
+    onChatRefused: (userId) => chatHealth?.failed(userId),
+    log: app.log,
+  });
   app.decorate("runNoticeRetries", async () => {
     await urgent.runRetries();
     await notices.runRetries();
@@ -598,6 +608,24 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       return reply.code(400).send({ ok: false, error: { code: "notify.invalid_request" } });
     }
     return { ok: true, data: { delivered: await urgent.deliver(userId, message.data, stage) } };
+  });
+
+  /**
+   * Internal (never reachable through the gateway): `rules` asks for the reason of a routine fault.
+   * `delivered` is its proof of asking: true only once a chat took the message (ADR 0148).
+   */
+  app.post("/internal/fault-questions", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+    }
+    const message = OutboundMessageSchema.safeParse(
+      (req.body as { message?: unknown } | null)?.message,
+    );
+    if (!message.success || !isFaultQuestion(message.data)) {
+      return reply.code(400).send({ ok: false, error: { code: "notify.invalid_request" } });
+    }
+    return { ok: true, data: { delivered: await faultQuestions.deliver(userId, message.data) } };
   });
 
   // Internal (never reachable through the gateway): schedule asks for the wake photo and replies.

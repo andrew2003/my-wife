@@ -49,7 +49,7 @@ One fault, one card, four states: `pending_reason` -> `recorded` -> `under_revie
 | --- | --- | --- |
 | (new) | `fault.detected` | `pending_reason`; no points are counted yet; the user is asked at once |
 | `pending_reason` | reason given, no evidence | `recorded` with the honest multiplier |
-| `pending_reason` | `monitor.urgent_silent_fault_after_seconds` passed with no reason since the question was delivered (`urgent.sent`; for a routine fault, since the routine was reported late) | `recorded` with full points; the user may still add a reason or evidence |
+| `pending_reason` | `monitor.urgent_silent_fault_after_seconds` passed with no reason since the question was delivered (`urgent.sent`; for a routine fault, when a chat took the question `rules` asks through `notify`) | `recorded` with full points; the user may still add a reason or evidence |
 | `pending_reason` / `recorded` | reason given together with at least one valid evidence file | `under_review`; this fault's points are not counted while it is reviewed |
 | `under_review` | `reviewEvidence` returns | `final` with outcome `accepted` (points cancelled), `partly_accepted` (points reduced by the honest multiplier) or `kept` |
 | `pending_reason` / `recorded` / `under_review` | the fault overlaps an admin incident or a platform outage (also one declared or found later), a confirmed misread, or it falls in a sick, travel or holiday period (`20-schedule.md` section 6) | `final` with outcome `waived_system` (removed from totals, shown in the report) |
@@ -59,6 +59,7 @@ Rules:
 
 - The reason and the evidence are sent in one action on the fault's card. The user may add to them until the deadline. Nothing can be changed after `final`.
 - A question never delivered is never silent: the fault gets no points at its deadline. It was delivered in time when at least `monitor.urgent_silent_fault_after_seconds` remained before the deadline; a value above the default counts as the default here, so the setting cannot exempt a delivered question. The user can answer the card either way (ADR 0147).
+- A routine fault (`wake_late`, `bedtime_missed`, `routine_missed`) has no urgent message: `rules` asks for its reason through `notify`. Only a chat (Telegram or Discord) taking that message is proof of asking; the list in Messages, web push, the late report, a check-in reminder and the wake button are not. Quiet hours hold the question, and `rules` tries again until it is delivered, the fault is no longer `pending_reason` or its deadline passes (ADR 0148).
 - The deadline (`faultDeadline`) is the week close. A fault that happens less than `fault.min_answer_hours` before the week close keeps that many hours; the week's penalty waits for it.
 - A review still running at the deadline finishes first (at most `evidence.review_max_hours`); the week's penalty is issued only when every fault of the week is `final`.
 - Waiver cards (`fault.waivers_per_week`, default 0) are not offered in the web; the setting stays for a later decision.
@@ -123,7 +124,7 @@ Loosening lock: tightening takes effect immediately; loosening (lower penalty, f
 
 ## 7. Answering a fault
 
-`rules` owns the fault card API, the evidence upload and the reason quota (`reason.quota_per_week`); it publishes `evidence.submitted` and `reason.given` is consumed from the ticket or from the card. `rules` times out a silent `pending_reason` fault by itself, `monitor.urgent_silent_fault_after_seconds` after `urgent.sent` reports the question delivered; `reason.expired` from `monitor` is informational.
+`rules` owns the fault card API, the evidence upload and the reason quota (`reason.quota_per_week`); it publishes `evidence.submitted` and `reason.given` is consumed from the ticket or from the card. `rules` times out a silent `pending_reason` fault by itself, `monitor.urgent_silent_fault_after_seconds` after `urgent.sent` reports the question delivered, or after `notify` reports that a chat took the question about a routine fault; `reason.expired` from `monitor` is informational.
 
 There is no separate appeal with its own window. The only way to contest a fault is the reason-and-evidence action on its card, per fault, until the fault's deadline (section 2). A classification of a transaction is corrected in the unusual-transactions tab of the budget, also after the week closed: the excess and the next week's limit deduction are recomputed with an audit record. A wake-photo grade is contested by answering the `wake_late` fault with the original photo.
 
