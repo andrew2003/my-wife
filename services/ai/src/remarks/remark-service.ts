@@ -153,7 +153,7 @@ export class RemarkService {
       // Facts are code-computed data; the screen name only picks the topic.
       const userText = JSON.stringify({ screen, facts });
       const response = await Promise.race([
-        this.deps.provider.complete({ system, userText, locale }),
+        this.deps.provider.complete({ system, userText, locale, userId }),
         timeout,
       ]);
       const text = response.text.trim();

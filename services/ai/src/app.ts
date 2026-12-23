@@ -49,6 +49,7 @@ import {
   createSummaryClient,
 } from "./clients";
 import {
+  createEvidenceConsentReader,
   DraftError,
   EVIDENCE_FAULT_TYPES,
   EvidenceReadError,
@@ -95,6 +96,7 @@ import {
 import { InMemoryAuditLog, ToolExecutor, type ToolBackends } from "./tools";
 import {
   createVisionModel,
+  createWakeConsentReader,
   InMemoryChallengeStore,
   InMemoryFailedPhotoStore,
   WakeError,
@@ -163,21 +165,15 @@ export interface AiDeps extends ServiceDeps {
   challengeStore?: ChallengeStore;
   /** Encrypted failing wake photos kept until the appeal window ends; in memory for now. */
   failedPhotoStore?: FailedPhotoStore;
-  /** Vision model for wake photos; the fake one until M4. */
+  /** Vision model for wake photos; fake by default, the user's own in the deployed service. */
   visionModel?: VisionModel;
   /** Whether the user's key has a vision-capable model (see `pickVisionModel`); defaults to yes. */
   hasVisionModel?: (userId: string) => Promise<boolean>;
-  /**
-   * Whether the user gave the `wake_photo` consent. No read route exists in identity yet, so the
-   * default allows it (the fake model sends the photo nowhere); see docs/decisions.md.
-   */
+  /** Whether the user gave the `wake_photo` consent; asked of identity by default. */
   hasWakePhotoConsent?: (userId: string) => Promise<boolean>;
   /** Vision model that reads evidence files into facts; fake by default, real in main.ts. */
   evidenceModel?: EvidenceReadModel;
-  /**
-   * Whether the user gave the `evidence` consent; asked of identity in main.ts. The default allows
-   * it, because the fake model sends the file nowhere.
-   */
+  /** Whether the user gave the `evidence` consent; asked of identity by default. */
   hasEvidenceConsent?: (userId: string) => Promise<boolean>;
   /** Read-only view of the user's faults for `draft_fault_answer`; the rules routes by default. */
   faultSource?: FaultSource;
@@ -496,7 +492,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     vision: deps.visionModel ?? createVisionModel(),
     publish,
     readSettings,
-    hasConsent: deps.hasWakePhotoConsent ?? (async () => true),
+    hasConsent: deps.hasWakePhotoConsent ?? createWakeConsentReader(identityUrl),
     ...(deps.hasVisionModel ? { hasVision: deps.hasVisionModel } : {}),
     warn: (fields, message) => app.log.warn(fields, message),
   });
@@ -585,7 +581,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   );
   const evidence = new EvidenceReadService({
     model: deps.evidenceModel ?? new FakeEvidenceReadModel(),
-    hasConsent: deps.hasEvidenceConsent ?? (async () => true),
+    hasConsent: deps.hasEvidenceConsent ?? createEvidenceConsentReader(identityUrl),
     warn: (fields, message) => app.log.warn(fields, message),
   });
   const rulesForDraft = createRulesClient(rulesUrl);

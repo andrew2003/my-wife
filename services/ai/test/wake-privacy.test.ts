@@ -111,6 +111,7 @@ async function setup() {
     fetchFn,
     sweepIntervalMs: SWEEP_MS,
     visionModel: vision,
+    hasVisionModel: async () => true,
     failedPhotoStore: photos,
     readSettings: async () => ({}),
     now: () => clock.now,

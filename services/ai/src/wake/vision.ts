@@ -1,19 +1,23 @@
 import type { PhotoGrade } from "@my-wife/contracts";
 
 export interface VisionInput {
+  /** Whose photo it is: their own key and model grade it. */
+  userId: string;
   /** Raw image bytes. The caller wipes them right after grading; never copy or keep them. */
   image: Buffer;
   /** Locale key of the challenge the photo must show (the model proposes a grade only). */
   challengeKey: string;
+  params: Record<string, string | number>;
 }
 
-/** Port for the vision-capable model; only the fake exists before M4 (no key storage). */
+/** Port for the vision-capable model; it proposes a grade and nothing else. */
 export interface VisionModel {
   grade(input: VisionInput): Promise<PhotoGrade>;
 }
 
 /**
- * Deterministic fake: the image text decides. A body starting with `fail` grades `fail`, one
+ * Deterministic fake for tests and the demo (the deployed service uses `ProviderVisionModel`): the
+ * image text decides. A body starting with `fail` grades `fail`, one
  * starting with `unclear` grades `unclear`, anything else `pass`.
  */
 export class FakeVisionModel implements VisionModel {

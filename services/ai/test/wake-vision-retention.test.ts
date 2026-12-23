@@ -18,6 +18,7 @@ async function setup(hasVisionModel?: (userId: string) => Promise<boolean>) {
   const app = await createApp(config, {
     readSettings: async () => ({}),
     visionModel: new FakeVisionModel(),
+    hasWakePhotoConsent: async () => true,
     failedPhotoStore: failedPhotos,
     ...(hasVisionModel ? { hasVisionModel } : {}),
     now: () => NOW,
@@ -144,6 +145,7 @@ describe("photo retention until the fault is final", () => {
     const app = await createApp(config, {
       readSettings: async () => ({}),
       visionModel: new FakeVisionModel(),
+      hasWakePhotoConsent: async () => true,
       challengeStore: challenges,
       hasVisionModel: async () => false,
       now: () => NOW,

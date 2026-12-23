@@ -93,7 +93,7 @@ const joined = (parts: unknown): string =>
     : "";
 
 /** `other` needs a base URL, which the key does not carry, so it cannot be called. */
-const ADAPTERS: Partial<Record<LlmProvider, Adapter>> = {
+export const FILE_ADAPTERS: Partial<Record<LlmProvider, Adapter>> = {
   anthropic: {
     request: (p) => ({
       url: "https://api.anthropic.com/v1/messages",
@@ -163,7 +163,7 @@ export class ProviderEvidenceReadModel implements EvidenceReadModel {
     if (!FILE_TYPES.has(input.mimeType)) throw new Error("file_type_unsupported");
     const key = await this.o.resolveKey(input.userId);
     if (!key) throw new Error("no_key");
-    const adapter = ADAPTERS[key.provider];
+    const adapter = FILE_ADAPTERS[key.provider];
     if (!adapter) throw new Error("provider_unsupported");
     const listed = await this.o.listModels(input.userId);
     const model = pickVisionModel(key.provider, listed.length > 0 ? listed : [key.model]);

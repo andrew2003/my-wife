@@ -23,6 +23,7 @@ async function setup(opts: { settings?: Record<string, unknown>; master?: string
   const app = await createApp(config(opts.master === null ? undefined : MASTER), {
     readSettings: async () => opts.settings ?? {},
     visionModel: new FakeVisionModel(),
+    hasWakePhotoConsent: async () => true,
     failedPhotoStore: failedPhotos,
     now: () => clock.now,
     publish: async (e) => {

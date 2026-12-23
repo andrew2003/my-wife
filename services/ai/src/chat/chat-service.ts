@@ -353,6 +353,7 @@ export class ChatService {
         : withCommand,
       userText: untrusted ? wrapUntrusted(text, untrusted) : text,
       locale,
+      userId,
     };
     const before = this.statusOf(userId);
     const { fallback } = this.deps;

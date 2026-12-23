@@ -9,6 +9,7 @@ export function createProvider(id: string = "fake"): LlmProvider {
 export { FakeLlmProvider } from "./fake-provider";
 export { createDemoRemarkProvider } from "./demo-remark-provider";
 export { createHttpProvider } from "./http-provider";
+export { createKeyedProvider } from "./keyed-provider";
 
 /**
  * Demo only: answers a handover question by repeating what it was given, so a made-up key can
