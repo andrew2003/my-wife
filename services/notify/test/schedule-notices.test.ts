@@ -245,9 +245,7 @@ describe("a notice the chat took is not sent again when recording it fails", () 
   ])("in the digest of held messages, when writing %s fails", async (_name, spy) => {
     await clock.advanceTo("2026-11-23T16:10:00.000Z"); // 23:10 local
     await app.onScheduleNotice(lunch());
-    const write = spy()
-      .mockRejectedValueOnce(unwritable())
-      .mockRejectedValueOnce(unwritable());
+    const write = spy().mockRejectedValueOnce(unwritable()).mockRejectedValueOnce(unwritable());
     await clock.advanceTo("2026-11-24T00:00:00.000Z"); // 07:00 local
     await app.runNoticeRetries();
     await retryLater();
