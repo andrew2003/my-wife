@@ -35,6 +35,7 @@ import {
 import { parseAuditQuery, queryAudit, redactAuditEntry } from "./audit-view";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import {
+  PLATFORM_SETTINGS_ID,
   createMemoryStore,
   type IdentityStore,
   type AllowlistEntryRecord,
@@ -54,6 +55,7 @@ import {
 import { anonymisedEmail, type PenaltyPort } from "./deletion";
 import { buildExportArchive, createExportStore, type ExportStore } from "./export";
 import {
+  type AuditWrite,
   createIncidentStore,
   incidentCoversUser,
   type Incident,
@@ -164,12 +166,6 @@ export type IdentityDeps = ServiceDeps & {
 const SECRET_KINDS = ["llm_key", "google_token"] as const;
 
 const DAY = 86_400_000;
-
-/**
- * Owner of the admin-setting rows (spec 02: platform-wide). Not a user id, so erasing an account,
- * the admin's included, leaves them in place.
- */
-const PLATFORM_SETTINGS_ID = "platform";
 
 type TermSources = {
   context: RuleContext;
@@ -1505,14 +1501,15 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
   });
 
   // ---- Admin allowlist and sender map (spec 50 section 2) ----
-  async function auditAdmin(
+  /** The entry is handed to the store with the change, so neither is kept without the other. */
+  function adminChange(
     actor: string,
     action: string,
     targetId: string,
     before: Record<string, unknown> | null,
     after: Record<string, unknown> | null,
-  ) {
-    await incidents.addAudit({
+  ): AuditWrite {
+    const entry = {
       id: randomUUID(),
       actorId: actor,
       action,
@@ -1520,7 +1517,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       before,
       after,
       at: now().toISOString(),
-    });
+    };
+    return { entry, write: () => incidents.addAudit(entry) };
   }
 
   const entryView = async (e: AllowlistEntryRecord) => {
@@ -1555,7 +1553,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     if ((await store.countAllowlist()) >= setting("identity.max_users"))
       return fail(reply, 403, "identity.user_limit_reached");
     const entry: AllowlistEntryRecord = { email, addedBy: admin, addedAt: now().toISOString() };
-    if (!(await store.insertAllowlistEntry(entry))) {
+    const added = adminChange(admin, "allowlist.added", email, null, { email });
+    if (!(await store.insertAllowlistEntry(entry, added))) {
       const winner = await store.findAllowlistEntry(email);
       return { ok: true, data: { entry: winner ? await entryView(winner) : null } };
     }
@@ -1568,7 +1567,6 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
         state: account.activatedEventAt ? "active" : "onboarding",
       });
     }
-    await auditAdmin(admin, "allowlist.added", email, null, { email });
     await emit("allowlist.added", admin, { email });
     return reply.code(201).send({ ok: true, data: { entry: await entryView(entry) } });
   });
@@ -1580,7 +1578,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       .trim()
       .toLowerCase();
     if (bootstrap && email === bootstrap) return fail(reply, 409, "identity.first_admin_protected");
-    if (!(await store.deleteAllowlistEntry(email)))
+    const removed = adminChange(admin, "allowlist.removed", email, { email }, null);
+    if (!(await store.deleteAllowlistEntry(email, removed)))
       return fail(reply, 404, "identity.allowlist_entry_not_found");
     // Removing an address suspends its account in any state and ends its sessions.
     const account = await store.findUserByEmail(email);
@@ -1590,7 +1589,6 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
         if (!s.revokedAt) await store.revokeSession(s.id, now().toISOString());
       await emit("user.suspended", account.id, {});
     }
-    await auditAdmin(admin, "allowlist.removed", email, { email }, null);
     await emit("allowlist.removed", admin, { email });
     return { ok: true, data: { entry: { email } } };
   });
@@ -1606,14 +1604,14 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     if (!parsed.success) return fail(reply, 400, "identity.feature_flag_invalid");
     const { userId, flag, enabled } = parsed.data;
     const was = (await featureFlags.get(userId, flag)) ?? true;
-    await featureFlags.set(userId, flag, enabled);
-    await auditAdmin(
+    const change = adminChange(
       admin,
       "feature_flag.changed",
       userId,
       { flag, enabled: was },
       { flag, enabled },
     );
+    await featureFlags.set(userId, flag, enabled, change);
     await emit("feature_flag.changed", userId, { flag, enabled });
     return { ok: true, data: { flag: { userId, flag, enabled } } };
   });
@@ -1665,8 +1663,10 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     if (!entry.senderKey || !entry.senderAddress || !entry.dkimDomain)
       return fail(reply, 400, "identity.sender_map_invalid");
     const before = await senderMap.find(entry.senderKey);
-    await senderMap.save(entry);
-    await auditAdmin(admin, "sender_map.saved", entry.senderKey, before ?? null, { ...entry });
+    const saved = adminChange(admin, "sender_map.saved", entry.senderKey, before ?? null, {
+      ...entry,
+    });
+    await senderMap.save(entry, saved);
     await emit("sender_map.changed", admin, {
       senderKey: entry.senderKey,
       removed: false,
@@ -1683,8 +1683,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const key = (req.params as { senderKey: string }).senderKey;
     const before = await senderMap.find(key);
     if (!before) return fail(reply, 404, "identity.sender_map_not_found");
-    await senderMap.remove(key);
-    await auditAdmin(admin, "sender_map.removed", key, { ...before }, null);
+    await senderMap.remove(key, adminChange(admin, "sender_map.removed", key, { ...before }, null));
     await emit("sender_map.changed", admin, {
       senderKey: key,
       removed: true,
