@@ -52,15 +52,18 @@ function anomalyItems(overview: Overview): ActionItemReport[] {
 
 /** Cash and foreign card payments of the current cycle that are booked without a category. */
 function uncategorisedItems(overview: Overview): ActionItemReport[] {
-  return overview.transactions
-    .filter(
-      (t) =>
-        t.cycleId === overview.cycle.id &&
-        t.categoryId === null &&
-        t.direction === "out" &&
-        (t.transactionType === "cash_withdrawal" || t.transactionType === "foreign_card"),
-    )
-    .map((t) => item("transaction_unassigned", t.id, { amountVnd: t.amountVnd }, "/anomalies"));
+  return (
+    overview.transactions
+      .filter(
+        (t) =>
+          t.cycleId === overview.cycle.id &&
+          t.categoryId === null &&
+          t.direction === "out" &&
+          (t.transactionType === "cash_withdrawal" || t.transactionType === "foreign_card"),
+      )
+      // Answered through its question in the conversation; the anomaly list does not show it.
+      .map((t) => item("transaction_unassigned", t.id, { amountVnd: t.amountVnd }, "/inbox"))
+  );
 }
 
 async function fundingItems(read: BudgetRead): Promise<ActionItemReport[]> {
@@ -89,6 +92,11 @@ export async function readBudgetItems(read: BudgetRead): Promise<ActionItemRepor
     // A user without a cycle has nothing to act on.
     if (body.error.code === "budget.cycle_not_found") return [];
     throw new Error(body.error.code);
+  }
+  // Budget answers with unconverted rows when it cannot read a receipt from ingest; reading those
+  // as the current facts would resolve or swap items.
+  if (res.headers.get("x-receipt-state") === "unavailable") {
+    throw new Error("budget could not read a receipt state");
   }
   return [
     ...anomalyItems(body.data),

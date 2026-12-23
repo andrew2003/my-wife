@@ -86,6 +86,7 @@ function setup() {
     noCycle: false,
     down: false,
     fundingDown: false,
+    receiptsUnread: false,
     calls: [] as { url: string; userId: string | null }[],
     digests: [] as string[][],
   };
@@ -134,7 +135,10 @@ function setup() {
           { status: 404 },
         );
       }
-      return Response.json({ ok: true, data: overview() });
+      return Response.json(
+        { ok: true, data: overview() },
+        state.receiptsUnread ? { headers: { "x-receipt-state": "unavailable" } } : {},
+      );
     }
     if (url.pathname === "/penalties") {
       return Response.json({ ok: true, data: { penalties: [], suspendedTotalVnd: 0 } });
@@ -206,7 +210,10 @@ describe("transaction_unassigned", () => {
       transaction("t5", { transactionType: "third_party_payment" }),
       transaction("t6", { cycleId: "c0" }),
     ];
-    expect((await todo(app)).map((i) => i.ref)).toEqual(["t1", "t2"]);
+    const items = await todo(app);
+    expect(items.map((i) => i.ref)).toEqual(["t1", "t2"]);
+    // Their category is asked as a question; the anomaly list does not show them.
+    expect(items.map((i) => i.link)).toEqual(["/inbox", "/inbox"]);
     state.transactions = [transaction("t1", { categoryId: "food" })];
     expect(await todo(app)).toEqual([]);
   });
@@ -328,6 +335,22 @@ describe("budget reads", () => {
     state.fundingDown = true;
     state.anomalies = [];
     expect((await todo(app)).map((i) => i.ref)).toEqual(["g1"]);
+  });
+
+  it("keeps the items when budget could not read the state of a receipt", async () => {
+    const { state, create } = setup();
+    const app = await create();
+    state.anomalies = [confirmation("confirm-r1")];
+    await todo(app);
+    // The row comes back as the plain unknown expense it was before it was read.
+    state.receiptsUnread = true;
+    state.anomalies = [unknownExpense("n1")];
+    expect((await todo(app)).map((i) => [i.kind, i.ref])).toEqual([
+      ["template_confirmation", "confirm-r1"],
+    ]);
+    state.receiptsUnread = false;
+    state.anomalies = [];
+    expect(await todo(app)).toEqual([]);
   });
 
   it("has no budget items for a user without a cycle", async () => {
