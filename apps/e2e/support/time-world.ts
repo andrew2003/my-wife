@@ -100,12 +100,10 @@ export async function startTimeWorld(opts: {
   };
   // One process: these stay the same for every bridged call.
   const bootedAt = now().getTime();
-  const lostSigns = new Map<string, number>();
   const monitorDeps = (): MonitorDeps => ({
     state: monitorState,
     now,
     bootedAt,
-    lostSigns,
     publish: (e) => void events.push(e),
     readSettings,
     locale: "en",

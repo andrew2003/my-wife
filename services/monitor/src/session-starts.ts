@@ -11,6 +11,12 @@ export interface SessionStart {
   /** Server time the session counts from: the first camera signal of a camera session. */
   startedAt?: string;
   endedAt?: string;
+  /** True for a camera session: it sends heartbeats, so silence is a fact about it. */
+  heartbeats?: boolean;
+  /** Start of the first `monitor` process that no longer held the session. */
+  lostAt?: string;
+  /** Latest heartbeat heard from the session after it was lost. */
+  lastSignAt?: string;
 }
 
 export type StartStore = DurableStore<SessionStart>;
@@ -30,16 +36,25 @@ const KEEP_ENDED_MS = 48 * 60 * 60 * 1000;
 
 /**
  * Records a session opened at `at`. Only one session per user is active, so it ends the user's
- * other open records. Safe to repeat: what is already known about the session stays.
+ * other open records. Safe to repeat: what is already known about the session stays, except that
+ * a session held again is no longer lost.
  */
 export function openSessionRecord(
   store: StartStore,
-  session: { sessionId: string; userId: string; startedAt?: string },
+  session: Pick<SessionStart, "sessionId" | "userId" | "startedAt" | "heartbeats">,
   at: string,
 ): void {
   store.whenReady(() => {
     // A redelivered start says nothing new and must not end a later session.
-    if (store.get(session.sessionId)) return;
+    const known = store.get(session.sessionId);
+    if (known) {
+      if (known.userId === session.userId && known.lostAt !== undefined) {
+        const held = { ...known };
+        delete held.lostAt;
+        store.put(held);
+      }
+      return;
+    }
     for (const other of store.all()) {
       if (other.userId !== session.userId) continue;
       if (other.endedAt === undefined) store.put({ ...other, endedAt: at });

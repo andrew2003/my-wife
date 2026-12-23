@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
-import { createApp, createDurableStartStore, type MonitoredBlock } from "../src/index";
+import {
+  createApp,
+  createDurableStartStore,
+  createSessionOutcomeReader,
+  SessionUnknownError,
+  type MonitoredBlock,
+} from "../src/index";
 import type { SessionStart, StartBackend } from "../src/index";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
@@ -44,8 +50,44 @@ function database() {
   return { rows, backend, setDown: (value: boolean) => void (down = value) };
 }
 
+/** What `schedule` answers about a focus session; `null` end means it still runs or is paused. */
+interface Schedule {
+  down?: boolean;
+  sessions: Record<string, { endedAt: number | null; paused?: boolean }>;
+}
+
+const schedulePorts = (schedule: Schedule) => {
+  const find = (id: string) => {
+    if (schedule.down) throw new Error("schedule down");
+    return schedule.sessions[id];
+  };
+  return {
+    readSessionOutcome: async (_userId: string, id: string) => {
+      const s = find(id);
+      if (!s) throw new SessionUnknownError();
+      return {
+        endedAt: s.endedAt === null ? null : iso(s.endedAt),
+        plannedEndAt: iso(600),
+        pomodoroIndex: 1,
+        pomodoroCount: 1,
+        stopReason: null,
+      };
+    },
+    readFocusSession: async (_userId: string, id: string) => {
+      const s = find(id);
+      if (!s || s.endedAt !== null) return "over" as const;
+      return s.paused ? ("paused" as const) : ("running" as const);
+    },
+  };
+};
+
 /** One `monitor` process started at `bootMin`: fresh memory over the same database. */
-async function boot(db: ReturnType<typeof database>, bootMin: number, blocks = [block()]) {
+async function boot(
+  db: ReturnType<typeof database>,
+  bootMin: number,
+  blocks = [block()],
+  schedule?: Schedule,
+) {
   let nowMs = T0 + bootMin * MIN;
   const events: EventEnvelope[] = [];
   const starts = createDurableStartStore(db.backend, () => undefined);
@@ -58,6 +100,7 @@ async function boot(db: ReturnType<typeof database>, bootMin: number, blocks = [
     listMonitoredBlocks: async (now) =>
       blocks.filter((b) => Date.parse(b.startsAt) <= +now && Date.parse(b.endsAt) > +now),
     state: { starts },
+    ...(schedule ? schedulePorts(schedule) : {}),
   });
   const setNow = (min: number) => void (nowMs = T0 + min * MIN);
   const post = (url: string, payload: object, userId = "u1") =>
@@ -315,5 +358,124 @@ describe("late_start across a restart", () => {
     await next.starts.flush();
     await next.check(32);
     expect(next.faults().map((f) => f.signalRef)).toEqual(["late_start-b2"]);
+  });
+});
+
+describe("late_start for a session lost across a restart", () => {
+  const LATER = 120;
+  const later = [block(LATER, "b2")];
+  const refs = (p: Process) => p.faults().map((f) => f.signalRef);
+
+  /** Opens `s1` in one process, then returns the database for the next ones. */
+  const lost = async (profile: string, openAt = -20, beatAt?: number) => {
+    const db = database();
+    const first = await boot(db, -60);
+    await first.open(openAt, "s1", profile);
+    if (beatAt !== undefined) await first.beat(beatAt);
+    await first.stop();
+    return db;
+  };
+
+  it("is not excused again by every later restart", async () => {
+    const db = await lost("camera", -20, -19);
+    await (await boot(db, -10, later)).stop();
+    const next = await boot(db, LATER + 2, later);
+    await next.check(LATER + GRACE);
+    expect(refs(next)).toEqual(["late_start-b2"]);
+  });
+
+  it("is judged when schedule says the lost session ended before the block", async () => {
+    const db = await lost("camera", -20, -19);
+    const next = await boot(db, 2, [block()], { sessions: { s1: { endedAt: -10 } } });
+    await next.check(31);
+    expect(refs(next)).toEqual(["late_start-b1"]);
+    await next.starts.flush();
+    expect(db.rows.get("s1")?.endedAt).toBe(iso(-10));
+  });
+
+  it("is judged when schedule no longer knows it and the block is after the restart", async () => {
+    const db = await lost("checklist_only");
+    const next = await boot(db, -5, [block()], { sessions: {} });
+    await next.check(31);
+    expect(refs(next)).toEqual(["late_start-b1"]);
+  });
+
+  it("is excused when schedule says it ended after the block started", async () => {
+    const db = await lost("checklist_only");
+    const next = await boot(db, -5, [block()], { sessions: { s1: { endedAt: 20 } } });
+    await next.check(31);
+    expect(refs(next)).toEqual([]);
+  });
+
+  it.each(["checklist_only", "none", "offline_checkin"])(
+    "raises nothing for a running %s session after restarts before the block",
+    async (profile) => {
+      const db = await lost(profile);
+      const running = { sessions: { s1: { endedAt: null } } };
+      await (await boot(db, -10, [block()], running)).stop();
+      const next = await boot(db, -5, [block()], running);
+      await next.check(31);
+      expect(refs(next)).toEqual([]);
+    },
+  );
+
+  it("raises nothing for a paused camera session after a restart before the block", async () => {
+    const db = await lost("camera", -20, -19);
+    const next = await boot(db, -5, [block()], {
+      sessions: { s1: { endedAt: null, paused: true } },
+    });
+    await next.check(31);
+    expect(refs(next)).toEqual([]);
+  });
+
+  it("still judges a camera session that stopped reporting while its work clock runs", async () => {
+    const db = await lost("camera", -20, -19);
+    const next = await boot(db, -5, [block()], { sessions: { s1: { endedAt: null } } });
+    await next.check(31);
+    expect(refs(next)).toEqual(["late_start-b1"]);
+  });
+
+  it("keeps a heartbeat heard after one restart over the next one", async () => {
+    const db = await lost("camera", -20, -19);
+    const second = await boot(db, -10);
+    await second.beat(1);
+    await second.stop();
+    const next = await boot(db, 20);
+    await next.check(31);
+    expect(refs(next)).toEqual([]);
+  });
+
+  it("forgets the loss of a session that is held again", async () => {
+    const db = await lost("camera", -20, -19);
+    const second = await boot(db, -10);
+    await second.open(-20);
+    await second.beat(-9);
+    await second.stop();
+    const next = await boot(db, 3);
+    await next.check(31);
+    expect(refs(next)).toEqual([]);
+  });
+
+  it("waits while schedule cannot be asked about the lost session", async () => {
+    const db = await lost("checklist_only");
+    const schedule: Schedule = { down: true, sessions: { s1: { endedAt: null } } };
+    const next = await boot(db, -5, [block()], schedule);
+    expect((await next.check(31)).failed).toEqual(["b1"]);
+    expect(refs(next)).toEqual([]);
+    schedule.down = false;
+    expect((await next.check(32)).failed).toEqual([]);
+    expect(refs(next)).toEqual([]);
+  });
+
+  it("reports a session schedule does not have apart from a schedule that fails", async () => {
+    const reader = (status: number, body: object) =>
+      createSessionOutcomeReader(
+        "http://schedule",
+        (async () => new Response(JSON.stringify(body), { status })) as typeof fetch,
+      )("u1", "s1");
+    await expect(
+      reader(404, { ok: false, error: { code: "schedule.session_not_found" } }),
+    ).rejects.toBeInstanceOf(SessionUnknownError);
+    await expect(reader(404, { ok: false })).rejects.not.toBeInstanceOf(SessionUnknownError);
   });
 });

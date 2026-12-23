@@ -48,11 +48,24 @@ export interface SessionOutcome {
   stopReason: string | null;
 }
 
-/** The end of a focus session from schedule (`GET /sessions/:id`); throws when there is no answer. */
+/** `schedule` answered that it does not have the session, so it cannot say when it ended. */
+export class SessionUnknownError extends Error {
+  constructor() {
+    super("session unknown to schedule");
+  }
+}
+
+/**
+ * The end of a focus session from schedule (`GET /sessions/:id`); throws when there is no answer,
+ * and `SessionUnknownError` when schedule does not have the session.
+ */
 export function createSessionOutcomeReader(scheduleUrl: ServiceUrl, fetchFn: typeof fetch = fetch) {
   return async (userId: string, sessionId: string): Promise<SessionOutcome> => {
     const url = `${urlOf(scheduleUrl)}/sessions/${encodeURIComponent(sessionId)}`;
     const { status, body } = await ask<{ session?: SessionOutcome }>(fetchFn, url, userId);
+    if (status === 404 && body.error?.code === "schedule.session_not_found") {
+      throw new SessionUnknownError();
+    }
     const s = body.data?.session;
     if (!body.ok || !s) throw new Error(`session outcome unavailable: ${status}`);
     return {
