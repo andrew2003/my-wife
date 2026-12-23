@@ -809,9 +809,23 @@ async function outageMarginSeconds(deps: MonitorDeps, userId: string): Promise<n
 }
 
 /**
+ * Signals this process could not judge when they were due, because what was stored before a restart
+ * was still unknown.
+ */
+const heldBack = new WeakMap<MonitorState, Set<string>>();
+
+function holdBack(deps: MonitorDeps, signalRef: string) {
+  const refs = heldBack.get(deps.state) ?? new Set<string>();
+  heldBack.set(deps.state, refs.add(signalRef));
+}
+
+/**
  * True when the gap [start, end] overlaps an outage widened by the margin on both sides (edges
  * inclusive; an open outage lasts until now). The first overlapping outage is recorded as the
  * audit cause, once per signal. Rules turns the flag into `waived_system`.
+ *
+ * A signal held back is such an outage too: its ticket and prompt come late, while `rules` counts
+ * the silence limit from the time of the fact. The time of the fact is not changed.
  */
 async function overlapsOutage(
   deps: MonitorDeps,
@@ -821,11 +835,13 @@ async function overlapsOutage(
   const margin = await outageMarginSeconds(deps, t.userId);
   const marginMs = margin * SECOND_MS;
   const gapStart = Date.parse(t.occurredAt);
-  const hit = (await deps.listOutages(t.userId)).find(
-    (o) =>
-      Date.parse(o.startedAt) - marginMs <= gapEnd.getTime() &&
-      (o.endedAt === null || Date.parse(o.endedAt) + marginMs >= gapStart),
-  );
+  const hit: Pick<Outage, "id" | "source"> | undefined = heldBack.get(deps.state)?.has(t.signalRef)
+    ? { id: `monitor-storage-${new Date(deps.bootedAt).toISOString()}`, source: "platform" }
+    : (await deps.listOutages(t.userId)).find(
+        (o) =>
+          Date.parse(o.startedAt) - marginMs <= gapEnd.getTime() &&
+          (o.endedAt === null || Date.parse(o.endedAt) + marginMs >= gapStart),
+      );
   if (!hit) return false;
   deps.state.waivers.add({
     signalRef: t.signalRef,
@@ -1118,7 +1134,10 @@ export async function runGapCheck(
         occurredAt: lastSign,
         createdAt: now.toISOString(),
       };
-      if (!storedSignalsKnown(deps)) throw new Error("stored tickets or pauses unknown");
+      if (!storedSignalsKnown(deps)) {
+        holdBack(deps, signalRef);
+        throw new Error("stored tickets or pauses unknown");
+      }
       // They may have been loaded only while this gap was judged.
       if (deps.state.tickets.hasRef(signalRef)) continue;
       await publishFaultDetected(deps, ticket, now);
@@ -1209,6 +1228,7 @@ export async function processHardSignals(
         if (reportedEnd !== undefined) {
           deps.state.signals.whenReady(() => noteSignalEnd(deps, signalRef, reportedEnd));
         }
+        holdBack(deps, signalRef);
         throw new Error("stored tickets or pauses unknown");
       }
       // They may have been loaded only while this episode was judged.
@@ -1293,11 +1313,17 @@ export async function runLateStartCheck(
         );
       if (running) continue;
       // Without the stored starts an on-time user cannot be told apart: judged on a later run.
-      if (!deps.state.starts.ready()) throw new Error("session starts unknown");
+      if (!deps.state.starts.ready()) {
+        holdBack(deps, signalRef);
+        throw new Error("session starts unknown");
+      }
       // Nor without the answer about a lost session.
       if (lost.unanswered) throw new Error("lost session unknown");
       // Nor can a block reported before a restart be told apart without the stored tickets.
-      if (!deps.state.tickets.ready()) throw new Error("tickets unknown");
+      if (!deps.state.tickets.ready()) {
+        holdBack(deps, signalRef);
+        throw new Error("tickets unknown");
+      }
       // They may have been loaded only while this block was judged.
       if (deps.state.tickets.hasRef(signalRef)) continue;
       const ticket: ReasonTicket = {
@@ -1536,8 +1562,8 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
       }
       if (!msg) continue;
       // Nothing is sent while it is not known whether a pause from before a restart still runs.
-      if (!deps.state.breaks.ready()) continue;
       // The ticket of a late start names a block, which is never paused.
+      if (t.signal !== "late_start" && !deps.state.breaks.ready()) continue;
       if (openBreaks(deps, t.sessionId).some((b) => Date.parse(b.allowedUntil) > +now)) continue;
       if (!msg.delivered) {
         const minGap = await positiveSetting(deps, t.userId, "monitor.urgent_min_gap_minutes");

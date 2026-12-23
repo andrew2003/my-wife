@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { SETTINGS, type EventEnvelope, type OutboundMessage } from "@my-wife/contracts";
-import { createApp, createDurableBreakStore, createDurableTicketStores } from "../src/index";
+import {
+  createApp,
+  createDurableBreakStore,
+  createDurableStartStore,
+  createDurableTicketStores,
+} from "../src/index";
 import type {
+  MonitoredBlock,
   BreakBackend,
   BreakEntry,
   BreakJournal,
+  SessionStart,
   StoredBreak,
   StoredTicket,
   TicketBackend,
@@ -23,6 +30,8 @@ const BREAK_SEC = SETTINGS["monitor.break_max_minutes"].default * 60;
 const PER_DAY = SETTINGS["monitor.breaks_per_day"].default;
 const QUOTA = SETTINGS["reason.quota_per_week"].default;
 const SID = "s1";
+const GRACE = SETTINGS["monitor.late_start_grace_minutes"].default * 60;
+const SILENT = SETTINGS["monitor.urgent_silent_fault_after_seconds"].default;
 /** When the first tab-away episode is reported; its ticket opens then. */
 const OPENED = 100;
 
@@ -63,9 +72,14 @@ function world() {
     (r) => r.pause.id,
     () => state.dbDown || state.breaksDown,
   );
+  const starts = table<SessionStart>(
+    (r) => r.sessionId,
+    () => state.dbDown,
+  );
   return {
     state,
     sent,
+    starts,
     tickets: tickets satisfies TicketBackend,
     breaks: breaks satisfies BreakBackend,
     ticketJournal: journalOf<TicketEntry>() satisfies TicketJournal,
@@ -74,11 +88,13 @@ function world() {
 }
 
 /** One `monitor` process: fresh memory over the same database and journals. */
-async function boot(w: ReturnType<typeof world>, bootSec: number) {
+async function boot(w: ReturnType<typeof world>, bootSec: number, blocks: MonitoredBlock[] = []) {
   let nowMs = T0 + bootSec * 1000;
   const events: EventEnvelope[] = [];
   const stores = createDurableTicketStores(w.tickets, () => undefined, w.ticketJournal);
   const breaks = createDurableBreakStore(w.breaks, () => undefined, w.breakJournal);
+  const starts = createDurableStartStore(w.starts, () => undefined);
+  await starts.flush();
   await breaks.flush();
   await stores.tickets.flush();
   const app = await createApp(config, {
@@ -86,13 +102,15 @@ async function boot(w: ReturnType<typeof world>, bootSec: number) {
     publish: (e: EventEnvelope) => void events.push(e),
     readSettings: async () => ({}),
     sendUrgent: async (message) => void w.sent.push(message),
-    state: { ...stores, breaks },
+    listMonitoredBlocks: async () => blocks,
+    state: { ...stores, breaks, starts },
   });
   const at = (sec: number) => {
     nowMs = T0 + sec * 1000;
     return new Date(nowMs);
   };
   const flush = async () => {
+    await starts.flush();
     await breaks.flush();
     await stores.tickets.flush();
   };
@@ -132,6 +150,17 @@ async function boot(w: ReturnType<typeof world>, bootSec: number) {
       follow(sec, "session.started", { startedAt: iso(0), monitoringProfile: "camera" }),
     paused: (sec: number) =>
       follow(sec, "session.paused", { pausedAt: iso(sec), resumeBy: iso(sec + BREAK_SEC) }),
+    late: async (sec: number) => {
+      const result = await app.runLateStartCheck(at(sec));
+      await flush();
+      return result;
+    },
+    /** Whether each `fault.detected` of this process was marked as overlapping an outage. */
+    outage: () =>
+      events
+        .filter((e) => e.type === "fault.detected")
+        .map((e) => (e.payload as { overlapsOutage: boolean }).overlapsOutage),
+    waivers: () => app.monitorState.waivers.all(),
     urgent: async (sec: number) => {
       await app.runUrgentJob(at(sec));
       await flush();
@@ -374,5 +403,101 @@ describe("a pause that began before a restart", () => {
     const next = createDurableBreakStore(w.breaks, () => undefined, w.breakJournal);
     await next.flush();
     expect(next.all()).toEqual([]);
+  });
+});
+
+const block: MonitoredBlock = {
+  blockId: "b1",
+  userId: "u1",
+  title: "Study",
+  startsAt: iso(0),
+  endsAt: iso(3 * 3600),
+  dayOff: false,
+  leaveGranted: false,
+};
+
+/** Long after the silence limit counted from the time of the fact. */
+const BACK = OPENED + SILENT * 2;
+
+/**
+ * `rules` counts the silence limit from the time of the fact, so a ticket this process could not
+ * open in time would be silent before the prompt is seen.
+ */
+describe("a ticket held back until the stored state was known", () => {
+  const held: { name: string; open: (p: Process, w: World) => Promise<unknown> }[] = [
+    {
+      name: "of a browser signal",
+      open: async (p, w) => {
+        await p.started(0);
+        await p.beat(OPENED, [away(OPENED - AWAY)]);
+        w.state.dbDown = false;
+        await p.flush();
+        await p.beat(BACK, [away(OPENED - AWAY)]);
+      },
+    },
+    {
+      name: "of a lost heartbeat",
+      open: async (p, w) => {
+        await p.started(0);
+        await p.beat(OPENED);
+        await p.gap(OPENED + GAP);
+        w.state.dbDown = false;
+        await p.flush();
+        await p.gap(BACK);
+      },
+    },
+    {
+      name: "of a late start",
+      open: async (p, w) => {
+        await p.late(GRACE + 1);
+        w.state.dbDown = false;
+        await p.flush();
+        await p.late(GRACE + SILENT * 2);
+      },
+    },
+  ];
+
+  it.each(held)("$name is marked as overlapping a platform outage", async ({ open }) => {
+    const w = world();
+    w.state.dbDown = true;
+    const p = await boot(w, 0, [block]);
+    await open(p, w);
+    expect(p.outage()).toEqual([true]);
+    expect(p.waivers()).toMatchObject([{ source: "platform", signalRef: expect.any(String) }]);
+    // The fact keeps its own time.
+    expect(Date.parse(p.tickets()[0]!.occurredAt)).toBeLessThanOrEqual(T0 + OPENED * 1000);
+  });
+
+  it("is not marked when nothing held it back", async () => {
+    const w = world();
+    const p = await reported(w);
+    await p.late(GRACE + 1);
+    expect(p.outage()).toEqual([false]);
+    expect(p.waivers()).toEqual([]);
+  });
+
+  it("is not marked for a later episode", async () => {
+    const w = world();
+    w.state.dbDown = true;
+    const p = await boot(w, 0);
+    await p.started(0);
+    await p.beat(OPENED, [away(OPENED - AWAY)]);
+    w.state.dbDown = false;
+    await p.flush();
+    await p.beat(OPENED + AWAY + 1, [away(OPENED + 1)]);
+    expect(p.outage()).toEqual([false]);
+  });
+});
+
+describe("a late start while the pauses are unknown", () => {
+  it("is sent and escalated: a late start is never paused", async () => {
+    const w = world();
+    w.state.breaksDown = true;
+    const p = await boot(w, 0, [block]);
+    await p.late(GRACE + 1);
+    await p.urgent(GRACE + 1);
+    expect(w.sent).toHaveLength(1);
+    await p.urgent(GRACE + 1 + CHAT);
+    expect(p.tickets()[0]?.state).toBe("escalated");
   });
 });
