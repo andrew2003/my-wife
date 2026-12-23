@@ -42,6 +42,7 @@ import {
 import {
   countsTowardWeek,
   countsTowardWeekPoints,
+  overlappingSpecialPeriods,
   createFaultService,
   DEFAULT_FAULT_SETTINGS,
   faultPageKey,
@@ -85,6 +86,7 @@ import {
 } from "./weekly-penalty";
 import { defaultWeekClose } from "./fault-lifecycle";
 import {
+  carriedCleanWeeks,
   computeRewardProgress,
   createRewardService,
   DEFAULT_REWARD_SETTINGS,
@@ -837,6 +839,9 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       weekStart: week.from,
       now,
       countingFaultTimes,
+      runningWeekNeutral:
+        overlappingSpecialPeriods(week.from, week.to, await faultStore.listSpecialPeriods(userId))
+          .length > 0,
       settings,
     });
     return { ok: true, data: { ...progress, unlocked: listUnlockedRewards(records) } };
@@ -881,9 +886,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
 
     const previous = await rewardStore.previous(userId, week.firstDay);
     const cleanWeekStreak =
-      previous && previous.firstDay === week.priorFirstDay && previous.clean
-        ? previous.cleanWeeks
-        : 0;
+      previous?.firstDay === week.priorFirstDay ? carriedCleanWeeks(previous) : 0;
 
     const quota = ((await deps.readFaultSettings?.(userId, now)) ?? DEFAULT_FAULT_SETTINGS)
       .quotaPerWeek;
