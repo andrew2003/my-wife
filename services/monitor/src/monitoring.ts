@@ -17,6 +17,7 @@ import {
 } from "@my-wife/contracts";
 import type { SupervisionStore } from "./tapering";
 import type { OpenSignal, SignalStore } from "./signals";
+import { noteSessionTime, openSessionRecord, type StartStore } from "./session-starts";
 import type { AccountStanding, FocusSessionStatus, SessionOutcome } from "./readers";
 import { decideReasonOutcome, localWeekStart } from "./reason-quota";
 
@@ -267,6 +268,8 @@ export interface MonitorState {
   tickets: TicketStore;
   /** Signals whose end `rules` has not been told; durable in production. */
   signals: SignalStore;
+  /** Session starts and ends; durable in production, so a restart raises no `late_start`. */
+  starts: StartStore;
   urgent: UrgentStore;
   supervision: SupervisionStore;
 }
@@ -275,6 +278,10 @@ export interface MonitorDeps {
   state: MonitorState;
   /** Clock for request handlers only; the gap check takes `now` as a parameter. */
   now: () => Date;
+  /** Server time this process started; sessions it does not hold were lost before it. */
+  bootedAt: number;
+  /** Server time of the latest heartbeat of each session lost in a restart. */
+  lostSigns: Map<string, number>;
   publish: (event: EventEnvelope) => void | Promise<void>;
   /** Reads the user's settings; every answer falls back to its registry default. */
   readSettings: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
@@ -383,6 +390,7 @@ export async function startMonitoring(
   };
   deps.state.sessions.add(session);
   deps.state.heartbeats.add(session.id, session.startedAt);
+  recordSessionOpened(deps, session);
   await deps.publish(
     envelope(now, `monitor-session-started-${session.id}`, "monitor.session_started", userId, {
       sessionId: session.id,
@@ -390,6 +398,20 @@ export async function startMonitoring(
     }),
   );
   return { ok: true, session };
+}
+
+/** Stores what a restart must not forget about a session that was just opened. */
+export function recordSessionOpened(deps: MonitorDeps, s: MonitoringSession): void {
+  openSessionRecord(
+    deps.state.starts,
+    {
+      sessionId: s.id,
+      userId: s.userId,
+      // A camera session counts from its first camera signal only.
+      ...(s.profile === "camera" ? {} : { startedAt: s.startedAt }),
+    },
+    s.startedAt,
+  );
 }
 
 /** Records a sign of life at the server time; the browser's `sentAt` is never used. */
@@ -403,7 +425,10 @@ export function recordHeartbeat(
   if (s.endedAt !== null) return "ended";
   if (s.profile === "camera" || s.profile === "checklist_only") s.awaitingHeartbeat = false;
   s.lastHeartbeatAt = deps.now().toISOString();
-  if (s.profile === "camera" && s.firstSignalAt === undefined) s.firstSignalAt = s.lastHeartbeatAt;
+  if (s.profile === "camera" && s.firstSignalAt === undefined) {
+    s.firstSignalAt = s.lastHeartbeatAt;
+    noteSessionTime(deps.state.starts, userId, s.id, { startedAt: s.firstSignalAt });
+  }
   deps.state.heartbeats.add(s.id, s.lastHeartbeatAt);
   return "ok";
 }
@@ -418,6 +443,7 @@ export async function endMonitoring(
   if (s.endedAt === null) {
     const now = deps.now();
     s.endedAt = now.toISOString();
+    noteSessionTime(deps.state.starts, userId, s.id, { endedAt: s.endedAt });
     await deps.publish(
       envelope(now, `monitor-session-ended-${s.id}`, "monitor.session_ended", userId, {
         sessionId: s.id,
@@ -429,15 +455,30 @@ export async function endMonitoring(
   return s;
 }
 
-/** The starts of the user's monitoring sessions; a camera session starts with its first signal. */
-const sessionStarts = (deps: MonitorDeps, userId: string) =>
-  deps.state.sessions
-    .forUser(userId)
-    .map((s) => ({
-      profile: s.profile,
-      at: Date.parse((s.profile === "camera" ? s.firstSignalAt : s.startedAt) ?? ""),
-    }))
-    .filter((s) => !Number.isNaN(s.at));
+/**
+ * When each session of the user started and ended, from memory and from what was stored before a
+ * restart. A camera session starts with its first signal. A session lost in a restart and never
+ * ended is known to have run until this process started, or until its latest heartbeat since.
+ */
+function sessionRuns(deps: MonitorDeps, userId: string): { start: number; end: number | null }[] {
+  const held = deps.state.sessions.forUser(userId);
+  const stored = deps.state.starts.all().filter((r) => r.userId === userId);
+  const ids = new Set([...held.map((s) => s.id), ...stored.map((r) => r.sessionId)]);
+  const runs: { start: number; end: number | null }[] = [];
+  for (const id of ids) {
+    const s = deps.state.sessions.get(userId, id);
+    const record = stored.find((r) => r.sessionId === id);
+    const counted = s && (s.profile === "camera" ? s.firstSignalAt : s.startedAt);
+    // Stored first: a session opened again by a redelivered event started when it first did.
+    const start = Date.parse(record?.startedAt ?? counted ?? "");
+    if (Number.isNaN(start)) continue;
+    const endedAt = s ? s.endedAt : (record?.endedAt ?? null);
+    let end = endedAt === null ? null : Date.parse(endedAt);
+    if (!s && end === null) end = Math.max(deps.bootedAt, deps.lostSigns.get(id) ?? 0);
+    runs.push({ start, end });
+  }
+  return runs;
+}
 
 /**
  * The end of a signal as far as it is known by `now`: for a lost heartbeat the next sign of life,
@@ -450,8 +491,10 @@ function signalEnd(deps: MonitorDeps, o: OpenSignal, now: Date): string | undefi
   const occurred = Date.parse(o.occurredAt);
   if (o.signal === "late_start") {
     const blockEnd = Date.parse(o.blockEndsAt!);
-    const [first] = sessionStarts(deps, o.userId)
-      .map((s) => s.at)
+    // A start stored before a restart may be the end of this signal.
+    if (!deps.state.starts.ready()) return undefined;
+    const [first] = sessionRuns(deps, o.userId)
+      .map((s) => s.start)
       .filter((at) => at > occurred)
       .sort((a, b) => a - b);
     const end = first !== undefined && first < blockEnd ? first : blockEnd;
@@ -526,6 +569,9 @@ export async function endLostSession(
   sessionId: string,
   endedAt: string,
 ): Promise<{ failed: string[] }> {
+  if (!deps.state.sessions.get(userId, sessionId)) {
+    noteSessionTime(deps.state.starts, userId, sessionId, { endedAt });
+  }
   deps.state.signals.whenReady(() => {
     for (const o of lostSignals(deps, userId, sessionId)) {
       const at = Math.max(Date.parse(o.occurredAt), Date.parse(endedAt));
@@ -552,6 +598,13 @@ export async function hearFromLostSession(
   beat: { sessionId: string; sentAt: string; events: FocusEvent[] },
   now: Date,
 ): Promise<{ failed: string[] }> {
+  deps.state.starts.whenReady(() => {
+    const record = deps.state.starts.get(beat.sessionId);
+    if (record?.userId !== userId || record.endedAt !== undefined) return;
+    deps.lostSigns.set(beat.sessionId, now.getTime());
+    // Heartbeats come from the camera session screen: this may be its first signal.
+    noteSessionTime(deps.state.starts, userId, beat.sessionId, { startedAt: now.toISOString() });
+  });
   deps.state.signals.whenReady(() => {
     for (const o of lostSignals(deps, userId, beat.sessionId)) {
       if (o.signal === "heartbeat_lost") {
@@ -813,9 +866,8 @@ function lateStartBlock(deps: MonitorDeps, b: MonitoredBlock, deadline: number) 
   // A cut must not leave half of a surrogate pair behind.
   const title = b.title?.slice(0, BLOCK_TITLE_MAX).replace(/[\uD800-\uDBFF]$/, "");
   if (!title) return undefined;
-  const starts = deps.state.sessions
-    .forUser(b.userId)
-    .map((s) => Date.parse((s.profile === "camera" ? s.firstSignalAt : s.startedAt) ?? ""))
+  const starts = sessionRuns(deps, b.userId)
+    .map((s) => s.start)
     .filter((start) => start > deadline && start < Date.parse(b.endsAt));
   return {
     title,
@@ -1064,6 +1116,8 @@ export async function runLateStartCheck(
   now: Date,
 ): Promise<{ tickets: string[]; failed: string[] }> {
   const result = { tickets: [] as string[], failed: [] as string[] };
+  // Loads the stored starts, or writes what a database outage held back.
+  void deps.state.starts.flush();
   // The standing is read once per user in a run, however many blocks the user has.
   const standings = new Map<string, ReturnType<NonNullable<MonitorDeps["readAccountStanding"]>>>();
   for (const b of await deps.listMonitoredBlocks(now)) {
@@ -1089,13 +1143,13 @@ export async function runLateStartCheck(
       const deadline = Date.parse(b.startsAt) + grace * MINUTE_MS;
       if (now.getTime() < deadline) continue;
       if ((await supervisionLevelOf(deps, b.userId)) !== "full") continue;
-      const running = deps.state.sessions.forUser(b.userId).some(
-        (s) =>
-          // A camera block counts as started only after the first camera signal.
-          Date.parse(s.profile === "camera" ? (s.firstSignalAt ?? "") : s.startedAt) <= deadline &&
-          (s.endedAt === null || Date.parse(s.endedAt) > Date.parse(b.startsAt)),
+      const running = sessionRuns(deps, b.userId).some(
+        // A camera block counts as started only after the first camera signal.
+        (s) => s.start <= deadline && (s.end === null || s.end > Date.parse(b.startsAt)),
       );
       if (running) continue;
+      // Without the stored starts an on-time user cannot be told apart: judged on a later run.
+      if (!deps.state.starts.ready()) throw new Error("session starts unknown");
       const ticket: ReasonTicket = {
         id: randomUUID(),
         userId: b.userId,

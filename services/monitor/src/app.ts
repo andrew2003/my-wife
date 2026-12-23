@@ -42,6 +42,7 @@ import {
   type MonitorState,
 } from "./monitoring";
 import { createMemorySignalStore } from "./signals";
+import { createMemoryStartStore } from "./session-starts";
 import { summarizeSession } from "./session-summary";
 import { followScheduleSession } from "./schedule-sessions";
 import {
@@ -69,7 +70,7 @@ export type MonitorServiceDeps = ServiceDeps & {
   /** Faults of one focus session from rules (`GET /faults?sessionId=`); the summary is unavailable without it. */
   readSessionFaults?: MonitorDeps["readSessionFaults"];
   readSessionOutcome?: MonitorDeps["readSessionOutcome"];
-  /** Storage ports; in memory unless given. Production keeps `signals` in PostgreSQL. */
+  /** Storage ports; in memory unless given. Production keeps `signals` and `starts` in PostgreSQL. */
   state?: Partial<MonitorState>;
   /** Monitored blocks that have started, with their day-off and leave facts; none until schedule is wired. */
   listMonitoredBlocks?: (now: Date) => Promise<readonly MonitoredBlock[]>;
@@ -121,11 +122,14 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     tickets: deps.state?.tickets ?? createMemoryTicketStore(),
     urgent: deps.state?.urgent ?? createMemoryUrgentStore(),
     signals: deps.state?.signals ?? createMemorySignalStore(),
+    starts: deps.state?.starts ?? createMemoryStartStore(),
     supervision: deps.state?.supervision ?? createMemorySupervisionStore(),
   };
   const monitor: MonitorDeps = {
     state,
     now: deps.now ?? (() => new Date()),
+    bootedAt: (deps.now ?? (() => new Date()))().getTime(),
+    lostSigns: new Map(),
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings ?? (async () => ({})),
     locale: config.uiLanguage,
@@ -298,7 +302,10 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
   app.decorate("runGapCheck", (at: Date) => runGapCheck(monitor, at));
   app.decorate("runLateStartCheck", (at: Date) => runLateStartCheck(monitor, at));
   app.decorate("runUrgentJob", (at: Date) => runUrgentJob(monitor, at));
-  app.addHook("onClose", () => state.signals.flush());
+  app.addHook("onClose", async () => {
+    await state.signals.flush();
+    await state.starts.flush();
+  });
   app.decorate("monitorState", state);
   app.decorate("onScheduleSession", (event: EventEnvelope) =>
     followScheduleSession(monitor, event),
