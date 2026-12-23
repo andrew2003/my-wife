@@ -1,6 +1,7 @@
-/** The session starts written ahead to JetStream, which a database outage does not touch. */
+/** What is written ahead to JetStream, which a database outage does not touch. */
 import { ensureStream, jetstreamName, subject } from "@my-wife/service-kit";
-import type { StartEntry, StartJournal } from "./session-starts";
+import type { StartJournal } from "./session-starts";
+import type { TicketJournal } from "./ticket-store";
 
 type NatsConnection = Parameters<typeof ensureStream>[0];
 
@@ -10,34 +11,43 @@ const NO_MESSAGE = 10037;
 const isGone = (err: unknown) =>
   (err as { api_error?: { err_code?: number } }).api_error?.err_code === NO_MESSAGE;
 
-export async function createStartJournal(
-  nats: NatsConnection,
-  prefix: string,
-): Promise<StartJournal> {
-  const stream = jetstreamName("MONITOR_START_JOURNAL", prefix);
-  const to = subject(prefix, "journal.monitor.start");
+export const createStartJournal = (nats: NatsConnection, prefix: string): Promise<StartJournal> =>
+  createJournal(
+    nats,
+    jetstreamName("MONITOR_START_JOURNAL", prefix),
+    subject(prefix, "journal.monitor.start"),
+  );
+
+export const createTicketJournal = (nats: NatsConnection, prefix: string): Promise<TicketJournal> =>
+  createJournal(
+    nats,
+    jetstreamName("MONITOR_TICKET_JOURNAL", prefix),
+    subject(prefix, "journal.monitor.ticket"),
+  );
+
+async function createJournal<E>(nats: NatsConnection, stream: string, to: string) {
   await ensureStream(nats, { name: stream, subjects: [to] });
   const jsm = await nats.jetstreamManager();
   const js = nats.jetstream();
   return {
-    async append(entry) {
+    async append(entry: E) {
       return (await js.publish(to, JSON.stringify(entry))).seq;
     },
     async read() {
       // Stored entries are few: each one is removed as soon as the database has it.
       const { first_seq, last_seq, messages } = (await jsm.streams.info(stream)).state;
-      const found: { id: number; entry: StartEntry }[] = [];
+      const found: { id: number; entry: E }[] = [];
       for (let id = first_seq; messages > 0 && id <= last_seq; id++) {
         try {
           const msg = await jsm.streams.getMessage(stream, { seq: id });
-          found.push({ id, entry: msg.json<StartEntry>() });
+          found.push({ id, entry: msg.json<E>() });
         } catch (err) {
           if (!isGone(err)) throw err;
         }
       }
       return found;
     },
-    async remove(id) {
+    async remove(id: number) {
       try {
         await jsm.streams.deleteMessage(stream, id);
       } catch (err) {

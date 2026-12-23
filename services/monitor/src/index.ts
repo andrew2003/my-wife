@@ -16,6 +16,8 @@ export type {
   StartObservation,
   StartStore,
 } from "./session-starts";
+export { createDurableTicketStores } from "./ticket-store";
+export type { StoredTicket, TicketBackend, TicketEntry, TicketJournal } from "./ticket-store";
 export * from "./jobs";
 export * from "./readers";
 export { createProductionDeps } from "./production";

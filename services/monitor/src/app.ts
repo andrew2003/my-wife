@@ -71,7 +71,8 @@ export type MonitorServiceDeps = ServiceDeps & {
   /** Faults of one focus session from rules (`GET /faults?sessionId=`); the summary is unavailable without it. */
   readSessionFaults?: MonitorDeps["readSessionFaults"];
   readSessionOutcome?: MonitorDeps["readSessionOutcome"];
-  /** Storage ports; in memory unless given. Production keeps `signals` and `starts` in PostgreSQL. */
+  /** Storage ports; in memory unless given. Production keeps `signals`, `starts`,
+   * `tickets` and `urgent` in PostgreSQL. */
   state?: Partial<MonitorState>;
   /** Monitored blocks that have started, with their day-off and leave facts; none until schedule is wired. */
   listMonitoredBlocks?: (now: Date) => Promise<readonly MonitoredBlock[]>;
@@ -261,6 +262,8 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     if (!parsed.success) return fail(reply, 400, "monitor.invalid_request");
     const res = await giveReason(monitor, userId, parsed.data, monitor.now());
     if (!res.ok) return fail(reply, res.error === "ticket.not_found" ? 404 : 409, res.error);
+    // Acknowledged only once the answer survives a restart, database or not.
+    await state.tickets.journaled();
     const scoredAs = res.ticket.scoredAs;
     return {
       ok: true,
@@ -312,6 +315,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
   app.addHook("onClose", async () => {
     await state.signals.flush();
     await state.starts.flush();
+    await state.tickets.flush();
   });
   app.decorate("monitorState", state);
   app.decorate("onScheduleSession", async (event: EventEnvelope) => {
