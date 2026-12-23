@@ -93,6 +93,8 @@ export interface UrgentMessage {
   delivered: boolean;
   /** Server time notify accepted the first send; the minimum gap counts from it. */
   sentAt?: string;
+  /** Set once the minimum gap held the message: it is then late, never too late to send. */
+  heldByGap?: boolean;
 }
 
 /** Ports: Drizzle stores replace the in-memory ones without touching the logic below. */
@@ -1552,7 +1554,8 @@ function askableFrom(deps: MonitorDeps, t: ReasonTicket, limitMs: number): numbe
  * (the fault exists since the ticket opened; rules times out a silent fault itself).
  * The chat delay counts from the ticket creation, the silence delay from the delivered first send.
  * A first message not delivered within the silence delay of the creation, or of the end of a pause
- * that held it, is never sent.
+ * that held it, is never sent, unless the minimum gap held it: that one is only late. The gap
+ * applied here is never longer than the registry default.
  * Nothing is sent or escalated while the ticket's session is in a pause.
  * State changes after the events are published. `now` is a parameter.
  */
@@ -1598,11 +1601,22 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
       if (!msg.delivered) {
         // Too late to ask: the ticket can no longer be answered on the session screen. It stays as
         // it is, because expiring it would record a silence the user had no chance to break.
-        if (now.getTime() - askableFrom(deps, t, silent * SECOND_MS) >= silent * SECOND_MS)
-          continue;
-        const minGap = await positiveSetting(deps, t.userId, "monitor.urgent_min_gap_minutes");
+        const askable = askableFrom(deps, t, silent * SECOND_MS);
+        if (!msg.heldByGap && now.getTime() - askable >= silent * SECOND_MS) continue;
+        // A gap longer than the default would hold questions back past their fault's deadline,
+        // where an unasked one costs nothing: the setting can only shorten it here.
+        const minGap = Math.min(
+          await positiveSetting(deps, t.userId, "monitor.urgent_min_gap_minutes"),
+          SETTINGS["monitor.urgent_min_gap_minutes"].default,
+        );
         const prev = lastSent.get(t.userId);
-        if (prev !== undefined && now.getTime() - prev < minGap * 60 * SECOND_MS) continue;
+        if (prev !== undefined && now.getTime() - prev < minGap * 60 * SECOND_MS) {
+          if (!msg.heldByGap) {
+            msg.heldByGap = true;
+            deps.state.urgent.save(msg);
+          }
+          continue;
+        }
         if (await sendUrgentOnce(deps, t.signalRef, msg, "web", now)) {
           lastSent.set(t.userId, now.getTime());
         } else failed.push(t.id);

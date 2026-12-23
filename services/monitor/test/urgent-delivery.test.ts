@@ -270,3 +270,72 @@ describe("the delivery report", () => {
     expect({ stored, core }).toEqual({ stored: ["p.urgent.sent"], core: [] });
   });
 });
+
+// Issue 1610: the minimum gap delays a message; it never costs the question.
+describe("a message held by the minimum gap", () => {
+  const GAP_DEFAULT = SETTINGS["monitor.urgent_min_gap_minutes"].default * 60;
+
+  async function burst(count: number, settings: Record<string, number>) {
+    let now = new Date(T0);
+    const notify = fakeNotify();
+    const app = await createApp(config, {
+      now: () => now,
+      publish: () => {},
+      readSettings: async () => settings,
+      sendUrgent: createUrgentSender("http://notify:4008", notify.fetch),
+    });
+    const at = (sec: number) => (now = new Date(T0 + sec * 1000));
+    const headers = { "x-user-id": "u1" };
+    for (let i = 0; i < count; i++) {
+      await app.inject({
+        method: "POST",
+        url: "/sessions/start",
+        headers,
+        payload: { taskId: null, profile: "camera", deviceId: `d${i}` },
+      });
+      await app.runGapCheck(at((now.getTime() - T0) / 1000 + GAP));
+      await app.inject({
+        method: "POST",
+        url: `/sessions/${app.monitorState.tickets.all().at(-1)!.sessionId}/end`,
+        headers,
+      });
+    }
+    const webSends = () =>
+      new Set(notify.calls.filter((c) => c.channel === "web").map((c) => c.id));
+    const run = (sec: number) => app.runUrgentJob(at(sec));
+    return { app, notify, run, webSends, start: count * GAP };
+  }
+
+  it.each([
+    ["the default gap, in a burst", 3, {}],
+    ["a huge gap set by the user", 3, { "monitor.urgent_min_gap_minutes": 1_000_000 }],
+  ])("is sent in turn with %s", async (_name, count, settings) => {
+    const s = await burst(count, settings);
+    await s.run(s.start);
+    expect(s.webSends().size).toBe(1);
+    await s.run(s.start + GAP_DEFAULT - 1);
+    expect(s.webSends().size).toBe(1);
+    // Long past the silence limit of the later tickets.
+    for (let i = 1; i < count; i++) await s.run(s.start + i * GAP_DEFAULT);
+    expect(s.webSends().size).toBe(count);
+    expect(s.app.monitorState.urgent.all().every((m) => m.delivered)).toBe(true);
+  });
+
+  it("is still sent when notify fails once its turn has come", async () => {
+    const s = await burst(2, {});
+    await s.run(s.start);
+    await s.run(s.start + 1);
+    s.notify.mode = "down";
+    await s.run(s.start + GAP_DEFAULT);
+    s.notify.mode = "ok";
+    await s.run(s.start + 2 * GAP_DEFAULT);
+    expect(s.app.monitorState.urgent.all().every((m) => m.delivered)).toBe(true);
+  });
+
+  it("keeps a shorter gap set by the user", async () => {
+    const s = await burst(2, { "monitor.urgent_min_gap_minutes": 1 });
+    await s.run(s.start);
+    await s.run(s.start + 60);
+    expect(s.webSends().size).toBe(2);
+  });
+});
