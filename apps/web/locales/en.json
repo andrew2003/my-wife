@@ -2398,6 +2398,7 @@
   "budget.unusual.error.anomaly_not_found": "This item is no longer waiting for an answer.",
   "budget.unusual.error.anomaly_already_answered": "This item has already been answered.",
   "budget.unusual.error.cycle_not_running": "The budget cycle is not running, so this cannot be changed.",
+  "budget.unusual.error.gap_changed": "The missing amount has changed, so nothing was saved. Check the new amount and answer again.",
   "budget.unusual.error.receipt_not_found": "I cannot find this receipt any more.",
   "budget.unusual.error.receipt_not_waiting": "This receipt is no longer waiting for confirmation.",
   "budget.unusual.error.generic": "Could not save your answer. Please try again.",

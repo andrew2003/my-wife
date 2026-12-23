@@ -5,6 +5,7 @@ import {
   outcomeText,
   runCommand,
   loadUnusual,
+  GAP_CHANGED,
   unusualRows,
   type RowAction,
   type Text,
@@ -24,8 +25,9 @@ export function BudgetUnusualScreen({ locale }: { locale: Locale }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorKeys, setErrorKeys] = useState<Record<string, string>>({});
 
-  const load = useCallback(async () => {
-    setStatus("loading");
+  /** A quiet load keeps the rows on screen while the list is read again. */
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setStatus("loading");
     const res = await loadUnusual();
     if (res.status === "ready") {
       setOverview(res.overview);
@@ -56,7 +58,11 @@ export function BudgetUnusualScreen({ locale }: { locale: Locale }) {
     const res = await runCommand(row, action.command);
     if (res.ok)
       setHandled((prev) => ({ ...prev, [row.id]: outcomeText(action.command, overview) }));
-    else setErrorKeys((prev) => ({ ...prev, [row.id]: res.errorKey }));
+    else {
+      // The list is read before the message is set: loading clears the messages.
+      if (res.errorKey === GAP_CHANGED) await load(true);
+      setErrorKeys((prev) => ({ ...prev, [row.id]: res.errorKey }));
+    }
     setBusyId(null);
   };
 
