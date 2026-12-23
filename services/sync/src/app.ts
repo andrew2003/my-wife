@@ -98,8 +98,11 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       store: a.store ?? new InMemoryLinkStore(),
       encryptionKey: config.sessionSecret,
       hasConsent: a.hasConsent,
-      onConnected: (userId, target) =>
-        target === "calendar" ? deps.chosenProviders?.add(userId, "google") : undefined,
+      onConnected: async (userId, target) => {
+        if (target !== "calendar") return;
+        await deps.calendar?.coordinator.connectedNow(userId, "google");
+        await deps.chosenProviders?.add(userId, "google");
+      },
     });
     // The gateway sets x-user-id. Responses never carry token material.
     const userOf = (h: unknown) => (typeof h === "string" && h ? h : "local");
@@ -218,7 +221,13 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       if (!body.success) return reply.code(400).send(fail("bad_request"));
       try {
         await connectAppleCalendar(
-          { ...setup, onConnected: (u) => deps.chosenProviders?.add(u, "apple") },
+          {
+            ...setup,
+            onConnected: async (u) => {
+              await deps.calendar?.coordinator.connectedNow(u, "apple");
+              await deps.chosenProviders?.add(u, "apple");
+            },
+          },
           user,
           body.data,
           {

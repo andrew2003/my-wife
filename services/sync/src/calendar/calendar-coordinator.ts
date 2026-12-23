@@ -86,6 +86,8 @@ export class CalendarCoordinator {
   private readonly synced = new Map<string, string>();
   private readonly pending = new Map<string, { fingerprint: string; since: number }>();
   private readonly heldUntil = new Map<string, string>();
+  /** `user:provider` keys of connections whose first sync is still protected. */
+  private readonly newlyConnected = new Set<string>();
   private readonly loaded = new Map<string, Promise<void>>();
   constructor(private readonly deps: CalendarCoordinatorDeps) {}
 
@@ -139,10 +141,21 @@ export class CalendarCoordinator {
     return this.compared.get(userId) ?? this.reports.get(userId);
   }
 
+  /**
+   * A calendar was just connected, perhaps one that still holds the entries of an earlier
+   * connection: the sync that follows is started by the web, not by a user who saw it.
+   */
+  async connectedNow(userId: string, provider: CalendarProvider): Promise<void> {
+    await this.load(userId);
+    this.newlyConnected.add(`${userId}:${provider}`);
+    await this.save(userId);
+  }
+
   /** Drops what is known about a disconnected provider and hands the new set to `notify`. */
   async forget(userId: string, provider: CalendarProvider): Promise<void> {
     await this.load(userId);
     this.results.delete(`${userId}:${provider}`);
+    this.newlyConnected.delete(`${userId}:${provider}`);
     for (const map of [this.reports, this.compared]) {
       const report = map.get(userId);
       if (!report) continue;
@@ -295,6 +308,9 @@ export class CalendarCoordinator {
     for (const [name, until] of Object.entries(state.heldUntil ?? {})) {
       this.heldUntil.set(`${userId}:${name}`, until);
     }
+    for (const name of state.newlyConnected ?? []) {
+      this.newlyConnected.add(`${userId}:${name}`);
+    }
     for (const r of Object.values(state.results)) {
       if (r) this.results.set(`${userId}:${r.provider}`, r);
     }
@@ -313,6 +329,9 @@ export class CalendarCoordinator {
       const until = this.heldUntil.get(`${userId}:${name}`);
       if (until) heldUntil[name] = until;
     }
+    const newlyConnected = (["google", "apple"] as const).filter((p) =>
+      this.newlyConnected.has(`${userId}:${p}`),
+    );
     try {
       await this.deps.stateStore.save(userId, {
         ...(last === undefined ? {} : { lastRunAt: new Date(last).toISOString() }),
@@ -320,6 +339,7 @@ export class CalendarCoordinator {
         report: untitled(this.reports.get(userId)),
         compared: untitled(this.compared.get(userId)),
         heldUntil,
+        newlyConnected,
         results,
       });
     } catch (e) {
@@ -342,7 +362,7 @@ export class CalendarCoordinator {
   /**
    * An `automatic` sync never empties a calendar that still holds upcoming entries because the
    * schedule answered with nothing (it may have lost its rows); only "sync now" for that provider
-   * does.
+   * does, and not as its first sync after connecting.
    */
   private async sync(
     userId: string,
@@ -379,7 +399,10 @@ export class CalendarCoordinator {
       const key = `${userId}:${name}`;
       const held = this.heldUntil.get(key);
       let result: ProviderResult;
-      if (automatic && source.length === 0 && held && Date.parse(held) > now.getTime()) {
+      const guarded = automatic || this.newlyConnected.has(key);
+      if (guarded && source.length === 0 && held && Date.parse(held) > now.getTime()) {
+        // A named sync has now shown the user the failure; the next one is their decision.
+        if (!automatic) this.newlyConnected.delete(key);
         this.deps.onError?.("schedule_empty");
         rows[name] = failedRow(name);
         result = { provider: name, ok: false, at, error: "schedule_empty" };
@@ -397,6 +420,7 @@ export class CalendarCoordinator {
         // Without a way to read the provider back, equality is unproven: a failure.
         rows[name] = before && after ? rowFrom(name, before, after) : failedRow(name);
         result = { provider: name, ok: true, at };
+        this.newlyConnected.delete(key);
         if (latest) this.heldUntil.set(key, latest);
         else this.heldUntil.delete(key);
       } catch (e) {

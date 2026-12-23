@@ -135,6 +135,20 @@ function world() {
     return new Response(null, { status: 201 });
   }) as typeof fetch;
 
+  /** CalDAV discovery for connecting Apple; everything else goes to the fake above. */
+  const iCloud = async (url: string, init: { method?: string; body?: string }) => {
+    if (init.method !== "PROPFIND") return fetchFn(url, init as RequestInit);
+    const name = init.body!.includes("calendar-home-set")
+      ? "calendar-home-set"
+      : "current-user-principal";
+    return new Response(
+      `<${name}><href>https://p1-caldav.icloud.com/1/calendars/</href></${name}>`,
+      {
+        status: 207,
+      },
+    );
+  };
+
   const links = new InMemoryLinkStore();
   const apple = new InMemoryAppleCredentialStore(KEY);
   const chosenStore = new InMemoryChosenProviders();
@@ -199,6 +213,7 @@ function world() {
     connect,
     connectGoogle,
     apple,
+    iCloud,
     start,
     titles,
   };
@@ -437,6 +452,66 @@ describe("deployed calendar", () => {
     expect(w.appleEvents.size).toBe(2);
     await app.close();
   });
+
+  it.each(["google", "apple"] as const)(
+    "does not clear a reconnected %s calendar on its first sync when the schedule is empty",
+    async (provider) => {
+      const w = world();
+      await w.connect();
+      await w.start().coordinator.syncNow("u1", undefined, T0);
+      const headers = { "x-user-id": "u1" };
+      let now = at(60);
+      const serve = (coordinator: ReturnType<typeof w.start>["coordinator"]) =>
+        createApp(loadConfig({ SESSION_SECRET: KEY, LOG_LEVEL: "silent" }), {
+          calendar: { coordinator, now: () => now },
+          chosenProviders: w.chosenStore,
+          syncAuth: { google, store: w.links, hasConsent: async () => true, now: () => now },
+          appleSetup: { credentials: w.apple, hasConsent: async () => true, fetch: w.iCloud },
+        });
+      let app = serve(w.start().coordinator);
+      const post = async (url: string, payload: object) =>
+        (await app.inject({ method: "POST", url, headers, payload })).json();
+      const sync = async () => (await post("/sync/calendar/now", { provider })).data.results;
+      const held = () => (provider === "google" ? w.googleEvents.size : w.appleEvents.size);
+
+      await app.inject({
+        method: "DELETE",
+        url: `/sync/calendar/connections/${provider}`,
+        headers,
+      });
+      if (provider === "google") {
+        const started = await post("/sync/link/start", { target: "calendar" });
+        expect(started.ok).toBe(true);
+        const state = (await w.links.get("u1", "calendar"))!.pendingState;
+        await post("/sync/link/callback", { target: "calendar", code: "c", state });
+      } else {
+        const res = await post("/sync/link/apple", {
+          appleId: "who@example.test",
+          appPassword: "abcd-efgh-ijkl-mnop",
+        });
+        expect(res.ok).toBe(true);
+      }
+      w.blocks.splice(0);
+      const kept = held();
+      expect(kept).toBeGreaterThan(0);
+      w.calls.length = 0;
+
+      // A restart and the timer in between do not use up the protection.
+      await app.close();
+      const { coordinator } = w.start();
+      await coordinator.runDue(["u1"], at(3600));
+      app = serve(coordinator);
+      now = at(3610);
+      expect(await sync()).toEqual([{ provider, ok: false, at: now.toISOString() }]);
+      expect(held()).toBe(kept);
+
+      // The user has seen the failure: "Sync now" clears the calendar.
+      now = at(3700);
+      expect(await sync()).toEqual([{ provider, ok: true, at: now.toISOString() }]);
+      expect(held()).toBeLessThan(kept);
+      await app.close();
+    },
+  );
 
   it("skips a listed provider that was never connected instead of failing it", async () => {
     const w = world();
