@@ -25,7 +25,9 @@ import {
   type Sticker,
   type Question,
   type OutboundMessage,
+  OutboundMessageSchema,
 } from "@my-wife/contracts";
+import { createUrgentDelivery, URGENT_STAGES } from "./urgent/urgent-messages";
 import type { PhotoHandoff } from "./channels/channel-service";
 import { topicOf } from "./topic";
 import { answeredFacts } from "./questions/answered";
@@ -552,6 +554,32 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       }
     });
   }
+
+  const deliverUrgent = createUrgentDelivery({
+    inbox,
+    push: deps.push,
+    locale: localeOf,
+    chat: deliverToChat,
+    onChatRefused: (userId) => chatHealth?.failed(userId),
+    log: app.log,
+  });
+  /**
+   * Internal (never reachable through the gateway): monitor's urgent message. It passes quiet
+   * hours, and `delivered` is false until the stage asked for reached the user.
+   */
+  app.post("/internal/messages", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+    }
+    const body = (req.body ?? {}) as { message?: unknown; channel?: unknown };
+    const message = OutboundMessageSchema.safeParse(body.message);
+    const stage = URGENT_STAGES.find((s) => s === body.channel);
+    if (!message.success || message.data.class !== "urgent" || !stage) {
+      return reply.code(400).send({ ok: false, error: { code: "notify.invalid_request" } });
+    }
+    return { ok: true, data: { delivered: await deliverUrgent(userId, message.data, stage) } };
+  });
 
   // Internal (never reachable through the gateway): schedule asks for the wake photo and replies.
   const scheduleMessage = async (userId: string, ref: OutboundMessage["message"]) => ({
