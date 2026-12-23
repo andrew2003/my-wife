@@ -141,7 +141,7 @@ function world() {
   const stateStore = new InMemoryCalendarStateStore();
   const maps = { google: new InMemoryEventMap(), apple: new InMemoryEventMap() };
 
-  const connect = async () => {
+  const connectGoogle = async () => {
     await links.put({
       userId: "u1",
       target: "calendar",
@@ -152,6 +152,9 @@ function world() {
       maskTitles: false,
       calendarId: "cal-1",
     });
+  };
+  const connect = async () => {
+    await connectGoogle();
     await apple.save("u1", {
       appleId: "who@example.test",
       appPassword: "abcd-efgh-ijkl-mnop",
@@ -194,6 +197,8 @@ function world() {
     links,
     chosenStore,
     connect,
+    connectGoogle,
+    apple,
     start,
     titles,
   };
@@ -404,6 +409,56 @@ describe("deployed calendar", () => {
     await later.runChanged(["u1"], at(11_040));
     expect(w.titles()).toEqual(["Run", "Write"]);
     expect((await later.connectionStatus("u1")).apple.lastResult).toBe("ok");
+  });
+
+  it("keeps the calendars when the web syncs after a toggle and the schedule answers empty", async () => {
+    const w = world();
+    await w.connect();
+    const { coordinator } = w.start();
+    await coordinator.syncNow("u1", undefined, T0);
+    w.blocks.splice(0);
+    w.calls.length = 0;
+    const app = createApp(loadConfig({ SESSION_SECRET: KEY, LOG_LEVEL: "silent" }), {
+      calendar: { coordinator, now: () => at(60) },
+    });
+    // The web names no provider after a switch of the content; "Sync now" on a card names one.
+    const res = await app.inject({
+      method: "POST",
+      url: "/sync/calendar/now",
+      headers: { "x-user-id": "u1" },
+      payload: {},
+    });
+    expect(res.json().data.results).toEqual([
+      { provider: "google", ok: false, at: at(60).toISOString() },
+      { provider: "apple", ok: false, at: at(60).toISOString() },
+    ]);
+    expect(writes(w.calls)).toEqual([]);
+    expect(w.titles()).toEqual(["Run", "Write"]);
+    expect(w.appleEvents.size).toBe(2);
+    await app.close();
+  });
+
+  it("skips a listed provider that was never connected instead of failing it", async () => {
+    const w = world();
+    w.settings["sync.calendar_providers"] = ["google", "apple"];
+    await w.connectGoogle();
+    const { coordinator } = w.start();
+    const results = await coordinator.syncNow("u1", undefined, T0);
+    expect(results).toEqual([{ provider: "google", ok: true, at: T0.toISOString() }]);
+    expect(w.appleEvents.size).toBe(0);
+    expect((await coordinator.connectionStatus("u1")).apple.lastResult).toBeNull();
+    expect((await coordinator.view("u1"))!.providers.apple).toBeUndefined();
+    expect((await coordinator.openActionItems("u1")).map((i) => i.ref)).toEqual(["calendar:apple"]);
+  });
+
+  it("drops the table row of a provider whose connection is gone", async () => {
+    const w = world();
+    await w.connect();
+    const { coordinator } = w.start();
+    await coordinator.syncNow("u1", undefined, T0);
+    await w.apple.delete("u1");
+    await coordinator.syncNow("u1", undefined, at(60));
+    expect((await coordinator.view("u1"))!.providers.apple).toBeUndefined();
   });
 
   it("clears the calendar by itself when the user switches all content off", async () => {

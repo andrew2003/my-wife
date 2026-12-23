@@ -328,7 +328,7 @@ export function createApp(config: AppConfig, deps: SyncServiceDeps = {}) {
       app.log.error({ code }, "calendar sync failed");
     };
 
-    // "Sync now": one provider or every chosen one; ignores the automatic interval.
+    // "Sync now" for one provider, or every chosen one; ignores the automatic interval.
     app.post("/sync/calendar/now", async (req, reply) => {
       const body = SyncCalendarNowRequestSchema.safeParse(req.body ?? {});
       if (!body.success) return reply.code(400).send(failure("bad_request"));

@@ -45,8 +45,8 @@ export type CalendarCoordinatorDeps = {
   /** Whether the user has a working link or credentials for the provider; default: not connected. */
   connected?(userId: string, provider: CalendarProvider): Promise<boolean>;
   /**
-   * Leaves a provider without a connection out of syncs and of the table. The demo sets it: its
-   * offline calendar would otherwise accept writes for an account nobody connected.
+   * Leaves a provider without a connection out of syncs and of the table, so a listed calendar
+   * nobody connected is not a failed one (and no offline calendar accepts writes for it).
    */
   skipUnconnected?: boolean;
   /** Which account is connected, for the screen; never a secret. */
@@ -327,18 +327,22 @@ export class CalendarCoordinator {
     }
   }
 
-  /** The "sync now" action: ignores the interval; one provider or all chosen ones. */
+  /**
+   * Ignores the interval. Naming a provider is the "sync now" button of its card; without one
+   * (the web after a switch of the content) every chosen provider is synced as `automatic`.
+   */
   async syncNow(
     userId: string,
     provider: CalendarProvider | undefined,
     now: Date,
   ): Promise<ProviderResult[]> {
-    return this.sync(userId, provider, now, false);
+    return this.sync(userId, provider, now, provider === undefined);
   }
 
   /**
    * An `automatic` sync never empties a calendar that still holds upcoming entries because the
-   * schedule answered with nothing (it may have lost its rows); only "sync now" does.
+   * schedule answered with nothing (it may have lost its rows); only "sync now" for that provider
+   * does.
    */
   private async sync(
     userId: string,
@@ -367,7 +371,10 @@ export class CalendarCoordinator {
     }
     for (const name of targets) {
       const target = await this.target(userId, name);
-      if (!target) continue;
+      if (!target) {
+        delete rows[name];
+        continue;
+      }
       const at = now.toISOString();
       const key = `${userId}:${name}`;
       const held = this.heldUntil.get(key);

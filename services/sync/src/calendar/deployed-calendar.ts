@@ -97,6 +97,7 @@ export function createDeployedCalendar(deps: DeployedCalendarDeps): {
     debounceSeconds: (userId) => settings(userId, "sync.debounce_seconds"),
     weekSettings: (userId) => weekSettingsOf(settings, userId),
     connected: createCalendarConnection(deps),
+    skipUnconnected: true,
     accountLabel: createCalendarAccountLabel(deps),
     publishActionItems: createActionItemPublisher(deps.notifyUrl, send),
     stateStore: deps.stateStore,
