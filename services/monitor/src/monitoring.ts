@@ -810,8 +810,7 @@ type PositiveKey =
   | "monitor.tab_away_seconds"
   | "monitor.urgent_chat_after_seconds"
   | "monitor.urgent_silent_fault_after_seconds"
-  | "monitor.urgent_min_gap_minutes"
-  | "fault.min_answer_hours";
+  | "monitor.urgent_min_gap_minutes";
 
 /** `monitor.outage_gap_margin_seconds`: zero is allowed; invalid answers fall back to the default. */
 async function outageMarginSeconds(deps: MonitorDeps, userId: string): Promise<number> {
@@ -1567,21 +1566,19 @@ function noteFailedSend(deps: MonitorDeps, msg: UrgentMessage, sendMs: number, n
 /**
  * True when a first message must no longer be sent. A message the gap held may wait for its turn
  * past `sendMs`, but an outage or a huge backlog must not send it stale: it is dropped once it was
- * given up, or at the shortest time a fault can be answered in.
+ * given up, or at the shortest time a fault can be answered in. That time is the registry default of
+ * `fault.min_answer_hours`: a lowered setting must not drop questions about faults already held.
  */
-async function tooLateToAsk(
+function tooLateToAsk(
   deps: MonitorDeps,
   t: ReasonTicket,
   msg: UrgentMessage,
   sendMs: number,
   now: Date,
-): Promise<boolean> {
+): boolean {
   if (!msg.heldByGap) return now.getTime() - askableFrom(deps, t, sendMs) >= sendMs;
   if (msg.givenUp) return true;
-  const hours = Math.min(
-    await positiveSetting(deps, t.userId, "fault.min_answer_hours"),
-    SETTINGS["fault.min_answer_hours"].default,
-  );
+  const hours = SETTINGS["fault.min_answer_hours"].default;
   const maxMs = Math.max(hours * 3600 * SECOND_MS, sendMs);
   return now.getTime() - askableFrom(deps, t, maxMs) >= maxMs;
 }
@@ -1595,8 +1592,8 @@ async function tooLateToAsk(
  * The chat delay counts from the ticket creation, the silence delay from the delivered first send.
  * A first message not delivered within the silence delay (at least the registry default) of the
  * creation, or of the end of a pause that held it, is never sent. One the minimum gap held may be
- * sent later, but not after its sends kept failing for that same delay once its turn came, nor at
- * `fault.min_answer_hours` of age. The gap applied here is never longer than the registry default.
+ * sent later, but not after its sends kept failing for that same delay as the head of the user's
+ * queue, nor at the default `fault.min_answer_hours` of age. The gap applied here is never longer than the registry default.
  * Nothing is sent or escalated while the ticket's session is in a pause.
  * State changes after the events are published. `now` is a parameter.
  */
@@ -1609,7 +1606,13 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
       lastSent.set(m.userId, Math.max(lastSent.get(m.userId) ?? 0, at));
     }
   }
-  for (const t of deps.state.tickets.all()) {
+  /** Users whose first message already failed in this run: that one is the head of their queue. */
+  const failing = new Set<string>();
+  // Oldest first, so that the head stays the same also after a restart loaded them in any order.
+  const oldestFirst = deps.state.tickets
+    .all()
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  for (const t of oldestFirst) {
     if (t.state !== "open" && t.state !== "escalated") continue;
     try {
       const msg = deps.state.urgent.all().find((m) => m.ticketId === t.id);
@@ -1650,7 +1653,7 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         const sendMs =
           Math.max(silent, SETTINGS["monitor.urgent_silent_fault_after_seconds"].default) *
           SECOND_MS;
-        if (await tooLateToAsk(deps, t, msg, sendMs, now)) continue;
+        if (tooLateToAsk(deps, t, msg, sendMs, now)) continue;
         // A gap longer than the default would hold questions back past their fault's deadline,
         // where an unasked one costs nothing: the setting can only shorten it here.
         const minGap = Math.min(
@@ -1670,7 +1673,10 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         if (await sendUrgentOnce(deps, t.signalRef, msg, "web", now)) {
           lastSent.set(t.userId, now.getTime());
         } else {
-          if (msg.heldByGap) noteFailedSend(deps, msg, sendMs, now);
+          // Only the head has had its turn; those behind it are still waiting.
+          if (failing.has(t.userId)) clearFailedSince(deps, msg);
+          else if (msg.heldByGap) noteFailedSend(deps, msg, sendMs, now);
+          failing.add(t.userId);
           failed.push(t.id);
         }
         continue;

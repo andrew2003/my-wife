@@ -431,16 +431,52 @@ describe("the age of a message held by the minimum gap", () => {
     expect([s.delivered(third), s.delivered(s.second)]).toEqual([true, true]);
   });
 
+  it("gives up only the message at the head of the queue during an outage", async () => {
+    const s = await held();
+    const third = await s.lose(2 * GAP);
+    const fourth = await s.lose(3 * GAP);
+    await s.run(4 * GAP);
+    s.notify.mode = "down";
+    const turn = s.start + GAP_DEFAULT;
+    await s.run(turn);
+    await s.run(turn + SILENT);
+    s.notify.mode = "ok";
+    await s.run(turn + SILENT + 5);
+    await s.run(turn + SILENT + 5 + GAP_DEFAULT);
+    expect([s.second, third, fourth].map(s.delivered)).toEqual([false, true, true]);
+  });
+
+  it("does not count the time of a pause as failing", async () => {
+    const s = await held();
+    const turn = s.start + GAP_DEFAULT;
+    s.notify.mode = "down";
+    await s.run(turn);
+    s.app.monitorState.breaks.add({
+      id: "b1",
+      userId: "u1",
+      sessionId: s.second.sessionId,
+      kind: "manual",
+      startedAt: new Date(T0 + (turn + 5) * 1000).toISOString(),
+      allowedUntil: new Date(T0 + (turn + SILENT) * 1000).toISOString(),
+      endedAt: null,
+    });
+    await s.run(turn + 10);
+    await s.run(turn + SILENT + 5);
+    s.notify.mode = "ok";
+    await s.run(turn + SILENT + 10);
+    expect(s.delivered(s.second)).toBe(true);
+  });
+
   it.each([
-    ["the shortest answer time of a fault", ANSWER, {}],
-    ["a shorter one set by the user", 3600, { "fault.min_answer_hours": 1 }],
-    ["the default, not a longer one", ANSWER, { "fault.min_answer_hours": 1000 }],
-  ])("is not sent at the age of %s", async (_name, limit, settings) => {
+    ["by default", {}],
+    ["with a shorter answer time set", { "fault.min_answer_hours": 1 }],
+    ["with a longer answer time set", { "fault.min_answer_hours": 1000 }],
+  ])("is not sent at the default shortest answer time of a fault, %s", async (_name, settings) => {
     const late = await held(settings);
-    await late.run(late.created + limit);
+    await late.run(late.created + ANSWER);
     expect(late.delivered(late.second)).toBe(false);
     const inTime = await held(settings);
-    await inTime.run(inTime.created + limit - 1);
+    await inTime.run(inTime.created + ANSWER - 1);
     expect(inTime.delivered(inTime.second)).toBe(true);
   });
 });
