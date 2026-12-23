@@ -52,6 +52,8 @@ const withdrawal = (userId: string) =>
 const signed = (userId: string) =>
   event(userId, "contract.signed", { contractId: CYCLE, cycleId: CYCLE, version: 1 });
 
+/** The instant week 2026-11-23 has ended; a week still running is never judged. */
+const WEEK_END = new Date("2026-11-30T00:00:00.000Z");
 const weekClosed = (userId: string, weekId: string, firstDay: string) =>
   event(userId, "week.closed", { weekId, firstDay, weekIndexInCycle: 1 }, `closed-${weekId}`);
 
@@ -327,6 +329,8 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     const closed = weekClosed(user, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "2026-11-23");
     const first = await boot({ readWeeklyPenaltySettings: settings });
     await first.post("/events/fault-detected", detected(user, "s1"));
+    // The week has ended: only the open fault keeps it waiting.
+    first.clock.now = WEEK_END;
     expect(await first.post("/events/week-closed", closed)).toMatchObject({ waiting: true });
     await first.stop();
 
@@ -355,7 +359,7 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
       categoryId: null,
     });
     const closed = weekClosed(user, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", "2026-11-23");
-    const first = await boot({ readRewardSettings });
+    const first = await boot({ readRewardSettings, at: WEEK_END });
     expect(await first.post("/events/week-closed-reward", closed)).toMatchObject({
       unlocked: true,
     });
@@ -377,7 +381,7 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
       unlockAmountVnd: 80_000,
       categoryId: null,
     });
-    const first = await boot({ readRewardSettings });
+    const first = await boot({ readRewardSettings, at: WEEK_END });
     await first.post("/events/week-closed-reward", weekClosed(user, weekId, "2026-11-23"));
     await first.post(
       "/events/special-mode",

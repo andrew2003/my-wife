@@ -17,6 +17,8 @@ const OTHER = "22222222-2222-4222-8222-222222222222";
 const WEEK1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
 const WEEK2 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
 const NOW = new Date("2026-12-07T00:05:00.000Z");
+/** The second week has ended too. */
+const NEXT_NOW = new Date("2026-12-14T00:05:00.000Z");
 const SETTINGS_TABLE: WeeklyPenaltySettings = {
   thresholds: [
     { points: 6, amountVnd: 20_000 },
@@ -181,7 +183,7 @@ describe("cap and carry-over across weeks", () => {
     const w1 = await t.svc.onWeekClosed(weekClosed(WEEK1, "2026-11-30"), NOW);
     expect(w1).toMatchObject({ rawPenaltyVnd: 50_000, issuedVnd: 30_000, carryOutVnd: 20_000 });
     t.addFaults([fault(2, "2026-12-08T10:00:00.000Z", 6)]);
-    const w2 = await t.svc.onWeekClosed(weekClosed(WEEK2, "2026-12-07"), NOW);
+    const w2 = await t.svc.onWeekClosed(weekClosed(WEEK2, "2026-12-07"), NEXT_NOW);
     expect(w2).toMatchObject({
       carriedInVnd: 20_000,
       rawPenaltyVnd: 20_000,
@@ -195,7 +197,7 @@ describe("cap and carry-over across weeks", () => {
     const t = setup({ settings: { ...SETTINGS_TABLE, weeklyCapVnd: 30_000 } });
     t.addFaults([fault(1, "2026-12-01T10:00:00.000Z", 12)]);
     await t.svc.onWeekClosed(weekClosed(WEEK1, "2026-11-30"), NOW);
-    const w2 = await t.svc.onWeekClosed(weekClosed(WEEK2, "2026-12-07"), NOW);
+    const w2 = await t.svc.onWeekClosed(weekClosed(WEEK2, "2026-12-07"), NEXT_NOW);
     expect(w2).toMatchObject({ points: 0, issuedVnd: 20_000, carryOutVnd: 0 });
   });
 

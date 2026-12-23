@@ -132,7 +132,7 @@ export interface RewardStore {
   markPublished(userId: string, weekId: string): Awaitable<void>;
   /** Replaces the stored weeks of the same ids, all or none. */
   rewrite(userId: string, records: readonly RewardWeekRecord[]): Awaitable<void>;
-  /** Keeps a `week.closed` whose faults are not all `final`; one per user and week. */
+  /** Keeps a `week.closed` that cannot be judged yet; one per user and week. */
   defer(event: EventEnvelope): Awaitable<void>;
   undefer(userId: string, weekId: string): Awaitable<void>;
   /** Every waiting week close, oldest week first. */
@@ -401,7 +401,7 @@ export type RewardResult = {
   clean: boolean;
   unlocked: boolean;
   duplicate: boolean;
-  /** True while a fault of the week is not `final`: the week is judged later. */
+  /** True while the week runs or a fault of it is not `final`: the week is judged later. */
   waiting: boolean;
 };
 
@@ -461,7 +461,8 @@ export function createRewardService(deps: RewardServiceDeps) {
 
   return {
     /**
-     * Consumes `week.closed`: once every fault of the week is `final`, a week with no counting
+     * Consumes `week.closed`: once the user's week has ended and every fault of it is `final`,
+     * a week with no counting
      * fault points (outcomes `accepted` and `waived_system` do not count) is clean, unless it
      * overlaps a special-mode period: then it is neutral and the streak is unchanged. Once the clean
      * streak covers `reward.clean_streak_days` it emits `reward.unlocked` with
@@ -475,7 +476,7 @@ export function createRewardService(deps: RewardServiceDeps) {
       return result;
     },
 
-    /** Judges every waiting week whose faults are all `final` by now. */
+    /** Judges every waiting week that has ended with all faults `final`. */
     async runDeferred(now: Date): Promise<RewardResult[]> {
       const done: RewardResult[] = [];
       for (const event of await deps.store.deferred()) {
@@ -549,7 +550,9 @@ export function createRewardService(deps: RewardServiceDeps) {
         const t = Date.parse(f.occurredAt);
         return t >= from.getTime() && t < to.getTime();
       });
+      // A week still running where the user lives is never judged, whenever its close arrives.
       if (
+        now < to ||
         !(await faultsReadUpTo(deps.faultsDrained, now)) ||
         inWeek.some((f) => f.status !== "final")
       ) {

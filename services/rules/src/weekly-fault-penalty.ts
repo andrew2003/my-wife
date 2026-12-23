@@ -76,7 +76,7 @@ export interface WeeklyPenaltyStore {
   /** Debt carried out of the latest week that starts before `firstDay`; 0 when none. */
   carriedInto(userId: string, firstDay: string): Awaitable<number>;
   list(userId: string): Awaitable<readonly WeeklyPenaltyRecord[]>;
-  /** Keeps a `week.closed` whose faults are not all `final`; one per user and week. */
+  /** Keeps a `week.closed` that cannot be computed yet; one per user and week. */
   defer(event: EventEnvelope): Awaitable<void>;
   undefer(userId: string, weekId: string): Awaitable<void>;
   /** Every waiting week close, oldest week first. */
@@ -142,7 +142,7 @@ export type WeeklyPenaltyResult = Pick<
   "weekId" | "points" | "carriedInVnd" | "rawPenaltyVnd" | "issuedVnd" | "carryOutVnd" | "penaltyId"
 > & {
   duplicate: boolean;
-  /** True while a fault of the week is not `final`: nothing is computed or issued yet. */
+  /** True while the week runs or a fault of it is not `final`: nothing is computed yet. */
   waiting: boolean;
 };
 
@@ -221,7 +221,8 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
 
   return {
     /**
-     * Consumes `week.closed`: waits until every fault of the user's week is `final`, then sums
+     * Consumes `week.closed`: waits until the user's week has ended and every fault of it is
+     * `final`, then sums
      * the points of the faults (outcomes `accepted` and `waived_system` do not count), computes the penalty with the
      * signed (else current) thresholds and cap and the carried debt, stores the computation, and issues one
      * `monitoring` ledger entry when the amount is above zero. Once per (user, week): a
@@ -234,7 +235,7 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
       return result;
     },
 
-    /** Computes the penalty of every waiting week whose faults are all `final` by now. */
+    /** Computes the penalty of every waiting week that has ended with all faults `final`. */
     async runDeferred(now: Date): Promise<WeeklyPenaltyResult[]> {
       const done: WeeklyPenaltyResult[] = [];
       for (const event of await deps.weeklyStore.deferred()) {
@@ -264,8 +265,10 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
         const t = Date.parse(f.occurredAt);
         return t >= from.getTime() && t < to.getTime();
       });
-      // The week's penalty is issued only when every fault of the week is final.
+      // The week's penalty is issued only after the user's week has ended (`schedule` announces
+      // the close by UTC days) and every fault of the week is final.
       if (
+        now < to ||
         !(await faultsReadUpTo(deps.faultsDrained, now)) ||
         inWeek.some((f) => f.status !== "final")
       ) {

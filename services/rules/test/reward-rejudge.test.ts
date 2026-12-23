@@ -11,6 +11,7 @@ import {
   rejudgeWeeks,
   type RewardWeekRecord,
 } from "../src/reward";
+import { weekWindow } from "../src/weekly-fault-penalty";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -166,17 +167,23 @@ function setup(cleanStreakDays: number, faultDays: string[] = []) {
   const rewardStore = new InMemoryRewardStore();
   const published: EventEnvelope[] = [];
   const readRewardSettings = async () => ({ ...DEFAULT_REWARD_SETTINGS, cleanStreakDays });
+  let clock = LATER;
   const app = createApp(config, {
     faultStore,
     rewardStore,
     readRewardSettings,
     publish: (e) => void published.push(e),
-    now: () => LATER,
+    now: () => clock,
   });
   const post = async (url: string, payload: object) =>
     (await app.inject({ method: "POST", url, payload })).json();
   const close = async (...days: string[]) => {
-    for (const d of days) await post("/events/week-closed-reward", weekClosed(d));
+    // A close is applied only once its week has ended; everything else happens at LATER.
+    for (const d of days) {
+      clock = new Date(Math.max(LATER.getTime(), weekWindow(d).to.getTime()));
+      await post("/events/week-closed-reward", weekClosed(d));
+    }
+    clock = LATER;
   };
   const rewards = async () =>
     (await app.inject({ method: "GET", url: "/rewards", headers: { "x-user-id": USER } })).json()
