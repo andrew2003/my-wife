@@ -144,6 +144,24 @@ describe("receipts waiting for template confirmation in the overview", () => {
     expect(anomalies[0]).toMatchObject({ kind: "unknown_receipt", subjectRef: "receipt:r1" });
   });
 
+  it("says in a header that a receipt state could not be read", async () => {
+    const { store, record } = await onboarded();
+    addUnknown(record, "r1");
+    const header = async (readReceiptState: () => Promise<ReceiptStateRead | undefined>) => {
+      const app = await createApp(config, { store, now: () => NOW, readReceiptState });
+      const res = await app.inject({ method: "GET", url: "/budget/overview", headers });
+      expect(res.statusCode).toBe(200);
+      return res.headers["x-receipt-state"];
+    };
+    expect(
+      await header(async () => {
+        throw new Error("ingest down");
+      }),
+    ).toBe("unavailable");
+    expect(await header(async () => read())).toBeUndefined();
+    expect(await header(async () => undefined)).toBeUndefined();
+  });
+
   it("still answers when ingest cannot be read", async () => {
     const { store, record } = await onboarded();
     addUnknown(record, "r1");

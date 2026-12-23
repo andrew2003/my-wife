@@ -43,13 +43,14 @@ const reasonOf = (): ConfirmationReason => "new_layout";
 /**
  * The anomaly list where each open unknown receipt, and each held receipt, that ingest still
  * holds in `needs_confirmation` becomes one `needs_confirmation` row with the read facts. An
- * unreadable receipt keeps its row as it was, so an ingest outage never hides an anomaly.
+ * unreadable receipt keeps its row as it was, so an ingest outage never hides an anomaly; `onUnreadable` is told about it.
  */
 export async function withConfirmationRows(
   record: SampleBudgetRecord,
   anomalies: AnomalyView[],
   readState: ReceiptStateReader,
   isRejected?: (userId: string, receiptId: string) => Promise<boolean>,
+  onUnreadable?: () => void,
 ): Promise<AnomalyView[]> {
   const candidates = new Set<string>();
   for (const a of record.anomalies) if (a.state === "open") candidates.add(a.receiptId);
@@ -82,6 +83,7 @@ export async function withConfirmationRows(
         });
       } catch {
         // Left as it was.
+        onUnreadable?.();
       }
     }),
   );
