@@ -1032,7 +1032,7 @@ Demo seed (`DEMO_NOW` 28/11 09:35): every value of the two sections matches (B-1
 | Which consents are required | none | `REQUIRED_CONSENTS` | web | LOCAL |
 | Camera blocked | browser permission state | none | web | LOCAL |
 | Hours a failed wake-up photo is kept at most | `GET /api/settings` | `routine.retention.failed_wake_photo_hours` | identity, enforced by ai | OK; 24 |
-| Days evidence files are kept after the fault is final | `GET /api/settings` | `evidence.retention_days` | identity, enforced by rules | OK; 30. B-137: `rules` always applies the default |
+| Days evidence files are kept after the fault is final | `GET /api/settings` | `evidence.retention_days` | identity, enforced by rules | OK; 30, platform-wide |
 | Days the mail content is kept | `GET /api/settings` | `ingest.mail_retention_days` | identity, enforced by ingest | OK; 90 |
 | Sign-in email | `GET /api/me`, read by the page on the server | `SessionResponseSchema` `user.email` | identity | OK; `demo@example.test` |
 | "Sign out" | `POST /api/auth/sign-out` | no body used | identity, gateway | OK |
@@ -1236,7 +1236,7 @@ Each gap must be closed by a backend issue that merges before the web issue of t
 | B-134 | Closed by #1431: the demo seed of the model and channel cards | settings | infra |
 | B-135 | Open as MW-601 (#1423): `/model <name>` answers "not ready", and the confirmation the card promises is not asked | settings, messages | ai |
 | B-136 | Open as MW-602 (#1424): no daily refresh of the model list and no replacement of a removed model, which the card promises | settings | ai |
-| B-137 | `rules` never receives `evidence.retention_days` or `evidence.max_file_mb` (`readEvidenceSettings` is not wired in `production.ts`), so files are always deleted after the default 30 days | settings | rules |
+| B-137 | Closed by #1460: `rules` reads `evidence.retention_days` and `evidence.max_file_mb`, and `identity` serves admin settings platform-wide | settings | rules, identity |
 
 ## Questions for the owner
 

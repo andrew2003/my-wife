@@ -12,6 +12,7 @@ import {
 } from "@my-wife/contracts";
 import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
 import type { ContractSettings } from "./contract";
+import type { EvidenceSettings } from "./evidence";
 import type { PenaltySettings } from "./penalty";
 import type { RewardSettings } from "./reward";
 import type { TrialSettings } from "./trial";
@@ -24,6 +25,8 @@ export type UserSettingsReaders = {
   readWeeklyPenaltySettings: (userId: string, at: Date) => Promise<WeeklyPenaltySettings>;
   readRewardSettings: (userId: string, at: Date, cycleId?: string) => Promise<RewardSettings>;
   readTrialSettings: (userId: string) => Promise<TrialSettings>;
+  /** File size limit and retention of evidence; platform-wide values set by the admin. */
+  readEvidenceSettings: (userId: string) => Promise<EvidenceSettings>;
   readCycleSettings: (userId: string) => Promise<{ cycleWeeks: number; timeZone: string }>;
   /** The values a commitment contract records, from one read so they belong together. */
   readContractSettings: (userId: string, cycleId?: string) => Promise<ContractSettings>;
@@ -71,6 +74,13 @@ export function createUserSettingsReaders(opts: {
   };
   return {
     readWeekCalendar: calendar,
+    readEvidenceSettings: async (userId) => {
+      const all = await values(userId);
+      return {
+        maxFileMb: pick(all, "evidence.max_file_mb"),
+        retentionDays: pick(all, "evidence.retention_days"),
+      };
+    },
     readPenaltySettings: async (userId, cycleId) => {
       const all = await values(userId, cycleId);
       return {

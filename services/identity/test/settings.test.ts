@@ -100,7 +100,7 @@ describe("user settings", () => {
     const res = await app.inject({
       method: "PUT",
       url: "/settings",
-      headers: { ...USER, "x-user-role": "admin" },
+      headers: { ...USER, "x-user-role": "admin", "x-session-fresh": "true" },
       payload: { key: "identity.max_users", value: 50 },
     });
     expect(res.statusCode).toBe(200);
@@ -127,6 +127,106 @@ describe("user settings", () => {
         actorId: "u1",
         at: NOW.toISOString(),
       }),
+    ]);
+  });
+});
+
+describe("admin settings are platform-wide", () => {
+  const ADMIN = { "x-user-id": "admin1", "x-user-role": "admin", "x-session-fresh": "true" };
+  const putAs = (app: App, headers: Record<string, string>, key: string, value: unknown) =>
+    app.inject({ method: "PUT", url: "/settings", headers, payload: { key, value } });
+  const valueFor = async (app: App, userId: string, key: string) =>
+    (await get(app, { "x-user-id": userId })).json().data.values[key] as unknown;
+
+  it.each([
+    ["evidence.retention_days", 7],
+    ["evidence.max_file_mb", 3],
+  ])("an admin change of %s applies to every user", async (key, value) => {
+    const { app } = setup();
+    expect((await putAs(app, ADMIN, key, value)).statusCode).toBe(200);
+    expect(await valueFor(app, "u1", key)).toBe(value);
+    expect(await valueFor(app, "admin1", key)).toBe(value);
+  });
+
+  it("lets another admin change it again, with an audit record naming the actor", async () => {
+    const { app, store } = setup();
+    await putAs(app, ADMIN, "evidence.retention_days", 7);
+    await putAs(app, { ...ADMIN, "x-user-id": "admin2" }, "evidence.retention_days", 9);
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(9);
+    const audit = await store.listSettingAudit("platform");
+    expect(audit.map((a) => [a.actorId, a.before, a.after])).toEqual([
+      ["admin1", SETTINGS["evidence.retention_days"].default, 7],
+      ["admin2", 7, 9],
+    ]);
+  });
+
+  it("keeps the value when the admin account is erased", async () => {
+    const { app, store } = setup();
+    await putAs(app, ADMIN, "evidence.retention_days", 7);
+    await store.eraseUserData("admin1", "erased@invalid");
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(7);
+  });
+
+  it("refuses a change by a non-admin", async () => {
+    const { app } = setup();
+    expect((await putAs(app, USER, "evidence.retention_days", 7)).statusCode).toBe(403);
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(
+      SETTINGS["evidence.retention_days"].default,
+    );
+  });
+
+  it("ignores a row of an admin setting stored under a user", async () => {
+    const { app, store } = setup();
+    await store.saveSetting("u1", "evidence.retention_days", 1, {
+      id: "a1",
+      userId: "u1",
+      actorId: "u1",
+      key: "evidence.retention_days",
+      before: 30,
+      after: 1,
+      at: NOW.toISOString(),
+    });
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(
+      SETTINGS["evidence.retention_days"].default,
+    );
+  });
+
+  it.each([
+    ["without the fresh flag", undefined],
+    ["with a flag that is not true", "false"],
+  ])("refuses an admin %s", async (_name, flag) => {
+    const { app, store } = setup();
+    const headers: Record<string, string> = { "x-user-id": "admin1", "x-user-role": "admin" };
+    if (flag !== undefined) headers["x-session-fresh"] = flag;
+    const res = await putAs(app, headers, "evidence.retention_days", 7);
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("gateway.fresh_session_required");
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(
+      SETTINGS["evidence.retention_days"].default,
+    );
+    expect(await store.listSettingAudit("platform")).toEqual([]);
+  });
+
+  it("needs no fresh session for a user setting", async () => {
+    const { app } = setup();
+    expect((await put(app, "budget.cycle_weeks", 6)).statusCode).toBe(200);
+  });
+
+  it("shows the change in the admin audit log, and only admin settings", async () => {
+    const { app } = setup();
+    await put(app, "budget.cycle_weeks", 6);
+    await putAs(app, ADMIN, "evidence.max_file_mb", 3);
+    const res = await app.inject({ method: "GET", url: "/admin/audit", headers: ADMIN });
+    expect(res.json().data.entries).toEqual([
+      {
+        id: expect.any(String),
+        actorId: "admin1",
+        action: "setting.changed",
+        targetId: "evidence.max_file_mb",
+        before: { value: SETTINGS["evidence.max_file_mb"].default },
+        after: { value: 3 },
+        at: NOW.toISOString(),
+      },
     ]);
   });
 });

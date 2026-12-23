@@ -9,6 +9,8 @@ export const SERVICE_NAME = "gateway";
 export const SESSION_COOKIE = "mw_session";
 export const USER_ID_HEADER = "x-user-id";
 export const USER_ROLE_HEADER = "x-user-role";
+/** Present only when identity verified a session fresh enough for admin actions. */
+export const SESSION_FRESH_HEADER = "x-session-fresh";
 
 export type GatewayOptions = {
   /** Log destination; tests capture it to prove sign-in secrets never reach logs. */
@@ -260,12 +262,14 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
     userId?: string,
     role?: string,
     cookie?: string,
+    fresh?: boolean,
   ) {
     const headers: Record<string, string> = {};
     if (cookie) headers.cookie = cookie;
     if (userId) headers[USER_ID_HEADER] = userId;
     // Set from the verified session only; a client-supplied value is never forwarded.
     if (role) headers[USER_ROLE_HEADER] = role;
+    if (fresh) headers[SESSION_FRESH_HEADER] = "true";
     let payload: string | undefined;
     if (body !== undefined && method !== "GET" && method !== "HEAD") {
       headers["content-type"] = "application/json";
@@ -374,6 +378,8 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
           BODYLESS_ROUTES.has(normalized.key) ? undefined : req.body,
           session.data.user.id,
           session.data.user.role,
+          undefined,
+          session.data.fresh === true,
         ),
       );
     } catch (err) {
