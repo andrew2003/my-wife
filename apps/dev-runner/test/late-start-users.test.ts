@@ -21,7 +21,7 @@ async function setup(signed: boolean) {
   for (const [id, state] of [
     ["u1", "active"],
     ["u2", "onboarding"],
-  ] as const)
+  ] as const) {
     await store.insertUser({
       id,
       email: `${id}@example.com`,
@@ -31,6 +31,13 @@ async function setup(signed: boolean) {
       lastSeenAt: null,
       activatedEventAt: null,
     });
+    // Identity lists an account only while its address is on the allowlist.
+    await store.insertAllowlistEntry({
+      email: `${id}@example.com`,
+      addedBy: "test",
+      addedAt: NOW.toISOString(),
+    });
+  }
   const events: EventEnvelope[] = [];
   runner = await startAll(config, {
     ephemeralPorts: true,

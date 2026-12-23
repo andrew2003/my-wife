@@ -1345,15 +1345,47 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     return { ok: true, data: { closed } };
   });
 
+  let finishing: Promise<void> | undefined;
+
+  /**
+   * A removal that failed part way leaves an unlisted account that is not suspended yet, or that
+   * still has live sessions. The next job that lists users finishes it, so user.suspended goes out
+   * without the admin repeating the request. Concurrent callers share one run.
+   */
+  function finishRemovals(): Promise<void> {
+    finishing ??= (async () => {
+      for (const state of ["active", "onboarding", "suspended"] as const) {
+        for (const user of await store.listUsersByState(state)) {
+          try {
+            if (!(await isAllowed(user.email))) await suspendAccount(user.email);
+          } catch (err) {
+            app.log.error(
+              { userId: user.id, err: err instanceof Error ? err.message : "unknown" },
+              "suspension after a removal failed; it will be retried",
+            );
+          }
+        }
+      }
+    })().finally(() => {
+      finishing = undefined;
+    });
+    return finishing;
+  }
+
   /**
    * Internal: the ids of active accounts, for jobs of other services (the monitor late-start
-   * check). The gateway never forwards a client header, so a request that carries the marker
-   * came from a service, not from a browser.
+   * check). An account whose address is off the allowlist is never returned. The gateway never
+   * forwards a client header, so a request that carries the marker came from a service, not from
+   * a browser.
    */
   app.get("/internal/users", async (req, reply) => {
     if (!req.headers["x-internal-service"]) return fail(reply, 403, "identity.forbidden");
-    const users = await store.listUsersByState("active");
-    return { ok: true, data: { userIds: users.map((u) => u.id) } };
+    await finishRemovals();
+    const userIds: string[] = [];
+    for (const user of await store.listUsersByState("active")) {
+      if (await isAllowed(user.email)) userIds.push(user.id);
+    }
+    return { ok: true, data: { userIds } };
   });
 
   /** Internal: the gateway verifies every request's session through this. */
