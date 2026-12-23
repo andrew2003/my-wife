@@ -189,6 +189,14 @@ export interface BalanceSnapshotStore {
     userId: string,
     bankAccountId: string,
   ): Promise<{ previous: BalanceSnapshot; actual: BalanceSnapshot } | undefined>;
+  /** The period that ended with the snapshot taken at `takenAt`, unless it is the baseline. */
+  periodAt(
+    userId: string,
+    bankAccountId: string,
+    takenAt: string,
+  ): Promise<{ previous: BalanceSnapshot; actual: BalanceSnapshot } | undefined>;
+  /** Every period of the account that something is held about: each one that showed a gap. */
+  periods(userId: string, bankAccountId: string): Promise<BalancePeriod[]>;
   /** Appends a snapshot (append-only history) and saves its period, both or neither. */
   add(userId: string, snapshot: BalanceSnapshot, period?: BalancePeriod): Promise<void>;
   period(userId: string, id: string): Promise<BalancePeriod | undefined>;
@@ -200,7 +208,7 @@ export interface BalanceSnapshotStore {
 /** For tests, the demo and the dev runner; `main.ts` runs on the PostgreSQL store. */
 export class MemoryBalanceSnapshotStore implements BalanceSnapshotStore {
   private readonly rows = new Map<string, BalanceSnapshot[]>();
-  private readonly periods = new Map<string, Map<string, BalancePeriod>>();
+  private readonly checked = new Map<string, Map<string, BalancePeriod>>();
 
   private sorted(userId: string, bankAccountId: string) {
     return [...(this.rows.get(`${userId}:${bankAccountId}`) ?? [])].sort(
@@ -217,6 +225,19 @@ export class MemoryBalanceSnapshotStore implements BalanceSnapshotStore {
     return previous && actual ? { previous, actual } : undefined;
   }
 
+  async periodAt(userId: string, bankAccountId: string, takenAt: string) {
+    const all = this.sorted(userId, bankAccountId);
+    const at = all.findIndex((s) => Date.parse(s.takenAt) === Date.parse(takenAt));
+    const [previous, actual] = [all[at - 1], all[at]];
+    return previous && actual ? { previous, actual } : undefined;
+  }
+
+  async periods(userId: string, bankAccountId: string) {
+    return [...(this.checked.get(userId)?.values() ?? [])]
+      .filter((p) => p.bankAccountId === bankAccountId)
+      .map((p) => structuredClone(p));
+  }
+
   async add(userId: string, snapshot: BalanceSnapshot, period?: BalancePeriod) {
     const key = `${userId}:${snapshot.bankAccountId}`;
     this.rows.set(key, [...(this.rows.get(key) ?? []), { ...snapshot }]);
@@ -224,17 +245,17 @@ export class MemoryBalanceSnapshotStore implements BalanceSnapshotStore {
   }
 
   async period(userId: string, id: string) {
-    const found = this.periods.get(userId)?.get(id);
+    const found = this.checked.get(userId)?.get(id);
     return found && structuredClone(found);
   }
 
   async save(userId: string, period: BalancePeriod) {
-    const own = this.periods.get(userId) ?? new Map<string, BalancePeriod>();
-    this.periods.set(userId, own.set(period.id, structuredClone(period)));
+    const own = this.checked.get(userId) ?? new Map<string, BalancePeriod>();
+    this.checked.set(userId, own.set(period.id, structuredClone(period)));
   }
 
   async openGaps(userId: string) {
-    return [...(this.periods.get(userId)?.values() ?? [])]
+    return [...(this.checked.get(userId)?.values() ?? [])]
       .filter((p) => p.gapVnd !== null)
       .sort((a, b) => Date.parse(a.takenAt) - Date.parse(b.takenAt))
       .map((p) => structuredClone(p));
@@ -383,6 +404,9 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       ),
     );
 
+  const toleranceOf = async (userId: string) =>
+    balanceToleranceVnd((await deps.readSettings?.(userId)) ?? {});
+
   /** The `missing_receipt` rows of the overview. */
   async function gapAnomalies(
     userId: string,
@@ -415,8 +439,15 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     answer: AnswerGapTarget,
     now: Date,
   ): Promise<AnswerGapResult> {
-    const gap = await deps.snapshots.period(userId, anomalyId);
-    const record = await deps.store.find(userId);
+    let gap = await deps.snapshots.period(userId, anomalyId);
+    let record = await deps.store.find(userId);
+    // Judged against the ledger as it is now, so money booked since the last check is not booked
+    // a second time, even when the recheck after that booking failed.
+    if (gap && gap.gapVnd !== null && record && !isBooked(gap, record)) {
+      await recheckPeriod(userId, record, await toleranceOf(userId), gap, now);
+      gap = await deps.snapshots.period(userId, anomalyId);
+      record = await deps.store.find(userId);
+    }
     if (!gap || gap.gapVnd === null || !record || isBooked(gap, record)) {
       return { status: "not_found" };
     }
@@ -441,7 +472,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       id: (deps.newId ?? randomUUID)(),
       cycleId: record.cycle.id,
       receiptId: `balance-gap-${gap.id}`,
-      bankTransactionRef: `balance-gap:${gap.id}:${gap.gapVnd}`,
+      bankTransactionRef: gapBookingRef(gap.id, gap.gapVnd, record),
       bankAccountId: gap.bankAccountId,
       direction: "out",
       amountVnd: gap.gapVnd,
@@ -494,8 +525,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
 
   async function run(userId: string, balances: readonly BalanceInput[], now: Date) {
     const record = await deps.store.find(userId);
-    const settings = (await deps.readSettings?.(userId)) ?? {};
-    const toleranceVnd = balanceToleranceVnd(settings);
+    const toleranceVnd = await toleranceOf(userId);
     let discrepancies = 0;
     for (const b of balances) {
       if (!record?.accounts.some((a) => a.id === b.bankAccountId)) continue;
@@ -535,65 +565,85 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     return { checked: balances.length, discrepancies };
   }
 
+  /** Evaluates one checked period again and saves and publishes what changed. */
+  async function recheckPeriod(
+    userId: string,
+    record: SampleBudgetRecord,
+    toleranceVnd: number,
+    { bankAccountId, takenAt }: Pick<BalancePeriod, "bankAccountId" | "takenAt">,
+    now: Date,
+  ): Promise<"revised" | "resolved" | undefined> {
+    const snapshots = await deps.snapshots.periodAt(userId, bankAccountId, takenAt);
+    if (!snapshots) return;
+    const { previous, actual } = snapshots;
+    const id = discrepancyId(actual);
+    const stored = await deps.snapshots.period(userId, id);
+    const unknown = await unknownOf(userId, record, bankAccountId, previous, actual);
+    const result = evaluatePeriod(record, toleranceVnd, bankAccountId, previous, actual, unknown);
+    const next: BalancePeriod = {
+      id,
+      bankAccountId,
+      takenAt: actual.takenAt,
+      gapVnd: outflowGapVnd(result),
+      bookingRef: null,
+      report: stored?.report ?? null,
+    };
+    // The gap is saved before anything is published; the report only after.
+    if (stored ? stored.gapVnd !== next.gapVnd : next.gapVnd !== null) {
+      await deps.snapshots.save(userId, next);
+    }
+    const state = next.report;
+    if (result.exceeds && result.differenceVnd !== state?.openDiffVnd) {
+      const revision = state ? state.revision + 1 : 0;
+      await deps.publish(found(userId, actual, result, revision, now));
+      await deps.snapshots.save(userId, {
+        ...next,
+        report: { revision, openDiffVnd: result.differenceVnd },
+      });
+      return "revised";
+    }
+    if (!result.exceeds && state && state.openDiffVnd !== null) {
+      await deps.publish({
+        id: `${id}-resolved-${state.revision}`,
+        type: "anomaly.resolved",
+        occurredAt: now.toISOString(),
+        userId,
+        schemaVersion: 1,
+        payload: { anomalyId: id, resolution: "ledger_explains_balance" },
+      } as EventEnvelope);
+      await deps.snapshots.save(userId, {
+        ...next,
+        report: { revision: state.revision, openDiffVnd: null },
+      });
+      return "resolved";
+    }
+  }
+
   /**
-   * Evaluates again the last checked period of each account, after the ledger changed: a funding
-   * or sending-leg mail can arrive after the weekly check ran (MW-346). A gap that is now
-   * explained is closed with `anomaly.resolved`; a gap that changed, or one the late mail made
-   * visible, is reported again with the new difference. Nothing is published when nothing
-   * changed, so it is safe to call after every receipt.
+   * Evaluates again, after the ledger changed, the last checked period of each account and every
+   * earlier one that showed a gap: a mail can arrive after the weekly check ran, even weeks later
+   * (MW-346, MW-671). A gap that is now explained is closed with `anomaly.resolved`; a gap that
+   * changed, or one the late mail made visible, is reported again with the new difference. Nothing
+   * is published when nothing changed, so it is safe to call after every receipt.
    */
   async function recheck(userId: string, now: Date) {
     const record = await deps.store.find(userId);
     if (!record) return { revised: 0, resolved: 0 };
-    const toleranceVnd = balanceToleranceVnd((await deps.readSettings?.(userId)) ?? {});
-    let revised = 0;
-    let resolved = 0;
-    for (const account of record.accounts) {
-      const period = await deps.snapshots.lastPeriod(userId, account.id);
-      if (!period) continue;
-      const { previous, actual } = period;
-      const id = discrepancyId(actual);
-      const stored = await deps.snapshots.period(userId, id);
-      const unknown = await unknownOf(userId, record, account.id, previous, actual);
-      const result = evaluatePeriod(record, toleranceVnd, account.id, previous, actual, unknown);
-      const next: BalancePeriod = {
-        id,
-        bankAccountId: account.id,
-        takenAt: actual.takenAt,
-        gapVnd: outflowGapVnd(result),
-        bookingRef: null,
-        report: stored?.report ?? null,
-      };
-      // The gap is saved before anything is published; the report only after.
-      if (stored ? stored.gapVnd !== next.gapVnd : next.gapVnd !== null) {
-        await deps.snapshots.save(userId, next);
-      }
-      const state = next.report;
-      if (result.exceeds && result.differenceVnd !== state?.openDiffVnd) {
-        const revision = state ? state.revision + 1 : 0;
-        await deps.publish(found(userId, actual, result, revision, now));
-        await deps.snapshots.save(userId, {
-          ...next,
-          report: { revision, openDiffVnd: result.differenceVnd },
-        });
-        revised += 1;
-      } else if (!result.exceeds && state && state.openDiffVnd !== null) {
-        await deps.publish({
-          id: `${id}-resolved-${state.revision}`,
-          type: "anomaly.resolved",
-          occurredAt: now.toISOString(),
-          userId,
-          schemaVersion: 1,
-          payload: { anomalyId: id, resolution: "ledger_explains_balance" },
-        } as EventEnvelope);
-        await deps.snapshots.save(userId, {
-          ...next,
-          report: { revision: state.revision, openDiffVnd: null },
-        });
-        resolved += 1;
+    const toleranceVnd = await toleranceOf(userId);
+    const counts = { revised: 0, resolved: 0 };
+    for (const { id: bankAccountId } of record.accounts) {
+      const times = new Set(
+        (await deps.snapshots.periods(userId, bankAccountId)).map((p) => p.takenAt),
+      );
+      const last = await deps.snapshots.lastPeriod(userId, bankAccountId);
+      if (last) times.add(last.actual.takenAt);
+      for (const takenAt of [...times].sort((a, b) => Date.parse(a) - Date.parse(b))) {
+        const period = { bankAccountId, takenAt };
+        const outcome = await recheckPeriod(userId, record, toleranceVnd, period, now);
+        if (outcome) counts[outcome] += 1;
       }
     }
-    return { revised, resolved };
+    return counts;
   }
   return {
     run: (userId: string, balances: readonly BalanceInput[], now: Date) =>
@@ -618,3 +668,20 @@ const outflowGapVnd = (result: BalanceEvaluation) =>
 /** Whether the ledger already holds the entry an answer to this gap was booking. */
 const isBooked = (g: BalancePeriod, record: Pick<SampleBudgetRecord, "transactions">) =>
   g.bookingRef !== null && record.transactions.some((t) => t.bankTransactionRef === g.bookingRef);
+
+/**
+ * The reference of the entry that books a gap. A period can open again with an amount answered
+ * before (a read counted then is rejected later), so an earlier entry's reference is not reused.
+ */
+function gapBookingRef(
+  id: string,
+  gapVnd: number,
+  record: Pick<SampleBudgetRecord, "transactions">,
+): string {
+  const base = `balance-gap:${id}:${gapVnd}`;
+  let ref = base;
+  for (let n = 2; record.transactions.some((t) => t.bankTransactionRef === ref); n++) {
+    ref = `${base}:${n}`;
+  }
+  return ref;
+}
