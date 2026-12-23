@@ -326,7 +326,11 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     return { ok: true, data: await unknownDeadline.run(userId, now()) };
   });
-  app.decorate("onReceiptUnknown", unknownSpend.onReceiptUnknown);
+  app.decorate("onReceiptUnknown", async (event: EventEnvelope) => {
+    await unknownSpend.onReceiptUnknown(event);
+    // A purchase that is asked about explains its money too (MW-449, MW-671).
+    await balanceCheck.recheck(event.userId, now());
+  });
   app.decorate("onReceiptFailed", createReceiptFailedHandler({ store, now }));
   app.decorate("onReplyReceived", async (event: EventEnvelope) => {
     if (!(await categoryReply(event))) await unknownSpend.onReplyReceived(event);

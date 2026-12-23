@@ -3,7 +3,7 @@
  * per checked period, the open gap and what was last reported. Every statement runs as the
  * non-bypassing `budget_app` role scoped to one user (spec 40 section 5). Amounts are integer VND.
  */
-import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, lte, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { bigint, integer, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 import { serviceSchema } from "@my-wife/service-kit";
@@ -110,6 +110,32 @@ export function createDrizzleBalanceStore(db: NodePgDatabase): BalanceSnapshotSt
           source: snapshot.source,
         });
         if (period) await upsertPeriod(tx, userId, period);
+      }),
+    periodAt: (userId, bankAccountId, takenAt) =>
+      asUser(userId, async (tx) => {
+        const rows = await tx
+          .select()
+          .from(snapshotTable)
+          .where(
+            and(
+              eq(snapshotTable.userId, userId),
+              eq(snapshotTable.bankAccountId, bankAccountId),
+              lte(snapshotTable.takenAt, new Date(takenAt)),
+            ),
+          )
+          .orderBy(desc(snapshotTable.takenAt))
+          .limit(2);
+        const [actual, previous] = rows.map(toSnapshot);
+        if (!previous || !actual || Date.parse(actual.takenAt) !== Date.parse(takenAt)) return;
+        return { previous, actual };
+      }),
+    periods: (userId, bankAccountId) =>
+      asUser(userId, async (tx) => {
+        const rows = await tx
+          .select()
+          .from(periodTable)
+          .where(and(eq(periodTable.userId, userId), eq(periodTable.bankAccountId, bankAccountId)));
+        return rows.map(toPeriod);
       }),
     period: (userId, id) =>
       asUser(userId, async (tx) => {
