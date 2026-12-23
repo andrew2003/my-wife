@@ -19,7 +19,7 @@ import {
   InMemoryCycleContractStore,
   type CycleContractStore,
 } from "./cycle-contract";
-import { nextWeekStart, type Weekday } from "./rule-change";
+import { localDay, userWeekOf, type WeekCalendar } from "./user-week";
 import {
   buildContractSummary,
   isPlaceholderSummary,
@@ -197,10 +197,11 @@ export type RulesDeps = ServiceDeps & {
   /** Transport guard for the JSON upload body, in bytes; the size limit itself is `evidence.max_file_mb`. */
   evidenceBodyLimitBytes?: number;
   /**
-   * The user's week: `calendar.time_zone` and `calendar.week_start_day` (identity `GET /settings`).
+   * The user's week: `calendar.time_zone` and `calendar.week_start_day` (identity `GET /settings`),
+   * with the latest zone switch-over (identity `GET /settings/time-zone-switch`).
    * Fault deadlines and the week of `week.closed` follow it; without it weeks are UTC (tests only).
    */
-  readWeekCalendar?: (userId: string) => Promise<{ timeZone: string; weekStartDay: Weekday }>;
+  readWeekCalendar?: (userId: string) => Promise<WeekCalendar>;
   /** `budget.cycle_weeks` and `calendar.time_zone` of the user; registry defaults when absent. */
   readCycleSettings?: (userId: string) => Promise<{ cycleWeeks: number; timeZone: string }>;
   /** Length of the budget cycle being signed; undefined when budget does not hold it. */
@@ -339,27 +340,10 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     reasonsConsumedUpTo: deps.reasonsConsumedUpTo,
     waiversConsumedUpTo: deps.waiversConsumedUpTo,
     weekCloseOf: deps.readWeekCalendar
-      ? async (userId, at) => {
-          const { timeZone, weekStartDay } = await deps.readWeekCalendar!(userId);
-          return nextWeekStart(at, timeZone, weekStartDay);
-        }
+      ? async (userId, at) => userWeekOf(at, await deps.readWeekCalendar!(userId)).to
       : undefined,
     weekFirstDayOf: deps.readWeekCalendar
-      ? async (userId, at) => {
-          const { timeZone, weekStartDay } = await deps.readWeekCalendar!(userId);
-          const close = nextWeekStart(at, timeZone, weekStartDay);
-          const first = nextWeekStart(
-            new Date(close.getTime() - 8 * 24 * 3_600_000),
-            timeZone,
-            weekStartDay,
-          );
-          return new Intl.DateTimeFormat("en-CA", {
-            timeZone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-          }).format(first);
-        }
+      ? async (userId, at) => userWeekOf(at, await deps.readWeekCalendar!(userId)).firstDay
       : undefined,
     onConsumptionCheckError: (err) =>
       app.log.warn(
@@ -585,7 +569,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
   });
 
   const readTimeZone = deps.readWeekCalendar
-    ? async (userId: string) => (await deps.readWeekCalendar!(userId)).timeZone
+    ? (userId: string) => deps.readWeekCalendar!(userId)
     : undefined;
   const weeklyStore = deps.weeklyPenaltyStore ?? new InMemoryWeeklyPenaltyStore();
   const weeklyPenalties = createWeeklyPenaltyService({
@@ -795,26 +779,14 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
         today: now.toISOString().slice(0, 10),
       };
     }
-    const { timeZone, weekStartDay } = await deps.readWeekCalendar(userId);
-    const day = new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
-    const to = nextWeekStart(now, timeZone, weekStartDay);
-    const from = nextWeekStart(new Date(to.getTime() - 8 * 24 * 3_600_000), timeZone, weekStartDay);
-    const prior = nextWeekStart(
-      new Date(from.getTime() - 8 * 24 * 3_600_000),
-      timeZone,
-      weekStartDay,
-    );
+    const calendar = await deps.readWeekCalendar(userId);
+    const { from, to, firstDay } = userWeekOf(now, calendar);
     return {
       from,
       to,
-      firstDay: day.format(from),
-      priorFirstDay: day.format(prior),
-      today: day.format(now),
+      firstDay,
+      priorFirstDay: userWeekOf(new Date(from.getTime() - 1), calendar).firstDay,
+      today: localDay(now, calendar.timeZone),
     };
   }
 
@@ -969,7 +941,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     let window: { from: Date; to: Date } | undefined;
     if (week !== undefined) {
       window = deps.readWeekCalendar
-        ? userWeekWindow(week, (await deps.readWeekCalendar(userId)).timeZone)
+        ? userWeekWindow(week, await deps.readWeekCalendar(userId))
         : weekWindow(week);
     }
     const sessionId = query.sessionId;
