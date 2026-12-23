@@ -84,14 +84,16 @@ export function dayOutcome(
   if (def.id === "wake") {
     const c = facts.wakeStore.forDay(def.userId, date);
     if (!c) return buttonOutcome(facts, def.userId, date, trackedMs, nowMs);
-    if (Date.parse(c.wakeAt) + grace < trackedMs) return "none";
+    // A challenge keeps the grace in force when it was sent; the card may have changed since.
+    const graceMinutes = c.graceMinutes ?? def.commit.graceMinutes;
+    if (Date.parse(c.wakeAt) + graceMinutes * MINUTE_MS < trackedMs) return "none";
     if (isWakeNeutral(c)) return "none";
     if (c.state === "graded" && c.grade === "pass" && c.receivedAt) {
       if (c.excused) return "on_time";
-      return isWithinGrace(c.wakeAt, c.receivedAt, def.commit.graceMinutes) ? "on_time" : "late";
+      return isWithinGrace(c.wakeAt, c.receivedAt, graceMinutes) ? "on_time" : "late";
     }
     // With no accepted photo by the grace the morning is late, also while photos are still taken.
-    const missed = isPastGrace(Date.parse(c.wakeAt), nowMs, def.commit.graceMinutes);
+    const missed = isPastGrace(Date.parse(c.wakeAt), nowMs, graceMinutes);
     if (c.state === "graded" || missed) return "late";
     return "none";
   }

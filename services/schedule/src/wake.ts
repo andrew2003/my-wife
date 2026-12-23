@@ -637,7 +637,7 @@ export async function viewWakeToday(
   if (!c) return null;
   const passed = c.state === "graded" && c.grade === "pass" && c.receivedAt;
   const minutesLate = passed ? lateMinutesOf(c, c.receivedAt as string) : null;
-  const grace = resolveCommitSettings(await deps.readSettings(userId), "wake").graceMinutes;
+  const grace = c.graceMinutes ?? (await graceOf(deps, userId));
   return {
     challengeId: c.challengeId,
     state: c.state,
