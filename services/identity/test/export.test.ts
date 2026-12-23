@@ -61,6 +61,13 @@ describe("personal data export", () => {
 
   it("emits export.ready and returns a download that holds the user's data but no secrets", async () => {
     const { app, events, store } = await setup();
+    await app.inject({
+      method: "POST",
+      url: "/onboarding/steps",
+      headers: A,
+      payload: { step: "tour", skipped: true },
+    });
+    events.length = 0;
     const res = await request(app);
     expect(res.statusCode).toBe(200);
     const { downloadUrl, expiresAt } = res.json().data;
@@ -76,6 +83,7 @@ describe("personal data export", () => {
     expect(data.profile.email).toBe("ua@example.com");
     expect(data.settings["budget.cycle_weeks"]).toBe(3);
     expect(data.consents).toHaveLength(1);
+    expect(data.onboarding).toEqual([expect.objectContaining({ step: "tour", skipped: true })]);
     // Secrets, ciphertext, hashes and tokens never appear.
     const sealed = await store.findSecret("ua", "llm_key");
     expect(body).not.toContain(SECRET);

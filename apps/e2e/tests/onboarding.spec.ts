@@ -181,6 +181,7 @@ test("onboarding: a listed user completes first-time setup with real checks", as
     await expect(
       page.getByRole("alert").filter({ hasText: c("error.ai.key_refused") }),
     ).toBeVisible();
+    await expect(next()).toHaveCount(0);
     await page.getByLabel(c("key.label")).fill(DEMO_KEY);
     await button(c("key.action")).click();
     const result = c("key.result")
@@ -271,6 +272,8 @@ test("onboarding: a listed user completes first-time setup with real checks", as
   });
 
   await test.step("the user states that Gmail forwarding is set up", async () => {
+    // The address of this account, which the user adds in Gmail.
+    await expect(page.getByText(/u-\w+@in\.mywife\.example/)).toBeVisible();
     await expect(button(m("forward.confirm"))).toHaveCount(0);
     await button(m("forward.sent")).click();
     await button(m("forward.confirm")).click();
