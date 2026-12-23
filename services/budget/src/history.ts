@@ -9,6 +9,7 @@ import { buildOverLimitList } from "./over-limit";
 import type { SampleBudgetRecord } from "./onboarding";
 import { weekRows } from "./overspend";
 import { weekNumberIn } from "./cycle-week";
+import { weeklyLimitsForRecord } from "./cycle-plan";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
@@ -58,17 +59,20 @@ function weekSummaries(
     );
     const items = overLimit.filter((i) => i.weekIndex === weekIndex);
     const fault = faults.get(firstDay);
-    // Plan order: the order of the cycle's categories.
+    // Plan order: the order of the cycle's categories. History shows the limit before over-limit
+    // deductions (MW-660); `weekRows` carries the reduced one that the week close enforces.
     const categories = record.categories.flatMap((c): HistoryCategory[] => {
       const row = rows.find((r) => r.categoryId === c.id);
+      if (!row) return [];
+      const limitVnd = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
       // A category with no limit and no spending has nothing to show.
-      return row && (row.weeklyLimitVnd > 0 || row.spentVnd > 0)
+      return limitVnd > 0 || row.spentVnd > 0
         ? [
             {
               categoryId: c.id,
               name: c.name,
               priority: c.priority,
-              limitVnd: row.weeklyLimitVnd,
+              limitVnd,
               spentVnd: row.spentVnd,
             },
           ]
@@ -79,8 +83,8 @@ function weekSummaries(
       cycleSequence: cycle.sequence,
       weekIndex,
       firstDay,
-      plannedVnd: sum(rows.map((r) => r.weeklyLimitVnd)),
-      spentVnd: sum(rows.map((r) => r.spentVnd)),
+      plannedVnd: sum(categories.map((c) => c.limitVnd)),
+      spentVnd: sum(categories.map((c) => c.spentVnd)),
       overLimitVnd: sum(items.map((i) => i.excessVnd)),
       penaltyVnd: sum(items.map((i) => i.deductionVnd)),
       faultPoints: fault?.points ?? 0,
