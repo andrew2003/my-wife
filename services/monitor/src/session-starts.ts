@@ -1,7 +1,11 @@
 /**
  * When each monitoring session started and ended. Sessions themselves live in memory; without this
  * record a restart of `monitor` would raise `late_start` for a user who started on time.
+ *
+ * A start is also written ahead to a journal that does not depend on the database, so that one made
+ * while the database is down is not lost when `monitor` restarts before it is stored (#1593).
  */
+import { randomUUID } from "node:crypto";
 import { createDurableStore, createMemoryStore } from "./durable-store";
 import type { Backend, DurableStore } from "./durable-store";
 
@@ -19,17 +23,151 @@ export interface SessionStart {
   lastSignAt?: string;
 }
 
-export type StartStore = DurableStore<SessionStart>;
+/** What was seen of a start. `heartbeats` is set by the opening of a session only. */
+export interface StartObservation {
+  userId: string;
+  sessionId: string;
+  startedAt?: string;
+  heartbeats?: boolean;
+}
+
+export interface StartEntry extends StartObservation {
+  /** The process that wrote the entry; it applies its own entries itself. */
+  writer: string;
+}
+
+export interface StartJournal {
+  /** Resolves with the id of the entry once it survives a restart. */
+  append(entry: StartEntry): Promise<number>;
+  read(): Promise<{ id: number; entry: StartEntry }[]>;
+  /** Removing an entry that is gone is not an error. */
+  remove(id: number): Promise<void>;
+}
+
+export type StartStore = DurableStore<SessionStart> & {
+  /** Writes an observation ahead of the database. Call it before the `put` it leads to. */
+  journal(observation: StartObservation): void;
+  /** Resolves once every observation so far is journaled, or has failed to be; never rejects. */
+  journaled(): Promise<void>;
+};
 export type StartBackend = Backend<SessionStart>;
 
 const keyOf = (s: SessionStart) => s.sessionId;
 
-export const createMemoryStartStore = (): StartStore => createMemoryStore(keyOf);
+const noJournal = { journal: () => {}, journaled: async () => {} };
 
-export const createDurableStartStore = (
+export const createMemoryStartStore = (): StartStore => ({
+  ...createMemoryStore(keyOf),
+  ...noJournal,
+});
+
+export function createDurableStartStore(
   backend: StartBackend,
   onError: (err: unknown) => void,
-): StartStore => createDurableStore(keyOf, backend, onError);
+  journal?: StartJournal,
+): StartStore {
+  if (!journal) return { ...createDurableStore(keyOf, backend, onError), ...noJournal };
+  const { journaled, write, backend: recovering } = journaledBackend(backend, journal, onError);
+  return { ...createDurableStore(keyOf, recovering, onError), journal: write, journaled };
+}
+
+/** What the journal knows that the stored record does not; a stored value is never replaced. */
+function recovered(known: SessionStart | undefined, e: StartEntry): SessionStart | undefined {
+  const { sessionId, userId, startedAt, heartbeats } = e;
+  const seen = {
+    ...(startedAt === undefined ? {} : { startedAt }),
+    ...(heartbeats === undefined ? {} : { heartbeats }),
+  };
+  if (known) {
+    const next = { ...seen, ...known };
+    const same = next.startedAt === known.startedAt && next.heartbeats === known.heartbeats;
+    return known.userId === userId && !same ? next : undefined;
+  }
+  // A time alone creates nothing: only the opening of a session does.
+  return heartbeats === undefined ? undefined : { sessionId, userId, ...seen };
+}
+
+/**
+ * The backend with the journal around it. Loading first stores what an earlier process journaled
+ * and could not store; an entry is removed once the database has what it says.
+ */
+function journaledBackend(
+  backend: StartBackend,
+  journal: StartJournal,
+  onError: (err: unknown) => void,
+) {
+  const writer = randomUUID();
+  type Pending = { sessionId: string; opening: boolean; id: Promise<number | undefined> };
+  const pending = new Set<Pending>();
+
+  const remove = async (id: number) => {
+    try {
+      await journal.remove(id);
+    } catch (err) {
+      // Left behind, it is applied again by a later process, which changes nothing.
+      onError(err);
+    }
+  };
+  const forget = async (entries: Pending[]) => {
+    for (const p of entries) {
+      pending.delete(p);
+      const id = await p.id;
+      if (id !== undefined) await remove(id);
+    }
+  };
+  const of = (sessionId: string) => [...pending].filter((p) => p.sessionId === sessionId);
+
+  const write = (observation: StartObservation) => {
+    const { sessionId } = observation;
+    const opening = observation.heartbeats !== undefined;
+    // While the database is down the same signal is heard again and again.
+    if (of(sessionId).some((p) => p.opening === opening)) return;
+    const id = journal.append({ ...observation, writer }).catch((err: unknown) => {
+      onError(err);
+      return undefined;
+    });
+    const entry = { sessionId, opening, id };
+    pending.add(entry);
+    // One that was not written is tried again when it is next observed.
+    void id.then((written) => written === undefined && pending.delete(entry));
+  };
+
+  const load = async () => {
+    const rows = new Map((await backend.load()).map((r) => [r.sessionId, r]));
+    const left = (await journal.read()).filter(({ entry }) => entry.writer !== writer);
+    // Openings first: a time only completes a record.
+    left.sort((a, b) => +(a.entry.heartbeats === undefined) - +(b.entry.heartbeats === undefined));
+    const changed = new Set<string>();
+    for (const { entry } of left) {
+      const next = recovered(rows.get(entry.sessionId), entry);
+      if (!next) continue;
+      rows.set(entry.sessionId, next);
+      changed.add(entry.sessionId);
+    }
+    for (const sessionId of changed) await backend.save(rows.get(sessionId)!);
+    for (const { id } of left) await remove(id);
+    return [...rows.values()];
+  };
+
+  return {
+    write,
+    journaled: async () => void (await Promise.all([...pending].map((p) => p.id))),
+    backend: {
+      load,
+      async save(s: SessionStart) {
+        // Only what was journaled before this write is in it.
+        const covered = of(s.sessionId);
+        await backend.save(s);
+        await forget(covered);
+      },
+      async delete(sessionId: string) {
+        const covered = of(sessionId);
+        await backend.delete(sessionId);
+        await forget(covered);
+      },
+    },
+  };
+}
 
 /** How long an ended record is kept; a block lies within one day. A technical limit. */
 const KEEP_ENDED_MS = 48 * 60 * 60 * 1000;
@@ -44,6 +182,8 @@ export function openSessionRecord(
   session: Pick<SessionStart, "sessionId" | "userId" | "startedAt" | "heartbeats">,
   at: string,
 ): void {
+  const { sessionId, userId, startedAt, heartbeats = false } = session;
+  if (!store.get(sessionId)) store.journal({ sessionId, userId, startedAt, heartbeats });
   store.whenReady(() => {
     // A redelivered start says nothing new and must not end a later session.
     const known = store.get(session.sessionId);
@@ -73,6 +213,9 @@ export function noteSessionTime(
   sessionId: string,
   time: { startedAt?: string; endedAt?: string },
 ): void {
+  if (time.startedAt !== undefined && store.get(sessionId)?.startedAt === undefined) {
+    store.journal({ userId, sessionId, startedAt: time.startedAt });
+  }
   store.whenReady(() => {
     const known = store.get(sessionId);
     if (!known || known.userId !== userId) return;

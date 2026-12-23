@@ -649,11 +649,14 @@ export async function hearFromLostSession(
   beat: { sessionId: string; sentAt: string; events: FocusEvent[] },
   now: Date,
 ): Promise<{ failed: string[] }> {
+  // Heartbeats come from the camera session screen: this may be its first signal.
+  const at = now.toISOString();
+  if (deps.state.starts.get(beat.sessionId)?.startedAt === undefined) {
+    deps.state.starts.journal({ userId, sessionId: beat.sessionId, startedAt: at });
+  }
   deps.state.starts.whenReady(() => {
     const record = deps.state.starts.get(beat.sessionId);
     if (record?.userId !== userId || record.endedAt !== undefined) return;
-    // Heartbeats come from the camera session screen: this may be its first signal.
-    const at = now.toISOString();
     deps.state.starts.put({ ...record, startedAt: record.startedAt ?? at, lastSignAt: at });
   });
   deps.state.signals.whenReady(() => {
