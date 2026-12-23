@@ -53,7 +53,7 @@ export async function startDemoFakes(opts: {
   port?: number;
   /** The same clock as notify's, simulated when DEMO_NOW is set. */
   now: () => Date;
-  deliverTestReceipt?: () => Promise<number>;
+  deliverTestReceipt?: (email?: string) => Promise<number>;
 }): Promise<DemoFakes | undefined> {
   if (opts.env.DEMO_LOGIN !== "1") return undefined;
   if (opts.env.NODE_ENV === "production") {

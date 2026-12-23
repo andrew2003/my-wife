@@ -3,29 +3,27 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { createFaultService, InMemoryFaultStore, summarizeWaivedFaults } from "@my-wife/rules";
 import type { IncidentWindow } from "@my-wife/rules";
-import { DAY_MS } from "@my-wife/test-kit";
 import {
   ADMIN_USER,
-  EXPORT_BASE,
   startOnboardingWorld,
   type OnboardingWorld,
 } from "../support/onboarding-world";
 
 /**
- * Scenario 1, extended: the account lifecycle of a preview account on simulated time, past the
- * happy path of `onboarding.spec.ts`.
+ * Scenario 1, extended: the account lifecycle on simulated time, past the walk of
+ * `onboarding.spec.ts`.
  *
  * Monday 2026-12-07 (Asia/Ho_Chi_Minh, default cycle of 4 weeks).
  *
- * - Checklist: every item starts pending; each flips on its real fact (a linked channel, a saved
- *   key, a granted camera consent) or on the recorded step (skipped, done).
+ * - Allowlist: an unlisted address gets no account; a listed one starts in `onboarding`.
+ * - Required items: each is missing until its real fact or recorded statement; the account becomes
+ *   `active` only when none is left.
  * - Contract per cycle: a new cycle asks for a new signature, loosening stays locked to the cycle
  *   end, a repeat signature changes nothing.
  * - Admin incident: only an admin declares it, it is audited without personal data, a fault in
  *   its window is waived with the incident as cause, one outside it is recorded.
- * - Export: a one-time link with an expiry; no secret in the archive; nobody else can read it.
- * - Deletion: a typed confirmation is needed; open penalties keep the account `closing`; a clean
- *   account is `closed` at once.
+ * - Suspension: removing an address locks the account and keeps its penalties; adding it again
+ *   restores it, to `onboarding` when setup was never finished.
  * The steps build on the state of the previous one.
  */
 async function step(name: string, run: () => Promise<void>): Promise<void> {
@@ -37,15 +35,26 @@ async function step(name: string, run: () => Promise<void>): Promise<void> {
 }
 
 const START = "2026-12-07T03:00:00.000Z"; // 10:00 local
-const EMAIL = "preview@example.test";
-const OTHER_EMAIL = "clean@example.test";
-const LLM_KEY = "sk-preview-secret-1234567890";
+const EMAIL = "newcomer@example.test";
+const OTHER_EMAIL = "unfinished@example.test";
+const LLM_KEY = "sk-made-up-secret-1234567890";
 const CYCLE_ONE = randomUUID();
 const CYCLE_TWO = randomUUID();
+/** The required items of spec 40 section 7, in display order. */
+const REQUIRED = [
+  "connect_channel",
+  "llm_key",
+  "time_zone",
+  "notifications_camera_install",
+  "receipt_email_commitment",
+  "bank_accounts",
+  "forwarding_confirmation",
+  "mail_forwarding",
+  "sign_contract",
+];
 
 let world: OnboardingWorld;
 let user: string;
-let downloadPath: string;
 
 beforeAll(async () => {
   world = await startOnboardingWorld({ start: START });
@@ -56,16 +65,15 @@ afterAll(async () => {
 
 const as = (method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) =>
   world.call("identity", user, method, path, body);
-const checklist = async () => {
-  const res = await as("GET", "/onboarding/checklist");
+const signIn = (email: string) =>
+  world.call("identity", ADMIN_USER, "POST", "/auth/google", { idToken: email });
+const progress = async () => {
+  const res = await as("GET", "/onboarding/progress");
   expect(res.status).toBe(200);
-  return Object.fromEntries(
-    (res.json!.data.items as { step: string; status: string; checked: boolean }[]).map((i) => [
-      i.step,
-      i.status,
-    ]),
-  );
+  return res.json!.data as { state: string; missing: string[] };
 };
+const record = (step: string, skipped = false) =>
+  as("POST", "/onboarding/steps", { step, skipped });
 const contractStatus = async () =>
   (await world.call("rules", user, "GET", "/contracts/status")).json!.data;
 const sign = async (cycleId: string) =>
@@ -74,75 +82,84 @@ const sign = async (cycleId: string) =>
     version: number;
   };
 
-it("onboarding extended: checklist, contract per cycle, admin incident, export and deletion", async () => {
-  await step(
-    "an invited preview account answers the setup and applies a starter pack",
-    async () => {
-      user = await world.createAccount(EMAIL);
-      const answers = await as("POST", "/onboarding/setup-answers", {
-        answers: { "routine.wake.time": "06:15" },
-      });
-      expect(answers.status).toBe(200);
-      expect(answers.json!.data.changedKeys).toEqual(["routine.wake.time"]);
-      const packs = await as("GET", "/onboarding/packs");
-      expect((packs.json!.data.packs as { id: string }[]).map((p) => p.id)).toContain("student");
-      const applied = await as("POST", "/onboarding/packs/student/apply");
-      expect(applied.status).toBe(200);
-      const settings = (await as("GET", "/settings")).json!.data.values;
-      expect(settings["routine.wake.time"]).toBe("06:30"); // the pack overrides the earlier answer
-      expect(settings["budget.tolerance_min_vnd"]).toBe(5000);
-      const completed = await as("POST", "/onboarding/steps", {
-        step: "qa_templates",
-        skipped: false,
-      });
-      expect(completed.status).toBe(200);
-      expect(world.ofType("user.activated")).toHaveLength(1);
-      expect(world.types()).toContain("cycle.draft_created");
-    },
-  );
+it("onboarding extended: allowlist, required items, contract, incident, suspension", async () => {
+  await step("only a listed address gets an account, which starts in onboarding", async () => {
+    const refused = await signIn(EMAIL);
+    expect(refused.status).toBe(403);
+    expect(refused.json!.error!.code).toBe("identity.not_allowed");
 
-  await step("the checklist starts with every item pending", async () => {
-    expect(await checklist()).toEqual({
-      connect_channel: "pending",
-      llm_key: "pending",
-      mail_forwarding: "pending",
-      notifications_camera_install: "pending",
-      do_not_disturb: "pending",
+    expect((await world.admin("POST", "/admin/allowlist", { email: EMAIL })).status).toBe(201);
+    const signedIn = await signIn(EMAIL);
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.json!.data.user.state).toBe("onboarding");
+    user = signedIn.json!.data.user.id as string;
+    expect(world.types()).not.toContain("user.activated");
+  });
+
+  await step("setup answers are kept and ending step 2 makes a budget draft", async () => {
+    const answers = await as("POST", "/onboarding/setup-answers", {
+      answers: { "routine.wake.time": "06:15" },
+    });
+    expect(answers.status).toBe(200);
+    expect(answers.json!.data.changedKeys).toEqual(["routine.wake.time"]);
+    expect((await record("qa_templates")).status).toBe(200);
+    expect((await as("GET", "/settings")).json!.data.values["routine.wake.time"]).toBe("06:15");
+    expect(world.types()).toContain("cycle.draft_created");
+  });
+
+  await step("every required item is missing and finishing names them", async () => {
+    expect(await progress()).toMatchObject({ state: "onboarding", missing: REQUIRED });
+    const early = await as("POST", "/onboarding/finish");
+    expect(early.status).toBe(409);
+    expect(early.json!.error).toMatchObject({
+      code: "identity.setup_incomplete",
+      missing: REQUIRED,
     });
   });
 
-  await step("each item turns on its real fact or its recorded step", async () => {
-    world.checks.channelLinked = true;
-    expect((await checklist()).connect_channel).toBe("done");
+  await step("each required item turns on its real fact or the user's statement", async () => {
+    const done = new Set<string>();
+    const completes = async (item: string, fact: () => unknown) => {
+      await fact();
+      done.add(item);
+      expect((await progress()).missing).toEqual(REQUIRED.filter((i) => !done.has(i)));
+    };
+
+    await completes("connect_channel", () => (world.checks.channelLinked = true));
 
     const saved = await as("PUT", "/secrets/llm_key", { value: LLM_KEY });
     expect(saved.status).toBe(200);
     expect(saved.text).not.toContain(LLM_KEY);
+    expect((await as("GET", "/secrets")).text).not.toContain(LLM_KEY);
     // Storing is not enough: the item follows the key test of `ai`.
-    expect((await checklist()).llm_key).toBe("pending");
-    world.checks.llmKeyValid = true;
-    expect((await checklist()).llm_key).toBe("done");
+    expect((await progress()).missing).toContain("llm_key");
+    await completes("llm_key", () => (world.checks.llmKeyValid = true));
 
-    // A check that fails stays pending; a skipped step is reported as skipped.
-    await as("POST", "/onboarding/steps", { step: "mail_forwarding", skipped: true });
-    expect((await checklist()).mail_forwarding).toBe("skipped");
-    world.checks.forwardingVerified = true;
-    expect((await checklist()).mail_forwarding).toBe("done");
+    // A statement cannot be skipped.
+    const skipped = await record("time_zone", true);
+    expect(skipped.status).toBe(400);
+    expect(skipped.json!.error!.code).toBe("identity.step_required");
+    await completes("time_zone", () => record("time_zone"));
+    await completes("notifications_camera_install", () =>
+      as("POST", "/consents", { kind: "camera", textVersion: 1 }),
+    );
+    await completes("receipt_email_commitment", () => record("receipt_email_commitment"));
+    await completes("bank_accounts", () => (world.checks.bankAccountsComplete = true));
+    await completes("forwarding_confirmation", () => record("forwarding_confirmation"));
+    // A recorded "done" never stands in for the test transactions.
+    await record("mail_forwarding");
+    expect((await progress()).missing).toContain("mail_forwarding");
+    await completes("mail_forwarding", () => (world.checks.forwardingVerified = true));
+    await completes("sign_contract", () => record("sign_contract"));
+  });
 
-    expect((await checklist()).notifications_camera_install).toBe("pending");
-    const consent = await as("POST", "/consents", { kind: "camera", textVersion: 1 });
-    expect(consent.status).toBe(200);
-    expect((await checklist()).notifications_camera_install).toBe("done");
-
-    // Do not disturb has no server-side fact: the recorded step decides.
-    await as("POST", "/onboarding/steps", { step: "do_not_disturb", skipped: false });
-    expect(await checklist()).toEqual({
-      connect_channel: "done",
-      llm_key: "done",
-      mail_forwarding: "done",
-      notifications_camera_install: "done",
-      do_not_disturb: "done",
-    });
+  await step("with nothing missing the account becomes active, once", async () => {
+    expect((await as("POST", "/onboarding/finish")).json!.data).toEqual({ state: "active" });
+    expect((await as("POST", "/onboarding/finish")).json!.data).toEqual({ state: "active" });
+    expect(world.ofType("onboarding.completed")).toHaveLength(1);
+    expect(world.ofType("user.activated")).toHaveLength(1);
+    const again = await signIn(EMAIL);
+    expect(again.json!.data).toMatchObject({ user: { state: "active" }, setup: null });
   });
 
   await step("a cycle opens and asks for a signature; loosening stays locked", async () => {
@@ -333,90 +350,26 @@ it("onboarding extended: checklist, contract per cycle, admin incident, export a
     );
   });
 
-  await step("an export link works once built, holds no secret and is private", async () => {
-    const res = await as("POST", "/export");
-    expect(res.status).toBe(200);
-    const { downloadUrl, expiresAt } = res.json!.data;
-    expect(downloadUrl.startsWith(`${EXPORT_BASE}/exports/`)).toBe(true);
-    expect(expiresAt).toBe(new Date(world.clock.now().getTime() + DAY_MS).toISOString());
-    expect(world.ofType("export.ready")).toHaveLength(1);
-    expect(JSON.stringify(world.ofType("export.ready")[0]!.payload)).not.toContain("exports/");
+  await step("removing an address suspends the account and keeps its penalties", async () => {
+    expect((await world.admin("DELETE", `/admin/allowlist/${EMAIL}`)).status).toBe(200);
+    expect(world.ofType("user.suspended").map((e) => e.userId)).toEqual([user]);
+    const refused = await signIn(EMAIL);
+    expect(refused.status).toBe(403);
+    expect(refused.json!.error!.code).toBe("identity.not_allowed");
+    const penalties = (await world.call("rules", user, "GET", "/penalties")).json!.data;
+    expect(penalties.penalties).toHaveLength(1);
 
-    downloadPath = new URL(downloadUrl).pathname;
-    const file = await as("GET", downloadPath);
-    expect(file.status).toBe(200);
-    expect(file.headers.get("content-disposition")).toContain("my-wife-export.json");
-    const archive = file.json as unknown as {
-      profile: { email: string };
-      settings: Record<string, unknown>;
-      consents: { kind: string }[];
-      onboarding: { step: string }[];
-    };
-    expect(archive.profile.email).toBe(EMAIL);
-    expect(archive.settings["routine.wake.time"]).toBe("06:30");
-    expect(archive.consents.map((c) => c.kind)).toEqual(["camera"]);
-    expect(archive.onboarding.map((s) => s.step)).toContain("qa_templates");
-    for (const secret of [LLM_KEY, "tokenHash", "sessionToken", "ciphertext"]) {
-      expect(file.text).not.toContain(secret);
-    }
-
-    const stranger = await world.call("identity", ADMIN_USER, "GET", downloadPath);
-    expect(stranger.status).toBe(404);
+    await world.admin("POST", "/admin/allowlist", { email: EMAIL });
+    expect((await signIn(EMAIL)).json!.data.user).toMatchObject({ id: user, state: "active" });
   });
 
-  await step("the export link expires after its time to live", async () => {
-    await world.clock.advanceBy(DAY_MS + 60_000);
-    const late = await as("GET", downloadPath);
-    expect(late.status).toBe(410);
-    expect(late.json!.error!.code).toBe("identity.export_expired");
-  });
-
-  await step(
-    "deletion needs the typed email; open penalties keep the account closing",
-    async () => {
-      const fresh = (await as("POST", "/export")).json!.data.downloadUrl as string;
-      downloadPath = new URL(fresh).pathname;
-      expect((await as("GET", downloadPath)).status).toBe(200);
-
-      const unconfirmed = await as("POST", "/account/deletion", { confirmation: "delete" });
-      expect(unconfirmed.status).toBe(400);
-      expect(unconfirmed.json!.error!.code).toBe("identity.deletion_not_confirmed");
-      expect(world.types()).not.toContain("user.closing");
-
-      const deleted = await as("POST", "/account/deletion", { confirmation: EMAIL });
-      expect(deleted.status).toBe(200);
-      expect(deleted.json!.data).toEqual({ state: "closing", exportOffered: true });
-      expect(world.ofType("user.closing")).toHaveLength(1);
-      expect(world.ofType("user.closing")[0]!.payload).toMatchObject({
-        reason: "deletion_requested",
-      });
-      expect((await as("GET", downloadPath)).status).toBe(404);
-      expect((await as("GET", "/consents")).json!.data.consents).toEqual([]);
-      expect((await as("GET", "/secrets")).json!.data).toEqual([]);
-
-      // The suspended penalty is still open, so the housekeeping job keeps the account closing.
-      const job = await as("POST", "/jobs/closing");
-      expect(job.json!.data).toEqual({ closed: 0 });
-      expect(world.types()).not.toContain("user.closed");
-      // Asking again is safe.
-      expect((await as("POST", "/account/deletion", {})).json!.data.state).toBe("closing");
-    },
-  );
-
-  await step("an account with no open penalty is closed at once", async () => {
-    const other = await world.createAccount(OTHER_EMAIL);
-    const res = await world.call("identity", other, "POST", "/account/deletion", {
-      confirmation: OTHER_EMAIL.toUpperCase(),
-    });
-    expect(res.status).toBe(200);
-    expect(res.json!.data).toEqual({ state: "closed", exportOffered: true });
-    const closed = world.ofType("user.closed");
-    expect(closed).toHaveLength(1);
-    expect(closed[0]!.userId).toBe(other);
-    // A closed account cannot be deleted again.
-    const again = await world.call("identity", other, "POST", "/account/deletion", {
-      confirmation: OTHER_EMAIL,
-    });
-    expect(again.status).toBe(409);
+  await step("an account that never finished setup is restored to onboarding", async () => {
+    await world.admin("POST", "/admin/allowlist", { email: OTHER_EMAIL });
+    const first = await signIn(OTHER_EMAIL);
+    expect(first.json!.data.user.state).toBe("onboarding");
+    await world.admin("DELETE", `/admin/allowlist/${OTHER_EMAIL}`);
+    expect((await signIn(OTHER_EMAIL)).status).toBe(403);
+    await world.admin("POST", "/admin/allowlist", { email: OTHER_EMAIL });
+    expect((await signIn(OTHER_EMAIL)).json!.data.user.state).toBe("onboarding");
   });
 });
