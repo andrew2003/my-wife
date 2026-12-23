@@ -520,4 +520,54 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
     });
     await second.stop();
   });
+
+  it("enforces identity's own admin settings in a process started after the change", async () => {
+    const config = loadConfig({ SESSION_SECRET: "s".repeat(32), LOG_LEVEL: "silent" });
+    const admin = { "x-user-id": "admin-1", "x-user-role": "admin", "x-session-fresh": "true" };
+    const first = createApp(config, { ...createPersistentStores(handle.db) });
+    for (const [key, value] of [
+      ["identity.max_users", 1],
+      ["identity.session_ttl_days", 2],
+      ["admin.fresh_session_minutes", 5],
+    ] as const) {
+      const put = await first.inject({
+        method: "PUT",
+        url: "/settings",
+        headers: admin,
+        payload: { key, value },
+      });
+      expect(put.statusCode).toBe(200);
+    }
+    await first.close();
+
+    let at = new Date("2026-01-01T00:00:00.000Z");
+    const app = createApp(config, {
+      ...createPersistentStores(handle.db),
+      now: () => at,
+      bootstrapAdminEmail: "root@x.com",
+      googleVerifier: async (email) => ({ email }),
+    });
+    const signedIn = await app.inject({
+      method: "POST",
+      url: "/auth/google",
+      payload: { idToken: "root@x.com" },
+    });
+    expect(signedIn.json().data.expiresAt).toBe("2026-01-03T00:00:00.000Z");
+    // The first admin's entry already fills the list.
+    const added = await app.inject({
+      method: "POST",
+      url: "/admin/allowlist",
+      headers: admin,
+      payload: { email: "d@example.org" },
+    });
+    expect(added.json().error.code).toBe("identity.user_limit_reached");
+    at = new Date("2026-01-01T00:06:00.000Z");
+    const verified = await app.inject({
+      method: "POST",
+      url: "/sessions/verify",
+      payload: { token: signedIn.json().data.sessionToken },
+    });
+    expect(verified.json().data.fresh).toBe(false);
+    await app.close();
+  });
 });
