@@ -1531,6 +1531,34 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     };
   };
 
+  // The follow-ups below run after the audited change is committed, so one can fail on its own.
+  // Repeating the request finishes it, without a second audit entry.
+
+  /** Restores the suspended account of a listed address; false when there is nothing to restore. */
+  async function reactivateAccount(email: string): Promise<boolean> {
+    const account = await store.findUserByEmail(email);
+    if (account?.state !== "suspended") return false;
+    // Active, or onboarding when setup was never finished.
+    await store.saveUser({
+      ...account,
+      state: account.activatedEventAt ? "active" : "onboarding",
+    });
+    return true;
+  }
+
+  /** Suspends the account and ends its sessions; false when there is nothing left to do. */
+  async function suspendAccount(email: string): Promise<boolean> {
+    const account = await store.findUserByEmail(email);
+    if (!account) return false;
+    const suspend = account.state !== "suspended";
+    if (suspend) await store.saveUser({ ...account, state: "suspended" });
+    const live = (await store.listSessions(account.id)).filter((s) => !s.revokedAt);
+    for (const s of live) await store.revokeSession(s.id, now().toISOString());
+    if (!suspend && live.length === 0) return false;
+    await emit("user.suspended", account.id, {});
+    return true;
+  }
+
   app.get("/admin/allowlist", async (req, reply) => {
     if (!adminId(req.headers)) return fail(reply, 403, "identity.forbidden");
     const all = await store.listAllowlist();
@@ -1549,7 +1577,10 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     if (!body.success) return fail(reply, 400, "identity.invalid_email");
     const email = body.data.email;
     const listed = await store.findAllowlistEntry(email);
-    if (listed) return { ok: true, data: { entry: await entryView(listed) } };
+    if (listed) {
+      if (await reactivateAccount(email)) await emit("allowlist.added", admin, { email });
+      return { ok: true, data: { entry: await entryView(listed) } };
+    }
     if ((await store.countAllowlist()) >= setting("identity.max_users"))
       return fail(reply, 403, "identity.user_limit_reached");
     const entry: AllowlistEntryRecord = { email, addedBy: admin, addedAt: now().toISOString() };
@@ -1558,15 +1589,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       const winner = await store.findAllowlistEntry(email);
       return { ok: true, data: { entry: winner ? await entryView(winner) : null } };
     }
-    // Adding an address again restores a suspended account: active, or onboarding when setup
-    // was never finished.
-    const account = await store.findUserByEmail(email);
-    if (account?.state === "suspended") {
-      await store.saveUser({
-        ...account,
-        state: account.activatedEventAt ? "active" : "onboarding",
-      });
-    }
+    // Adding an address again restores a suspended account.
+    await reactivateAccount(email);
     await emit("allowlist.added", admin, { email });
     return reply.code(201).send({ ok: true, data: { entry: await entryView(entry) } });
   });
@@ -1579,16 +1603,10 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       .toLowerCase();
     if (bootstrap && email === bootstrap) return fail(reply, 409, "identity.first_admin_protected");
     const removed = adminChange(admin, "allowlist.removed", email, { email }, null);
-    if (!(await store.deleteAllowlistEntry(email, removed)))
-      return fail(reply, 404, "identity.allowlist_entry_not_found");
+    const deleted = await store.deleteAllowlistEntry(email, removed);
     // Removing an address suspends its account in any state and ends its sessions.
-    const account = await store.findUserByEmail(email);
-    if (account && account.state !== "suspended") {
-      await store.saveUser({ ...account, state: "suspended" });
-      for (const s of await store.listSessions(account.id))
-        if (!s.revokedAt) await store.revokeSession(s.id, now().toISOString());
-      await emit("user.suspended", account.id, {});
-    }
+    const suspended = await suspendAccount(email);
+    if (!deleted && !suspended) return fail(reply, 404, "identity.allowlist_entry_not_found");
     await emit("allowlist.removed", admin, { email });
     return { ok: true, data: { entry: { email } } };
   });

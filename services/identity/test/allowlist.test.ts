@@ -343,3 +343,83 @@ describe("admin allowlist audit and privacy", () => {
     ]);
   });
 });
+
+describe("retrying a follow-up that failed after the audited change", () => {
+  const EMAIL = "a@gmail.com";
+
+  /** A signed-in account, plus a switch that makes one store call fail. */
+  async function signedIn() {
+    const t = setup();
+    await t.add(EMAIL);
+    const token: string = (await t.signIn(EMAIL)).json().data.sessionToken;
+    const breakOnce = (method: "saveUser" | "revokeSession" | "listSessions") => {
+      const real = t.store[method];
+      t.store[method] = async () => {
+        t.store[method] = real as never;
+        throw new Error("database unavailable");
+      };
+    };
+    const account = async () => (await t.store.findUserByEmail(EMAIL))!;
+    const liveSessions = async () =>
+      (await t.store.listSessions((await account()).id)).filter((s) => !s.revokedAt);
+    const actions = async () => {
+      const res = await t.app.inject({ method: "GET", url: "/admin/audit", headers: ADMIN });
+      return res.json().data.entries.map((e: { action: string }) => e.action);
+    };
+    const verify = () =>
+      t.app.inject({ method: "POST", url: "/sessions/verify", payload: { token } });
+    t.events.length = 0;
+    return { ...t, breakOnce, account, liveSessions, actions, verify };
+  }
+
+  it.each(["saveUser", "listSessions", "revokeSession"] as const)(
+    "a retried removal suspends and signs out after %s failed",
+    async (method) => {
+      const t = await signedIn();
+      t.breakOnce(method);
+      expect((await t.remove(EMAIL)).statusCode).toBe(500);
+      const retry = await t.remove(EMAIL);
+      expect(retry.statusCode).toBe(200);
+      expect(retry.json().data.entry).toEqual({ email: EMAIL });
+      expect((await t.account()).state).toBe("suspended");
+      expect(await t.liveSessions()).toEqual([]);
+      expect((await t.verify()).statusCode).toBe(401);
+      expect(t.types("user.suspended")).toHaveLength(1);
+      expect(t.types("allowlist.removed")).toHaveLength(1);
+      expect(await t.actions()).toEqual(["allowlist.removed", "allowlist.added"]);
+      // Nothing is left to finish, so a further attempt finds no entry.
+      expect((await t.remove(EMAIL)).statusCode).toBe(404);
+      expect(t.types("user.suspended")).toHaveLength(1);
+    },
+  );
+
+  it("adding the address again reactivates after the reactivation failed", async () => {
+    const t = await signedIn();
+    await t.remove(EMAIL);
+    t.events.length = 0;
+    t.breakOnce("saveUser");
+    expect((await t.add(EMAIL)).statusCode).toBe(500);
+    const retry = await t.add(EMAIL);
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json().data.entry).toMatchObject({ email: EMAIL, state: "onboarding" });
+    expect((await t.signIn(EMAIL)).statusCode).toBe(200);
+    expect(t.types("allowlist.added")).toHaveLength(1);
+    expect(await t.actions()).toEqual(["allowlist.added", "allowlist.removed", "allowlist.added"]);
+    await t.add(EMAIL);
+    expect(t.types("allowlist.added")).toHaveLength(1);
+  });
+
+  it("restores a finished account to active on the retried add", async () => {
+    const t = await signedIn();
+    await t.store.saveUser({
+      ...(await t.account()),
+      state: "active",
+      activatedEventAt: NOW.toISOString(),
+    });
+    await t.remove(EMAIL);
+    t.breakOnce("saveUser");
+    await t.add(EMAIL);
+    await t.add(EMAIL);
+    expect((await t.account()).state).toBe("active");
+  });
+});
