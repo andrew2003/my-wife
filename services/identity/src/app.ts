@@ -146,7 +146,7 @@ export type IdentityDeps = ServiceDeps & {
   signedTerms?: (userId: string, cycleId: string) => Promise<SignedCycleTerms | null>;
   /** Time is a parameter so tests can simulate it. */
   now?: () => Date;
-  /** Overrides of admin settings; defaults come from the contracts registry. */
+  /** Start-up values of identity's admin settings; a value the admin stored wins over them. */
   settings?: Partial<Record<SettingKey, number>>;
   /** Verifies a Google ID token and returns the verified email, or null. */
   googleVerifier?: (idToken: string) => Promise<{ email: string } | null>;
@@ -166,6 +166,13 @@ export type IdentityDeps = ServiceDeps & {
 const SECRET_KINDS = ["llm_key", "google_token"] as const;
 
 const DAY = 86_400_000;
+
+/** No session expires later than this; a huge stored lifetime must not break sign-in. */
+const LATEST_SESSION_EXPIRY = Date.parse("9999-12-31T00:00:00.000Z");
+
+/** The admin settings identity enforces itself. */
+type OwnSettingKey =
+  "identity.max_users" | "identity.session_ttl_days" | "admin.fresh_session_minutes";
 
 type TermSources = {
   context: RuleContext;
@@ -191,8 +198,27 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
   const store = deps.store ?? createMemoryStore();
   const senderMap = deps.senderMapStore ?? createSenderMapStore();
   const now = deps.now ?? (() => new Date());
-  const setting = (key: SettingKey): number =>
+  const fallbackSetting = (key: OwnSettingKey): number =>
     deps.settings?.[key] ?? (SETTINGS[key].default as number);
+  /**
+   * The value the admin stored for the platform, read on every use so a change applies at once.
+   * A missing or invalid value gives the default; null means the store could not be read.
+   */
+  async function storedSetting(key: OwnSettingKey): Promise<number | null> {
+    try {
+      const stored = (await store.getSettingOverrides(PLATFORM_SETTINGS_ID))[key];
+      const checked = validateSettingValue(key, stored);
+      return checked.success ? (checked.data as number) : fallbackSetting(key);
+    } catch (err) {
+      app.log.error(
+        { key, errorName: err instanceof Error ? err.name : "unknown" },
+        "admin setting unavailable",
+      );
+      return null;
+    }
+  }
+  const setting = async (key: OwnSettingKey): Promise<number> =>
+    (await storedSetting(key)) ?? fallbackSetting(key);
   const bootstrap = deps.bootstrapAdminEmail?.toLowerCase();
 
   const publicUser = (u: UserRecord) => ({
@@ -347,7 +373,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
   }
 
   async function session(user: UserRecord) {
-    const exp = new Date(now().getTime() + setting("identity.session_ttl_days") * DAY);
+    const ttl = (await setting("identity.session_ttl_days")) * DAY;
+    const exp = new Date(Math.min(now().getTime() + ttl, LATEST_SESSION_EXPIRY));
     const id = randomUUID();
     await store.saveSession({
       id,
@@ -1405,6 +1432,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       !(await isAllowed(user.email))
     )
       return fail(reply, 401, "identity.invalid_session");
+    // Unreadable means stale: the default could be looser than the value the admin stored.
+    const freshMinutes = await storedSetting("admin.fresh_session_minutes");
     return {
       ok: true,
       data: {
@@ -1412,8 +1441,8 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
         expiresAt: new Date(payload.exp * 1000).toISOString(),
         // Admin screens need a sign-in within admin.fresh_session_minutes (spec 50 section 1).
         fresh:
-          now().getTime() - new Date(stored.createdAt).getTime() <=
-          setting("admin.fresh_session_minutes") * 60_000,
+          freshMinutes !== null &&
+          now().getTime() - new Date(stored.createdAt).getTime() <= freshMinutes * 60_000,
       },
     };
   });
@@ -1628,7 +1657,7 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       if (await reactivateAccount(email)) await emit("allowlist.added", admin, { email });
       return { ok: true, data: { entry: await entryView(listed) } };
     }
-    if ((await store.countAllowlist()) >= setting("identity.max_users"))
+    if ((await store.countAllowlist()) >= (await setting("identity.max_users")))
       return fail(reply, 403, "identity.user_limit_reached");
     // An account at an unlisted address was removed, perhaps only in part. Its old sessions end
     // before the address is listed, so a failure here leaves it unlisted.
