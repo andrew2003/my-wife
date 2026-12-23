@@ -1,5 +1,4 @@
 import {
-  SETTINGS,
   type CategoryCorrectionWeek,
   type OverLimitItem as OverLimitReadItem,
   type BudgetCategory,
@@ -8,10 +7,8 @@ import {
 } from "@my-wife/contracts";
 import { deductionOf } from "./deduction";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
-import { roundingFrom } from "./overview";
 import {
   detectOverspends,
-  percentFrom,
   weekRows,
   type LimitAdjustment,
   type NeedOverspendMode,
@@ -20,8 +17,7 @@ import {
   type WeekCloseOutcome,
 } from "./overspend";
 import { weekIndexIn, weekNumberIn } from "./cycle-week";
-import { timeZoneFrom } from "./onboarding";
-import { announceLateOverspends } from "./late-spend";
+import { announceLateOverspends, lateSpendOptions, recomputeCorrectedWeeks } from "./late-spend";
 
 export { deductionOf };
 
@@ -343,27 +339,19 @@ export function createTransactionReclassifier(deps: TransactionReclassifierDeps)
 
     const record = await deps.store.find(userId);
     if (!record) return "not_found";
-    const settings = (await deps.readSettings?.(userId)) ?? {};
-    const timeZone = timeZoneFrom(settings);
-    const week = weekIndexIn(record, new Date(changed.transaction.occurredAt), timeZone);
+    const options = lateSpendOptions((await deps.readSettings?.(userId)) ?? {});
+    const week = weekIndexIn(record, new Date(changed.transaction.occurredAt), options.timeZone);
     if (!record.closedWeeks.some((w) => w.cycleId === record.cycle.id && w.weekIndex >= week)) {
       return "reclassified";
     }
-    const mode = settings["penalty.need_overspend_mode"];
-    const weeks = recomputeClosedWeeks(record, week, {
-      roundingVnd: roundingFrom(settings),
-      needMode:
-        mode === "warn_only" || mode === "penalize"
-          ? mode
-          : SETTINGS["penalty.need_overspend_mode"].default,
-      deductionPercent: percentFrom(settings),
-      timeZone,
-    });
-    await deps.store.applyWeekRecompute(userId, record.cycle.id, weeks, at, {
-      transactionId,
-      fromCategoryId: changed.fromCategoryId,
-      toCategoryId: categoryId,
-    });
+    const categoryIds = new Set([changed.fromCategoryId, categoryId]);
+    await deps.store.applyWeekRecompute(
+      userId,
+      record.cycle.id,
+      (current) => recomputeCorrectedWeeks(current, categoryIds, week, transactionId, options, at),
+      at,
+      { transactionId, fromCategoryId: changed.fromCategoryId, toCategoryId: categoryId },
+    );
     // Unannounced overspends only: an unchanged excess keeps its flag, so a repeat sends nothing.
     if (deps.publish) {
       await announceLateOverspends(

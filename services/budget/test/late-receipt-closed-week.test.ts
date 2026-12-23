@@ -18,7 +18,7 @@ const IN_WEEK1 = "2026-03-04T05:00:00.000Z";
 const IN_WEEK3 = "2026-03-17T05:00:00.000Z";
 
 /** A running cycle of four weeks; `first` allows 50,000 VND a week, `second` is roomy. */
-async function setup() {
+async function setup(o: { fundVnd?: number; settings?: Record<string, number> } = {}) {
   const userId = "u1";
   let n = 0;
   const store = new MemorySampleBudgetStore();
@@ -51,6 +51,9 @@ async function setup() {
   const second = variable[1]!;
   first.cycleLimitVnd = 200_000;
   second.cycleLimitVnd = 8_000_000;
+  const contingency = record.categories.find((c) => c.shortCode === "DP")!;
+  contingency.cycleLimitVnd = o.fundVnd ?? 500_000;
+  const settings = async () => o.settings ?? {};
   const spending = record.accounts.find((a) => a.kind === "spending")!;
   const published: EventEnvelope[] = [];
   const bus = { down: false };
@@ -62,7 +65,7 @@ async function setup() {
       if (bus.down) throw new Error("bus down");
       published.push(e);
     },
-    readSettings: async () => ({}),
+    readSettings: settings,
     isReceiptRejected: async () => false,
   });
   await app.ready();
@@ -82,7 +85,7 @@ async function setup() {
     store,
     now: () => NOW,
     publish: () => undefined,
-    readSettings: async () => ({}),
+    readSettings: settings,
   });
 
   return {
@@ -144,6 +147,24 @@ async function setup() {
         .map((e) => e.payload as { weekIndex: number; excessVnd: number })
         .map((p) => [p.weekIndex, p.excessVnd]),
     recomputes: () => record.audit.filter((a) => a.action === "overspend_recomputed"),
+    async claim(categoryId: string, weekIndex: number) {
+      const res = await post("/budget/exceptions", { categoryId, weekIndex });
+      expect(res.statusCode).toBe(201);
+    },
+    async correct(ref: string, categoryId: string) {
+      const txn = record.transactions.find((t) => t.bankTransactionRef === ref)!;
+      const res = await post(`/budget/transactions/${txn.id}/category`, { categoryId });
+      expect(res.statusCode).toBe(200);
+    },
+    funded: () =>
+      record.exceptionClaims
+        .filter((c) => c.categoryId === first.id)
+        .map((c) => [c.weekIndex, c.state, c.fundedVnd]),
+    used: () =>
+      published
+        .filter((e) => e.type === "exception.used")
+        .map((e) => e.payload as { weekIndex: number; excessVnd: number })
+        .map((p) => [p.weekIndex, p.excessVnd]),
   };
 }
 
@@ -232,6 +253,135 @@ describe("a late coded receipt in the running cycle", () => {
     expect(s.record.transactions).toHaveLength(1);
     expect(s.detected()).toEqual([[1, 30_000]]);
     expect(s.recomputes()).toHaveLength(1);
+  });
+});
+
+describe("a late coded receipt with a claimed exception", () => {
+  it("funds the added excess of a released claim instead of penalising it", async () => {
+    const s = await setup();
+    await s.claim(s.first.id, 1);
+    await s.closeWeeks(2);
+    expect(s.funded()).toEqual([[1, "released", 0]]);
+    await s.receipt("late", 80_000, IN_WEEK1);
+
+    expect(s.funded()).toEqual([[1, "applied", 30_000]]);
+    expect(s.overspends()).toEqual([]);
+    expect(s.deductions()).toEqual([]);
+    expect(s.detected()).toEqual([]);
+    expect(s.used()).toEqual([[1, 30_000]]);
+  });
+});
+
+// Weekly limit of `first` is 50,000 VND. `earlierVnd` is booked to it before the close; `movedVnd`
+// is booked to `second` before the close and corrected into `first` after it.
+const CORRECTIONS = [
+  {
+    name: "funds the whole added excess of a released claim",
+    claim: true,
+    fundVnd: 500_000,
+    earlierVnd: 0,
+    movedVnd: 80_000,
+    funded: [[1, "applied", 30_000]],
+    overspends: [],
+    deductions: [],
+    detected: [],
+    used: [[1, 30_000]],
+  },
+  {
+    name: "penalises only what the contingency fund cannot cover",
+    claim: true,
+    fundVnd: 10_000,
+    earlierVnd: 0,
+    movedVnd: 80_000,
+    funded: [[1, "applied", 10_000]],
+    overspends: [[1, 20_000]],
+    deductions: [[2, 20_000]],
+    detected: [[1, 20_000]],
+    used: [[1, 10_000]],
+  },
+  {
+    name: "adds to a claim already applied at the close",
+    claim: true,
+    fundVnd: 500_000,
+    earlierVnd: 70_000,
+    movedVnd: 40_000,
+    funded: [[1, "applied", 60_000]],
+    overspends: [],
+    deductions: [],
+    detected: [],
+    used: [[1, 60_000]],
+  },
+  {
+    name: "penalises the whole excess without a claim",
+    claim: false,
+    fundVnd: 500_000,
+    earlierVnd: 0,
+    movedVnd: 80_000,
+    funded: [],
+    overspends: [[1, 30_000]],
+    deductions: [[2, 30_000]],
+    detected: [[1, 30_000]],
+    used: [],
+  },
+];
+
+describe("a category correction with a claimed exception", () => {
+  it.each(CORRECTIONS)("$name", async (c) => {
+    const s = await setup({ fundVnd: c.fundVnd });
+    if (c.claim) await s.claim(s.first.id, 1);
+    if (c.earlierVnd) await s.receipt("early", c.earlierVnd, IN_WEEK1);
+    await s.receipt("moved", c.movedVnd, IN_WEEK1, { memo: s.second.shortCode });
+    await s.closeWeeks(2);
+    await s.correct("moved", s.first.id);
+
+    expect(s.funded()).toEqual(c.funded);
+    expect(s.overspends().filter(([, vnd]) => vnd! > 0)).toEqual(c.overspends);
+    expect(s.deductions()).toEqual(c.deductions);
+    expect(s.detected()).toEqual(c.detected);
+    // The close itself publishes through another handler; only the correction is seen here.
+    expect(s.used()).toEqual(c.used);
+  });
+
+  it("does not take a released claim past the cycle's quota", async () => {
+    const s = await setup({ settings: { "budget.exceptions_per_cycle": 1 } });
+    await s.claim(s.first.id, 1);
+    await s.receipt("moved", 80_000, IN_WEEK1, { memo: s.second.shortCode });
+    await s.closeWeeks(2);
+    await s.claim(s.second.id, 3);
+    await s.correct("moved", s.first.id);
+
+    expect(s.funded()).toEqual([[1, "released", 0]]);
+    expect(s.overspends()).toEqual([[1, 30_000]]);
+  });
+
+  it("funds a claimed later week whose excess the correction raises through its limit", async () => {
+    const s = await setup();
+    await s.claim(s.first.id, 2);
+    await s.receipt("week2", 50_000, "2026-03-11T05:00:00.000Z");
+    await s.receipt("moved", 80_000, IN_WEEK1, { memo: s.second.shortCode });
+    await s.closeWeeks(2);
+    await s.correct("moved", s.first.id);
+
+    expect(s.funded()).toEqual([[2, "applied", 30_000]]);
+    expect(s.overspends()).toEqual([[1, 30_000]]);
+    expect(s.deductions()).toEqual([[2, 30_000]]);
+  });
+
+  it("funds once when the correction is repeated or undone and made again", async () => {
+    const s = await setup();
+    await s.claim(s.first.id, 1);
+    await s.receipt("moved", 80_000, IN_WEEK1, { memo: s.second.shortCode });
+    await s.closeWeeks(2);
+    await s.correct("moved", s.first.id);
+    await s.correct("moved", s.first.id);
+    await s.correct("moved", s.second.id);
+    await s.correct("moved", s.first.id);
+
+    expect(s.funded()).toEqual([[1, "applied", 30_000]]);
+    expect(s.overspends().filter(([, vnd]) => vnd! > 0)).toEqual([]);
+    expect(
+      s.record.audit.filter((a) => a.action === "exception_used").map((a) => a.detail),
+    ).toEqual([expect.objectContaining({ weekIndex: 1, addedVnd: 30_000, fundedVnd: 30_000 })]);
   });
 });
 
