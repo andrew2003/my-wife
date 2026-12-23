@@ -12,6 +12,7 @@ export { createMemoryPlanStore, type PlanStore } from "./plan";
 export { createMemoryLedgerStore, type LedgerStore } from "./review";
 export { createMemoryRoutineStore, type RoutineStore } from "./routines";
 export { createMemorySessionStore, type SessionStore } from "./sessions";
+export { startScheduledJobs } from "./scheduler";
 export { createSettingsReader } from "./settings";
 export { createTimetableRows, type TimetableRows } from "./timetable-rows";
 export { createMemoryWakeStore, type WakeStore } from "./wake";

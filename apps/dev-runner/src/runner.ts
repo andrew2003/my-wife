@@ -169,6 +169,8 @@ export type Runner = {
   runUrgentJob(now: Date): Promise<void>;
   /** The three monitoring jobs, for the real-time timers of `main.ts`. */
   monitorJobs: MonitorJobs;
+  /** The schedule service and its jobs, for `startScheduledJobs` in `main.ts`. */
+  scheduleJobs: ScheduleApp;
   stop(): Promise<void>;
 };
 
@@ -750,6 +752,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
   return {
     urls,
     monitorJobs: monitoring,
+    scheduleJobs: scheduleApp!,
     publish: deliver,
     runTrialJob: async (now) => {
       await trialJob?.(now);

@@ -1,6 +1,6 @@
 /**
- * The timers of the deployed service. `main.ts` is the only caller: the dev runner and the tests
- * drive the jobs themselves with their own clock, so `createApp` never starts one.
+ * The timers of the service, started by its `main.ts` and by the one of the dev runner, each with
+ * its own clock. `createApp` never starts one, so tests drive the jobs themselves.
  */
 import type { FastifyInstance } from "fastify";
 
