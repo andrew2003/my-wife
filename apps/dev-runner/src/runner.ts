@@ -476,7 +476,6 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
                 collectActionItems: {
                   rulesUrl: () => urls.rules,
                   budgetUrl: () => urls.budget,
-                  identityUrl: () => urls.identity,
                   aiUrl: () => urls.ai,
                   ingestUrl: () => urls.ingest,
                 },

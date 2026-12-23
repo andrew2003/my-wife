@@ -160,7 +160,8 @@ export interface DispatcherDeps {
   deliver: (userId: string, message: OutboundMessage) => Promise<"telegram" | "discord" | void>;
   /** Sends one digest message that batches the held items. */
   deliverDigest: (userId: string, items: InboxEntry[], kind: DigestKind) => Promise<void>;
-  publish: (event: DispatchEvent) => Promise<void>;
+  /** `error` is what failed the last try of `notify.delivery_failed`; not part of the event. */
+  publish: (event: DispatchEvent, error?: unknown) => Promise<void>;
   /** Runs the action-item digest rule when a digest time arrives (once per digest run). */
   runActionItemDigest?: (userId: string) => Promise<unknown>;
   /** Called after a message reached the chat channel, for example to stamp an action item. */
@@ -244,11 +245,13 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     const settings = await deps.settings.get(userId);
     const maxRetries = settings.deliveryRetries ?? SETTINGS["notify.delivery_retries"].default;
     let delivered = false;
+    let failure: unknown;
     try {
       const channel = await deps.deliver(userId, message);
       delivered = true;
       if (channel) await deps.inbox.patch(userId, message.id, { delivery: channel });
-    } catch {
+    } catch (err) {
+      failure = err;
       // Chat delivery failed: the inbox entry keeps the message visible.
     }
     if (delivered) {
@@ -269,14 +272,17 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       return;
     }
     retries.delete(message.id);
-    await deps.publish({
-      name: "notify.delivery_failed",
-      payload: notifyEvents["notify.delivery_failed"].parse({
-        messageId: message.id,
-        channel: settings.channel ?? SETTINGS["notify.channel"].default,
-        attempts,
-      }),
-    });
+    await deps.publish(
+      {
+        name: "notify.delivery_failed",
+        payload: notifyEvents["notify.delivery_failed"].parse({
+          messageId: message.id,
+          channel: settings.channel ?? SETTINGS["notify.channel"].default,
+          attempts,
+        }),
+      },
+      failure,
+    );
   }
 
   const dispatcher: Dispatcher = {

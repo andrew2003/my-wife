@@ -12,6 +12,7 @@ import {
   type OutboundMessage,
 } from "@my-wife/contracts";
 import { randomUUID } from "node:crypto";
+import { ChatDeliveryError } from "../action-items/chat-health";
 import {
   createDispatcher,
   type DispatchEvent,
@@ -38,8 +39,8 @@ export interface ScheduleNoticeDeps {
   /** Sends to the linked chat, if any (false without one); throws when the chat refuses. */
   deliver: (userId: string, message: OutboundMessage) => Promise<unknown>;
   publish?: (event: EventEnvelope) => Promise<void>;
-  /** A message used up its tries: the fact behind `notify.delivery_failed`. */
-  onDeliveryFailed?: (userId: string) => Promise<void>;
+  /** The chat refused a message with no tries left. */
+  onChatRefused?: (userId: string) => Promise<void>;
   log: { warn(obj: object, msg: string): void };
 }
 
@@ -93,8 +94,13 @@ export function createScheduleNotices(deps: ScheduleNoticeDeps): ScheduleNotices
   /** The user of each message still on its way; `notify.delivery_failed` is addressed to them. */
   const owners = new Map<string, string>();
 
-  const publishFor = async (userId: string, { name, payload }: DispatchEvent): Promise<void> => {
-    if (name === "notify.delivery_failed") await deps.onDeliveryFailed?.(userId);
+  const publishFor = async (
+    userId: string,
+    { name, payload }: DispatchEvent,
+    error?: unknown,
+  ): Promise<void> => {
+    // A delivery also fails when, say, the message list cannot be written; that is not the chat.
+    if (error instanceof ChatDeliveryError) await deps.onChatRefused?.(userId);
     await deps.publish?.({
       id: randomUUID(),
       type: name,
@@ -161,11 +167,11 @@ export function createScheduleNotices(deps: ScheduleNoticeDeps): ScheduleNotices
     },
     // Held messages are sent by the held digest below, from their own store.
     deliverDigest: async () => {},
-    publish: async (event) => {
+    publish: async (event, error) => {
       const { messageId } = event.payload as { messageId: string };
       const userId = owners.get(messageId);
       owners.delete(messageId);
-      if (userId) await publishFor(userId, event);
+      if (userId) await publishFor(userId, event, error);
     },
     onDelivered: async (_userId, message) => void owners.delete(message.id),
   });

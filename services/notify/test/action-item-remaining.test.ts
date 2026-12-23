@@ -1,11 +1,9 @@
-/** The action item kinds read from identity, budget, ai and ingest, and the failing chat (#1411). */
-import { readFileSync } from "node:fs";
+/** The action item kinds read from budget, ai and ingest, and the failing chat (#1411). */
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
   ActionItemsResponseSchema,
   EVENT_SCHEMA_VERSION,
-  SETTINGS,
   type ActionItemView,
   type EventEnvelope,
 } from "@my-wife/contracts";
@@ -13,21 +11,14 @@ import { SimClock } from "@my-wife/test-kit";
 import { createApp } from "../src/app";
 import { createActionItemService } from "../src/action-items/action-item-service";
 import { createActionItemDigestTick } from "../src/action-items/digest-tick";
-import { SETUP_ANSWER_KEYS } from "../src/action-items/setup-items";
 import type { TelegramBotService } from "../src/channels/telegram-bots";
-import type { DispatchSettings } from "../src/dispatch/dispatcher";
+import { InMemoryInbox, type DispatchSettings } from "../src/dispatch/dispatcher";
 import { renderMessage } from "../src/i18n";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const USER = "u1";
 // Monday of week 4, 12:00 in Ho Chi Minh City.
 const NOW = "2026-11-23T05:00:00.000Z";
-
-const defaults = () =>
-  Object.fromEntries(SETUP_ANSWER_KEYS.map((key) => [key, SETTINGS[key].default])) as Record<
-    string,
-    unknown
-  >;
 
 const cycleOf = (over: Record<string, unknown>) => ({
   id: "c1",
@@ -64,9 +55,6 @@ const mailSetting = (over: Record<string, unknown> = {}) => ({
 function setup() {
   const clock = new SimClock(NOW);
   const state = {
-    accounts: [USER],
-    stepSkipped: false,
-    values: defaults(),
     cycle: cycleOf({}),
     weekIndex: 1,
     signedAt: undefined as string | undefined,
@@ -78,19 +66,22 @@ function setup() {
     failing: false,
     linked: true,
     sent: [] as string[],
+    listBroken: false,
   };
+  const inbox = new InMemoryInbox();
+  for (const method of ["patch", "markDigested"] as const) {
+    const real = inbox[method].bind(inbox) as (...args: unknown[]) => Promise<void>;
+    inbox[method] = async (...args: unknown[]) => {
+      if (state.listBroken) throw new Error("message list is down");
+      await real(...args);
+    };
+  }
   const answer = (data: unknown) => Response.json({ ok: true, data });
   const fetchFake = (async (input: string | URL | Request) => {
     const url = new URL(String(input));
     const path = url.pathname;
     if (state.down.has(path)) return new Response("{}", { status: 503 });
     switch (path) {
-      case "/internal/users":
-        return answer({ userIds: state.accounts });
-      case "/onboarding/steps/qa_templates":
-        return answer({ step: "qa_templates", completed: true, skipped: state.stepSkipped });
-      case "/settings":
-        return answer({ values: state.values });
       case "/budget/overview":
         return answer({
           cycle: state.cycle,
@@ -171,13 +162,13 @@ function setup() {
   } as unknown as TelegramBotService;
   const app = createApp(config, {
     actionItems,
+    inbox,
     telegramBots: bots,
     now: () => clock.now(),
     dispatchSettings: { get: async () => dispatch },
     collectActionItems: {
       rulesUrl: () => "http://rules",
       budgetUrl: () => "http://budget",
-      identityUrl: () => "http://identity",
       aiUrl: () => "http://ai",
       ingestUrl: () => "http://ingest",
       fetch: fetchFake,
@@ -191,7 +182,7 @@ function setup() {
     return body.data.items;
   };
   const of = async (kind: string) => (await todo()).filter((i) => i.kind === kind);
-  return { clock, state, app, actionItems, todo, of };
+  return { clock, state, app, actionItems, inbox, todo, of };
 }
 
 const envelope = (id: string, type: string, payload: unknown): EventEnvelope =>
@@ -223,56 +214,6 @@ const lunch = (id: string) =>
   });
 
 const text = (item: ActionItemView) => renderMessage(item.title, "en");
-
-describe("setup_incomplete", () => {
-  it("lists skipped setup questions until one answer holds a user value", async () => {
-    const { state, of } = setup();
-    state.stepSkipped = true;
-    const items = await of("setup_incomplete");
-    expect(items).toMatchObject([
-      {
-        ownerService: "identity",
-        ref: "setup-questions",
-        title: { key: "identity.action.setup_questions", params: {} },
-        urgent: false,
-        dueAt: null,
-        link: "/routines",
-      },
-    ]);
-    expect(text(items[0]!)).not.toBe(items[0]!.title.key);
-    state.values["routine.wake.time"] = "05:45";
-    expect(await of("setup_incomplete")).toEqual([]);
-  });
-
-  it("is absent when the step was not skipped or the account is not active", async () => {
-    const { state, of } = setup();
-    expect(await of("setup_incomplete")).toEqual([]);
-    state.stepSkipped = true;
-    state.accounts = [];
-    expect(await of("setup_incomplete")).toEqual([]);
-  });
-
-  it.each([
-    ["/onboarding/steps/qa_templates", { stepSkipped: false }],
-    ["/settings", { values: { ...defaults(), "budget.cycle_weeks": 5 } }],
-    ["/internal/users", { accounts: [] as string[] }],
-  ])("keeps the list when %s cannot be read", async (path, resolved) => {
-    const { state, of } = setup();
-    state.stepSkipped = true;
-    await of("setup_incomplete");
-    state.down.add(path);
-    Object.assign(state, resolved);
-    expect(await of("setup_incomplete")).toHaveLength(1);
-    state.down.clear();
-    expect(await of("setup_incomplete")).toEqual([]);
-  });
-
-  it("knows the same setup answer settings as identity", () => {
-    const source = readFileSync(new URL("../../identity/src/app.ts", import.meta.url), "utf8");
-    const list = /const SETUP_ANSWER_KEYS[^=]*=\s*\[([^\]]*)\]/.exec(source)?.[1] ?? "";
-    expect([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1])).toEqual([...SETUP_ANSWER_KEYS]);
-  });
-});
 
 describe("commitment_unsigned", () => {
   it("opens in the last budget week and goes when the next cycle is signed", async () => {
@@ -459,6 +400,30 @@ describe("channel_unhealthy: the chat bot", () => {
     await clock.advanceBy(10 * 60_000);
     await app.runNoticeRetries();
     expect(await of("channel_unhealthy")).toMatchObject([chatItem]);
+  });
+
+  it("does not open when a taken notice cannot be marked in the message list", async () => {
+    const { clock, state, app, of } = setup();
+    state.listBroken = true;
+    await app.onScheduleNotice(lunch("r1"));
+    await clock.advanceBy(60_000);
+    await app.runNoticeRetries();
+    // Both tries reached the chat.
+    expect(state.sent).toHaveLength(2);
+    expect(await of("channel_unhealthy")).toEqual([]);
+  });
+
+  it("does not open when a sent held digest cannot be marked in the message list", async () => {
+    const { clock, state, app, of } = setup();
+    await clock.advanceBy(13 * 3_600_000);
+    await app.onScheduleNotice(lunch("r1"));
+    state.listBroken = true;
+    await clock.advanceBy(6.5 * 3_600_000);
+    await app.runNoticeRetries();
+    await clock.advanceBy(10 * 60_000);
+    await app.runNoticeRetries();
+    expect(state.sent.length).toBeGreaterThan(0);
+    expect(await of("channel_unhealthy")).toEqual([]);
   });
 
   it("opens when the action item digest is given up", async () => {

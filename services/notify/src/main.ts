@@ -79,7 +79,6 @@ const app = await createApp(config, {
   collectActionItems: {
     rulesUrl: () => process.env.RULES_URL ?? `http://localhost:${servicePort("rules")}`,
     budgetUrl: () => process.env.BUDGET_URL ?? `http://localhost:${servicePort("budget")}`,
-    identityUrl: () => process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
     aiUrl: () => process.env.AI_URL ?? `http://localhost:${servicePort("ai")}`,
     ingestUrl: () => process.env.INGEST_URL ?? `http://localhost:${servicePort("ingest")}`,
   },

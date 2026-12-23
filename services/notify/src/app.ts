@@ -356,7 +356,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     },
     deliver: deliverToChat,
     publish: deps.publish,
-    onDeliveryFailed: (userId) => chatHealth?.failed(userId) ?? Promise.resolve(),
+    onChatRefused: (userId) => chatHealth?.failed(userId) ?? Promise.resolve(),
     log: app.log,
   });
   app.decorate("onScheduleNotice", async (event: EventEnvelope) => notices.handle(event));

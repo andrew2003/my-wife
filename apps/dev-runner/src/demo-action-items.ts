@@ -83,7 +83,7 @@ export async function seedDemoActionItems(deps: DemoActionItemDeps): Promise<voi
     {
       kind: "setup_incomplete",
       ownerService: "identity",
-      ref: "setup-questions",
+      ref: "demo-setup-questions",
       title: { key: "identity.action.setup_questions", params: {} },
       openedAt: at(-12, 9),
       dueAt: null,

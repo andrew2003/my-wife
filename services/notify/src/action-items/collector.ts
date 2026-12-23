@@ -1,6 +1,6 @@
 /**
  * Collects the action items (spec 31 section 4) that no owner pushes to `PUT /action-items`:
- * those of `rules`, `budget`, `identity`, `ai` and `ingest` are read from their routes, and
+ * those of `rules`, `budget`, `ai` and `ingest` are read from their routes, and
  * `question_open` comes from the questions notify keeps itself. Every read is the complete current
  * set of one owner, so running it again changes nothing and a resolved fact simply drops out. The
  * item of a failing chat bot is kept by the deliveries (`chat-health`), not here.
@@ -17,7 +17,6 @@ import type { ActionItemService } from "./action-item-service";
 import { readBudgetItems } from "./budget-items";
 import { readBankMailItems, readLlmKeyItems } from "./channel-items";
 import { errorDetails } from "./error-details";
-import { readSetupItems } from "./setup-items";
 
 /** A read the To do screen waits for; a technical limit, not a user rule. */
 const READ_TIMEOUT_MS = 3_000;
@@ -27,7 +26,6 @@ export interface ActionItemSources {
   rulesUrl: () => string;
   budgetUrl: () => string;
   /** The items of an owner without a URL are not collected. */
-  identityUrl?: () => string;
   aiUrl?: () => string;
   ingestUrl?: () => string;
   fetch?: typeof fetch;
@@ -210,15 +208,6 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
 
   /** The owners read over an optional URL. */
   const optional = [
-    {
-      owner: "identity" as const,
-      url: deps.identityUrl,
-      read: (userId: string, base: string) =>
-        readSetupItems({
-          read: (path) => readFrom("identity", base, userId, path),
-          isActive: async () => (await readActiveUserIds(base, send)).includes(userId),
-        }),
-    },
     {
       owner: "ai" as const,
       url: deps.aiUrl,
