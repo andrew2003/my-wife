@@ -64,8 +64,10 @@ textarea {
   padding: 1rem;
   overflow-wrap: anywhere;
 }
-.admin-page section {
-  margin: 1.5rem 0;
+.admin-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
 .admin-form {
@@ -79,4 +81,8 @@ textarea {
 .admin-item {
   margin: 0.5rem 0;
   overflow-wrap: anywhere;
+}
+
+.admin-item .mw-button {
+  margin-inline-start: 0.5rem;
 }

@@ -6,6 +6,10 @@ export interface LockedRowProps {
   locked: boolean;
   onToggle: () => void;
   onDelete?: () => void;
+  /** Both buttons are unusable, while a change is being saved. */
+  disabled?: boolean;
+  /** The delete of this row is in flight. */
+  deleteLoading?: boolean;
   editLabel: string;
   lockLabel: string;
   deleteLabel: string;
@@ -21,6 +25,8 @@ export function LockedRow({
   locked,
   onToggle,
   onDelete,
+  disabled = false,
+  deleteLoading = false,
   editLabel,
   lockLabel,
   deleteLabel,
@@ -33,11 +39,21 @@ export function LockedRow({
         {children}
       </fieldset>
       <div className="mw-row-actions">
-        <Button aria-pressed={!locked} variant={locked ? "default" : "primary"} onClick={onToggle}>
+        <Button
+          aria-pressed={!locked}
+          variant={locked ? "default" : "primary"}
+          disabled={disabled}
+          onClick={onToggle}
+        >
           {locked ? editLabel : lockLabel}
         </Button>
         {onDelete ? (
-          <Button variant="danger" disabled={locked} onClick={onDelete}>
+          <Button
+            variant="danger"
+            disabled={locked || disabled}
+            loading={deleteLoading}
+            onClick={onDelete}
+          >
             {deleteLabel}
           </Button>
         ) : null}

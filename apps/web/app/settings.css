@@ -125,6 +125,72 @@
   cursor: pointer;
 }
 
+/* Admin: the menu entries are links; the allowlist follows the memory rows. */
+a.settings-menu-item {
+  text-decoration: none;
+}
+.allow-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.allow-field {
+  flex: 1 1 280px;
+}
+.allow-add,
+.allow-sign-in,
+.allow-row .mw-button {
+  min-height: var(--mw-touch-min);
+  padding: 0 18px;
+  border-radius: 999px;
+  font: 600 13px var(--mw-font-ui);
+}
+.allow-sign-in {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  text-decoration: none;
+}
+.allow-row .mw-row-fields {
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.allow-row .mw-row-actions {
+  flex: 0 0 auto;
+}
+.allow-row .mw-button-danger {
+  color: var(--mw-late-ink);
+  border-color: var(--mw-color-border);
+}
+.allow-email {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.allow-date {
+  font-size: 12px;
+  color: var(--mw-color-muted);
+  white-space: nowrap;
+}
+.allow-remove-note {
+  flex: 1 1 100%;
+  font-size: 13px;
+  color: var(--mw-color-muted);
+}
+@media (max-width: 600px) {
+  .allow-field,
+  .allow-email,
+  .allow-row .mw-row-actions {
+    flex: 1 1 100%;
+  }
+  .allow-form .allow-add {
+    flex: 1 1 100%;
+  }
+}
+
 /* Time zone, quiet hours and the commitment */
 .settings-card-even {
   gap: 12px;

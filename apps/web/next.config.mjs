@@ -11,6 +11,8 @@ export default {
   output: resolveBuildOutput(process.env),
   transpilePackages: ["@my-wife/contracts"],
   experimental: {
+    // `forbidden()`: `/admin` answers 403 to a signed-in user who is not an administrator.
+    authInterrupts: true,
     // The `/api/*` proxy cuts a body at this size (10 MiB by default). Above the gateway's 48 MiB
     // upload limit, so that the gateway is the one that refuses a larger body.
     middlewareClientMaxBodySize: 50 * 1024 * 1024,
