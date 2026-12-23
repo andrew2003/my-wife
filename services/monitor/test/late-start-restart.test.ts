@@ -445,6 +445,17 @@ describe("late_start for a session lost across a restart", () => {
     expect(refs(next)).toEqual([]);
   });
 
+  it("forgets the loss of a session that is held again", async () => {
+    const db = await lost("camera", -20, -19);
+    const second = await boot(db, -10);
+    await second.open(-20);
+    await second.beat(-9);
+    await second.stop();
+    const next = await boot(db, 3);
+    await next.check(31);
+    expect(refs(next)).toEqual([]);
+  });
+
   it("waits while schedule cannot be asked about the lost session", async () => {
     const db = await lost("checklist_only");
     const schedule: Schedule = { down: true, sessions: { s1: { endedAt: null } } };
