@@ -128,6 +128,20 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     await second.stop();
   });
 
+  it("remembers across restarts a removal that found no penalty", async () => {
+    const user = `removal-${run}`;
+    const first = await boot();
+    const removed = { ...overspend(user, 0), occurredAt: new Date(T0.getTime() + 1).toISOString() };
+    await first.post("/events/overspend-detected", removed);
+    await first.stop();
+
+    const second = await boot();
+    await second.post("/events/overspend-detected", overspend(user));
+    expect(await second.penalties(user)).toEqual([]);
+    expect(second.events).toEqual([]);
+    await second.stop();
+  });
+
   it("keeps a penalty, its audit record and its debt, and never issues it twice", async () => {
     const user = `penalty-${run}`;
     const readWantList = async () => [{ categoryId: WANT, remainingLimitVnd: 30_000 }];
@@ -519,7 +533,11 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
         await tx.execute(sql`SELECT set_config('app.user_id', 'nobody', true)`);
         return tx.execute(statement);
       });
-    for (const table of ["penalty", "penalty_audit"]) {
+    await boot().then(async (again) => {
+      await again.post("/events/overspend-detected", overspend(user, 0, 3));
+      await again.stop();
+    });
+    for (const table of ["penalty", "penalty_audit", "overspend_removal"]) {
       const rows = await asRole(
         sql`SELECT * FROM ${sql.raw(`rules.${table}`)} WHERE user_id = ${user}`,
       );
@@ -529,6 +547,7 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
       sql`UPDATE rules.penalty_audit SET penalty_id = 'x'`,
       sql`DELETE FROM rules.penalty_audit`,
       sql`DELETE FROM rules.penalty`,
+      sql`DELETE FROM rules.overspend_removal`,
       sql`UPDATE rules.penalty_debt SET shortfall_vnd = 0`,
       sql`UPDATE rules.contract SET version = 9`,
     ]) {

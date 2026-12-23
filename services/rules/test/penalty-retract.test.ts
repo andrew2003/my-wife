@@ -146,17 +146,33 @@ describe("a removed overspend (table)", () => {
     expect(s.trialStore.suspended(USER)[0]).toMatchObject({ amountVnd: 0 });
   });
 
-  it("sends no payment request when the trial settles a retracted entry", async () => {
+  it("is neither made due nor audited as due when the trial settles", async () => {
     const s = await setup({ trial: true });
     await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
     await s.service.onOverspendDetected(overspend(0, at(1)), at(1));
-    const line = { entryId: s.entry().id, installments: [] };
-    await s.service.onTrialSettled(USER, [line], at(30 * 24));
+    const lines = [{ entryId: s.entry().id, installments: [] }];
+    await s.service.onTrialSettled(USER, lines, at(30 * 24));
+    expect(s.entry()).toMatchObject({ status: "suspended" });
+    expect(s.audits("penalty.due")).toHaveLength(0);
     expect(s.events.map((e) => e.type)).toEqual(["penalty.suspended"]);
+  });
 
-    // The overspend comes back after the trial: it is asked for then.
+  it.each([
+    { name: "the trial ledger has settled it", ledger: true, state: "settled" as const },
+    { name: "the trial is settled, its ledger not yet", ledger: false, state: "settled" as const },
+  ])("is asked for when it comes back after $name", async ({ ledger, state }) => {
+    const s = await setup({ trial: true });
+    await s.service.onOverspendDetected(overspend(80_000, at(0)), at(0));
+    await s.service.onOverspendDetected(overspend(0, at(1)), at(1));
+    const lines = [{ entryId: s.entry().id, installments: [] }];
+    // What the trial job does: the penalty ledger first, then the trial's own records.
+    await s.service.onTrialSettled(USER, lines, at(30 * 24));
+    s.trialStore.update(USER, { state });
+    if (ledger) s.trialStore.markDue(USER, lines);
+
     await s.service.onOverspendDetected(overspend(50_000, at(31 * 24)), at(31 * 24));
     expect(s.entry()).toMatchObject({ status: "due", amountVnd: 50_000 });
+    expect(s.audits("penalty.due")).toHaveLength(1);
     expect(s.events.map((e) => e.type)).toEqual(["penalty.suspended", "penalty.issued"]);
   });
 
@@ -189,6 +205,28 @@ describe("a removed overspend (table)", () => {
     const s = await setup();
     const r = await s.service.onOverspendDetected(overspend(0, at(0)), at(0));
     expect(r).toMatchObject({ status: "none", warnOnly: false });
+    expect(s.store.list(USER)).toHaveLength(0);
+  });
+});
+
+describe("an overspend redelivered after its removal found no entry", () => {
+  it.each([
+    { name: "older than the removal: no penalty", sent: 0, removed: 2, penalties: 0 },
+    { name: "newer than the removal: a penalty", sent: 3, removed: 2, penalties: 1 },
+  ])("$name", async ({ sent, removed, penalties }) => {
+    const s = await setup();
+    await s.service.onOverspendDetected(overspend(0, at(removed)), at(removed));
+    const r = await s.service.onOverspendDetected(overspend(80_000, at(sent)), at(5));
+    expect(r.amountVnd).toBe(penalties * 80_000);
+    expect(s.store.list(USER)).toHaveLength(penalties);
+    expect(s.events).toHaveLength(penalties);
+  });
+
+  it("keeps the latest removal when an older one arrives later", async () => {
+    const s = await setup();
+    await s.service.onOverspendDetected(overspend(0, at(4)), at(4));
+    await s.service.onOverspendDetected(overspend(0, at(1)), at(5));
+    await s.service.onOverspendDetected(overspend(80_000, at(2)), at(6));
     expect(s.store.list(USER)).toHaveLength(0);
   });
 });
@@ -238,6 +276,20 @@ describe("a transfer naming a retracted entry", () => {
     expect(r).toEqual({ status: "paid", duplicate: false });
     expect(s.entry().status).toBe("paid");
     expect(s.entry().retractedAt).toBeUndefined();
+  });
+
+  it("asks for nothing when a raised entry got too little before the removal", async () => {
+    const s = await setup();
+    await s.service.onOverspendDetected(overspend(50_000, at(0)), at(0));
+    await s.service.onOverspendDetected(overspend(80_000, at(1)), at(1));
+    await s.service.onOverspendDetected(overspend(0, at(3)), at(3));
+    const events = s.events.length;
+    const r = await s.service.onReceiptParsed(
+      receipt(30_000, s.entry().transferCode, at(2)),
+      at(4),
+    );
+    expect(r).toEqual({ status: "ignored" });
+    expect(s.events).toHaveLength(events);
   });
 
   it("changes no status when sent afterwards, and is audited once", async () => {

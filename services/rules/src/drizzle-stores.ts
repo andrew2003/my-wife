@@ -22,6 +22,7 @@ import { migrate } from "./migrate";
 import {
   reinstated,
   withoutRetraction,
+  type OverspendRemoval,
   type PenaltyAuditRecord,
   type PenaltyLedgerEntry,
   type PenaltyStore,
@@ -46,6 +47,12 @@ const penalty = schema.table("penalty", {
   entry: jsonb("entry").$type<PenaltyLedgerEntry>().notNull(),
   eventPublishedAt: at("event_published_at"),
   paidEventPublishedAt: at("paid_event_published_at"),
+});
+
+const overspendRemoval = schema.table("overspend_removal", {
+  userId: text("user_id").notNull(),
+  sourceKey: text("source_key").notNull(),
+  record: jsonb("record").$type<OverspendRemoval>().notNull(),
 });
 
 const penaltyAudit = schema.table("penalty_audit", {
@@ -181,7 +188,31 @@ function penaltyStore({ asUser }: Scope): PenaltyStore {
     return next;
   };
 
+  const removalOf = (userId: string, sourceKey: string) =>
+    and(eq(overspendRemoval.userId, userId), eq(overspendRemoval.sourceKey, sourceKey));
+
   return {
+    async noteRemoval(userId, removal) {
+      await asUser(userId, async (tx) => {
+        const rows = await tx
+          .insert(overspendRemoval)
+          .values({ userId, sourceKey: removal.sourceKey, record: removal })
+          .onConflictDoNothing()
+          .returning({ sourceKey: overspendRemoval.sourceKey });
+        if (rows.length > 0) return;
+        const where = removalOf(userId, removal.sourceKey);
+        const [row] = await tx.select().from(overspendRemoval).where(where).for("update");
+        const known = row && Date.parse(row.record.sourceOccurredAt);
+        if (known !== undefined && known < Date.parse(removal.sourceOccurredAt)) {
+          await tx.update(overspendRemoval).set({ record: removal }).where(where);
+        }
+      });
+    },
+    findRemoval: (userId, sourceKey) =>
+      asUser(userId, async (tx) => {
+        const [row] = await tx.select().from(overspendRemoval).where(removalOf(userId, sourceKey));
+        return row?.record;
+      }),
     insertOnce: (userId, entry, audit) =>
       asUser(userId, async (tx) => {
         const rows = await tx

@@ -150,7 +150,18 @@ export type PenaltyPayment = {
   amountVnd?: number;
 };
 
+/** A removed overspend that had no entry, kept so an older delivery cannot create one. */
+export type OverspendRemoval = {
+  sourceKey: string;
+  sourceEventId: string;
+  sourceOccurredAt: string;
+  at: string;
+};
+
 export interface PenaltyStore {
+  /** Keeps the removal of the source with the latest `sourceOccurredAt`. */
+  noteRemoval(userId: string, removal: OverspendRemoval): Awaitable<void>;
+  findRemoval(userId: string, sourceKey: string): Awaitable<OverspendRemoval | undefined>;
   /** Atomically inserts the entry with its audit record unless (user, sourceKey) exists. */
   insertOnce(
     userId: string,
@@ -259,6 +270,17 @@ export class InMemoryPenaltyStore implements PenaltyStore {
   private readonly rows = new Map<string, Stored[]>();
   private readonly audits = new Map<string, PenaltyAuditRecord[]>();
   private readonly paidRefs = new Map<string, Set<string>>();
+  private readonly removals = new Map<string, OverspendRemoval>();
+
+  noteRemoval(userId: string, removal: OverspendRemoval) {
+    const key = JSON.stringify([userId, removal.sourceKey]);
+    const known = this.removals.get(key);
+    if (known && Date.parse(known.sourceOccurredAt) >= Date.parse(removal.sourceOccurredAt)) return;
+    this.removals.set(key, Object.freeze({ ...removal }));
+  }
+  findRemoval(userId: string, sourceKey: string) {
+    return this.removals.get(JSON.stringify([userId, sourceKey]));
+  }
 
   insertOnce(userId: string, entry: PenaltyLedgerEntry, audit: PenaltyAuditRecord) {
     const list = this.rows.get(userId) ?? [];
@@ -411,7 +433,7 @@ export class InMemoryPenaltyStore implements PenaltyStore {
 
 export type PenaltyServiceDeps = {
   store: PenaltyStore;
-  trialStore: Pick<TrialStore, "find" | "addSuspended" | "setSuspendedAmount">;
+  trialStore: Pick<TrialStore, "find" | "addSuspended" | "setSuspendedAmount" | "suspended">;
   /** Source of the signed contract carried by new entries; entries get null when absent. */
   contractStore?: Pick<ContractStore, "findSigned">;
   /** Contract id of the user's open cycle; used by entries that carry no cycle id. */
@@ -821,6 +843,32 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
           duplicate: true,
         };
 
+  /**
+   * The trial settles only what is owed at that moment, so a suspended entry reinstated after it
+   * would stay suspended for good: it becomes due here. One the trial ledger no longer holds as
+   * suspended was passed over by the settlement, also when a crash interrupted an earlier try.
+   */
+  async function dueAfterTrial(
+    userId: string,
+    entry: PenaltyLedgerEntry,
+    wasRetracted: boolean,
+    now: Date,
+  ): Promise<PenaltyLedgerEntry> {
+    if (entry.status !== "suspended") return entry;
+    const waiting = (await deps.trialStore.suspended(userId)).some((e) => e.id === entry.id);
+    const settled = (await deps.trialStore.find(userId))?.state === "settled";
+    if (waiting && !(wasRetracted && settled)) return entry;
+    const audit: PenaltyAuditRecord = {
+      id: newId(),
+      penaltyId: entry.id,
+      action: "penalty.due",
+      at: now.toISOString(),
+      detail: { reason: "reinstated_after_trial", amountVnd: entry.amountVnd },
+    };
+    const dueDate = new Date(now.getTime() + dueDays * DAY_MS).toISOString();
+    return (await deps.store.markDue(userId, entry.id, dueDate, audit)) ?? entry;
+  }
+
   /** Redelivery or a later report for a week that already has its penalty. */
   async function onExistingOverspend(
     userId: string,
@@ -829,9 +877,10 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     now: Date,
   ): Promise<OverspendResult> {
     const settings = await overspendSettings(userId, event);
-    const entry = await raiseOverspend(userId, existing, event, settings, now);
+    let entry = await raiseOverspend(userId, existing, event, settings, now);
     await repairTrial(userId, entry);
     if (!entry.retractedAt) {
+      entry = await dueAfterTrial(userId, entry, Boolean(existing.retractedAt), now);
       await recordSources(
         userId,
         entry,
@@ -1022,7 +1071,8 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
           short = undefined;
         } else {
           match = undefined;
-          short = e;
+          // Nothing is asked for a retracted entry, so too little for it is not chased.
+          short = e.retractedAt ? undefined : e;
         }
       }
     }
@@ -1073,7 +1123,8 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     now: Date,
   ): Promise<string | undefined> {
     const entry = (await deps.store.list(userId)).find((e) => e.id === line.entryId);
-    if (!entry) return undefined;
+    // A retracted entry owes nothing when the trial settles; it is made due if reinstated.
+    if (!entry || entry.retractedAt) return undefined;
     const lastInstallment = Math.max(
       0,
       ...line.installments.map((i) => Date.parse(i.dueDate)).filter(Number.isFinite),
@@ -1122,9 +1173,24 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       },
       settings,
     );
-    if (result.penaltyVnd <= 0) {
-      return { status: "none", warnOnly: result.warnOnly, amountVnd: 0, duplicate: false };
+    const none: OverspendResult = {
+      status: "none",
+      warnOnly: result.warnOnly,
+      amountVnd: 0,
+      duplicate: false,
+    };
+    if (result.excessVnd === 0) {
+      await deps.store.noteRemoval(userId, {
+        sourceKey,
+        sourceEventId: event.id,
+        sourceOccurredAt: event.occurredAt,
+        at: now.toISOString(),
+      });
     }
+    if (result.penaltyVnd <= 0) return none;
+    // An overspend delivered again after its removal was already applied.
+    const removal = await deps.store.findRemoval(userId, sourceKey);
+    if (removal && Date.parse(event.occurredAt) < Date.parse(removal.sourceOccurredAt)) return none;
 
     const at = factTime(event.occurredAt, now);
     const trial = await deps.trialStore.find(userId);

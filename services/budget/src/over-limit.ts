@@ -118,6 +118,7 @@ export function buildOverLimitRead(
     record.overspends.some(
       (o) =>
         o.cycleId === record.cycle.id &&
+        o.excessVnd > 0 &&
         o.categoryId === a.categoryId &&
         o.weekIndex === a.weekIndex - 1,
     );
