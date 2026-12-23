@@ -3,6 +3,7 @@ import { connectNats, createDb } from "@my-wife/service-kit";
 import { createApp, SERVICE_NAME } from "./app";
 import { createDrizzleSignalBackend } from "./drizzle-signals";
 import { createDrizzleStartBackend } from "./drizzle-starts";
+import { createStartJournal } from "./start-journal";
 import { startMonitorJobs } from "./jobs";
 import { createProductionDeps, ensureFaultStream } from "./production";
 import { startSessionConsumer } from "./session-stream";
@@ -19,8 +20,10 @@ const database = createDb(config.databaseUrl);
 const signals = createDurableSignalStore(createDrizzleSignalBackend(database.db), () =>
   app.log.warn("monitor.signal_storage_failed: will try again"),
 );
-const starts = createDurableStartStore(createDrizzleStartBackend(database.db), () =>
-  app.log.warn("monitor.start_storage_failed: will try again"),
+const starts = createDurableStartStore(
+  createDrizzleStartBackend(database.db),
+  () => app.log.warn("monitor.start_storage_failed: will try again"),
+  await createStartJournal(nats, prefix),
 );
 const app = await createApp(config, {
   ...createProductionDeps({ nats, prefix, env: process.env }),

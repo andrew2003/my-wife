@@ -173,6 +173,8 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
       }
       return fail(reply, 409, res.error);
     }
+    // Acknowledged only once the start survives a restart, database or not.
+    await state.starts.journaled();
     return { ok: true, data: { sessionId: res.session.id, startedAt: res.session.startedAt } };
   });
 
@@ -183,8 +185,11 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     const parsed = HeartbeatRequestSchema.safeParse(req.body);
     if (!parsed.success) return fail(reply, 400, "monitor.invalid_request");
     const res = recordHeartbeat(monitor, userId, parsed.data.sessionId);
+    // A first camera signal is a start.
+    await state.starts.journaled();
     if (res === "not_found") {
       const ends = await hearFromLostSession(monitor, userId, parsed.data, monitor.now());
+      await state.starts.journaled();
       if (ends.failed.length > 0)
         req.log.warn({ failed: ends.failed }, "signal ends not announced");
       return fail(reply, 404, "monitor.session_not_found");
@@ -309,9 +314,14 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     await state.starts.flush();
   });
   app.decorate("monitorState", state);
-  app.decorate("onScheduleSession", (event: EventEnvelope) =>
-    followScheduleSession(monitor, event),
-  );
+  app.decorate("onScheduleSession", async (event: EventEnvelope) => {
+    try {
+      await followScheduleSession(monitor, event);
+    } finally {
+      // The event is acknowledged when this resolves. A database outage never holds it back.
+      await state.starts.journaled();
+    }
+  });
   app.decorate("onWeekClosed", (event: EventEnvelope) => reviewWeek(monitor, event));
   app.decorate("onSpecialMode", (event: EventEnvelope) => trackSpecialMode(monitor, event));
   app.decorate("onReplyReceived", (event: EventEnvelope) => answerTaper(monitor, event));
