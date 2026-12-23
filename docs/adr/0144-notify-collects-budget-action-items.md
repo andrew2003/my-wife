@@ -29,4 +29,4 @@ Not covered: `commitment_unsigned` (no setting says when the next cycle is near)
 
 - The only change to `budget` is the response header; no change to the contracts.
 - Every collection reads the whole overview.
-- `budget` keeps balance gaps and snapshots in memory, so after its restart a `balance_mismatch` item is removed for good: the next balance is only a new baseline and does not find the old gap again.
+- `budget` stores balance gaps and snapshots in PostgreSQL (#1550), so a `balance_mismatch` item survives its restart.

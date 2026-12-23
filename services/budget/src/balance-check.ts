@@ -165,6 +165,22 @@ export function evaluateBalance(input: EvaluateBalanceInput): BalanceEvaluation 
   return { expectedVnd, differenceVnd, exceeds: Math.abs(differenceVnd) > input.toleranceVnd };
 }
 
+/**
+ * What the check holds about one checked period of one account. `id` is the id of its
+ * `balance.discrepancy_found`.
+ */
+export interface BalancePeriod {
+  id: string;
+  bankAccountId: string;
+  takenAt: string;
+  /** The outflow gap no receipt explains yet (ADR 0109); null when there is none. */
+  gapVnd: number | null;
+  /** Reference of the ledger entry an answer is booking for the gap. */
+  bookingRef: string | null;
+  /** What was last reported; null when nothing was. A closed discrepancy has no open difference. */
+  report: { revision: number; openDiffVnd: number | null } | null;
+}
+
 export interface BalanceSnapshotStore {
   /** The newest snapshot of the account, if any. */
   latest(userId: string, bankAccountId: string): Promise<BalanceSnapshot | undefined>;
@@ -173,32 +189,55 @@ export interface BalanceSnapshotStore {
     userId: string,
     bankAccountId: string,
   ): Promise<{ previous: BalanceSnapshot; actual: BalanceSnapshot } | undefined>;
-  /** Appends a snapshot (append-only history). */
-  add(userId: string, snapshot: BalanceSnapshot): Promise<void>;
+  /** Appends a snapshot (append-only history) and saves its period, both or neither. */
+  add(userId: string, snapshot: BalanceSnapshot, period?: BalancePeriod): Promise<void>;
+  period(userId: string, id: string): Promise<BalancePeriod | undefined>;
+  save(userId: string, period: BalancePeriod): Promise<void>;
+  /** The periods with a gap, oldest first. */
+  openGaps(userId: string): Promise<BalancePeriod[]>;
 }
 
+/** For tests, the demo and the dev runner; `main.ts` runs on the PostgreSQL store. */
 export class MemoryBalanceSnapshotStore implements BalanceSnapshotStore {
   private readonly rows = new Map<string, BalanceSnapshot[]>();
+  private readonly periods = new Map<string, Map<string, BalancePeriod>>();
+
+  private sorted(userId: string, bankAccountId: string) {
+    return [...(this.rows.get(`${userId}:${bankAccountId}`) ?? [])].sort(
+      (a, b) => Date.parse(a.takenAt) - Date.parse(b.takenAt),
+    );
+  }
 
   async latest(userId: string, bankAccountId: string) {
-    const list = this.rows.get(`${userId}:${bankAccountId}`) ?? [];
-    return list.reduce<BalanceSnapshot | undefined>(
-      (best, s) => (!best || Date.parse(s.takenAt) > Date.parse(best.takenAt) ? s : best),
-      undefined,
-    );
+    return this.sorted(userId, bankAccountId).at(-1);
   }
 
   async lastPeriod(userId: string, bankAccountId: string) {
-    const list = [...(this.rows.get(`${userId}:${bankAccountId}`) ?? [])].sort(
-      (a, b) => Date.parse(a.takenAt) - Date.parse(b.takenAt),
-    );
-    const [previous, actual] = list.slice(-2);
+    const [previous, actual] = this.sorted(userId, bankAccountId).slice(-2);
     return previous && actual ? { previous, actual } : undefined;
   }
 
-  async add(userId: string, snapshot: BalanceSnapshot) {
+  async add(userId: string, snapshot: BalanceSnapshot, period?: BalancePeriod) {
     const key = `${userId}:${snapshot.bankAccountId}`;
     this.rows.set(key, [...(this.rows.get(key) ?? []), { ...snapshot }]);
+    if (period) await this.save(userId, period);
+  }
+
+  async period(userId: string, id: string) {
+    const found = this.periods.get(userId)?.get(id);
+    return found && structuredClone(found);
+  }
+
+  async save(userId: string, period: BalancePeriod) {
+    const own = this.periods.get(userId) ?? new Map<string, BalancePeriod>();
+    this.periods.set(userId, own.set(period.id, structuredClone(period)));
+  }
+
+  async openGaps(userId: string) {
+    return [...(this.periods.get(userId)?.values() ?? [])]
+      .filter((p) => p.gapVnd !== null)
+      .sort((a, b) => Date.parse(a.takenAt) - Date.parse(b.takenAt))
+      .map((p) => structuredClone(p));
   }
 }
 
@@ -225,16 +264,6 @@ export function suggestGapCategory(
   let best: (typeof pool)[number] | undefined;
   for (const c of pool) if (!best || spent(c.id) > spent(best.id)) best = c;
   return best?.id ?? null;
-}
-
-/** An outflow gap of the last checked period that no receipt explains yet (ADR 0109). */
-interface OpenGap {
-  userId: string;
-  id: string;
-  bankAccountId: string;
-  gapVnd: number;
-  takenAt: string;
-  periodKey: string;
 }
 
 export type AnswerGapTarget = { target: "category"; categoryId: string } | { target: "bank_fee" };
@@ -282,8 +311,17 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     return [...counted.values()];
   }
 
-  /** What the check last said about one period of one account (a revision counts each report). */
-  const reported = new Map<string, { revision: number; openDiffVnd: number | undefined }>();
+  // One balance operation per user at a time, so none saves over what another just closed.
+  const tails = new Map<string, Promise<unknown>>();
+  const queued = <T>(userId: string, work: () => Promise<T>): Promise<T> => {
+    const next = (tails.get(userId) ?? Promise.resolve()).then(work);
+    const tail = next.catch(() => undefined);
+    tails.set(userId, tail);
+    void tail.then(() => {
+      if (tails.get(userId) === tail) tails.delete(userId);
+    });
+    return next;
+  };
 
   const found = (
     userId: string,
@@ -345,48 +383,21 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       ),
     );
 
-  const gaps = new Map<string, OpenGap>();
-
-  /**
-   * Keeps the open gap in step with the evaluation of a period: only money that left the account
-   * and no receipt explains is a missing receipt; money that came in is not.
-   */
-  function syncGap(
-    userId: string,
-    b: Pick<BalanceInput, "bankAccountId" | "takenAt">,
-    result: BalanceEvaluation,
-  ) {
-    const id = discrepancyId(b);
-    if (!result.exceeds || result.differenceVnd >= 0) {
-      gaps.delete(id);
-      return;
-    }
-    const gap: OpenGap = gaps.get(id) ?? {
-      userId,
-      id,
-      bankAccountId: b.bankAccountId,
-      gapVnd: 0,
-      takenAt: b.takenAt,
-      periodKey: periodKey(userId, b),
-    };
-    gap.gapVnd = -result.differenceVnd;
-    gaps.set(id, gap);
-  }
-
   /** The `missing_receipt` rows of the overview. */
-  function gapAnomalies(
+  async function gapAnomalies(
     userId: string,
-    record: Pick<SampleBudgetRecord, "categories" | "transactions">,
-  ): AnomalyView[] {
-    return [...gaps.values()]
-      .filter((g) => g.userId === userId)
+    record: Pick<SampleBudgetRecord, "accounts" | "categories" | "transactions">,
+  ): Promise<AnomalyView[]> {
+    const open = await deps.snapshots.openGaps(userId);
+    return open
+      .filter((g) => record.accounts.some((a) => a.id === g.bankAccountId) && !isBooked(g, record))
       .map((g) => ({
         id: g.id,
         kind: "missing_receipt" as const,
         subjectRef: `account:${g.bankAccountId}`,
         missingReceipt: {
           bankAccountId: g.bankAccountId,
-          gapVnd: g.gapVnd,
+          gapVnd: g.gapVnd!,
           takenAt: g.takenAt,
           suggestedCategoryId: suggestGapCategory(record, g.bankAccountId),
         },
@@ -404,9 +415,11 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     answer: AnswerGapTarget,
     now: Date,
   ): Promise<AnswerGapResult> {
-    const gap = gaps.get(anomalyId);
+    const gap = await deps.snapshots.period(userId, anomalyId);
     const record = await deps.store.find(userId);
-    if (!gap || gap.userId !== userId || !record) return { status: "not_found" };
+    if (!gap || gap.gapVnd === null || !record || isBooked(gap, record)) {
+      return { status: "not_found" };
+    }
     if (record.cycle.state !== "running") return { status: "not_running" };
     const account = record.accounts.find((a) => a.id === gap.bankAccountId);
     if (!account) return { status: "not_found" };
@@ -440,6 +453,8 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       categoryId: target.id,
       announced: false,
     };
+    // Marked first: if the process stops after the booking, the gap is not listed again.
+    await deps.snapshots.save(userId, { ...gap, bookingRef: txn.bankTransactionRef });
     const result = await deps.store.recordTransaction(
       userId,
       record.cycle.id,
@@ -450,9 +465,12 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     );
     if (result === "not_running") return { status: "not_running" };
     if (result === "duplicate") return { status: "not_found" };
-    gaps.delete(gap.id);
-    const state = reported.get(gap.periodKey);
-    if (state) reported.set(gap.periodKey, { ...state, openDiffVnd: undefined });
+    await deps.snapshots.save(userId, {
+      ...gap,
+      gapVnd: null,
+      bookingRef: null,
+      report: gap.report && { ...gap.report, openDiffVnd: null },
+    });
     await deps.publish(txnRecordedEvent(userId, txn));
     await deps.store.markTransactionAnnounced(userId, txn.id);
     await deps.publish({
@@ -486,19 +504,33 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       if (previous && Date.parse(b.takenAt) <= Date.parse(previous.takenAt)) continue;
       // Asked before the snapshot is stored: when it throws, the same balance can be sent again.
       const unknown = previous ? await unknownOf(userId, record, b.bankAccountId, previous, b) : [];
-      await deps.snapshots.add(userId, {
+      const snapshot: BalanceSnapshot = {
         bankAccountId: b.bankAccountId,
         balanceVnd: b.balanceVnd,
         source: b.source ?? "user",
         takenAt: b.takenAt,
-      });
-      if (!previous) continue;
-      const result = evaluatePeriod(record, toleranceVnd, b.bankAccountId, previous, b, unknown);
-      syncGap(userId, b, result);
-      if (!result.exceeds) continue;
+      };
+      const result =
+        previous && evaluatePeriod(record, toleranceVnd, b.bankAccountId, previous, b, unknown);
+      if (!result?.exceeds) {
+        await deps.snapshots.add(userId, snapshot);
+        continue;
+      }
+      const period: BalancePeriod = {
+        id: discrepancyId(b),
+        bankAccountId: b.bankAccountId,
+        takenAt: b.takenAt,
+        gapVnd: outflowGapVnd(result),
+        bookingRef: null,
+        report: null,
+      };
+      await deps.snapshots.add(userId, snapshot, period);
       discrepancies += 1;
       await deps.publish(found(userId, b, result, 0, now));
-      reported.set(periodKey(userId, b), { revision: 0, openDiffVnd: result.differenceVnd });
+      await deps.snapshots.save(userId, {
+        ...period,
+        report: { revision: 0, openDiffVnd: result.differenceVnd },
+      });
     }
     return { checked: balances.length, discrepancies };
   }
@@ -520,35 +552,69 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       const period = await deps.snapshots.lastPeriod(userId, account.id);
       if (!period) continue;
       const { previous, actual } = period;
-      const key = periodKey(userId, actual);
-      const state = reported.get(key);
+      const id = discrepancyId(actual);
+      const stored = await deps.snapshots.period(userId, id);
       const unknown = await unknownOf(userId, record, account.id, previous, actual);
       const result = evaluatePeriod(record, toleranceVnd, account.id, previous, actual, unknown);
-      syncGap(userId, { bankAccountId: account.id, takenAt: actual.takenAt }, result);
+      const next: BalancePeriod = {
+        id,
+        bankAccountId: account.id,
+        takenAt: actual.takenAt,
+        gapVnd: outflowGapVnd(result),
+        bookingRef: null,
+        report: stored?.report ?? null,
+      };
+      // The gap is saved before anything is published; the report only after.
+      if (stored ? stored.gapVnd !== next.gapVnd : next.gapVnd !== null) {
+        await deps.snapshots.save(userId, next);
+      }
+      const state = next.report;
       if (result.exceeds && result.differenceVnd !== state?.openDiffVnd) {
         const revision = state ? state.revision + 1 : 0;
         await deps.publish(found(userId, actual, result, revision, now));
-        reported.set(key, { revision, openDiffVnd: result.differenceVnd });
+        await deps.snapshots.save(userId, {
+          ...next,
+          report: { revision, openDiffVnd: result.differenceVnd },
+        });
         revised += 1;
-      } else if (!result.exceeds && state?.openDiffVnd !== undefined) {
+      } else if (!result.exceeds && state && state.openDiffVnd !== null) {
         await deps.publish({
-          id: `${discrepancyId(actual)}-resolved-${state.revision}`,
+          id: `${id}-resolved-${state.revision}`,
           type: "anomaly.resolved",
           occurredAt: now.toISOString(),
           userId,
           schemaVersion: 1,
-          payload: { anomalyId: discrepancyId(actual), resolution: "ledger_explains_balance" },
+          payload: { anomalyId: id, resolution: "ledger_explains_balance" },
         } as EventEnvelope);
-        reported.set(key, { revision: state.revision, openDiffVnd: undefined });
+        await deps.snapshots.save(userId, {
+          ...next,
+          report: { revision: state.revision, openDiffVnd: null },
+        });
         resolved += 1;
       }
     }
     return { revised, resolved };
   }
-  return { run, recheck, gapAnomalies, answerGap };
+  return {
+    run: (userId: string, balances: readonly BalanceInput[], now: Date) =>
+      queued(userId, () => run(userId, balances, now)),
+    recheck: (userId: string, now: Date) => queued(userId, () => recheck(userId, now)),
+    gapAnomalies,
+    answerGap: (userId: string, anomalyId: string, answer: AnswerGapTarget, now: Date) =>
+      queued(userId, () => answerGap(userId, anomalyId, answer, now)),
+  };
 }
 
 const discrepancyId = (b: Pick<BalanceInput, "bankAccountId" | "takenAt">) =>
   `balance-discrepancy-${b.bankAccountId}-${b.takenAt}`;
-const periodKey = (userId: string, b: Pick<BalanceInput, "bankAccountId" | "takenAt">) =>
-  `${userId}:${discrepancyId(b)}`;
+
+/**
+ * Only money that left the account and no receipt explains is a missing receipt; money that came
+ * in is not.
+ */
+const outflowGapVnd = (result: BalanceEvaluation) =>
+  result.exceeds && result.differenceVnd < 0 ? -result.differenceVnd : null;
+
+/** Whether the ledger already holds the entry an answer to this gap was booking. */
+const isBooked = (g: BalancePeriod, record: Pick<SampleBudgetRecord, "transactions">) =>
+  g.bookingRef !== null && record.transactions.some((t) => t.bankTransactionRef === g.bookingRef);

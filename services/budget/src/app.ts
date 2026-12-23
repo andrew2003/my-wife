@@ -16,7 +16,11 @@ import {
   type FundingAccount,
   type SettingKey,
 } from "@my-wife/contracts";
-import { createBalanceCheck, MemoryBalanceSnapshotStore } from "./balance-check";
+import {
+  createBalanceCheck,
+  MemoryBalanceSnapshotStore,
+  type BalanceSnapshotStore,
+} from "./balance-check";
 import { createServiceApp, type ServiceAppOptions, type ServiceDeps } from "@my-wife/service-kit";
 import { registerAccountRoutes } from "./account-routes";
 import { createReceiptHandler, createTestReadHandler } from "./accounts";
@@ -101,6 +105,8 @@ export const SERVICE_NAME = "budget";
 
 export type BudgetDeps = ServiceDeps & {
   store?: SampleBudgetStore;
+  /** Balances and gaps of the weekly balance check; in memory without it. */
+  balances?: BalanceSnapshotStore;
   /** Made-up accounts in every new draft; only for the demo and tests (MW-379). */
   sampleAccounts?: boolean;
   /** Where the JSON logs go instead of stdout (tests). */
@@ -567,7 +573,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
   // Weekly balance check (spec 10 section 9): the user submits the balance of each account.
   const balanceCheck = createBalanceCheck({
     store,
-    snapshots: new MemoryBalanceSnapshotStore(),
+    snapshots: deps.balances ?? new MemoryBalanceSnapshotStore(),
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings,
     isReceiptRejected: deps.isReceiptRejected,
@@ -814,7 +820,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     const settings = (await deps.readSettings?.(userId)) ?? {};
     const data = buildOverview(record, now(), roundingFrom(settings), timeZoneFrom(settings));
-    data.anomalies.push(...balanceCheck.gapAnomalies(userId, record));
+    data.anomalies.push(...(await balanceCheck.gapAnomalies(userId, record)));
     if (deps.readReceiptState) {
       data.anomalies = await withConfirmationRows(
         record,

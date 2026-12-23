@@ -13,7 +13,7 @@ The weekly balance check published `balance.discrepancy_found` and nothing else,
 - One category is suggested, by code: the variable category of that account with the most spending booked in the cycle, else the first one, else any variable category, never the bank fees category; null when there is none.
 - The answer books an outflow of exactly `gapVnd`, taken from the gap budget holds and never from the request, dated at the balance time, with the synthetic reference `balance-gap:<id>:<gapVnd>`. `bank_fee` books it to the system category `BF` (created when missing, as for a fee mail) as `bank_fee`; a category must be a variable category of the cycle (`400 budget.category_not_offered`). The cycle must be running (`409 budget.cycle_not_running`). The anomaly closes with `anomaly.resolved`; an answered or unknown id is `404 budget.anomaly_not_found`. The ledger audit record comes from the usual booking.
 - No `anomaly.opened` event is published for this kind: it is for the inbox and the overview already lists the row.
-- Gaps live in the memory of the process, like the snapshots and the report state of the balance check; a restart drops an open row until the next check.
+- Snapshots, gaps and the report state of the balance check are stored in the `budget` schema (`balance_snapshot`, append-only, and `balance_period`), so an open gap survives a restart and an answered one stays closed (#1550). Without a database (dev runner, tests) they live in memory.
 
 ## Consequences
 
