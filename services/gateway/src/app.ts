@@ -89,7 +89,31 @@ const BUDGET_PREFIXES = ["/budget"];
  * Routes only services call. The wake photo ones are here because the send time and the image of
  * the proof must come from the chat channel: from a browser a user could forge both.
  */
-const INTERNAL_PREFIXES = ["/internal", "/notify/internal", "/ai/wake", "/wake/photos", "/wake/up"];
+const INTERNAL_PREFIXES = [
+  "/internal",
+  "/notify/internal",
+  "/ai/wake",
+  "/wake/photos",
+  "/wake/up",
+  // Habit days feed the tapering review; the web app does not record them.
+  "/routines/habit-days",
+  // The bot's side of the inbox thread, written by ai and the chat adapters (ADR 0117).
+  "/notify/thread",
+  // Read by rules and notify only.
+  "/ai/evidence",
+  "/ai/commands/definitions",
+];
+/**
+ * Scheduled jobs and event intake of any service, with or without the service prefix: a caller
+ * could run a job or forge an event. Only the first segment after the service is matched, so a
+ * user's own name (a custom command called "jobs") is not.
+ */
+const INTERNAL_SEGMENTS =
+  /^(?:\/(?:ai|budget|ingest|monitor|notify|sync))?\/(?:jobs|events)(?:\/|$)/;
+/** The raw bank email, read by ai to learn a template. */
+const RAW_EMAIL_ROUTE = /^\/ingest\/receipts\/[^/]+\/raw-email$/;
+/** Paths a browser may only read; other methods are for services. */
+const READ_ONLY_ROUTES = new Set<string>(["/notify/action-items"]);
 /**
  * Routes whose body never passes the gateway: it may carry the time of the event, which only the
  * server may choose from a browser.
@@ -126,6 +150,16 @@ function forwardedQuery(query: string | undefined): string {
 
 function isUnder(path: string, prefixes: readonly string[]): boolean {
   return prefixes.some((p) => path === p || path.startsWith(`${p}/`));
+}
+
+/** True for a route only schedulers and services may call, on the services' own ports. */
+function isInternal(method: string, key: string): boolean {
+  return (
+    isUnder(key, INTERNAL_PREFIXES) ||
+    INTERNAL_SEGMENTS.test(key) ||
+    RAW_EMAIL_ROUTE.test(key) ||
+    (method !== "GET" && READ_ONLY_ROUTES.has(key))
+  );
 }
 
 /**
@@ -240,7 +274,7 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
     const normalized = normalizePath(path);
     if (normalized === undefined) return reply.code(400).send(badRequest);
     // Service-to-service routes are never reachable through the gateway.
-    if (isUnder(normalized.key, INTERNAL_PREFIXES)) return reply.code(404).send(notFound);
+    if (isInternal(req.method, normalized.key)) return reply.code(404).send(notFound);
     const suffix = forwardedQuery(query);
     const send = async (res: Response) => {
       const text = await res.text();
