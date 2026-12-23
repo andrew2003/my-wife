@@ -1,4 +1,4 @@
-import { committedAfter, resolveCommitSettings } from "./routine-commit";
+import { committedAfter, missedWhileDown, resolveCommitSettings } from "./routine-commit";
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, PhotoGrade } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS } from "@my-wife/contracts";
@@ -103,6 +103,8 @@ export interface WakeDeps {
   sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) => Promise<void>;
   /** False when `sendPhotoRequest` reaches nobody: a request nobody got makes no fault. */
   delivers?: boolean;
+  /** Start of this process: no photo by a deadline that passed before it is no fault. */
+  runningSince?: Date;
   /**
    * notify sends the wake message: with the I-am-up button, or plain. A button must fail unless
    * the chat took it. Without this port only the photo challenge is sent.
@@ -217,10 +219,10 @@ async function sendWakeText(
   const lastMinutes = button ? Math.max(graceMinutes, windowMinutes) : windowMinutes;
   if (nowMs > wakeMs + lastMinutes * MINUTE_MS) return;
   const reminderId = `routine-wake-reminder-${userId}-${day}`;
-  if (!button && store.hasReminded(reminderId)) return;
+  if (!button && store.hasReminded(userId, reminderId)) return;
   const key = button ? "routine.wake_up" : "routine.wake_reminder";
   await deps.sendWakeMessage(userId, { message: { key, params: {} }, day, button });
-  if (!button) return store.markReminded(reminderId);
+  if (!button) return store.markReminded(userId, reminderId);
   store.putWakeAsk(userId, day, {
     wakeAt: new Date(wakeMs).toISOString(),
     graceMinutes,
@@ -343,7 +345,8 @@ async function judgeWakeChallenge(
   const ourFailure =
     c.excused === true ||
     c.unclearExcused === true ||
-    (c.unchecked === true && c.state !== "graded");
+    (c.unchecked === true && c.state !== "graded") ||
+    (c.state === "sent" && missedWhileDown(deps.runningSince, deadlineMs));
   if (
     !passedInTime &&
     !ourFailure &&

@@ -20,5 +20,6 @@ export { createWakeConsentReader } from "./wake-consent";
 export { createActionItemPublisher } from "./action-items";
 export { createWakePorts, runPhotoGradedConsumer } from "./wake-wiring";
 export { createDrizzleRoutineStores } from "./drizzle-routines";
+export { createDrizzleScheduleStores } from "./drizzle-facts";
 export { createDrizzleTimetableRows } from "./drizzle-timetable";
 export { migrate } from "./migrate";
