@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.0.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "generate:service": "node scripts/generate-service.mjs",
@@ -38,6 +38,7 @@
   "pnpm": {
     "overrides": {
       "cross-spawn": "^7.1.1",
+      "htmlparser2": "^12.0.0",
       "postcss": "^8.5.18"
     }
   }
