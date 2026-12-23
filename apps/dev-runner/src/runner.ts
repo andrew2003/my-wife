@@ -198,6 +198,11 @@ export type RunnerOptions = {
     discordBaseUrl?: string;
     now?: () => Date;
     push?: PushService;
+    /**
+     * Collect penalties, faults and open questions as action items, as notify's main.ts does.
+     * Off by default: the demo seed writes its own items.
+     */
+    collectActionItems?: boolean;
     /** A shared inbox, so the demo seed can add messages the services do not send yet. */
     inbox?: InMemoryInbox;
   };
@@ -453,6 +458,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           openWakeChallenge: createDeployedWakeLookup({ scheduleUrl: () => urls.schedule }),
           push,
           actionItems,
+          ...(opts.notify?.collectActionItems
+            ? { collectActionItems: { rulesUrl: () => urls.rules } }
+            : {}),
           ...(opts.notify?.inbox ? { inbox: opts.notify.inbox } : {}),
           // The ai service is started later; its URL is read per request.
           commandSource: createAiCommandSource(() => urls.ai),

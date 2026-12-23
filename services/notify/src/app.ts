@@ -32,6 +32,12 @@ import { answeredFacts } from "./questions/answered";
 import { optionLabel, renderMessage } from "./i18n";
 import { wakeButton, wakeButtonDay } from "./wake/wake-button";
 import type { ActionItemService } from "./action-items/action-item-service";
+import {
+  COLLECTION_DEADLINE_MS,
+  createActionItemCollector,
+  withDeadline,
+  type ActionItemSources,
+} from "./action-items/collector";
 import { calendarProblemMessage } from "./action-items/calendar-problem-message";
 import { createScheduleNotices, type NoticeSettings } from "./reminders/schedule-notices";
 import { InMemoryHeldStore, type HeldStore } from "./reminders/held-store";
@@ -63,6 +69,11 @@ export type NotifyDeps = ServiceDeps & {
   telegramBots?: TelegramBotService;
   /** Action items ("To do") and the digest rule; routes are mounted only when given. */
   actionItems?: ActionItemService;
+  /**
+   * Collects the items no owner pushes (rules facts and open questions) on every read of the list
+   * and on `refreshActionItems` (ADR 0142); needs `actionItems`.
+   */
+  collectActionItems?: ActionItemSources;
   /** Per-user Discord bots behind signed interaction webhooks (ADR 0022); mounted only when given. */
   discordBots?: DiscordBotService;
   /** Takes a photo of an open photo request; without it chat photos are ignored. */
@@ -211,6 +222,19 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     });
     return true;
   };
+  const collector =
+    deps.actionItems &&
+    deps.collectActionItems &&
+    createActionItemCollector({
+      ...deps.collectActionItems,
+      actionItems: deps.actionItems,
+      questions: questionStore,
+      now: deps.now ?? (() => new Date()),
+      timeZoneOf: async (userId) => (await deps.dispatchSettings?.get(userId))?.timeZone,
+      log: app.log,
+    });
+  app.decorate("refreshActionItems", async (userId: string) => collector?.refresh(userId));
+  const markLinked = deps.actionItems && markMessagedOnDelivery(deps.actionItems);
   const questions = new QuestionService({
     store: questionStore,
     clock: { now: deps.now ?? (() => new Date()) },
@@ -234,7 +258,12 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       // Thrown so the question is marked inbox only: no linked chat, or no chat channel wired.
       throw new Error("no linked chat channel");
     },
-    onDelivered: deps.actionItems && markMessagedOnDelivery(deps.actionItems),
+    onDelivered:
+      markLinked &&
+      (async (userId, message) => {
+        await markLinked(userId, message);
+        await collector?.refreshQuestions(userId);
+      }),
     logError: (err) => app.log.error({ err }, "could not record an answer in the thread"),
     // The answer is the user's message in the thread; the owner's confirmation is the reply.
     onAnswered: async ({ userId, questionId, value, answeredAt, origin }) => {
@@ -733,6 +762,10 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       const userId = userOf(req.headers["x-user-id"]);
       if (!userId)
         return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+      if (collector) {
+        const deadline = deps.collectActionItems?.deadlineMs ?? COLLECTION_DEADLINE_MS;
+        await withDeadline(collector.refresh(userId), deadline);
+      }
       return { ok: true, data: await actionItems.view(userId) };
     });
     app.put("/action-items", async (req, reply) => {
@@ -947,6 +980,8 @@ declare module "fastify" {
     /** Resolves once every chat message taken so far is answered. */
     chatIdle: () => Promise<void>;
     runQuestionExpiry: () => Promise<number>;
+    /** Collects the user's action items from their sources. Wired by main.ts. */
+    refreshActionItems: (userId: string) => Promise<void>;
     /** Records a notify bot message in the inbox and sends it to the linked chat, if any. */
     deliverOutbound: (userId: string, message: OutboundMessage) => Promise<void>;
     /** Consumer of `anomaly.resolved`; closes the pending chat question. Wired by main.ts. */

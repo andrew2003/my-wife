@@ -24,7 +24,7 @@ const published = new Set(
   ].flatMap((file) =>
     [
       ...readFileSync(file, "utf8").matchAll(
-        /["']((?:budget|rules|identity|schedule|sync)(?:\.[a-z_]+)*\.action\.[a-z_]+)["']/g,
+        /["']((?:budget|rules|identity|notify|schedule|sync)(?:\.[a-z_]+)*\.action\.[a-z_]+)["']/g,
       ),
     ].map((m) => m[1]!),
   ),
@@ -38,7 +38,10 @@ describe("action item titles", () => {
       "budget.action.commitment_unsigned",
       "budget.action.transaction_unassigned",
       "identity.action.setup_questions",
+      "notify.action.question_open",
+      "rules.action.fault_pending_reason",
       "rules.action.penalty_due",
+      "rules.action.penalty_due_undated",
       "schedule.action.task_late",
       "schedule.action.task_missed",
       "sync.calendar.action.failed",
