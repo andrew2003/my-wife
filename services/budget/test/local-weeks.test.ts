@@ -1,3 +1,4 @@
+import { weekEndsAt } from "../src/cycle-week";
 import { describe, expect, it } from "vitest";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { buildBudgetSheet } from "../src/budget-sheet";
@@ -428,5 +429,63 @@ describe("a time zone change keeps the closing instant of the running week", () 
       })("u1");
     expect(await at("2026-03-08T16:59:59.999Z")).toMatchObject({ "calendar.time_zone": HCM });
     expect(await at(OLD_END)).toMatchObject({ "calendar.time_zone": NEW_YORK });
+  });
+});
+
+describe("a later time zone change keeps the closing instants of earlier switches", () => {
+  // Week 1 closes in Vietnam at 2026-03-08T17:00Z. In week 2 the user moves on from New York to
+  // Tokyo; week 2 still closes in New York.
+  const FIRST_END = "2026-03-08T17:00:00.000Z";
+  const SECOND_END = "2026-03-16T04:00:00.000Z";
+  const TOKYO = "Asia/Tokyo";
+  const record = {
+    fromZone: NEW_YORK,
+    toZone: TOKYO,
+    switchesAt: SECOND_END,
+    earlier: [{ fromZone: HCM, switchesAt: FIRST_END }],
+  };
+  const settings = async () => ({
+    "calendar.time_zone": TOKYO,
+    "internal.time_zone_switch": record,
+  });
+
+  it.each([
+    ["the week closed at the first switch", "2026-03-08", FIRST_END],
+    ["the week closed at the second switch", "2026-03-15", SECOND_END],
+    ["a week before both switches", "2026-03-01", "2026-03-01T17:00:00.000Z"],
+    ["a week after both switches", "2026-03-22", "2026-03-22T15:00:00.000Z"],
+  ])("%s", async (_name, lastDay, end) => {
+    expect(weekEndsAt(lastDay, TOKYO, await settings())).toBe(end);
+  });
+
+  it("closes a week that is still open at the instant it already had", async () => {
+    const s = await seeded(HCM);
+    await s.book("GT", 150_000, "2026-03-08T20:00:00.000Z");
+    s.setNow("2026-03-10T00:00:00.000Z");
+    await createWeekClosedHandler({
+      store: s.store,
+      now: s.now,
+      publish: s.publish,
+      readSettings: settings as never,
+    })(weekClosed(1, FIRST_DAY));
+    expect(s.store.get("u1")!.closedWeeks).toMatchObject([{ weekIndex: 1, endsAt: FIRST_END }]);
+    expect(s.store.get("u1")!.overspends).toEqual([]);
+  });
+
+  it("the settings reader carries the earlier switches", async () => {
+    const fetchFn = async (url: string) =>
+      ({
+        ok: true,
+        json: async () =>
+          url.endsWith("/settings")
+            ? { ok: true, data: { values: { "calendar.time_zone": TOKYO } } }
+            : { ok: true, data: { switch: record } },
+      }) as Response;
+    const values = await createSettingsReader({
+      identityUrl: "http://id",
+      fetchFn: fetchFn as never,
+      now: () => new Date("2026-03-10T00:00:00.000Z"),
+    })("u1");
+    expect(weekEndsAt("2026-03-08", TOKYO, values)).toBe(FIRST_END);
   });
 });

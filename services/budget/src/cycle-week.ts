@@ -93,21 +93,36 @@ export function localDayEnd(day: string, timeZone: string = DEFAULT_ZONE): Date 
 /** Key under which the budget settings reader carries identity's latest zone switch-over. */
 export const TIME_ZONE_SWITCH_SETTING = "internal.time_zone_switch";
 
-/** The latest time zone switch-over: the running week keeps the old zone until `switchesAt`. */
-export interface TimeZoneSwitch {
+/** Week boundaries up to `switchesAt` were measured in `fromZone`. */
+export interface PastZoneSwitch {
   fromZone: string;
-  toZone: string;
-  /** The closing instant the running week already had, in the old zone. */
   switchesAt: string;
+}
+
+/** The latest time zone switch-over: the running week keeps the old zone until `switchesAt`. */
+export interface TimeZoneSwitch extends PastZoneSwitch {
+  toZone: string;
+  /** The switch-overs before this one, oldest first. */
+  earlier?: PastZoneSwitch[];
+}
+
+/** Pure: the old zone and instant of one switch-over from untrusted input, or undefined. */
+function pastSwitchFrom(value: unknown): PastZoneSwitch | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { fromZone, switchesAt } = value as Record<string, unknown>;
+  if (typeof fromZone !== "string") return undefined;
+  if (typeof switchesAt !== "string" || Number.isNaN(Date.parse(switchesAt))) return undefined;
+  return { fromZone, switchesAt };
 }
 
 /** Pure: a well-formed switch-over from untrusted input, or undefined. */
 export function timeZoneSwitchFrom(value: unknown): TimeZoneSwitch | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const { fromZone, toZone, switchesAt } = value as Record<string, unknown>;
-  if (typeof fromZone !== "string" || typeof toZone !== "string") return undefined;
-  if (typeof switchesAt !== "string" || Number.isNaN(Date.parse(switchesAt))) return undefined;
-  return { fromZone, toZone, switchesAt };
+  const latest = pastSwitchFrom(value);
+  if (!latest) return undefined;
+  const { toZone, earlier } = value as Record<string, unknown>;
+  if (typeof toZone !== "string") return undefined;
+  const older = (Array.isArray(earlier) ? earlier : []).flatMap((e) => pastSwitchFrom(e) ?? []);
+  return { ...latest, toZone, ...(older.length > 0 ? { earlier: older } : {}) };
 }
 
 /**
@@ -126,8 +141,9 @@ export function applyTimeZoneSwitch<T extends Record<string, unknown>>(
 }
 
 /**
- * Pure: the first instant after the week whose last local day is `lastDay`. A week that a zone
- * change found running ends at the instant it already had; any other week ends in `timeZone`.
+ * Pure: the first instant after the week whose last local day is `lastDay`. A week that ends no
+ * later than a zone switch-over keeps the zone in force before it, also after further changes;
+ * any other week ends in `timeZone`.
  */
 export function weekEndsAt(
   lastDay: string,
@@ -135,9 +151,9 @@ export function weekEndsAt(
   settings: Record<string, unknown>,
 ): string {
   const found = timeZoneSwitchFrom(settings[TIME_ZONE_SWITCH_SETTING]);
-  if (found) {
-    const oldEnd = localDayEnd(lastDay, found.fromZone).getTime() + 1;
-    if (oldEnd === Date.parse(found.switchesAt)) return new Date(oldEnd).toISOString();
+  for (const past of found ? [...(found.earlier ?? []), found] : []) {
+    const oldEnd = localDayEnd(lastDay, past.fromZone).getTime() + 1;
+    if (oldEnd <= Date.parse(past.switchesAt)) return new Date(oldEnd).toISOString();
   }
   return new Date(localDayEnd(lastDay, timeZone).getTime() + 1).toISOString();
 }
