@@ -9,7 +9,6 @@ import {
   announceLateOverspends,
   endedCycleFor,
   hasEndedCycle,
-  isEndedCycle,
   lateSpendOptions,
 } from "./late-spend";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
@@ -358,8 +357,7 @@ export function createTransactionHandler(deps: TransactionDeps) {
       (t) => t.bankTransactionRef === payload.bankTransactionRef,
     );
     if (existing) {
-      if (isEndedCycle(record, existing.cycleId)) await announceLate(event.userId, existing);
-      else if (!existing.announced) await announce(event.userId, existing);
+      await announceLate(event.userId, existing);
       return;
     }
     if (await bookLateSpend(event.userId, record, payload)) return;
@@ -380,8 +378,10 @@ export function createTransactionHandler(deps: TransactionDeps) {
       record.cycle.id,
       txn,
       deps.now(),
+      lateSpendOptions((await deps.readSettings?.(event.userId)) ?? {}),
     );
-    if (result === "recorded") await announce(event.userId, txn);
+    // The overspends of a closed week go first, `txn.recorded` last: a redelivery sends both.
+    if (result === "recorded") await announceLate(event.userId, txn);
     // The cycle left `running` during this delivery: the purchase is now a late one.
     if (result === "not_running") {
       const current = await deps.store.find(event.userId);

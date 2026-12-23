@@ -1,3 +1,4 @@
+import { announceLateOverspends, lateSpendOptions } from "./late-spend";
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
 import { isNextCycleMoney } from "./early-funding";
 import { findFundingOfLeg } from "./funding";
@@ -273,10 +274,19 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
     const result =
       pendingRef || !running
         ? await deps.store.recordReversal(userId, txn, deps.now(), income)
-        : await deps.store.recordTransaction(userId, cycleId, txn, deps.now(), income);
+        : await deps.store.recordTransaction(
+            userId,
+            cycleId,
+            txn,
+            deps.now(),
+            lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
+            income,
+          );
     // Booked while this delivery waited: match again, against the transaction it is now.
     if (result === "purchase_booked") await onRefundOrTransfer(event);
     if (result !== "recorded") return true;
+    // A refund of a closed week changes its excess (#1564).
+    await announceLateOverspends(deps, userId, cycleId, deps.now());
     await announceTxn(userId, txn);
     if (income) await announceIncome(userId, income);
     return true;
@@ -354,6 +364,7 @@ export function createRefundTransferHandler(deps: RefundTransferDeps) {
         existing.transactionType === "refund" ||
         existing.transactionType === "internal_transfer"
       ) {
+        await announceLateOverspends(deps, userId, existing.cycleId, deps.now());
         await announcePending(userId, existing);
       }
       return;

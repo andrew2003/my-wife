@@ -302,9 +302,8 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     const reversals =
       record?.transactions.filter((t) => t.bankTransactionRef?.startsWith(GAP_REVERSAL_PREFIX)) ??
       [];
-    if (reversals.length === 0) return;
     // A recompute can also reach the next cycle, through a deduction carried into it.
-    const owed = record!.overspends.filter((o) => !o.announced);
+    const owed = record?.overspends.filter((o) => !o.announced) ?? [];
     for (const cycleId of new Set([...reversals, ...owed].map((x) => x.cycleId))) {
       await announceLateOverspends(deps, userId, cycleId, now);
     }
@@ -475,6 +474,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       record.cycle.id,
       txn,
       now,
+      lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
       undefined,
       target.create,
     );
@@ -486,6 +486,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       bookingRef: null,
       report: gap.report && { ...gap.report, openDiffVnd: null },
     });
+    await announceLateOverspends(deps, userId, record.cycle.id, now);
     await deps.publish(txnRecordedEvent(userId, txn));
     await deps.store.markTransactionAnnounced(userId, txn.id);
     await deps.publish({
