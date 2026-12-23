@@ -127,7 +127,7 @@ describe("an urgent message that was never delivered", () => {
 
   it.each([
     ["the default", SILENT, {}],
-    ["the user's", 90, { "monitor.urgent_silent_fault_after_seconds": 90 }],
+    ["the user's longer", 900, { "monitor.urgent_silent_fault_after_seconds": 900 }],
   ])("is not sent past %s silence limit, and a newer one is", async (_name, limit, settings) => {
     const s = await outage(settings);
     const stale = await s.lose(0, "d1");
@@ -337,5 +337,37 @@ describe("a message held by the minimum gap", () => {
     await s.run(s.start);
     await s.run(s.start + 60);
     expect(s.webSends().size).toBe(2);
+  });
+});
+
+// Issue 1610: a very short silence limit must not make a question too old to ask.
+describe("a silence limit shorter than the job tick", () => {
+  it.each([1, 90])("still sends the message when the limit is %i s", async (limit) => {
+    let now = new Date(T0);
+    const notify = fakeNotify();
+    const events: EventEnvelope[] = [];
+    const app = await createApp(config, {
+      now: () => now,
+      publish: (e) => void events.push(e),
+      readSettings: async () => ({ "monitor.urgent_silent_fault_after_seconds": limit }),
+      sendUrgent: createUrgentSender("http://notify:4008", notify.fetch),
+    });
+    const at = (sec: number) => (now = new Date(T0 + sec * 1000));
+    await app.inject({
+      method: "POST",
+      url: "/sessions/start",
+      headers: { "x-user-id": "u1" },
+      payload: { taskId: null, profile: "camera", deviceId: "d" },
+    });
+    await app.runGapCheck(at(GAP));
+    const expired = () => events.filter((e) => e.type === "reason.expired");
+
+    await app.runUrgentJob(at(GAP + limit + 5));
+    expect(notify.calls.map((c) => c.channel)).toEqual(["web"]);
+    // The silence limit after the delivery is still the user's.
+    await app.runUrgentJob(at(GAP + 2 * limit + 4));
+    expect(expired()).toEqual([]);
+    await app.runUrgentJob(at(GAP + 2 * limit + 5));
+    expect(expired()).toHaveLength(1);
   });
 });

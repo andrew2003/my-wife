@@ -18,7 +18,7 @@ Status: accepted (2026-12-24). #1610.
 - The first report starts the silence limit of a `pending_reason` monitor fault, with an audit record. Later reports change nothing. A report that arrives before its fault is delivered again.
 - A fault with no report never times out. At its deadline it becomes `final`, outcome `kept`, with no points.
 - A delivered one gets full points at its deadline when at least the silence limit remained after the delivery; a limit set above the registry default counts as the default here.
-- `monitor` no longer drops a message the minimum gap held back, and applies no gap longer than the registry default.
+- `monitor` no longer drops a message the minimum gap held back, and applies no gap longer than the registry default. The time it has to send a message is the silence limit or the registry default, whichever is longer.
 - An unanswered fault is otherwise unchanged: the user can still answer it on its card until the deadline.
 - Routine faults have no urgent message and are timed as before.
 - `schemaVersion` stays 1.
