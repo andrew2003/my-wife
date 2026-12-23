@@ -33,6 +33,7 @@ export default defineConfig({
     "**/routines.spec.ts",
     "**/routines-extended.spec.ts",
     "**/ai-extended.spec.ts",
+    "**/fault-evidence.spec.ts",
     "**/onboarding-extended.spec.ts",
   ],
   workers: 1,
