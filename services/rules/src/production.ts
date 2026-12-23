@@ -4,7 +4,7 @@ import { createBudgetReaders, createSigningGate } from "./budget-readers";
 import type { RulesDeps } from "./app";
 import { createAiEvidenceReader } from "./evidence-reader";
 import type { RulesStores } from "./drizzle-stores";
-import { incidentDrainTarget, routineDrainTarget } from "./event-streams";
+import { incidentDrainTarget, routineDrainTarget, specialModeDrainTarget } from "./event-streams";
 import { createDrainCheck } from "./fault-stream";
 import { createFaultSettingsReader } from "./settings-reader";
 import { createUserSettingsReaders } from "./user-settings";
@@ -28,12 +28,13 @@ export function createProductionDeps(opts: {
     evidenceSealKey: evidenceSealKey(config.secretsMasterKey),
     readEvidence: createAiEvidenceReader({ aiUrl: () => aiUrl, warn }),
     ...opts.stores,
-    // A fault is final, and a week is computed, only once the fault, incident and routine
-    // events stored up to then are read.
+    // A fault is final, and a week is computed, only once the fault, incident, routine
+    // and special-mode events stored up to then are read.
     reasonsConsumedUpTo: createDrainCheck(nats, [
       { stream: jetstreamName("FAULTS", prefix), durable: "rules-fault" },
       incidentDrainTarget(prefix),
       routineDrainTarget(prefix),
+      specialModeDrainTarget(prefix),
     ]),
     ...createBudgetReaders({
       budgetUrl: () => budgetUrl,

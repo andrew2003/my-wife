@@ -559,6 +559,16 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     return { ok: true, data: await faults.onIncidentEvent(parsed.data as EventEnvelope, now) };
   });
 
+  /** Internal entry for the bus bridge: `special_mode.started` waives the faults of its window. */
+  app.post("/events/special-mode", async (req, reply) => {
+    const parsed = parseEvent(req.body);
+    if (!parsed.success || parsed.data.type !== "special_mode.started") {
+      return reply.code(400).send({ ok: false, error: { code: "rules.invalid_event" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    return { ok: true, data: await faults.onSpecialModeStarted(parsed.data as EventEnvelope, now) };
+  });
+
   const readTimeZone = deps.readWeekCalendar
     ? async (userId: string) => (await deps.readWeekCalendar!(userId)).timeZone
     : undefined;

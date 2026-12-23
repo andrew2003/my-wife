@@ -52,7 +52,7 @@ One fault, one card, four states: `pending_reason` -> `recorded` -> `under_revie
 | `pending_reason` | `monitor.urgent_silent_fault_after_seconds` passed with no reason | `recorded` with full points; the user may still add a reason or evidence |
 | `pending_reason` / `recorded` | reason given together with at least one valid evidence file | `under_review`; this fault's points are not counted while it is reviewed |
 | `under_review` | `reviewEvidence` returns | `final` with outcome `accepted` (points cancelled), `partly_accepted` (points reduced by the honest multiplier) or `kept` |
-| `pending_reason` / `recorded` / `under_review` | the fault overlaps an admin incident or a platform outage (also one declared or found later), or a confirmed misread | `final` with outcome `waived_system` (removed from totals, shown in the report) |
+| `pending_reason` / `recorded` / `under_review` | the fault overlaps an admin incident or a platform outage (also one declared or found later), a confirmed misread, or it falls in a sick, travel or holiday period (`20-schedule.md` section 6) | `final` with outcome `waived_system` (removed from totals, shown in the report) |
 | `pending_reason` / `recorded` | the fault's deadline passes | `final` with the points it has (`pending_reason` gets full points) |
 
 Rules:
@@ -130,7 +130,7 @@ There is no separate appeal with its own window. The only way to contest a fault
 
 Published: `fault.opened`, `fault.recorded`, `fault.under_review`, `fault.final` (with outcome), `penalty.issued`, `penalty.suspended`, `penalty.due`, `penalty.paid`, `penalty.unpaid`, `penalty.cap_carried`, `trial.started`, `trial.ended`, `trial.settled`, `contract.signed`, `rule.changed` (with `effective_from`), `reward.unlocked`.
 
-Consumed: `overspend.detected`, `fault.detected`, `reason.given`, `evidence.submitted`, `routine.late_detected`, `txn.recorded` (penalty payments and withdrawals), `penalty_savings.withdrawal_detected`, `incident.declared`, `week.closed`, `cycle.opened`.
+Consumed: `overspend.detected`, `fault.detected`, `reason.given`, `evidence.submitted`, `routine.late_detected`, `txn.recorded` (penalty payments and withdrawals), `penalty_savings.withdrawal_detected`, `incident.declared`, `special_mode.started`, `week.closed`, `cycle.opened`.
 
 ## 9. Acceptance
 

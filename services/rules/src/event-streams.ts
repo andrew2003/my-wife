@@ -1,7 +1,7 @@
 /**
  * The events `rules` consumes besides the fault events, kept in JetStream so that none is lost
  * while `rules` is down: incidents (waivers), week closes (penalty and reward), overspend and
- * withdrawal detections, signed contracts, opened cycles and parsed receipts. Each event goes to
+ * withdrawal detections, signed contracts, opened cycles, parsed receipts and special-mode periods. Each event goes to
  * the same internal route a test or the dev runner calls, so one code path serves all of them.
  */
 import type { FastifyInstance } from "fastify";
@@ -34,6 +34,7 @@ export const EVENT_ROUTES: Record<string, readonly string[]> = {
   "cycle.closed": ["/events/cycle-closed"],
   "receipt.parsed": ["/events/receipt-parsed"],
   "routine.late_detected": ["/events/routine-late"],
+  "special_mode.started": ["/events/special-mode"],
 };
 
 /**
@@ -50,6 +51,7 @@ export const CONSUMER_GROUPS = [
   { durable: "rules-cycle", filter: "cycle.opened" },
   { durable: "rules-cycle-closed", filter: "cycle.closed" },
   { durable: "rules-routine", filter: "routine.late_detected" },
+  { durable: "rules-special-mode", filter: "special_mode.started" },
 ] as const;
 
 /** The consumer of incident events, which a fault must wait for before it is finalised. */
@@ -62,6 +64,12 @@ export const incidentDrainTarget = (prefix: string) => ({
 export const routineDrainTarget = (prefix: string) => ({
   stream: jetstreamName(RULES_EVENTS_STREAM, prefix),
   durable: "rules-routine",
+});
+
+/** The consumer of special-mode periods: no week or fault is settled while one is still queued. */
+export const specialModeDrainTarget = (prefix: string) => ({
+  stream: jetstreamName(RULES_EVENTS_STREAM, prefix),
+  durable: "rules-special-mode",
 });
 
 /**
