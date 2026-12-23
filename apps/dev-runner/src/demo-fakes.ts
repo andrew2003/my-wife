@@ -4,6 +4,7 @@
  */
 import { createECDH, randomBytes } from "node:crypto";
 import { createPushService, InMemoryPushStore, type PushService } from "@my-wife/notify";
+import type { DemoTransfer } from "./demo-bank-mail";
 import { startDemoBots } from "./demo-bots";
 
 export const DEMO_BOTS_PORT = 4101;
@@ -54,6 +55,7 @@ export async function startDemoFakes(opts: {
   /** The same clock as notify's, simulated when DEMO_NOW is set. */
   now: () => Date;
   deliverTestReceipt?: (email?: string) => Promise<number>;
+  deliverTransfer?: (email: string, transfer: DemoTransfer) => Promise<boolean>;
 }): Promise<DemoFakes | undefined> {
   if (opts.env.DEMO_LOGIN !== "1") return undefined;
   if (opts.env.NODE_ENV === "production") {
@@ -64,6 +66,7 @@ export async function startDemoFakes(opts: {
     port: opts.port ?? DEMO_BOTS_PORT,
     now: opts.now,
     deliverTestReceipt: opts.deliverTestReceipt,
+    deliverTransfer: opts.deliverTransfer,
   });
   return {
     url: bots.url,

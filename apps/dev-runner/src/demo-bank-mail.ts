@@ -60,6 +60,15 @@ export type DemoBankMail = {
   testReceipt(accountHint: string, now: Date, memo?: string): Promise<Buffer>;
   /** Delivers one receipt per waiting check of the user; answers how many were accepted. */
   deliverTestReceipts(userId: string): Promise<number>;
+  /** Delivers the receipt of a made-up transfer the user sent into one of their accounts. */
+  deliverTransfer(userId: string, transfer: DemoTransfer): Promise<void>;
+};
+
+export type DemoTransfer = {
+  /** Last digits of the receiving account. */
+  accountHint: string;
+  amountVnd: number;
+  memo: string;
 };
 
 function bankTime(at: Date): string {
@@ -68,7 +77,12 @@ function bankTime(at: Date): string {
   return `${date.split("-").reverse().join("/")} ${time}`;
 }
 
-function rawReceipt(accountHint: string, now: Date, memo = TEST_MEMO): string {
+function rawReceipt(
+  accountHint: string,
+  now: Date,
+  memo = TEST_MEMO,
+  amount = TEST_AMOUNT,
+): string {
   return [
     `From: Example Bank <${DEMO_BANK_SENDER}>`,
     `To: ${DEMO_FORWARDING_ADDRESS}`,
@@ -80,7 +94,7 @@ function rawReceipt(accountHint: string, now: Date, memo = TEST_MEMO): string {
     "",
     "Balance change notice",
     `Account: ****${accountHint}`,
-    `Credit: ${TEST_AMOUNT} VND`,
+    `Credit: ${amount} VND`,
     `Time: ${bankTime(now)}`,
     `Ref: DEMO${randomBytes(6).toString("hex").toUpperCase()}`,
     `Details: ${memo}`,
@@ -113,9 +127,9 @@ export async function createDemoBankMail(opts: {
       : ((await resolve(name, rr)) as string[][]),
   );
 
-  const testReceipt = async (accountHint: string, at: Date, memo?: string) =>
+  const testReceipt = async (accountHint: string, at: Date, memo?: string, amount?: string) =>
     Buffer.from(
-      await signEmail(rawReceipt(accountHint, at, memo), {
+      await signEmail(rawReceipt(accountHint, at, memo, amount), {
         domain: DEMO_BANK_DKIM_DOMAIN,
         key,
         signTime: at,
@@ -139,6 +153,23 @@ export async function createDemoBankMail(opts: {
     senderKey: DEMO_BANK_SENDER_KEY,
     fingerprint: await fingerprintOfMail(Buffer.from(rawReceipt("0000", now()))),
   };
+
+  /** Posts a signed mail to the ingest webhook, at the address the user forwards to. */
+  const deliver = async (token: string, mail: Buffer) => {
+    const res = await fetch(`${opts.ingestUrl()}${WEBHOOK_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [SECRET_HEADER]: secret },
+      body: JSON.stringify({
+        toAddress: forwardingAddress(token, DEMO_MAIL_DOMAIN),
+        rawBase64: mail.toString("base64"),
+        sizeBytes: mail.length,
+      }),
+    });
+    if (!res.ok) throw new Error(`ingest answered ${res.status} to the made-up receipt`);
+  };
+  /** The step 4 account has its own address; any other account is given one on request. */
+  const tokenOf = (userId: string) =>
+    addresses.claimToken(userId, randomBytes(10).toString("hex"), now());
 
   return {
     ingest: {
@@ -172,8 +203,7 @@ export async function createDemoBankMail(opts: {
           }
         }
       }
-      // The step 4 account has its own address; any other account is given one on request.
-      const token = await addresses.claimToken(userId, randomBytes(10).toString("hex"), now());
+      const token = await tokenOf(userId);
       for (const setting of waiting) {
         const code = codes.get(setting.bankAccountId);
         const mail = await testReceipt(
@@ -181,18 +211,13 @@ export async function createDemoBankMail(opts: {
           now(),
           code ? `${code} ${TEST_MEMO}` : undefined,
         );
-        const res = await fetch(`${opts.ingestUrl()}${WEBHOOK_PATH}`, {
-          method: "POST",
-          headers: { "content-type": "application/json", [SECRET_HEADER]: secret },
-          body: JSON.stringify({
-            toAddress: forwardingAddress(token, DEMO_MAIL_DOMAIN),
-            rawBase64: mail.toString("base64"),
-            sizeBytes: mail.length,
-          }),
-        });
-        if (!res.ok) throw new Error(`ingest answered ${res.status} to the made-up receipt`);
+        await deliver(token, mail);
       }
       return waiting.length;
+    },
+    async deliverTransfer(userId, { accountHint, amountVnd, memo }) {
+      const amount = amountVnd.toLocaleString("en-US");
+      await deliver(await tokenOf(userId), await testReceipt(accountHint, now(), memo, amount));
     },
   };
 }

@@ -13,6 +13,7 @@ import {
   DEMO_TELEGRAM_BOT_TOKEN,
   DEMO_TELEGRAM_BOT_USERNAME,
 } from "./demo-values";
+import type { DemoTransfer } from "./demo-bank-mail";
 
 const TELEGRAM_CHAT_ID = 1001;
 const DISCORD_CHANNEL_ID = "2001";
@@ -35,6 +36,8 @@ export async function startDemoBots(opts: {
    * serves the demo account of setup step 4.
    */
   deliverTestReceipt?: (email?: string) => Promise<number>;
+  /** The made-up bank; false when the address has no account. */
+  deliverTransfer?: (email: string, transfer: DemoTransfer) => Promise<boolean>;
 }): Promise<DemoBots> {
   const app = Fastify({ logger: false });
   const telegramSent: string[] = [];
@@ -139,6 +142,23 @@ export async function startDemoBots(opts: {
         return reply.code(409).send({ error: "start the test check in setup step 4 first" });
       }
       return { delivered };
+    });
+  }
+
+  const { deliverTransfer } = opts;
+  if (deliverTransfer) {
+    /** The bank mail of a transfer the user sent: `account` is its last digits. */
+    app.get("/bank/transfer", async (req, reply) => {
+      const q = req.query as Record<string, string | undefined>;
+      const amountVnd = Number(q.amount);
+      if (!q.email || !q.account || !q.memo || !Number.isSafeInteger(amountVnd) || amountVnd <= 0) {
+        return reply.code(400).send({ error: "email, account, amount and memo are needed" });
+      }
+      const transfer = { accountHint: q.account, amountVnd, memo: q.memo };
+      if (!(await deliverTransfer(q.email, transfer))) {
+        return reply.code(404).send({ error: "no account has this address" });
+      }
+      return { delivered: 1 };
     });
   }
 

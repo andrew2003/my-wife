@@ -195,6 +195,13 @@ const demoFakes = await startDemoFakes({
       const userId = email ? (await store.findUserByEmail(email))?.id : DEMO_BANK_MAIL_USER_ID;
       return userId ? demoBank.deliverTestReceipts(userId) : 0;
     }),
+  deliverTransfer:
+    demoBank &&
+    (async (email, transfer) => {
+      const userId = (await store.findUserByEmail(email))?.id;
+      if (userId) await demoBank.deliverTransfer(userId, transfer);
+      return userId !== undefined;
+    }),
 });
 const demoInbox = new InMemoryInbox();
 const demoMemories = new InMemoryMemoryStore();
