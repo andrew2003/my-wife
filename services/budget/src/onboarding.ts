@@ -12,7 +12,7 @@ import {
 import { t } from "./i18n";
 import { buildWeekLimits, type CyclePlan, type WeekSplit } from "./cycle-plan";
 import { RESERVED_SHORT_CODES } from "./transfer-codes";
-import { openedFirstDay, weekIndexIn } from "./cycle-week";
+import { openedFirstDay } from "./cycle-week";
 import { defaultPenaltySavingsUnlock, type PenaltySavingsUnlock } from "./penalty-savings-unlock";
 import {
   buildSampleBudget,
@@ -47,7 +47,7 @@ import type { ExceptionClaim } from "./exceptions";
 import { sameReceipt, type HeldReceipt } from "./held-receipts";
 import type { AllocateSurplus, CycleCloseRecord, OverspendTerms, SurplusShares } from "./surplus";
 import {
-  addSpendToCycle,
+  addSpendToRunningCycle,
   applyLateSpend,
   type LateSpendOptions,
   bookToEndedCycle,
@@ -440,13 +440,15 @@ export interface SampleBudgetStore {
   ): Promise<"recorded" | "duplicate" | "not_late">;
   /**
    * Books a transaction with an audit record. A `bankTransactionRef` already booked for the user
-   * is `duplicate` and changes nothing; a cycle that is not `running` is `not_running`.
+   * is `duplicate` and changes nothing; a cycle that is not `running` is `not_running`. A week
+   * that already closed is recomputed in the same step.
    */
   recordTransaction(
     userId: string,
     cycleId: string,
     txn: TransactionRecord,
     at: Date,
+    options: LateSpendOptions,
     income?: IncomePoolEntry,
     /** A system category created together with the transaction (the bank fees category). */
     newCategory?: BudgetCategory,
@@ -1111,6 +1113,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
     cycleId: string,
     txn: TransactionRecord,
     at: Date,
+    options: LateSpendOptions,
     income?: IncomePoolEntry,
     newCategory?: BudgetCategory,
   ) {
@@ -1130,41 +1133,43 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         detail: { cycleId, categoryId: newCategory.id, shortCode: newCategory.shortCode },
       });
     }
-    r.transactions.push({ ...txn });
-    linkReversals(r, r.transactions.at(-1)!, at);
-    const item = txn.plannedItemId
-      ? r.plannedItems.find((i) => i.id === txn.plannedItemId)
-      : undefined;
-    if (item) item.status = txn.reconciliationResult === "matched" ? "matched" : "mismatch";
-    r.audit.push({
-      at: at.toISOString(),
-      userId,
-      action: "transaction_recorded",
-      detail: {
-        cycleId,
-        transactionId: txn.id,
-        receiptId: txn.receiptId,
-        bankTransactionRef: txn.bankTransactionRef,
-        categoryId: txn.categoryId ?? "",
-        amountVnd: txn.amountVnd,
-        reconciliationResult: txn.reconciliationResult,
-        ...(txn.plannedItemId ? { plannedItemId: txn.plannedItemId } : {}),
-      },
-    });
-    if (income) {
-      r.incomePool.push({ ...income });
+    addSpendToRunningCycle(r, txn, options, at, () => {
+      r.transactions.push({ ...txn });
+      linkReversals(r, r.transactions.at(-1)!, at);
+      const item = txn.plannedItemId
+        ? r.plannedItems.find((i) => i.id === txn.plannedItemId)
+        : undefined;
+      if (item) item.status = txn.reconciliationResult === "matched" ? "matched" : "mismatch";
       r.audit.push({
         at: at.toISOString(),
         userId,
-        action: "income_recorded",
+        action: "transaction_recorded",
         detail: {
           cycleId,
-          entryId: income.id,
           transactionId: txn.id,
-          amountVnd: income.amountVnd,
+          receiptId: txn.receiptId,
+          bankTransactionRef: txn.bankTransactionRef,
+          categoryId: txn.categoryId ?? "",
+          amountVnd: txn.amountVnd,
+          reconciliationResult: txn.reconciliationResult,
+          ...(txn.plannedItemId ? { plannedItemId: txn.plannedItemId } : {}),
         },
       });
-    }
+      if (income) {
+        r.incomePool.push({ ...income });
+        r.audit.push({
+          at: at.toISOString(),
+          userId,
+          action: "income_recorded",
+          detail: {
+            cycleId,
+            entryId: income.id,
+            transactionId: txn.id,
+            amountVnd: income.amountVnd,
+          },
+        });
+      }
+    });
     return "recorded" as const;
   }
 
@@ -1469,12 +1474,7 @@ export class MemorySampleBudgetStore implements SampleBudgetStore {
         });
         linkReversals(r, r.transactions.at(-1)!, at);
       };
-      // A purchase of a week that already closed (the cycle still running) changes that week.
-      const week = late ? weekIndexIn(r, new Date(txn.occurredAt), late.timeZone) : 0;
-      const closed = (r.closedWeeks ?? []).some(
-        (w) => w.cycleId === r.cycle.id && w.weekIndex === week,
-      );
-      if (late && closed) addSpendToCycle(r, r, txn, late, at, book);
+      if (late) addSpendToRunningCycle(r, txn, late, at, book);
       else book();
     }
     r.audit.push({

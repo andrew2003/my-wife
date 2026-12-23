@@ -1,3 +1,4 @@
+import { lateSpendOptions } from "./late-spend";
 import { randomUUID } from "node:crypto";
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
 import { buildFundRequests } from "./approval";
@@ -638,6 +639,8 @@ export async function seedDemoBudget(deps: DemoSeedDeps): Promise<"seeded" | "ex
         announced: true,
       },
       spentAt,
+      // No week of this cycle is closed yet: the history is written after, already judged.
+      lateSpendOptions({}),
     );
   }
 

@@ -495,6 +495,25 @@ export function addSpendToCycle(
 }
 
 /**
+ * Books money into the running cycle with `add`. A week that already closed is recomputed the same
+ * way as after a category correction (#1564); uncategorised money counts in no week yet.
+ */
+export function addSpendToRunningCycle(
+  record: SampleBudgetRecord,
+  txn: TransactionRecord,
+  options: LateSpendOptions,
+  at: Date,
+  add: () => void,
+) {
+  const week = weekIndexIn(record, new Date(txn.occurredAt), options.timeZone);
+  const closed =
+    !!txn.categoryId &&
+    (record.closedWeeks ?? []).some((w) => w.cycleId === record.cycle.id && w.weekIndex >= week);
+  if (closed) addSpendToCycle(record, record, txn, options, at, add);
+  else add();
+}
+
+/**
  * Runs `change` on the ledger of `view`, reverses the gap answers of that cycle it explains,
  * recomputes the closed weeks of every category concerned and corrects a closed surplus split.
  */

@@ -1,5 +1,6 @@
 /** Foreign card payments (spec 10 section 5, `foreign_card`). Integer VND only. */
 import type { EventEnvelope, SettingKey } from "@my-wife/contracts";
+import { lateSpendOptions } from "./late-spend";
 import { askForCategory } from "./category-question";
 import { cardDeadlineHoursFromSettings } from "./deadline-allocation";
 import type { SampleBudgetStore } from "./onboarding";
@@ -93,7 +94,8 @@ export function createForeignCardHandler(deps: ForeignCardDeps) {
     const hint = payload.bankAccountHint.trim().toUpperCase();
     const account = record.accounts.find((a) => a.code.toUpperCase() === hint);
     if (!account) return;
-    const hours = cardDeadlineHoursFromSettings((await deps.readSettings?.(userId)) ?? {});
+    const settings = (await deps.readSettings?.(userId)) ?? {};
+    const hours = cardDeadlineHoursFromSettings(settings);
 
     const txn: TransactionRecord = {
       id: deps.newId(),
@@ -117,7 +119,13 @@ export function createForeignCardHandler(deps: ForeignCardDeps) {
         : { foreignAmountMinor: payload.foreignAmountMinor }),
       announced: false,
     };
-    const result = await deps.store.recordTransaction(userId, record.cycle.id, txn, deps.now());
+    const result = await deps.store.recordTransaction(
+      userId,
+      record.cycle.id,
+      txn,
+      deps.now(),
+      lateSpendOptions(settings),
+    );
     if (result === "recorded") await announce(userId, txn);
   };
 }

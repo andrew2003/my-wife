@@ -123,7 +123,10 @@ export function createBankEventHandler(deps: BankEventDeps) {
       const mine =
         existing.transactionType === "cash_withdrawal" || existing.transactionType === "bank_fee";
       // What a late booking still owes is sent by the coded-transfer handler, which runs first.
-      if (running && mine && !existing.announced) await announce(userId, existing);
+      if (running && mine && !existing.announced) {
+        await announceLateOverspends(deps, userId, existing.cycleId, deps.now());
+        await announce(userId, existing);
+      }
       return;
     }
 
@@ -190,10 +193,14 @@ export function createBankEventHandler(deps: BankEventDeps) {
       cycleId,
       txn,
       deps.now(),
+      late ?? lateSpendOptions((await deps.readSettings?.(userId)) ?? {}),
       undefined,
       fees?.create,
     );
-    if (result === "recorded") await announce(userId, txn);
+    if (result === "recorded") {
+      await announceLateOverspends(deps, userId, cycleId, deps.now());
+      await announce(userId, txn);
+    }
     // The cycle left `running` during this delivery: a fee of it is now a late one.
     if (result === "not_running" && kind === "bank_fee") {
       const current = await deps.store.find(userId);
