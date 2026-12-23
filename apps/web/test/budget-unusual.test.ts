@@ -397,3 +397,38 @@ describe("canvas wording", () => {
     );
   });
 });
+
+describe("a refusal in the scroll list", () => {
+  type El = { props?: { role?: string; ref?: unknown; children?: unknown } };
+  type Ref = (el: unknown) => void;
+  const alertRef = (node: unknown): Ref | undefined => {
+    if (Array.isArray(node)) return node.map(alertRef).find(Boolean);
+    const { role, ref, children } = (node as El | null)?.props ?? {};
+    if (role === "alert") return ref as Ref;
+    return children ? alertRef(children) : undefined;
+  };
+  const render = (errorKey: string) =>
+    BudgetUnusualView({
+      locale: "en",
+      status: "ready",
+      rows: rows(),
+      handled: {},
+      busyId: null,
+      errorKeys: { "an-gap": errorKey },
+      onRetry: () => undefined,
+      onRun: () => undefined,
+    });
+
+  it.each(["budget.unusual.error.gap_changed", "budget.unusual.error.generic"])(
+    "scrolls %s into view when it appears",
+    (errorKey) => {
+      const calls: unknown[] = [];
+      const ref = alertRef(render(errorKey))!;
+      ref({ scrollIntoView: (options: unknown) => calls.push(options) });
+      ref(null);
+      expect(calls).toEqual([{ block: "nearest" }]);
+      // The same function on every render, so a later render does not scroll the list again.
+      expect(alertRef(render(errorKey))).toBe(ref);
+    },
+  );
+});

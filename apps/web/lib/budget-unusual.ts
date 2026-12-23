@@ -170,6 +170,21 @@ export function unusualRows(facts: Facts, zone: string, now: Date): UnusualRow[]
   );
 }
 
+/**
+ * The list after a quiet read (Q-AT 2): a handled row stays where it is, although the service no
+ * longer lists it; open rows are replaced by the fresh ones and new rows follow.
+ */
+export function refreshOpenRows(
+  shown: readonly UnusualRow[],
+  fresh: readonly UnusualRow[],
+  handled: Readonly<Record<string, Text>>,
+): UnusualRow[] {
+  const byId = new Map(fresh.map((row) => [row.id, row]));
+  const kept = shown.flatMap((row) => (handled[row.id] ? [row] : (byId.get(row.id) ?? [])));
+  const listed = new Set(kept.map((row) => row.id));
+  return [...kept, ...fresh.filter((row) => !listed.has(row.id))];
+}
+
 /** The outcome sentence of a handled row. */
 export function outcomeText(command: Command, facts: Pick<Facts, "categories">): Text {
   const name = (id: string) =>
