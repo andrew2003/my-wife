@@ -107,6 +107,23 @@ const NOTIFY_PREFIXES = ["/push"];
 const STRIPPED_PREFIXES = ["/ai", "/notify", "/ingest", "/monitor"] as const;
 type StrippedService = "ai" | "notify" | "ingest" | "monitor";
 
+/**
+ * Query parameters by which a service takes the time of a request (`GET /routines?at=`), for time
+ * simulation over internal calls. A browser never chooses the server time, so they are dropped.
+ */
+const TIME_PARAMS = new Set<string>(["at"]);
+
+/** The query string to forward, with its `?`: as sent, less the time parameters. */
+function forwardedQuery(query: string | undefined): string {
+  // Read the query as `fetch` will send it, which may differ from the raw request line.
+  const sent = new URL(`http://gateway/?${query ?? ""}`).search.slice(1);
+  const kept = sent.split("&").filter((pair) => {
+    const [name] = new URLSearchParams(pair).keys();
+    return name !== undefined && !TIME_PARAMS.has(name);
+  });
+  return kept.length > 0 ? `?${kept.join("&")}` : "";
+}
+
 function isUnder(path: string, prefixes: readonly string[]): boolean {
   return prefixes.some((p) => path === p || path.startsWith(`${p}/`));
 }
@@ -224,7 +241,7 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
     if (normalized === undefined) return reply.code(400).send(badRequest);
     // Service-to-service routes are never reachable through the gateway.
     if (isUnder(normalized.key, INTERNAL_PREFIXES)) return reply.code(404).send(notFound);
-    const suffix = query ? `?${query}` : "";
+    const suffix = forwardedQuery(query);
     const send = async (res: Response) => {
       const text = await res.text();
       reply.code(res.status);
@@ -441,13 +458,15 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
         };
         if (user.role) headers[USER_ROLE_HEADER] = user.role;
         try {
-          const suffix = query ? `?${query}` : "";
-          const res = await doFetch(`${upstreams.rules}${normalized.clean}${suffix}`, {
-            method: "POST",
-            headers,
-            body: typeof req.body === "string" ? req.body : "",
-            redirect: "manual",
-          });
+          const res = await doFetch(
+            `${upstreams.rules}${normalized.clean}${forwardedQuery(query)}`,
+            {
+              method: "POST",
+              headers,
+              body: typeof req.body === "string" ? req.body : "",
+              redirect: "manual",
+            },
+          );
           reply.code(res.status);
           const type = res.headers.get("content-type");
           if (type) reply.header("content-type", type);
