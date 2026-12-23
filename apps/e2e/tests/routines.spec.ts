@@ -57,6 +57,11 @@ const at = (iso: string) => world.clock.advanceTo(iso);
 it("routines: bedtime reminder, wake challenge, photo and confirmation on both channels", async () => {
   await step("both users have a planned week, so the jobs consider them", async () => {
     for (const user of [TELEGRAM_USER, DISCORD_USER]) {
+      const consent = await world.postAs(user, `${world.urls.identity}/consents`, {
+        kind: "wake_photo",
+        textVersion: 1,
+      });
+      expect(consent.status).toBe(200);
       const res = await world.postAs(user, `${world.urls.schedule}/weeks`, {
         firstDay: FIRST_DAY,
       });
