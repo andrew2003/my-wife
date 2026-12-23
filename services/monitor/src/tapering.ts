@@ -79,13 +79,14 @@ async function readCleanWeeks(deps: MonitorDeps, userId: string): Promise<number
 }
 
 /**
- * A week is clean when it holds no hard fault of the user: a reason ticket that ended `answered`
- * or `expired` and was not waived for an outage. Open tickets are not facts yet.
+ * A week is clean when it holds no hard fault of the user: a reason ticket, in any state, that was
+ * not waived for an outage. The fault is recorded when the ticket opens, so a ticket still open
+ * counts too, also one whose urgent message never reached the user.
  */
 function isCleanWeek(deps: MonitorDeps, userId: string, startMs: number, endMs: number): boolean {
   const waived = new Set(deps.state.waivers.all().map((w) => w.signalRef));
   return !deps.state.tickets.all().some((t) => {
-    if (t.userId !== userId || (t.state !== "answered" && t.state !== "expired")) return false;
+    if (t.userId !== userId) return false;
     const at = Date.parse(t.occurredAt);
     return at >= startMs && at < endMs && !waived.has(t.signalRef);
   });

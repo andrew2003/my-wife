@@ -275,6 +275,37 @@ describe("tapering supervision levels", () => {
     expect(s.ofType("ask.supervision_taper")).toHaveLength(1);
   });
 
+  it("does not count a week as clean when its only hard fault was never delivered", async () => {
+    let now = new Date(FIRST_MONDAY + 3600_000);
+    const events: EventEnvelope[] = [];
+    const app = await createApp(config, {
+      now: () => now,
+      publish: (e: EventEnvelope) => void events.push(e),
+      readSettings: async () => ({ "monitor.taper_clean_weeks": 1 }),
+      sendUrgent: async () => {
+        throw new Error("notify down");
+      },
+    });
+    await app.inject({
+      method: "POST",
+      url: "/sessions/start",
+      headers: { "x-user-id": "u1" },
+      payload: { taskId: null, profile: "camera", deviceId: "d1" },
+    });
+    now = new Date(now.getTime() + SETTINGS["monitor.heartbeat_missing_seconds"].default * 1000);
+    await app.runGapCheck(now);
+    await app.runUrgentJob(now);
+    now = new Date(FIRST_MONDAY + 7 * DAY_MS);
+    await app.runUrgentJob(now);
+    expect(app.monitorState.tickets.all().map((t) => t.state)).toEqual(["open"]);
+
+    await app.onWeekClosed(weekClosed(0));
+
+    expect(events.filter((e) => e.type === "fault.detected")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "ask.supervision_taper")).toEqual([]);
+    expect(app.supervisionOf("u1").cleanWeeks).toBe(0);
+  });
+
   it("walks down one level at a time and stops at graduated", async () => {
     const s = await setup({ "monitor.taper_clean_weeks": 1 });
     for (let i = 0; i < 5; i++) {
