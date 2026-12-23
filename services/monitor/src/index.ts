@@ -23,3 +23,4 @@ export type { StoredTicket, TicketBackend, TicketEntry, TicketJournal } from "./
 export * from "./jobs";
 export * from "./readers";
 export { createProductionDeps } from "./production";
+export { createUrgentSender } from "./urgent-sender";

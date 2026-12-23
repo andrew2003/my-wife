@@ -1,4 +1,4 @@
-/** The ports of `monitor` as deployed: the bus, identity and schedule. */
+/** The ports of `monitor` as deployed: the bus, identity, schedule, rules and notify. */
 import { servicePort } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { ensureStream, jetstreamName, subject } from "@my-wife/service-kit";
@@ -12,6 +12,7 @@ import {
   createSettingsReader,
   createUserIdsReader,
 } from "./readers";
+import { createUrgentSender } from "./urgent-sender";
 
 type NatsConnection = Parameters<typeof ensureStream>[0];
 
@@ -37,6 +38,7 @@ export function createProductionDeps(opts: {
   const identityUrl = env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
   const scheduleUrl = env.SCHEDULE_URL ?? `http://localhost:${servicePort("schedule")}`;
   const rulesUrl = env.RULES_URL ?? `http://localhost:${servicePort("rules")}`;
+  const notifyUrl = env.NOTIFY_URL ?? `http://localhost:${servicePort("notify")}`;
   const readSettings = createSettingsReader(identityUrl, opts.fetchFn);
   return {
     nats,
@@ -51,6 +53,7 @@ export function createProductionDeps(opts: {
       }
     },
     readSettings,
+    sendUrgent: createUrgentSender(notifyUrl, opts.fetchFn),
     readAccountStanding: createAccountStandingReader(identityUrl, rulesUrl, opts.fetchFn),
     listMonitoredBlocks: createMonitoredBlocksReader({
       scheduleUrl,

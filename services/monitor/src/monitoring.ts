@@ -303,6 +303,12 @@ export interface MonitorState {
   supervision: SupervisionStore;
 }
 
+/** Whom an urgent message is for, and the escalation stage it is sent at. */
+export interface UrgentRecipient {
+  userId: string;
+  channel: "web" | "chat";
+}
+
 export interface MonitorDeps {
   state: MonitorState;
   /** Clock for request handlers only; the gap check takes `now` as a parameter. */
@@ -313,8 +319,8 @@ export interface MonitorDeps {
   /** Reads the user's settings; every answer falls back to its registry default. */
   readSettings: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
   locale: Locale;
-  /** Hands an urgent message to notify (`POST /messages`); throws when it was not accepted. */
-  sendUrgent: (message: OutboundMessage) => Promise<void>;
+  /** Hands an urgent message to notify; throws unless notify reports it delivered. */
+  sendUrgent: (message: OutboundMessage, to: UrgentRecipient) => Promise<void>;
   /** Declared incidents and platform outages that apply to the user; none until wired. */
   listOutages: (userId: string) => Promise<readonly Outage[]>;
   /** Asks `schedule` about a focus session; absent where `monitor` runs alone. */
@@ -1489,15 +1495,18 @@ async function sendUrgentOnce(
   // Sent only once a restart would know the ticket, so that it is not sent for it again.
   await deps.state.tickets.journaled();
   try {
-    await deps.sendUrgent({
-      id: msg.id,
-      class: "urgent",
-      message: msg.message,
-      locale: msg.locale,
-      sourceService: "monitor",
-      isWakeUp: false,
-      createdAt: msg.createdAt,
-    });
+    await deps.sendUrgent(
+      {
+        id: msg.id,
+        class: "urgent",
+        message: msg.message,
+        locale: msg.locale,
+        sourceService: "monitor",
+        isWakeUp: false,
+        createdAt: msg.createdAt,
+      },
+      { userId: msg.userId, channel },
+    );
   } catch {
     return false;
   }

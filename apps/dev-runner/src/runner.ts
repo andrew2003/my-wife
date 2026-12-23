@@ -53,6 +53,7 @@ import {
   createSessionFaultsReader,
   createSessionOutcomeReader,
   createSettingsReader as createMonitorSettingsReader,
+  createUrgentSender,
   type MonitorJobs,
   type MonitorServiceDeps,
 } from "@my-wife/monitor";
@@ -605,6 +606,8 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
             opts.monitor?.readSettings ?? createMonitorSettingsReader(() => urls.identity),
           readFocusSession:
             opts.monitor?.readFocusSession ?? createFocusSessionReader(() => urls.schedule),
+          // Notify starts after monitor; its URL is read per message.
+          sendUrgent: opts.monitor?.sendUrgent ?? createUrgentSender(() => urls.notify),
           readSessionOutcome:
             opts.monitor?.readSessionOutcome ?? createSessionOutcomeReader(() => urls.schedule),
           readSessionFaults:

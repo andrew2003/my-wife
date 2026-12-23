@@ -5,7 +5,6 @@ import {
   HeartbeatRequestSchema,
   MonitorStartSessionRequestSchema,
   type EventEnvelope,
-  type OutboundMessage,
   SETTINGS,
   parseEvent,
   type SettingKey,
@@ -62,8 +61,8 @@ export type MonitorServiceDeps = ServiceDeps & {
   readSettings?: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
   /** Announces events on the bus; a no-op without NATS. */
   publish?: (event: EventEnvelope) => void | Promise<void>;
-  /** Hands an urgent message to notify (`POST /messages`); the default throws, so nothing counts as delivered until notify is wired. */
-  sendUrgent?: (message: OutboundMessage) => Promise<void>;
+  /** Hands an urgent message to notify; the default throws, so nothing counts as delivered. */
+  sendUrgent?: MonitorDeps["sendUrgent"];
   /** Declared incidents and platform outages for a user (admin incidents plus the internal health log). */
   listOutages?: (userId: string) => Promise<readonly Outage[]>;
   /** Asks schedule whether a focus session still runs (`GET /sessions/:id` in production). */
