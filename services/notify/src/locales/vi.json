@@ -43,6 +43,7 @@
   "notify.chat.direct_only": "Chỉ trò chuyện được trong tin nhắn riêng, vì ở đây người khác cũng viết được.",
   "notify.discord.command_chat": "Nhắn tin trò chuyện.",
   "notify.discord.option_message": "Nội dung bạn muốn nhắn.",
+  "notify.settings.urgent_gap_capped": "Bạn đã lưu khoảng cách tối thiểu giữa các tin khẩn là {asked} phút. Khoảng cách dài nhất được áp dụng là {effective} phút, nên mình dùng {effective} phút nhé.",
   "notify.thread.user": "{text}",
   "notify.thread.reply": "{text}",
   "notify.thread.answer_confirmed": "Xong rồi, em ghi {label} nha.",

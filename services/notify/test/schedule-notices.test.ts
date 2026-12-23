@@ -282,6 +282,7 @@ describe("the consumer", () => {
         onAsk: async () => {},
         onAnomalyResolved: async () => {},
         onScheduleNotice: async (event) => void handled.push(event.type),
+        onUserUpdated: async () => {},
       },
       { warn: () => {}, error: () => {} },
     );

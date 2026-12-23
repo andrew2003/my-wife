@@ -43,6 +43,7 @@
   "notify.chat.direct_only": "I only chat in a direct message with me, because others can write here.",
   "notify.discord.command_chat": "Write something to me.",
   "notify.discord.option_message": "What you want to say.",
+  "notify.settings.urgent_gap_capped": "You saved {asked} minutes as the minimum gap between urgent messages. The longest gap that applies is {effective} minutes, so {effective} minutes is used.",
   "notify.thread.user": "{text}",
   "notify.thread.reply": "{text}",
   "notify.thread.answer_confirmed": "Done, I noted {label}.",

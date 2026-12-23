@@ -11,7 +11,7 @@ Owner: `notify`. Delivery of every message to the user over Telegram, Discord an
 | `question` | Any message with quick-reply buttons | Immediately unless quiet hours; expires after `notify.question_expiry_hours` |
 | `digest` | Everything non-urgent | Batched into the morning digest (`notify.morning_digest_time`: today's schedule, remaining limits, debts due) and the evening digest (`notify.evening_digest_time`) |
 
-Quiet hours (`notify.quiet_hours`): only wake-up and urgent messages are sent. All others wait for the morning digest. Single messages are reserved for time-critical events or questions. Every message, in every class, also appears in the in-app **inbox**, even if chat delivery failed. Urgent messages are rate-limited to one per `monitor.urgent_min_gap_minutes` (enforced here as well as in monitor).
+Quiet hours (`notify.quiet_hours`): only wake-up and urgent messages are sent. All others wait for the morning digest. Single messages are reserved for time-critical events or questions. Every message, in every class, also appears in the in-app **inbox**, even if chat delivery failed. Urgent messages are rate-limited to one per `monitor.urgent_min_gap_minutes` (enforced here as well as in monitor). A gap set longer than the default is not applied: when such a value is saved, `notify` says in Messages that the default is used.
 
 ## 2. Channel adapter interface
 

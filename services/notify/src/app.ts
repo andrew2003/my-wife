@@ -26,6 +26,7 @@ import {
   type Question,
   type OutboundMessage,
   OutboundMessageSchema,
+  SETTINGS,
 } from "@my-wife/contracts";
 import { createUrgentDelivery, URGENT_STAGES, type UrgentSettings } from "./urgent/urgent-messages";
 import type { PhotoHandoff } from "./channels/channel-service";
@@ -370,6 +371,26 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     log: app.log,
   });
   app.decorate("onScheduleNotice", async (event: EventEnvelope) => notices.handle(event));
+  app.decorate("onUserUpdated", async (event: EventEnvelope) => {
+    const userId = event.userId;
+    if (event.type !== "user.updated" || !userId) return;
+    const { changedKeys } = event.payload as { changedKeys: string[] };
+    if (!changedKeys.includes("monitor.urgent_min_gap_minutes")) return;
+    // A failed read fails the event, which is then delivered again.
+    const asked = (await deps.dispatchSettings?.get(userId))?.urgentMinGapMinutes;
+    const effective = SETTINGS["monitor.urgent_min_gap_minutes"].default;
+    if (asked === undefined || asked <= effective) return;
+    const key = "notify.settings.urgent_gap_capped";
+    const params = { asked, effective };
+    await recordThread(userId, {
+      id: `urgent-gap-capped-${event.id}`,
+      author: "bot",
+      text: renderMessage({ key, params }, await localeOf(userId)),
+      createdAt: (deps.now ?? (() => new Date()))().toISOString(),
+      key,
+      params,
+    });
+  });
   const urgent = createUrgentDelivery({
     inbox,
     push: deps.push,
@@ -1100,6 +1121,8 @@ declare module "fastify" {
     onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `routine.reminder_due` and `review.ready`. Wired by main.ts. */
     onScheduleNotice: (event: EventEnvelope) => Promise<void>;
+    /** Consumer of `user.updated`: says when a saved setting is not applied as it is. */
+    onUserUpdated: (event: EventEnvelope) => Promise<void>;
     /** Retries refused routine and review messages and sends the digest of held ones. */
     runNoticeRetries: () => Promise<void>;
   }

@@ -8,6 +8,7 @@ export const NOTIFY_SUBJECTS = [
   "anomaly.resolved",
   "routine.reminder_due",
   "review.ready",
+  "user.updated",
 ] as const;
 /** Durable consumer name; replicas of notify share it so each event is handled once. */
 export const NOTIFY_DURABLE = "notify";
@@ -50,6 +51,7 @@ export interface NotifyEventHandlers {
   onAsk: (event: EventEnvelope) => Promise<void>;
   onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
   onScheduleNotice: (event: EventEnvelope) => Promise<void>;
+  onUserUpdated: (event: EventEnvelope) => Promise<void>;
 }
 
 export interface ConsumerLog {
@@ -81,7 +83,9 @@ export async function consumeNotifyEvents(
         ? handlers.onAnomalyResolved
         : event?.type === "routine.reminder_due" || event?.type === "review.ready"
           ? handlers.onScheduleNotice
-          : undefined;
+          : event?.type === "user.updated"
+            ? handlers.onUserUpdated
+            : undefined;
     if (!event || !handler) {
       log.warn({}, "dropped invalid event");
       msg.term();
