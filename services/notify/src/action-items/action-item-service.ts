@@ -55,9 +55,15 @@ export interface ActionItemsView {
 export interface ActionItemService {
   /**
    * Replaces the owner's complete set; items it no longer reports are resolved and gone.
+   * With `covers`, the set is complete only for the items it accepts and the others stay.
    * Returns the items that were not open before.
    */
-  sync(userId: string, ownerService: ServiceName, items: ActionItemReport[]): Promise<ActionItem[]>;
+  sync(
+    userId: string,
+    ownerService: ServiceName,
+    items: ActionItemReport[],
+    covers?: (item: ActionItem) => boolean,
+  ): Promise<ActionItem[]>;
   /** Whether the user's quiet hours are running now. */
   isQuiet(userId: string): Promise<boolean>;
   /** Open items only. */
@@ -164,7 +170,7 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
   };
 
   const service: ActionItemService = {
-    async sync(userId, ownerService, items) {
+    async sync(userId, ownerService, items, covers = () => true) {
       if (items.some((i) => i.ownerService !== ownerService)) {
         throw new Error("action item owner mismatch");
       }
@@ -175,6 +181,7 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
       for (const [key, row] of rows) {
         if (row.item.ownerService !== ownerService || next.has(key)) continue;
         if (row.resolvedAt === null) {
+          if (!covers(row.item)) continue;
           await store.put(userId, { ...row, resolvedAt: nowIso });
         } else if (nowMs - Date.parse(row.resolvedAt) > RESOLVED_KEEP_MS) {
           await store.remove(userId, key);
@@ -298,8 +305,8 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
 
   return {
     ...service,
-    sync: (userId, ownerService, items) =>
-      exclusive(userId, () => service.sync(userId, ownerService, items)),
+    sync: (userId, ownerService, items, covers) =>
+      exclusive(userId, () => service.sync(userId, ownerService, items, covers)),
     markMessaged: (userId, ref) => exclusive(userId, () => service.markMessaged(userId, ref)),
   };
 }

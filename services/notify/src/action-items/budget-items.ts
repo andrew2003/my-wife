@@ -1,11 +1,13 @@
 /**
  * The action items (spec 31 section 4) read from the routes of `budget`: the open anomalies and
  * uncategorised payments of the overview, and the unconfirmed transfers of a cycle that awaits
- * its funds (ADR 0144). A resolved fact is no longer in either answer.
+ * its funds (ADR 0144). A resolved fact is no longer in either answer. The unsigned commitment of
+ * the next cycle is read from the budget sheet (ADR 0146).
  */
 import {
   BudgetFundingResponseSchema,
   BudgetOverviewResponseSchema,
+  BudgetSheetResponseSchema,
   type ActionItemKind,
   type ActionItemReport,
   type BudgetOverviewResponse,
@@ -89,8 +91,65 @@ async function fundingItems(read: BudgetRead): Promise<ActionItemReport[]> {
     );
 }
 
+const DAY_MS = 86_400_000;
+
+const addDays = (day: string, days: number) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+
+/** The instant the local day begins in the zone. */
+function startOfDay(day: string, timeZone: string): string {
+  const format = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const offset = (at: number) => {
+    const parts = Object.fromEntries(format.formatToParts(at).map((p) => [p.type, p.value]));
+    const { year, month, day: date, hour, minute, second } = parts;
+    return Date.parse(`${year}-${month}-${date}T${hour}:${minute}:${second}Z`) - at;
+  };
+  const wall = Date.parse(`${day}T00:00:00Z`);
+  // Twice: the offset at the guess may differ from the one at the result around a clock change.
+  return new Date(wall - offset(wall - offset(wall))).toISOString();
+}
+
+/** Due from the last budget week of the running cycle until the next one is signed. */
+async function commitmentItems(
+  overview: Overview,
+  read: BudgetRead,
+  timeZone: () => Promise<string>,
+): Promise<ActionItemReport[]> {
+  const { cycle, weekIndex } = overview;
+  const near =
+    cycle.state === "closing" ||
+    cycle.state === "closed" ||
+    (cycle.state === "running" && weekIndex >= cycle.weeks);
+  if (!near) return [];
+  const res = await read("/budget/sheet?cycle=next");
+  const body = BudgetSheetResponseSchema.parse(await res.json());
+  if (!body.ok && body.error.code !== "budget.no_next_draft") throw new Error(body.error.code);
+  const next = body.ok ? body.data.cycle : undefined;
+  if (next?.signedAt) return [];
+  const start = addDays(cycle.firstDay, cycle.weeks * 7);
+  const params = {
+    fromDate: next?.firstDay ?? start,
+    toDate: next?.lastDay ?? addDays(start, cycle.weeks * 7 - 1),
+  };
+  const link = "/budget/sheet?tab=rules&cycle=next";
+  const unsigned = item("commitment_unsigned", cycle.id, params, link);
+  return [{ ...unsigned, dueAt: startOfDay(start, await timeZone()) }];
+}
+
 /** The complete current set of the user; throws when it cannot be told. */
-export async function readBudgetItems(read: BudgetRead): Promise<ActionItemReport[]> {
+export async function readBudgetItems(
+  read: BudgetRead,
+  timeZone: () => Promise<string>,
+): Promise<ActionItemReport[]> {
   const res = await read("/budget/overview");
   const body = BudgetOverviewResponseSchema.parse(await res.json());
   if (!body.ok) {
@@ -107,5 +166,6 @@ export async function readBudgetItems(read: BudgetRead): Promise<ActionItemRepor
     ...anomalyItems(body.data),
     ...uncategorisedItems(body.data),
     ...(body.data.cycle.state === "awaiting_funds" ? await fundingItems(read) : []),
+    ...(await commitmentItems(body.data, read, timeZone)),
   ];
 }

@@ -25,7 +25,7 @@ export interface HeldDigestDeps {
   /** Resolves false with no linked chat; throws when the chat refuses. */
   deliver: (userId: string, message: OutboundMessage) => Promise<unknown>;
   markDigested: (userId: string, messageIds: string[]) => Promise<void>;
-  publish: (userId: string, event: DispatchEvent) => Promise<void>;
+  publish: (userId: string, event: DispatchEvent, error?: unknown) => Promise<void>;
   log: { warn(obj: object, msg: string): void };
 }
 
@@ -155,10 +155,14 @@ export function createHeldDigest(deps: HeldDigestDeps) {
       }
       failures.delete(userId);
       await deps.held.defer(userId, [...unsent], now.toISOString());
-      await deps.publish(userId, {
-        name: "notify.delivery_failed",
-        payload: notifyEvents["notify.delivery_failed"].parse({ messageId, channel, attempts }),
-      });
+      await deps.publish(
+        userId,
+        {
+          name: "notify.delivery_failed",
+          payload: notifyEvents["notify.delivery_failed"].parse({ messageId, channel, attempts }),
+        },
+        err,
+      );
       return;
     }
     failures.delete(userId);

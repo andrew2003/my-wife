@@ -1,3 +1,5 @@
+import { ChatDeliveryError } from "./chat-health";
+
 /** Constants such as `ECONNREFUSED` or a numeric SQL state; anything else could be data. */
 const SAFE_CODE = /^(?:[A-Z][A-Z0-9_]{1,39}|\d{2,5}[A-Z0-9]{0,3})$/;
 const SOURCES = /^(telegram|discord|identity)\b/;
@@ -8,11 +10,23 @@ const codeOf = (err: Error) => {
   return typeof code === "string" && SAFE_CODE.test(code) ? code : undefined;
 };
 
+interface ErrorDetails {
+  reason: string;
+  code?: string;
+  source?: string;
+  status?: number;
+  network?: boolean;
+  causeName?: string;
+  causeCode?: string;
+}
+
 /**
  * What tells failures apart in a log line. Only allow-listed pieces are taken: the text of an
  * error may carry a bot token, a URL, a chat id or message content, so it is never copied.
  */
-export function errorDetails(err: unknown) {
+export function errorDetails(err: unknown): ErrorDetails {
+  // The refusal only marks where the error came from; what it wraps says what failed.
+  if (err instanceof ChatDeliveryError) return errorDetails(err.cause);
   if (!(err instanceof Error)) return { reason: "unknown" };
   const source = SOURCES.exec(err.message)?.[1];
   const status = source ? STATUS.exec(err.message)?.[1] : undefined;

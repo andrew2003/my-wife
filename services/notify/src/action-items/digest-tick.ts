@@ -16,6 +16,7 @@ export interface ActionItemDigestTickDeps {
   refresh: (userId: string) => Promise<void>;
   collectionDeadlineMs?: number;
   runNoticeRetries: () => Promise<void>;
+  onDigestGivenUp?: (userId: string, err: unknown) => Promise<void>;
   log: { error: (details: object, message: string) => void };
 }
 
@@ -35,6 +36,7 @@ export function createActionItemDigestTick(deps: ActionItemDigestTickDeps) {
       await withDeadline(deps.refresh(userId), deadline);
       await deps.actionItems.runDigest(userId, slot);
     },
+    onGiveUp: deps.onDigestGivenUp,
     log: deps.log,
   });
   return {
