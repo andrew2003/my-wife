@@ -7,7 +7,10 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { loadConfig } from "@my-wife/config";
 import { createMemoryStore } from "@my-wife/identity";
 import { MemoryBankMailStore, MemoryIngestStore } from "@my-wife/ingest";
-import { startMonitorJobs } from "@my-wife/monitor";
+import {
+  createMemorySessionStore as createMonitoringSessionStore,
+  startMonitorJobs,
+} from "@my-wife/monitor";
 import {
   createBudgetReaders,
   createUserSettingsReaders,
@@ -59,6 +62,7 @@ import { seedDemoData } from "./demo-data";
 import { demoGoogleAccount } from "./offline-calendar";
 import { seedDemoWantDeductionOrder } from "./demo-want-order";
 import { withDemoRewardCategory } from "./demo-faults";
+import { seedDemoFocusStarts } from "./demo-focus";
 import { demoConfigEnv, startDemoFakes } from "./demo-fakes";
 import { seedDemoMainConnections } from "./demo-main-connections";
 import { prepareDemoLogin } from "./demo-login";
@@ -206,11 +210,15 @@ const demoFakes = await startDemoFakes({
 });
 const demoInbox = new InMemoryInbox();
 const demoMemories = new InMemoryMemoryStore();
+const monitoringSessions = createMonitoringSessionStore();
 const runner: Runner = await startAll(config, {
   deps: { nats },
   ephemeralPorts,
   // A running simulated clock is monitor's too; with a pinned one it stays on the real clock.
-  ...(demoClock.mode === "shifted" ? { monitor: { now } } : {}),
+  monitor: {
+    state: { sessions: monitoringSessions },
+    ...(demoClock.mode === "shifted" ? { now } : {}),
+  },
   identity: { store },
   budget: { store: budgetStore, weeklyMenuStore: menuStore, ...(demoNow ? { now } : {}) },
   schedule: {
@@ -272,6 +280,15 @@ for (const event of seededAsks) {
 // The timers of schedule's main.ts, on the demo's clock: session ends, routine reminders and
 // misses, day end, week boundary and the rest (MW-667).
 const stopScheduledJobs = startScheduledJobs(runner.scheduleJobs, now);
+// Before the late-start check ticks: the demo user counts as on time for today's focus block.
+if (demoLogin) {
+  await seedDemoFocusStarts({
+    sessions: monitoringSessions,
+    scheduleUrl: runner.urls.schedule,
+    userId: DEMO_USER_ID,
+    now: now(),
+  });
+}
 // As in monitor's main.ts; monitor runs on the real clock here unless the simulated one runs.
 const monitorJobs = startMonitorJobs(runner.monitorJobs, {
   now: demoClock.mode === "shifted" ? now : () => new Date(),
