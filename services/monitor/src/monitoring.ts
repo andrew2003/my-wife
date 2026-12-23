@@ -18,6 +18,7 @@ import {
 import type { SupervisionStore } from "./tapering";
 import type { OpenSignal, SignalStore } from "./signals";
 import { noteSessionTime, openSessionRecord, type StartStore } from "./session-starts";
+import { SessionUnknownError } from "./readers";
 import type { AccountStanding, FocusSessionStatus, SessionOutcome } from "./readers";
 import { decideReasonOutcome, localWeekStart } from "./reason-quota";
 
@@ -280,8 +281,6 @@ export interface MonitorDeps {
   now: () => Date;
   /** Server time this process started; sessions it does not hold were lost before it. */
   bootedAt: number;
-  /** Server time of the latest heartbeat of each session lost in a restart. */
-  lostSigns: Map<string, number>;
   publish: (event: EventEnvelope) => void | Promise<void>;
   /** Reads the user's settings; every answer falls back to its registry default. */
   readSettings: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
@@ -409,6 +408,7 @@ export function recordSessionOpened(deps: MonitorDeps, s: MonitoringSession): vo
       userId: s.userId,
       // A camera session counts from its first camera signal only.
       ...(s.profile === "camera" ? {} : { startedAt: s.startedAt }),
+      heartbeats: s.profile === "camera",
     },
     s.startedAt,
   );
@@ -458,7 +458,8 @@ export async function endMonitoring(
 /**
  * When each session of the user started and ended, from memory and from what was stored before a
  * restart. A camera session starts with its first signal. A session lost in a restart and never
- * ended is known to have run until this process started, or until its latest heartbeat since.
+ * ended counts as running until the first process that no longer held it started, or until its
+ * latest heartbeat since: a later restart does not move that end.
  */
 function sessionRuns(deps: MonitorDeps, userId: string): { start: number; end: number | null }[] {
   const held = deps.state.sessions.forUser(userId);
@@ -474,10 +475,60 @@ function sessionRuns(deps: MonitorDeps, userId: string): { start: number; end: n
     if (Number.isNaN(start)) continue;
     const endedAt = s ? s.endedAt : (record?.endedAt ?? null);
     let end = endedAt === null ? null : Date.parse(endedAt);
-    if (!s && end === null) end = Math.max(deps.bootedAt, deps.lostSigns.get(id) ?? 0);
+    if (!s && end === null) {
+      const lost = record?.lostAt === undefined ? deps.bootedAt : Date.parse(record.lostAt);
+      end = Math.max(lost, Date.parse(record?.lastSignAt ?? "") || 0);
+    }
     runs.push({ start, end });
   }
   return runs;
+}
+
+/** Stores, once, that this process started without the sessions it finds still open. */
+export function markLostSessions(deps: MonitorDeps): void {
+  const lostAt = new Date(deps.bootedAt).toISOString();
+  deps.state.starts.whenReady(() => {
+    for (const r of deps.state.starts.all()) {
+      if (r.endedAt !== undefined || r.lostAt !== undefined) continue;
+      if (!deps.state.sessions.get(r.userId, r.sessionId)) {
+        deps.state.starts.put({ ...r, lostAt });
+      }
+    }
+  });
+}
+
+/**
+ * Asks `schedule` about the sessions lost in a restart that began before the block and have no end
+ * here. An end it knows is stored. `alive` is true when such a session still runs and needs no
+ * camera, or is paused; a camera session that runs but is silent proves nothing. `unanswered` is
+ * true when `schedule` could not be asked. A session `schedule` does not have keeps what is known.
+ */
+async function askAboutLostSessions(deps: MonitorDeps, userId: string, blockStart: number) {
+  const found = { alive: false, unanswered: false };
+  if (!deps.readSessionOutcome) return found;
+  const doubtful = deps.state.starts
+    .all()
+    .filter(
+      (r) =>
+        r.userId === userId &&
+        r.endedAt === undefined &&
+        r.startedAt !== undefined &&
+        Date.parse(r.startedAt) <= blockStart &&
+        !deps.state.sessions.get(userId, r.sessionId),
+    );
+  for (const r of doubtful) {
+    try {
+      const { endedAt } = await deps.readSessionOutcome(userId, r.sessionId);
+      if (endedAt !== null) await endLostSession(deps, userId, r.sessionId, endedAt);
+      else if (!r.heartbeats) found.alive = true;
+      else if ((await deps.readFocusSession?.(userId, r.sessionId)) === "paused") {
+        found.alive = true;
+      }
+    } catch (err) {
+      if (!(err instanceof SessionUnknownError)) found.unanswered = true;
+    }
+  }
+  return found;
 }
 
 /**
@@ -601,9 +652,9 @@ export async function hearFromLostSession(
   deps.state.starts.whenReady(() => {
     const record = deps.state.starts.get(beat.sessionId);
     if (record?.userId !== userId || record.endedAt !== undefined) return;
-    deps.lostSigns.set(beat.sessionId, now.getTime());
     // Heartbeats come from the camera session screen: this may be its first signal.
-    noteSessionTime(deps.state.starts, userId, beat.sessionId, { startedAt: now.toISOString() });
+    const at = now.toISOString();
+    deps.state.starts.put({ ...record, startedAt: record.startedAt ?? at, lastSignAt: at });
   });
   deps.state.signals.whenReady(() => {
     for (const o of lostSignals(deps, userId, beat.sessionId)) {
@@ -1143,13 +1194,18 @@ export async function runLateStartCheck(
       const deadline = Date.parse(b.startsAt) + grace * MINUTE_MS;
       if (now.getTime() < deadline) continue;
       if ((await supervisionLevelOf(deps, b.userId)) !== "full") continue;
-      const running = sessionRuns(deps, b.userId).some(
-        // A camera block counts as started only after the first camera signal.
-        (s) => s.start <= deadline && (s.end === null || s.end > Date.parse(b.startsAt)),
-      );
+      const lost = await askAboutLostSessions(deps, b.userId, Date.parse(b.startsAt));
+      const running =
+        lost.alive ||
+        sessionRuns(deps, b.userId).some(
+          // A camera block counts as started only after the first camera signal.
+          (s) => s.start <= deadline && (s.end === null || s.end > Date.parse(b.startsAt)),
+        );
       if (running) continue;
       // Without the stored starts an on-time user cannot be told apart: judged on a later run.
       if (!deps.state.starts.ready()) throw new Error("session starts unknown");
+      // Nor without the answer about a lost session.
+      if (lost.unanswered) throw new Error("lost session unknown");
       const ticket: ReasonTicket = {
         id: randomUUID(),
         userId: b.userId,

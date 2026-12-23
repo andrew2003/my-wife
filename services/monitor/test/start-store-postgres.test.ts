@@ -33,6 +33,9 @@ describe.skipIf(!url)("session starts (PostgreSQL)", () => {
       ...opened,
       startedAt: "2026-12-23T03:00:00.000Z",
       endedAt: "2026-12-23T03:30:00.000Z",
+      heartbeats: true,
+      lostAt: "2026-12-23T03:10:00.000Z",
+      lastSignAt: "2026-12-23T03:20:00.000Z",
     };
     await backend.save(over);
     expect(await mine()).toEqual([over]);

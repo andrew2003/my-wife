@@ -11,6 +11,12 @@ export interface SessionStart {
   /** Server time the session counts from: the first camera signal of a camera session. */
   startedAt?: string;
   endedAt?: string;
+  /** True for a camera session: it sends heartbeats, so silence is a fact about it. */
+  heartbeats?: boolean;
+  /** Start of the first `monitor` process that no longer held the session. */
+  lostAt?: string;
+  /** Latest heartbeat heard from the session after it was lost. */
+  lastSignAt?: string;
 }
 
 export type StartStore = DurableStore<SessionStart>;
@@ -34,7 +40,7 @@ const KEEP_ENDED_MS = 48 * 60 * 60 * 1000;
  */
 export function openSessionRecord(
   store: StartStore,
-  session: { sessionId: string; userId: string; startedAt?: string },
+  session: Pick<SessionStart, "sessionId" | "userId" | "startedAt" | "heartbeats">,
   at: string,
 ): void {
   store.whenReady(() => {

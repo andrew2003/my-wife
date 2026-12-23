@@ -24,6 +24,7 @@ import {
   announceSignalEnds,
   endLostSession,
   hearFromLostSession,
+  markLostSessions,
   processHardSignals,
   createMemorySessionStore,
   processSoftSignals,
@@ -129,7 +130,6 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     state,
     now: deps.now ?? (() => new Date()),
     bootedAt: (deps.now ?? (() => new Date()))().getTime(),
-    lostSigns: new Map(),
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings ?? (async () => ({})),
     locale: config.uiLanguage,
@@ -145,6 +145,8 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
         throw new Error("notify is not wired");
       }),
   };
+
+  markLostSessions(monitor);
 
   const fail = (reply: { code(n: number): unknown }, status: number, code: string) => {
     reply.code(status);
