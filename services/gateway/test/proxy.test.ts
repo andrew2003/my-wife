@@ -728,3 +728,28 @@ describe("service-only wake photo routes", () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe("fresh session flag", () => {
+  const put = async (token: string) => {
+    const { app, calls } = setup();
+    await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      cookies: { [SESSION_COOKIE]: token },
+      headers: { "x-session-fresh": "true", "x-user-role": "admin" },
+      payload: { key: "evidence.retention_days", value: 7 },
+    });
+    return calls.find((c) => c.url === "http://identity/settings")!.headers;
+  };
+
+  it("forwards it from a freshly verified session", async () => {
+    expect((await put("admin"))["x-session-fresh"]).toBe("true");
+  });
+
+  it.each(["stale-admin", "good"])(
+    "drops a client-supplied value for the %s session",
+    async (token) => {
+      expect(await put(token)).not.toHaveProperty("x-session-fresh");
+    },
+  );
+});

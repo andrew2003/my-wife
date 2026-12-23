@@ -741,6 +741,10 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     // Admin-scope keys need the admin role set by the gateway; same convention as /invitations.
     if (SETTINGS[key].scope === "admin" && req.headers["x-user-role"] !== "admin")
       return fail(reply, 403, "identity.forbidden");
+    // Platform settings need a recent sign-in (spec 50 section 1); the gateway sets the flag
+    // from the verified session, and a missing one counts as stale.
+    if (SETTINGS[key].scope === "admin" && req.headers["x-session-fresh"] !== "true")
+      return fail(reply, 401, "gateway.fresh_session_required");
     if (key === "calendar.time_zone" && !isValidTimeZone(String(checked.data)))
       return fail(reply, 400, "identity.invalid_setting");
     const current = await readSettings(userId);
@@ -1430,7 +1434,20 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     if (!adminId(req.headers)) return fail(reply, 403, "identity.forbidden");
     const query = parseAuditQuery(req.query);
     if (!query) return fail(reply, 400, "identity.audit_query_invalid");
-    const entries = queryAudit(await incidents.listAudit(), query);
+    // Setting changes come from the records stored together with the values, so none is lost.
+    const settingChanges = (await store.listSettingAudit(PLATFORM_SETTINGS_ID)).map((r) => ({
+      id: r.id,
+      actorId: r.actorId,
+      action: "setting.changed",
+      targetId: r.key,
+      before: { value: r.before },
+      after: { value: r.after },
+      at: r.at,
+    }));
+    const all = [...(await incidents.listAudit()), ...settingChanges].sort(
+      (a, b) => Date.parse(a.at) - Date.parse(b.at),
+    );
+    const entries = queryAudit(all, query);
     return { ok: true, data: { entries: entries.map(redactAuditEntry) } };
   });
 

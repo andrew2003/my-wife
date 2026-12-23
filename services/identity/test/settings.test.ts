@@ -100,7 +100,7 @@ describe("user settings", () => {
     const res = await app.inject({
       method: "PUT",
       url: "/settings",
-      headers: { ...USER, "x-user-role": "admin" },
+      headers: { ...USER, "x-user-role": "admin", "x-session-fresh": "true" },
       payload: { key: "identity.max_users", value: 50 },
     });
     expect(res.statusCode).toBe(200);
@@ -132,7 +132,7 @@ describe("user settings", () => {
 });
 
 describe("admin settings are platform-wide", () => {
-  const ADMIN = { "x-user-id": "admin1", "x-user-role": "admin" };
+  const ADMIN = { "x-user-id": "admin1", "x-user-role": "admin", "x-session-fresh": "true" };
   const putAs = (app: App, headers: Record<string, string>, key: string, value: unknown) =>
     app.inject({ method: "PUT", url: "/settings", headers, payload: { key, value } });
   const valueFor = async (app: App, userId: string, key: string) =>
@@ -189,5 +189,44 @@ describe("admin settings are platform-wide", () => {
     expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(
       SETTINGS["evidence.retention_days"].default,
     );
+  });
+
+  it.each([
+    ["without the fresh flag", undefined],
+    ["with a flag that is not true", "false"],
+  ])("refuses an admin %s", async (_name, flag) => {
+    const { app, store } = setup();
+    const headers: Record<string, string> = { "x-user-id": "admin1", "x-user-role": "admin" };
+    if (flag !== undefined) headers["x-session-fresh"] = flag;
+    const res = await putAs(app, headers, "evidence.retention_days", 7);
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("gateway.fresh_session_required");
+    expect(await valueFor(app, "u1", "evidence.retention_days")).toBe(
+      SETTINGS["evidence.retention_days"].default,
+    );
+    expect(await store.listSettingAudit("platform")).toEqual([]);
+  });
+
+  it("needs no fresh session for a user setting", async () => {
+    const { app } = setup();
+    expect((await put(app, "budget.cycle_weeks", 6)).statusCode).toBe(200);
+  });
+
+  it("shows the change in the admin audit log, and only admin settings", async () => {
+    const { app } = setup();
+    await put(app, "budget.cycle_weeks", 6);
+    await putAs(app, ADMIN, "evidence.max_file_mb", 3);
+    const res = await app.inject({ method: "GET", url: "/admin/audit", headers: ADMIN });
+    expect(res.json().data.entries).toEqual([
+      {
+        id: expect.any(String),
+        actorId: "admin1",
+        action: "setting.changed",
+        targetId: "evidence.max_file_mb",
+        before: { value: SETTINGS["evidence.max_file_mb"].default },
+        after: { value: 3 },
+        at: NOW.toISOString(),
+      },
+    ]);
   });
 });
