@@ -21,6 +21,8 @@ export interface EvidenceReadServiceOptions {
   model: EvidenceReadModel;
   /** Whether the user gave the `evidence` consent. */
   hasConsent: (userId: string) => Promise<boolean>;
+  /** Counts the tokens of a reading towards the user's day. */
+  recordUsage?: (userId: string, tokens: number) => Promise<void>;
   /** File-free diagnostics only. */
   warn?: (fields: Record<string, unknown>, message: string) => void;
 }
@@ -43,13 +45,21 @@ export class EvidenceReadService {
       if (file.length === 0) throw new EvidenceReadError("empty_file");
       if (!(await this.o.hasConsent(userId))) throw new EvidenceReadError("consent_required");
       let raw: unknown;
+      let tokens = 0;
       try {
-        raw = await this.o.model.read({ userId, file, mimeType, faultType });
+        raw = await this.o.model.read({
+          userId,
+          file,
+          mimeType,
+          faultType,
+          onUsage: (used) => (tokens += used),
+        });
       } catch {
         // The error text could carry file content; log only the fact.
         this.o.warn?.({ faultType }, "evidence reading failed");
         throw new EvidenceReadError("reading_failed");
       }
+      await this.o.recordUsage?.(userId, tokens);
       return { proposal: true, facts: parseEvidenceFacts(raw) };
     } finally {
       file.fill(0);

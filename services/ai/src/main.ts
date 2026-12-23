@@ -41,7 +41,7 @@ void runTemplateReadConsumer({
   nats,
   prefix: config.natsSubjectPrefix,
   service: new TemplateReadService({
-    provider: createProvider(),
+    provider: app.meterProvider(createProvider()),
     fetchEmail: createEmailFetcher(
       process.env.INGEST_URL ?? `http://localhost:${servicePort("ingest")}`,
     ),

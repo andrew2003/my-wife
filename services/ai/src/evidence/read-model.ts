@@ -86,6 +86,8 @@ export interface EvidenceReadInput {
   file: Buffer;
   mimeType: string;
   faultType: EvidenceFaultType;
+  /** Takes the tokens a successful call used. */
+  onUsage?: (tokens: number) => void;
 }
 
 /** Port for the vision-capable model of the user; it proposes facts and nothing else. */

@@ -8,6 +8,8 @@ import { FILE_ADAPTERS } from "../evidence/provider-read-model";
 import { renderMessage } from "../i18n";
 import type { ResolvedKey } from "../keys/key-service";
 import { postModel } from "../llm/post-model";
+import { usageTokens } from "../llm/usage-tokens";
+import { estimateTokens } from "../usage/token-usage";
 import type { VisionInput, VisionModel } from "./vision";
 import { pickVisionModel } from "./vision-picker";
 
@@ -68,11 +70,12 @@ export class ProviderVisionModel implements VisionModel {
     const target = await visionTarget(this.o, input.userId);
     if (!target) throw new Error("no_vision_model");
     const asked = renderMessage({ key: input.challengeKey, params: input.params }, "en");
+    const userText = `The request was: ${asked}`;
     const request = target.adapter.request({
       apiKey: target.apiKey,
       model: target.model,
       system: SYSTEM_PROMPT,
-      userText: `The request was: ${asked}`,
+      userText,
       mimeType,
       data: input.image.toString("base64"),
     });
@@ -81,6 +84,9 @@ export class ProviderVisionModel implements VisionModel {
       timeoutMs: GRADE_TIMEOUT_MS,
     });
     const text = target.adapter.text(reply as Parameters<typeof target.adapter.text>[0]);
+    input.onUsage?.(
+      usageTokens(reply) ?? estimateTokens(SYSTEM_PROMPT, userText, String(text ?? "")),
+    );
     return typeof text === "string" ? gradeFrom(text) : "unclear";
   }
 }

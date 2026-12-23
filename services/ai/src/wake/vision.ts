@@ -8,6 +8,8 @@ export interface VisionInput {
   /** Locale key of the challenge the photo must show (the model proposes a grade only). */
   challengeKey: string;
   params: Record<string, string | number>;
+  /** Takes the tokens a successful call used. */
+  onUsage?: (tokens: number) => void;
 }
 
 /** Port for the vision-capable model; it proposes a grade and nothing else. */

@@ -61,6 +61,8 @@ export async function runHandoverTest(input: {
   locale: Locale;
   role: ModelRole;
   passRatio: number;
+  /** Whose tokens the questions are counted against. */
+  userId?: string;
 }): Promise<HandoverResult> {
   const { provider, facts, locale } = input;
   const persona = renderMessage(
@@ -94,7 +96,7 @@ export async function runHandoverTest(input: {
       continue;
     }
     try {
-      const answer = await provider.complete({ system, userText, locale });
+      const answer = await provider.complete({ system, userText, locale, userId: input.userId });
       if (!answers(answer.text, fact)) failed.push(fact.id);
       if (answer.text.toLowerCase().includes(selfWord.toLowerCase())) voiced += 1;
     } catch {

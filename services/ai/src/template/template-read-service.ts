@@ -105,6 +105,7 @@ export class TemplateReadService {
       const email = await this.o.fetchEmail(userId, req.receiptId);
       if (!email) return null;
       const response = await this.o.provider.complete({
+        userId,
         system: SYSTEM_PROMPT,
         userText: `<email sender=${JSON.stringify(email.sender)} subject=${JSON.stringify(
           email.subject,

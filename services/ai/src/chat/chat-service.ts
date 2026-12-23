@@ -22,7 +22,7 @@ import type { MemoryService } from "../memory";
 import { buildSystemPrompt } from "./persona";
 import { isQuickCapture, resolveDay } from "./capture";
 import type { ToolExecutor } from "../tools";
-import { dayKeyOf, estimateTokens, TokenUsageStore } from "../usage";
+import { TokenMeter } from "../usage";
 import { wrapUntrusted, type UntrustedSource } from "./untrusted";
 
 const DEFAULT_MAX_CAPTURES = 5;
@@ -41,6 +41,8 @@ export interface ChatServiceDeps {
     payload: unknown;
   }) => Promise<void>;
   memory?: MemoryService;
+  /** The token count shared with every other model call; its own one by default. */
+  usage?: TokenMeter;
   /** Where answered turns are recorded for the summary job. */
   conversations?: ConversationStore;
   now?: () => Date;
@@ -82,10 +84,12 @@ function reasonOf(error: unknown): DegradedReason {
 export class ChatService {
   private readonly states = new Map<string, FailoverState>();
   /** Last strictness seen per user and the persona version it implies (in memory for now). */
-  private readonly usage = new TokenUsageStore();
+  private readonly usage: TokenMeter;
   private readonly personas = new Map<string, { strictness: number; version: number }>();
 
-  constructor(private readonly deps: ChatServiceDeps) {}
+  constructor(private readonly deps: ChatServiceDeps) {
+    this.usage = deps.usage ?? new TokenMeter(deps);
+  }
 
   /** Current failover state, for the banner signal. */
   statusOf(userId: string): FailoverState {
@@ -172,36 +176,6 @@ export class ChatService {
       return parsed.success ? parsed.data : def.default;
     } catch {
       return def.default;
-    }
-  }
-
-  private async settingValue<K extends "ai.daily_token_cap" | "calendar.time_zone">(
-    userId: string,
-    key: K,
-  ): Promise<(typeof SETTINGS)[K]["default"]> {
-    const def = SETTINGS[key];
-    try {
-      const values = (await this.deps.readSettings?.(userId)) ?? {};
-      const parsed = def.schema.safeParse(values[key]);
-      return (parsed.success ? parsed.data : def.default) as (typeof SETTINGS)[K]["default"];
-    } catch {
-      return def.default;
-    }
-  }
-
-  /** Refuses the call and announces the cap once per user and day. */
-  private async refuseOverCap(userId: string, day: string, cap: number): Promise<void> {
-    if (!this.usage.markAnnounced(userId, day)) return;
-    try {
-      await this.deps.publish({
-        name: "ai.token_cap_reached",
-        payload: aiEvents["ai.token_cap_reached"].parse({ day, cap }),
-      });
-    } catch (error) {
-      this.deps.warn?.(
-        { errorName: error instanceof Error ? error.name : "unknown" },
-        "event publish failed",
-      );
     }
   }
 
@@ -319,11 +293,7 @@ export class ChatService {
     mood?: MoodTag,
   ): Promise<ChatResult> {
     const messageId = (this.deps.newId ?? randomUUID)();
-    const nowAt = (this.deps.now ?? (() => new Date()))();
-    const cap = await this.settingValue(userId, "ai.daily_token_cap");
-    const day = dayKeyOf(nowAt, await this.settingValue(userId, "calendar.time_zone"));
-    if (this.usage.usedOn(userId, day) >= cap) {
-      await this.refuseOverCap(userId, day, cap);
+    if (await this.usage.overCap(userId)) {
       return {
         messageId,
         reply: { key: "ai.chat.token_cap", params: {} },
@@ -371,13 +341,7 @@ export class ChatService {
     } | null = null;
     for (const [slot, provider] of slots) {
       try {
-        const response = await provider.complete(request);
-        this.usage.add(
-          userId,
-          day,
-          response.usage?.totalTokens ??
-            estimateTokens(request.system, request.userText, response.text),
-        );
+        const response = await this.usage.meter(provider, { enforce: false }).complete(request);
         state = nextFailoverState(state, slot, true, threshold, { hasFallback: !!fallback });
         if (untrusted && response.toolCalls.length > 0)
           this.deps.warn?.(
