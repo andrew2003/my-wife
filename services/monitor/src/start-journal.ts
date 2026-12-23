@@ -1,5 +1,6 @@
 /** What is written ahead to JetStream, which a database outage does not touch. */
 import { ensureStream, jetstreamName, subject } from "@my-wife/service-kit";
+import type { BreakJournal } from "./break-store";
 import type { StartJournal } from "./session-starts";
 import type { TicketJournal } from "./ticket-store";
 
@@ -23,6 +24,13 @@ export const createTicketJournal = (nats: NatsConnection, prefix: string): Promi
     nats,
     jetstreamName("MONITOR_TICKET_JOURNAL", prefix),
     subject(prefix, "journal.monitor.ticket"),
+  );
+
+export const createBreakJournal = (nats: NatsConnection, prefix: string): Promise<BreakJournal> =>
+  createJournal(
+    nats,
+    jetstreamName("MONITOR_BREAK_JOURNAL", prefix),
+    subject(prefix, "journal.monitor.break"),
   );
 
 async function createJournal<E>(nats: NatsConnection, stream: string, to: string) {

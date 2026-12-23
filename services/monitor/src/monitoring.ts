@@ -193,15 +193,30 @@ export interface Break {
   allowedUntil: string;
   endedAt: string | null;
 }
+/** Call `save` after changing a pause in place, or a restart forgets the change. */
 export interface BreakStore {
   add(b: Break): void;
+  save(b: Break): void;
   remove(id: string): void;
   all(): Break[];
+  /** False until the pauses stored before this process are known. */
+  ready(): boolean;
+  /** Runs `apply` once the stored pauses are known: at once when they are. */
+  whenReady(apply: () => void): void;
+  /** Resolves once every change so far survives a restart, or could not be written; never rejects. */
+  journaled(): Promise<void>;
+  /** Loads the stored pauses and writes what is not stored; never throws. */
+  flush(): Promise<void>;
 }
 export function createMemoryBreakStore(): BreakStore {
   const breaks: Break[] = [];
   return {
     add: (b) => void breaks.push(b),
+    save: () => {},
+    ready: () => true,
+    whenReady: (apply) => apply(),
+    journaled: async () => {},
+    flush: async () => {},
     remove: (id) => {
       const i = breaks.findIndex((b) => b.id === id);
       if (i >= 0) breaks.splice(i, 1);
@@ -642,7 +657,39 @@ export async function endLostSession(
       noteSignalEnd(deps, o.signalRef, new Date(at).toISOString());
     }
   });
+  // The end of the session ends the pauses it was lost in.
+  if (!deps.state.sessions.get(userId, sessionId)) {
+    await endStoredBreaks(deps, userId, sessionId, endedAt);
+  }
   return announceSignalEnds(deps, deps.now());
+}
+
+/**
+ * Ends, at `at`, the open pauses of a session this process does not hold: it was lost in a restart.
+ * While the stored pauses are unknown this is done when they are loaded.
+ */
+export async function endStoredBreaks(
+  deps: MonitorDeps,
+  userId: string,
+  sessionId: string,
+  at: string,
+  applies: (b: Break) => boolean = () => true,
+): Promise<void> {
+  const announce = async (b: Break) =>
+    deps.publish(envelope(deps.now(), `break-ended-${b.id}`, "break.ended", userId, { sessionId }));
+  const ready = deps.state.breaks.ready();
+  const ended: Break[] = [];
+  deps.state.breaks.whenReady(() => {
+    for (const b of openBreaks(deps, sessionId)) {
+      if (b.userId !== userId || !applies(b)) continue;
+      b.endedAt = Date.parse(b.allowedUntil) < Date.parse(at) ? b.allowedUntil : at;
+      deps.state.breaks.save(b);
+      ended.push(b);
+      // Loaded later: nobody waits for this announcement any more.
+      if (!ready) void announce(b).catch(() => undefined);
+    }
+  });
+  if (ready) for (const b of ended) await announce(b);
 }
 
 /** A browser time shifted by the clock difference seen in `sentAt`, never later than `now`. */
@@ -849,6 +896,7 @@ export async function startBreak(
       envelope(now, `break-ended-${open.id}`, "break.ended", userId, { sessionId: s.id }),
     );
     open.endedAt = open.allowedUntil;
+    deps.state.breaks.save(open);
   }
   const maxMinutes = await positiveSetting(deps, userId, "monitor.break_max_minutes");
   let minutes = maxMinutes;
@@ -906,6 +954,7 @@ export async function endBreak(
     envelope(now, `break-ended-${b.id}`, "break.ended", userId, { sessionId: s.id }),
   );
   b.endedAt = now.toISOString();
+  deps.state.breaks.save(b);
   s.lastHeartbeatAt = now.toISOString();
   deps.state.heartbeats.add(s.id, s.lastHeartbeatAt);
   return { ok: true, break: b };
@@ -1015,6 +1064,13 @@ const lastSignOfLife = (deps: MonitorDeps, s: MonitoringSession) =>
   );
 
 /**
+ * A signal of a session is judged only when the tickets and pauses stored before a restart are
+ * known: without them an episode already reported is reported again, or one inside a pause counts.
+ */
+const storedSignalsKnown = (deps: MonitorDeps) =>
+  deps.state.tickets.ready() && deps.state.breaks.ready();
+
+/**
  * Idempotent job. For every active session with no heartbeat for the configured gap it opens one
  * reason ticket and stores one urgent message. `fault.detected` is emitted when the ticket opens
  * (type `camera_off`, reason `none`), so the fault is `pending_reason` from the first second. The
@@ -1032,6 +1088,7 @@ export async function runGapCheck(
   const result = { tickets: [] as string[], failed: [] as string[] };
   // Writes a database outage held back.
   void deps.state.signals.flush();
+  void deps.state.breaks.flush();
   void deps.state.tickets.flush();
   // Late starts whose block is over, and ends an earlier publish did not get through.
   result.failed.push(...(await announceSignalEnds(deps, now)).failed);
@@ -1061,6 +1118,9 @@ export async function runGapCheck(
         occurredAt: lastSign,
         createdAt: now.toISOString(),
       };
+      if (!storedSignalsKnown(deps)) throw new Error("stored tickets or pauses unknown");
+      // They may have been loaded only while this gap was judged.
+      if (deps.state.tickets.hasRef(signalRef)) continue;
       await publishFaultDetected(deps, ticket, now);
       openTicket(deps, ticket, { key: "monitor.urgent.heartbeat_lost", params: { seconds } });
       result.tickets.push(ticket.id);
@@ -1144,6 +1204,18 @@ export async function processHardSignals(
       // An ongoing episode lasts until now; it counts on a later heartbeat if still too short.
       const counted = free.find(([from, to]) => to - from >= seconds * SECOND_MS);
       if (!counted) continue;
+      if (!storedSignalsKnown(deps)) {
+        // The end of a stored signal is kept; a new one is judged on a later heartbeat.
+        if (reportedEnd !== undefined) {
+          deps.state.signals.whenReady(() => noteSignalEnd(deps, signalRef, reportedEnd));
+        }
+        throw new Error("stored tickets or pauses unknown");
+      }
+      // They may have been loaded only while this episode was judged.
+      if (deps.state.tickets.hasRef(signalRef)) {
+        if (reportedEnd !== undefined) noteSignalEnd(deps, signalRef, reportedEnd);
+        continue;
+      }
       const ticket: ReasonTicket = {
         id: randomUUID(),
         userId: session.userId,
@@ -1254,7 +1326,8 @@ export async function runLateStartCheck(
 }
 
 export type GiveReasonResult =
-  { ok: true; ticket: ReasonTicket } | { ok: false; error: "ticket.not_found" | "ticket.not_open" };
+  | { ok: true; ticket: ReasonTicket }
+  | { ok: false; error: "ticket.not_found" | "ticket.not_open" | "monitor.tickets_unavailable" };
 
 /** Honest reasons of this type the user already used in the local week of the fault. */
 async function honestReasonsUsed(deps: MonitorDeps, t: ReasonTicket, kind: ReasonKind) {
@@ -1295,13 +1368,21 @@ async function reasonQuota(deps: MonitorDeps, userId: string): Promise<number> {
     : SETTINGS["reason.quota_per_week"].default;
 }
 
-/** The user answers a ticket that is still `open` or `escalated`; a repeat or a late answer is refused. */
+/**
+ * The user answers a ticket that is still `open` or `escalated`; a repeat or a late answer is
+ * refused. Until the stored tickets are known nothing is scored or rejected: the user tries again.
+ */
 export async function giveReason(
   deps: MonitorDeps,
   userId: string,
   input: { ticketId: string; kind: ReasonKind; text?: string },
   now: Date,
 ): Promise<GiveReasonResult> {
+  if (!deps.state.tickets.ready()) {
+    // Not awaited: a request never waits for a database that may be down.
+    void deps.state.tickets.flush();
+    return { ok: false, error: "monitor.tickets_unavailable" };
+  }
   const t = deps.state.tickets.get(userId, input.ticketId);
   if (!t) return { ok: false, error: "ticket.not_found" };
   if (t.state !== "open" && t.state !== "escalated") return { ok: false, error: "ticket.not_open" };
@@ -1454,6 +1535,8 @@ export async function runUrgentJob(deps: MonitorDeps, now: Date): Promise<{ fail
         continue;
       }
       if (!msg) continue;
+      // Nothing is sent while it is not known whether a pause from before a restart still runs.
+      if (!deps.state.breaks.ready()) continue;
       // The ticket of a late start names a block, which is never paused.
       if (openBreaks(deps, t.sessionId).some((b) => Date.parse(b.allowedUntil) > +now)) continue;
       if (!msg.delivered) {

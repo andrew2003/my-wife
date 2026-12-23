@@ -16,6 +16,8 @@ export type {
   StartObservation,
   StartStore,
 } from "./session-starts";
+export { createDurableBreakStore } from "./break-store";
+export type { BreakBackend, BreakEntry, BreakJournal, StoredBreak } from "./break-store";
 export { createDurableTicketStores } from "./ticket-store";
 export type { StoredTicket, TicketBackend, TicketEntry, TicketJournal } from "./ticket-store";
 export * from "./jobs";

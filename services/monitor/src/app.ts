@@ -72,7 +72,7 @@ export type MonitorServiceDeps = ServiceDeps & {
   readSessionFaults?: MonitorDeps["readSessionFaults"];
   readSessionOutcome?: MonitorDeps["readSessionOutcome"];
   /** Storage ports; in memory unless given. Production keeps `signals`, `starts`,
-   * `tickets` and `urgent` in PostgreSQL. */
+   * `tickets`, `urgent` and `breaks` in PostgreSQL. */
   state?: Partial<MonitorState>;
   /** Monitored blocks that have started, with their day-off and leave facts; none until schedule is wired. */
   listMonitoredBlocks?: (now: Date) => Promise<readonly MonitoredBlock[]>;
@@ -228,6 +228,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     const s = await endMonitoring(monitor, userId, id);
     if (!s) {
       await endLostSession(monitor, userId, id, monitor.now().toISOString());
+      await state.breaks.journaled();
       return fail(reply, 404, "monitor.session_not_found");
     }
     return { ok: true, data: { sessionId: s.id, endedAt: s.endedAt } };
@@ -261,7 +262,14 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     const parsed = GiveReasonRequestSchema.safeParse(req.body);
     if (!parsed.success) return fail(reply, 400, "monitor.invalid_request");
     const res = await giveReason(monitor, userId, parsed.data, monitor.now());
-    if (!res.ok) return fail(reply, res.error === "ticket.not_found" ? 404 : 409, res.error);
+    if (!res.ok) {
+      const status = { "ticket.not_found": 404, "ticket.not_open": 409 } as const;
+      return fail(
+        reply,
+        res.error === "monitor.tickets_unavailable" ? 503 : status[res.error],
+        res.error,
+      );
+    }
     // Acknowledged only once the answer survives a restart, database or not.
     await state.tickets.journaled();
     const scoredAs = res.ticket.scoredAs;
@@ -291,7 +299,10 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     const parsed = StartBreakRequestSchema.safeParse(req.body);
     if (!parsed.success) return fail(reply, 400, "monitor.invalid_request");
     const input = { sessionId: parsed.data.sessionId, kind: "manual" as const };
-    return breakReply(reply, await startBreak(monitor, userId, input, monitor.now()));
+    const res = await startBreak(monitor, userId, input, monitor.now());
+    // Acknowledged only once the pause survives a restart, database or not.
+    await state.breaks.journaled();
+    return breakReply(reply, res);
   });
   /**
    * In-process port for pomodoro and meal breaks until schedule's break state is consumed (#389).
@@ -305,7 +316,9 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     if (!userId) return fail(reply, 401, "monitor.unauthenticated");
     const parsed = StartBreakRequestSchema.safeParse(req.body);
     if (!parsed.success) return fail(reply, 400, "monitor.invalid_request");
-    return breakReply(reply, await endBreak(monitor, userId, parsed.data.sessionId, monitor.now()));
+    const res = await endBreak(monitor, userId, parsed.data.sessionId, monitor.now());
+    await state.breaks.journaled();
+    return breakReply(reply, res);
   });
 
   /** Entry for the scheduler and the dev-runner clock; `now` is a parameter. */
@@ -315,6 +328,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
   app.addHook("onClose", async () => {
     await state.signals.flush();
     await state.starts.flush();
+    await state.breaks.flush();
     await state.tickets.flush();
   });
   app.decorate("monitorState", state);
@@ -324,6 +338,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     } finally {
       // The event is acknowledged when this resolves. A database outage never holds it back.
       await state.starts.journaled();
+      await state.breaks.journaled();
     }
   });
   app.decorate("onWeekClosed", (event: EventEnvelope) => reviewWeek(monitor, event));

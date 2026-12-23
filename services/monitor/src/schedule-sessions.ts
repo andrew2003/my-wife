@@ -6,6 +6,7 @@ import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 import {
   endLostSession,
   endMonitoring,
+  endStoredBreaks,
   openBreaks,
   recordSessionOpened,
   type Break,
@@ -60,19 +61,23 @@ async function announceBreakEnd(deps: MonitorDeps, b: Break) {
 
 async function onPaused(deps: MonitorDeps, userId: string, p: EventPayload<"session.paused">) {
   const s = deps.state.sessions.get(userId, p.sessionId);
-  if (!s || s.endedAt !== null) return;
-  const id = `schedule-${s.id}-${p.pausedAt}`;
+  // A session lost in a restart is unknown here; its restored tickets still respect the pause.
+  if (s && s.endedAt !== null) return;
+  const id = `schedule-${p.sessionId}-${p.pausedAt}`;
   if (deps.state.breaks.all().some((b) => b.id === id)) return;
   // Delivered after its own resume: it must not switch monitoring off again.
-  if (s.resumedAt && Date.parse(p.pausedAt) < Date.parse(s.resumedAt)) return;
+  if (s?.resumedAt && Date.parse(p.pausedAt) < Date.parse(s.resumedAt)) return;
   // An earlier pause that nobody resumed ran out at its longest length.
-  const ranOut = openBreaks(deps, s.id).filter((b) => b.kind === "schedule");
-  for (const b of ranOut) b.endedAt = b.allowedUntil;
+  const ranOut = openBreaks(deps, p.sessionId).filter((b) => b.kind === "schedule");
+  for (const b of ranOut) {
+    b.endedAt = b.allowedUntil;
+    deps.state.breaks.save(b);
+  }
   // Stored before publishing: a failed announcement must not leave the user monitored.
   deps.state.breaks.add({
     id,
     userId,
-    sessionId: s.id,
+    sessionId: p.sessionId,
     kind: "schedule",
     startedAt: p.pausedAt,
     allowedUntil: p.resumeBy,
@@ -81,7 +86,7 @@ async function onPaused(deps: MonitorDeps, userId: string, p: EventPayload<"sess
   for (const b of ranOut) await announceBreakEnd(deps, b);
   await deps.publish(
     envelope(deps, `break-started-${id}`, "break.started", userId, {
-      sessionId: s.id,
+      sessionId: p.sessionId,
       maxMinutes: Math.max(
         1,
         Math.ceil((Date.parse(p.resumeBy) - Date.parse(p.pausedAt)) / MINUTE_MS),
@@ -92,16 +97,21 @@ async function onPaused(deps: MonitorDeps, userId: string, p: EventPayload<"sess
 
 async function onResumed(deps: MonitorDeps, userId: string, p: EventPayload<"session.resumed">) {
   const s = deps.state.sessions.get(userId, p.sessionId);
-  if (!s || s.endedAt !== null) return;
+  // Only a pause the resume can belong to: a late resume of an earlier one ends no newer pause.
+  const belongs = (open: Break) =>
+    open.kind === "schedule" && Date.parse(open.startedAt) <= Date.parse(p.resumedAt);
+  if (!s) {
+    await endStoredBreaks(deps, userId, p.sessionId, p.resumedAt, belongs);
+    return;
+  }
+  if (s.endedAt !== null) return;
   s.resumedAt = p.resumedAt;
   // The resume is a sign of life: absence counts from here.
   if (Date.parse(p.resumedAt) > Date.parse(s.lastHeartbeatAt)) s.lastHeartbeatAt = p.resumedAt;
-  // Only a pause the resume can belong to: a late resume of an earlier one ends no newer pause.
-  const b = openBreaks(deps, s.id).find(
-    (open) => open.kind === "schedule" && Date.parse(open.startedAt) <= Date.parse(p.resumedAt),
-  );
+  const b = openBreaks(deps, s.id).find(belongs);
   if (!b) return;
   b.endedAt = p.resumedAt;
+  deps.state.breaks.save(b);
   await announceBreakEnd(deps, b);
 }
 
@@ -113,6 +123,7 @@ async function onEnded(deps: MonitorDeps, userId: string, p: EventPayload<"sessi
   }
   for (const b of openBreaks(deps, p.sessionId)) {
     b.endedAt = Date.parse(b.allowedUntil) < Date.parse(p.endedAt) ? b.allowedUntil : p.endedAt;
+    deps.state.breaks.save(b);
     await announceBreakEnd(deps, b);
   }
   await endMonitoring(deps, userId, p.sessionId);
