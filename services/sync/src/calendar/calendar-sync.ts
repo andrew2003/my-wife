@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   diffEvents,
+  sameEvent,
   type ProviderEvent,
   type ProviderVerification,
 } from "./calendar-reconciliation";
@@ -206,7 +207,10 @@ export class CalendarSyncService {
     await this.drop(userId, token, entityId);
   }
 
-  /** Makes the calendar match the schedule: creates, updates and deletes. */
+  /**
+   * Makes the calendar match the schedule: creates, updates and deletes. An event edited in the
+   * calendar is written again from the web value; only events in the mapping table are touched.
+   */
   async reconcile(userId: string, items: CalendarItem[], now: Date): Promise<void> {
     const token = await this.deps.accessToken(userId);
     if (!token) return;
@@ -214,23 +218,25 @@ export class CalendarSyncService {
     for (const entry of await this.deps.map.list(userId)) {
       if (!wanted.has(entry.entityId)) await this.drop(userId, token, entry.entityId);
     }
-    await this.forgetAbsent(userId, token);
+    const held = await this.forgetAbsent(userId, token);
     const options = await this.options(userId);
-    for (const item of items) await this.apply(userId, token, item, now, options);
+    for (const item of items) await this.apply(userId, token, item, now, options, held);
   }
 
   /**
    * Forgets mappings whose event the calendar does not hold (deleted there, or another account
-   * or calendar is connected now), so the events are written again.
+   * or calendar is connected now), so the events are written again. Returns the events the
+   * calendar holds, by id, when it was read.
    */
   private async forgetAbsent(userId: string, token: string) {
     if (!this.deps.client.listEvents) return;
     const mapped = await this.deps.map.list(userId);
     if (mapped.length === 0) return;
-    const held = new Set((await this.deps.client.listEvents(token)).map((e) => e.id));
+    const held = new Map((await this.deps.client.listEvents(token)).map((e) => [e.id, e]));
     for (const entry of mapped) {
       if (!held.has(entry.externalId)) await this.deps.map.delete(userId, entry.entityId);
     }
+    return held;
   }
 
   /**
@@ -286,6 +292,7 @@ export class CalendarSyncService {
     item: CalendarItem,
     now: Date,
     { weeks, masked }: { weeks: number; masked: boolean },
+    held?: Map<string, CalendarEventBody>,
   ) {
     if (Date.parse(item.startsAt) >= now.getTime() + weeks * WEEK_MS) {
       await this.drop(userId, token, item.id);
@@ -303,7 +310,9 @@ export class CalendarSyncService {
       .update(JSON.stringify([body.title, body.startsAt, body.endsAt, body.reminderMinutes ?? 0]))
       .digest("hex");
     const mapped = await this.deps.map.get(userId, item.id);
-    if (mapped?.fingerprint === fingerprint) return;
+    const found = mapped && held?.get(mapped.externalId);
+    const edited = found !== undefined && !sameEvent(body, found);
+    if (mapped?.fingerprint === fingerprint && !edited) return;
     if (mapped) {
       await this.deps.client.updateEvent(token, mapped.externalId, body);
     } else {

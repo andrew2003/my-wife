@@ -21,7 +21,8 @@ export type ProviderVerification = EventDifferences & {
 
 export type HeldEvent = Pick<ProviderEvent, "id" | "startsAt" | "reminderMinutes">;
 
-const same = (a: ProviderEvent, b: ProviderEvent) =>
+/** Whether two events show the same title, times and reminder. */
+export const sameEvent = (a: ProviderEvent, b: ProviderEvent) =>
   a.title === b.title &&
   Date.parse(a.startsAt) === Date.parse(b.startsAt) &&
   Date.parse(a.endsAt) === Date.parse(b.endsAt) &&
@@ -34,7 +35,9 @@ export function diffEvents(expected: ProviderEvent[], actual: ProviderEvent[]): 
   return {
     missing: expected.filter((e) => !have.has(e.id)).map((e) => e.id),
     extra: actual.filter((e) => !want.has(e.id)).map((e) => e.id),
-    different: expected.filter((e) => have.has(e.id) && !same(e, have.get(e.id)!)).map((e) => e.id),
+    different: expected
+      .filter((e) => have.has(e.id) && !sameEvent(e, have.get(e.id)!))
+      .map((e) => e.id),
   };
 }
 
