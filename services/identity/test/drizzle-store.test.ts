@@ -105,6 +105,94 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
     expect(res.rows).toEqual([]);
   });
 
+  it("commits an admin change and its audit entry together", async () => {
+    const all = createPersistentStores(handle.db);
+    const audit = (id: string) => {
+      const entry = {
+        id,
+        actorId: "admin-1",
+        action: "test.atomic",
+        targetId: "t",
+        before: null,
+        after: null,
+        at: "2026-01-01T00:00:00.000Z",
+      };
+      return { entry, write: () => all.incidentStore.addAudit(entry) };
+    };
+    await all.incidentStore.addAudit(audit("taken").entry);
+    const listed = { email: "c@example.org", addedBy: "a", addedAt: "2026-01-01T00:00:00.000Z" };
+    const bank = { senderKey: "acb", senderAddress: "a@acb.example", dkimDomain: "acb.example" };
+
+    // A taken id makes every audit insert fail, so no change may remain.
+    await expect(all.store.insertAllowlistEntry(listed, audit("taken"))).rejects.toThrow();
+    expect(await all.store.findAllowlistEntry(listed.email)).toBeUndefined();
+    await expect(all.senderMapStore.save(bank, audit("taken"))).rejects.toThrow();
+    expect(await all.senderMapStore.find("acb")).toBeUndefined();
+    await expect(
+      all.featureFlagStore.set("u-atomic", "sync", false, audit("taken")),
+    ).rejects.toThrow();
+    expect(await all.featureFlagStore.get("u-atomic", "sync")).toBeUndefined();
+
+    expect(await all.store.insertAllowlistEntry(listed, audit("c1"))).toBe(true);
+    expect(await all.store.insertAllowlistEntry(listed, audit("c2"))).toBe(false);
+    await all.senderMapStore.save(bank, audit("c3"));
+    await all.featureFlagStore.set("u-atomic", "sync", false, audit("c4"));
+    await expect(all.store.deleteAllowlistEntry(listed.email, audit("taken"))).rejects.toThrow();
+    expect(await all.store.findAllowlistEntry(listed.email)).toBeDefined();
+    await expect(all.senderMapStore.remove("acb", audit("taken"))).rejects.toThrow();
+    expect(await all.senderMapStore.find("acb")).toEqual(bank);
+    expect(await all.store.deleteAllowlistEntry(listed.email, audit("c5"))).toBe(true);
+    await all.senderMapStore.remove("acb", audit("c6"));
+
+    const written = (await all.incidentStore.listAudit()).filter((e) => e.action === "test.atomic");
+    expect(written.map((e) => e.id)).toEqual(["taken", "c1", "c3", "c4", "c5", "c6"]);
+    expect(await all.featureFlagStore.get("u-atomic", "sync")).toBe(false);
+  });
+
+  it("prunes only audit entries older than the given instant", async () => {
+    const all = createPersistentStores(handle.db);
+    const cutoff = new Date("2001-01-01T00:00:00.000Z");
+    const older = "2000-12-31T23:59:59.999Z";
+    const entry = (id: string, at: string) => ({
+      id,
+      actorId: "admin-1",
+      action: "test.prune",
+      targetId: "t",
+      before: null,
+      after: null,
+      at,
+    });
+    const setting = (id: string, userId: string, at: string) => ({
+      id,
+      userId,
+      actorId: userId,
+      key: "k",
+      before: 1,
+      after: 2,
+      at,
+    });
+    await all.incidentStore.addAudit(entry("p-old", older));
+    await all.incidentStore.addAudit(entry("p-edge", cutoff.toISOString()));
+    await all.store.saveSetting("platform", "k", 2, setting("ps-old", "platform", older));
+    await all.store.saveSetting(
+      "platform",
+      "k",
+      2,
+      setting("ps-edge", "platform", cutoff.toISOString()),
+    );
+    await all.store.saveSetting("u-prune", "k", 2, setting("us-old", "u-prune", older));
+
+    expect(await all.incidentStore.pruneAudit(cutoff)).toBe(1);
+    expect(await all.store.pruneSettingAudit("platform", cutoff)).toBe(1);
+
+    const left = (await all.incidentStore.listAudit()).filter((e) => e.action === "test.prune");
+    expect(left.map((e) => e.id)).toEqual(["p-edge"]);
+    const platform = (await all.store.listSettingAudit("platform")).map((e) => e.id);
+    expect(platform).toContain("ps-edge");
+    expect(platform).not.toContain("ps-old");
+    expect((await all.store.listSettingAudit("u-prune")).map((e) => e.id)).toEqual(["us-old"]);
+  });
+
   it("round-trips and revokes sessions", async () => {
     const s = {
       id: "s1",

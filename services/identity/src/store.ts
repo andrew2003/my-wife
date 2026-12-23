@@ -1,3 +1,4 @@
+import type { AuditWrite } from "./incidents";
 export type UserRecord = {
   id: string;
   email: string;
@@ -29,6 +30,10 @@ export type SessionRecord = {
 };
 
 /** One change of a user setting; the history is visible to the user (spec 40 section 2). */
+/** Owner of the admin-setting rows (spec 02: platform-wide). Not a user id, so erasing an account,
+ * the admin's included, leaves them in place. */
+export const PLATFORM_SETTINGS_ID = "platform";
+
 export type SettingAuditRecord = {
   id: string;
   userId: string;
@@ -71,9 +76,9 @@ export interface IdentityStore {
   listAllowlist(): Promise<AllowlistEntryRecord[]>;
   countAllowlist(): Promise<number>;
   /** Inserts an entry; false when the address is already listed. */
-  insertAllowlistEntry(entry: AllowlistEntryRecord): Promise<boolean>;
+  insertAllowlistEntry(entry: AllowlistEntryRecord, audit?: AuditWrite): Promise<boolean>;
   /** Deletes an entry; false when it was not listed. */
-  deleteAllowlistEntry(email: string): Promise<boolean>;
+  deleteAllowlistEntry(email: string, audit?: AuditWrite): Promise<boolean>;
   saveSession(session: SessionRecord): Promise<void>;
   findSession(id: string): Promise<SessionRecord | undefined>;
   listSessions(userId: string): Promise<SessionRecord[]>;
@@ -90,6 +95,8 @@ export interface IdentityStore {
   /** Saves several settings with their audit entries all together or not at all. */
   saveSettings(userId: string, changes: SettingChange[]): Promise<void>;
   listSettingAudit(userId: string): Promise<SettingAuditRecord[]>;
+  /** Deletes that owner's setting audit entries written before `before`; returns how many. */
+  pruneSettingAudit(userId: string, before: Date): Promise<number>;
   findOnboardingStep(userId: string, step: string): Promise<OnboardingStepRecord | undefined>;
   listOnboardingSteps(userId: string): Promise<OnboardingStepRecord[]>;
   saveOnboardingStep(record: OnboardingStepRecord): Promise<void>;
@@ -167,6 +174,10 @@ export function createMemoryStore(): IdentityStore {
     async listSettingAudit(userId) {
       return audit.filter((a) => a.userId === userId);
     },
+    async pruneSettingAudit(userId, before) {
+      const kept = audit.filter((a) => a.userId !== userId || Date.parse(a.at) >= before.getTime());
+      return audit.splice(0, audit.length, ...kept).length - kept.length;
+    },
     async findUserByEmail(email) {
       return [...users.values()].find((u) => u.email === email);
     },
@@ -193,12 +204,15 @@ export function createMemoryStore(): IdentityStore {
     async countAllowlist() {
       return allowlist.size;
     },
-    async insertAllowlistEntry(entry) {
+    async insertAllowlistEntry(entry, change) {
       if (allowlist.has(entry.email)) return false;
+      await change?.write();
       allowlist.set(entry.email, entry);
       return true;
     },
-    async deleteAllowlistEntry(email) {
+    async deleteAllowlistEntry(email, change) {
+      if (!allowlist.has(email)) return false;
+      await change?.write();
       return allowlist.delete(email);
     },
     async saveSession(session) {

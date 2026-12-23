@@ -1,4 +1,4 @@
-import { and, asc, count, eq, getTableColumns, sql, type AnyColumn } from "drizzle-orm";
+import { and, asc, count, eq, getTableColumns, lt, sql, type AnyColumn } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type {
   IdentityStore,
@@ -66,6 +66,11 @@ const toSession = (r: typeof sessions.$inferSelect): SessionRecord => ({
 
 type Tx = Parameters<Parameters<NodePgDatabase["transaction"]>[0]>[0];
 
+async function confine(tx: Tx, userId: string): Promise<void> {
+  await tx.execute(sql.raw("SET LOCAL ROLE identity_app"));
+  await tx.execute(sql`SELECT set_config('app.user_id', ${userId}, true)`);
+}
+
 /**
  * Tables with a `user_id` are reached through this: the transaction drops to the
  * non-bypassing `identity_app` role and sets `app.user_id`, so row-level security
@@ -75,10 +80,11 @@ const scopedTo =
   (rootDb: NodePgDatabase) =>
   <T>(userId: string, fn: (db: Tx) => Promise<T>): Promise<T> =>
     rootDb.transaction(async (tx) => {
-      await tx.execute(sql.raw("SET LOCAL ROLE identity_app"));
-      await tx.execute(sql`SELECT set_config('app.user_id', ${userId}, true)`);
+      await confine(tx, userId);
       return fn(tx);
     });
+
+const auditRow = (e: AuditEntry) => ({ ...e, at: new Date(e.at) });
 
 /** PostgreSQL implementation over the `identity` schema (SQL in `drizzle/`). */
 export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
@@ -210,6 +216,15 @@ export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
       );
       return rows.map((r): SettingAuditRecord => ({ ...r, at: r.at.toISOString() }));
     },
+    async pruneSettingAudit(userId, before) {
+      const rows = await scoped(userId, (tx) =>
+        tx
+          .delete(settingAudit)
+          .where(and(eq(settingAudit.userId, userId), lt(settingAudit.at, before)))
+          .returning({ id: settingAudit.id }),
+      );
+      return rows.length;
+    },
     async findUserByEmail(email) {
       const [r] = await db.select().from(users).where(eq(users.email, email));
       return r && toUser(r);
@@ -247,20 +262,26 @@ export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
       const [r] = await db.select({ n: count() }).from(allowlist);
       return r?.n ?? 0;
     },
-    async insertAllowlistEntry(entry) {
-      const rows = await db
-        .insert(allowlist)
-        .values({ ...entry, addedAt: new Date(entry.addedAt) })
-        .onConflictDoNothing()
-        .returning({ email: allowlist.email });
-      return rows.length > 0;
+    async insertAllowlistEntry(entry, change) {
+      return db.transaction(async (tx) => {
+        const rows = await tx
+          .insert(allowlist)
+          .values({ ...entry, addedAt: new Date(entry.addedAt) })
+          .onConflictDoNothing()
+          .returning({ email: allowlist.email });
+        if (rows.length > 0 && change) await tx.insert(adminAudit).values(auditRow(change.entry));
+        return rows.length > 0;
+      });
     },
-    async deleteAllowlistEntry(email) {
-      const rows = await db
-        .delete(allowlist)
-        .where(eq(allowlist.email, email))
-        .returning({ email: allowlist.email });
-      return rows.length > 0;
+    async deleteAllowlistEntry(email, change) {
+      return db.transaction(async (tx) => {
+        const rows = await tx
+          .delete(allowlist)
+          .where(eq(allowlist.email, email))
+          .returning({ email: allowlist.email });
+        if (rows.length > 0 && change) await tx.insert(adminAudit).values(auditRow(change.entry));
+        return rows.length > 0;
+      });
     },
     async saveSession(s) {
       await db.insert(sessions).values({
@@ -370,17 +391,23 @@ export function createDrizzleSenderMapStore(db: NodePgDatabase): SenderMapStore 
       const [r] = await db.select().from(senderMap).where(eq(senderMap.senderKey, senderKey));
       return r;
     },
-    async save(entry) {
-      await db
-        .insert(senderMap)
-        .values(entry)
-        .onConflictDoUpdate({
-          target: senderMap.senderKey,
-          set: { senderAddress: entry.senderAddress, dkimDomain: entry.dkimDomain },
-        });
+    async save(entry, change) {
+      await db.transaction(async (tx) => {
+        await tx
+          .insert(senderMap)
+          .values(entry)
+          .onConflictDoUpdate({
+            target: senderMap.senderKey,
+            set: { senderAddress: entry.senderAddress, dkimDomain: entry.dkimDomain },
+          });
+        if (change) await tx.insert(adminAudit).values(auditRow(change.entry));
+      });
     },
-    async remove(senderKey) {
-      await db.delete(senderMap).where(eq(senderMap.senderKey, senderKey));
+    async remove(senderKey, change) {
+      await db.transaction(async (tx) => {
+        await tx.delete(senderMap).where(eq(senderMap.senderKey, senderKey));
+        if (change) await tx.insert(adminAudit).values(auditRow(change.entry));
+      });
     },
     async list() {
       return db.select().from(senderMap).orderBy(asc(senderMap.senderKey));
@@ -399,7 +426,6 @@ export function createDrizzleIncidentStore(db: NodePgDatabase): IncidentStore {
     scope: r.scope as Incident["scope"],
     reason: r.reason,
   });
-  const auditRow = (e: AuditEntry) => ({ ...e, at: new Date(e.at) });
   return {
     async save(incident, entry) {
       const row = {
@@ -437,6 +463,13 @@ export function createDrizzleIncidentStore(db: NodePgDatabase): IncidentStore {
         at: r.at.toISOString(),
       }));
     },
+    async pruneAudit(before) {
+      const rows = await db
+        .delete(adminAudit)
+        .where(lt(adminAudit.at, before))
+        .returning({ id: adminAudit.id });
+      return rows.length;
+    },
   };
 }
 
@@ -453,16 +486,19 @@ export function createDrizzleFeatureFlagStore(rootDb: NodePgDatabase): FeatureFl
       );
       return r?.enabled;
     },
-    async set(userId, flag, enabled) {
-      await scoped(userId, (tx) =>
-        tx
+    async set(userId, flag, enabled, change) {
+      await rootDb.transaction(async (tx) => {
+        // The audit log is a platform table: written before the transaction drops to the user.
+        if (change) await tx.insert(adminAudit).values(auditRow(change.entry));
+        await confine(tx, userId);
+        await tx
           .insert(featureFlags)
           .values({ userId, flag, enabled })
           .onConflictDoUpdate({
             target: [featureFlags.userId, featureFlags.flag],
             set: { enabled },
-          }),
-      );
+          });
+      });
     },
     async list(userId) {
       const rows = await scoped(userId, (tx) =>
