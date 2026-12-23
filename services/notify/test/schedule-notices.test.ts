@@ -1,5 +1,5 @@
 /** Routine reminders and the weekly review reach the linked chat (#1385). */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import {
   EVENT_SCHEMA_VERSION,
@@ -13,6 +13,7 @@ import type { TelegramBotService } from "../src/channels/telegram-bots";
 import { consumeNotifyEvents, NOTIFY_SUBJECTS } from "../src/consumer";
 import { InMemoryInbox, type DispatchSettings } from "../src/dispatch/dispatcher";
 import { renderMessage } from "../src/i18n";
+import { InMemoryHeldStore } from "../src/reminders/held-store";
 
 const START = "2026-11-23T05:00:00.000Z"; // 12:00 in Ho Chi Minh City
 let clock = new SimClock(START);
@@ -42,6 +43,7 @@ const review = () =>
   envelope("review-ready-w1", "review.ready", { weekId: "w1", firstDay: "2026-11-16" });
 
 let inbox: InMemoryInbox;
+let held: InMemoryHeldStore;
 let sent: OutboundMessage[];
 let failing: boolean;
 let linked: boolean;
@@ -53,6 +55,7 @@ let app: ReturnType<typeof createApp>;
 beforeEach(() => {
   clock = new SimClock(START);
   inbox = new InMemoryInbox();
+  held = new InMemoryHeldStore();
   sent = [];
   published = [];
   failing = false;
@@ -75,6 +78,7 @@ beforeEach(() => {
   } as unknown as TelegramBotService;
   app = createApp(loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }), {
     inbox,
+    heldMessages: held,
     telegramBots,
     now: () => clock.now(),
     userLocale: async () => locale,
@@ -206,6 +210,52 @@ describe("routine.reminder_due and review.ready reach the chat", () => {
         payload: { messageId: lunch().id, channel: "telegram", attempts: 2 },
       }),
     ]);
+  });
+});
+
+describe("a notice the chat took is not sent again when recording it fails", () => {
+  const unwritable = () => new Error("the message list cannot be written");
+  const retryLater = async () => {
+    await clock.advanceBy(60 * 60_000);
+    await app.runNoticeRetries();
+  };
+
+  it("on the first send", async () => {
+    vi.spyOn(inbox, "patch").mockRejectedValueOnce(unwritable());
+    await app.onScheduleNotice(lunch());
+    await retryLater();
+    expect(sent).toHaveLength(1);
+    expect(published).toEqual([]);
+  });
+
+  it("on a retry", async () => {
+    failing = true;
+    await app.onScheduleNotice(lunch());
+    failing = false;
+    vi.spyOn(inbox, "patch").mockRejectedValueOnce(unwritable());
+    await retryLater();
+    await retryLater();
+    expect(sent).toHaveLength(1);
+    expect(published).toEqual([]);
+  });
+
+  it.each([
+    ["the message list", () => vi.spyOn(inbox, "markDigested")],
+    ["the held record", () => vi.spyOn(held, "remove")],
+  ])("in the digest of held messages, when writing %s fails", async (_name, spy) => {
+    await clock.advanceTo("2026-11-23T16:10:00.000Z"); // 23:10 local
+    await app.onScheduleNotice(lunch());
+    const write = spy().mockRejectedValueOnce(unwritable()).mockRejectedValueOnce(unwritable());
+    await clock.advanceTo("2026-11-24T00:00:00.000Z"); // 07:00 local
+    await app.runNoticeRetries();
+    await retryLater();
+    await retryLater();
+    expect(sent).toHaveLength(1);
+    expect(published.map((e) => e.type)).toEqual(["digest.sent"]);
+    // Recorded once the write works again.
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(await inbox.pending("u1")).toEqual([]);
+    expect(await held.list("u1")).toEqual([]);
   });
 });
 

@@ -187,7 +187,10 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       if (!taken) continue;
       await chatHealth?.restored(userId);
       const delivery = bots === deps.discordBots ? "discord" : "telegram";
-      await inbox.patch(userId, message.id, { delivery });
+      // The chat has the message: a failed write must not make the caller send it again.
+      await inbox
+        .patch(userId, message.id, { delivery })
+        .catch((err: unknown) => app.log.warn({ err }, "could not record where a message went"));
       return true;
     }
     return false;
