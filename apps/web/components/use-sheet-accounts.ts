@@ -4,12 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CycleKey, Message, SheetData, SheetTab, WriteOutcome } from "../lib/budget-sheet";
 import {
   accountProblem,
+  awaitsFunding,
   awaitsMail,
   createLatestReader,
   deleteAccount,
   editAccount,
   fieldErrorKey,
   fieldsOf,
+  lastRowFunded,
   loadAccountData,
   NEW_FIELDS,
   nextLoaded,
@@ -24,7 +26,7 @@ import {
 import { translate, type Locale } from "../lib/i18n";
 import type { AccountDraftCard } from "./budget-sheet-accounts-view";
 
-/** Seconds between reads while a test mail is awaited. */
+/** Seconds between reads while a test mail or a transfer receipt is awaited. */
 const POLL_SECONDS = 15;
 
 type Edits = Record<string, Partial<AccountFields>>;
@@ -38,6 +40,8 @@ export function useSheetAccounts(deps: {
   cycle: CycleKey;
   tab: SheetTab;
   sheet: SheetData | null;
+  /** Reads the sheet again, as after a write. */
+  reread: (cycle: CycleKey) => Promise<void>;
   write: (field: string, send: () => Promise<WriteOutcome>) => unknown;
   openRows: ReadonlySet<string>;
   setOpenRows: (update: (prev: ReadonlySet<string>) => ReadonlySet<string>) => void;
@@ -79,8 +83,18 @@ export function useSheetAccounts(deps: {
         if (name) {
           latest.current.setNote({ key: "budget.sheet.accounts.note.test_read", params: { name } });
         }
+        const { cycle: viewed, sheet: shown, reread } = latest.current;
+        // The receipt for the last row opens the cycle, which can move its first day.
+        const opened =
+          poll &&
+          which === viewed &&
+          shown !== null &&
+          next !== null &&
+          data.current !== null &&
+          lastRowFunded(shown.cycle, data.current.funding, next.funding);
         if (next) data.current = next;
         setLoaded((prev) => nextLoaded(prev, which, next, poll));
+        if (opened) void reread(which);
       },
     ),
   );
@@ -96,14 +110,17 @@ export function useSheetAccounts(deps: {
 
   const current = loaded?.cycle === cycle ? loaded.data : null;
   const waiting = current ? awaitsMail(current.settings, current.accounts) : false;
+  const funding =
+    tab === "transfers" && sheet && current ? awaitsFunding(sheet.cycle, current.funding) : false;
+  const polling = waiting || funding;
   useEffect(() => {
-    if (!active || !waiting) return;
+    if (!active || !polling) return;
     // A poll never takes over from a read under way, such as the one after a write.
     const timer = setInterval(() => {
       if (!reader.busy()) void reload(true);
     }, POLL_SECONDS * 1000);
     return () => clearInterval(timer);
-  }, [active, waiting, reader, reload]);
+  }, [active, polling, reader, reload]);
 
   const storedOf = (id: string) => data.current?.accounts.find((a) => a.id === id);
   const draftOf = (key: string) => drafts.current.find((d) => d.key === key);

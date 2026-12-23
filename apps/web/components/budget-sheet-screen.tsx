@@ -137,6 +137,7 @@ export function BudgetSheetScreen({
     cycle,
     tab,
     sheet: readySheet,
+    reread: read,
     write,
     openRows,
     setOpenRows,

@@ -16,7 +16,7 @@ import {
   type SaveBankMailSettingRequestSchema,
 } from "@my-wife/contracts";
 import type { z } from "zod";
-import type { CycleKey } from "./budget-sheet";
+import type { CycleKey, SheetData } from "./budget-sheet";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -300,6 +300,24 @@ export const awaitsMail = (
       (s.testState === "read" &&
         accounts.some((a) => a.id === s.bankAccountId && !a.emailNotificationsConfirmed)),
   );
+
+type CycleOfRows = Pick<SheetData["cycle"], "state" | "signedAt">;
+
+const pendingTransfer = (rows: readonly FundingAccount[]) =>
+  rows.some((r) => r.requiredVnd > 0 && !r.funded);
+
+/** Whether a receipt can still fund a row: budget books them early for a signed next cycle. */
+export const awaitsFunding = (cycle: CycleOfRows, rows: readonly FundingAccount[]): boolean =>
+  (cycle.state === "awaiting_funds" || (cycle.state === "draft" && !!cycle.signedAt)) &&
+  pendingTransfer(rows);
+
+/** Whether the last row of a cycle waiting for money has just been funded, which opens it. */
+export const lastRowFunded = (
+  cycle: CycleOfRows,
+  before: readonly FundingAccount[],
+  after: readonly FundingAccount[],
+): boolean =>
+  cycle.state === "awaiting_funds" && pendingTransfer(before) && !pendingTransfer(after);
 
 type Typed = Partial<AccountFields> | undefined;
 const orNone = (typed: Partial<AccountFields>): Typed =>

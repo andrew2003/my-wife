@@ -20,6 +20,7 @@ import {
 } from "../components/budget-sheet-accounts-view";
 import {
   accountProblem,
+  awaitsFunding,
   awaitsMail,
   createLatestReader,
   deleteAccount,
@@ -32,6 +33,7 @@ import {
   NEW_FIELDS,
   saveAccount,
   testAccount,
+  lastRowFunded,
 } from "../lib/budget-sheet-accounts";
 import { messagesAfter, type SheetData } from "../lib/budget-sheet";
 
@@ -313,6 +315,55 @@ describe("a test read that budget does not confirm", () => {
     expect(awaitsMail([setting()], [account()])).toBe(false);
     expect(awaitsMail([setting()], [unconfirmed])).toBe(true);
     expect(awaitsMail([setting({ testState: "waiting" })], [account()])).toBe(true);
+  });
+});
+
+const fundingRow = (requiredVnd: number, funded: boolean): FundingAccount => ({
+  bankAccountId: id(1),
+  name: "Spending account",
+  code: "CT",
+  requiredVnd,
+  memo: "MW-F-C04-CT",
+  funded,
+});
+const pendingRow = fundingRow(1_000_000, false);
+const fundedRow = fundingRow(1_000_000, true);
+const signedAt = "2026-12-20T00:00:00.000Z";
+
+describe("waiting for a transfer receipt", () => {
+  it.each([
+    [
+      "awaiting_funds, one unfunded row",
+      "awaiting_funds",
+      undefined,
+      [fundedRow, pendingRow],
+      true,
+    ],
+    ["all funded", "awaiting_funds", undefined, [fundedRow, fundedRow], false],
+    ["only a zero-amount row unfunded", "awaiting_funds", undefined, [fundingRow(0, false)], false],
+    ["no rows", "awaiting_funds", undefined, [], false],
+    ["signed draft", "draft", signedAt, [pendingRow], true],
+    ["unsigned draft", "draft", undefined, [pendingRow], false],
+    ["running with an unfunded row", "running", signedAt, [pendingRow], false],
+    ["closing", "closing", signedAt, [pendingRow], false],
+    ["closed", "closed", signedAt, [pendingRow], false],
+  ] as const)("%s", (_name, state, signed, rows, expected) => {
+    expect(awaitsFunding({ state, ...(signed && { signedAt: signed }) }, rows)).toBe(expected);
+  });
+
+  it.each([
+    ["last row funded", "awaiting_funds", [pendingRow], [fundedRow], true],
+    [
+      "one row still pending",
+      "awaiting_funds",
+      [pendingRow, pendingRow],
+      [fundedRow, pendingRow],
+      false,
+    ],
+    ["nothing was pending", "awaiting_funds", [fundedRow], [fundedRow], false],
+    ["signed next cycle", "draft", [pendingRow], [fundedRow], false],
+  ] as const)("reads the sheet again: %s", (_name, state, before, after, expected) => {
+    expect(lastRowFunded({ state }, before, after)).toBe(expected);
   });
 });
 

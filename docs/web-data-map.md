@@ -749,6 +749,7 @@ Mapped against `main` at `e589430` (2026-12-19); gaps B-123 to B-125 closed by #
 | Rows with `requiredVnd` 0 are not listed | same | filter | web | DERIVED |
 | Chip: "Confirmed by receipt" (`funded`), "Waiting for your transfer" (not funded, cycle not `draft`), "Not built yet, waiting for the commitment" (cycle `draft`) | same | `funded`, `cycle.state` | budget | DERIVED |
 | Transfer pill | same | all `funded` / some not / `cycle.state` `draft` | budget | DERIVED |
+| Refresh of the transfer rows without a reload (#1527) | `GET /api/budget/funding` (`?cycle=next` on "Next cycle"), read again every 15 s with the other reads of the tab; `GET /api/budget/sheet` once after the last row of an `awaiting_funds` cycle is funded | `accounts[].funded`, `requiredVnd`; `cycle.state`, `cycle.signedAt`. Only on the "Transfer list" tab, while a row with `requiredVnd` above 0 is not funded and the cycle is `awaiting_funds` or a signed `draft`; a failed read keeps the rows | budget | OK |
 | QR image, alt text | same | `qrPayload` drawn with `qrcode-generator`, never built in the web | budget | OK |
 | Hide/Show QR | none | none | web | LOCAL |
 | Title "Transfer list · cycle …" | `GET /api/budget/sheet` | `cycle.firstDay`, `cycle.weeks` | budget | DERIVED |
