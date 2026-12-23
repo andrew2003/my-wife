@@ -1097,6 +1097,26 @@ Demo seed: `ai` seeds no memory today (B-114). Proposed seed for the demo user: 
 
 Route-contract test (`services/gateway/test/route-contract.test.ts`): once B-113 lands, `GET /memories` (ai), `PUT /memories/:id` (ai) and `DELETE /memories/:id` (ai) validate against their new schemas. The builder adds nothing before that.
 
+## Admin (`/admin`)
+
+No artboard. Q-0014 point 9 was answered K: keep the admin allowlist screen and draw it with canvas components only. The parity gate compares the shell, the section menu, the card, the rows, the chips, the buttons and the form with the `Settings` artboard; all wording is new. The menu has two entries, "Sign-in allowlist" (default) and "System" (`/admin?section=system`), which holds the earlier admin blocks unchanged in function; their routes are outside this table.
+
+### Sign-in allowlist (MW-292, #690)
+
+| Value or action | Gateway route | Contract schema and field | Service | Status |
+| --- | --- | --- | --- | --- |
+| May this visitor open the page (403 otherwise) | `GET /api/me`, read by the page on the server | `SessionResponseSchema` `user.role` | identity | OK |
+| Own address (the "You" row) | same | `user.email` | identity | OK |
+| Email of a row | `GET /api/admin/allowlist` | `ListAllowlistResponseSchema` `entries[].email` | identity | OK |
+| State chip | same | `entries[].state`; null means never signed in | identity | DERIVED |
+| "Added" date | same | `entries[].addedAt`, in the user's time zone | identity | DERIVED |
+| Time zone for the date | `GET /api/settings` | `calendar.time_zone` | identity | OK |
+| Order of the list | none | newest `addedAt` first, then email A to Z | web | DERIVED |
+| Add an address, or restore a removed one | `POST /api/admin/allowlist` `{ email }` | `AddAllowlistEntryRequestSchema`, `AddAllowlistEntryResponseSchema`; 201 added, 200 already listed; `identity.invalid_email` (400), `identity.user_limit_reached` (403) | identity | OK |
+| Remove an address | `DELETE /api/admin/allowlist/:email` | `RemoveAllowlistEntryResponseSchema`; `identity.first_admin_protected` (409), `identity.allowlist_entry_not_found` (404) | identity | OK |
+| Sign-in too old | every admin route | 401 `gateway.fresh_session_required` after `admin.fresh_session_minutes` | gateway | OK |
+| "Sign in again" | `GET /api/auth/google` | redirect; returns to Home | identity | OK |
+
 ## Contract and route problems that cut across screens
 
 - **G-C1 (blocking):** most read routes the web needs return a service-local type and have no response schema in `packages/contracts`, so the web cannot use contract types and the route-contract test (`60-web.md` acceptance 7) cannot validate them. Routes: `GET /budget/sheet`, `/budget/transfers`, `/budget/plan/checks`, `/budget/over-limit`, `/bank-mail-settings`, `/routines`, `/timetable-rows`, `/timetable-rows/day/:date`, `/days-off`, `/checklist`, `/weeks/current`, `/weeks/:id/review`, `/sessions/active`, `/sessions/:id`, `/wake/today`, `/sync/calendar/status`, `/channels/telegram`, `/commands/suggest`, `/onboarding/checklist`, `/settings/time-zone-switch`, `/contracts/status`, `/keys`; and the request or response of `POST /remarks` (issue #787), `POST /faults/:id/answer`, `POST /tasks/:id/finish-early`, `/leave`, `POST /budget/transactions/:id/category`, timetable row writes, `DELETE /commands/custom/:name`, the responses and 422 error bodies of `POST /commands/custom` and `POST /commands/custom/try`. Changing contracts needs an ADR.

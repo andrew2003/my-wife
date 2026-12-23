@@ -19,6 +19,10 @@ import {
   DeleteMemoryResponseSchema,
   ListMemoriesResponseSchema,
   UpdateMemoryRequestSchema,
+  AddAllowlistEntryRequestSchema,
+  AddAllowlistEntryResponseSchema,
+  ListAllowlistResponseSchema,
+  RemoveAllowlistEntryResponseSchema,
   UpdateMemoryResponseSchema,
   ActiveSessionResponseSchema,
   GetSessionResponseSchema,
@@ -211,6 +215,8 @@ type WebRoute = {
   errors?: { status: number; error: object; details?: Schema }[];
   /** The service answers 204 without a body, so there is no response schema. */
   noContent?: true;
+  /** The gateway lets only an admin with a fresh session through. */
+  admin?: true;
 };
 
 const user = {
@@ -491,6 +497,13 @@ const BANK_MAIL_SETTING = {
   testStartedAt: "2026-02-01T00:00:00.000Z",
 };
 
+const allowlistEntry = {
+  email: "new@example.com",
+  addedAt: "2026-02-01T00:00:00.000Z",
+  signedIn: false,
+  state: null,
+};
+
 /** Every route named in docs/web-data-map.md, with the service the data map says serves it. */
 const pausedSession = {
   session: {
@@ -546,6 +559,35 @@ const customRoutine = {
 };
 
 const WEB_ROUTES: WebRoute[] = [
+  // admin: the sign-in allowlist
+  {
+    ...r("GET", "/api/admin/allowlist", "identity", ListAllowlistResponseSchema, {
+      entries: [allowlistEntry],
+    }),
+    admin: true,
+    errors: [{ status: 403, error: { code: "gateway.forbidden" } }],
+  },
+  {
+    ...r("POST", "/api/admin/allowlist", "identity", AddAllowlistEntryResponseSchema, {
+      entry: allowlistEntry,
+    }),
+    admin: true,
+    request: { schema: AddAllowlistEntryRequestSchema, body: { email: "new@example.com" } },
+    errors: [
+      { status: 400, error: { code: "identity.invalid_email" } },
+      { status: 403, error: { code: "identity.user_limit_reached" } },
+    ],
+  },
+  {
+    ...r("DELETE", "/api/admin/allowlist/:email", "identity", RemoveAllowlistEntryResponseSchema, {
+      entry: { email: "new@example.com" },
+    }),
+    admin: true,
+    errors: [
+      { status: 409, error: { code: "identity.first_admin_protected" } },
+      { status: 404, error: { code: "identity.allowlist_entry_not_found" } },
+    ],
+  },
   // gateway and identity
   r("GET", "/api/me", "gateway", SessionResponseSchema, sessionData),
   {
@@ -2038,7 +2080,10 @@ function serves(service: Service, method: Method, upstreamPath: string): boolean
 type Call = { url: string; method: string; body: unknown };
 type Refusal = NonNullable<WebRoute["errors"]>[number];
 
-function build(fixture?: unknown, refusal?: Refusal, noContent?: boolean) {
+function build(fixture?: unknown, refusal?: Refusal, noContent?: boolean, admin?: boolean) {
+  const session = admin
+    ? { ...sessionData, user: { ...user, role: "admin" }, fresh: true }
+    : sessionData;
   const calls: Call[] = [];
   const fetchFn = (async (url: string, init: RequestInit = {}) => {
     const json = (status: number, body: unknown) =>
@@ -2046,8 +2091,7 @@ function build(fixture?: unknown, refusal?: Refusal, noContent?: boolean) {
         status,
         headers: { "content-type": "application/json" },
       });
-    if (url === "http://identity/sessions/verify")
-      return json(200, { ok: true, data: sessionData });
+    if (url === "http://identity/sessions/verify") return json(200, { ok: true, data: session });
     const body = init.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
     calls.push({ url, method: init.method ?? "GET", body });
     if (refusal) return json(refusal.status, { ok: false, error: refusal.error });
@@ -2082,7 +2126,7 @@ function build(fixture?: unknown, refusal?: Refusal, noContent?: boolean) {
 
 /** Drives one route through the gateway and reports where it went. */
 async function probe(route: WebRoute, refusal?: Refusal) {
-  const { app, calls } = build(route.fixture, refusal, route.noContent);
+  const { app, calls } = build(route.fixture, refusal, route.noContent, route.admin);
   const res = await app.inject({
     method: route.method,
     url: sample(route.path),
