@@ -16,7 +16,7 @@ import type { EvidenceSettings } from "./evidence";
 import type { PenaltySettings } from "./penalty";
 import type { RewardSettings } from "./reward";
 import type { TrialSettings } from "./trial";
-import type { WeekCalendar, WeekZone } from "./user-week";
+import type { PastZone, WeekCalendar, WeekZone } from "./user-week";
 import type { WeeklyPenaltySettings } from "./weekly-penalty";
 
 export type UserSettingsReaders = {
@@ -65,8 +65,18 @@ export function createUserSettingsReaders(opts: {
     const parsed = SETTINGS[key].schema.safeParse(all[key]);
     return (parsed.success ? parsed.data : SETTINGS[key].default) as never;
   };
-  /** The latest zone switch-over; a failed read throws like any other settings read. */
-  async function previousZone(userId: string): Promise<WeekZone["previousZone"]> {
+  /** The old zone of one switch-over record and the last week close that belongs to it. */
+  function pastZone(value: unknown): PastZone | undefined {
+    const { fromZone, switchesAt } = (value ?? {}) as Record<string, unknown>;
+    const zone = SETTINGS["calendar.time_zone"].schema.safeParse(fromZone);
+    return zone.success && typeof switchesAt === "string" && !Number.isNaN(Date.parse(switchesAt))
+      ? { timeZone: zone.data, until: switchesAt }
+      : undefined;
+  }
+  /** The zone switch-overs; a failed read throws like any other settings read. */
+  async function pastZones(
+    userId: string,
+  ): Promise<Pick<WeekZone, "previousZone" | "earlierZones">> {
     const res = await fetchWithPolicy(
       `${opts.identityUrl()}/settings/time-zone-switch`,
       { headers: { "x-user-id": userId } },
@@ -74,22 +84,22 @@ export function createUserSettingsReaders(opts: {
     );
     const body = (res.ok ? await res.json() : null) as {
       ok?: boolean;
-      data?: { switch?: { fromZone?: unknown; switchesAt?: unknown } | null };
+      data?: { switch?: { earlier?: unknown } | null };
     } | null;
     if (!body?.ok) throw new Error(`identity time zone switch unavailable (${res.status})`);
-    const { fromZone, switchesAt } = body.data?.switch ?? {};
-    const zone = SETTINGS["calendar.time_zone"].schema.safeParse(fromZone);
-    return zone.success && typeof switchesAt === "string" && !Number.isNaN(Date.parse(switchesAt))
-      ? { timeZone: zone.data, until: switchesAt }
-      : undefined;
+    const latest = pastZone(body.data?.switch);
+    if (!latest) return {};
+    const { earlier } = body.data?.switch ?? {};
+    const older = (Array.isArray(earlier) ? earlier : []).flatMap((e) => pastZone(e) ?? []);
+    return { previousZone: latest, ...(older.length > 0 ? { earlierZones: older } : {}) };
   }
   const calendar = async (userId: string) => {
     const all = await values(userId);
-    const previous = await previousZone(userId);
+    const past = await pastZones(userId);
     return {
       timeZone: pick(all, "calendar.time_zone"),
       weekStartDay: pick(all, "calendar.week_start_day"),
-      ...(previous ? { previousZone: previous } : {}),
+      ...past,
     };
   };
   return {

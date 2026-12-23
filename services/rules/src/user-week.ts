@@ -1,7 +1,7 @@
 /**
  * The boundaries of the user's weeks. After a time zone change every week that ends no later than
- * the close the running week had in the old zone keeps the old zone; later boundaries are local
- * midnights of the new zone (spec 40 section 2). Weeks stay contiguous: the first week in the new
+ * the close the running week had in the old zone keeps the old zone, also after further changes;
+ * later boundaries are local midnights of the new zone (spec 40 section 2). Weeks stay contiguous: the first week in the new
  * zone starts at the instant the running week closed.
  */
 import { localMidnight, WEEKDAYS, type Weekday } from "./rule-change";
@@ -9,8 +9,12 @@ import { localMidnight, WEEKDAYS, type Weekday } from "./rule-change";
 export type WeekZone = {
   timeZone: string;
   /** The zone before the latest change, and the last week close that still belongs to it. */
-  previousZone?: { timeZone: string; until: string };
+  previousZone?: PastZone;
+  /** The zones of the changes before that one, oldest first. */
+  earlierZones?: PastZone[];
 };
+
+export type PastZone = { timeZone: string; until: string };
 
 export type WeekCalendar = WeekZone & { weekStartDay: Weekday };
 
@@ -30,8 +34,8 @@ export const localDay = (at: Date, timeZone: string) =>
 
 /** The instant at which the week that starts on `day` begins. */
 function weekBoundary(day: string, zone: WeekZone): Date {
-  const previous = zone.previousZone;
-  if (previous) {
+  const past = [...(zone.earlierZones ?? []), ...(zone.previousZone ? [zone.previousZone] : [])];
+  for (const previous of past) {
     const old = localMidnight(day, previous.timeZone);
     if (old.getTime() <= Date.parse(previous.until)) return old;
   }
