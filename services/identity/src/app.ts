@@ -102,7 +102,12 @@ import {
 import { createSigningLock } from "./signing-lock";
 import { hashToken, newToken, signSession, verifySession } from "./tokens";
 import type { WakeUpLevel } from "./wake-level";
-import { TIME_ZONE_SWITCH_KEY, isValidTimeZone, planTimeZoneChange } from "./time-zone";
+import {
+  TIME_ZONE_SWITCH_KEY,
+  isValidTimeZone,
+  planTimeZoneChange,
+  type TimeZoneSwitch,
+} from "./time-zone";
 
 export const SERVICE_NAME = "identity";
 
@@ -771,11 +776,17 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     // An admin setting is stored once for the platform, so it survives the admin's account.
     const owner = SETTINGS[key].scope === "admin" ? PLATFORM_SETTINGS_ID : userId;
     // A zone change keeps every clock time. The running week closes at the instant it already
-    // had; the new zone applies from the next week (spec 40 section 2).
+    // had, also after earlier changes; the new zone applies from the next week (spec 40 section 2).
     const zoneChanged =
       key === "calendar.time_zone" && JSON.stringify(before) !== JSON.stringify(checked.data);
+    // Internal records are not in the settings values.
+    const previous = zoneChanged
+      ? ((await store.getSettingOverrides(userId))[TIME_ZONE_SWITCH_KEY] as
+          TimeZoneSwitch | undefined)
+      : undefined;
     const plan = zoneChanged
       ? planTimeZoneChange({
+          previous,
           now: now(),
           fromZone: String(before),
           toZone: String(checked.data),
@@ -801,13 +812,13 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
           {
             key: TIME_ZONE_SWITCH_KEY,
             value: {
-              fromZone: String(before),
+              fromZone: plan.fromZone,
               toZone: String(checked.data),
               changedAt: at,
               switchesAt: plan.runningWeekClosesAt,
               nextWeekClosesAt: plan.nextWeekClosesAt,
             },
-            audit: audit(TIME_ZONE_SWITCH_KEY, current[TIME_ZONE_SWITCH_KEY], plan),
+            audit: audit(TIME_ZONE_SWITCH_KEY, previous, plan),
           },
         ]);
       } else {
