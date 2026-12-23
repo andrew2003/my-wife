@@ -319,11 +319,14 @@ export type AnswerUnknownExpenseResponse = z.infer<typeof AnswerUnknownExpenseRe
 
 /**
  * `POST /budget/anomalies/:id/balance-gap`: the answer to a `missing_receipt` row (ADR 0109). The
- * amount is the gap budget holds, never a value of the request.
+ * amount booked is the gap budget holds, never a value of the request. `expectedGapVnd` is the
+ * amount the user saw listed (ADR 0145): when the gap is larger than that, nothing is booked and
+ * the answer is refused with 409 `budget.gap_changed`.
  */
+const expectedGapVnd = z.number().int().positive().optional();
 export const AnswerBalanceGapRequestSchema = z.discriminatedUnion("target", [
-  z.object({ target: z.literal("category"), categoryId: IdSchema }),
-  z.object({ target: z.literal("bank_fee") }),
+  z.object({ target: z.literal("category"), categoryId: IdSchema, expectedGapVnd }),
+  z.object({ target: z.literal("bank_fee"), expectedGapVnd }),
 ]);
 export const AnswerBalanceGapResponseSchema = okOrError(
   z.object({
