@@ -12,6 +12,7 @@ const FIELDS: Record<keyof ActionItemSettings, SettingKey> = {
   todoDigestEnabled: "notify.todo_digest_enabled",
   deliveryRetries: "notify.delivery_retries",
   quietHours: "notify.quiet_hours",
+  urgentMinGapMinutes: "monitor.urgent_min_gap_minutes",
 };
 
 /**

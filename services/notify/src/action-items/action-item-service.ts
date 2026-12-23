@@ -26,6 +26,8 @@ export interface ActionItemSettings {
   quietHours?: TimeRange;
   /** `notify.delivery_retries`: how often a failed digest is tried again. */
   deliveryRetries?: number;
+  /** `monitor.urgent_min_gap_minutes`: between two urgent chat messages. */
+  urgentMinGapMinutes?: number;
 }
 
 export interface ActionItemServiceDeps {
