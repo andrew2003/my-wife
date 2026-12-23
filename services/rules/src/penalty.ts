@@ -128,6 +128,7 @@ export type PenaltyAuditRecord = {
     | "penalty.retracted"
     | "penalty.retract_skipped"
     | "penalty.reinstated"
+    | "penalty.settlement_skipped"
     | "penalty.payment_after_retraction";
   at: string;
   detail: Record<string, unknown>;
@@ -843,10 +844,30 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
           duplicate: true,
         };
 
+  /** The record of a trial settlement that passed over this entry because it was retracted. */
+  async function settlementSkip(
+    userId: string,
+    penaltyId: string,
+  ): Promise<PenaltyAuditRecord | undefined> {
+    return (await deps.store.audit(userId)).find(
+      (a) => a.penaltyId === penaltyId && a.action === "penalty.settlement_skipped",
+    );
+  }
+
+  /** When an amount settled now is payable: the usual window, or the last installment if later. */
+  function settlementDueDate(installments: SettlementLine["installments"], now: Date): string {
+    const last = Math.max(
+      0,
+      ...installments.map((i) => Date.parse(i.dueDate)).filter(Number.isFinite),
+    );
+    return new Date(Math.max(now.getTime() + dueDays * DAY_MS, last)).toISOString();
+  }
+
   /**
    * The trial settles only what is owed at that moment, so a suspended entry reinstated after it
-   * would stay suspended for good: it becomes due here. One the trial ledger no longer holds as
-   * suspended was passed over by the settlement, also when a crash interrupted an earlier try.
+   * would stay suspended for good: it becomes due here. The settlement passed over an entry it
+   * found retracted (even when the trial is not yet recorded as settled), or one the trial ledger
+   * no longer holds as suspended, also when a crash interrupted an earlier try.
    */
   async function dueAfterTrial(
     userId: string,
@@ -855,9 +876,12 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     now: Date,
   ): Promise<PenaltyLedgerEntry> {
     if (entry.status !== "suspended") return entry;
-    const waiting = (await deps.trialStore.suspended(userId)).some((e) => e.id === entry.id);
-    const settled = (await deps.trialStore.find(userId))?.state === "settled";
-    if (waiting && !(wasRetracted && settled)) return entry;
+    const skip = await settlementSkip(userId, entry.id);
+    if (!skip) {
+      const waiting = (await deps.trialStore.suspended(userId)).some((e) => e.id === entry.id);
+      const settled = (await deps.trialStore.find(userId))?.state === "settled";
+      if (waiting && !(wasRetracted && settled)) return entry;
+    }
     const audit: PenaltyAuditRecord = {
       id: newId(),
       penaltyId: entry.id,
@@ -865,7 +889,8 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
       at: now.toISOString(),
       detail: { reason: "reinstated_after_trial", amountVnd: entry.amountVnd },
     };
-    const dueDate = new Date(now.getTime() + dueDays * DAY_MS).toISOString();
+    const installments = (skip?.detail.installments ?? []) as SettlementLine["installments"];
+    const dueDate = settlementDueDate(installments, now);
     return (await deps.store.markDue(userId, entry.id, dueDate, audit)) ?? entry;
   }
 
@@ -1123,15 +1148,22 @@ export function createPenaltyService(deps: PenaltyServiceDeps) {
     now: Date,
   ): Promise<string | undefined> {
     const entry = (await deps.store.list(userId)).find((e) => e.id === line.entryId);
-    // A retracted entry owes nothing when the trial settles; it is made due if reinstated.
-    if (!entry || entry.retractedAt) return undefined;
-    const lastInstallment = Math.max(
-      0,
-      ...line.installments.map((i) => Date.parse(i.dueDate)).filter(Number.isFinite),
-    );
-    const dueDate = new Date(
-      Math.max(now.getTime() + dueDays * DAY_MS, lastInstallment),
-    ).toISOString();
+    if (!entry) return undefined;
+    // A retracted entry owes nothing when the trial settles; the record makes it due if it is
+    // reinstated, also before the trial is recorded as settled.
+    if (entry.retractedAt) {
+      if (entry.status === "suspended" && !(await settlementSkip(userId, entry.id))) {
+        await deps.store.addAudit(userId, {
+          id: newId(),
+          penaltyId: entry.id,
+          action: "penalty.settlement_skipped",
+          at: now.toISOString(),
+          detail: { reason: "retracted", installments: line.installments },
+        });
+      }
+      return undefined;
+    }
+    const dueDate = settlementDueDate(line.installments, now);
     const audit: PenaltyAuditRecord = {
       id: newId(),
       penaltyId: entry.id,
