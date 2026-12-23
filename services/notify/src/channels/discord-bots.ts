@@ -9,6 +9,8 @@ import {
   INTERACTION_COMPONENT,
   INTERACTION_PING,
   LINK_COMMAND,
+  CHAT_COMMAND,
+  CHAT_MESSAGE_OPTION,
   PHOTO_COMMAND,
   PHOTO_FILE_OPTION,
   createDiscordChannel,
@@ -165,6 +167,7 @@ const RESPONSE_PONG = 1;
 const RESPONSE_MESSAGE = 4;
 const RESPONSE_DEFERRED_UPDATE = 6;
 const FLAG_EPHEMERAL = 64;
+const OPTION_STRING = 3;
 const OPTION_ATTACHMENT = 11;
 
 /** DER prefix of an Ed25519 SubjectPublicKeyInfo; the 32 raw key bytes follow. */
@@ -213,6 +216,19 @@ export function createDiscordBotService(deps: DiscordBotServiceDeps): DiscordBot
       name: LINK_COMMAND,
       type: 1,
       description: say("notify.discord.command_link"),
+    },
+    {
+      name: CHAT_COMMAND,
+      type: 1,
+      description: say("notify.discord.command_chat"),
+      options: [
+        {
+          name: CHAT_MESSAGE_OPTION,
+          type: OPTION_STRING,
+          description: say("notify.discord.option_message"),
+          required: true,
+        },
+      ],
     },
     {
       name: PHOTO_COMMAND,

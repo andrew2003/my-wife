@@ -37,7 +37,7 @@
   "ai.capture.task_created_day": "Task added: {title} ({day})",
   "ai.capture.expense_recorded": "Cash expense recorded: {amount} VND {note}",
   "ai.capture.failed": "I could not save that. Please try again or add it in the app.",
-  "ai.capture.task_created_day_unclear": "Task added: {title}. I could not tell which day you meant, so it has no day yet.",
+  "ai.capture.task_created_day_unclear": "Task added for today: {title}. I could not tell which day you meant.",
   "ai.remark.budget.week": "You have only used {percent}% of this week's limit, well done.",
   "ai.remark.budget.unknown_one": "There is one {amount} ₫ expense I do not know where to put.",
   "ai.remark.budget.unknown_many": "There are {count} expenses, {amount} ₫ in total, that I do not know where to put.",

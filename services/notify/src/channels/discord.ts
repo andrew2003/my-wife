@@ -53,6 +53,12 @@ export const LINK_CODE_OPTION = "code";
 /** The slash command that carries a photo as an attachment option, and that option. */
 export const PHOTO_COMMAND = "photo";
 export const PHOTO_FILE_OPTION = "file";
+/**
+ * The slash command that carries free text to the chat, and its option. Interactions never show
+ * the bot an ordinary message (ADR 0022).
+ */
+export const CHAT_COMMAND = "chat";
+export const CHAT_MESSAGE_OPTION = "message";
 
 interface CommandOption {
   name: string;
@@ -84,6 +90,23 @@ function commandText(raw: DiscordJson): string {
   return ["/" + String(raw.data.name), ...values].join(" ");
 }
 
+/** Channel type of a direct message between two; a group DM is 3. */
+const CHANNEL_DM = 1;
+/** Interaction context of the DM with the app's own bot; other DMs and group DMs are 2. */
+const CONTEXT_BOT_DM = 1;
+
+/**
+ * Whether an interaction was made in the direct message with the bot, where nobody else can
+ * write. A group DM has no `guild_id` either, so the channel type is asked; unknown is no.
+ */
+export function isBotDirectMessage(raw: DiscordJson): boolean {
+  return (
+    raw?.guild_id === undefined &&
+    raw?.channel?.type === CHANNEL_DM &&
+    (raw.context === undefined || raw.context === CONTEXT_BOT_DM)
+  );
+}
+
 /** Button custom ids are `<questionId>:<value>`. */
 function parseButton(data: string): { questionId: string; value: string } | null {
   const i = data.indexOf(":");
@@ -92,9 +115,9 @@ function parseButton(data: string): { questionId: string; value: string } | null
 
 /**
  * Discord implementation of the shared `ChatChannel` interface. `raw` is an interaction payload
- * posted to the user's signed interactions webhook (ADR 0022) and is untrusted. Free text is never
- * read: replies are slash commands (with an attachment option for photos) and button taps. The
- * external id of a chat is the Discord channel id.
+ * posted to the user's signed interactions webhook (ADR 0022) and is untrusted. Ordinary messages
+ * are never read: replies are slash commands (`/chat` for free text, an attachment option for
+ * photos) and button taps. The external id of a chat is the Discord channel id.
  */
 export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
   const builtIns = opts.builtInCommands ?? [];
@@ -200,7 +223,10 @@ export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
           sentAt,
         };
       }
-      return { kind: "text", text: commandText(raw), externalId, sentAt };
+      const said = commandOptions(raw).find((o) => o.name === CHAT_MESSAGE_OPTION)?.value;
+      const text =
+        raw.data.name === CHAT_COMMAND && typeof said === "string" ? said : commandText(raw);
+      return { kind: "text", text, externalId, sentAt };
     },
     async receivePhoto(reply) {
       // The reference comes from an untrusted update: only fetch from known Discord hosts.

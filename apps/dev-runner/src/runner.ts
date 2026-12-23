@@ -60,6 +60,7 @@ import {
   channelSecretKey,
   createActionItemService,
   createActionItemSettingsReader,
+  createAiChat,
   createAiCommandSource,
   createApp as notify,
   createDeployedWakeCheckin,
@@ -455,6 +456,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           ...(opts.notify?.inbox ? { inbox: opts.notify.inbox } : {}),
           // The ai service is started later; its URL is read per request.
           commandSource: createAiCommandSource(() => urls.ai),
+          chat: createAiChat(() => urls.ai),
           publish: deliver,
           now: opts.notify?.now ?? opts.schedule?.now,
         } as ServiceDeps;

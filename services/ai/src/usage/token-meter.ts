@@ -91,7 +91,12 @@ export class TokenMeter {
         await this.record(
           userId,
           response.usage?.totalTokens ??
-            estimateTokens(request.system, request.userText, response.text),
+            estimateTokens(
+              request.system,
+              ...(request.history ?? []).map((turn) => turn.text),
+              request.userText,
+              response.text,
+            ),
         );
         return response;
       },

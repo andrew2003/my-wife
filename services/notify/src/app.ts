@@ -36,6 +36,10 @@ import { calendarProblemMessage } from "./action-items/calendar-problem-message"
 import { createScheduleNotices, type NoticeSettings } from "./reminders/schedule-notices";
 import { InMemoryHeldStore, type HeldStore } from "./reminders/held-store";
 import { suggestCommands } from "./commands/menu";
+import type { AiChat, AiChatMessage } from "./commands/ai-chat";
+import { splitChatText } from "./channels/chat-text";
+import { isForwardedMessage } from "./channels/telegram";
+import { isBotDirectMessage } from "./channels/discord";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import { markMessagedOnDelivery } from "./action-items/messaged-on-delivery";
 import { inboxKey, InMemoryInbox, type Inbox, type InboxEntry } from "./dispatch/dispatcher";
@@ -77,6 +81,8 @@ export type NotifyDeps = ServiceDeps & {
   publish?: (event: EventEnvelope) => Promise<void>;
   /** The user's command definitions (built-ins with overrides plus custom); enables autocomplete. */
   commandSource?: (userId: string) => Promise<CommandDefinition[]>;
+  /** Answers text written in a linked chat (ai); without it such text is ignored. */
+  chat?: AiChat;
   /** Time is a parameter so it can be simulated; defaults to the system clock. */
   now?: () => Date;
   /** The user's profile language; without it, or when it fails, `UI_LANGUAGE` is used. */
@@ -138,6 +144,9 @@ function confirmHandler(confirm: (userId: string, code: string) => Promise<void>
     return { ok: true, data: { linked: true } };
   };
 }
+
+/** How many chat updates are remembered; a platform redelivers within minutes. */
+const SEEN_UPDATES_MAX = 1000;
 
 type ChatSender = Pick<TelegramBotService, "linkedChatId" | "deliver">;
 
@@ -360,13 +369,72 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     }
   };
 
+  /** One after the other per user, so that answers keep the order of the messages. */
+  const chatQueue = new Map<string, Promise<void>>();
+  const sendChatText = async (
+    userId: string,
+    bots: (typeof chatBots)[number],
+    key: string,
+    text = "",
+  ) => {
+    for (const part of key === "notify.chat.reply" ? splitChatText(text) : [""]) {
+      await bots.deliver(userId, {
+        id: `chat-${randomUUID()}`,
+        class: "reply",
+        message: { key, params: { text: part } },
+        locale: await localeOf(userId),
+        sourceService: "notify",
+        isWakeUp: false,
+        createdAt: (deps.now ?? (() => new Date()))().toISOString(),
+      });
+    }
+  };
+  /** Ids of the text updates taken, oldest first; in memory, like the queue. */
+  const seenUpdates = new Set<string>();
+  const seenBefore = (userId: string, channel: string, update: unknown): boolean => {
+    const { update_id, id } = update as { update_id?: unknown; id?: unknown };
+    const updateId = channel === "telegram" ? update_id : id;
+    if (updateId === undefined) return false;
+    // Each user has their own bot, so the id is unique per user and channel.
+    const key = `${channel}:${userId}:${String(updateId)}`;
+    if (seenUpdates.has(key)) return true;
+    seenUpdates.add(key);
+    if (seenUpdates.size > SEEN_UPDATES_MAX) seenUpdates.delete(seenUpdates.values().next().value!);
+    return false;
+  };
+  // Not awaited by the webhook: a model takes longer than a chat waits, and an update it sends
+  // again would be answered, and recorded, twice.
+  const answerLater = (
+    userId: string,
+    bots: (typeof chatBots)[number],
+    message: Omit<AiChatMessage, "userId">,
+  ) => {
+    const chat = deps.chat!;
+    const next = (chatQueue.get(userId) ?? Promise.resolve()).then(async () => {
+      try {
+        const answer = await chat({ userId, ...message });
+        if (answer === null) await sendChatText(userId, bots, "notify.chat.unavailable");
+        else await sendChatText(userId, bots, "notify.chat.reply", answer);
+      } catch (err) {
+        app.log.warn(
+          { errorName: err instanceof Error ? err.name : "unknown" },
+          "could not answer a chat message",
+        );
+      }
+    });
+    chatQueue.set(userId, next);
+  };
+  const chatIdle = async () => void (await Promise.all(chatQueue.values()));
+  app.decorate("chatIdle", chatIdle);
+  app.addHook("onClose", chatIdle);
+
   // A tap on a button of a linked chat answers the question; the first reply wins. A photo answers
-  // the open photo request of that chat.
+  // the open photo request of that chat. Text goes to the user's model.
   for (const bots of chatBots) {
     bots.onLinkedUpdate(async (userId, update) => {
       const channel = await bots.channelFor(userId);
       const reply = await channel?.parseReply(update);
-      if (!channel || (reply?.kind !== "button" && reply?.kind !== "photo")) return;
+      if (!channel || !reply) return;
       // A reply from a chat identity other than the linked one is ignored.
       if (reply.externalId !== (await bots.linkedChatId(userId))) return;
       const context = {
@@ -374,6 +442,24 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         externalId: reply.externalId,
         userId,
       };
+      if (reply.kind === "text") {
+        if (!deps.chat || reply.text.trim() === "") return;
+        // A platform may deliver an update again; answering it would record and bill it twice.
+        if (seenBefore(userId, context.channel, update)) return;
+        // Others can write in a server channel; the answers hold the user's own data.
+        if (bots === deps.discordBots && !isBotDirectMessage(update)) {
+          await sendChatText(userId, bots, "notify.chat.direct_only").catch((err: unknown) =>
+            app.log.warn({ err }, "could not answer in a server channel"),
+          );
+          return;
+        }
+        answerLater(userId, bots, {
+          text: reply.text,
+          channel: context.channel,
+          untrusted: context.channel === "telegram" && isForwardedMessage(update),
+        });
+        return;
+      }
       if (reply.kind === "button") {
         const day = wakeButtonDay(reply.questionId);
         if (day !== undefined) {
@@ -858,6 +944,8 @@ declare module "fastify" {
   interface FastifyInstance {
     /** Consumer of `ask.*`; creates the question once per question id. Wired by main.ts. */
     onAsk: (event: EventEnvelope) => Promise<void>;
+    /** Resolves once every chat message taken so far is answered. */
+    chatIdle: () => Promise<void>;
     runQuestionExpiry: () => Promise<number>;
     /** Records a notify bot message in the inbox and sends it to the linked chat, if any. */
     deliverOutbound: (userId: string, message: OutboundMessage) => Promise<void>;

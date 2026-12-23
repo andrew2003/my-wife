@@ -21,6 +21,7 @@ export {
   isKeyRefusal,
   ModelListError,
   pickDefaultModel,
+  pickFallbackModel,
   type ModelCatalog,
 } from "./model-catalog";
 export { openKeyStore } from "./open-key-store";

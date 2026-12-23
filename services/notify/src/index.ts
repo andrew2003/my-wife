@@ -46,3 +46,4 @@ export {
   type DiscordBotStore,
 } from "./channels/discord-bots";
 export { createChannelServices, channelSecretKey, webhookBaseUrl } from "./channels/wiring";
+export { createAiChat, type AiChat, type AiChatMessage } from "./commands/ai-chat";
