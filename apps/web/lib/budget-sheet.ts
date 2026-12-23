@@ -134,6 +134,17 @@ export async function openNextSheet(
   }
 }
 
+/**
+ * A background read changes the screen only when it finds the cycle in another state, so a
+ * failed or empty one never replaces the sheet. Any other read is applied as it is.
+ */
+export const keepsSheet = (
+  background: boolean,
+  before: SheetData | null,
+  shown: SheetResult,
+): boolean =>
+  background && (shown.status !== "ready" || shown.data.cycle.state === before?.cycle.state);
+
 export type PlanProblem = z.infer<typeof PlanProblemSchema>;
 
 /** The problems of the plan of one cycle, or null when they cannot be read. */
