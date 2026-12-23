@@ -25,4 +25,4 @@ Spec 12 compares evidence with the time span of the fault. `fault.detected` carr
 
 - Stored faults and events stay valid and are not rewritten.
 - Deploy `rules` before `monitor`. An old `rules` drops the field, but does not know the new event and would retry it until it is updated.
-- Tickets and sessions of `monitor` live in memory. If it restarts while a signal goes on, no end follows and the period stays open up to the review. This errs in the user's favor.
+- Tickets and sessions of `monitor` live in memory. The signals that still wait for their end are also kept in `monitor.open_signal` (#1430), so the end follows after a restart. A session lost that way is ended by the first of: its next heartbeat (`heartbeat_lost`), the end the browser reports, `session.ended` or the end request, and the user's next session. While none of these happens the period stays open up to the review. This errs in the user's favor.

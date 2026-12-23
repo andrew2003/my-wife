@@ -22,6 +22,8 @@ import {
   startBreak,
   createMemoryNudgeStore,
   announceSignalEnds,
+  endLostSession,
+  hearFromLostSession,
   processHardSignals,
   createMemorySessionStore,
   processSoftSignals,
@@ -39,6 +41,7 @@ import {
   type MonitorDeps,
   type MonitorState,
 } from "./monitoring";
+import { createMemorySignalStore } from "./signals";
 import { summarizeSession } from "./session-summary";
 import { followScheduleSession } from "./schedule-sessions";
 import {
@@ -66,7 +69,7 @@ export type MonitorServiceDeps = ServiceDeps & {
   /** Faults of one focus session from rules (`GET /faults?sessionId=`); the summary is unavailable without it. */
   readSessionFaults?: MonitorDeps["readSessionFaults"];
   readSessionOutcome?: MonitorDeps["readSessionOutcome"];
-  /** Storage ports; in memory until the Drizzle stores land. */
+  /** Storage ports; in memory unless given. Production keeps `signals` in PostgreSQL. */
   state?: Partial<MonitorState>;
   /** Monitored blocks that have started, with their day-off and leave facts; none until schedule is wired. */
   listMonitoredBlocks?: (now: Date) => Promise<readonly MonitoredBlock[]>;
@@ -117,6 +120,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     sessions: deps.state?.sessions ?? createMemorySessionStore(),
     tickets: deps.state?.tickets ?? createMemoryTicketStore(),
     urgent: deps.state?.urgent ?? createMemoryUrgentStore(),
+    signals: deps.state?.signals ?? createMemorySignalStore(),
     supervision: deps.state?.supervision ?? createMemorySupervisionStore(),
   };
   const monitor: MonitorDeps = {
@@ -173,7 +177,12 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     const parsed = HeartbeatRequestSchema.safeParse(req.body);
     if (!parsed.success) return fail(reply, 400, "monitor.invalid_request");
     const res = recordHeartbeat(monitor, userId, parsed.data.sessionId);
-    if (res === "not_found") return fail(reply, 404, "monitor.session_not_found");
+    if (res === "not_found") {
+      const ends = await hearFromLostSession(monitor, userId, parsed.data, monitor.now());
+      if (ends.failed.length > 0)
+        req.log.warn({ failed: ends.failed }, "signal ends not announced");
+      return fail(reply, 404, "monitor.session_not_found");
+    }
     if (res === "ended") return fail(reply, 409, "monitor.session_ended");
     const session = monitor.state.sessions.get(userId, parsed.data.sessionId);
     let nudges: Awaited<ReturnType<typeof processSoftSignals>> = [];
@@ -203,8 +212,12 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
   app.post("/sessions/:id/end", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "monitor.unauthenticated");
-    const s = await endMonitoring(monitor, userId, (req.params as { id: string }).id);
-    if (!s) return fail(reply, 404, "monitor.session_not_found");
+    const { id } = req.params as { id: string };
+    const s = await endMonitoring(monitor, userId, id);
+    if (!s) {
+      await endLostSession(monitor, userId, id, monitor.now().toISOString());
+      return fail(reply, 404, "monitor.session_not_found");
+    }
     return { ok: true, data: { sessionId: s.id, endedAt: s.endedAt } };
   });
 
@@ -285,6 +298,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
   app.decorate("runGapCheck", (at: Date) => runGapCheck(monitor, at));
   app.decorate("runLateStartCheck", (at: Date) => runLateStartCheck(monitor, at));
   app.decorate("runUrgentJob", (at: Date) => runUrgentJob(monitor, at));
+  app.addHook("onClose", () => state.signals.flush());
   app.decorate("monitorState", state);
   app.decorate("onScheduleSession", (event: EventEnvelope) =>
     followScheduleSession(monitor, event),
