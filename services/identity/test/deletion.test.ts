@@ -103,6 +103,16 @@ describe("account deletion", () => {
     expect(await c.store.listSecrets("ua")).toEqual([]);
   });
 
+  it("removes the export, so its download link no longer works", async () => {
+    const c = await setup([]);
+    const exported = await c.app.inject({ method: "POST", url: "/export", headers: A });
+    const url = new URL(exported.json().data.downloadUrl).pathname;
+    const download = () => c.app.inject({ method: "GET", url, headers: A });
+    expect((await download()).statusCode).toBe(200);
+    await del(c);
+    expect((await download()).statusCode).toBe(404);
+  });
+
   it("never touches another user's data", async () => {
     const c = await setup([]);
     await del(c);

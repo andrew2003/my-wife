@@ -189,7 +189,12 @@ const demoFakes = await startDemoFakes({
   notifyUrl: () => runner.urls.notify,
   now: notifyClock.now,
   ...(ephemeralPorts ? { port: 0 } : {}),
-  deliverTestReceipt: demoBank && (() => demoBank.deliverTestReceipts(DEMO_BANK_MAIL_USER_ID)),
+  deliverTestReceipt:
+    demoBank &&
+    (async (email) => {
+      const userId = email ? (await store.findUserByEmail(email))?.id : DEMO_BANK_MAIL_USER_ID;
+      return userId ? demoBank.deliverTestReceipts(userId) : 0;
+    }),
 });
 const demoInbox = new InMemoryInbox();
 const demoMemories = new InMemoryMemoryStore();

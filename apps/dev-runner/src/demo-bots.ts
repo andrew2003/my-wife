@@ -30,8 +30,11 @@ export async function startDemoBots(opts: {
   port: number;
   /** The clock of notify, which refuses a Discord interaction signed far from its own time. */
   now: () => Date;
-  /** The made-up bank; answers how many waiting test checks got a receipt. */
-  deliverTestReceipt?: () => Promise<number>;
+  /**
+   * The made-up bank; answers how many waiting test checks got a receipt. Without an address it
+   * serves the demo account of setup step 4.
+   */
+  deliverTestReceipt?: (email?: string) => Promise<number>;
 }): Promise<DemoBots> {
   const app = Fastify({ logger: false });
   const telegramSent: string[] = [];
@@ -128,9 +131,10 @@ export async function startDemoBots(opts: {
 
   const { deliverTestReceipt } = opts;
   if (deliverTestReceipt) {
-    /** The bank mail of the test transfer arrives at the step 4 account. */
-    app.get("/bank/test-receipt", async (_req, reply) => {
-      const delivered = await deliverTestReceipt();
+    /** The bank mail of the test transfer arrives, by default at the step 4 account. */
+    app.get("/bank/test-receipt", async (req, reply) => {
+      const { email } = req.query as { email?: string };
+      const delivered = await deliverTestReceipt(email);
       if (delivered === 0) {
         return reply.code(409).send({ error: "start the test check in setup step 4 first" });
       }
