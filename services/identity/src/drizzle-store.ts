@@ -205,7 +205,8 @@ export function createDrizzleStore(rootDb: NodePgDatabase): IdentityStore {
           })
           .from(settingAudit)
           .where(eq(settingAudit.userId, userId))
-          .orderBy(asc(settingAudit.at)),
+          // The id makes entries of the same instant come back in the same order every time.
+          .orderBy(asc(settingAudit.at), asc(settingAudit.id)),
       );
       return rows.map((r): SettingAuditRecord => ({ ...r, at: r.at.toISOString() }));
     },

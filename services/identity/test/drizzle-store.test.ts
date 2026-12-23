@@ -378,12 +378,13 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
     ]);
     expect((await second.call("GET", `/incidents/${scoped.id}`, "c1")).incident).toEqual(scoped);
     const trail = await auditOf(second, "incident");
+    // Newest first.
     expect(trail.map((e) => [e.action, e.targetId])).toEqual([
-      ["incident.declared", open.id],
-      ["incident.declared", scoped.id],
       ["incident.ended", open.id],
+      ["incident.declared", scoped.id],
+      ["incident.declared", open.id],
     ]);
-    expect(trail[2]).toMatchObject({
+    expect(trail[0]).toMatchObject({
       before: { state: "active", endsAt: null, scope: "all" },
       after: { state: "ended", endsAt: "2026-02-01T15:00:00.000Z" },
     });
@@ -405,7 +406,7 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
       wake_photo: true,
     });
     expect((await second.call("GET", "/feature-flags", "f2")).flags).toMatchObject({ sync: true });
-    expect((await auditOf(second, "feature_flag")).at(-1)).toMatchObject({
+    expect((await auditOf(second, "feature_flag"))[0]).toMatchObject({
       targetId: "f1",
       before: { flag: "wake_photo", enabled: false },
       after: { flag: "wake_photo", enabled: true },
@@ -425,7 +426,7 @@ describe.skipIf(!url)("drizzle store (PostgreSQL)", () => {
     const changes = (await auditOf(second, "setting.changed")).filter(
       (e) => e.targetId === "evidence.max_file_mb",
     );
-    expect(changes.at(-1)).toMatchObject({
+    expect(changes[0]).toMatchObject({
       before: { key: "evidence.max_file_mb", value: 3 },
       after: { key: "evidence.max_file_mb", value: 4 },
     });

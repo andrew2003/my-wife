@@ -1455,9 +1455,11 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       after: { key: r.key, value: r.after },
       at: r.at,
     }));
-    const all = [...(await incidents.listAudit()), ...settingChanges].sort(
-      (a, b) => Date.parse(a.at) - Date.parse(b.at),
-    );
+    // Newest first, so a page holds the latest actions and `offset` walks back in time. Both
+    // sources are oldest first: reversing before the stable sort puts the later write first.
+    const all = [...(await incidents.listAudit()), ...settingChanges]
+      .reverse()
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     const entries = queryAudit(all, query);
     return { ok: true, data: { entries: entries.map(redactAuditEntry) } };
   });
