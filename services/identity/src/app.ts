@@ -280,12 +280,17 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     addedAt: now().toISOString(),
   });
 
+  /** Whether the address may use the app: it is listed, or it is the first admin. */
+  async function isAllowed(email: string): Promise<boolean> {
+    const address = email.toLowerCase();
+    return address === bootstrap || (await store.findAllowlistEntry(address)) !== undefined;
+  }
+
   /** The verified address is compared with the allowlist whatever its domain. */
   async function resolveUser(email: string) {
     const existing = await store.findUserByEmail(email);
     if (existing) {
-      const listed = await store.findAllowlistEntry(email);
-      if (!listed && !(bootstrap && email === bootstrap)) return "identity.not_allowed" as const;
+      if (!(await isAllowed(email))) return "identity.not_allowed" as const;
       return existing.state === "active" || existing.state === "onboarding"
         ? settle(existing)
         : ("identity.account_unavailable" as const);
@@ -1363,7 +1368,9 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
       (user.state !== "active" && user.state !== "onboarding") ||
       !stored ||
       stored.userId !== user.id ||
-      stored.revokedAt
+      stored.revokedAt ||
+      // A removal that failed part way leaves the account and its sessions live.
+      !(await isAllowed(user.email))
     )
       return fail(reply, 401, "identity.invalid_session");
     return {

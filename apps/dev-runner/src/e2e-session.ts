@@ -62,6 +62,12 @@ export async function seedE2eSession(opts: SeedOptions): Promise<boolean> {
       lastSeenAt: null,
       activatedEventAt: now.toISOString(),
     });
+    // Identity accepts a session only while its address is on the allowlist.
+    await store.insertAllowlistEntry({
+      email: account.email,
+      addedBy: "e2e-seed",
+      addedAt: now.toISOString(),
+    });
     await store.saveSession({
       id: account.sessionId,
       userId: account.userId,
