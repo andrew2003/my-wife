@@ -9,6 +9,7 @@ import {
   confirmTemplate,
   loadUnusual,
   outcomeText,
+  runCommand,
   unusualRows,
   type UnusualRow,
 } from "../lib/budget-unusual";
@@ -132,8 +133,8 @@ describe("unusualRows", () => {
     const [, , gap] = rows();
     expect(gap!.title.params).toEqual({ account: "spending account" });
     expect(gap!.actions.map((a) => [a.command, a.primary])).toEqual([
-      [{ kind: "gap_category", categoryId: "au" }, true],
-      [{ kind: "bank_fee" }, false],
+      [{ kind: "gap_category", categoryId: "au", expectedGapVnd: 25_000 }, true],
+      [{ kind: "bank_fee", expectedGapVnd: 25_000 }, false],
     ]);
     const none = rows([
       {
@@ -141,7 +142,9 @@ describe("unusualRows", () => {
         missingReceipt: { ...base.anomalies[2]!.missingReceipt!, suggestedCategoryId: null },
       },
     ]);
-    expect(none[0]!.actions.map((a) => a.command)).toEqual([{ kind: "bank_fee" }]);
+    expect(none[0]!.actions.map((a) => a.command)).toEqual([
+      { kind: "bank_fee", expectedGapVnd: 25_000 },
+    ]);
   });
 
   it("shows other kinds with their kind label only and no buttons", () => {
@@ -158,10 +161,12 @@ describe("outcomeText", () => {
       key: "budget.unusual.outcome.assigned",
       params: { category: "Food" },
     });
-    expect(outcomeText({ kind: "gap_category", categoryId: "au" }, base).key).toBe(
-      "budget.unusual.outcome.gap_assigned",
+    expect(
+      outcomeText({ kind: "gap_category", categoryId: "au", expectedGapVnd: 25_000 }, base).key,
+    ).toBe("budget.unusual.outcome.gap_assigned");
+    expect(outcomeText({ kind: "bank_fee", expectedGapVnd: 25_000 }, base).key).toBe(
+      "budget.unusual.outcome.bank_fee",
     );
-    expect(outcomeText({ kind: "bank_fee" }, base).key).toBe("budget.unusual.outcome.bank_fee");
     expect(outcomeText({ kind: "confirm", receiptId: "r", accept: true }, base).key).toBe(
       "budget.unusual.outcome.confirmed",
     );
@@ -203,11 +208,30 @@ describe("routes", () => {
     ]);
   });
 
+  it("sends the listed amount with a gap answer", async () => {
+    const bodies: unknown[] = [];
+    const fetcher = (async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return json(409, { ok: false, error: { code: "budget.gap_changed", message: "m" } });
+    }) as never;
+    await runCommand({ id: "g" }, { kind: "bank_fee", expectedGapVnd: 25_000 }, fetcher);
+    await runCommand(
+      { id: "g" },
+      { kind: "gap_category", categoryId: "au", expectedGapVnd: 25_000 },
+      fetcher,
+    );
+    expect(bodies).toEqual([
+      { target: "bank_fee", expectedGapVnd: 25_000 },
+      { target: "category", categoryId: "au", expectedGapVnd: 25_000 },
+    ]);
+  });
+
   it.each([
     ["budget.category_not_offered", "budget.unusual.error.category_not_offered"],
     ["budget.anomaly_not_found", "budget.unusual.error.anomaly_not_found"],
     ["budget.anomaly_already_answered", "budget.unusual.error.anomaly_already_answered"],
     ["budget.cycle_not_running", "budget.unusual.error.cycle_not_running"],
+    ["budget.gap_changed", "budget.unusual.error.gap_changed"],
     ["other.code", "budget.unusual.error.generic"],
   ])("maps the refusal %s", async (code, key) => {
     const fetcher = (async () => json(409, { ok: false, error: { code, message: "m" } })) as never;
@@ -372,4 +396,39 @@ describe("canvas wording", () => {
       "Please confirm whether I read it correctly.",
     );
   });
+});
+
+describe("a refusal in the scroll list", () => {
+  type El = { props?: { role?: string; ref?: unknown; children?: unknown } };
+  type Ref = (el: unknown) => void;
+  const alertRef = (node: unknown): Ref | undefined => {
+    if (Array.isArray(node)) return node.map(alertRef).find(Boolean);
+    const { role, ref, children } = (node as El | null)?.props ?? {};
+    if (role === "alert") return ref as Ref;
+    return children ? alertRef(children) : undefined;
+  };
+  const render = (errorKey: string) =>
+    BudgetUnusualView({
+      locale: "en",
+      status: "ready",
+      rows: rows(),
+      handled: {},
+      busyId: null,
+      errorKeys: { "an-gap": errorKey },
+      onRetry: () => undefined,
+      onRun: () => undefined,
+    });
+
+  it.each(["budget.unusual.error.gap_changed", "budget.unusual.error.generic"])(
+    "scrolls %s into view when it appears",
+    (errorKey) => {
+      const calls: unknown[] = [];
+      const ref = alertRef(render(errorKey))!;
+      ref({ scrollIntoView: (options: unknown) => calls.push(options) });
+      ref(null);
+      expect(calls).toEqual([{ block: "nearest" }]);
+      // The same function on every render, so a later render does not scroll the list again.
+      expect(alertRef(render(errorKey))).toBe(ref);
+    },
+  );
 });

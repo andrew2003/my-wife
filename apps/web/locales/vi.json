@@ -2398,6 +2398,7 @@
   "budget.unusual.error.anomaly_not_found": "Khoản này không còn chờ trả lời nữa.",
   "budget.unusual.error.anomaly_already_answered": "Khoản này đã được trả lời rồi.",
   "budget.unusual.error.cycle_not_running": "Chu kỳ ngân sách chưa chạy nên chưa đổi được.",
+  "budget.unusual.error.gap_changed": "Khoản thiếu đã thay đổi nên chưa ghi gì. Anh xem số mới rồi trả lời lại nhé.",
   "budget.unusual.error.receipt_not_found": "Em không tìm thấy biên lai này nữa.",
   "budget.unusual.error.receipt_not_waiting": "Biên lai này không còn chờ xác nhận.",
   "budget.unusual.error.generic": "Chưa lưu được câu trả lời. Anh thử lại nhé.",

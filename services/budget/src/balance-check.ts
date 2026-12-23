@@ -208,11 +208,16 @@ export function suggestGapCategory(
   return best?.id ?? null;
 }
 
-export type AnswerGapTarget = { target: "category"; categoryId: string } | { target: "bank_fee" };
+export type AnswerGapTarget = (
+  { target: "category"; categoryId: string } | { target: "bank_fee" }
+) & {
+  /** The amount of the gap as the user saw it listed (ADR 0145). */
+  expectedGapVnd?: number;
+};
 
 export type AnswerGapResult =
   | { status: "booked"; categoryId: string; transactionId: string; amountVnd: number }
-  | { status: "not_found" | "category_not_offered" | "not_running" };
+  | { status: "not_found" | "category_not_offered" | "not_running" | "gap_changed" };
 
 export interface BalanceCheckDeps {
   store: SampleBudgetStore;
@@ -404,6 +409,8 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
    * The user's answer to a gap: the ledger entry is built here from the gap held, never from the
    * request, booked to the category or to the bank fees category, and the anomaly closes. The
    * synthetic reference keeps the entry in the next balance check, so the gap is then explained.
+   * A gap larger than the one the user saw is refused: the request's amount only guards, and a
+   * client that sends none is held to the amount stored before this answer's recheck.
    */
   async function answerGap(
     userId: string,
@@ -414,6 +421,7 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
     await settleAnswers(userId, now);
     let gap = await deps.snapshots.period(userId, anomalyId);
     let record = await deps.store.find(userId);
+    const seenVnd = answer.expectedGapVnd ?? gap?.gapVnd;
     // Judged against the ledger as it is now, so money booked since the last check is not booked
     // a second time, even when the recheck after that booking failed.
     if (gap && gap.gapVnd !== null && record && !isBooked(gap, record)) {
@@ -425,6 +433,8 @@ export function createBalanceCheck(deps: BalanceCheckDeps) {
       return { status: "not_found" };
     }
     if (record.cycle.state !== "running") return { status: "not_running" };
+    // The recheck above saved the new amount, so the list shows it.
+    if (seenVnd != null && gap.gapVnd > seenVnd) return { status: "gap_changed" };
     const account = record.accounts.find((a) => a.id === gap.bankAccountId);
     if (!account) return { status: "not_found" };
     let target: { id: string; create?: BudgetCategory };

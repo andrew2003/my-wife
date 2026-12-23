@@ -1639,11 +1639,15 @@ const WEB_ROUTES: WebRoute[] = [
       AnswerBalanceGapResponseSchema,
       { anomalyId: "a2", categoryId: "c1", transactionId: "t2", amountVnd: 25_000 },
     ),
-    request: { schema: AnswerBalanceGapRequestSchema, body: { target: "bank_fee" } },
+    request: {
+      schema: AnswerBalanceGapRequestSchema,
+      body: { target: "bank_fee", expectedGapVnd: 25_000 },
+    },
     errors: [
       { status: 400, error: { code: "budget.category_not_offered" } },
       { status: 404, error: { code: "budget.anomaly_not_found" } },
       { status: 409, error: { code: "budget.cycle_not_running" } },
+      { status: 409, error: { code: "budget.gap_changed" } },
     ],
   },
   // rules

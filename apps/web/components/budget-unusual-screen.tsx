@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   outcomeText,
+  refreshOpenRows,
   runCommand,
   loadUnusual,
+  GAP_CHANGED,
   unusualRows,
   type RowAction,
   type Text,
@@ -18,8 +20,7 @@ import { BudgetUnusualView, type BudgetUnusualViewProps } from "./budget-unusual
 export function BudgetUnusualScreen({ locale }: { locale: Locale }) {
   const [status, setStatus] = useState<BudgetUnusualViewProps["status"]>("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [zone, setZone] = useState("UTC");
-  const [now, setNow] = useState(() => new Date(0));
+  const [rows, setRows] = useState<UnusualRow[]>([]);
   const [handled, setHandled] = useState<Record<string, Text>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorKeys, setErrorKeys] = useState<Record<string, string>>({});
@@ -29,8 +30,7 @@ export function BudgetUnusualScreen({ locale }: { locale: Locale }) {
     const res = await loadUnusual();
     if (res.status === "ready") {
       setOverview(res.overview);
-      setZone(res.zone);
-      setNow(new Date());
+      setRows(unusualRows(res.overview, res.zone, new Date()));
       setHandled({});
       setErrorKeys({});
     }
@@ -41,10 +41,15 @@ export function BudgetUnusualScreen({ locale }: { locale: Locale }) {
     void load();
   }, [load]);
 
-  const rows = useMemo(
-    () => (overview ? unusualRows(overview, zone, now) : []),
-    [overview, zone, now],
-  );
+  /** Reads the list again behind the rows on screen; a failed read leaves them as they are. */
+  const refresh = async () => {
+    const res = await loadUnusual();
+    if (res.status === "error") return;
+    const fresh = res.status === "ready" ? unusualRows(res.overview, res.zone, new Date()) : [];
+    if (res.status === "ready") setOverview(res.overview);
+    // Every button is disabled while one answer runs, so `handled` is current.
+    setRows((shown) => refreshOpenRows(shown, fresh, handled));
+  };
 
   const onRun = async (row: UnusualRow, action: RowAction) => {
     if (!overview) return;
@@ -56,7 +61,11 @@ export function BudgetUnusualScreen({ locale }: { locale: Locale }) {
     const res = await runCommand(row, action.command);
     if (res.ok)
       setHandled((prev) => ({ ...prev, [row.id]: outcomeText(action.command, overview) }));
-    else setErrorKeys((prev) => ({ ...prev, [row.id]: res.errorKey }));
+    else {
+      // The new amount is on screen before the message that points to it.
+      if (res.errorKey === GAP_CHANGED) await refresh();
+      setErrorKeys((prev) => ({ ...prev, [row.id]: res.errorKey }));
+    }
     setBusyId(null);
   };
 

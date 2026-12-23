@@ -26,8 +26,8 @@ export interface Text {
 export type Command =
   | { kind: "category"; categoryId: string }
   | { kind: "confirm"; receiptId: string; accept: boolean }
-  | { kind: "gap_category"; categoryId: string }
-  | { kind: "bank_fee" };
+  | { kind: "gap_category"; categoryId: string; expectedGapVnd: number }
+  | { kind: "bank_fee"; expectedGapVnd: number };
 
 export interface RowAction {
   id: string;
@@ -126,13 +126,17 @@ function balanceRow(a: Anomaly, facts: Facts): UnusualRow | null {
       id: "gap-category",
       label: { key: `${PREFIX}.action.assign`, params: { category: suggested } },
       primary: true,
-      command: { kind: "gap_category", categoryId: gap.suggestedCategoryId },
+      command: {
+        kind: "gap_category",
+        categoryId: gap.suggestedCategoryId,
+        expectedGapVnd: gap.gapVnd,
+      },
     });
   actions.push({
     id: "bank-fee",
     label: { key: `${PREFIX}.action.bank_fee` },
     primary: false,
-    command: { kind: "bank_fee" },
+    command: { kind: "bank_fee", expectedGapVnd: gap.gapVnd },
   });
   return {
     id: a.id,
@@ -164,6 +168,21 @@ export function unusualRows(facts: Facts, zone: string, now: Date): UnusualRow[]
         actions: [],
       },
   );
+}
+
+/**
+ * The list after a quiet read (Q-AT 2): a handled row stays where it is, although the service no
+ * longer lists it; open rows are replaced by the fresh ones and new rows follow.
+ */
+export function refreshOpenRows(
+  shown: readonly UnusualRow[],
+  fresh: readonly UnusualRow[],
+  handled: Readonly<Record<string, Text>>,
+): UnusualRow[] {
+  const byId = new Map(fresh.map((row) => [row.id, row]));
+  const kept = shown.flatMap((row) => (handled[row.id] ? [row] : (byId.get(row.id) ?? [])));
+  const listed = new Set(kept.map((row) => row.id));
+  return [...kept, ...fresh.filter((row) => !listed.has(row.id))];
 }
 
 /** The outcome sentence of a handled row. */
@@ -203,12 +222,15 @@ export async function loadUnusual(doFetch: FetchLike = fetch): Promise<UnusualRe
 
 export type AnswerResult = { ok: true } | { ok: false; errorKey: string };
 
+/** The refusal that calls for reading the list again: it now shows another amount. */
+export const GAP_CHANGED = `${PREFIX}.error.gap_changed`;
 const GENERIC = `${PREFIX}.error.generic`;
 const REFUSALS: Readonly<Record<string, string>> = {
   "budget.category_not_offered": `${PREFIX}.error.category_not_offered`,
   "budget.anomaly_not_found": `${PREFIX}.error.anomaly_not_found`,
   "budget.anomaly_already_answered": `${PREFIX}.error.anomaly_already_answered`,
   "budget.cycle_not_running": `${PREFIX}.error.cycle_not_running`,
+  "budget.gap_changed": GAP_CHANGED,
 };
 
 async function post(
@@ -289,11 +311,19 @@ export function runCommand(
     case "gap_category":
       return answerBalanceGap(
         row.id,
-        { target: "category", categoryId: command.categoryId },
+        {
+          target: "category",
+          categoryId: command.categoryId,
+          expectedGapVnd: command.expectedGapVnd,
+        },
         doFetch,
       );
     case "bank_fee":
-      return answerBalanceGap(row.id, { target: "bank_fee" }, doFetch);
+      return answerBalanceGap(
+        row.id,
+        { target: "bank_fee", expectedGapVnd: command.expectedGapVnd },
+        doFetch,
+      );
     case "confirm":
       return confirmTemplate(command.receiptId, command.accept, doFetch);
   }

@@ -6,6 +6,14 @@ import { ScrollArea } from "./ui";
 const P = "budget.unusual";
 const STATE_KEYS = stateKeys(P);
 
+/**
+ * A refusal can appear below the fold of the scroll list. One function for every render, so React
+ * calls it only when the message appears.
+ */
+const reveal = (message: HTMLElement | null) => {
+  message?.scrollIntoView({ block: "nearest" });
+};
+
 export interface BudgetUnusualViewProps {
   locale: Locale;
   status: "loading" | "ready" | "empty" | "error";
@@ -72,7 +80,7 @@ export function BudgetUnusualView(props: BudgetUnusualViewProps) {
                       </button>
                     ))}
                 {error && !done ? (
-                  <p role="alert" className="budget-error budget-unusual-error">
+                  <p ref={reveal} role="alert" className="budget-error budget-unusual-error">
                     {t(error)}
                   </p>
                 ) : null}

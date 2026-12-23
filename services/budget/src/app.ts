@@ -612,6 +612,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     not_found: [404, "budget.anomaly_not_found"],
     category_not_offered: [400, "budget.category_not_offered"],
     not_running: [409, "budget.cycle_not_running"],
+    gap_changed: [409, "budget.gap_changed"],
   } as const;
   app.post<{ Params: { id: string } }>("/budget/anomalies/:id/balance-gap", async (req, reply) => {
     const userId = req.headers["x-user-id"];
