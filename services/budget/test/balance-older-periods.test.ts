@@ -136,12 +136,13 @@ async function service(userId: string, persisted: Persisted) {
         a.kind === "missing_receipt" ? [{ id: a.id, ...a.missingReceipt! }] : [],
       );
     },
-    answer: (id: string) =>
+    /** `expectedGapVnd` is the amount the answering screen showed; an old client sends none. */
+    answer: (id: string, expectedGapVnd?: number) =>
       app.inject({
         method: "POST",
         url: `/budget/anomalies/${id}/balance-gap`,
         headers,
-        payload: { target: "bank_fee" },
+        payload: { target: "bank_fee", expectedGapVnd },
       }),
     /** Money booked for gap answers, in VND. */
     answeredVnd: async () =>
@@ -240,6 +241,85 @@ const CASES: Case[] = [
   },
 ];
 
+/** A listed gap of 75,000: 150,000 is missing and an unconfirmed read of 75,000 covers half. */
+async function listedHalfGap(s: Service) {
+  await s.snapshot(s.spending, START, T0);
+  await s.unknownReceipt("asked");
+  await s.snapshot(s.spending, START - 150_000, T1);
+  expect(await s.gaps()).toMatchObject([{ gapVnd: 75_000 }]);
+}
+
+interface GrownCase {
+  name: string;
+  /** What happens after the user saw 75,000 listed and before the answer arrives. */
+  change: (s: Service) => Promise<unknown>;
+  /** The amount the answer says was listed; absent for a client that sends none. */
+  expected: number | undefined;
+  status: number;
+  bookedVnd: number;
+  /** The gap the list shows afterwards; null when none is left. */
+  listedVnd: number | null;
+}
+
+const rejectRead = async (s: Service) => void s.rejected.add("asked");
+/** The rejection, then a receipt of another period: the recheck stores the grown gap. */
+const rejectAndRecheck = async (s: Service) => {
+  await rejectRead(s);
+  await s.receipt("unrelated", 1_000, T2);
+};
+const rejectAndPay = (amountVnd: number) => async (s: Service) => {
+  await rejectRead(s);
+  await s.receipt("part", amountVnd, WEEK1);
+};
+const refused = { status: 409, bookedVnd: 0 };
+
+const GROWN: GrownCase[] = [
+  {
+    name: "a rejected read that triggered no recheck",
+    change: rejectRead,
+    expected: 75_000,
+    ...refused,
+    listedVnd: 150_000,
+  },
+  {
+    name: "the same from a client that sends no amount",
+    change: rejectRead,
+    expected: undefined,
+    ...refused,
+    listedVnd: 150_000,
+  },
+  {
+    name: "a gap a later recheck already stored",
+    change: rejectAndRecheck,
+    expected: 75_000,
+    ...refused,
+    listedVnd: 150_000,
+  },
+  {
+    name: "growth by a single dong",
+    change: rejectAndPay(74_999),
+    expected: 75_000,
+    ...refused,
+    listedVnd: 75_001,
+  },
+  {
+    name: "growth that a late receipt takes back",
+    change: rejectAndPay(75_000),
+    expected: 75_000,
+    status: 200,
+    bookedVnd: 75_000,
+    listedVnd: null,
+  },
+  {
+    name: "a gap that shrank, booking only what is left",
+    change: (s) => s.receipt("part", 25_000, WEEK1),
+    expected: 75_000,
+    status: 200,
+    bookedVnd: 50_000,
+    listedVnd: null,
+  },
+];
+
 function criteria(prefix: string, open: () => Promise<Persisted>) {
   it.each(CASES.map((c, i) => ({ ...c, key: `${prefix}-${i}` })))(
     "$name",
@@ -263,6 +343,34 @@ function criteria(prefix: string, open: () => Promise<Persisted>) {
       await s.close();
     },
   );
+
+  it.each(GROWN.map((c, i) => ({ ...c, key: `${prefix}-grown-${i}` })))(
+    "answering after $name",
+    async ({ key, change, expected, status, bookedVnd, listedVnd }) => {
+      const s = await service(key, await open());
+      await listedHalfGap(s);
+      await change(s);
+      const res = await s.answer(idOf(s.spending, T1), expected);
+      expect(res.statusCode).toBe(status);
+      if (status === 409) expect(res.json().error.code).toBe("budget.gap_changed");
+      expect(await s.answeredVnd()).toBe(bookedVnd);
+      expect((await s.gaps()).map((g) => g.gapVnd)).toEqual(listedVnd === null ? [] : [listedVnd]);
+      await s.close();
+    },
+  );
+
+  it("refuses the listed amount until the answer carries the new one", async () => {
+    const s = await service(`${prefix}-relist`, await open());
+    await listedHalfGap(s);
+    s.rejected.add("asked");
+    const id = idOf(s.spending, T1);
+    expect((await s.answer(id, 75_000)).statusCode).toBe(409);
+    expect((await s.answer(id, 75_000)).statusCode).toBe(409);
+    expect(await s.answeredVnd()).toBe(0);
+    expect((await s.answer(id, 150_000)).json()).toMatchObject({ data: { amountVnd: 150_000 } });
+    expect(await s.answeredVnd()).toBe(150_000);
+    await s.close();
+  });
 
   it("announces the older gap as resolved exactly once", async () => {
     const s = await service(`${prefix}-once`, await open());
