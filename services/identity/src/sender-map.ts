@@ -1,3 +1,5 @@
+import type { AuditWrite } from "./incidents";
+
 /** One bank sender and the DKIM domain its mail must be signed with (spec 50 section 2). */
 export type SenderMapEntry = {
   senderKey: string;
@@ -11,8 +13,8 @@ export type SenderMapEntry = {
  */
 export interface SenderMapStore {
   find(senderKey: string): Promise<SenderMapEntry | undefined>;
-  save(entry: SenderMapEntry): Promise<void>;
-  remove(senderKey: string): Promise<void>;
+  save(entry: SenderMapEntry, audit?: AuditWrite): Promise<void>;
+  remove(senderKey: string, audit?: AuditWrite): Promise<void>;
   list(): Promise<SenderMapEntry[]>;
 }
 
@@ -23,10 +25,12 @@ export function createSenderMapStore(): SenderMapStore {
       const e = entries.get(key);
       return e && { ...e };
     },
-    async save(entry) {
+    async save(entry, change) {
+      await change?.write();
       entries.set(entry.senderKey, { ...entry });
     },
-    async remove(key) {
+    async remove(key, change) {
+      await change?.write();
       entries.delete(key);
     },
     async list() {
