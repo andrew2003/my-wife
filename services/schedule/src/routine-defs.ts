@@ -315,7 +315,9 @@ export function holdLoosening(
   const added = heldAfterEdit(next.id, was, obligationOf(plain), until);
   const held = added ? [...lapsed, added] : lapsed;
   const result: RoutineDef = { ...plain, ...(held.length > 0 ? { held } : {}) };
-  const { time } = effectiveDef(result, atMs);
+  // A bedtime counts as moved also while a hold keeps the old one: the hold can end between now
+  // and the coming night, as on the last evening of the week (#1735).
+  const { time } = next.id === "sleep" ? result : effectiveDef(result, atMs);
   if (time === was.time) return result;
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const keptUntil = timeHeldUntil(next.id, was.time, time, atMs, zone);
