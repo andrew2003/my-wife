@@ -56,4 +56,30 @@ describe.skipIf(!url)("memory store (PostgreSQL)", () => {
     expect(await second.memories.list("m1")).toEqual([]);
     await second.close();
   });
+
+  it("ranks summaries by vector distance and drops vectors with their memory", async () => {
+    const first = await openKeyStore(url!);
+    const createdAt = new Date("2026-12-01T00:00:00.000Z");
+    const add = (userId: string, fact: string) =>
+      first.memories.add({ userId, fact, source: "summary", createdAt });
+    const far = await add("v1", "far");
+    const near = await add("v1", "near");
+    const theirs = await add("v2", "theirs");
+    await first.memories.saveEmbeddings("v1", "test/m", [
+      { memoryId: far.id, vector: [0, 1] },
+      { memoryId: near.id, vector: [1, 0] },
+    ]);
+    await first.memories.saveEmbeddings("v2", "test/m", [{ memoryId: theirs.id, vector: [1, 0] }]);
+    // Saving a vector twice keeps the first one.
+    await first.memories.saveEmbeddings("v1", "test/m", [{ memoryId: far.id, vector: [1, 0] }]);
+    await first.close();
+
+    const second = await openKeyStore(url!);
+    expect(await second.memories.nearest("v1", "test/m", [0.9, 0.1])).toEqual([near.id, far.id]);
+    expect(await second.memories.nearest("v1", "other/m", [1, 0, 0])).toEqual([]);
+    expect(await second.memories.embedded("v1", "test/m")).toEqual(new Set([far.id, near.id]));
+    await second.memories.remove("v1", near.id);
+    expect(await second.memories.embedded("v1", "test/m")).toEqual(new Set([far.id]));
+    await second.close();
+  });
 });
