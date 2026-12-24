@@ -122,6 +122,8 @@ export function createModelCatalog(fetchFn: typeof fetch = fetch): ModelCatalog 
       if (!spec) throw new Error("provider_unsupported");
       const res = await fetchFn(spec.url, {
         headers: spec.headers(apiKey),
+        // The key never follows a redirect to another host.
+        redirect: "error",
         signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
       });
       if (!res.ok) throw new ModelListError(res.status);
