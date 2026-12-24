@@ -33,6 +33,7 @@ export class WakeError extends Error {
       | "expired"
       | "already_graded"
       | "empty_image"
+      | "key_unusable"
       | "grading_failed",
   ) {
     super(code);
@@ -160,10 +161,12 @@ export class WakeService {
           params: challenge.params,
           onUsage: (used) => (tokens += used),
         });
-      } catch {
+      } catch (error) {
         // The error text could carry request data; log only the fact.
         this.o.warn?.({ challengeId }, "wake photo grading failed");
-        throw new WakeError("grading_failed");
+        // The user's key being refused is theirs to fix, not a failure of the provider.
+        const refused = (error as { reason?: unknown } | null)?.reason === "key_invalid";
+        throw new WakeError(refused ? "key_unusable" : "grading_failed");
       }
       await this.o.recordUsage?.(userId, tokens);
       await this.o.publish({
