@@ -906,8 +906,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         try {
           await inbox.add(userId, { message, pendingDigest: false });
           if (await actionItems.isQuiet(userId)) continue;
-          await actionItems.markMessaged(userId, item);
-          await deliverToChat(userId, message);
+          // Unmarked when no chat takes it, so the next digest names it (#1674).
+          if (await deliverToChat(userId, message)) await actionItems.markMessaged(userId, item);
         } catch (err) {
           // The item is stored; a failed message must not fail the report.
           app.log.error({ err }, "could not announce a calendar problem");

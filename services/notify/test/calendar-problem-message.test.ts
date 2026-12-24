@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import type { ActionItemReport } from "@my-wife/contracts";
 import { createActionItemService, createApp, InMemoryInbox } from "../src";
+import type { TelegramBotService } from "../src/channels/telegram-bots";
 
 const DAY = new Date("2026-12-16T03:00:00.000Z"); // 10:00 local
 const NIGHT = new Date("2026-12-16T18:00:00.000Z"); // 01:00 local, inside quiet hours
@@ -21,7 +22,20 @@ const problem = (
   link: "/schedule/calendar",
 });
 
-function setup(now = DAY) {
+/** The linked chat takes the message, refuses it, or there is none. */
+function setup(now = DAY, chat: "takes" | "refuses" | "unlinked" = "takes") {
+  const sent: string[] = [];
+  const link = { chat };
+  const telegramBots = {
+    linkedChatId: async () => (link.chat === "unlinked" ? undefined : "chat"),
+    deliver: async (_userId: string, message: { id: string }) => {
+      if (link.chat === "refuses") throw new Error("chat refused");
+      if (link.chat === "unlinked") return false;
+      sent.push(message.id);
+      return true;
+    },
+    onLinkedUpdate: () => {},
+  } as unknown as TelegramBotService;
   const clock = { now };
   const inbox = new InMemoryInbox();
   const digests: ActionItemReport[][] = [];
@@ -33,6 +47,7 @@ function setup(now = DAY) {
   const app = createApp(loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }), {
     actionItems,
     inbox,
+    telegramBots,
     now: () => clock.now,
   });
   const put = async (items: ActionItemReport[]) => {
@@ -44,7 +59,7 @@ function setup(now = DAY) {
     });
     expect(res.statusCode).toBe(200);
   };
-  return { app, put, inbox, clock, actionItems, digests };
+  return { app, put, inbox, clock, actionItems, digests, sent, link };
 }
 
 describe("a calendar problem reaches Messages", () => {
@@ -86,6 +101,29 @@ describe("a calendar problem reaches Messages", () => {
       inNextDigest: true,
     });
   });
+
+  it.each(["unlinked", "refuses"] as const)(
+    "is not a mention when the chat is %s, and is not announced again",
+    async (chat) => {
+      const t = setup(DAY, chat);
+      await t.put([problem("apple")]);
+      expect((await t.actionItems.view("u1")).items[0]).toMatchObject({
+        messagedAt: null,
+        inNextDigest: true,
+      });
+
+      // The next report of the same problem is not a new item: nothing is added or pushed.
+      t.link.chat = "takes";
+      await t.put([problem("apple")]);
+      expect(await t.inbox.list("u1")).toHaveLength(1);
+      expect(t.sent).toEqual([]);
+
+      // The next digest is what names it.
+      expect(await t.actionItems.runDigest("u1")).toBe(1);
+      expect(t.digests.map((d) => d.map((i) => i.ref))).toEqual([["calendar:apple"]]);
+      await t.app.close();
+    },
+  );
 
   it("sends nothing for a calendar that is only not connected", async () => {
     const t = setup();
