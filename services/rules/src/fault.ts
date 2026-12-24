@@ -1326,8 +1326,8 @@ export function createFaultService(deps: FaultServiceDeps) {
     /**
      * The reason and the evidence of one action on the fault's card. A reason alone records the
      * fault with the honest multiplier; a reason with at least one valid evidence file moves it
-     * to `under_review` (its points are not counted), where more can be added. Nothing can be
-     * added once the deadline passed or the fault is `final`.
+     * to `under_review` (its points are not counted), where more can be added, also a
+     * reason without files. Nothing can be added once the deadline passed or the fault is `final`.
      */
     async answer(
       userId: string,
@@ -1356,13 +1356,17 @@ export function createFaultService(deps: FaultServiceDeps) {
             : (input.reasonRef ?? f.reasonRef);
         if (!reasonRef) return { ok: false, error: "rules.reason_required" };
         if (f.status === "under_review") {
-          if (!review) return { ok: true, fault: f };
+          // Nothing new was sent: no write and no audit record.
+          if (!review && reasonText === undefined && reasonRef === f.reasonRef) {
+            return { ok: true, fault: f };
+          }
           // More of the same answer: the state stays, the addition is kept in the ledger.
+          // Without files only the reason changes; the evidence fields stay as they are.
+          const kind = review ? { evidenceKind: input.evidenceKind ?? null } : {};
           const added = {
-            ...(reasonText !== undefined
-              ? { reasonRef, reasonText, evidenceKind: input.evidenceKind ?? null }
-              : {}),
-            ...(f.evidenceCount !== undefined
+            reasonRef,
+            ...(reasonText !== undefined ? { reasonText, ...kind } : {}),
+            ...(review && f.evidenceCount !== undefined
               ? { evidenceCount: f.evidenceCount + input.evidenceCount }
               : {}),
           };
@@ -1375,9 +1379,7 @@ export function createFaultService(deps: FaultServiceDeps) {
               from: f.status,
               reasonRef,
               evidenceCount: input.evidenceCount,
-              ...(reasonText !== undefined
-                ? { reasonText, evidenceKind: input.evidenceKind ?? null }
-                : {}),
+              ...(reasonText !== undefined ? { reasonText, ...kind } : {}),
               honest: f.honestReason,
               points: f.points,
             }),
