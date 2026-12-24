@@ -19,10 +19,10 @@
     "@my-wife/contracts": "workspace:*",
     "@my-wife/service-kit": "workspace:*",
     "drizzle-orm": "^0.45.2",
-    "fastify": "^5.2.0"
+    "fastify": "^5.12.10"
   },
   "devDependencies": {
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "vitest": "^4.1.12"
   }
 }
