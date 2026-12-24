@@ -48,6 +48,7 @@ import { calendarProblemMessage } from "./action-items/calendar-problem-message"
 import { ChatDeliveryError, createChatHealth } from "./action-items/chat-health";
 import { createFaultQuestionDelivery, isFaultQuestion } from "./questions/fault-question";
 import { createHeldQuestions, QUESTION_MESSAGE_PREFIX } from "./questions/held-questions";
+import { checkinMessage, isCheckinQuestion, isClosedCheckin } from "./questions/routine-checkin";
 import { createScheduleNotices, type NoticeSettings } from "./reminders/schedule-notices";
 import { InMemoryHeldStore, type HeldStore } from "./reminders/held-store";
 import { suggestCommands } from "./commands/menu";
@@ -299,8 +300,16 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         payload: event.payload,
       } as EventEnvelope);
     },
-    deliver: async (userId, message, question) => {
-      await inbox.add(userId, { message, pendingDigest: false });
+    deliver: async (userId, asked, question) => {
+      let message = asked;
+      if (isCheckinQuestion(question)) {
+        const checkin = checkinMessage(asked, await localeOf(userId));
+        message = checkin.message;
+        const thread = { author: "bot" as const, text: checkin.text, origin: null };
+        await inbox.add(userId, { message, pendingDigest: false, thread });
+      } else {
+        await inbox.add(userId, { message, pendingDigest: false });
+      }
       if (await heldQuestions.hold(userId, message)) return "held";
       try {
         if (await deliverToChat(userId, message, question)) return;
@@ -337,6 +346,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         topic,
         createdAt: stamp.toISOString(),
       });
+      // `schedule` answers a check-in itself: only it knows whether the tap was in time.
+      if (isCheckinQuestion(record?.question)) return;
       await recordThread(userId, {
         id: `thread-confirm-${id}`,
         author: "bot",
@@ -646,7 +657,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
           await checkInWake(userId, day, reply.sentAt);
           return;
         }
-        await questions.answer(
+        const answered = await questions.answer(
           userId,
           reply.questionId,
           reply.value,
@@ -654,6 +665,12 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
           reply.sentAt,
           context,
         );
+        const at = (deps.now ?? (() => new Date()))();
+        if (!answered && isClosedCheckin(await questionStore.get(reply.questionId), userId, at)) {
+          await sendChatText(userId, bots, "routine.checkin_closed").catch((err: unknown) =>
+            app.log.warn({ err }, "could not answer a late check-in"),
+          );
+        }
         return;
       }
       // A photo nobody asked for is not even downloaded.
@@ -818,6 +835,31 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       return { ok: true, data: { sent: true } };
     }
     return reply.code(409).send({ ok: false, error: { code: "notify.not_linked" } });
+  });
+  // schedule's answer to a check-in button: listed in Messages once and sent to the chat.
+  app.post("/internal/routine/replies", async (req, reply) => {
+    const userId = req.headers["x-user-id"];
+    if (typeof userId !== "string" || userId === "") {
+      return reply.code(401).send({ ok: false, error: { code: "notify.unauthorized" } });
+    }
+    const body = (req.body ?? {}) as { id?: unknown; message?: unknown };
+    const id = IdSchema.safeParse(body.id);
+    const ref = MessageRefSchema.safeParse(body.message);
+    if (!id.success || !ref.success) {
+      return reply.code(400).send({ ok: false, error: { code: "notify.invalid_request" } });
+    }
+    const message = { ...(await scheduleMessage(userId, ref.data)), id: id.data };
+    const listed = await recordThread(userId, {
+      id: id.data,
+      author: "bot",
+      text: renderMessage(ref.data, message.locale),
+      topic: "routine",
+      createdAt: message.createdAt,
+      key: ref.data.key,
+      params: ref.data.params,
+    });
+    if (listed) await deliverToChat(userId, message);
+    return { ok: true, data: { recorded: listed } };
   });
   app.decorate("onAsk", async (event: EventEnvelope) => questions.handleEvent(event));
   app.decorate("runQuestionExpiry", async () => questions.expireDue());

@@ -1,8 +1,10 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, WeekdaySchema } from "@my-wife/contracts";
+import { askMealCheckin } from "./meal-checkin";
 import type { OutageDeps } from "./outages";
 import type { PlanDeps } from "./plan";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
+import { resolveCommitSettings } from "./routine-commit";
 import { sessionEndMs, type SessionStore } from "./sessions";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -340,8 +342,9 @@ export function cancelRoutineLevelChange(
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /**
- * Sends the meal reminder once the window opens, for every routine not `off`. A `remind`
- * routine only sends the message: no check-in is asked and no fault can arise. Idempotent;
+ * Sends the meal reminder once the window opens, for every routine not `off`. A committed meal on
+ * the button method is asked with a check-in button instead. A `remind` routine only sends the
+ * message: no check-in is asked and no fault can arise. Idempotent;
  * `now` is a parameter; state is saved only after a successful publish.
  */
 export async function runRoutineRemindersForUser(
@@ -356,13 +359,21 @@ export async function runRoutineRemindersForUser(
   const date = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
   for (const r of buildStarterRoutines(raw)) {
     if (!r.window) continue;
-    if (effectiveLevel(deps.store, userId, r, now) === "off") continue;
+    const level = effectiveLevel(deps.store, userId, r, now);
+    if (level === "off") continue;
     const [fh, fm] = r.window.from.split(":").map(Number) as [number, number];
     const [th, tm] = r.window.to.split(":").map(Number) as [number, number];
     const startMs = zonedInstant(p.y, p.mo, p.d, fh, fm, zone);
     const endMs = zonedInstant(p.y, p.mo, p.d, th, tm, zone);
     if (nowMs < startMs || nowMs >= endMs) continue;
     const id = `routine-reminder-${userId}-${r.id}-${date}`;
+    if (level === "commit" && resolveCommitSettings(raw, r.id).method === "button") {
+      const day = { date, endMs };
+      await askMealCheckin(deps, userId, raw, { ...r, window: r.window }, day);
+      // Should the method change later today, no second reminder follows.
+      deps.store.markReminded(userId, id);
+      continue;
+    }
     if (deps.store.hasReminded(userId, id)) continue;
     await deps.plan.publish({
       id,

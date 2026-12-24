@@ -8,6 +8,7 @@ import { createDrizzleTimetableRows } from "./drizzle-timetable";
 import { createDrizzleUptimeBackend } from "./drizzle-uptime";
 import { migrate } from "./migrate";
 import { runOnboardingConsumer } from "./onboarding-consumer";
+import { runReplyConsumer } from "./reply-consumer";
 import { startScheduledJobs } from "./scheduler";
 import { createSettingsReader } from "./settings";
 import { HEARTBEAT_MS, startUptime } from "./uptime";
@@ -52,6 +53,12 @@ void runPhotoGradedConsumer({
   nats,
   prefix: config.natsSubjectPrefix,
   handler: app.onPhotoGraded,
+  log: app.log,
+});
+void runReplyConsumer({
+  nats,
+  prefix: config.natsSubjectPrefix,
+  handler: app.onReplyReceived,
   log: app.log,
 });
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? servicePort(SERVICE_NAME)) });
