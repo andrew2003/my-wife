@@ -245,6 +245,10 @@ it("routines extended: levels, late-night label, quiet hours, unclear photo and 
   });
 
   await step("a normal reminder passes again when the quiet range ends", async () => {
+    // At `track` a meal asks for a check-in, which this world does not bridge to the chats.
+    for (const user of [TELEGRAM_USER, DISCORD_USER]) {
+      await setLevel(user, "breakfast", "track", "remind");
+    }
     await at("2026-12-07T23:29:00.000Z"); // 06:29, breakfast window not open yet
     expect(keys("telegram")).toHaveLength(5);
     await at("2026-12-07T23:30:00.000Z"); // 06:30, quiet hours end (exclusive)
