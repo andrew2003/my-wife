@@ -1653,6 +1653,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     sendPhotoRequest: deps.sendPhotoRequest ?? (async () => undefined),
     delivers: deps.sendPhotoRequest !== undefined,
     sendReply: deps.sendReply ?? (async () => undefined),
+    ...(deps.hasWakePhotoConsent ? { hasConsent: deps.hasWakePhotoConsent } : {}),
     ...(deps.sendWakeMessage ? { sendWakeMessage: deps.sendWakeMessage } : {}),
     routineStore,
     ...outageDeps,

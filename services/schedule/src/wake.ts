@@ -112,12 +112,17 @@ export interface WakeDeps {
   plan: PlanDeps;
   store: WakeStore;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
-  /** Null when no photo challenge applies today: nothing is sent or recorded. */
+  /**
+   * Null: there is no photo challenge, the button takes its place. `refused`: ai says the consent
+   * is missing, which is checked with `hasConsent` first.
+   */
   generateChallenge: (
     userId: string,
     now: Date,
     acceptUntil?: Date,
-  ) => Promise<GeneratedChallenge | null>;
+  ) => Promise<GeneratedChallenge | "refused" | null>;
+  /** Identity's `wake_photo` consent; throws when identity gives no clear answer. */
+  hasConsent?: (userId: string) => Promise<boolean>;
   /** notify `sendPhotoRequest` through the shared channel adapter. */
   sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) => Promise<void>;
   /** False when `sendPhotoRequest` reaches nobody: a request nobody got makes no fault. */
@@ -301,8 +306,13 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
   // transport slack: the send time judged here is what decides.
   const openUntilMs = Math.max(acceptUntilMs, lateFromMs(wakeMs, commit.graceMinutes));
   const generated = await deps.generateChallenge(userId, now, new Date(openUntilMs + MINUTE_MS));
-  // No vision model, or ai refuses: the button takes the photo's place.
-  if (!generated) return sendText(true);
+  // ai cannot tell an identity outage from a missing consent: only identity's own "no" counts.
+  // Anything else throws, so the next run asks for the photo again.
+  if (generated === "refused" && (await deps.hasConsent?.(userId))) {
+    throw new Error("ai refused a wake challenge although the consent is given");
+  }
+  // No vision model, or no consent: the button takes the photo's place.
+  if (!generated || generated === "refused") return sendText(true);
   // Sent so late that a full window no longer ends inside the grace: our delay, not the user's.
   // A window longer than the grace never fits, so there only a send in a later minute excuses.
   const delayMinutes = Math.floor((nowMs - wakeMs) / MINUTE_MS);

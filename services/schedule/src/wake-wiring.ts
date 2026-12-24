@@ -34,14 +34,14 @@ export function createWakePorts(urls: { aiUrl: () => string; notifyUrl: () => st
       userId: string,
       _now?: Date,
       acceptUntil?: Date,
-    ): Promise<GeneratedChallenge | null> => {
+    ): Promise<GeneratedChallenge | "refused" | null> => {
       const res = await postAs(
         userId,
         `${urls.aiUrl()}/wake/challenges`,
         acceptUntil && { acceptUntil: acceptUntil.toISOString() },
       );
-      // ai refuses without the `wake_photo` consent: no photo is asked for.
-      if (res.status === 403) return null;
+      // ai refuses without the `wake_photo` consent, or when it cannot check it.
+      if (res.status === 403) return "refused";
       if (!res.ok) throw new Error(`ai gave no wake challenge: ${res.status}`);
       const { data } = (await res.json()) as {
         data: { method?: unknown; challengeId?: unknown; message?: unknown };

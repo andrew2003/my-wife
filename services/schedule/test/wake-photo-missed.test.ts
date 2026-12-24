@@ -453,14 +453,14 @@ describe("no vision model or ai refuses: the button fallback", () => {
 
   afterEach(() => void vi.unstubAllGlobals());
 
-  const answers: [string, number, unknown][] = [
-    ["ai without a vision model", 201, { ok: true, data: { method: "button" } }],
-    ["ai refusing without consent", 403, { ok: false, error: { code: "ai.consent_required" } }],
+  const answers: [string, number, unknown, "refused" | null][] = [
+    ["ai without a vision model", 201, { ok: true, data: { method: "button" } }, null],
+    ["ai refusing", 403, { ok: false, error: "consent_required" }, "refused"],
   ];
 
-  it.each(answers)("%s gives no photo challenge", async (_name, status, body) => {
+  it.each(answers)("%s gives no photo challenge", async (_name, status, body, result) => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body), { status }));
     const ports = createWakePorts({ aiUrl: () => "http://ai", notifyUrl: () => "http://notify" });
-    await expect(ports.generateWakeChallenge("u1")).resolves.toBeNull();
+    await expect(ports.generateWakeChallenge("u1")).resolves.toBe(result);
   });
 });
