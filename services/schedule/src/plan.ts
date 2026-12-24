@@ -311,7 +311,8 @@ export function createWeek(
 }
 
 export type ApproveResult =
-  { ok: true; week: PlanWeek } | { ok: false; error: "not_found" | "not_draft" };
+  | { ok: true; week: PlanWeek }
+  | { ok: false; error: "not_found" | "not_draft" | "already_approved" };
 
 export async function approveWeek(
   deps: PlanDeps,
@@ -322,6 +323,12 @@ export async function approveWeek(
   const week = deps.store.getWeek(userId, weekId);
   if (!week) return { ok: false, error: "not_found" };
   if (week.state !== "draft") return { ok: false, error: "not_draft" };
+  // Faults are charged per approved week, so one first day is approved once. Checked and claimed
+  // with nothing awaited between, so two approvals cannot both pass.
+  const taken = deps.store
+    .allWeeks()
+    .some((w) => w.userId === userId && w.firstDay === week.firstDay && w.state !== "draft");
+  if (taken) return { ok: false, error: "already_approved" };
   week.state = "planned";
   try {
     await deps.publish(

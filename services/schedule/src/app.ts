@@ -435,14 +435,20 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const questionId = IdSchema.safeParse(b.questionId);
     if (!taskId.success || !questionId.success || typeof b.value !== "string")
       return fail(reply, 400, "schedule.invalid_request");
-    const res = await answerCarryOver(
-      plan,
-      userId,
-      taskId.data,
-      questionId.data,
-      b.value,
-      readSettings,
-    );
+    // A task is not moved on default settings: the question stays open until they can be read.
+    let unreadable = false;
+    const read = (id: string) =>
+      readJobSettings(id).catch((err: unknown) => {
+        unreadable = true;
+        throw err;
+      });
+    let res;
+    try {
+      res = await answerCarryOver(plan, userId, taskId.data, questionId.data, b.value, read);
+    } catch (err) {
+      if (unreadable) return fail(reply, 503, "schedule.settings_unavailable");
+      throw err;
+    }
     if (res.ok) return { ok: true, data: { task: taskView(res.task) } };
     if (res.error === "not_in_plan") return fail(reply, 404, "schedule.task_not_in_plan");
     if (res.error === "invalid_answer") return fail(reply, 400, "schedule.invalid_request");
@@ -574,7 +580,13 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!res.ok) {
       return res.error === "not_found"
         ? fail(reply, 404, "schedule.week_not_found")
-        : fail(reply, 409, "schedule.week_not_draft");
+        : fail(
+            reply,
+            409,
+            res.error === "already_approved"
+              ? "schedule.week_already_approved"
+              : "schedule.week_not_draft",
+          );
     }
     const { closedAnnounced: _c, reviewAnnounced: _r, userId: _u, ...week } = res.week;
     return { ok: true, data: { week } };
@@ -1361,6 +1373,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     wakeStore: wakeDeps.store,
     sleepStore: sleepDeps.store,
     ...(deps.outages ? { outages: deps.outages } : {}),
+    ...(deps.checkinsHeldSince ? { checkinsHeldSince: deps.checkinsHeldSince } : {}),
   });
   /**
    * The routines of a user, seeding them from the settings on the first read. A settings value
@@ -1620,7 +1633,11 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   };
   const wakeQueue = oneAtATime();
   const jobWakeDeps = { ...wakeDeps, readSettings: readJobSettings as WakeDeps["readSettings"] };
-  const wakeJob = (at: Date) => wakeQueue(async () => saved(await runWakeJob(jobWakeDeps, at)));
+  const wakeJob = (at: Date) =>
+    wakeQueue(async () => {
+      await applyHeldGrades();
+      return saved(await runWakeJob(jobWakeDeps, at));
+    });
   app.decorate(
     "sendsWakePhotoRequests",
     deps.sendPhotoRequest !== undefined || deps.sendWakeMessage !== undefined,
@@ -1680,18 +1697,52 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       ? { ok: true, data: { recorded: res.recorded } }
       : fail(reply, 404, "schedule.challenge_not_found");
   });
+  type PhotoGraded = EventPayload<"ai.photo_graded">;
+  /**
+   * A grade is judged on the settings read here and on no others; `undefined` means they cannot
+   * be read and nothing was changed.
+   */
+  const applyGrade = async (userId: string, p: PhotoGraded) => {
+    await deps.factPersistence?.load(userId);
+    const raw = await readJobSettings(userId).catch(() => undefined);
+    if (!raw) return undefined;
+    const graded = { ...wakeDeps, readSettings: async () => raw };
+    const result = await applyPhotoGrade(graded, p.challengeId, p.grade, p.gradedAt);
+    await deps.factPersistence?.flush(userId);
+    return result;
+  };
+  /**
+   * Grades from the bus wait here while identity is unreachable, as the bus does not send them
+   * again. In memory: one lost in a restart leaves its challenge waiting, which makes no fault
+   * for a photo sent in time.
+   */
+  const heldGrades: Array<{ userId: string; payload: PhotoGraded }> = [];
+  const applyHeldGrades = async () => {
+    const blocked = new Set<string>();
+    for (const held of [...heldGrades]) {
+      // Grades of one user stay in their order of arrival.
+      if (blocked.has(held.userId)) continue;
+      try {
+        if ((await applyGrade(held.userId, held.payload)) !== undefined) {
+          heldGrades.splice(heldGrades.indexOf(held), 1);
+          continue;
+        }
+      } catch (err) {
+        app.log.error({ err, userId: held.userId }, "held photo grade not applied");
+      }
+      blocked.add(held.userId);
+    }
+  };
   // In turn with the wake job: both decide `wake_late`, which one wake-up raises once.
-  const gradePhoto = (userId: string, p: EventPayload<"ai.photo_graded">) =>
+  const gradePhoto = (userId: string, p: PhotoGraded) =>
     wakeQueue(async () => {
-      await deps.factPersistence?.load(userId);
-      const result = await applyPhotoGrade(wakeDeps, p.challengeId, p.grade, p.gradedAt);
-      await deps.factPersistence?.flush(userId);
-      return result;
+      await applyHeldGrades();
+      return applyGrade(userId, p);
     });
   /** Internal entry for the bus bridge: `ai.photo_graded`. */
   app.decorate("onPhotoGraded", async (event: EventEnvelope) => {
     const { userId, payload } = event as EventEnvelope<"ai.photo_graded">;
-    await gradePhoto(userId, payload);
+    if ((await gradePhoto(userId, payload)) === undefined) heldGrades.push({ userId, payload });
   });
   app.post("/events/photo-graded", async (req, reply) => {
     const parsed = parseEvent(req.body);
@@ -1699,10 +1750,10 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return fail(reply, 400, "schedule.invalid_event");
     }
     const { userId, payload } = parsed.data as EventEnvelope<"ai.photo_graded">;
-    return {
-      ok: true,
-      data: { result: await gradePhoto(userId, payload) },
-    };
+    const result = await gradePhoto(userId, payload);
+    // An error answer makes the caller send it again.
+    if (result === undefined) throw new Error("schedule.settings_unavailable");
+    return { ok: true, data: { result } };
   });
   app.post("/jobs/session-end", async () => ({
     ok: true,

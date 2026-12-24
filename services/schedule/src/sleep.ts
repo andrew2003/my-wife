@@ -252,6 +252,9 @@ async function detectBedtimeMissed(
   const deadlineMs = bedtimeMs + c.graceMinutes * MINUTE_MS;
   const late = isPastGrace(bedtimeMs, at.getTime(), c.graceMinutes);
   if (!late || run.startMs > deadlineMs || committedAfter(raw, "sleep", deadlineMs)) return;
+  // Raised to `commit` after this bedtime, even inside the grace: nothing was promised tonight.
+  const since = raw["routine.committed_since.sleep"];
+  if (typeof since === "string" && Date.parse(since) > bedtimeMs) return;
   if (run.firstLate?.nightDate !== night.nightDate) {
     run.firstLate = { nightDate: night.nightDate, atMs: at.getTime() };
   }
