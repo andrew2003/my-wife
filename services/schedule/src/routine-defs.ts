@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 import { SETTINGS, WeekdaySchema } from "@my-wife/contracts";
 import type { RoutineCheckinMethod } from "@my-wife/contracts";
 import { resolveCommitSettings } from "./routine-commit";
+import {
+  heldAfterEdit,
+  heldAt,
+  stricter,
+  type HeldObligation,
+  type Obligation,
+} from "./routine-held";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
+import { NIGHT_SPAN_MS } from "./sleep";
 import { routineStreak, weekMarks, type WeekFacts } from "./routine-week";
 import {
   buildStarterRoutines,
@@ -57,9 +65,16 @@ export interface RoutineDef {
   /** Since when it has been at `commit`; no fault for a deadline earlier than this. */
   committedSince?: string;
   /**
-   * Meals only: a committed meal switched away from the button method is still asked for and
-   * judged by the button until this instant (ISO, UTC), the start of the next week.
+   * What stays in force until a next week after the routine was loosened at `commit`, one entry
+   * per week, ordered by its end. Lapsed entries are kept: days before are still judged by them.
    */
+  held?: HeldObligation[];
+  /**
+   * The time still in force after an edit that may not move today's obligation: the bedtime of
+   * the current night, or a time of today moved to a moment already past.
+   */
+  heldTime?: { time: string; until: string };
+  /** Meal method switches stored before `held` (#1722). Read only. */
   buttonUntil?: string;
   /**
    * Starters only: when the service first saw the user (#1394), which can be before they were
@@ -217,6 +232,97 @@ export const isStarter = (def: RoutineDef) => def.kind !== "custom";
 export const isDeleted = (def: RoutineDef, at: Date) =>
   def.deleteFrom !== undefined && at.getTime() >= Date.parse(def.deleteFrom);
 
+/** `held`, or the meal method switch stored before it. */
+const holdsOf = (def: RoutineDef): HeldObligation[] | undefined =>
+  def.held ?? (def.buttonUntil ? [{ method: "button", until: def.buttonUntil }] : undefined);
+
+/** `def` with the obligation in force at `atMs`, which may be stricter than the user's choice. */
+export function effectiveDef(def: RoutineDef, atMs: number): RoutineDef {
+  const obligation = stricter(def.id, heldAt(holdsOf(def), atMs), {
+    ...def.commit,
+    time: def.time,
+  });
+  const kept = def.heldTime;
+  const time = kept && atMs < Date.parse(kept.until) ? kept.time : obligation.time;
+  const window = def.window && time !== def.time ? shiftWindow(def.window, time) : def.window;
+  const { method, graceMinutes, faultWeight } = obligation;
+  return {
+    ...def,
+    time,
+    commit: { method, graceMinutes, faultWeight },
+    ...(window ? { window } : {}),
+  };
+}
+
+const obligationOf = (def: RoutineDef): Obligation => ({ ...def.commit, time: def.time });
+
+/**
+ * Until when the time `was`, in force at the edit, has to stay although the routine now reads
+ * `time`; undefined when the new time may apply at once. A bedtime applies from the next night:
+ * the running or coming night keeps the old one for as long as the sleep job may still open it.
+ * Another time applies from tomorrow when its new moment of today is already past.
+ */
+function timeHeldUntil(
+  routineId: string,
+  was: string,
+  time: string,
+  atMs: number,
+  zone: string,
+): number | undefined {
+  const p = zoneParts(atMs, zone);
+  /** The instant of `hhmm` on the local date `offset` days from that of the edit. */
+  const on = (offset: number, hhmm: string) => {
+    const day = new Date(Date.UTC(p.y, p.mo - 1, p.d) + offset * DAY_MS);
+    const minutes = minutesOf(hhmm);
+    return zonedInstant(
+      day.getUTCFullYear(),
+      day.getUTCMonth() + 1,
+      day.getUTCDate(),
+      Math.floor(minutes / 60),
+      minutes % 60,
+      zone,
+    );
+  };
+  if (routineId === "sleep") {
+    const offset = [-1, 0].find((o) => on(o, was) + NIGHT_SPAN_MS > atMs) ?? 1;
+    return on(offset, was) + NIGHT_SPAN_MS;
+  }
+  return on(0, time) > atMs ? undefined : on(1, "00:00");
+}
+
+/**
+ * `next`, the edit of a committed routine, with whatever it loosens held until `weekEnd`, the
+ * start of the next week. A tightening applies at once, except where the time would move the
+ * current obligation (`timeHeldUntil`).
+ */
+export function holdLoosening(
+  before: RoutineDef,
+  next: RoutineDef,
+  at: Date,
+  weekEnd: Date,
+  raw: Record<string, unknown>,
+): RoutineDef {
+  const atMs = at.getTime();
+  const was = obligationOf(effectiveDef(before, atMs));
+  const holds = holdsOf(before) ?? [];
+  const lapsed = holds.filter((h) => Date.parse(h.until) <= atMs);
+  // A week start setting moved since must not end a running hold early.
+  const running = heldAt(holds, atMs);
+  const until = new Date(
+    Math.max(weekEnd.getTime(), running ? Date.parse(running.until) : 0),
+  ).toISOString();
+  const { held: _held, heldTime: _time, buttonUntil: _legacy, ...plain } = next;
+  const added = heldAfterEdit(next.id, was, obligationOf(plain), until);
+  const held = added ? [...lapsed, added] : lapsed;
+  const result: RoutineDef = { ...plain, ...(held.length > 0 ? { held } : {}) };
+  const { time } = effectiveDef(result, atMs);
+  if (time === was.time) return result;
+  const zone = zoneSetting(raw["calendar.time_zone"]);
+  const keptUntil = timeHeldUntil(next.id, was.time, time, atMs, zone);
+  if (keptUntil === undefined) return result;
+  return { ...result, heldTime: { time: was.time, until: new Date(keptUntil).toISOString() } };
+}
+
 /** Order of the starter routines on the Routines screen; own routines follow as created. */
 const STARTER_ORDER: readonly string[] = ["wake", "sleep", "breakfast", "lunch", "dinner"];
 
@@ -234,7 +340,8 @@ export function newCustomRoutineId(): string {
  * The stored values laid over the settings, so every consumer that reads settings (wake, sleep,
  * missed check-ins, meal windows) sees what the user edited. `routine.commit.<routine>` lives
  * in the store (decision of MW-503); the settings key is read only as the seed. A starter
- * deleted by `now` reads as level `off`.
+ * deleted by `now` reads as level `off`. Times and commit settings are those in force at `now`;
+ * `routine.held.<routine>` lets a day still be judged by what was in force then.
  */
 export function overlayRoutineSettings(
   raw: Record<string, unknown>,
@@ -243,7 +350,8 @@ export function overlayRoutineSettings(
 ): Record<string, unknown> {
   if (defs.length === 0) return raw;
   const out: Record<string, unknown> = { ...raw };
-  for (const d of defs) {
+  for (const stored of defs) {
+    const d = effectiveDef(stored, now.getTime());
     // The stored level is the only one: every consumer reads it through the settings view.
     if (isStarter(d)) out[`routine.${d.id}.level`] = isDeleted(d, now) ? "off" : d.level;
     out[`routine.commit.${d.id}`] = {
@@ -254,7 +362,8 @@ export function overlayRoutineSettings(
     if (d.seededAt) out[`routine.seeded_at.${d.id}`] = d.seededAt;
     if (d.trackedSince) out[`routine.tracked_since.${d.id}`] = d.trackedSince;
     if (d.committedSince) out[`routine.committed_since.${d.id}`] = d.committedSince;
-    if (d.buttonUntil) out[`routine.button_until.${d.id}`] = d.buttonUntil;
+    const held = holdsOf(stored);
+    if (held) out[`routine.held.${d.id}`] = held;
     if (d.untrackedSpans) out[`routine.untracked_spans.${d.id}`] = d.untrackedSpans;
     if (d.id === "wake") out["routine.wake.time"] = d.time;
     if (d.id === "sleep") {

@@ -92,6 +92,7 @@ import {
   newCustomRoutineId,
   overlayFirstSeen,
   overlayRoutineSettings,
+  holdLoosening,
   routineView,
   shiftWindow,
   stampLevelStart,
@@ -1564,6 +1565,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       const refusal = await refuseWithoutWakeConsent(userId, reply);
       if (refusal) return refusal;
     }
+    const before = { ...def };
     if (name !== undefined) def.name = name;
     if (time !== undefined) {
       if (def.window) {
@@ -1575,27 +1577,22 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     }
     if (leadMinutes !== undefined) def.leadMinutes = leadMinutes;
     if (commit) {
-      // Leaving the button lifts a committed meal's check-in: a loosening, so from next week.
-      if (
-        def.window &&
-        def.commit.method === "button" &&
-        commit.method &&
-        commit.method !== "button" &&
-        effectiveLevel(routineDeps.store, userId, def, at) === "commit"
-      ) {
-        def.buttonUntil = nextWeekStart(at, raw).toISOString();
-      }
       def.commit = {
         method: commit.method ?? def.commit.method,
         graceMinutes: commit.graceMinutes ?? def.commit.graceMinutes,
         faultWeight: commit.faultWeight ?? def.commit.faultWeight,
       };
     }
-    routineDefs.put(def);
+    // At `commit`, whatever the edit loosens waits for the next week.
+    const saved =
+      effectiveLevel(routineDeps.store, userId, def, at) === "commit"
+        ? holdLoosening(before, def, at, nextWeekStart(at, raw), raw)
+        : def;
+    routineDefs.put(saved);
     const fresh = await routineDeps.readSettings(userId);
     return {
       ok: true,
-      data: { routine: routineView(routineDeps.store, def, fresh, at, weekFacts()) },
+      data: { routine: routineView(routineDeps.store, saved, fresh, at, weekFacts()) },
     };
   });
   /**

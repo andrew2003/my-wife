@@ -10,7 +10,7 @@ import { zoneParts, zoneSetting, zonedInstant } from "./review";
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 /** A night first seen later than this after bedtime is ignored; the next night takes over. */
-const NIGHT_SPAN_MS = 12 * 60 * MINUTE_MS;
+export const NIGHT_SPAN_MS = 12 * 60 * MINUTE_MS;
 /** With no lead the reminder is due at bedtime itself; the job may tick this much later. */
 const BEDTIME_TICK_GRACE_MS = 5 * MINUTE_MS;
 /**
@@ -246,9 +246,9 @@ async function detectBedtimeMissed(
     ? deps.levelOf(night.userId, raw, at)
     : resolveRoutineLevel(raw, "sleep", "routine.sleep.level");
   if (level !== "commit" || night.bedtimeMissedAt) return;
-  const c = resolveCommitSettings(raw, "sleep");
-  if (c.method !== "web_activity") return;
   const bedtimeMs = new Date(night.bedtimeAt).getTime();
+  const c = resolveCommitSettings(raw, "sleep", bedtimeMs);
+  if (c.method !== "web_activity") return;
   const deadlineMs = bedtimeMs + c.graceMinutes * MINUTE_MS;
   const late = isPastGrace(bedtimeMs, at.getTime(), c.graceMinutes);
   if (!late || run.startMs > deadlineMs || committedAfter(raw, "sleep", deadlineMs)) return;
