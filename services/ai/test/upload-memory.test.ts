@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { createApp } from "../src/index";
 import type { EvidenceReadModel } from "../src/evidence";
-import { createUploadBudget } from "../src/upload-budget";
+import { createUploadBudget, HELD_COUNT_LIMIT, UPLOAD_BODY_LIMIT } from "../src/upload-budget";
 import { FakeVisionModel, type VisionModel } from "../src/wake";
 
 const config = loadConfig({
@@ -243,10 +243,14 @@ describe("memory budget shared by evidence reads and wake photos", () => {
     expect((await read(app, large)).statusCode).toBe(200);
   });
 
+  // Fills the places with small reads: 14 MB bodies cost enough CPU to time out a busy CI runner.
   it("keeps the room of a read still running after its caller gave up", async () => {
-    const { app, reading } = await setup(50, 4);
+    const { app, reading } = await setup(50, HELD_COUNT_LIMIT);
     const url = await app.listen({ port: 0, host: "127.0.0.1" });
-    const payload = JSON.stringify(body(large));
+    let closed!: () => void;
+    const gone = new Promise<void>((resolve) => (closed = resolve));
+    app.server.once("request", (_req, res) => res.once("close", closed));
+    const payload = JSON.stringify(body(small));
     const caller = request(`${url}/evidence/read`, {
       method: "POST",
       headers: {
@@ -258,15 +262,28 @@ describe("memory budget shared by evidence reads and wake photos", () => {
     caller.on("error", () => {});
     caller.end(payload);
     await reading.reached(1);
-    const others = await holdReads(app, reading, 3, 2);
+    const others = Array.from({ length: HELD_COUNT_LIMIT - 1 }, () => read(app, small));
+    await reading.reached(HELD_COUNT_LIMIT);
     caller.destroy();
-    await pause(50);
-    expect((await read(app, large)).statusCode).toBe(503);
+    // The service has seen the caller go; its read still runs.
+    await gone;
+    expect((await read(app, small)).statusCode).toBe(503);
     reading.release();
-    await Promise.all(others);
-    await pause(50);
-    expect((await read(app, large)).statusCode).toBe(200);
+    for (const res of await Promise.all(others)) expect(res.statusCode).toBe(200);
+    expect((await read(app, small)).statusCode).toBe(200);
     await app.close();
+  });
+
+  it("holds a bounded number of uploads at once, however small", async () => {
+    const { app, reading } = await setup(100, HELD_COUNT_LIMIT);
+    const reads = Array.from({ length: HELD_COUNT_LIMIT }, () => read(app, base64(1024)));
+    await reading.reached(HELD_COUNT_LIMIT);
+    const refused = await read(app, base64(1024));
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json()).toEqual(BUSY);
+    reading.release();
+    for (const res of await Promise.all(reads)) expect(res.statusCode).toBe(200);
+    expect((await read(app, base64(1024))).statusCode).toBe(200);
   });
 });
 
@@ -337,8 +354,8 @@ describe("a wake photo that may have to be downscaled", () => {
 describe("the upload budget around a photo held alone", () => {
   const collect = undefined;
   /** One request up to its handler, as far as the budget sees it. */
-  function upload(budget: ReturnType<typeof createUploadBudget>, bytes: number, waitMs = 50) {
-    const route = budget.route({ maxWaitMs: waitMs, tooLarge: "x", aloneAbove: MIB });
+  function upload(budget: ReturnType<typeof createUploadBudget>, bytes: number, waitMs = 50, aloneAbove = MIB) {
+    const route = budget.route({ maxWaitMs: waitMs, tooLarge: "x", aloneAbove });
     const raw = Object.assign(new EventEmitter(), { destroyed: false });
     const req = { headers: { "content-length": String(bytes) } } as never;
     let refused = false;
@@ -351,6 +368,19 @@ describe("the upload budget around a photo held alone", () => {
     const admitted = route.onRequest(req, reply as never).then(() => !refused);
     return { req, raw, admitted };
   }
+
+  it("keeps the bytes of a started upload after its caller has gone", async () => {
+    const budget = createUploadBudget(collect);
+    const quarter = UPLOAD_BODY_LIMIT;
+    const uploads = Array.from({ length: 4 }, () => upload(budget, quarter, 50, Infinity));
+    for (const [n, u] of uploads.entries()) {
+      // Large bodies are decoded one at a time.
+      expect(await u.admitted, `upload ${n}`).toBe(true);
+      budget.start(u.req).decoded();
+    }
+    uploads[0]!.raw.emit("close");
+    expect(await upload(budget, 100 * 1024, 50, Infinity).admitted).toBe(false);
+  });
 
   it("lets the uploads behind it in when it stops waiting", async () => {
     const budget = createUploadBudget(collect);
