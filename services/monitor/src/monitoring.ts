@@ -17,7 +17,12 @@ import {
 } from "@my-wife/contracts";
 import type { SupervisionStore } from "./tapering";
 import type { OpenSignal, SignalStore } from "./signals";
-import { noteSessionTime, openSessionRecord, type StartStore } from "./session-starts";
+import {
+  noteSessionTime,
+  openSessionRecord,
+  type SessionStart,
+  type StartStore,
+} from "./session-starts";
 import { SessionUnknownError } from "./readers";
 import type { AccountStanding, FocusSessionStatus, SessionOutcome } from "./readers";
 import { decideReasonOutcome, localWeekStart } from "./reason-quota";
@@ -723,13 +728,18 @@ export async function hearFromLostSession(
 ): Promise<{ failed: string[] }> {
   // Heartbeats come from the camera session screen: this may be its first signal.
   const at = now.toISOString();
-  if (deps.state.starts.get(beat.sessionId)?.startedAt === undefined) {
-    deps.state.starts.journal({ userId, sessionId: beat.sessionId, startedAt: at });
+  const { starts } = deps.state;
+  const counts = (r: SessionStart) => r.userId === userId && r.endedAt === undefined;
+  const known = starts.get(beat.sessionId);
+  // Once the stored records are known, a session without one is not journaled at all.
+  const mayCount = !starts.ready() || (known !== undefined && counts(known));
+  if (mayCount && known?.startedAt === undefined) {
+    starts.journal({ userId, sessionId: beat.sessionId, startedAt: at });
   }
-  deps.state.starts.whenReady(() => {
-    const record = deps.state.starts.get(beat.sessionId);
-    if (record?.userId !== userId || record.endedAt !== undefined) return;
-    deps.state.starts.put({ ...record, startedAt: record.startedAt ?? at, lastSignAt: at });
+  starts.whenReady(() => {
+    const record = starts.get(beat.sessionId);
+    if (!record || !counts(record)) return starts.settle(beat.sessionId);
+    starts.put({ ...record, startedAt: record.startedAt ?? at, lastSignAt: at });
   });
   deps.state.signals.whenReady(() => {
     for (const o of lostSignals(deps, userId, beat.sessionId)) {
