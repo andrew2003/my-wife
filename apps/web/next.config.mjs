@@ -13,11 +13,19 @@ export default {
   experimental: {
     // `forbidden()`: `/admin` answers 403 to a signed-in user who is not an administrator.
     authInterrupts: true,
-    // The `/api/*` proxy cuts a body at this size (10 MiB by default). Above the gateway's 48 MiB
-    // upload limit, so that the gateway is the one that refuses a larger body.
+    // Where the middleware or a rewrite handles a body, Next cuts it at this size (10 MiB by
+    // default). Kept above the gateway's 48 MiB upload limit, so that nothing is cut silently.
     middlewareClientMaxBodySize: 50 * 1024 * 1024,
   },
   async rewrites() {
-    return gatewayRewrites(process.env);
+    // Only requests without a body: Next holds the body of a rewritten request in memory, up to
+    // `middlewareClientMaxBodySize`. The others fall through to `app/api/[...path]`.
+    return gatewayRewrites(process.env).map((rule) => ({
+      ...rule,
+      missing: [
+        { type: "header", key: "content-length" },
+        { type: "header", key: "transfer-encoding" },
+      ],
+    }));
   },
 };
