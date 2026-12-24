@@ -262,6 +262,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       log: app.log,
     });
   app.decorate("refreshActionItems", async (userId: string) => collector?.refresh(userId));
+  app.decorate("onPenaltyIssued", async (event: EventEnvelope) => collector?.penaltyIssued(event));
   const markLinked = deps.actionItems && markMessagedOnDelivery(deps.actionItems);
   const heldMessages = deps.heldMessages ?? new InMemoryHeldStore();
   const onQuestionDelivered =
@@ -1252,6 +1253,8 @@ declare module "fastify" {
     onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `routine.reminder_due` and `review.ready`. Wired by main.ts. */
     onScheduleNotice: (event: EventEnvelope) => Promise<void>;
+    /** Consumer of `penalty.issued`: the time the penalty became due. Wired by main.ts. */
+    onPenaltyIssued: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `user.updated`: says when a saved setting is not applied as it is. */
     onUserUpdated: (event: EventEnvelope) => Promise<void>;
     /** Retries refused messages and sends what quiet hours held: the digest and the questions. */

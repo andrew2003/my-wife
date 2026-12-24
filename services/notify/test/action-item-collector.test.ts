@@ -8,6 +8,7 @@ import {
 import { createApp, type NotifyDeps } from "../src/app";
 import { createActionItemService } from "../src/action-items/action-item-service";
 import { readActiveUserIds } from "../src/action-items/collector";
+import { consumeNotifyEvents, NOTIFY_SUBJECTS } from "../src/consumer";
 import type { TelegramBotService } from "../src/channels/telegram-bots";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
@@ -128,6 +129,92 @@ async function todo(app: Awaited<ReturnType<typeof createApp>>, userId = USER) {
   if (!body.ok) throw new Error(body.error.code);
   return body.data.items;
 }
+
+const issued = (penaltyId: string, occurredAt: string, id = `penalty-issued-${penaltyId}`) =>
+  ({
+    id,
+    occurredAt,
+    userId: USER,
+    schemaVersion: EVENT_SCHEMA_VERSION,
+    type: "penalty.issued",
+    payload: {
+      penaltyId,
+      source: "monitoring",
+      amountVnd: 50_000,
+      transferCode: "PHAT1",
+      dueDate: "2026-11-08T17:30:00.000Z",
+    },
+  }) as unknown as EventEnvelope;
+
+describe("penalty_due opened time", () => {
+  const DUE_SINCE = "2026-10-30T02:00:00.000Z";
+
+  it("is the time the penalty became due, not the time of the first collection", async () => {
+    const { state, create } = setup();
+    const app = await create();
+    state.penalties = [penalty("p1", "due")];
+    await app.onPenaltyIssued(issued("p1", DUE_SINCE));
+    expect(await todo(app)).toMatchObject([{ ref: "p1", openedAt: DUE_SINCE }]);
+  });
+
+  it("is corrected when a collection read the penalty before its event arrived", async () => {
+    const { state, create } = setup();
+    const app = await create();
+    state.penalties = [penalty("p1", "due")];
+    await todo(app);
+    await app.onPenaltyIssued(issued("p1", DUE_SINCE));
+    expect(await todo(app)).toMatchObject([{ ref: "p1", openedAt: DUE_SINCE }]);
+  });
+
+  it("does not move when the payment is asked for again", async () => {
+    const { state, clock, create } = setup();
+    const app = await create();
+    state.penalties = [penalty("p1", "due")];
+    await app.onPenaltyIssued(issued("p1", DUE_SINCE));
+    clock.now = "2026-11-03T01:00:00.000Z";
+    await app.onPenaltyIssued(issued("p1", clock.now, "penalty-owed-p1-r1"));
+    expect(await todo(app)).toMatchObject([{ ref: "p1", openedAt: DUE_SINCE }]);
+  });
+
+  it("leaves the other rules items as they are", async () => {
+    const { state, create } = setup();
+    const app = await create();
+    state.faults = [fault("f1")];
+    await todo(app);
+    state.down = true;
+    state.penalties = [penalty("p1", "due")];
+    await app.onPenaltyIssued(issued("p1", DUE_SINCE));
+    expect((await todo(app)).map((i) => i.ref).sort()).toEqual(["f1", "p1"]);
+  });
+
+  it("is handed over by the consumer", async () => {
+    const handled: string[] = [];
+    const acked: string[] = [];
+    const other = async () => {};
+    async function* messages() {
+      yield {
+        string: () => JSON.stringify(issued("p1", DUE_SINCE)),
+        ack: () => void acked.push("p1"),
+        nak: () => {},
+        term: () => {},
+      };
+    }
+    await consumeNotifyEvents(
+      messages(),
+      {
+        onAsk: other,
+        onAnomalyResolved: other,
+        onScheduleNotice: other,
+        onUserUpdated: other,
+        onPenaltyIssued: async (event) => void handled.push(event.type),
+      },
+      { warn: () => {}, error: () => {} },
+    );
+    expect(NOTIFY_SUBJECTS).toContain("penalty.issued");
+    expect(handled).toEqual(["penalty.issued"]);
+    expect(acked).toEqual(["p1"]);
+  });
+});
 
 describe("penalty_due", () => {
   it("lists a due penalty and removes it once paid", async () => {

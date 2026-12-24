@@ -109,6 +109,7 @@ describe("durable JetStream consumer (#880)", () => {
     const handlers = {
       onAsk: vi.fn(),
       onAnomalyResolved: vi.fn(),
+      onPenaltyIssued: async () => {},
       onScheduleNotice: vi.fn(),
       onUserUpdated: vi.fn(),
     };
@@ -119,6 +120,7 @@ describe("durable JetStream consumer (#880)", () => {
       {
         subjects: [
           "feat/x.y.ask.*",
+          "feat/x.y.penalty.issued",
           "feat/x.y.anomaly.resolved",
           "feat/x.y.routine.reminder_due",
           "feat/x.y.review.ready",
@@ -140,6 +142,7 @@ describe("durable JetStream consumer (#880)", () => {
     const handlers = {
       onAsk: vi.fn(),
       onAnomalyResolved: vi.fn(),
+      onPenaltyIssued: async () => {},
       onScheduleNotice: vi.fn(),
       onUserUpdated: vi.fn(),
     };
@@ -175,6 +178,7 @@ describe("durable JetStream consumer (#880)", () => {
         throw new Error("boom");
       },
       onAnomalyResolved: vi.fn(),
+      onPenaltyIssued: async () => {},
       onScheduleNotice: vi.fn(),
       onUserUpdated: vi.fn(),
     };

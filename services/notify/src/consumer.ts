@@ -5,6 +5,7 @@ import { AckPolicy, DeliverPolicy, nanos, type ConsumerConfig, type StreamConfig
 /** Subjects notify consumes; publishers send them with a plain publish, the stream keeps them. */
 export const NOTIFY_SUBJECTS = [
   "ask.*",
+  "penalty.issued",
   "anomaly.resolved",
   "routine.reminder_due",
   "review.ready",
@@ -52,6 +53,7 @@ export interface NotifyEventHandlers {
   onAnomalyResolved: (event: EventEnvelope) => Promise<void>;
   onScheduleNotice: (event: EventEnvelope) => Promise<void>;
   onUserUpdated: (event: EventEnvelope) => Promise<void>;
+  onPenaltyIssued: (event: EventEnvelope) => Promise<void>;
 }
 
 export interface ConsumerLog {
@@ -85,7 +87,9 @@ export async function consumeNotifyEvents(
           ? handlers.onScheduleNotice
           : event?.type === "user.updated"
             ? handlers.onUserUpdated
-            : undefined;
+            : event?.type === "penalty.issued"
+              ? handlers.onPenaltyIssued
+              : undefined;
     if (!event || !handler) {
       log.warn({}, "dropped invalid event");
       msg.term();
