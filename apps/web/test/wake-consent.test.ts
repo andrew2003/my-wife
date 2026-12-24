@@ -302,6 +302,21 @@ describe("Commit", () => {
     });
   });
 
+  it("keeps the confirmation and names an unjudged method", async () => {
+    const t = setup({
+      read: () => ok({ consents: [consent()] }),
+      raise: () => refused(400, "schedule.method_not_allowed"),
+    });
+    await t.flow.open(wake);
+    await t.flow.commit(wake);
+    expect(t.ui()).toMatchObject({
+      confirmId: "wake",
+      errorId: "wake",
+      errorKey: "routines.error.method_not_allowed",
+      busy: false,
+    });
+  });
+
   it("sends one level change on a double press", async () => {
     const raise = held(raised);
     const t = setup({ read: () => ok({ consents: [consent()] }), raise: raise.reply });
@@ -517,6 +532,20 @@ describe("Done of the edit panel when a committed wake-up switches to the photo 
     t.wait(1000);
     await t.done();
     expect(t.ui()).toMatchObject({ editConsent: { errorKey: null }, errorId: null });
+  });
+
+  it("names an unjudged method, and a later bad input gets the plain save error", async () => {
+    const t = setupEdit({ put: [() => refused(400, "schedule.method_not_allowed")] });
+    await t.ask();
+    expect(t.ui()).toMatchObject({
+      editId: "wake",
+      editConsent: null,
+      errorId: "wake",
+      errorKey: "routines.error.method_not_allowed",
+      busy: false,
+    });
+    await t.done(photoDraft({ grace: "x" }));
+    expect(t.ui()).toMatchObject({ errorId: "wake", errorKey: null });
   });
 
   it.each([

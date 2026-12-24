@@ -77,6 +77,7 @@ import {
   type LedgerStore,
 } from "./review";
 import {
+  isJudgedMethod,
   recordRoutineCheckin,
   resolveCommitSettings,
   runMissedCheckinsJob,
@@ -1551,8 +1552,12 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
     const { name, time, leadMinutes, commit } = body.data;
-    // Only bedtime is proven by web activity (spec 22 section 1); a stored value is left as is.
-    if (def.id !== "sleep" && commit?.method === "web_activity") {
+    // A change to a method that cannot be judged is refused; a stored value is left as is.
+    if (
+      commit?.method !== undefined &&
+      commit.method !== def.commit.method &&
+      !isJudgedMethod(def.id, commit.method)
+    ) {
       return fail(reply, 400, "schedule.method_not_allowed");
     }
     // Checked before anything is changed: switching a committed wake-up to the photo method.
@@ -1658,6 +1663,12 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     // The level in force here, not the client's `from`: a stale page must not turn a lowering
     // from `commit` into an immediate one.
     const inForce = effectiveLevel(routineDeps.store, userId, held, at);
+    // No new commitment that can never be judged; a routine already at `commit` stays as it is.
+    if (to.data === "commit" && inForce !== "commit") {
+      if (!isJudgedMethod(held.id, held.commit.method)) {
+        return fail(reply, 400, "schedule.method_not_allowed");
+      }
+    }
     if (held.id === "wake" && to.data === "commit" && held.commit.method === "photo_challenge") {
       const refusal = await refuseWithoutWakeConsent(userId, reply);
       if (refusal) return refusal;

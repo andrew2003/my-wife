@@ -238,13 +238,10 @@ describe("routines screen: cards", () => {
     expect(html.match(/min="0"/g)).toHaveLength(3);
     expect(html).toContain('type="time"');
     expect(html).toContain('value="Go to bed"');
-    for (const option of [
-      "Press the “Done” button",
-      "Send a photo with a challenge",
-      "No more activity on the site",
-    ]) {
-      expect(html).toContain(option);
-    }
+    // Bedtime is judged by web activity only (decision MW-749).
+    expect(html).toContain("No more activity on the site");
+    expect(html).not.toContain("Press the “Done” button");
+    expect(html).not.toContain("Send a photo with a challenge");
     expect(html).toContain(">Done<");
     expect(html).toContain(">Delete routine<");
     expect(card(render(), "sleep")).not.toContain("Delete routine");
@@ -258,6 +255,7 @@ describe("routines screen: cards", () => {
 });
 
 describe("check-in methods of the edit panel", () => {
+  const buttonCommit = { method: "button", graceMinutes: 15, faultWeight: 1 } as const;
   const lunch = routine({ id: "lunch", kind: "meal" });
   const staleWake = routine({
     commit: { method: "web_activity", graceMinutes: 15, faultWeight: 1 },
@@ -274,9 +272,9 @@ describe("check-in methods of the edit panel", () => {
 
   it.each([
     ["wake", routine(), ["button", "photo_challenge"]],
-    ["sleep", sleep, ["button", "photo_challenge", "web_activity"]],
-    ["lunch", lunch, ["button", "photo_challenge"]],
-    ["c_gym", gym, ["button", "photo_challenge"]],
+    ["sleep", sleep, ["web_activity"]],
+    ["lunch", { ...lunch, commit: buttonCommit }, ["button"]],
+    ["c_gym", { ...gym, commit: buttonCommit }, ["button"]],
   ] as const)("offers the accepted methods of %s in artboard order", (id, r, methods) => {
     expect(checkinMethodsFor(id, r.commit.method)).toEqual(methods);
     for (const [locale, messages] of [
@@ -312,6 +310,22 @@ describe("check-in methods of the edit panel", () => {
     expect(editDraftOf(sleep, "Go to bed").method).toBe("web_activity");
   });
 
+  // Stored before the service refused them (decision MW-749): kept on offer beside the judged one.
+  it.each([
+    ["a meal", "lunch", "photo_challenge", ["button", "photo_challenge"]],
+    ["a user routine", "c_gym", "photo_challenge", ["button", "photo_challenge"]],
+    ["bedtime", "sleep", "button", ["button", "web_activity"]],
+    ["bedtime", "sleep", "photo_challenge", ["photo_challenge", "web_activity"]],
+  ] as const)(
+    "offers the stored method of %s (%s, %s) and the judged one",
+    (_, id, method, all) => {
+      const r = routine({ id, commit: { method, graceMinutes: 15, faultWeight: 1 } });
+      expect(checkinMethodsFor(id, method)).toEqual(all);
+      expect(editDraftOf(r, "Name").method).toBe(method);
+      expect(editRequest(r, "Name", editDraftOf(r, "Name"))).toEqual({});
+    },
+  );
+
   const stored = { method: "web_activity", graceMinutes: 15, faultWeight: 1 } as const;
 
   describe.each([
@@ -323,9 +337,9 @@ describe("check-in methods of the edit panel", () => {
     it.each([
       ["en", en],
       ["vi", vi],
-    ] as const)("is shown selected among three options in %s", (locale, messages) => {
+    ] as const)("is shown selected among two options in %s", (locale, messages) => {
       const html = panel(r, locale);
-      expect(offered(html).map((o) => o[1])).toEqual(["button", "photo_challenge", "web_activity"]);
+      expect(offered(html).map((o) => o[1])).toEqual(["button", "web_activity"]);
       const label = messages["routines.method.web_activity"].replaceAll('"', "&quot;");
       expect(html).toContain(`<option value="web_activity" selected="">${label}<`);
     });
@@ -355,7 +369,7 @@ describe("check-in methods of the edit panel", () => {
 
     it("is gone once the reloaded routine holds the new method", () => {
       const saved = { ...r, commit: { ...r.commit, method: "button" as const } };
-      expect(offered(panel(saved, "en")).map((o) => o[1])).toEqual(["button", "photo_challenge"]);
+      expect(offered(panel(saved, "en")).map((o) => o[1])).toEqual(["button"]);
     });
   });
 });
@@ -575,6 +589,24 @@ describe("writes", () => {
       ["/api/routines/level-changes", "POST", { routineId: "wake", from: "commit", to: "track" }],
       ["/api/routines/level-changes/wake", "DELETE", undefined],
     ]);
+  });
+
+  it("tells the refusal of an unjudged method apart and words it in both locales", async () => {
+    const refusal = async () =>
+      json({ ok: false, error: { code: "schedule.method_not_allowed", message: "no" } }, 400);
+    const doFetch = refusal as never;
+    expect(await updateRoutine("lunch", { time: "12:00" }, doFetch)).toBe("method_not_allowed");
+    expect(await changeLevel("lunch", "track", "commit", doFetch)).toBe("method_not_allowed");
+    for (const [locale, messages] of [
+      ["en", en],
+      ["vi", vi],
+    ] as const) {
+      const key = "routines.error.method_not_allowed";
+      const ui = { errorId: "wake", errorKey: key };
+      const html = card(render({ ui }, locale), "wake");
+      expect(html).toContain(messages[key]);
+      expect(html).not.toContain(messages["routines.error.save"]);
+    }
   });
 
   it("answers false on a refusal and true on the contract answer", async () => {

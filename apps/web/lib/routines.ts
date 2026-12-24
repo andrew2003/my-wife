@@ -35,10 +35,15 @@ const METHOD_RANK: Record<RoutineCheckinMethod, number> = {
   web_activity: 2,
 };
 
+/** The methods the service can judge for a routine (decision MW-749, `isJudgedMethod` there). */
+const isJudgedMethod = (routineId: string, method: RoutineCheckinMethod) =>
+  routineId === "sleep"
+    ? method === "web_activity"
+    : method === "button" || (routineId === "wake" && method === "photo_challenge");
+
 /**
- * The methods the edit panel offers. `web_activity` is for bedtime only (spec 22 section 1).
- * A meal or user routine that already stores it keeps it on offer, so an unrelated save never
- * changes it. Wake-up never offers it: the server refuses it there.
+ * The methods the edit panel offers: the judged ones plus the stored one, so an unrelated save
+ * never changes it. Wake-up never offers `web_activity`, even as a stored value.
  */
 export const checkinMethodsFor = (
   routineId: string,
@@ -47,9 +52,8 @@ export const checkinMethodsFor = (
   RoutineCheckinMethodSchema.options
     .filter(
       (m) =>
-        m !== "web_activity" ||
-        routineId === "sleep" ||
-        (routineId !== "wake" && storedMethod === m),
+        isJudgedMethod(routineId, m) ||
+        (m === storedMethod && !(routineId === "wake" && m === "web_activity")),
     )
     .sort((a, b) => METHOD_RANK[a] - METHOD_RANK[b]);
 
@@ -102,6 +106,8 @@ export interface RoutinesUi {
   busy: boolean;
   /** `add` or a routine id whose last write failed. */
   errorId: string | null;
+  /** Text of that failure; null is the plain save error. Set together with `errorId`. */
+  errorKey: string | null;
 }
 
 export const EMPTY_DRAFT: AddDraft = { name: "", time: "", level: "remind" };
@@ -115,6 +121,7 @@ export const IDLE_UI: RoutinesUi = {
   editConsent: null,
   busy: false,
   errorId: null,
+  errorKey: null,
 };
 
 async function readData<S extends z.ZodType<{ ok: boolean; data?: unknown }>>(
@@ -283,11 +290,16 @@ export const createRoutine = (body: CreateRoutineRequest, doFetch: FetchLike = f
 export const deleteRoutine = (id: string, doFetch: FetchLike = fetch) =>
   write(doFetch, "DELETE", routineUrl(id), DeleteRoutineResponseSchema);
 
-export type SaveOutcome = "changed" | "consent_required" | "failed";
+export type SaveOutcome = "changed" | "consent_required" | "method_not_allowed" | "failed";
 
 const CONSENT_REFUSAL = "schedule.wake_photo_consent_required";
+const METHOD_REFUSAL = "schedule.method_not_allowed";
 
-/** A write that the server may refuse for the missing wake photo consent; told apart. */
+/** The text of a failed write when it has its own, else null for the plain save error. */
+export const saveErrorKey = (outcome: SaveOutcome): string | null =>
+  outcome === "method_not_allowed" ? "routines.error.method_not_allowed" : null;
+
+/** A write that the server may refuse for a reason told apart (consent, check-in method). */
 async function consentGatedWrite(
   doFetch: FetchLike,
   method: "POST" | "PUT",
@@ -305,8 +317,8 @@ async function consentGatedWrite(
     const parsed = schema.safeParse(answer);
     if (res.ok && parsed.success && parsed.data.ok) return "changed";
     const refusal = ApiErrorSchema.safeParse((answer as { error?: unknown } | null)?.error);
-    const required = res.status === 409 && refusal.data?.code === CONSENT_REFUSAL;
-    return required ? "consent_required" : "failed";
+    if (res.status === 409 && refusal.data?.code === CONSENT_REFUSAL) return "consent_required";
+    return refusal.data?.code === METHOD_REFUSAL ? "method_not_allowed" : "failed";
   } catch {
     return "failed";
   }

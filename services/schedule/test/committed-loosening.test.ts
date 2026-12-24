@@ -4,6 +4,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { resolveCommitSettings } from "../src/routine-commit";
 import {
+  createMemoryRoutineDefStore,
   effectiveDef,
   holdLoosening,
   overlayRoutineSettings,
@@ -30,6 +31,7 @@ async function setup(level = "commit", extra: Record<string, unknown> = {}) {
   const wakeSent: string[] = [];
   let clock = local(23, "05:00");
   const commit = (method: string) => ({ method, grace_minutes: 15, fault_weight: 2 });
+  const routineDefStore = createMemoryRoutineDefStore();
   const app = await createApp(config, {
     publish: (e: EventEnvelope) => void events.push(e),
     readSettings: async () => ({
@@ -46,6 +48,7 @@ async function setup(level = "commit", extra: Record<string, unknown> = {}) {
     }),
     now: () => new Date(clock),
     routineStore: createMemoryRoutineStore(),
+    routineDefStore,
     checkinsHeldSince: new Date(0),
     sendPhotoRequest: async () => void wakeSent.push(`photo ${clock}`),
     sendWakeMessage: async (_u, m) =>
@@ -84,6 +87,14 @@ async function setup(level = "commit", extra: Record<string, unknown> = {}) {
       const res = await call("PUT", `/routines/${id}`, payload);
       expect(res.statusCode).toBe(200);
       return res.json().data.routine;
+    },
+    // A bedtime method switched before the service refused that (MW-749).
+    storedSleepMethod: async (method: "button" | "photo_challenge") => {
+      await call("GET", "/routines");
+      const def = routineDefStore.get("u1", "sleep")!;
+      const next = { ...def, commit: { ...def.commit, method } };
+      const weekEnd = new Date(local(30, "00:00"));
+      routineDefStore.put(holdLoosening(def, next, new Date(clock), weekEnd, {}));
     },
     /** Runs the routine and wake jobs at a local time. */
     tick: async (day: number, time: string) => {
@@ -229,18 +240,35 @@ describe("a moved time of a committed routine (#1733)", () => {
 });
 
 describe("switching a committed routine to a method that proves less (#1733)", () => {
-  // [name, edit, faults this week, faults next week]
+  // [name, stored method, faults this week, faults next week]
   it.each([
-    ["bedtime to the button", { method: "button" }, 1, 0],
-    ["bedtime to a photo", { method: "photo_challenge" }, 1, 0],
-    ["a longer bedtime grace", { graceMinutes: 60 }, 1, 0],
-  ])("%s", async (_name, commit, now, next) => {
+    ["bedtime stored as the button", "button", 1, 0],
+    ["bedtime stored as a photo", "photo_challenge", 1, 0],
+  ] as const)("%s", async (_name, method, now, next) => {
     const t = await setup();
-    await t.put("sleep", { commit });
+    await t.storedSleepMethod(method);
     await t.browse(23, "22:56", "23:24");
     expect(t.faults("sleep")).toHaveLength(now);
     await t.browse(30, "22:56", "23:24");
     expect(t.faults("sleep")).toHaveLength(now + next);
+  });
+
+  it("a longer bedtime grace", async () => {
+    const t = await setup();
+    await t.put("sleep", { commit: { graceMinutes: 60 } });
+    await t.browse(23, "22:56", "23:24");
+    expect(t.faults("sleep")).toHaveLength(1);
+    await t.browse(30, "22:56", "23:24");
+    expect(t.faults("sleep")).toHaveLength(1);
+  });
+
+  it("choosing web activity over a stored button applies at once", async () => {
+    const t = await setup("commit", {
+      "routine.commit.sleep": { method: "button", grace_minutes: 15, fault_weight: 2 },
+    });
+    await t.put("sleep", { commit: { method: "web_activity" } });
+    await t.browse(23, "22:56", "23:24");
+    expect(t.faults("sleep")).toHaveLength(1);
   });
 
   it("wake-up from the photo to the button keeps the photo this week", async () => {

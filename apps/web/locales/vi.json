@@ -929,6 +929,7 @@
   "routines.done": "Xong",
   "routines.delete": "Xoá thói quen",
   "routines.error.save": "Không lưu được thay đổi. Vui lòng thử lại.",
+  "routines.error.method_not_allowed": "Chưa thể chấm cách xác nhận này cho thói quen này. Hãy bấm “Sửa” để chọn cách khác rồi thử lại.",
   "routines.weekday.mon": "T2",
   "routines.weekday.tue": "T3",
   "routines.weekday.wed": "T4",

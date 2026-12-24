@@ -30,6 +30,15 @@ const nonNegInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= 0;
 
 /**
+ * True when a committed routine can be judged by `method` (decision MW-749): web activity for
+ * bedtime, a photo or the button for wake-up, the button for every other routine.
+ */
+export const isJudgedMethod = (routineId: string, method: CheckinMethod): boolean =>
+  routineId === "sleep"
+    ? method === "web_activity"
+    : method === "button" || (routineId === "wake" && method === "photo_challenge");
+
+/**
  * Settings of a committed routine (spec 22 section 1). `routine.commit.<routine>` wins when valid;
  * otherwise the global keys are the defaults: `routine.wake_grace_minutes` for the grace of every
  * routine, `fault.weight.wake_late`, `fault.weight.bedtime_missed` and `fault.weight.routine_missed`
