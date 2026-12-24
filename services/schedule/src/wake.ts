@@ -49,6 +49,8 @@ export interface WakeChallenge {
   grade: PhotoGrade | null;
   /** Our delay or our failure took the user's margin: this morning can never count as late. */
   excused?: boolean;
+  /** When we accepted the held photo, on our clock; `receivedAt` is when the user sent it. */
+  acceptedAt?: string;
   /** Released photos whose grade may still arrive. */
   lostPhotos?: LostPhoto[];
   /** A photo came that our side could not check: without a grade the morning stays neutral. */
@@ -448,6 +450,7 @@ export async function receiveWakePhoto(
   }
   c.state = "received";
   c.receivedAt = sentAt.toISOString();
+  c.acceptedAt = deps.plan.now().toISOString();
   delete c.refused;
   deps.store.put(c);
   await deps.plan.publish(
@@ -529,7 +532,8 @@ export async function releaseWakePhoto(
 ): Promise<{ ok: true; released: boolean } | { ok: false; error: "not_found" }> {
   const c = deps.store.get(challengeId);
   if (!c || c.userId !== userId) return { ok: false, error: "not_found" };
-  let lostAt = c.state === "received" ? c.receivedAt : null;
+  const held = c.state === "received";
+  let lostAt = held ? c.receivedAt : null;
   const reported = sentAt && isInWindow(c, sentAt.getTime()) ? sentAt.toISOString() : null;
   if (c.state === "sent" && reported) lostAt = reported;
   const grace = c.graceMinutes ?? (await graceOf(deps, userId));
@@ -545,7 +549,9 @@ export async function releaseWakePhoto(
   const inGrace = isWithinGrace(c.wakeAt, lostAt, grace);
   if (inGrace) c.excused = true;
   const gaveExcuse = !excusedBefore && c.excused === true;
-  c.lostPhotos = [...(c.lostPhotos ?? []), { sentAt: lostAt, gaveExcuse, inGrace }];
+  // With no photo held, a known send time is the same release reported again.
+  if (held || !c.lostPhotos?.some((p) => p.sentAt === lostAt))
+    c.lostPhotos = [...(c.lostPhotos ?? []), { sentAt: lostAt, gaveExcuse, inGrace }];
   c.unchecked = true;
   c.state = "sent";
   c.receivedAt = null;
@@ -592,11 +598,13 @@ export async function refuseWakePhoto(
 
 /**
  * The released photo a grade belongs to: the latest one sent before `ai` made the grade. A grade
- * made after the photo now held was sent belongs to that one.
+ * made after we accepted the photo now held belongs to that one: `ai` gets a photo only after that,
+ * while a resend may be sent before the first one is graded.
  */
 function lostPhotoOf(c: WakeChallenge, gradedAt?: string): LostPhoto | undefined {
   const madeMs = gradedAt ? Date.parse(gradedAt) : Infinity;
-  if (c.state === "received" && (!gradedAt || madeMs >= Date.parse(c.receivedAt as string))) return;
+  const heldSince = Date.parse((c.acceptedAt ?? c.receivedAt) as string);
+  if (c.state === "received" && (!gradedAt || madeMs >= heldSince)) return;
   return c.lostPhotos?.filter((p) => Date.parse(p.sentAt) <= madeMs).at(-1);
 }
 

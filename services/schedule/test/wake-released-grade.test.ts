@@ -17,6 +17,7 @@ async function setup(settings: Record<string, unknown> = {}) {
   let gate: Promise<void> | undefined;
   let failWithdrawal = false;
   let broken = false;
+  let chatDown = false;
   const events: EventEnvelope[] = [];
   const replies: string[] = [];
   const wakeStore = createMemoryWakeStore();
@@ -38,7 +39,10 @@ async function setup(settings: Record<string, unknown> = {}) {
       params: {},
     }),
     sendPhotoRequest: async () => undefined,
-    sendReply: async (_u, m) => void replies.push(m.key),
+    sendReply: async (_u, m) => {
+      if (chatDown) throw new Error("chat down");
+      replies.push(m.key);
+    },
   });
   await app.inject({
     method: "POST",
@@ -86,6 +90,7 @@ async function setup(settings: Record<string, unknown> = {}) {
         open();
       };
     },
+    chatDown: (v: boolean) => (chatDown = v),
     busDown: (v: boolean) => (failWithdrawal = v),
     failSettings: () => {
       broken = true;
@@ -138,6 +143,36 @@ describe("a grade consumed after its photo was released", () => {
       receivedAt: at(3).toISOString(),
     });
     expect(t.challenge().excused).toBeUndefined();
+  });
+
+  it("applies to the released photo when the resend was sent before it was graded", async () => {
+    const t = await setup();
+    await t.job(0);
+    // Two photos sent together; the second is handed over after the first was released.
+    await t.photo(3);
+    await t.lost(4);
+    await t.photo(5, 3);
+    await t.graded(6, "fail", 3.5);
+    expect(t.wakeStore.get(CID)).toMatchObject({ state: "graded", grade: "fail" });
+    expect(t.wakeStore.get(CID)!.excused).toBeUndefined();
+    await t.job(20);
+    expect(t.ofType("routine.late_detected")).toHaveLength(1);
+  });
+
+  it.each([
+    ["the chat failed after the first report", true],
+    ["the first answer was lost", false],
+  ])("takes back the excuse of a release reported twice: %s", async (_name, chatDown) => {
+    const t = await setup();
+    await t.job(0);
+    await t.photo(3);
+    t.chatDown(chatDown);
+    expect((await t.lost(4)).statusCode).toBe(chatDown ? 500 : 200);
+    t.chatDown(false);
+    await t.lost(5, 3);
+    await t.graded(6, "fail", 3);
+    expect(t.wakeStore.get(CID)).toMatchObject({ state: "graded", grade: "fail" });
+    expect(t.wakeStore.get(CID)!.excused).toBeUndefined();
   });
 
   it("keeps the excuse another lost photo earned", async () => {
