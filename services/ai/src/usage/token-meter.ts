@@ -1,5 +1,6 @@
 import { aiEvents, SETTINGS } from "@my-wife/contracts";
 import type { LlmProvider } from "../llm/provider";
+import type { Embedder } from "../memory/embedder";
 import { dayKeyOf, estimateTokens, TokenUsageStore } from "./token-usage";
 
 export interface TokenMeterDeps {
@@ -74,6 +75,26 @@ export class TokenMeter {
 
   async record(userId: string, tokens: number): Promise<void> {
     this.usage.add(userId, await this.today(userId), tokens);
+  }
+
+  /** The same count and cap for embeddings: none are offered to a user over the cap. */
+  meterEmbedder(embedder: Embedder): Embedder {
+    return {
+      forUser: async (userId) => {
+        if (await this.overCap(userId)) return null;
+        const model = await embedder.forUser(userId);
+        return (
+          model && {
+            model: model.model,
+            embed: async (texts) => {
+              const result = await model.embed(texts);
+              await this.record(userId, result.totalTokens ?? estimateTokens(...texts));
+              return result;
+            },
+          }
+        );
+      },
+    };
   }
 
   /**

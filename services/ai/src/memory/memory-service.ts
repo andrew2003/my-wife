@@ -1,6 +1,13 @@
 import { aiEvents } from "@my-wife/contracts";
+import type { Embedder } from "./embedder";
 import type { MemoryRecord, MemoryStore } from "./memory-store";
 import { extractExplicitFact, rememberTriggers } from "./triggers";
+import { rankByWords } from "./word-rank";
+
+/** Summaries embedded in one request beside the message: providers accept 100 texts at once. */
+const EMBED_BACKLOG_PER_CALL = 99;
+/** Longest part of a message that is embedded; embedding models have a small input limit. */
+const MAX_QUERY_CHARS = 8_000;
 
 export interface MemoryServiceOptions {
   store: MemoryStore;
@@ -13,6 +20,9 @@ export interface MemoryServiceOptions {
   /** Service guards on a proposed fact; code decides, the LLM only proposes. */
   maxFactLength: number;
   maxPerTurn: number;
+  /** Semantic retrieval of summaries; without one they are matched by words. */
+  embedder?: Embedder;
+  warn?: (fields: Record<string, unknown>, message: string) => void;
 }
 
 /** Service limits with no setting key yet; defaults are named here, never inside the logic. */
@@ -52,12 +62,56 @@ export class MemoryService {
   }
 
   /**
-   * Conversation summaries, newest first, at most top-k. They are model text, so they have no
-   * fact-level authority: the prompt lists them in a separate informational block.
+   * The conversation summaries that relate most to `query`, at most top-k, the newest among equals.
+   * They are model text, so they have no fact-level authority: the prompt lists them in a separate
+   * informational block.
    */
-  async recallSummaries(userId: string): Promise<string[]> {
+  async recallSummaries(userId: string, query: string): Promise<string[]> {
     const rows = (await this.options.store.list(userId)).filter((r) => r.source === "summary");
-    return rows.slice(0, await this.options.topK(userId)).map((r) => r.fact);
+    const topK = await this.options.topK(userId);
+    // All of them fit, so nothing has to be ranked or sent to be embedded.
+    if (rows.length <= topK) return rows.map((r) => r.fact);
+    const ranked =
+      (await this.rankByMeaning(userId, rows, query)) ?? rankByWords(rows, (r) => r.fact, query);
+    return ranked.slice(0, topK).map((r) => r.fact);
+  }
+
+  /**
+   * Ranks by vector distance, embedding summaries that have no vector yet on the way. Null when
+   * that is not possible: no model, a failed call, or a backlog that one call did not finish.
+   */
+  private async rankByMeaning(
+    userId: string,
+    rows: readonly MemoryRecord[],
+    query: string,
+  ): Promise<MemoryRecord[] | null> {
+    const { embedder, store } = this.options;
+    try {
+      const model = await embedder?.forUser(userId);
+      if (!model || !query.trim()) return null;
+      const known = await store.embedded(userId, model.model);
+      const missing = rows.filter((r) => !known.has(r.id));
+      const batch = missing.slice(0, EMBED_BACKLOG_PER_CALL);
+      const { vectors } = await model.embed([
+        query.slice(0, MAX_QUERY_CHARS),
+        ...batch.map((r) => r.fact),
+      ]);
+      await store.saveEmbeddings(
+        userId,
+        model.model,
+        batch.map((r, i) => ({ memoryId: r.id, vector: vectors[i + 1]! })),
+      );
+      if (missing.length > batch.length) return null;
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const nearest = await store.nearest(userId, model.model, vectors[0]!);
+      return nearest.flatMap((id) => byId.get(id) ?? []);
+    } catch (error) {
+      this.options.warn?.(
+        { errorName: error instanceof Error ? error.name : "unknown" },
+        "semantic recall failed",
+      );
+      return null;
+    }
   }
 
   /** Confirmed facts for the memory editor, newest first. */
