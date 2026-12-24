@@ -227,3 +227,36 @@ describe("the photo download cap", () => {
     ).rejects.toBeInstanceOf(PhotoTooLargeError);
   });
 });
+
+describe("ai stays busy with a photo it would have to downscale", () => {
+  const BUSY_TOO_LARGE = { key: "routine.wake_photo_too_large_busy", params: {} };
+  /** Over 10 MiB as base64, the size from which ai holds a photo alone. */
+  const big = () => photo({ bytes: new Uint8Array(8 * 1024 * 1024) });
+
+  it("never releases it as lost, which would excuse the morning", async () => {
+    vi.useFakeTimers();
+    const s = services(busy);
+    const outcome = handler()(big());
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(outcome).resolves.toEqual(BUSY_TOO_LARGE);
+    expect(s.paths()).toEqual(["/wake/photos", "ai", "ai", "ai", "/wake/photos/refused"]);
+    expect(s.calls.at(-1)!.body).toEqual({
+      challengeId: CID,
+      reason: "photo_too_large",
+      sentAt: SENT,
+    });
+  });
+
+  it("is graded when a retry gets through", async () => {
+    vi.useFakeTimers();
+    const s = services(busy, done);
+    const outcome = handler()(big());
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(outcome).resolves.toBeUndefined();
+    expect(s.paths()).toEqual(["/wake/photos", "ai", "ai"]);
+  });
+
+  it.each(["en", "vi"] as const)("asks for a smaller photo in %s", (locale) => {
+    expect(renderMessage(BUSY_TOO_LARGE, locale)).not.toContain("routine.");
+  });
+});

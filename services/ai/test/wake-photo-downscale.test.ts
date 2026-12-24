@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import sharp, { type Sharp } from "sharp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { createApp } from "../src/index";
 import { ProviderVisionModel } from "../src/wake";
@@ -15,9 +15,10 @@ const MIB = 1024 * 1024;
 const PROVIDER_MAX_BASE64 = 10 * MIB;
 const NOTIFY_MAX_BYTES = 10 * MIB;
 
-async function setup(grade = "pass") {
+async function setup(grade = "pass", loadSharp?: () => Promise<typeof sharp>) {
   const sent: string[] = [];
   const vision = new ProviderVisionModel({
+    ...(loadSharp ? { loadSharp } : {}),
     resolveKey: async () => ({ provider: "anthropic", apiKey: "test-key", model: "m" }) as never,
     listModels: async () => ["claude-sonnet-5"],
     fetchFn: (async (_url: string, init: RequestInit) => {
@@ -55,7 +56,8 @@ async function setup(grade = "pass") {
     };
     return body.messages[0]!.content.find((part) => part.source)!.source!;
   };
-  return { send, sent, sentImage };
+  const warn = vi.spyOn(app.log, "warn");
+  return { send, sent, sentImage, warn };
 }
 
 /** Noise does not compress, so the file size follows the pixel count. */
@@ -128,5 +130,99 @@ describe("a photo over the provider's limit that cannot be downscaled", () => {
     expect(res.statusCode).toBe(413);
     expect(res.json()).toEqual({ ok: false, error: "photo_too_large" });
     expect(sent).toEqual([]);
+  });
+});
+
+/** The library, failing with `message` at the last step of the pipeline. */
+function failingSharp(message: string): typeof sharp {
+  const pipeline = {
+    metadata: async () => ({ format: "jpeg", width: 100, height: 100 }),
+    autoOrient: () => pipeline,
+    resize: () => pipeline,
+    flatten: () => pipeline,
+    jpeg: () => pipeline,
+    timeout: () => pipeline,
+    toBuffer: async () => {
+      throw new Error(message);
+    },
+  };
+  return Object.assign(() => pipeline, {
+    cache: () => {},
+    concurrency: () => {},
+  }) as unknown as typeof sharp;
+}
+
+const oversize = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(8 * MIB)]);
+
+describe("a downscale that fails for a reason on our side", () => {
+  it("is a grading failure and logs downscale_unavailable", async () => {
+    const { send, sent, warn } = await setup("pass", async () => {
+      throw new Error("Could not load the sharp module");
+    });
+    const res = await send(oversize);
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toEqual({ ok: false, error: "grading_failed" });
+    expect(sent).toEqual([]);
+    expect(warn.mock.calls).toEqual([
+      [{ challengeId: expect.any(String), code: "downscale_unavailable" }, expect.any(String)],
+    ]);
+  });
+});
+
+describe("a downscale that the photo itself can make fail", () => {
+  // Never a grading failure, which would excuse the morning.
+  it.each([
+    ["downscale_timeout", "timeout: 40% complete"],
+    ["downscale_out_of_memory", "out of memory --- size == 9MB"],
+    ["downscale_out_of_memory", "Insufficient memory (case 4)"],
+  ])("is refused as too large and logs %s", async (code, message) => {
+    const { send, sent, warn } = await setup("pass", async () => failingSharp(message));
+    const res = await send(oversize);
+    expect(res.statusCode).toBe(413);
+    expect(res.json()).toEqual({ ok: false, error: "photo_too_large" });
+    expect(sent).toEqual([]);
+    expect(warn.mock.calls).toEqual([
+      [{ challengeId: expect.any(String), code }, expect.any(String)],
+    ]);
+  });
+  it("logs nothing but the fixed code", async () => {
+    const { send, warn } = await setup("pass", async () => failingSharp("out of memory: secret"));
+    await send(oversize);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret");
+  });
+
+  it("does not stop the next downscale", async () => {
+    let calls = 0;
+    const { send } = await setup("pass", async () =>
+      calls++ === 0 ? failingSharp("timeout: 40% complete") : sharp,
+    );
+    const image = padded(await flat(3000, 2000).jpeg().toBuffer());
+    expect((await send(image)).statusCode).toBe(413);
+    expect((await send(image)).statusCode).toBe(200);
+  });
+});
+
+describe("memory of a downscale while other uploads are held", () => {
+  it("collects the finished uploads before the decode", async () => {
+    const steps: string[] = [];
+    const { send } = await setup(
+      "pass",
+      async () =>
+        Object.assign(
+          (...args: Parameters<typeof sharp>) => {
+            steps.push("decode");
+            return sharp(...args);
+          },
+          { cache: sharp.cache, concurrency: sharp.concurrency },
+        ) as typeof sharp,
+    );
+    const image = padded(await flat(3000, 2000).jpeg().toBuffer());
+    vi.stubGlobal("gc", () => steps.push("collect"));
+    try {
+      expect((await send(image)).statusCode).toBe(200);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(steps).toEqual(["collect", "decode"]);
   });
 });

@@ -1,8 +1,10 @@
+import { EventEmitter } from "node:events";
 import { request } from "node:http";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { createApp } from "../src/index";
 import type { EvidenceReadModel } from "../src/evidence";
+import { createUploadBudget } from "../src/upload-budget";
 import { FakeVisionModel, type VisionModel } from "../src/wake";
 
 const config = loadConfig({
@@ -198,7 +200,8 @@ describe("memory budget shared by evidence reads and wake photos", () => {
 
   it("counts a wake photo being graded against the room of reads", async () => {
     const { app, id, reading, grading } = await setup(100, 3);
-    const first = photo(app, id, large);
+    // The largest photo that is never downscaled; a larger one is held alone (below).
+    const first = photo(app, id, base64(7 * MIB));
     await grading.running;
     // The photo takes one of the 4 places: 3 reads fit beside it and a fourth does not.
     const others = await holdReads(app, reading, 3);
@@ -264,5 +267,108 @@ describe("memory budget shared by evidence reads and wake photos", () => {
     await pause(50);
     expect((await read(app, large)).statusCode).toBe(200);
     await app.close();
+  });
+});
+
+describe("a wake photo that may have to be downscaled", () => {
+  /** Over the largest image a provider takes as it is (10 MiB of base64), so it may be decoded. */
+  const oversize = base64(8 * MIB);
+
+  it("waits while another upload is held, and is graded after it", async () => {
+    const { app, id, reading, grading } = await setup(100);
+    grading.release();
+    const held = read(app, small);
+    await reading.running;
+    const refused = await photo(app, id, oversize);
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json()).toEqual(BUSY);
+    reading.release();
+    await held;
+    expect((await photo(app, id, oversize)).statusCode).toBe(200);
+  });
+
+  it("is let in as soon as the upload before it ends", async () => {
+    const { app, id, reading, grading } = await setup();
+    grading.release();
+    const held = read(app, large);
+    await reading.running;
+    const waiting = photo(app, id, oversize);
+    await pause(100);
+    reading.release();
+    expect((await held).statusCode).toBe(200);
+    expect((await waiting).statusCode).toBe(200);
+  });
+
+  it("holds other uploads back while it is graded", async () => {
+    const { app, id, reading, grading } = await setup(100);
+    reading.release();
+    const graded = photo(app, id, oversize);
+    await grading.running;
+    const refused = await read(app, small);
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json()).toEqual(BUSY);
+    grading.release();
+    expect((await graded).statusCode).toBe(200);
+    expect((await read(app, small)).statusCode).toBe(200);
+  });
+
+  it("is not overtaken by uploads that arrive while it waits", async () => {
+    const { app, id, reading, grading } = await setup();
+    const held = read(app, small);
+    await reading.running;
+    const waiting = photo(app, id, oversize);
+    await pause(50);
+    let later = false;
+    const after = read(app, small).then((res) => {
+      later = true;
+      return res;
+    });
+    await pause(50);
+    expect(later).toBe(false);
+    reading.release();
+    await grading.running;
+    await pause(50);
+    expect(later).toBe(false);
+    grading.release();
+    for (const res of await Promise.all([held, waiting, after])) expect(res.statusCode).toBe(200);
+  });
+});
+
+describe("the upload budget around a photo held alone", () => {
+  const collect = undefined;
+  /** One request up to its handler, as far as the budget sees it. */
+  function upload(budget: ReturnType<typeof createUploadBudget>, bytes: number, waitMs = 50) {
+    const route = budget.route({ maxWaitMs: waitMs, tooLarge: "x", aloneAbove: MIB });
+    const raw = Object.assign(new EventEmitter(), { destroyed: false });
+    const req = { headers: { "content-length": String(bytes) } } as never;
+    let refused = false;
+    const reply = {
+      raw,
+      code: () => reply,
+      header: () => reply,
+      send: () => (refused = true),
+    };
+    const admitted = route.onRequest(req, reply as never).then(() => !refused);
+    return { req, raw, admitted };
+  }
+
+  it("lets the uploads behind it in when it stops waiting", async () => {
+    const budget = createUploadBudget(collect);
+    expect(await upload(budget, 100).admitted).toBe(true);
+    const alone = upload(budget, 2 * MIB, 20);
+    const behind = upload(budget, 100, 500);
+    expect(await alone.admitted).toBe(false);
+    expect(await behind.admitted).toBe(true);
+  });
+
+  it("stays alone when another alone upload, taken back after a close, ends", async () => {
+    const budget = createUploadBudget(collect);
+    const first = upload(budget, 2 * MIB);
+    await first.admitted;
+    // Closed before its handler ran: the room is given back, and taken again by the handler.
+    first.raw.emit("close");
+    await upload(budget, 2 * MIB).admitted;
+    budget.start(first.req).release();
+    expect(await upload(budget, 100).admitted).toBe(false);
   });
 });

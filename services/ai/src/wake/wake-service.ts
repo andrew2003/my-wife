@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { SETTINGS, type PhotoGrade } from "@my-wife/contracts";
 import { encryptBytes, type Keyring } from "../keys/secrets-crypto";
+import { DownscaleError } from "./downscale-photo";
 import type { ChallengeStore, WakeChallenge } from "./challenge-store";
 import type { FailedPhotoStore } from "./failed-photo-store";
 import type { VisionModel } from "./vision";
@@ -207,7 +208,8 @@ export class WakeService {
         });
       } catch (error) {
         // The error text could carry request data; log only the fact.
-        this.o.warn?.({ challengeId }, "wake photo grading failed");
+        const code = error instanceof DownscaleError ? { code: error.code } : {};
+        this.o.warn?.({ challengeId, ...code }, "wake photo grading failed");
         const reason = (error as { reason?: unknown } | null)?.reason;
         if (reason === "photo_too_large") throw new WakeError(reason);
         // The user's key being refused is theirs to fix, not a failure of the provider.

@@ -23,7 +23,7 @@ Bounds (transport limits, not settings):
 | libvips threads and cache | 1 thread, no cache |
 | Time per decode | 3 seconds |
 
-A photo outside the bounds, corrupt, or still over the limit is answered `photo_too_large` as before. The penalty rule for it and the 10 MiB stop of `notify` do not change.
+A photo outside the bounds, corrupt, or still over the limit is answered `photo_too_large` as before. A failure of ours is not (see the amendment below). The penalty rule for it and the 10 MiB stop of `notify` do not change.
 
 ## Cost
 
@@ -40,4 +40,23 @@ No run was stopped for memory, and each took under 0.5 seconds. `sharp` adds abo
 
 ## Consequences
 
-The measurements are of one upload at a time. The upload budget (`upload-budget.ts`) still lets evidence files of up to about 30 MiB be held while a wake photo is decoded; with a progressive 13 MP photo that would leave little of the 256 MB. That combination was not measured.
+The measurements above are of one upload at a time. Uploads held beside a decode are covered by the amendment below.
+
+## Amendment 2026-12-25 (#1708)
+
+With 20 MiB of kept failing photos, three evidence files of 10 MiB held and a progressive 13 MP photo of 9.9 MiB, the container was OOM-killed. Two changes:
+
+1. A wake photo body over 10 MiB, the only kind that may be downscaled, is held with no other upload: it waits for the others to end (8 s, then 503 `busy`), and other uploads wait while it is received, decoded and graded.
+2. `ai` collects garbage right before the decode, which frees what is left of the request body and of finished uploads.
+
+Each is needed: without the first, the container was still OOM-killed when evidence files arrived during the decode.
+
+Uploads that arrive while such a photo waits do not overtake it. If it is still answered `busy` after the retries of `notify`, `notify` reports it as `photo_too_large`, so it excuses nothing.
+
+Only a failure to load the library is answered 502 `grading_failed` (`downscale_unavailable`). A decode that times out or runs out of memory can be caused by the photo, so it is answered `photo_too_large`. All three log their fixed code (`downscale_timeout`, `downscale_out_of_memory`, `downscale_unavailable`). Timeout and memory errors are recognised by the wording of sharp and libvips, for the log only.
+
+An upload held alone keeps the others out until its grading ends (up to about 20 s), longer than an evidence read waits (15 s), so such a read can be answered `busy`.
+
+Measured in `node:22-alpine` with `--memory=256m`, 2 CPUs and the production Node flags, running `createApp` with a fake provider (no NATS or database). Kept store full, three 10 MiB evidence reads held before the photo or arriving 0 to 700 ms after it. Highest non-reclaimable memory (anon, shmem, socket and kernel, sampled every 5 ms): 216 MiB. The cgroup peak, which includes file cache, reached 256 MiB in some runs without a kill.
+
+Not measured: real chat or provider traffic, other work of the service (chat, template reads) at the same moment, and photos with real content at 13 MP.

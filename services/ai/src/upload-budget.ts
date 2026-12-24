@@ -44,6 +44,8 @@ interface Reservation {
   /** A large body that is not decoded yet. */
   reading: boolean;
   held: boolean;
+  /** Held only while nothing else is, and keeps everything else out. */
+  alone: boolean;
   /** Set once the handler runs: from then on only the handler gives the room back. */
   started: boolean;
 }
@@ -72,22 +74,34 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
   let inFlightBytes = 0;
   let wakeBytes = 0;
   let largeReading = false;
+  let heldCount = 0;
+  /** More than one only when a handler takes back the room of a body already in memory. */
+  let heldAlone = 0;
   const waiting = new Set<Waiter>();
   const reservations = new WeakMap<FastifyRequest, Reservation>();
 
   const fits = (r: Reservation) =>
+    heldAlone === 0 &&
+    !(r.alone && heldCount > 0) &&
     inFlightBytes + r.bytes <= HELD_LIMIT &&
     (!r.wake || wakeBytes + r.bytes <= WAKE_PHOTO_HELD_LIMIT) &&
     !(r.reading && largeReading);
   const hold = (r: Reservation) => {
     r.held = true;
+    heldCount += 1;
+    if (r.alone) heldAlone += 1;
     inFlightBytes += r.bytes;
     if (r.wake) wakeBytes += r.bytes;
     if (r.reading) largeReading = true;
   };
+  /** An upload to be held alone must not be overtaken, or it would never find the budget empty. */
+  const aloneWaiting = () => [...waiting].some((w) => w.reservation.alone);
   const admitWaiting = () => {
     for (const waiter of waiting) {
-      if (!fits(waiter.reservation)) continue;
+      if (!fits(waiter.reservation)) {
+        if (waiter.reservation.alone) break;
+        continue;
+      }
       waiting.delete(waiter);
       waiter.admit();
     }
@@ -101,6 +115,8 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
   const release = (r: Reservation) => {
     if (!r.held) return;
     r.held = false;
+    heldCount -= 1;
+    if (r.alone) heldAlone -= 1;
     inFlightBytes -= r.bytes;
     if (r.wake) wakeBytes -= r.bytes;
     if (r.reading) largeReading = false;
@@ -108,7 +124,7 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
   };
   /** True once the room is held; false when none came in time or the caller went away. */
   const room = (r: Reservation, reply: FastifyReply, maxWaitMs: number): Promise<boolean> => {
-    if (fits(r)) {
+    if (fits(r) && !aloneWaiting()) {
       hold(r);
       return Promise.resolve(true);
     }
@@ -118,6 +134,8 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
         reply.raw.off("close", giveUp);
         waiting.delete(waiter);
         resolve(admitted);
+        // Those waiting behind it need not wait for another upload to end.
+        if (!admitted && r.alone) admitWaiting();
       };
       const giveUp = () => settle(false);
       const waiter: Waiter = {
@@ -139,11 +157,17 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
       maxWaitMs,
       tooLarge,
       wake = false,
+      aloneAbove = Infinity,
     }: {
       maxWaitMs: number;
       tooLarge: string;
       /** Wake photos have their own, smaller share. */
       wake?: boolean;
+      /**
+       * A body over this size may need a decode that takes most of the container's memory
+       * (ADR 0157), so it is held with no other upload.
+       */
+      aloneAbove?: number;
     }) {
       return {
         bodyLimit: UPLOAD_BODY_LIMIT,
@@ -153,7 +177,14 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
           // Over the route limit nothing is kept: the body is refused with 413.
           if (bytes > UPLOAD_BODY_LIMIT || reply.raw.destroyed) return;
           const large = bytes >= LARGE_FROM_BYTES;
-          const reservation = { bytes, wake, reading: large, held: false, started: false };
+          const reservation = {
+            bytes,
+            wake,
+            reading: large,
+            alone: bytes > aloneAbove,
+            held: false,
+            started: false,
+          };
           if (!(await room(reservation, reply, maxWaitMs)))
             return reply
               .code(503)

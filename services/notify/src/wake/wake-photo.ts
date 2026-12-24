@@ -74,7 +74,8 @@ export class AiExpiredError extends Error {
 
 /** The photo file is larger than ai, or the user's model, takes: the same file fails again. */
 export class AiPhotoTooLargeError extends Error {
-  constructor() {
+  /** `busy`: ai had no room for a file of this size; it was not judged. */
+  constructor(readonly busy = false) {
     super("the photo is too large to grade");
   }
 }
@@ -104,6 +105,17 @@ const REFUSAL_MESSAGES: Record<AiRefusal, MessageRef> = {
 };
 
 const TOO_LARGE_MESSAGE: MessageRef = { key: "routine.wake_photo_too_large", params: {} };
+
+const TOO_LARGE_BUSY_MESSAGE: MessageRef = {
+  key: "routine.wake_photo_too_large_busy",
+  params: {},
+};
+
+/**
+ * A photo longer than this as base64 is one ai may have to downscale, and holds with no other
+ * upload: over 10 MiB of request body, less the JSON around the photo. Transport, not a setting.
+ */
+const AI_HELD_ALONE_FROM_BASE64 = 10 * 1024 * 1024 - 1024;
 
 /**
  * Waits before asking a busy ai again (transport, not a setting). Short, because the user waits for
@@ -161,7 +173,8 @@ export type DetachGrading = (grading: Promise<MessageRef | undefined>) => boolea
  * time is not waited for again, so queued photos do not each repeat the wait (#1695).
  *
  * An oversize photo is not lost by us: schedule takes it back without excusing anything, and the
- * returned message asks for a smaller one (#1697).
+ * returned message asks for a smaller one (#1697). The same goes for a photo large enough to be
+ * held alone by ai that stays busy: anyone can make ai busy, so that must excuse nothing (#1708).
  *
  * Otherwise the photo is released only when our side lost it. When ai refuses it for a reason of the user,
  * schedule is told it was refused and the returned message says why. An error means the photo did not get through; unless it is a
@@ -281,9 +294,9 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
     }
     await gradeApplied(userId, challengeId);
     // Never reported as lost, which would excuse the morning: the same file fails again.
-    const tooLarge = async () => {
+    const tooLarge = async (message = TOO_LARGE_MESSAGE) => {
       await report(challengeId, { ...lost, refusal: "photo_too_large" });
-      return TOO_LARGE_MESSAGE;
+      return message;
     };
     let verdict: { accepted: boolean; challengeKey: string } | null;
     try {
@@ -329,7 +342,8 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
         await report(challengeId, { ...lost, refusal: "limit_reached" });
         return { key: "routine.wake_photo_expired", params: {} };
       }
-      if (error instanceof AiPhotoTooLargeError) return tooLarge();
+      if (error instanceof AiPhotoTooLargeError)
+        return tooLarge(error.busy ? TOO_LARGE_BUSY_MESSAGE : TOO_LARGE_MESSAGE);
       const outcome = await report(challengeId, lost);
       throw outcome === "told" || outcome === "unchanged" ? new UserToldError(error) : error;
     }
@@ -471,6 +485,9 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
               await new Promise((resolve) => setTimeout(resolve, wait));
               continue;
             }
+            const heldAlone = request.imageBase64.length > AI_HELD_ALONE_FROM_BASE64;
+            if (status === 503 && code === "busy" && heldAlone)
+              throw new AiPhotoTooLargeError(true);
             if (status === 410 && code === "expired") throw new AiExpiredError();
             if (status === 413 && code === "photo_too_large") throw new AiPhotoTooLargeError();
             const reason = refusalOf(error);
