@@ -146,6 +146,21 @@ export const FILE_ADAPTERS: Partial<Record<LlmProvider, Adapter>> = {
   },
 };
 
+/**
+ * Google answers a key it does not accept with 400, which it also uses for a bad request. Only the
+ * `ErrorInfo` reason in the body tells them apart.
+ */
+async function isGoogleInvalidKey(res: Response): Promise<boolean> {
+  const body = (await res.json().catch(() => null)) as {
+    error?: { details?: unknown };
+  } | null;
+  const details = body?.error?.details;
+  return (
+    Array.isArray(details) &&
+    details.some((d) => (d as { reason?: unknown } | null)?.reason === "API_KEY_INVALID")
+  );
+}
+
 /** A time without an offset would be read in the server's zone, so it is no time at all. */
 const zoned = (v: unknown) =>
   typeof v === "string" && /T.*(Z|[+-]\d{2}:?\d{2})$/.test(v) ? v : null;
@@ -201,10 +216,14 @@ export class ProviderEvidenceReadModel implements EvidenceReadModel {
     });
     if (res.status === 401 || res.status === 403)
       throw new EvidenceKeyUnusableError(`provider_status_${res.status}`);
+    if (res.status === 400 && key.provider === "google" && (await isGoogleInvalidKey(res)))
+      throw new EvidenceKeyUnusableError("provider_key_invalid");
     if (!res.ok) throw new Error(`provider_status_${res.status}`);
     const reply = (await res.json()) as Reply;
     const text = adapter.text(reply);
     input.onUsage?.(usageTokens(reply) ?? estimateTokens(system, userText, String(text ?? "")));
-    return typeof text === "string" ? factsFrom(text) : null;
+    // No model text means nothing was read, which says nothing about the file.
+    if (typeof text !== "string" || text.trim() === "") throw new Error("reply_empty");
+    return factsFrom(text);
   }
 }

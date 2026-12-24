@@ -83,6 +83,8 @@ export class EvidenceReadService {
         // The error text could carry file content; log only the code.
         const code = failureCode(error);
         this.o.warn?.({ faultType, code }, "evidence reading failed");
+        // A call that answered with nothing still used tokens.
+        if (tokens > 0) await this.o.recordUsage?.(userId, tokens);
         throw new EvidenceReadError(code);
       }
       await this.o.recordUsage?.(userId, tokens);

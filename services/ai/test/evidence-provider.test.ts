@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { createApp } from "../src/index";
-import { createEvidenceProductionDeps, ProviderEvidenceReadModel } from "../src/evidence";
+import {
+  createEvidenceProductionDeps,
+  EvidenceReadService,
+  ProviderEvidenceReadModel,
+} from "../src/evidence";
 
 const config = loadConfig({
   SESSION_SECRET: "x".repeat(32),
@@ -131,8 +135,36 @@ describe("ProviderEvidenceReadModel", () => {
   });
 });
 
+// The provider bills a call that returned nothing, so it counts towards the daily cap.
+it("counts the tokens of a call that answered with no text", async () => {
+  const used: number[] = [];
+  const service = new EvidenceReadService({
+    model: new ProviderEvidenceReadModel({
+      resolveKey: async () => ({ provider: "anthropic", model: "claude-sonnet-5", apiKey: "k" }),
+      listModels: async () => [],
+      readSettings: async () => ({}),
+      fetchFn: (async () =>
+        json(200, { content: [], usage: { input_tokens: 900, output_tokens: 4 } })) as typeof fetch,
+    }),
+    hasConsent: async () => true,
+    recordUsage: async (_user, tokens) => void used.push(tokens),
+  });
+  await expect(service.read("u1", Buffer.from(PNG), "image/png", "late_start")).rejects.toThrow(
+    "reading_failed",
+  );
+  expect(used).toEqual([904]);
+});
+
 describe("the deployed evidence route", () => {
-  type Failure = { key?: boolean; provider?: number; models?: string[]; timeout?: boolean };
+  type Failure = {
+    key?: boolean;
+    apiKey?: string;
+    provider?: number;
+    /** The provider's answer in place of a good reading. */
+    body?: unknown;
+    models?: string[];
+    timeout?: boolean;
+  };
   async function deployed(granted: boolean | "down", failure: Failure = {}) {
     const sent: string[] = [];
     const fetchFn = (async (url: string, init?: RequestInit) => {
@@ -144,7 +176,8 @@ describe("the deployed evidence route", () => {
       }
       // What `AbortSignal.timeout` rejects a fetch with.
       if (failure.timeout) throw new DOMException("aborted due to timeout", "TimeoutError");
-      return json(failure.provider ?? 200, reply("anthropic", JSON.stringify(FACTS)));
+      const good = reply("anthropic", JSON.stringify(FACTS));
+      return json(failure.provider ?? 200, "body" in failure ? failure.body : good);
     }) as typeof fetch;
     const app = await createApp(config, {
       readSettings: async () => ({}),
@@ -157,7 +190,8 @@ describe("the deployed evidence route", () => {
         fetchFn,
       }),
     });
-    if (failure.key !== false) await app.llmKeys.save("u1", { apiKey: "sk-ant-test" });
+    if (failure.key !== false)
+      await app.llmKeys.save("u1", { apiKey: failure.apiKey ?? "sk-ant-test" });
     const read = (user = "u1") =>
       app.inject({
         method: "POST",
@@ -209,6 +243,59 @@ describe("the deployed evidence route", () => {
     const res = await t.read();
     expect(res.statusCode).toBe(status);
     expect(res.json()).toEqual({ ok: false, error });
+  });
+
+  // Google's error shape: the status alone does not tell a bad key from a bad request.
+  const googleError = (reason?: string) => ({
+    error: {
+      code: 400,
+      message: "API key not valid. Please pass a valid API key.",
+      status: "INVALID_ARGUMENT",
+      details: reason && [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          reason,
+          domain: "googleapis.com",
+          metadata: { service: "generativelanguage.googleapis.com" },
+        },
+        { "@type": "type.googleapis.com/google.rpc.LocalizedMessage", locale: "en-US" },
+      ],
+    },
+  });
+  const google = { apiKey: "AIza-test-key", models: ["gemini-2.5-pro"] };
+
+  it.each([
+    { name: "an invalid key", body: googleError("API_KEY_INVALID"), error: "key_unusable" },
+    { name: "another reason", body: googleError("SOMETHING_ELSE"), error: "reading_failed" },
+    { name: "no reason", body: googleError(), error: "reading_failed" },
+    { name: "no error object", body: null, error: "reading_failed" },
+  ])("tells a Google 400 with $name apart", async ({ body, error }) => {
+    const t = await deployed(true, { ...google, provider: 400, body });
+    const res = await t.read();
+    expect(res.statusCode).toBe(error === "key_unusable" ? 409 : 502);
+    expect(res.json()).toEqual({ ok: false, error });
+  });
+
+  it.each([
+    { name: "no Google candidate", ...google, body: {} },
+    {
+      name: "a Google candidate without parts",
+      ...google,
+      body: { candidates: [{ finishReason: "MAX_TOKENS" }] },
+    },
+    { name: "an empty Anthropic reply", body: { content: [] } },
+    { name: "blank text", body: reply("anthropic", " \n") },
+    {
+      name: "a null OpenAI content",
+      apiKey: "sk-test-openai",
+      models: ["gpt-4o"],
+      body: { choices: [{ message: { content: null } }] },
+    },
+  ])("reports a failed read, not an unreadable file, on $name", async ({ name: _, ...answer }) => {
+    const t = await deployed(true, answer);
+    const res = await t.read();
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toEqual({ ok: false, error: "reading_failed" });
   });
 
   it("accepts a file of the largest evidence size", async () => {
