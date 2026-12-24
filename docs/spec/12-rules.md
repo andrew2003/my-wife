@@ -132,7 +132,7 @@ There is no separate appeal with its own window. The only way to contest a fault
 
 Published: `fault.opened`, `fault.recorded`, `fault.under_review`, `fault.final` (with outcome), `penalty.issued`, `penalty.suspended`, `penalty.due`, `penalty.paid`, `penalty.unpaid`, `penalty.cap_carried`, `trial.started`, `trial.ended`, `trial.settled`, `contract.signed`, `rule.changed` (with `effective_from`), `reward.unlocked`.
 
-Consumed: `overspend.detected`, `fault.detected`, `reason.given`, `evidence.submitted`, `routine.late_detected`, `txn.recorded` (penalty payments and withdrawals), `penalty_savings.withdrawal_detected`, `incident.declared`, `special_mode.started`, `week.closed`, `cycle.opened`.
+Consumed: `overspend.detected`, `fault.detected`, `reason.given`, `evidence.submitted`, `routine.late_detected`, `routine.late_withdrawn` (ADR 0153), `txn.recorded` (penalty payments and withdrawals), `penalty_savings.withdrawal_detected`, `incident.declared`, `special_mode.started`, `week.closed`, `cycle.opened`.
 
 ## 9. Acceptance
 

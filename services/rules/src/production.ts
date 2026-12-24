@@ -51,6 +51,7 @@ export function createProductionDeps(opts: {
       incidentDrainTarget(prefix),
       specialModeDrainTarget(prefix),
     ]),
+    withdrawalsConsumedUpTo: createDrainCheck(nats, [routineDrainTarget(prefix)]),
     ...createBudgetReaders({
       budgetUrl: () => budgetUrl,
       warn,

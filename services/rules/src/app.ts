@@ -158,6 +158,8 @@ export type RulesDeps = ServiceDeps & {
   reasonsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
   /** The same for the events that waive faults (incidents and special modes) alone. */
   waiversConsumedUpTo?: (upTo: Date) => Promise<boolean>;
+  /** Whether the routine events, which may take a fault back, are read up to a time. */
+  withdrawalsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
   /** Fault settings in force at the given time (identity `GET /settings`); registry defaults when absent. */
   readFaultSettings?: (userId: string, at: Date) => Promise<FaultSettings>;
   /** Asks for the reason of a routine fault through `notify`; without it none is ever silent. */
@@ -352,6 +354,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
       ),
     reasonsConsumedUpTo: deps.reasonsConsumedUpTo,
     waiversConsumedUpTo: deps.waiversConsumedUpTo,
+    withdrawalsConsumedUpTo: deps.withdrawalsConsumedUpTo,
     weekCloseOf: deps.readWeekCalendar
       ? async (userId, at) => userWeekOf(at, await deps.readWeekCalendar!(userId)).to
       : undefined,
@@ -553,6 +556,26 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
     }
     const now = (deps.now ?? (() => new Date()))();
     return { ok: true, data: await faults.onRoutineLate(parsed.data as EventEnvelope, now) };
+  });
+
+  /** Internal entry for the bus bridge: `routine.late_withdrawn` takes a routine fault back. */
+  app.post("/events/routine-withdrawn", async (req, reply) => {
+    const parsed = parseEvent(req.body);
+    const p = parsed.success
+      ? (parsed.data.payload as EventPayload<"routine.late_withdrawn">)
+      : null;
+    // `routine_missed` is named by the id of its report, which a withdrawal does not carry.
+    if (
+      !parsed.success ||
+      parsed.data.type !== "routine.late_withdrawn" ||
+      !p ||
+      p.faultType === "routine_missed" ||
+      !isRoutineFault(p)
+    ) {
+      return reply.code(400).send({ ok: false, error: { code: "rules.invalid_event" } });
+    }
+    const now = (deps.now ?? (() => new Date()))();
+    return { ok: true, data: await faults.onRoutineWithdrawn(parsed.data as EventEnvelope, now) };
   });
 
   /** Internal entry for the bus bridge: `reason.given` from a monitor ticket scores its fault. */

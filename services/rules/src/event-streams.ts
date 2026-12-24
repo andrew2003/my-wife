@@ -34,12 +34,14 @@ export const EVENT_ROUTES: Record<string, readonly string[]> = {
   "cycle.closed": ["/events/cycle-closed"],
   "receipt.parsed": ["/events/receipt-parsed"],
   "routine.late_detected": ["/events/routine-late"],
+  "routine.late_withdrawn": ["/events/routine-withdrawn"],
   "special_mode.started": ["/events/special-mode"],
 };
 
 /**
  * One durable consumer per kind of event (all incident events share one, so an `ended` never
- * overtakes its `declared`), so a slow kind never holds another back. `filter` is the part of
+ * overtakes its `declared`), so a slow kind never holds another back. Entries with the same
+ * durable are one consumer: a routine report and its withdrawal are read in order. `filter` is the part of
  * the subject after the prefix.
  */
 export const CONSUMER_GROUPS = [
@@ -51,6 +53,7 @@ export const CONSUMER_GROUPS = [
   { durable: "rules-cycle", filter: "cycle.opened" },
   { durable: "rules-cycle-closed", filter: "cycle.closed" },
   { durable: "rules-routine", filter: "routine.late_detected" },
+  { durable: "rules-routine", filter: "routine.late_withdrawn" },
   { durable: "rules-special-mode", filter: "special_mode.started" },
 ] as const;
 
@@ -135,14 +138,18 @@ export async function startRulesEventConsumers(opts: {
     if (!routes) throw new UndeliverableMessageError("unexpected_type");
     await deliverToRoutes(app, routes, msg.string());
   };
+  const filters = new Map<string, string[]>();
+  for (const { durable, filter } of CONSUMER_GROUPS) {
+    filters.set(durable, [...(filters.get(durable) ?? []), subject(prefix, filter)]);
+  }
   const consumers = await Promise.all([
-    ...CONSUMER_GROUPS.map((group) =>
+    ...[...filters].map(([durable, subjects]) =>
       startDurableConsumer({
         nats,
         stream,
-        durable: group.durable,
-        filterSubject: subject(prefix, group.filter),
-        deadLetterSubject: subject(prefix, `dead.rules-events.${group.durable}`),
+        durable,
+        filterSubject: subjects.length === 1 ? subjects[0]! : subjects,
+        deadLetterSubject: subject(prefix, `dead.rules-events.${durable}`),
         log,
         handle,
       }),

@@ -47,10 +47,16 @@ export interface WakeChallenge {
   graceMinutes?: number;
   /** Unclear photos so far; at `routine.wake_nudge_max` ai takes no further one. */
   unclearCount?: number;
-  /** An unclear photo in time left no other attempt: no fault, a later pass keeps its lateness. */
+  /** A photo in time that was not passed left no other attempt: no fault, a later pass keeps its lateness. */
   unclearExcused?: boolean;
   /** The `wake_late` deadline was decided on; it is never decided twice. */
   judged?: boolean;
+  /** The `wake_late` report that went out, until it is taken back. */
+  lateFault?: { occurredAt: string; minutesLate: number };
+  /** ai refused the latest photo for a reason of the user; the challenge waits again. */
+  refused?: "consent_required";
+  /** ai takes no further photo of this challenge. */
+  closed?: "unclear_limit";
 }
 
 /** True when nothing about this morning may count, neither as on time nor as late. */
@@ -359,16 +365,18 @@ async function judgeWakeChallenge(
     if (waivedByOutage(deps, userId, "wake", day, wakeMs, deadlineMs)) return;
     // `occurredAt - minutesLate` is the wake time: rules counts one wake-up once by it.
     const minutesLate = graceMinutes + 1;
+    const occurredAt = new Date(wakeMs + minutesLate * MINUTE_MS).toISOString();
     await deps.plan.publish(
       envelope(deps, `routine-late-wake-photo-${userId}-${day}`, "routine.late_detected", userId, {
         routine: "wake",
         faultType: commit.faultType,
-        occurredAt: new Date(wakeMs + minutesLate * MINUTE_MS).toISOString(),
+        occurredAt,
         minutesLate,
         weight: commit.weight,
         checkinWindow: { from: c.wakeAt, to: new Date(deadlineMs).toISOString() },
       }),
     );
+    c.lateFault = { occurredAt, minutesLate };
   }
   c.judged = true;
   deps.store.put(c);
@@ -419,6 +427,10 @@ export async function receiveWakePhoto(
     await deps.sendReply(userId, { key: "routine.wake_photo_pending", params: {} });
     return { ok: true, accepted: false, challengeKey: c.challengeKey };
   }
+  if (c.closed) {
+    await deps.sendReply(userId, limitReply(c));
+    return { ok: true, accepted: false, challengeKey: c.challengeKey };
+  }
   const sentMs = sentAt.getTime();
   if (!isInWindow(c, sentMs)) {
     await deps.sendReply(userId, { key: "routine.wake_photo_late", params: {} });
@@ -426,6 +438,7 @@ export async function receiveWakePhoto(
   }
   c.state = "received";
   c.receivedAt = sentAt.toISOString();
+  delete c.refused;
   deps.store.put(c);
   await deps.plan.publish(
     envelope(
@@ -445,17 +458,47 @@ export async function receiveWakePhoto(
 /**
  * An unclear grade is never the reason for a fault, the missing accepted check-in is. It excuses a
  * photo sent in time only when the answer left less than a minute to retake, or when ai takes no
- * other photo for this challenge.
+ * other photo for this challenge, which also closes it. Returns what to change and changes
+ * nothing, so a redelivery after a failure counts the photo once.
  */
-async function noteUnclear(deps: WakeDeps, c: WakeChallenge, receivedAt: string): Promise<void> {
-  c.unclearCount = (c.unclearCount ?? 0) + 1;
+async function judgeUnclear(
+  deps: WakeDeps,
+  c: WakeChallenge,
+  receivedAt: string,
+): Promise<Pick<WakeChallenge, "unclearCount" | "closed" | "unclearExcused">> {
+  const unclearCount = (c.unclearCount ?? 0) + 1;
   const raw = await deps.readSettings(c.userId);
   const grace = c.graceMinutes ?? resolveCommitSettings(raw, "wake").graceMinutes;
-  if (!isWithinGrace(c.wakeAt, receivedAt, grace)) return;
   const max = SETTINGS["routine.wake_nudge_max"].schema.safeParse(raw["routine.wake_nudge_max"]);
   const cap = max.success ? max.data : SETTINGS["routine.wake_nudge_max"].default;
+  const closed = unclearCount >= (cap as number);
   const leftMs = Date.parse(c.wakeAt) + grace * MINUTE_MS - deps.plan.now().getTime();
-  if (leftMs < MINUTE_MS || c.unclearCount >= (cap as number)) c.unclearExcused = true;
+  const excused = isWithinGrace(c.wakeAt, receivedAt, grace) && (closed || leftMs < MINUTE_MS);
+  return {
+    unclearCount,
+    ...(closed ? { closed: "unclear_limit" as const } : {}),
+    ...(excused ? { unclearExcused: true } : {}),
+  };
+}
+
+/** The answer on a closed challenge: it never asks for another photo. */
+function limitReply(c: WakeChallenge): MessageRef {
+  const key = isWakeNeutral(c) ? "routine.wake_photo_limit_excused" : "routine.wake_photo_limit";
+  return { key, params: {} };
+}
+
+/** Takes the `wake_late` report back; kept until the bus took it, so a later report retries. */
+async function withdrawLateFault(deps: WakeDeps, c: WakeChallenge): Promise<void> {
+  if (!c.lateFault) return;
+  await deps.plan.publish(
+    envelope(deps, `routine-late-withdrawn-${c.challengeId}`, "routine.late_withdrawn", c.userId, {
+      routine: "wake",
+      faultType: "wake_late",
+      ...c.lateFault,
+    }),
+  );
+  delete c.lateFault;
+  deps.store.put(c);
 }
 
 async function graceOf(deps: WakeDeps, userId: string): Promise<number> {
@@ -465,7 +508,8 @@ async function graceOf(deps: WakeDeps, userId: string): Promise<number> {
 /**
  * notify could not hand a photo over: the challenge waits for another one. A photo that was inside
  * the grace keeps the morning excused, whenever the next one arrives. `sentAt` names a photo that
- * was never recorded here, because telling us failed.
+ * was never recorded here, because telling us failed. A fault raised before that report is taken
+ * back when the photo was in time.
  */
 export async function releaseWakePhoto(
   deps: WakeDeps,
@@ -476,18 +520,53 @@ export async function releaseWakePhoto(
   const c = deps.store.get(challengeId);
   if (!c || c.userId !== userId) return { ok: false, error: "not_found" };
   let lostAt = c.state === "received" ? c.receivedAt : null;
-  if (c.state === "sent" && sentAt && isInWindow(c, sentAt.getTime())) {
-    lostAt = sentAt.toISOString();
+  const reported = sentAt && isInWindow(c, sentAt.getTime()) ? sentAt.toISOString() : null;
+  if (c.state === "sent" && reported) lostAt = reported;
+  const grace = c.graceMinutes ?? (await graceOf(deps, userId));
+  const proof = reported ?? lostAt;
+  // Once a grade stands, no report of a lost photo takes back what it led to.
+  if (c.lateFault && proof && c.state !== "graded" && isWithinGrace(c.wakeAt, proof, grace)) {
+    c.excused = true;
+    deps.store.put(c);
+    await withdrawLateFault(deps, c);
   }
   if (!lostAt) return { ok: true, released: false };
-  const grace = c.graceMinutes ?? (await graceOf(deps, userId));
   if (isWithinGrace(c.wakeAt, lostAt, grace)) c.excused = true;
   c.unchecked = true;
   c.state = "sent";
   c.receivedAt = null;
   deps.store.put(c);
-  await deps.sendReply(userId, { key: "routine.wake_photo_retry", params: {} });
+  const retry = { key: "routine.wake_photo_retry", params: {} };
+  await deps.sendReply(userId, c.closed ? limitReply(c) : retry);
   return { ok: true, released: true };
+}
+
+/**
+ * ai will not check the photo; notify tells why. A refused consent is the user's doing: nothing is
+ * excused and the challenge waits. The retry limit of ai is our side blocking another attempt: it
+ * closes the challenge and excuses a photo sent in time (MW-626 (1)).
+ */
+export async function refuseWakePhoto(
+  deps: WakeDeps,
+  userId: string,
+  challengeId: string,
+  reason: "consent_required" | "limit_reached",
+): Promise<{ ok: true; recorded: boolean } | { ok: false; error: "not_found" }> {
+  const c = deps.store.get(challengeId);
+  if (!c || c.userId !== userId) return { ok: false, error: "not_found" };
+  if (c.state === "graded") return { ok: true, recorded: false };
+  if (reason === "consent_required") c.refused = reason;
+  else {
+    if (c.receivedAt) {
+      const grace = c.graceMinutes ?? (await graceOf(deps, userId));
+      if (isWithinGrace(c.wakeAt, c.receivedAt, grace)) c.unclearExcused = true;
+    }
+    c.closed = "unclear_limit";
+  }
+  c.state = "sent";
+  c.receivedAt = null;
+  deps.store.put(c);
+  return { ok: true, recorded: true };
 }
 
 /**
@@ -505,8 +584,15 @@ export async function applyPhotoGrade(
   const userId = c.userId;
   let wakeTime: string | null = null;
   let minutesLate: number | null = null;
-  if (grade === "unclear") {
-    await noteUnclear(deps, c, c.receivedAt);
+  const photoAt = c.receivedAt;
+  const unclear = grade === "unclear" ? await judgeUnclear(deps, c, photoAt) : undefined;
+  // Reported after the fault went out. Taken back first, so a redelivered grade retries it.
+  if (c.lateFault && (grade === "pass" || unclear?.unclearExcused)) {
+    const grace = c.graceMinutes ?? (await graceOf(deps, userId));
+    if (isWithinGrace(c.wakeAt, photoAt, grace)) await withdrawLateFault(deps, c);
+  }
+  if (unclear) {
+    Object.assign(c, unclear);
     c.state = "sent";
     c.receivedAt = null;
   } else {
@@ -539,7 +625,9 @@ export async function applyPhotoGrade(
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const reply: MessageRef =
     grade === "unclear"
-      ? { key: "routine.wake_photo_unclear", params: {} }
+      ? c.closed
+        ? limitReply(c)
+        : { key: "routine.wake_photo_unclear", params: {} }
       : grade === "fail"
         ? { key: "routine.wake_photo_failed", params: {} }
         : minutesLate === 0
@@ -606,6 +694,7 @@ async function recordLateness(
     );
     // Only after the publish, so the wake job retries a failed one.
     challenge.judged = true;
+    challenge.lateFault = { occurredAt: wakeTime, minutesLate };
     deps.store.put(challenge);
   }
 }

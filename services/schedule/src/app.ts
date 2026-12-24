@@ -131,6 +131,7 @@ import {
   createMemoryWakeStore,
   fakeChallengeGenerator,
   receiveWakePhoto,
+  refuseWakePhoto,
   releaseWakePhoto,
   runWakeJob,
   viewWakeToday,
@@ -1656,9 +1657,25 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const sentAt = IsoDateTimeSchema.optional().safeParse(b.sentAt);
     if (!id.success || !sentAt.success) return fail(reply, 400, "schedule.invalid_request");
     const lost = sentAt.data ? new Date(sentAt.data) : undefined;
-    const res = await releaseWakePhoto(wakeDeps, userId, id.data, lost);
+    // In turn with the grade: a release never writes over one.
+    const res = await wakeQueue(() => releaseWakePhoto(wakeDeps, userId, id.data, lost));
     return res.ok
       ? { ok: true, data: { released: res.released } }
+      : fail(reply, 404, "schedule.challenge_not_found");
+  });
+  /** ai refused the photo for a reason of the user (service only, the gateway blocks it). */
+  app.post("/wake/photos/refused", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const b = (req.body ?? {}) as { challengeId?: unknown; reason?: unknown };
+    const id = IdSchema.safeParse(b.challengeId);
+    const reason = b.reason;
+    if (!id.success || (reason !== "consent_required" && reason !== "limit_reached")) {
+      return fail(reply, 400, "schedule.invalid_request");
+    }
+    const res = await wakeQueue(() => refuseWakePhoto(wakeDeps, userId, id.data, reason));
+    return res.ok
+      ? { ok: true, data: { recorded: res.recorded } }
       : fail(reply, 404, "schedule.challenge_not_found");
   });
   // In turn with the wake job: both decide `wake_late`, which one wake-up raises once.
