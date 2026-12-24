@@ -10,6 +10,7 @@ import type { SampleBudgetRecord } from "./onboarding";
 import { weekRows } from "./overspend";
 import { weekNumberIn } from "./cycle-week";
 import { weeklyLimitsForRecord } from "./cycle-plan";
+import { overlapsSpecialPeriod, type SpecialPeriod } from "./special-periods";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
@@ -21,6 +22,8 @@ export type CycleSummary = ContractCycleSummary;
 export interface HistoryFacts {
   /** Fault points and the issued fault-tier penalty of a week, keyed by its first day. */
   weekFaults?: ReadonlyMap<string, { points: number; penaltyVnd: number }>;
+  /** A week that overlaps one of these is neutral: it is not counted as a clean week. */
+  specialPeriods?: readonly SpecialPeriod[];
   /** `trial.weeks`; the registry default when absent. */
   trialWeeks?: number;
 }
@@ -155,7 +158,17 @@ export function buildHistory(
       state: cycle.state,
       trial: cycle.firstDay < trialEnd,
       weeksClosed: own.length,
-      cleanWeeks: own.filter((w) => w.faultPoints === 0).length,
+      // Waived faults leave no points, so a special-mode week is told apart by its days.
+      cleanWeeks: own.filter(
+        (w) =>
+          w.faultPoints === 0 &&
+          !overlapsSpecialPeriod(
+            facts.specialPeriods ?? [],
+            w.firstDay,
+            addDays(w.firstDay, WEEK_DAYS - 1),
+            timeZone,
+          ),
+      ).length,
       weeks: cycle.weeks,
       plannedVnd: sum(own.map((w) => w.plannedVnd)),
       spentVnd: sum(own.map((w) => w.spentVnd)),

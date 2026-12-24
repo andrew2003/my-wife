@@ -361,7 +361,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         jobs.push(to("rules", () => post(`${urls.rules}/events/reason-given`, event, "rules")));
         break;
       case "special_mode.started":
-        jobs.push(to("rules", () => post(`${urls.rules}/events/special-mode`, event, "rules")));
+        jobs.push(
+          to("budget", () => budgetApp?.onSpecialModeStarted(event)),
+          to("rules", () => post(`${urls.rules}/events/special-mode`, event, "rules")),
+        );
         break;
       case "anomaly.resolved":
         jobs.push(to("notify", () => notifyApp?.onAnomalyResolved(event)));

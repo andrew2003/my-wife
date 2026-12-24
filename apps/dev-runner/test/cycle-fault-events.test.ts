@@ -148,6 +148,7 @@ describe("cycle and fault events in the dev runner", () => {
     });
     expect(res.status).toBe(201);
     expect(delivered).toContain("rules:special_mode.started");
+    expect(delivered).toContain("budget:special_mode.started");
     const faults = (await (
       await fetch(`${runner.urls.rules}/faults`, { headers: json })
     ).json()) as { data: { faults: unknown[] } };

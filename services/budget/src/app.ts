@@ -101,6 +101,11 @@ import {
   type SampleBudgetStore,
   timeZoneFrom,
 } from "./onboarding";
+import {
+  createSpecialModeStartedHandler,
+  MemorySpecialPeriodStore,
+  type SpecialPeriodStore,
+} from "./special-periods";
 
 export const SERVICE_NAME = "budget";
 
@@ -108,6 +113,8 @@ export type BudgetDeps = ServiceDeps & {
   store?: SampleBudgetStore;
   /** Balances and gaps of the weekly balance check; in memory without it. */
   balances?: BalanceSnapshotStore;
+  /** Sick, travel and holiday periods; in memory without it. */
+  specialPeriods?: SpecialPeriodStore;
   /** Made-up accounts in every new draft; only for the demo and tests (MW-379). */
   sampleAccounts?: boolean;
   /** Where the JSON logs go instead of stdout (tests). */
@@ -166,6 +173,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     sampleAccounts: deps.sampleAccounts,
   });
   registerAccountRoutes(app, { store, now, newId: randomUUID });
+  const specialPeriods = deps.specialPeriods ?? new MemorySpecialPeriodStore();
+  app.decorate("onSpecialModeStarted", createSpecialModeStartedHandler(specialPeriods));
   // Event consumers are wired by main.ts (NATS) and the dev runner.
   app.decorate("onOnboardingStepCompleted", onOnboardingStepCompleted);
   const confirmAccount = createReceiptHandler({ store, now });
@@ -893,6 +902,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     const trialWeeks = settings["trial.weeks"];
     const facts = {
       weekFaults: new Map((faults ?? []).map((f) => [f.firstDay, f])),
+      specialPeriods: await specialPeriods.list(userId),
       ...(Number.isSafeInteger(trialWeeks) && (trialWeeks as number) > 0
         ? { trialWeeks: trialWeeks as number }
         : {}),
@@ -1315,6 +1325,7 @@ declare module "fastify" {
     onWeekClosed: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `week.planned`; publishes the approved planned items of the week. */
     onWeekPlanned: (event: EventEnvelope) => Promise<void>;
+    onSpecialModeStarted: (event: EventEnvelope) => Promise<void>;
   }
 }
 

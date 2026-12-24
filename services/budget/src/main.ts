@@ -22,6 +22,7 @@ import {
   createRejectionCheck,
 } from "./receipt-reader";
 import { startReceiptConsumers } from "./receipt-stream";
+import { startSpecialModeConsumer } from "./special-mode-stream";
 import { startUnknownDeadlineScheduler } from "./unknown-deadline-scheduler";
 
 /**
@@ -41,6 +42,7 @@ const app = await createApp(config, {
   nats,
   store: ledger.store,
   balances: ledger.balances,
+  specialPeriods: ledger.specialPeriods,
   publish: (event: EventEnvelope) => {
     nats.publish(subject(prefix, event.type), JSON.stringify(event));
   },
@@ -72,6 +74,14 @@ const receiptConsumers = await startReceiptConsumers({
     "receipt.unknown": requireBudget(ledger.store, app.onReceiptUnknown),
     "receipt.failed": requireBudget(ledger.store, app.onReceiptFailed),
   },
+});
+
+// Durable: a period declared while budget is down still reaches the history (MW-644).
+const specialModeConsumer = await startSpecialModeConsumer({
+  nats,
+  prefix,
+  handler: app.onSpecialModeStarted,
+  log: app.log,
 });
 
 void runEventConsumer({
@@ -130,6 +140,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     void unknownDeadlines
       .stop()
       .then(() => receiptConsumers.stop())
+      .then(() => specialModeConsumer.stop())
       .then(() => app.close())
       .then(() => nats.drain())
       .then(() => ledger.close());
