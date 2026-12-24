@@ -85,7 +85,8 @@ export interface ActionItemService {
    * came within the reminder window and were not reminded); nothing when there are none or
    * `notify.todo_digest_enabled` is off. Every item sent to a chat gets the time of the digest
    * as its `messagedAt`; a digest that reached no chat marks nothing.
-   * Returns the number of items sent.
+   * Returns the number of items the digest listed, whether or not a chat took it; 0 when no
+   * digest was sent.
    */
   runDigest(userId: string, slot?: string): Promise<number>;
   /** Users with action items, for the scheduled digest. */

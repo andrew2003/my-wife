@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import type { ActionItemReport } from "@my-wife/contracts";
 import { createApp } from "../src/app";
-import { createActionItemService } from "../src/action-items/action-item-service";
+import {
+  createActionItemService,
+  InMemoryActionItemStore,
+} from "../src/action-items/action-item-service";
 import { buildTodoDigestMessage } from "../src/action-items/digest-message";
 import type { DiscordBotService } from "../src/channels/discord-bots";
 import type { TelegramBotService } from "../src/channels/telegram-bots";
@@ -63,6 +66,39 @@ describe("digest that reaches no chat", () => {
     expect(await messagedAt()).toEqual([null]);
     expect(await inbox.list(USER)).toHaveLength(1);
     expect((await service.view(USER)).nextDigest?.itemCount).toBe(1);
+    await app.close();
+  });
+
+  it("keeps the due reminder for the first digest after a chat is linked", async () => {
+    let linked = false;
+    const telegram = {
+      linkedChatId: async () => (linked ? "chat" : undefined),
+      deliver: async () => linked,
+      onLinkedUpdate: () => {},
+    } as unknown as TelegramBotService;
+    const app = createApp(config, { inbox: new InMemoryInbox(), telegramBots: telegram });
+    await app.ready();
+    const store = new InMemoryActionItemStore();
+    const sent: string[][] = [];
+    const service = createActionItemService({
+      now: () => NOW,
+      settings: { get: async () => ({}) },
+      store,
+      sendDigest: (userId, items, slot) => {
+        sent.push(items.map((i) => i.ref));
+        return app.deliverOutbound(userId, buildTodoDigestMessage(userId, items, "en", NOW, slot));
+      },
+    });
+    const dueSoon = new Date(NOW.getTime() + 60_000).toISOString();
+    await service.sync(USER, "rules", [{ ...item, dueAt: dueSoon }]);
+
+    await service.runDigest(USER, "2026-11-03-morning");
+    expect(await store.list(USER)).toMatchObject([{ messaged: false, dueReminded: false }]);
+
+    linked = true;
+    await service.runDigest(USER, "2026-11-03-evening");
+    expect(sent).toEqual([["p1"], ["p1"]]);
+    expect(await store.list(USER)).toMatchObject([{ messaged: true, dueReminded: true }]);
     await app.close();
   });
 
