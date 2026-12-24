@@ -20,6 +20,8 @@
   "routine.wake_photo_late": "Ảnh này gửi sau thời gian quy định nên không được tính là bằng chứng thức dậy.",
   "routine.wake_photo_pending": "Mình đang kiểm tra ảnh đầu tiên của bạn. Vui lòng chờ kết quả.",
   "routine.wake_photo_unclear": "Mình chưa nhìn rõ ảnh này. Bạn gửi thêm một ảnh nữa nhé.",
+  "routine.wake_photo_limit": "Mình vẫn chưa nhìn rõ ảnh, và đây là ảnh cuối mình có thể kiểm tra cho lần thức dậy này.",
+  "routine.wake_photo_limit_excused": "Mình vẫn chưa nhìn rõ ảnh, và đây là ảnh cuối mình có thể kiểm tra cho lần thức dậy này. Sáng nay không bị tính là trễ.",
   "routine.wake_photo_failed": "Ảnh này chưa thể hiện đúng yêu cầu. Bạn có thể khiếu nại kết quả.",
   "routine.wake_recorded": "Đã ghi nhận giờ thức dậy lúc {time}, đúng giờ.",
   "routine.wake_recorded_late": "Đã ghi nhận giờ thức dậy lúc {time}, trễ {minutes} phút.",

@@ -87,6 +87,16 @@ export const scheduleEvents = {
      */
     checkinWindow: z.object({ from: IsoDateTimeSchema, to: IsoDateTimeSchema }).optional(),
   }),
+  /**
+   * `schedule` takes a `routine.late_detected` back: proof heard of afterwards shows the check-in
+   * was in time. The fields are those of the report, so it names the same fault (ADR 0153).
+   */
+  "routine.late_withdrawn": z.object({
+    routine: RoutineKindSchema,
+    faultType: FaultTypeSchema,
+    occurredAt: IsoDateTimeSchema,
+    minutesLate: z.number().int().positive(),
+  }),
   "routine.wake_challenge_sent": z.object({ challengeId: IdSchema, sentAt: IsoDateTimeSchema }),
   "routine.wake_photo_received": z.object({ challengeId: IdSchema, receivedAt: IsoDateTimeSchema }),
   "routine.wake_graded": z.object({

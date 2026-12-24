@@ -71,7 +71,7 @@ The weekly review shows estimated bedtime (last web activity), wake time by chec
 
 ## 6. Events
 
-Published: `routine.reminder_due`, `routine.checkin_recorded`, `routine.late_detected` (only at `commit`), `routine.wake_challenge_sent`, `routine.wake_photo_received`, `routine.wake_graded`, `routine.level_changed`, `routine.block_placed`, `ask.routine_checkin` (question).
+Published: `routine.reminder_due`, `routine.checkin_recorded`, `routine.late_detected` (only at `commit`), `routine.late_withdrawn` (the report is taken back, ADR 0153), `routine.wake_challenge_sent`, `routine.wake_photo_received`, `routine.wake_graded`, `routine.level_changed`, `routine.block_placed`, `ask.routine_checkin` (question).
 
 Consumed: `ai.photo_graded`, `notify.reply_received` (check-in buttons), `special_mode.*`, `monitor.session_*`, `user.updated`.
 
