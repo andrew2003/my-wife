@@ -194,7 +194,8 @@ describe("switching a committed meal away from the button method (#1722)", () =>
     });
     await tick("2026-11-23T05:00:00.000Z");
     await tick("2026-11-23T08:00:00.000Z");
-    expect(asks()).toHaveLength(0);
+    // At `track` the meal is still asked, by the button, and never judged.
+    expect(asks()).toHaveLength(1);
     expect(lunchFaults()).toHaveLength(0);
   });
 });

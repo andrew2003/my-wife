@@ -155,8 +155,10 @@ async function emitMissedIfDue(
   if (since && zonedInstant(day.y, day.mo, day.d, 0, 0, zone) < since.getTime()) return;
   const [fh, fm] = routine.window.from.split(":").map(Number) as [number, number];
   const [th, tm] = routine.window.to.split(":").map(Number) as [number, number];
-  // An asked meal is judged by what its question said (#1747).
-  const asked = deps.store.getAsked(userId, routine.id, date);
+  // An asked meal is judged by what its question said (#1747). A question asked at `track`
+  // promised nothing, so it is no ground for a fault.
+  const question = deps.store.getAsked(userId, routine.id, date);
+  const asked = question?.trackOnly ? undefined : question;
   if (asked && !asked.reachable) return;
   const startMs = asked?.startMs ?? zonedInstant(day.y, day.mo, day.d, fh, fm, zone);
   const endMs = asked?.dueMs ?? zonedInstant(day.y, day.mo, day.d, th, tm, zone);

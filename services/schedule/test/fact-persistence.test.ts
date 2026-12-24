@@ -77,13 +77,14 @@ describe("durable facts over a backend", () => {
       const habit = { routineId: "lunch", date, regular: true };
       await a.call("POST", "/routines/habit-days", habit);
     }
+    // Lunch is at `track` by default, so the job asks for its check-in.
+    await a.call("POST", "/jobs/routines", {});
+    expect(a.sent("ask.routine_checkin")).toBe(1);
     await a.call("POST", "/routines/checkins", { routineId: "lunch" });
     await a.call("GET", "/routines");
     const lunch = async (p: typeof a) =>
       (await p.call("GET", "/routines")).routines.find((r: { id: string }) => r.id === "lunch");
     const before = await lunch(a);
-    await a.call("POST", "/jobs/routines", {});
-    expect(a.sent("routine.reminder_due")).toBe(1);
 
     // The proposal of the second process rests on habit days recorded by the first.
     const b = await restarted(db.backend);

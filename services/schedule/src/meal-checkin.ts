@@ -22,6 +22,8 @@ export interface MealDay {
   startMs: number;
   endMs: number;
   now: Date;
+  /** Asked below `commit`: no fault can follow. */
+  trackOnly?: boolean;
 }
 
 /** `HH:MM` of an instant in `zone`. */
@@ -154,6 +156,7 @@ export async function askMealCheckin(
     graceMinutes: resolveCommitSettings(raw, routine.id, day.startMs).graceMinutes,
     startMs: day.startMs,
     askedAt: day.now,
+    trackOnly: day.trackOnly ?? false,
     buttonLabelKey: "routine.checkin_button",
     params: {
       messageKey: `routine.meal_checkin.${routine.id}`,
