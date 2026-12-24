@@ -278,6 +278,7 @@ export class EvidenceNotPermittedError extends Error {
 export class EvidenceNotReadError extends Error {
   constructor(
     readonly code:
+      | "rules.evidence_too_large"
       | "rules.evidence_token_cap"
       | "rules.evidence_no_key"
       | "rules.evidence_reading_failed"
