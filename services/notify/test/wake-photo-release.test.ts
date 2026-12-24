@@ -33,6 +33,7 @@ function ports(over: { schedule?: Partial<ScheduleWakePort>; ai?: Partial<AiWake
       failures.push(args);
       return { released: true };
     },
+    reportRefusal: async () => undefined,
     ...over.schedule,
   };
   const ai: AiWakePort = { gradePhoto: async () => undefined, ...over.ai };
@@ -69,12 +70,9 @@ describe("ai refuses the photo because of the user", () => {
     }
   });
 
-  it("states the nudge limit as soon as the last photo ai takes was unclear", async () => {
+  it("leaves the nudge limit for schedule to state with the grade", async () => {
     const p = ports({ ai: { gradePhoto: async () => "button_check_in" } });
-    await expect(createWakePhotoHandler(p)(photo())).resolves.toEqual({
-      key: "routine.wake_photo_limit",
-      params: {},
-    });
+    await expect(createWakePhotoHandler(p)(photo())).resolves.toBeUndefined();
     expect(p.failures).toEqual([]);
   });
 
@@ -86,8 +84,10 @@ describe("ai refuses the photo because of the user", () => {
   it.each([
     [403, "consent_required", "consent_required"],
     [409, "already_graded", "limit_reached"],
+    [409, "key_unusable", "key_unusable"],
   ])("reads %s %s from ai as a refusal", async (status, error, reason) => {
-    vi.stubGlobal("fetch", async () => respond(status, { ok: false, error }));
+    // ai names the grade of a closed challenge; `unclear` is its retry limit.
+    vi.stubGlobal("fetch", async () => respond(status, { ok: false, error, grade: "unclear" }));
     await expect(
       createWakeRestClients(URLS).ai.gradePhoto("u1", {
         challengeId: CID,
@@ -237,6 +237,7 @@ describe("lost and newer photos of one challenge", () => {
           s.received = null;
           return { released: true };
         },
+        reportRefusal: async () => undefined,
       },
     };
     return s;

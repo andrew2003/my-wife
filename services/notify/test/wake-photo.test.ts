@@ -26,6 +26,7 @@ function setup(accepted: boolean) {
         calls.push(`schedule:${userId}:${challengeId}:${sentAt}`);
         return { accepted, challengeKey: "routine.wake_challenge.sink" };
       },
+      reportRefusal: async () => undefined,
       reportFailure: async () => {
         calls.push("failed");
       },
@@ -66,6 +67,7 @@ describe("wake photo hand-off", () => {
         reportPhoto: async () => {
           throw new Error("schedule is down");
         },
+        reportRefusal: async () => undefined,
         reportFailure: async (...args) => void calls.push(args),
       },
       ai: { gradePhoto: async () => void calls.push("ai") },
@@ -154,6 +156,7 @@ describe("schedule chat ports", () => {
     const handler = createWakePhotoHandler({
       schedule: {
         reportPhoto: async () => ({ accepted: true, challengeKey: "k" }),
+        reportRefusal: async () => undefined,
         reportFailure: async (userId, challengeId) => {
           calls.push(`${userId}:${challengeId}`);
         },
