@@ -4,7 +4,7 @@
  */
 import { and, asc, desc, eq, lt, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { bigint, customType, integer, jsonb, text, timestamp } from "drizzle-orm/pg-core";
+import { bigint, boolean, customType, integer, jsonb, text, timestamp } from "drizzle-orm/pg-core";
 import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 import { createDb, serviceSchema } from "@my-wife/service-kit";
 import {
@@ -109,6 +109,8 @@ const weekTable = <R>(name: string) =>
     userId: text("user_id").notNull(),
     weekId: text("week_id").notNull(),
     firstDay: text("first_day").notNull(),
+    /** A second settlement of a first day, stored before the constraint; never written now. */
+    repeatedWeek: boolean("repeated_week").notNull().default(false),
     record: jsonb("record").$type<R>().notNull(),
   });
 const weeklyPenalty = weekTable<WeeklyPenaltyRecord>("weekly_penalty");
@@ -643,6 +645,20 @@ function weeklyPenaltyStore(scope: Scope): WeeklyPenaltyStore {
   return {
     ...deferredWeeks(scope, "penalty"),
     find,
+    findByFirstDay: (userId, firstDay) =>
+      asUser(userId, async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(weeklyPenalty)
+          .where(
+            and(
+              eq(weeklyPenalty.userId, userId),
+              eq(weeklyPenalty.firstDay, firstDay),
+              eq(weeklyPenalty.repeatedWeek, false),
+            ),
+          );
+        return row?.record;
+      }),
     insertOnce: (userId, record) =>
       asUser(userId, async (tx) => {
         const rows = await tx
@@ -668,7 +684,7 @@ function weeklyPenaltyStore(scope: Scope): WeeklyPenaltyStore {
           .select()
           .from(weeklyPenalty)
           .where(and(eq(weeklyPenalty.userId, userId), lt(weeklyPenalty.firstDay, firstDay)))
-          .orderBy(desc(weeklyPenalty.firstDay))
+          .orderBy(desc(weeklyPenalty.firstDay), asc(weeklyPenalty.repeatedWeek))
           .limit(1);
         return row?.record.carryOutVnd ?? 0;
       }),
@@ -678,7 +694,7 @@ function weeklyPenaltyStore(scope: Scope): WeeklyPenaltyStore {
           .select()
           .from(weeklyPenalty)
           .where(eq(weeklyPenalty.userId, userId))
-          .orderBy(asc(weeklyPenalty.firstDay));
+          .orderBy(asc(weeklyPenalty.firstDay), asc(weeklyPenalty.repeatedWeek));
         return rows.map((r) => r.record);
       }),
   };
@@ -701,7 +717,7 @@ function rewardStore(scope: Scope): RewardStore {
           .select()
           .from(rewardWeek)
           .where(eq(rewardWeek.userId, userId))
-          .orderBy(asc(rewardWeek.firstDay));
+          .orderBy(asc(rewardWeek.firstDay), asc(rewardWeek.repeatedWeek));
         return rows.map((row) => row.record);
       }),
     previous: (userId, firstDay) =>
@@ -710,8 +726,22 @@ function rewardStore(scope: Scope): RewardStore {
           .select()
           .from(rewardWeek)
           .where(and(eq(rewardWeek.userId, userId), lt(rewardWeek.firstDay, firstDay)))
-          .orderBy(desc(rewardWeek.firstDay))
+          .orderBy(desc(rewardWeek.firstDay), asc(rewardWeek.repeatedWeek))
           .limit(1);
+        return row?.record;
+      }),
+    findByFirstDay: (userId, firstDay) =>
+      asUser(userId, async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(rewardWeek)
+          .where(
+            and(
+              eq(rewardWeek.userId, userId),
+              eq(rewardWeek.firstDay, firstDay),
+              eq(rewardWeek.repeatedWeek, false),
+            ),
+          );
         return row?.record;
       }),
     insertOnce: (userId, record) =>
