@@ -2269,7 +2269,7 @@
   "budget.penalties.send.error.evidence_no_datetime": "Em không đọc được ngày giờ trong tệp, nên chưa dùng làm bằng chứng được.",
   "budget.penalties.send.error.evidence_storage_unavailable": "Hiện chưa lưu được bằng chứng. Anh thử lại sau nha.",
   "budget.penalties.send.error.evidence_read_timeout": "Em đọc tệp lâu quá nên chưa lưu gì cả. Anh thử gửi lại, bớt tệp đi, hoặc gửi lý do không kèm tệp nha.",
-  "budget.penalties.send.error.evidence_too_many_files": "Một lần gửi nhiều tệp quá nên chưa lưu gì cả. Anh bớt tệp đi rồi bổ sung phần còn lại sau nha.",
+  "budget.penalties.send.error.evidence_too_many_files": "Một lần gửi nhiều tệp quá nên chưa lưu gì cả. Anh bớt tệp đi, giữ lại những tệp thấy rõ giờ nhất nha.",
   "budget.penalties.send.error.generic": "Chưa gửi được. Anh thử lại nha.",
   "budget.penalties.kind.calendar": "Ảnh chụp lịch họp hoặc lịch làm việc có giờ",
   "budget.penalties.kind.message": "Ảnh chụp tin nhắn có giờ",
