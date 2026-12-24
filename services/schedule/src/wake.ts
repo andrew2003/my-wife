@@ -524,9 +524,8 @@ export async function releaseWakePhoto(
   if (c.state === "sent" && reported) lostAt = reported;
   const grace = c.graceMinutes ?? (await graceOf(deps, userId));
   const proof = reported ?? lostAt;
-  // A photo that was graded here did reach us: its grade stands.
-  const wasGraded = c.state === "graded" && c.receivedAt === proof;
-  if (c.lateFault && proof && !wasGraded && isWithinGrace(c.wakeAt, proof, grace)) {
+  // Once a grade stands, no report of a lost photo takes back what it led to.
+  if (c.lateFault && proof && c.state !== "graded" && isWithinGrace(c.wakeAt, proof, grace)) {
     c.excused = true;
     deps.store.put(c);
     await withdrawLateFault(deps, c);

@@ -246,16 +246,21 @@ describe("a wake fault raised before a lost photo is reported", () => {
     occurredAt: at(16).toISOString(),
     minutesLate: 16,
   };
-  // send time of the lost photo, withdrawals
-  const rows: [string, number, number][] = [
+  // send time of the lost photo, withdrawals, a photo graded `fail` before the fault
+  const rows: [string, number, number, boolean?][] = [
     ["sent in time", 3, 1],
     ["sent in the last minute of the grace", 15.9, 1],
     ["sent after the grace", 16, 0],
+    ["sent in time, after another photo failed the check", 2, 0, true],
   ];
 
-  it.each(rows)("%s: %s", async (_name, sent, count) => {
+  it.each(rows)("%s: %s", async (_name, sent, count, failedFirst) => {
     const t = await setup({ "routine.wake_photo_window_minutes": 30 });
     await t.job(0);
+    if (failedFirst) {
+      await t.photo(3);
+      await t.graded(4, "fail");
+    }
     await t.job(17);
     expect(t.ofType("routine.late_detected")).toHaveLength(1);
     await t.lost(18, sent);
