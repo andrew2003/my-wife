@@ -144,6 +144,8 @@ export type Runner = {
   runTrialJob(now: Date): Promise<void>;
   /** Publishes the late-task action items with an injected `now`. */
   runActionItemJob(now: Date): Promise<void>;
+  /** notify's retries, and what quiet hours held once its time passed; reads notify's clock. */
+  runNoticeRetries(): Promise<void>;
   /**
    * Records that the bot messaged the user separately about an open action item, at `at`
    * (the seed backdates it; notify stamps the service clock otherwise). False when none is open.
@@ -792,6 +794,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     runActionItemJob: async (now) => {
       await actionItemJob?.(now);
     },
+    runNoticeRetries: async () => {
+      await notifyApp?.runNoticeRetries();
+    },
     markActionItemMessaged: async (userId, ref, at) => {
       if (!actionItemService) return false;
       actionItemClock = at;
@@ -866,6 +871,27 @@ export function mountMonitorJobs(runner: Runner, clock: JobClock, intervalMs: nu
 /** Runs the bedtime reminder job on the shared clock; the job receives `now` from the simulator. */
 export function mountSleepJob(runner: Runner, clock: JobClock, intervalMs: number): number {
   return clock.scheduleEvery(intervalMs, () => runner.runSleepJob(clock.now()));
+}
+
+/**
+ * The part of notify's digest timer that retries refused messages and sends what quiet hours held.
+ * A tick that finds the last one still running is skipped, so nothing is sent twice.
+ */
+export function mountNoticeTick(
+  runner: Runner,
+  clock: Pick<JobClock, "scheduleEvery">,
+  intervalMs: number,
+  onError: (err: unknown) => void,
+): number {
+  let running = false;
+  return clock.scheduleEvery(intervalMs, async () => {
+    if (running) return;
+    running = true;
+    await runner
+      .runNoticeRetries()
+      .catch(onError)
+      .finally(() => (running = false));
+  });
 }
 
 /**
