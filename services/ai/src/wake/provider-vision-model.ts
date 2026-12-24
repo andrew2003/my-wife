@@ -7,6 +7,7 @@ import type { PhotoGrade } from "@my-wife/contracts";
 import { FILE_ADAPTERS } from "../evidence/provider-read-model";
 import { renderMessage } from "../i18n";
 import type { ResolvedKey } from "../keys/key-service";
+import type { LlmProvider } from "../keys/key-validator";
 import { postModel } from "../llm/post-model";
 import { usageTokens } from "../llm/usage-tokens";
 import { estimateTokens } from "../usage/token-usage";
@@ -15,6 +16,17 @@ import { pickVisionModel } from "./vision-picker";
 
 /** Below the 10 seconds notify waits for the photo to be taken over. */
 const GRADE_TIMEOUT_MS = 8_000;
+
+/**
+ * The largest image a provider takes, as base64 text. Anthropic documents 10 MB for its own API
+ * (about 7.5 MB of file): https://platform.claude.com/docs/en/build-with-claude/vision
+ */
+const MAX_IMAGE_BASE64: Partial<Record<LlmProvider, number>> = { anthropic: 10 * 1024 * 1024 };
+
+/** The photo is larger than the user's provider takes; carries no detail of the photo. */
+class PhotoTooLargeError extends Error {
+  readonly reason = "photo_too_large";
+}
 
 const SYSTEM_PROMPT = [
   "You check one wake-up photo against the request the person was given.",
@@ -38,7 +50,9 @@ export async function visionTarget(o: ProviderVisionModelOptions, userId: string
   const adapter = FILE_ADAPTERS[key.provider];
   const listed = await o.listModels(userId);
   const model = pickVisionModel(key.provider, listed.length > 0 ? listed : [key.model]);
-  return adapter && model ? { adapter, model, apiKey: key.apiKey } : null;
+  return adapter && model
+    ? { adapter, model, apiKey: key.apiKey, maxImageBase64: MAX_IMAGE_BASE64[key.provider] }
+    : null;
 }
 
 /** The type by the first bytes of the file; null for anything that is not a photo. */
@@ -69,6 +83,8 @@ export class ProviderVisionModel implements VisionModel {
     if (!mimeType) throw new Error("file_type_unsupported");
     const target = await visionTarget(this.o, input.userId);
     if (!target) throw new Error("no_vision_model");
+    const data = input.image.toString("base64");
+    if (data.length > (target.maxImageBase64 ?? Infinity)) throw new PhotoTooLargeError();
     const asked = renderMessage({ key: input.challengeKey, params: input.params }, "en");
     const userText = `The request was: ${asked}`;
     const request = target.adapter.request({
@@ -77,7 +93,7 @@ export class ProviderVisionModel implements VisionModel {
       system: SYSTEM_PROMPT,
       userText,
       mimeType,
-      data: input.image.toString("base64"),
+      data,
     });
     const reply = await postModel(this.o.fetchFn ?? fetch, {
       ...request,

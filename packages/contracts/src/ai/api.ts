@@ -88,6 +88,8 @@ export const GradePhotoRequestSchema = z.object({
   challengeId: IdSchema,
   challengeKey: z.string().min(1),
   imageBase64: z.string().min(1),
+  /** When the chat platform says the photo was sent; set by `notify`, never by a browser. */
+  sentAt: IsoDateTimeSchema.optional(),
 });
 
 export const UsageResponseSchema = okOrError(

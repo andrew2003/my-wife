@@ -13,6 +13,7 @@ export {
   type FailedPhoto,
   type FailedPhotoStore,
 } from "./failed-photo-store";
+export { createWakePhotoUploads } from "./upload-guard";
 export { pickVisionModel } from "./vision-picker";
 export {
   ProviderVisionModel,

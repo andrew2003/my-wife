@@ -16,6 +16,20 @@ const RETENTION_KEY = "routine.retention.failed_wake_photo_hours";
 const HOUR_MS = 3_600_000;
 /** A wake fault is tied to a photo of the same morning: half a day never reaches the next one. */
 const SAME_MORNING_MS = 12 * HOUR_MS;
+/** A platform delivers a message again for a day at most, so an older send time is not believed. */
+const MAX_DELIVERY_DELAY_MS = 24 * HOUR_MS;
+/** Platform times are whole seconds from another clock than the one that dated the challenge. */
+const PLATFORM_CLOCK_SKEW_MS = 60_000;
+
+/** Whether a photo processed after the window was sent while the challenge was open. */
+function sentInWindow(challenge: WakeChallenge, sentAt: Date, now: Date): boolean {
+  const sent = sentAt.getTime();
+  return (
+    sent >= challenge.sentAt.getTime() - PLATFORM_CLOCK_SKEW_MS &&
+    sent <= challenge.expiresAt.getTime() &&
+    now.getTime() - sent <= MAX_DELIVERY_DELAY_MS
+  );
+}
 
 /** What the bot does after a grade: `retake` asks for another photo, `button_check_in` falls back. */
 export type WakeNext = "done" | "retake" | "button_check_in";
@@ -34,7 +48,8 @@ export class WakeError extends Error {
       | "already_graded"
       | "empty_image"
       | "key_unusable"
-      | "grading_failed",
+      | "grading_failed"
+      | "photo_too_large",
     /** Set with `already_graded`. */
     readonly grade?: PhotoGrade,
   ) {
@@ -135,12 +150,15 @@ export class WakeService {
    * Grades one photo. The image is wiped from memory in every outcome and never logged; only a
    * `fail` photo is kept, encrypted, until the appeal window ends. The grade is informational (a
    * proposal): `unclear` is never a failure, it asks for another photo.
+   * `sentAt` is the send time by the chat platform, only ever passed on by our services: a photo
+   * sent inside the window is graded even when it is processed after the window closed.
    */
   async submitPhoto(
     userId: string,
     challengeId: string,
     image: Buffer,
     now: Date,
+    sentAt?: Date,
   ): Promise<WakePhotoOutcome> {
     try {
       if (image.length === 0) throw new WakeError("empty_image");
@@ -155,7 +173,8 @@ export class WakeService {
         // The caller must not take a closed pass or fail for the retry limit (`unclear`).
         throw new WakeError("already_graded", challenge.grade ?? undefined);
       }
-      if (now.getTime() > challenge.expiresAt.getTime()) throw new WakeError("expired");
+      const late = now.getTime() > challenge.expiresAt.getTime();
+      if (late && !(sentAt && sentInWindow(challenge, sentAt, now))) throw new WakeError("expired");
       let grade: PhotoGrade;
       let tokens = 0;
       try {
@@ -169,9 +188,10 @@ export class WakeService {
       } catch (error) {
         // The error text could carry request data; log only the fact.
         this.o.warn?.({ challengeId }, "wake photo grading failed");
+        const reason = (error as { reason?: unknown } | null)?.reason;
+        if (reason === "photo_too_large") throw new WakeError(reason);
         // The user's key being refused is theirs to fix, not a failure of the provider.
-        const refused = (error as { reason?: unknown } | null)?.reason === "key_invalid";
-        throw new WakeError(refused ? "key_unusable" : "grading_failed");
+        throw new WakeError(reason === "key_invalid" ? "key_unusable" : "grading_failed");
       }
       await this.o.recordUsage?.(userId, tokens);
       await this.o.publish({
