@@ -16,20 +16,28 @@ const large = base64(10 * MIB);
 const small = base64(100 * 1024);
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Holds the first `held` calls until `release` is called; `running` once all of them run. */
+/**
+ * Holds the first `held` calls until `release` is called; `running` once all of them run, `reached(n)`
+ * once the n-th of them does.
+ */
 function gate(held = 1) {
   let release!: () => void;
   const open = new Promise<void>((resolve) => (release = resolve));
-  let started!: () => void;
-  const running = new Promise<void>((resolve) => (started = resolve));
+  const arrivals = Array.from({ length: held }, () => {
+    let arrive!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    return { arrive, arrived };
+  });
   let calls = 0;
   const hold = async () => {
-    if (++calls <= held) {
-      if (calls === held) started();
+    const arrival = arrivals[calls++];
+    if (arrival) {
+      arrival.arrive();
       await open;
     }
   };
-  return { hold, running, release };
+  const reached = (n: number) => arrivals[n - 1]!.arrived;
+  return { hold, reached, running: reached(held), release };
 }
 
 async function setup(waitMs = 2000, heldReads = 1) {
@@ -93,6 +101,20 @@ const photo = (app: App, id: string, imageBase64: string) =>
     .then((res) => res);
 const BUSY = { ok: false, error: "busy" };
 
+/**
+ * Starts `count` large reads that stay in the model call, each once the one before is there. Large
+ * bodies are decoded one at a time, so reads started together would wait for one another, and on a
+ * slow machine one is refused when that takes longer than the short wait of a test.
+ */
+async function holdReads(app: App, reading: ReturnType<typeof gate>, count: number, first = 1) {
+  const reads: ReturnType<typeof read>[] = [];
+  for (let n = first; n < first + count; n++) {
+    reads.push(read(app, large));
+    await reading.reached(n);
+  }
+  return reads;
+}
+
 describe("memory budget shared by evidence reads and wake photos", () => {
   it("reads an evidence file of 10 MiB", async () => {
     const { app, reading } = await setup();
@@ -136,8 +158,7 @@ describe("memory budget shared by evidence reads and wake photos", () => {
   /** Fills the budget with 4 reads of the largest file that stay in the model call. */
   async function full(waitMs: number) {
     const all = await setup(waitMs, 4);
-    const reads = Array.from({ length: 4 }, () => read(all.app, large));
-    await all.reading.running;
+    const reads = await holdReads(all.app, all.reading, 4);
     return { ...all, reads };
   }
 
@@ -176,13 +197,14 @@ describe("memory budget shared by evidence reads and wake photos", () => {
   });
 
   it("counts a wake photo being graded against the room of reads", async () => {
-    const { app, id, reading, grading } = await setup(100);
-    reading.release();
+    const { app, id, reading, grading } = await setup(100, 3);
     const first = photo(app, id, large);
     await grading.running;
-    const others = Array.from({ length: 4 }, () => read(app, large));
-    const codes = (await Promise.all(others)).map((r) => r.statusCode);
-    expect(codes.filter((c) => c === 503).length).toBeLessThanOrEqual(1);
+    // The photo takes one of the 4 places: 3 reads fit beside it and a fourth does not.
+    const others = await holdReads(app, reading, 3);
+    expect((await read(app, large)).statusCode).toBe(503);
+    reading.release();
+    for (const res of await Promise.all(others)) expect(res.statusCode).toBe(200);
     grading.release();
     expect((await first).statusCode).toBe(200);
     expect((await read(app, large)).statusCode).toBe(200);
@@ -232,8 +254,8 @@ describe("memory budget shared by evidence reads and wake photos", () => {
     });
     caller.on("error", () => {});
     caller.end(payload);
-    const others = Array.from({ length: 3 }, () => read(app, large));
-    await reading.running;
+    await reading.reached(1);
+    const others = await holdReads(app, reading, 3, 2);
     caller.destroy();
     await pause(50);
     expect((await read(app, large)).statusCode).toBe(503);
