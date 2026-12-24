@@ -1962,6 +1962,7 @@ const WEB_ROUTES: WebRoute[] = [
     errors: [
       { status: 409, error: { code: "schedule.wake_photo_consent_required" } },
       { status: 503, error: { code: "schedule.consent_unavailable" } },
+      { status: 400, error: { code: "schedule.method_not_allowed" } },
     ],
   },
   r(
@@ -1999,6 +2000,7 @@ const WEB_ROUTES: WebRoute[] = [
     errors: [
       { status: 409, error: { code: "schedule.wake_photo_consent_required" } },
       { status: 503, error: { code: "schedule.consent_unavailable" } },
+      { status: 400, error: { code: "schedule.method_not_allowed" } },
     ],
   },
   r("DELETE", "/api/routines/:id", "schedule", DeleteRoutineResponseSchema, {
