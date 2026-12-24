@@ -171,6 +171,8 @@ export type Runner = {
   runLateStartCheck(now: Date): Promise<void>;
   /** Sends, escalates and expires urgent messages with an injected `now`. */
   runUrgentJob(now: Date): Promise<void>;
+  /** Summarises long conversations, as the timer of ai's deployed app does. */
+  runSummaryJob(): Promise<void>;
   /** The three monitoring jobs, for the real-time timers of `main.ts`. */
   monitorJobs: MonitorJobs;
   /** The schedule service and its jobs, for `startScheduledJobs` in `main.ts`. */
@@ -250,6 +252,7 @@ export type RunnerOptions = {
 export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Promise<Runner> {
   const apps: FastifyInstance[] = [];
   const urls = {} as Record<ServiceName, string>;
+  let summaryJob: (() => Promise<unknown>) | undefined;
   let trialJob: ((now: Date) => Promise<void>) | undefined;
   let actionItemJob: ((now: Date) => Promise<unknown>) | undefined;
   let actionItemService: ReturnType<typeof createActionItemService> | undefined;
@@ -761,6 +764,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       if (name === "schedule") sessionJob = (app as unknown as ScheduleApp).runSessionJob;
       if (name === "schedule") sleepJob = (app as unknown as ScheduleApp).runSleepJob;
       if (name === "ai") {
+        summaryJob = (app as unknown as { runSummaries: () => Promise<unknown> }).runSummaries;
         // Ingest starts before ai, so its URL and wiring are known here.
         templateReads = createTemplateReads({
           ingest: ingestWiring!,
@@ -808,6 +812,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
     },
     runSessionJob: async (now) => {
       await sessionJob?.(now);
+    },
+    runSummaryJob: async () => {
+      await summaryJob?.();
     },
     runSleepJob: async (now) => {
       await sleepJob?.(now);

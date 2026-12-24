@@ -84,7 +84,12 @@ import {
 } from "./keys";
 import { createModelSwitcher, type HandoverFact } from "./handover";
 import { createProvider, type LlmProvider } from "./llm";
-import { InMemoryConversationStore, SummaryService, type ConversationStore } from "./conversation";
+import {
+  InMemoryConversationStore,
+  SummaryService,
+  type ConversationStore,
+  loadSummaryJobConfig,
+} from "./conversation";
 import {
   InMemoryMemoryStore,
   loadMemoryLimits,
@@ -119,6 +124,8 @@ declare module "fastify" {
   interface FastifyInstance {
     /** Internal access to the key service; `resolve` returns a decrypted key and must never reach a response. */
     llmKeys: LlmKeyService;
+    /** One run of the conversation summary job, for the timers of the entry points. */
+    runSummaries(): Promise<number>;
     /** The wake photo flow, for the event and timer wiring of the deployed service. */
     wakePhotos: WakeService;
     faultSource: FaultSource;
@@ -222,6 +229,8 @@ export interface AiDeps extends ServiceDeps {
   now?: () => Date;
   /** Longest accepted conversation summary; defaults to `AI_SUMMARY_MAX_LENGTH`. */
   summaryMaxLength?: number;
+  /** Longest transcript of one summary call; defaults to `AI_SUMMARY_BATCH_CHARS`. */
+  summaryBatchMaxChars?: number;
   memoryLimits?: { maxFactLength: number; maxPerTurn: number };
   /** Targets of the control commands (/lang, /strict, ...); none are wired yet. */
   commandPorts?: ControlPorts;
@@ -490,10 +499,13 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     publish,
     readSettings,
     maxLength: deps.summaryMaxLength ?? loadSummaryMaxLength(),
+    batchMaxChars: deps.summaryBatchMaxChars ?? loadSummaryJobConfig().batchMaxChars,
     locale: config.uiLanguage,
     warn: (fields, message) => app.log.warn(fields, message),
   });
-  // Periodic job: summarises long conversations and compacts the old turns.
+  // Periodic job: summarises long conversations and compacts the old turns. The container entry
+  // point and the dev runner call it on a timer.
+  app.decorate("runSummaries", () => summaries.run(now()));
   app.post("/jobs/summaries", async () => ({
     ok: true,
     data: { summarised: await summaries.run(now()) },
