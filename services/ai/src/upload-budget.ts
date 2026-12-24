@@ -21,7 +21,8 @@ const WAKE_PHOTO_HELD_LIMIT = UPLOAD_BODY_LIMIT;
 
 /**
  * How long a wake photo waits for room before it is refused. notify waits 30 seconds for the grade,
- * and grading takes up to 18 (two consent checks of 5 and the model call of 8).
+ * and grading takes up to 18 (two consent checks of 5 and the model call of 8), plus 3 for a photo
+ * that has to be downscaled first.
  */
 export const WAKE_PHOTO_WAIT_MS = 8_000;
 /**

@@ -161,7 +161,7 @@ describe("a photo over the provider's own limit", () => {
     return { vision, urls };
   };
 
-  it("is refused as too large without a call to Anthropic", async () => {
+  it("is refused as too large without a call to Anthropic when it cannot be decoded", async () => {
     const { vision, urls } = provider("anthropic");
     const { app, id } = await setup(vision);
     const res = await send(app, id, { imageBase64: jpeg(8 * MIB).toString("base64") });
