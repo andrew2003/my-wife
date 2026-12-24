@@ -232,6 +232,8 @@ export type ScheduleDeps = ServiceDeps & {
   sendWakeMessage?: WakeDeps["sendWakeMessage"];
   /** Plain chat reply through notify; a no-op without notify. */
   sendReply?: (userId: string, message: MessageRef) => Promise<void>;
+  /** False while a button reply stored by `upTo` is not handled; absent means replies are direct. */
+  repliesDrained?: (upTo: Date) => Promise<boolean>;
   /** The answer to a check-in button, in chat and in Messages; `id` lists it once. */
   sendCheckinReply?: (userId: string, id: string, message: MessageRef) => Promise<void>;
   /** Hands the complete set of schedule action items to notify; a no-op without it. */
@@ -1292,6 +1294,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     sessions: sessionDeps.sessions,
     ...(deps.menuSource ? { menuSource: deps.menuSource } : {}),
     ...(deps.checkinsHeldSince ? { checkinsHeldSince: deps.checkinsHeldSince } : {}),
+    ...(deps.repliesDrained ? { repliesDrained: deps.repliesDrained } : {}),
     ...outageDeps,
     readSettings: readSettings as (userId: string) => Promise<Record<string, unknown>>,
   };
@@ -1335,6 +1338,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const reply = await routineQueue(() =>
       answerMealCheckin(routineDeps, jobRoutineDeps, event, now()),
     );
+    // The event is acknowledged only once its check-in is durable, also on a redelivery.
+    if (event.userId) await deps.factPersistence?.flush(event.userId);
     if (!reply || !event.userId) return;
     // Sent once the queue is free: a slow chat send must not stall check-in jobs or taps (#1716).
     // The check-in is saved whether or not the answer gets through.

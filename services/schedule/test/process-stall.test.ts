@@ -112,7 +112,7 @@ async function service() {
 
 describe("a check-in window the process stalled through", () => {
   it.each([
-    ["on time, no check-in", "06:41:00", 1],
+    ["on time, no check-in", "06:42:00", 1],
     ["the job ran a few minutes late", "06:45:00", 1],
   ])("still raises the fault: %s", async (_name, time, faults) => {
     const w = await service();

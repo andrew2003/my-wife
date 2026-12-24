@@ -80,7 +80,8 @@ describe("dinner at commit with the button method", () => {
     const { app, late, setNow } = await setup(DINNER, "2026-11-23T13:20:00.000Z");
     await app.inject({ method: "POST", url: "/jobs/routines", headers: H });
     expect(late()).toHaveLength(0); // inside the grace period (until 13:30Z)
-    setNow("2026-11-23T13:31:00.000Z");
+    // The verdict waits a minute for a tap still in delivery (#1727).
+    setNow("2026-11-23T13:32:00.000Z");
     await app.inject({ method: "POST", url: "/jobs/routines", headers: H });
     await app.inject({ method: "POST", url: "/jobs/routines", headers: H });
     expect(late()).toHaveLength(1);
@@ -211,7 +212,7 @@ describe("commit deadlines count whole minutes late (#1472)", () => {
     expect(late()).toHaveLength(faults);
   });
 
-  it("raises a missed dinner only once 31 whole minutes passed", async () => {
+  it("raises a missed dinner a delivery minute after 31 whole minutes passed", async () => {
     const { app, late, setNow } = await setup(DINNER, "2026-11-23T13:20:00.000Z");
     const run = async (at: string) => {
       setNow(at);
@@ -219,8 +220,9 @@ describe("commit deadlines count whole minutes late (#1472)", () => {
     };
     await run("2026-11-23T13:20:00.000Z");
     await run("2026-11-23T13:30:59.000Z");
+    await run("2026-11-23T13:31:59.000Z");
     expect(late()).toHaveLength(0);
-    await run("2026-11-23T13:31:00.000Z");
+    await run("2026-11-23T13:32:00.000Z");
     expect(late().map((e) => e.payload)).toMatchObject([{ minutesLate: 31 }]);
   });
 

@@ -209,6 +209,8 @@ export interface RoutineDeps {
   menuSource?: MenuSource;
   /** Since when check-ins are held; the epoch when they are durable. */
   checkinsHeldSince?: Date;
+  /** False while a button reply stored by `upTo` is not handled; absent: replies are direct. */
+  repliesDrained?: (upTo: Date) => Promise<boolean>;
   /** When the service was not running; a window that overlaps one raises no fault. */
   outages?: OutageDeps["outages"];
   observeStall?: OutageDeps["observeStall"];
