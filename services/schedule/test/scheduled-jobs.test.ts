@@ -96,7 +96,17 @@ const CASES: Array<{
     from: "2026-12-21T04:59:00Z",
     span: 10 * MINUTE,
     arrange: (c) => week(c),
+    settings: { "routine.lunch.level": "remind" },
     count: (c) => reminders(c, "meal_reminder.lunch").length,
+  },
+  {
+    job: "meal check-in at track",
+    from: "2026-12-21T04:59:00Z",
+    span: 10 * MINUTE,
+    arrange: (c) => week(c),
+    count: (c) =>
+      c.ofType("ask.routine_checkin").filter((e) => JSON.stringify(e.payload).includes("lunch"))
+        .length,
   },
   {
     job: "wake challenge",
@@ -184,13 +194,18 @@ describe("jobs run on their own once started", () => {
     for (const date of ["2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28"]) {
       await ctx.post("/routines/habit-days", { routineId: "sleep", date, regular: true });
     }
+    // Meals at `track` ask too; only the level proposals are counted here.
+    const proposals = () =>
+      ctx
+        .ofType("ask.routine_checkin")
+        .filter((e) => (e.payload as { kind: string }).kind === "routine_taper");
     ctx.start();
     // Monday morning: the streak is stable, but the review is not due yet.
     await vi.advanceTimersByTimeAsync(5 * MINUTE);
-    expect(ctx.ofType("ask.routine_checkin")).toHaveLength(0);
+    expect(proposals()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     expect(ctx.ofType("review.ready")).toHaveLength(1);
-    expect(ctx.ofType("ask.routine_checkin")).toHaveLength(1);
+    expect(proposals()).toHaveLength(1);
   });
 
   it("starts nothing by itself: the dev runner and tests keep driving the jobs", async () => {
@@ -221,7 +236,7 @@ describe("a job run twice for the same due time", () => {
 
   it.each([
     ["sleep", "/jobs/sleep", "2026-12-21T15:30:00Z", "routine.reminder_due"],
-    ["routines", "/jobs/routines", "2026-12-21T05:00:00Z", "routine.reminder_due"],
+    ["routines", "/jobs/routines", "2026-12-21T05:00:00Z", "ask.routine_checkin"],
     ["wake", "/jobs/wake", "2026-12-20T23:00:00Z", "routine.wake_challenge_sent"],
   ])("%s: overlapping runs send once", async (_name, url, time, type) => {
     vi.setSystemTime(at(time));

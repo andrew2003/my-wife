@@ -82,7 +82,7 @@ describe("routine at remind", () => {
   });
 
   it("sends the reminder once however often the job runs", async () => {
-    const { app, events } = await setup();
+    const { app, events } = await setup({ "routine.lunch.level": "remind" });
     await app.runRoutineJob(new Date("2026-11-24T04:30:00.000Z"));
     await app.runRoutineJob(new Date("2026-11-24T05:00:00.000Z"));
     expect(events.filter((e) => String(e.id).includes("-lunch-"))).toHaveLength(1);

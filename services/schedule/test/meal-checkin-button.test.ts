@@ -89,6 +89,7 @@ async function setup(settings: Record<string, unknown> = {}) {
     });
   return {
     raise,
+    at: (iso: string) => void (clock = iso),
     events,
     of,
     tick,
@@ -129,7 +130,6 @@ describe("the reminder of a committed meal on the button method", () => {
   });
 
   it.each([
-    ["track", { "routine.lunch.level": "track" }],
     ["remind", { "routine.lunch.level": "remind" }],
     ["commit with another method", { "routine.commit.lunch": { method: "photo_challenge" } }],
   ])("stays a plain reminder at %s", async (_name, settings) => {
@@ -140,12 +140,88 @@ describe("the reminder of a committed meal on the button method", () => {
   });
 
   it("is asked too when the meal is committed after the plain reminder", async () => {
-    const t = await setup({ "routine.lunch.level": "track" });
+    const t = await setup({ "routine.lunch.level": "remind" });
     await t.tick(IN_WINDOW);
     expect(t.asks()).toEqual([]);
-    await t.raise("lunch", "track", "commit");
+    await t.raise("lunch", "remind", "commit");
     await t.tick("2026-11-23T05:00:00.000Z");
     expect(t.asks()).toHaveLength(1);
+  });
+});
+
+describe("a starter meal at track", () => {
+  const TRACK = { "routine.lunch.level": "track" };
+
+  it("is asked for a check-in once, not sent a plain reminder", async () => {
+    const t = await setup(TRACK);
+    await t.tick(IN_WINDOW);
+    await t.tick("2026-11-23T05:00:00.000Z");
+    expect(t.reminders()).toEqual([]);
+    expect(t.asks()).toHaveLength(1);
+    expect(parseEvent(t.of("ask.routine_checkin")[0]).success).toBe(true);
+    expect(t.asks()[0]).toMatchObject({
+      subjectRef: "routine:lunch",
+      options: [{ value: "done", labelKey: "routine.checkin_button" }],
+      expiresAt: "2026-11-23T06:46:00.000Z",
+      params: { messageKey: "routine.meal_checkin.lunch", deadline: "13:45" },
+    });
+  });
+
+  it("is asked when raised from remind inside its window, after the plain reminder", async () => {
+    const t = await setup({ "routine.lunch.level": "remind" });
+    await t.tick(IN_WINDOW);
+    await t.raise("lunch", "remind", "track");
+    t.raw["routine.lunch.level"] = "track";
+    await t.tick("2026-11-23T05:00:00.000Z");
+    await t.tick(AFTER_ALL);
+    expect(t.reminders()).toHaveLength(1);
+    expect(t.asks()).toHaveLength(1);
+    expect(t.faults()).toEqual([]);
+  });
+
+  it("raises no fault when nobody presses the button", async () => {
+    const t = await setup(TRACK);
+    await t.tick(IN_WINDOW);
+    await t.tick(AFTER_ALL);
+    await t.tick("2026-11-24T02:00:00.000Z");
+    expect(t.asks()).toHaveLength(1);
+    expect(t.faults()).toEqual([]);
+  });
+
+  it.each([
+    ["in time", IN_WINDOW, "routine.checkin_recorded"],
+    ["late", "2026-11-23T07:30:00.000Z", "routine.checkin_late"],
+  ])("records a press %s without a fault", async (_name, pressedAt, reply) => {
+    const t = await setup(TRACK);
+    await t.tick(IN_WINDOW);
+    await t.press(pressedAt);
+    await t.tick(AFTER_ALL);
+    expect(t.faults()).toEqual([]);
+    expect(t.of("routine.checkin_recorded")).toHaveLength(1);
+    expect(t.replies.map((r) => r.message.key)).toEqual([reply]);
+  });
+
+  it.each([
+    ["inside the window", "2026-11-23T05:00:00.000Z"],
+    ["during the grace", "2026-11-23T06:40:00.000Z"],
+  ])("raises no fault when committed %s and the job runs only later", async (_name, at) => {
+    const t = await setup(TRACK);
+    await t.tick(IN_WINDOW);
+    t.at(at);
+    await t.raise("lunch", "track", "commit");
+    await t.tick(AFTER_ALL);
+    await t.tick("2026-11-24T02:00:00.000Z");
+    expect(t.faults()).toEqual([]);
+  });
+
+  it("is asked again, and then judged, when committed inside the window", async () => {
+    const t = await setup(TRACK);
+    await t.tick(IN_WINDOW);
+    await t.raise("lunch", "track", "commit");
+    await t.tick("2026-11-23T05:00:00.000Z");
+    expect(t.asks()).toHaveLength(2);
+    await t.tick(AFTER_ALL);
+    expect(t.faults()).toHaveLength(1);
   });
 });
 

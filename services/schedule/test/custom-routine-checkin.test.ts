@@ -352,6 +352,7 @@ describe("judging a committed user routine", () => {
     const app = await createApp(config, {
       publish: (e: EventEnvelope) => void events.push(e),
       readSettings: async () => ({
+        "routine.meals.level": "off",
         "routine.commit.custom": { method: "web_activity" },
       }),
       now: () => new Date(clock),
@@ -576,7 +577,10 @@ describe("a restart over persisted facts", () => {
         routineStore: { ...createMemoryRoutineStore(), ...stores.routineFacts },
         routineDefStore: defs,
         publish: (e: EventEnvelope) => void events.push(e),
-        readSettings: async () => ({ "routine.wake_grace_minutes": 15 }),
+        readSettings: async () => ({
+          "routine.meals.level": "off",
+          "routine.wake_grace_minutes": 15,
+        }),
         now: () => new Date(clock),
         checkinsHeldSince: new Date(0),
       });

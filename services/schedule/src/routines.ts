@@ -366,9 +366,9 @@ export function cancelRoutineLevelChange(
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /**
- * Sends the meal reminder once the window opens, for every routine not `off`. A committed meal on
- * the button method is asked with a check-in button instead. A `remind` routine only sends the
- * message: no check-in is asked and no fault can arise. Idempotent;
+ * Sends the meal reminder once the window opens, for every routine not `off`. A meal at `track`, or
+ * committed on the button method, is asked with a check-in button instead; only the committed one
+ * can raise a fault. A `remind` routine only sends the message. Idempotent;
  * `now` is a parameter; state is saved only after a successful publish.
  */
 export async function runRoutineRemindersForUser(
@@ -392,8 +392,11 @@ export async function runRoutineRemindersForUser(
     const endMs = zonedInstant(p.y, p.mo, p.d, th, tm, zone);
     if (nowMs < startMs || nowMs >= endMs) continue;
     const id = `routine-reminder-${userId}-${r.id}-${date}`;
-    if (level === "commit" && resolveCommitSettings(raw, r.id, startMs).method === "button") {
-      const day = { date, startMs, endMs, now };
+    const trackOnly = level === "track";
+    const committedButton =
+      level === "commit" && resolveCommitSettings(raw, r.id, startMs).method === "button";
+    if (trackOnly || committedButton) {
+      const day = { date, startMs, endMs, now, trackOnly };
       await askMealCheckin(deps, userId, raw, { ...r, window: r.window }, day);
       // Should the method change later today, no second reminder follows.
       deps.store.markReminded(userId, id);
