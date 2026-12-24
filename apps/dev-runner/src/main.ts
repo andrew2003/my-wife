@@ -71,7 +71,7 @@ import { seedDemoSetupServices } from "./demo-setup";
 import { DEMO_USER_ID } from "./demo-state";
 import { submitDemoBalanceSnapshots } from "./demo-unusual";
 import { seedE2eSession } from "./e2e-session";
-import { mountBudgetTick, startAll, type Runner } from "./runner";
+import { mountBudgetTick, mountNoticeTick, startAll, type Runner } from "./runner";
 
 const config = loadConfig({
   SESSION_SECRET: "dev-only-secret-dev-only-secret-0000",
@@ -326,6 +326,19 @@ mountBudgetTick(
   60_000,
   (err) => console.error(JSON.stringify({ msg: "cycle close failed", error: String(err) })),
 );
+// As the digest timer of notify's main.ts; notify reads its own (demo) clock.
+let noticeTimer: ReturnType<typeof setInterval> | undefined;
+mountNoticeTick(
+  runner,
+  {
+    scheduleEvery: (intervalMs, job) => {
+      noticeTimer = setInterval(() => void job(), intervalMs);
+      return 0;
+    },
+  },
+  60_000,
+  (err) => console.error(JSON.stringify({ msg: "notice retries failed", error: String(err) })),
+);
 if (demoLogin) {
   // The gap of the balance check lives in the budget service, so it is submitted once it runs.
   const record = await budgetStore.find(DEMO_USER_ID);
@@ -385,6 +398,7 @@ console.log(
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(cycleCloseTimer);
+    clearInterval(noticeTimer);
     stopScheduledJobs();
     monitorJobs.stop();
     void Promise.resolve(unknownDeadlines?.stop())

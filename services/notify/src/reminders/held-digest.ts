@@ -124,6 +124,8 @@ export function createHeldDigest(deps: HeldDigestDeps) {
 
     const due: (HeldMessage & { kind: DigestKind })[] = [];
     for (const held of await deps.held.list(userId)) {
+      // A question needs its buttons, so it is sent on its own (questions/held-questions.ts).
+      if (held.message.class === "question") continue;
       if (taken.get(userId)?.has(held.message.id)) continue;
       const kind = digestDue(new Date(held.since), now, settings);
       if (kind) due.push({ ...held, kind });
