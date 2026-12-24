@@ -1,5 +1,6 @@
 import { SETTINGS, type EventEnvelope, type SupervisionLevel } from "@my-wife/contracts";
 import type { MonitorDeps } from "./monitoring";
+import { questionDeadline } from "./quiet-deadline";
 
 const DAY_MS = 86_400_000;
 /** A schedule week is 7 UTC days from its first day (docs/decisions.md, MW-030). */
@@ -133,6 +134,13 @@ export async function reviewWeek(deps: MonitorDeps, event: EventEnvelope): Promi
       to: next,
       effectiveFrom: new Date(endMs).toISOString(),
     };
+    // One week after the week ends; the review can run late, so quiet hours may cover that.
+    const expiresAt = questionDeadline(
+      await deps.readSettings(userId),
+      deps.now(),
+      new Date(endMs + WEEK_DAYS * DAY_MS),
+      WEEK_DAYS * DAY_MS,
+    );
     await deps.publish(
       envelope(deps.now(), `ask-supervision-taper-${weekId}`, "ask.supervision_taper", userId, {
         questionId,
@@ -142,7 +150,7 @@ export async function reviewWeek(deps: MonitorDeps, event: EventEnvelope): Promi
           { value: "accept", labelKey: "monitor.taper.accept" },
           { value: "decline", labelKey: "monitor.taper.decline" },
         ],
-        expiresAt: new Date(endMs + WEEK_DAYS * DAY_MS).toISOString(),
+        expiresAt: expiresAt.toISOString(),
         params: { from: record.level, to: next, weeks: record.cleanWeeks },
       }),
     );
