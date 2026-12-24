@@ -573,7 +573,7 @@ Artboard: `Budget` with the tab "History" (`startTab` `hist`; no reference scree
 | Cycle sub-line "Closed 15/11 · 2 clean weeks", "Closed 20/09 · trial mode" | same | `lastDay`, `cleanWeeks`; `trial` true replaces the clean-week count with "trial mode" | budget, rules | OK, DERIVED |
 | Rows "By week", newest first, closed weeks only | `GET /api/budget/history/weeks?page=&pageSize=` | `BudgetHistoryWeeksResponseSchema` `items[]` (`WeekSummarySchema`), `page`, `pageSize`, `total` | budget | OK (#1167, ADR 0098) |
 | Week title "Week 1 of this cycle · 16 – 22/11", "Week 4 of cycle 3 · 09 – 15/11" | same, plus `GET /api/budget/overview` `cycle.id` for "this cycle" | `weekIndex`, `firstDay` (+ 6 days), `cycleId` equal to the overview `cycle.id` gives "this cycle", otherwise `cycleSequence` | budget | OK, DERIVED |
-| Week sub-line "Closed · clean week", "Closed · 4 fault points" | same | `faultPoints` (0 gives "clean week") | budget, rules | OK, DERIVED |
+| Week sub-line "Closed · clean week", "Closed · 4 fault points" | same | `neutral`, then `faultPoints`: `neutral` true gives "Closed · special mode" (with the points when not 0), never "clean week"; otherwise 0 points gives "clean week" | budget, rules | OK, DERIVED (#1497, ADR 0154) |
 | "Budget" 10.000.000 ₫ / 2.500.000 ₫ | same | `plannedVnd` | budget | OK |
 | "Spent" 9.240.000 ₫ | same | `spentVnd` | budget | OK |
 | "Left over" 760.000 ₫ | same | `plannedVnd` − `spentVnd`; negative shown with "−" in the late colour (L-10) | budget | DERIVED (display subtraction only) |

@@ -129,6 +129,10 @@ export function historyRows(
       categories: c.categories,
     }));
   return (items as WeekSummary[]).map((w) => {
+    // A special-mode week is neutral: never a clean week, whatever its points are.
+    const sub = w.neutral
+      ? { none: "sub_special", one: "sub_special_faults_one", many: "sub_special_faults" }
+      : { none: "sub_clean", one: "sub_faults_one", many: "sub_faults" };
     const current = w.cycleId === currentCycleId;
     return {
       key: periodKey("week", w.cycleId, w.weekIndex),
@@ -137,12 +141,9 @@ export function historyRows(
       weekIndex: w.weekIndex,
       titleKey: current ? "budget.history.week.title_current" : "budget.history.week.title",
       titleParams: { week: w.weekIndex, sequence: w.cycleSequence, ...weekRange(w.firstDay) },
-      subKey:
-        w.faultPoints === 0
-          ? "budget.history.week.sub_clean"
-          : w.faultPoints === 1
-            ? "budget.history.week.sub_faults_one"
-            : "budget.history.week.sub_faults",
+      subKey: `budget.history.week.${
+        w.faultPoints === 0 ? sub.none : w.faultPoints === 1 ? sub.one : sub.many
+      }`,
       subParams: { points: w.faultPoints },
       plannedVnd: w.plannedVnd,
       spentVnd: w.spentVnd,

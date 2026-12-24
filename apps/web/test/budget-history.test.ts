@@ -143,6 +143,53 @@ describe("historyRows", () => {
     });
   });
 
+  it.each([
+    { neutral: true, faultPoints: 0, sub: "sub_special" },
+    { neutral: true, faultPoints: 1, sub: "sub_special_faults_one" },
+    { neutral: true, faultPoints: 4, sub: "sub_special_faults" },
+    { neutral: false, faultPoints: 0, sub: "sub_clean" },
+    { neutral: false, faultPoints: 1, sub: "sub_faults_one" },
+    { neutral: false, faultPoints: 4, sub: "sub_faults" },
+    { neutral: undefined, faultPoints: 0, sub: "sub_clean" },
+    { neutral: undefined, faultPoints: 1, sub: "sub_faults_one" },
+    { neutral: undefined, faultPoints: 4, sub: "sub_faults" },
+  ])(
+    "labels a week with neutral=$neutral and $faultPoints points as $sub",
+    ({ neutral, faultPoints, sub }) => {
+      const [row] = historyRows("week", [week({ neutral, faultPoints })], null);
+      expect(row).toMatchObject({
+        subKey: `budget.history.week.${sub}`,
+        subParams: { points: faultPoints },
+      });
+    },
+  );
+
+  it.each([
+    {
+      locale: "vi" as const,
+      lines: [
+        "Đã đóng · chế độ đặc biệt",
+        "Đã đóng · chế độ đặc biệt · 1 điểm lỗi",
+        "Đã đóng · chế độ đặc biệt · 4 điểm lỗi",
+      ],
+    },
+    {
+      locale: "en" as const,
+      lines: [
+        "Closed · special mode",
+        "Closed · special mode · 1 fault point",
+        "Closed · special mode · 4 fault points",
+      ],
+    },
+  ])("words a special-mode week in $locale", ({ locale, lines }) => {
+    [0, 1, 4].forEach((faultPoints, i) => {
+      const rows = historyRows("week", [week({ neutral: true, faultPoints })], null);
+      const t = text(render({ locale, mode: "week", rows }));
+      expect(t).toContain(`${lines[i]} `);
+      expect(t).not.toContain(locale === "vi" ? "tuần sạch" : "clean week");
+    });
+  });
+
   it("falls back to the sequence when the current cycle is not known", () => {
     const [row] = historyRows("week", [week()], null);
     expect(row?.titleKey).toBe("budget.history.week.title");
