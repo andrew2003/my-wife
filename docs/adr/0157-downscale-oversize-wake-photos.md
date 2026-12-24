@@ -51,7 +51,11 @@ With 20 MiB of kept failing photos, three evidence files of 10 MiB held and a pr
 
 Each is needed: without the first, the container was still OOM-killed when evidence files arrived during the decode.
 
-A decode that times out, runs out of memory, or cannot load the library is answered 502 `grading_failed`, not `photo_too_large`, and logs the fixed code `downscale_timeout`, `downscale_out_of_memory` or `downscale_unavailable`. A timeout and a memory error are told apart from a bad file by the wording of sharp and libvips; an error with other wording still counts as the file's.
+Uploads that arrive while such a photo waits do not overtake it. If it is still answered `busy` after the retries of `notify`, `notify` reports it as `photo_too_large`, so it excuses nothing.
+
+Only a failure to load the library is answered 502 `grading_failed` (`downscale_unavailable`). A decode that times out or runs out of memory can be caused by the photo, so it is answered `photo_too_large`. All three log their fixed code (`downscale_timeout`, `downscale_out_of_memory`, `downscale_unavailable`). Timeout and memory errors are recognised by the wording of sharp and libvips, for the log only.
+
+An upload held alone keeps the others out until its grading ends (up to about 20 s), longer than an evidence read waits (15 s), so such a read can be answered `busy`.
 
 Measured in `node:22-alpine` with `--memory=256m`, 2 CPUs and the production Node flags, running `createApp` with a fake provider (no NATS or database). Kept store full, three 10 MiB evidence reads held before the photo or arriving 0 to 700 ms after it. Highest non-reclaimable memory (anon, shmem, socket and kernel, sampled every 5 ms): 216 MiB. The cgroup peak, which includes file cache, reached 256 MiB in some runs without a kill.
 

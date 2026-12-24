@@ -21,18 +21,25 @@ const loadLibrary: LoadSharp = async () => (await import("sharp")).default;
 export type DownscaleFailureCode =
   "downscale_unavailable" | "downscale_timeout" | "downscale_out_of_memory";
 
-/** The downscale failed for a reason on our side, not the photo's. Carries a fixed code only. */
+/**
+ * The downscale was given up, with a fixed code only. A library that cannot be loaded is our
+ * failure. A timeout or a memory error can be caused by the photo itself, so it counts as a photo
+ * too large to grade: our failure would excuse the morning.
+ */
 export class DownscaleError extends Error {
+  readonly reason: "photo_too_large" | undefined;
+
   constructor(readonly code: DownscaleFailureCode) {
     super(code);
+    this.reason = code === "downscale_unavailable" ? undefined : "photo_too_large";
   }
 }
 
 /**
- * The code for a decoder error that is ours, by the wording of sharp and libvips. Any other error
- * is the file's: it could not be decoded.
+ * The code for a decoder error worth telling apart, by the wording of sharp and libvips. Any other
+ * error means the file could not be decoded.
  */
-function ownFailure(error: unknown): DownscaleFailureCode | null {
+function limitHit(error: unknown): DownscaleFailureCode | null {
   const text = error instanceof Error ? error.message : "";
   if (/timeout: \d+% complete/.test(text)) return "downscale_timeout";
   if (/out of memory|insufficient memory/i.test(text)) return "downscale_out_of_memory";
@@ -70,7 +77,7 @@ async function shrink(image: Buffer, load: LoadSharp): Promise<Buffer | null> {
       .toBuffer();
   } catch (error) {
     // The text of a decoder error could describe the photo, so only a fixed code leaves here.
-    const code = ownFailure(error);
+    const code = limitHit(error);
     if (code) throw new DownscaleError(code);
     return null;
   }
@@ -78,7 +85,7 @@ async function shrink(image: Buffer, load: LoadSharp): Promise<Buffer | null> {
 
 /**
  * The photo as a smaller JPEG, or null when it cannot be decoded within the bounds. The caller
- * wipes the result like the photo itself. Rejects with `DownscaleError` when the failure is ours.
+ * wipes the result like the photo itself. Rejects with `DownscaleError` when it is given up for a reason that is logged.
  */
 export function downscalePhoto(image: Buffer, load = loadLibrary): Promise<Buffer | null> {
   const result = queue.then(() => shrink(image, load));
