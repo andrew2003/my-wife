@@ -10,6 +10,13 @@ describe.each(["en", "vi"] as const)("the check-in of a user routine in %s", (lo
     for (const value of Object.values(params)) expect(text).toContain(value);
   });
 
+  it("has a message without a check-in", () => {
+    const { name, time } = params;
+    const text = renderMessage({ key: "routine.reminder.custom", params: { name, time } }, locale);
+    expect(text).toContain(name);
+    expect(text).toContain(time);
+  });
+
   it("has a button label", () => {
     const labelKey = "routine.done_button";
     expect(optionLabel({ labelKey }, locale)).not.toBe(labelKey);

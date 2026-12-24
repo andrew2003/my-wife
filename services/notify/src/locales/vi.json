@@ -85,6 +85,7 @@
   "routine.wake_photo_failed": "Ảnh này chưa thể hiện đúng yêu cầu. Bạn có thể khiếu nại kết quả.",
   "routine.wake_recorded": "Đã ghi nhận giờ thức dậy lúc {time}, đúng giờ.",
   "routine.wake_recorded_late": "Đã ghi nhận giờ thức dậy lúc {time}, trễ {minutes} phút.",
+  "routine.reminder.custom": "Đến giờ {name} ({time}).",
   "routine.checkin.custom": "Đến giờ {name} rồi ({time}). Làm xong thì bấm nút trước {deadline} nhé.",
   "routine.checkin_button": "Ăn rồi",
   "routine.checkin_closed": "Đã quá giờ xác nhận nên mình không ghi nhận gì cả.",

@@ -155,6 +155,10 @@ export interface AskedCheckin {
   graceMinutes: number;
   /** False when quiet hours kept the question from the chat until its deadline: no fault. */
   reachable: boolean;
+  /** Meals only: the start of the window when it was asked. */
+  startMs?: number;
+  /** Asked below `commit` (a user routine at `track`): nothing was promised, so no fault. */
+  trackOnly?: boolean;
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
@@ -389,7 +393,7 @@ export async function runRoutineRemindersForUser(
     if (nowMs < startMs || nowMs >= endMs) continue;
     const id = `routine-reminder-${userId}-${r.id}-${date}`;
     if (level === "commit" && resolveCommitSettings(raw, r.id, startMs).method === "button") {
-      const day = { date, endMs };
+      const day = { date, startMs, endMs, now };
       await askMealCheckin(deps, userId, raw, { ...r, window: r.window }, day);
       // Should the method change later today, no second reminder follows.
       deps.store.markReminded(userId, id);

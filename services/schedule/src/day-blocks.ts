@@ -220,9 +220,21 @@ export function buildDayBlocks(
       ) {
         routine.checkinKind = "button";
       }
+      // A meal that was asked about is judged by what the question said (#1747).
+      const asked =
+        routine.checkinKind === "button" && !ask
+          ? deps.routineStore.getAsked(userId, routine.routineId, date)
+          : undefined;
+      const dueMs = asked?.dueMs ?? at(routine.due);
+      const graceOf = () =>
+        challenge?.graceMinutes ??
+        ask?.graceMinutes ??
+        asked?.graceMinutes ??
+        resolveCommitSettings(raw, routine.routineId).graceMinutes;
       const neutral = challenge
         ? isWakeNeutral(challenge)
-        : !!ask?.excused && !deps.routineStore.getCheckin(userId, routine.routineId, date);
+        : (!!ask?.excused || asked?.reachable === false) &&
+          !deps.routineStore.getCheckin(userId, routine.routineId, date);
       if (routine.checkinKind === "wake_photo") {
         const rec = challenge?.receivedAt;
         checkinMs = rec ? Date.parse(rec) : null;
@@ -245,11 +257,7 @@ export function buildDayBlocks(
       // recorded fact, which the seeding instant of a starter does not hide.
       if (state === "missed") {
         // A sent challenge or button keeps the grace it was sent with.
-        const grace =
-          challenge?.graceMinutes ??
-          ask?.graceMinutes ??
-          resolveCommitSettings(raw, routine.routineId).graceMinutes;
-        const deadlineMs = at(routine.due) + grace * MINUTE_MS;
+        const deadlineMs = dueMs + graceOf() * MINUTE_MS;
         const after = (key: string) => {
           const since = raw[`routine.${key}.${routine.routineId}`];
           return typeof since === "string" && Date.parse(since) > deadlineMs;
@@ -270,16 +278,12 @@ export function buildDayBlocks(
           const rec = deps.routineStore.getCheckin(userId, routine.routineId, date);
           late = wakeAskOutcome(ask, rec, nowMs) === "late";
         } else {
-          late = isPastGrace(at(routine.due), checkinMs ?? nowMs, graceMinutes);
+          late = isPastGrace(dueMs, checkinMs ?? nowMs, asked?.graceMinutes ?? graceMinutes);
         }
       }
       let waived = false;
       if (confirms && (late || state === "missed")) {
-        const grace =
-          challenge?.graceMinutes ??
-          ask?.graceMinutes ??
-          resolveCommitSettings(raw, routine.routineId).graceMinutes;
-        waived = overlapsOutage(deps.outages, startMs, at(routine.due) + grace * MINUTE_MS);
+        waived = overlapsOutage(deps.outages, startMs, dueMs + graceOf() * MINUTE_MS);
         if (waived) {
           late = false;
           if (state === "missed") state = "done";

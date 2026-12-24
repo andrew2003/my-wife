@@ -141,7 +141,9 @@ function checkinSpan(
     return [bedtimeMs, bedtimeMs + grace];
   }
   const asked = facts.routineStore.getAsked(def.userId, def.id, date);
-  if (asked) return [asked.dueMs, asked.dueMs + asked.graceMinutes * MINUTE_MS];
+  if (asked) {
+    return [asked.startMs ?? asked.dueMs, asked.dueMs + asked.graceMinutes * MINUTE_MS];
+  }
   return [at(def.window?.from ?? def.time), at(def.window?.to ?? def.time) + grace];
 }
 
@@ -198,7 +200,7 @@ function recordedOutcome(
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const { y, mo, d } = dayParts(date);
   const end = def.window?.to ?? def.time;
-  // A user routine that was asked about is judged by what the question said.
+  // A day that was asked about is judged by what the question said.
   const asked = facts.routineStore.getAsked(def.userId, def.id, date);
   const dueMs =
     asked?.dueMs ?? zonedInstant(y, mo, d, Number(end.slice(0, 2)), Number(end.slice(3, 5)), zone);
