@@ -57,6 +57,11 @@ export interface RoutineDef {
   /** Since when it has been at `commit`; no fault for a deadline earlier than this. */
   committedSince?: string;
   /**
+   * Meals only: a committed meal switched away from the button method is still asked for and
+   * judged by the button until this instant (ISO, UTC), the start of the next week.
+   */
+  buttonUntil?: string;
+  /**
    * Starters only: when the service first saw the user (#1394), which can be before they were
    * stored. A deadline before it with no check-in is not a miss, and no fault; recorded facts
    * are still marked. Routines stored before #1391 have none.
@@ -249,6 +254,7 @@ export function overlayRoutineSettings(
     if (d.seededAt) out[`routine.seeded_at.${d.id}`] = d.seededAt;
     if (d.trackedSince) out[`routine.tracked_since.${d.id}`] = d.trackedSince;
     if (d.committedSince) out[`routine.committed_since.${d.id}`] = d.committedSince;
+    if (d.buttonUntil) out[`routine.button_until.${d.id}`] = d.buttonUntil;
     if (d.untrackedSpans) out[`routine.untracked_spans.${d.id}`] = d.untrackedSpans;
     if (d.id === "wake") out["routine.wake.time"] = d.time;
     if (d.id === "sleep") {

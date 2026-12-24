@@ -33,11 +33,18 @@ const nonNegInt = (v: unknown): v is number =>
  * otherwise the global keys are the defaults: `routine.wake_grace_minutes` for the grace of every
  * routine, `fault.weight.wake_late`, `fault.weight.bedtime_missed` and `fault.weight.routine_missed`
  * for the weight. Each invalid field falls back on its own.
+ *
+ * `dayStartMs` is the start of a meal window: one before `routine.button_until.<routine>` keeps
+ * the button method, whatever method was chosen since.
  */
 export function resolveCommitSettings(
   raw: Record<string, unknown>,
   routineId: string,
+  dayStartMs?: number,
 ): CommitSettings {
+  const until = raw[`routine.button_until.${routineId}`];
+  const held =
+    dayStartMs !== undefined && typeof until === "string" && dayStartMs < Date.parse(until);
   const own = raw[`routine.commit.${routineId}`] as
     { method?: unknown; grace_minutes?: unknown; fault_weight?: unknown } | undefined;
   const faultType =
@@ -51,10 +58,11 @@ export function resolveCommitSettings(
     routineId === "wake" ? "photo_challenge" : routineId === "sleep" ? "web_activity" : "button";
   return {
     // Web activity proves nothing about getting up, so a wake-up never uses it.
-    method:
-      typeof own?.method === "string" &&
-      METHODS.includes(own.method) &&
-      !(routineId === "wake" && own.method === "web_activity")
+    method: held
+      ? "button"
+      : typeof own?.method === "string" &&
+          METHODS.includes(own.method) &&
+          !(routineId === "wake" && own.method === "web_activity")
         ? (own.method as CheckinMethod)
         : defaultMethod,
     graceMinutes: nonNegInt(own?.grace_minutes) ? own.grace_minutes : wakeGraceMinutes(raw),
@@ -122,8 +130,6 @@ async function emitMissedIfDue(
   now: Date,
 ): Promise<void> {
   if (!routine.window || effectiveLevel(deps.store, userId, routine, now) !== "commit") return;
-  const c = resolveCommitSettings(raw, routine.id);
-  if (c.method !== "button") return;
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const date = dateOf(day);
   const since = deps.checkinsHeldSince;
@@ -132,6 +138,8 @@ async function emitMissedIfDue(
   const [th, tm] = routine.window.to.split(":").map(Number) as [number, number];
   const startMs = zonedInstant(day.y, day.mo, day.d, fh, fm, zone);
   const endMs = zonedInstant(day.y, day.mo, day.d, th, tm, zone);
+  const c = resolveCommitSettings(raw, routine.id, startMs);
+  if (c.method !== "button") return;
   const deadlineMs = endMs + c.graceMinutes * MINUTE_MS;
   if (committedAfter(raw, routine.id, deadlineMs)) return;
   // A ticking service blames only a window it saw open at `commit` with the button method:
@@ -316,15 +324,15 @@ export async function runMissedCheckinsForUser(
       // Yesterday is scanned only if the routine was seen at commit that day, so raising a routine
       // to commit today does not blame the days before.
       if (day !== today && !deps.store.hasReminded(userId, seenId(r.id, day))) continue;
-      if (
-        day === today &&
-        r.window &&
-        effectiveLevel(deps.store, userId, r, now) === "commit" &&
-        resolveCommitSettings(raw, r.id).method === "button"
-      ) {
+      if (day === today && r.window && effectiveLevel(deps.store, userId, r, now) === "commit") {
         const zone = zoneSetting(raw["calendar.time_zone"]);
+        const [fh, fm] = r.window.from.split(":").map(Number) as [number, number];
         const [h, m] = r.window.to.split(":").map(Number) as [number, number];
-        if (now.getTime() < zonedInstant(day.y, day.mo, day.d, h, m, zone)) {
+        const startMs = zonedInstant(day.y, day.mo, day.d, fh, fm, zone);
+        if (
+          resolveCommitSettings(raw, r.id, startMs).method === "button" &&
+          now.getTime() < zonedInstant(day.y, day.mo, day.d, h, m, zone)
+        ) {
           deps.store.markReminded(userId, openId(userId, r, dateOf(day)));
         }
       }
