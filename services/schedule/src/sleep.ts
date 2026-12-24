@@ -10,7 +10,7 @@ import { zoneParts, zoneSetting, zonedInstant } from "./review";
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 /** A night first seen later than this after bedtime is ignored; the next night takes over. */
-const NIGHT_SPAN_MS = 12 * 60 * MINUTE_MS;
+export const NIGHT_SPAN_MS = 12 * 60 * MINUTE_MS;
 /** With no lead the reminder is due at bedtime itself; the job may tick this much later. */
 const BEDTIME_TICK_GRACE_MS = 5 * MINUTE_MS;
 /**

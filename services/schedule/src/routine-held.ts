@@ -32,6 +32,12 @@ function position(routineId: string, time: string): number {
   return routineId === "sleep" ? (minutes + DAY_MINUTES / 2) % DAY_MINUTES : minutes;
 }
 
+/** The hold that covers `atMs`, of holds ordered by their end: the first not yet lapsed then. */
+export const heldAt = (
+  holds: readonly HeldObligation[] | undefined,
+  atMs: number,
+): HeldObligation | undefined => holds?.find((h) => atMs < Date.parse(h.until));
+
 /** The stricter of each value of `held` and `current`. */
 export function stricter(
   routineId: string,

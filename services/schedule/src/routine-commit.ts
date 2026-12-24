@@ -2,7 +2,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
 import { isDueForVerdict, isPastGrace, wakeGraceMinutes } from "./checkin-lateness";
 import { waivedByOutage } from "./outages";
-import { stricter, type HeldObligation } from "./routine-held";
+import { heldAt, stricter, type HeldObligation } from "./routine-held";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { wakeTimeOf } from "./routine-blocks";
 import {
@@ -71,11 +71,9 @@ export function resolveCommitSettings(
     // Times are already those of the settings view.
     time: "00:00",
   };
-  const held = raw[`routine.held.${routineId}`] as HeldObligation | undefined;
-  const inForce =
-    held && dayStartMs !== undefined && dayStartMs < Date.parse(held.until)
-      ? stricter(routineId, { ...held, time: undefined }, chosen)
-      : chosen;
+  const holds = raw[`routine.held.${routineId}`] as HeldObligation[] | undefined;
+  const held = dayStartMs === undefined ? undefined : heldAt(holds, dayStartMs);
+  const inForce = held ? stricter(routineId, { ...held, time: undefined }, chosen) : chosen;
   return {
     method: inForce.method,
     graceMinutes: inForce.graceMinutes,

@@ -3,7 +3,12 @@ import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { resolveCommitSettings } from "../src/routine-commit";
-import { overlayRoutineSettings, type RoutineDef } from "../src/routine-defs";
+import {
+  effectiveDef,
+  holdLoosening,
+  overlayRoutineSettings,
+  type RoutineDef,
+} from "../src/routine-defs";
 import { createMemoryRoutineStore } from "../src/routines";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
@@ -20,7 +25,7 @@ interface Fault {
   occurredAt: string;
 }
 
-async function setup(level = "commit") {
+async function setup(level = "commit", extra: Record<string, unknown> = {}) {
   const events: EventEnvelope[] = [];
   const wakeSent: string[] = [];
   let clock = local(23, "05:00");
@@ -37,6 +42,7 @@ async function setup(level = "commit") {
       "routine.commit.lunch": commit("button"),
       "routine.commit.sleep": commit("web_activity"),
       "routine.commit.wake": commit("photo_challenge"),
+      ...extra,
     }),
     now: () => new Date(clock),
     routineStore: createMemoryRoutineStore(),
@@ -57,6 +63,13 @@ async function setup(level = "commit") {
   return {
     faults,
     wakeSent,
+    atInstant: (iso: string) => void (clock = iso),
+    sleepTick: async (iso: string) => {
+      clock = iso;
+      await call("POST", "/jobs/sleep");
+    },
+    bedtimeOf: async (date: string) =>
+      (await call("GET", `/sleep/night?date=${date}`)).json().data?.night.bedtimeAt as string,
     checkin: (routineId: string) => call("POST", "/routines/checkins", { routineId }),
     mark: async (id: string, date: string) => {
       const res = await call("GET", "/routines");
@@ -267,5 +280,97 @@ describe("a stored meal method switch", () => {
     // The settings view is read at or after the judged instant.
     const raw = overlayRoutineSettings({}, [def], new Date(day));
     expect(resolveCommitSettings(raw, "lunch", Date.parse(day)).method).toBe(method);
+  });
+});
+
+// A bedtime edit applies from the next night (decision "Routine change timing"): tonight's stays.
+describe("an edited bedtime of a committed routine keeps tonight's (#1733)", () => {
+  const SAIGON = { zone: "Asia/Ho_Chi_Minh", offset: "+07:00" };
+  const NEW_YORK = { zone: "America/New_York", offset: "-05:00" };
+
+  interface Row {
+    name: string;
+    zone: typeof SAIGON;
+    lead: number;
+    old: string;
+    /** `[day, local time]` of the edit. */
+    edit: [number, string];
+    next: string;
+    /** Day of the night that keeps the old bedtime, and of a later one that has the new. */
+    kept: number;
+    moved: number;
+  }
+  // prettier-ignore
+  const rows: Row[] = [
+    { name: "after midnight, edited the evening before", zone: SAIGON, lead: 30, old: "00:30", edit: [23, "23:10"], next: "22:00", kept: 24, moved: 25 },
+    { name: "after midnight, another zone", zone: NEW_YORK, lead: 30, old: "00:30", edit: [23, "23:10"], next: "22:00", kept: 24, moved: 25 },
+    { name: "after midnight, no lead, edited just before it", zone: SAIGON, lead: 0, old: "00:30", edit: [24, "00:10"], next: "23:00", kept: 24, moved: 25 },
+    { name: "already past when edited", zone: SAIGON, lead: 30, old: "23:00", edit: [23, "23:45"], next: "22:00", kept: 23, moved: 24 },
+    { name: "still ahead when edited", zone: SAIGON, lead: 30, old: "23:00", edit: [23, "13:00"], next: "22:00", kept: 23, moved: 24 },
+    { name: "still ahead, another zone", zone: NEW_YORK, lead: 30, old: "23:00", edit: [23, "13:00"], next: "22:00", kept: 23, moved: 24 },
+  ];
+
+  it.each(rows)("$name", async ({ zone, lead, old, edit, next, kept, moved }) => {
+    const iso = (day: number, time: string) =>
+      new Date(`2026-11-${day}T${time}:00${zone.offset}`).toISOString();
+    const t = await setup("commit", {
+      "calendar.time_zone": zone.zone,
+      "routine.sleep.start": old,
+      "routine.bedtime_lead_minutes": lead,
+    });
+    t.atInstant(iso(edit[0], edit[1]));
+    await t.put("sleep", { time: next });
+    // The jobs run every minute: after the midnight that follows the edit, then after the old and the new bedtimes.
+    const after = (instant: string) => new Date(Date.parse(instant) + 60_000).toISOString();
+    const ticks = [iso(edit[0] + 1, "00:05"), after(iso(kept, old)), after(iso(moved, next))];
+    for (const tick of ticks.sort()) {
+      if (tick > iso(edit[0], edit[1])) await t.sleepTick(tick);
+    }
+    expect(await t.bedtimeOf(`2026-11-${kept}`)).toBe(iso(kept, old));
+    expect(await t.bedtimeOf(`2026-11-${moved}`)).toBe(iso(moved, next));
+  });
+
+  it("still raises tonight's fault for a bedtime after midnight", async () => {
+    const t = await setup("commit", { "routine.sleep.start": "00:30" });
+    t.at(23, "23:10");
+    await t.put("sleep", { time: "22:00" });
+    await t.browse(24, "00:26", "00:54");
+    expect(t.faults("sleep")).toHaveLength(1);
+  });
+});
+
+describe("a lapsed hold stays for the days it covered (#1733)", () => {
+  const def: RoutineDef = {
+    userId: "u1",
+    id: "lunch",
+    kind: "meal",
+    name: null,
+    time: "11:30",
+    leadMinutes: 0,
+    level: "commit",
+    commit: { method: "button", graceMinutes: 15, faultWeight: 2 },
+    window: { from: "11:30", to: "13:30", durationMinutes: 30 },
+  };
+  const edit = (before: RoutineDef, patch: Partial<RoutineDef>, day: number, weekEnd: number) =>
+    holdLoosening(
+      before,
+      { ...before, ...patch },
+      new Date(local(day, "09:00")),
+      new Date(local(weekEnd, "00:00")),
+      {},
+    );
+  const grace = (graceMinutes: number) => ({ commit: { ...def.commit, graceMinutes } });
+  const loosened = edit(def, grace(60), 9, 16);
+
+  // [name, the later edit made on the 23rd, grace on the 10th, the 17th and the 30th]
+  it.each([
+    ["a rename", { name: "Noon" }, 15, 60, 60],
+    ["another loosening", grace(90), 15, 60, 90],
+    ["a tightening", grace(5), 5, 5, 5],
+  ])("%s", (_name, patch, first, second, third) => {
+    const later = edit(loosened, patch, 23, 30);
+    const on = (day: number) =>
+      effectiveDef(later, Date.parse(local(day, "00:00"))).commit.graceMinutes;
+    expect([on(10), on(17), on(30)]).toEqual([first, second, third]);
   });
 });
