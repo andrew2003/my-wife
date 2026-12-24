@@ -132,4 +132,33 @@ describe("routine lateness in the dev runner", () => {
     await runner.publish(lateWake("late-other", "2026-11-27T23:30:00.000Z"));
     expect(await wakeFaults()).toHaveLength(2);
   });
+
+  it("hands a withdrawal to rules, which waives the fault", async () => {
+    const now = new Date("2026-12-07T02:00:00.000Z");
+    const faultStore = new InMemoryFaultStore();
+    runner = await startAll(config, {
+      ephemeralPorts: true,
+      rules: { now: () => now, faultStore },
+    });
+    const payload = {
+      routine: "wake",
+      faultType: "wake_late",
+      occurredAt: "2026-12-06T23:16:00.000Z",
+      minutesLate: 16,
+    };
+    for (const type of ["routine.late_detected", "routine.late_withdrawn"]) {
+      await runner.publish({
+        id: type,
+        type,
+        userId: USER,
+        occurredAt: now.toISOString(),
+        schemaVersion: 1,
+        payload,
+      } as EventEnvelope);
+    }
+
+    expect(faultStore.list(USER)).toEqual([
+      expect.objectContaining({ status: "final", outcome: "waived_system", waiver: "misread" }),
+    ]);
+  });
 });

@@ -297,7 +297,8 @@ export type FaultAuditRecord = {
     | "fault.final"
     | "fault.waived_system"
     | "fault.signal_ended"
-    | "fault.question_delivered";
+    | "fault.question_delivered"
+    | "fault.withdrawal_too_late";
   at: string;
   detail: Record<string, unknown>;
 };
@@ -521,6 +522,8 @@ export type FaultServiceDeps = {
    * for these before the settle job makes it final, also one that has its reason.
    */
   waiversConsumedUpTo?: (upTo: Date) => Promise<boolean>;
+  /** Whether the routine events, which may take a fault back, are read up to a time. */
+  withdrawalsConsumedUpTo?: (upTo: Date) => Promise<boolean>;
   onConsumptionCheckError?: (err: unknown) => void;
   /**
    * Asks the user for the reason of a routine fault. Resolves with the instant the chat took the
@@ -770,6 +773,7 @@ export function createFaultService(deps: FaultServiceDeps) {
     if (!(await noReasonOnItsWay(seen, now))) return false;
     // A queued waiver applies however late it was published: up to now, not up to the deadline.
     if (!(await consumed(deps.waiversConsumedUpTo, now))) return false;
+    if (!(await consumed(deps.withdrawalsConsumedUpTo, now))) return false;
     const { recorded, settled } = await oneAtATime(userId, async () => {
       const recorded = await writeHeldReason(userId, seen.signalRef, now);
       const f = await deps.store.findBySignal(userId, seen.signalRef);
@@ -874,7 +878,7 @@ export function createFaultService(deps: FaultServiceDeps) {
     userId: string,
     signalRef: string,
     settings: FaultSettings,
-    waiver: { waiver: "admin_incident" | "special_mode"; systemCause: string },
+    waiver: { waiver: "admin_incident" | "special_mode" | "misread"; systemCause: string },
     detail: Record<string, unknown>,
     now: Date,
   ): Promise<FaultLedgerEntry | undefined> {
@@ -967,6 +971,8 @@ export function createFaultService(deps: FaultServiceDeps) {
       auditDetail?: Record<string, unknown>;
       /** When the user was asked; null until the question is delivered. */
       askedAt: string | null;
+      /** A fault taken back before it got here: opened already waived. */
+      withdrawn?: { systemCause: string };
     },
   ): Promise<{ status: FaultLedgerEntry["status"]; duplicate: boolean }> {
     const { userId } = event;
@@ -1004,7 +1010,11 @@ export function createFaultService(deps: FaultServiceDeps) {
         p.overlapsOutage || incident !== undefined
           ? undefined
           : findCoveringSpecialPeriod(p.occurredAt, await deps.store.listSpecialPeriods(userId));
-      const waived = p.overlapsOutage || incident !== undefined || period !== undefined;
+      const waived =
+        extra.withdrawn !== undefined ||
+        p.overlapsOutage ||
+        incident !== undefined ||
+        period !== undefined;
       const status: FaultLedgerEntry["status"] = waived
         ? "final"
         : p.reason === "given"
@@ -1031,18 +1041,22 @@ export function createFaultService(deps: FaultServiceDeps) {
         faultDeadline,
         waiver: !waived
           ? null
-          : incident
-            ? "admin_incident"
-            : period
-              ? "special_mode"
-              : "heartbeat_gap_outage",
+          : extra.withdrawn
+            ? "misread"
+            : incident
+              ? "admin_incident"
+              : period
+                ? "special_mode"
+                : "heartbeat_gap_outage",
         systemCause: !waived
           ? null
-          : incident
-            ? `incident:${incident.id}`
-            : period
-              ? `special_mode:${period.id}`
-              : "overlaps_outage",
+          : extra.withdrawn
+            ? extra.withdrawn.systemCause
+            : incident
+              ? `incident:${incident.id}`
+              : period
+                ? `special_mode:${period.id}`
+                : "overlaps_outage",
         ...(p.sessionId !== undefined ? { sessionId: p.sessionId } : {}),
         block: p.block ? blockFacts(p.block) : null,
         weekFirstDay: await weekFirstDayOf(userId, occurredAt),
@@ -1073,6 +1087,30 @@ export function createFaultService(deps: FaultServiceDeps) {
     }
     const applied = await applyHeldReason(userId, p.signalRef, now);
     return { status: applied ? "recorded" : entry.status, duplicate: !inserted };
+  }
+
+  /** The `fault.detected` a routine report stands for, with the period evidence covers. */
+  async function routineFault(event: EventEnvelope) {
+    const p = event.payload as EventPayload<"routine.late_detected">;
+    // The wake grace in force then bounds what a wake-up photo can prove.
+    const settings = await readSettings(event.userId, new Date(p.occurredAt));
+    const { signalRef, evidenceSpan } = routineSignal(event, settings.wakeGraceMinutes);
+    const detected: EventPayload<"fault.detected"> = {
+      signalRef,
+      type: p.faultType,
+      occurredAt: p.occurredAt,
+      reason: "none",
+      reasonRef: null,
+      reasonKind: null,
+      overlapsOutage: false,
+      ...(p.weight !== undefined ? { weight: p.weight } : {}),
+    };
+    return {
+      signalRef,
+      evidenceSpan,
+      detected: { ...event, type: "fault.detected", payload: detected } as EventEnvelope,
+      auditDetail: { routine: p.routine, minutesLate: p.minutesLate },
+    };
   }
 
   return {
@@ -1200,26 +1238,73 @@ export function createFaultService(deps: FaultServiceDeps) {
      * and life cycle, `pending_reason` until answered, once per missed routine.
      */
     async onRoutineLate(event: EventEnvelope, now: Date) {
-      const p = event.payload as EventPayload<"routine.late_detected">;
-      // The wake grace in force then bounds what a wake-up photo can prove.
-      const settings = await readSettings(event.userId, new Date(p.occurredAt));
-      const { signalRef, evidenceSpan } = routineSignal(event, settings.wakeGraceMinutes);
-      const detected: EventPayload<"fault.detected"> = {
-        signalRef,
-        type: p.faultType,
-        occurredAt: p.occurredAt,
-        reason: "none",
-        reasonRef: null,
-        reasonKind: null,
-        overlapsOutage: false,
-        ...(p.weight !== undefined ? { weight: p.weight } : {}),
-      };
-      return openFault({ ...event, type: "fault.detected", payload: detected }, now, {
+      const { detected, evidenceSpan, auditDetail } = await routineFault(event);
+      return openFault(detected, now, {
         evidenceSpan,
-        auditDetail: { routine: p.routine, minutesLate: p.minutesLate },
+        auditDetail,
         // Being reported late is no question: the fault job asks (ADR 0148).
         askedAt: null,
       });
+    },
+
+    /**
+     * Consumes `routine.late_withdrawn` (ADR 0153): the fault of that report ends `waived_system`
+     * as a misread. Heard of before its report, the fault is opened already waived. A fault that
+     * is final already is never changed (spec 12 section 2): a week's penalty and reward are
+     * computed from final faults only, so an open one was never counted anywhere. `too_late`
+     * leaves an audit record of a counted fault that was taken back. Idempotent.
+     */
+    async onRoutineWithdrawn(
+      event: EventEnvelope,
+      now: Date,
+    ): Promise<{ outcome: "waived" | "already_excluded" | "too_late" }> {
+      const { userId } = event;
+      const { signalRef, detected, evidenceSpan, auditDetail } = await routineFault(event);
+      const systemCause = `late_withdrawn:${event.id}`;
+      const opened = await openFault(detected, now, {
+        evidenceSpan,
+        auditDetail: { ...auditDetail, systemCause },
+        askedAt: null,
+        withdrawn: { systemCause },
+      });
+      if (!opened.duplicate) return { outcome: "waived" };
+
+      const { moved, outcome } = await oneAtATime(userId, async () => {
+        const f = (await deps.store.findBySignal(userId, signalRef))!;
+        if (f.status !== "final") {
+          const moved = await writeWaiver(
+            userId,
+            signalRef,
+            await settingsFor(userId, f),
+            { waiver: "misread", systemCause },
+            { sourceEventId: event.id },
+            now,
+          );
+          return { moved, outcome: "waived" as const };
+        }
+        if (f.outcome === "waived_system" || f.outcome === "accepted") {
+          return { moved: undefined, outcome: "already_excluded" as const };
+        }
+        const recorded = (await deps.store.audit(userId)).some(
+          (r) => r.faultId === f.id && r.action === "fault.withdrawal_too_late",
+        );
+        if (!recorded) {
+          // Final to final with no patch: only the audit record is written.
+          await deps.store.transition(
+            userId,
+            f.id,
+            ["final"],
+            "final",
+            audit(f.id, "fault.withdrawal_too_late", now, {
+              sourceEventId: event.id,
+              points: f.points,
+            }),
+          );
+        }
+        return { moved: undefined, outcome: "too_late" as const };
+      });
+      if (moved) await emitNow(userId, `fault-final-${moved.id}`, "fault.final", moved, now);
+      return { outcome };
     },
 
     /**

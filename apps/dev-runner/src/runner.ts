@@ -349,6 +349,11 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       case "routine.late_detected":
         jobs.push(to("rules", () => post(`${urls.rules}/events/routine-late`, event, "rules")));
         break;
+      case "routine.late_withdrawn":
+        jobs.push(
+          to("rules", () => post(`${urls.rules}/events/routine-withdrawn`, event, "rules")),
+        );
+        break;
       case "urgent.sent":
         jobs.push(to("rules", () => post(`${urls.rules}/events/urgent-sent`, event, "rules")));
         break;
