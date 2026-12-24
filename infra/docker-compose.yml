@@ -62,7 +62,12 @@ services:
   gateway:
     <<: *service
     build: { context: .., dockerfile: services/gateway/Dockerfile }
-    environment: { <<: *service-env, PORT: "4000" }
+    environment:
+      <<: *service-env
+      PORT: "4000"
+      # Time limits for receiving an evidence upload; empty keeps the defaults.
+      UPLOAD_IDLE_TIMEOUT_MS: ${UPLOAD_IDLE_TIMEOUT_MS:-}
+      UPLOAD_BODY_TIMEOUT_MS: ${UPLOAD_BODY_TIMEOUT_MS:-}
     ports: ["${BIND_ADDR:-0.0.0.0}:4000:4000"]
   identity:
     <<: *service
@@ -223,6 +228,9 @@ services:
     environment:
       UI_LANGUAGE: ${UI_LANGUAGE:-vi}
       GATEWAY_URL: http://gateway:4000
+      # Limits of the streaming /api proxy; empty keeps the defaults.
+      WEB_PROXY_MAX_UPLOADS: ${WEB_PROXY_MAX_UPLOADS:-}
+      WEB_PROXY_BODY_TIMEOUT_MS: ${WEB_PROXY_BODY_TIMEOUT_MS:-}
     depends_on: [gateway]
     ports: ["${BIND_ADDR:-0.0.0.0}:3100:3100"]
 

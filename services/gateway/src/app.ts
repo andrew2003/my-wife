@@ -16,6 +16,8 @@ export type GatewayOptions = {
   /** Log destination; tests capture it to prove sign-in secrets never reach logs. */
   logStream?: Writable;
   fetch?: typeof fetch;
+  /** Time limits for receiving an evidence upload; default from the environment, see below. */
+  uploadTimeouts?: { idleMs: number; totalMs: number };
   upstreams?: {
     identity: string;
     budget: string;
@@ -59,6 +61,19 @@ const EVIDENCE_BODY_LIMIT = 48 * 1024 * 1024;
  */
 const EVIDENCE_IN_FLIGHT_BUDGET = EVIDENCE_BODY_LIMIT;
 const busy = { ok: false, error: { code: "gateway.busy" } } as const;
+/**
+ * A body must keep arriving (`UPLOAD_IDLE_TIMEOUT_MS`) and be complete in time
+ * (`UPLOAD_BODY_TIMEOUT_MS`), or a stalled client would keep its share of the budget.
+ */
+const UPLOAD_IDLE_TIMEOUT_MS = 20_000;
+const UPLOAD_BODY_TIMEOUT_MS = 120_000;
+const uploadTimedOut = { ok: false, error: { code: "gateway.upload_timeout" } } as const;
+
+/** A positive number of milliseconds from the environment, else the default. */
+function millisFromEnv(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
 
 /** Public routes answer with a redirect and cookies; these headers pass through untouched. */
 const PASSTHROUGH_HEADERS = ["location", "set-cookie", "cache-control"] as const;
@@ -456,19 +471,50 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
 
   // Evidence upload: the session is checked before the body is read, so only a signed-in user gets
   // the larger limit, and the body is forwarded as sent instead of being parsed and rebuilt here.
+  const uploadTimeouts = options.uploadTimeouts ?? {
+    idleMs: millisFromEnv("UPLOAD_IDLE_TIMEOUT_MS", UPLOAD_IDLE_TIMEOUT_MS),
+    totalMs: millisFromEnv("UPLOAD_BODY_TIMEOUT_MS", UPLOAD_BODY_TIMEOUT_MS),
+  };
   void app.register(async (scope) => {
-    const sessions = new WeakMap<FastifyRequest, Session>();
+    type Upload = {
+      session: Session;
+      /** True once the whole body is in memory; only the handler frees the share then. */
+      received: boolean;
+      release: () => void;
+      stopTimers: () => void;
+      idle?: NodeJS.Timeout;
+      total?: NodeJS.Timeout;
+    };
+    const uploads = new WeakMap<FastifyRequest, Upload>();
     let inFlightBytes = 0;
-    /** Reserves the declared size until the response closes; false when it does not fit. */
-    const reserve = (req: FastifyRequest, reply: FastifyReply): boolean => {
+    /** Reserves the declared size; undefined when it does not fit. */
+    const reserve = (req: FastifyRequest, session: Session): Upload | undefined => {
       // Without a declared size the body may be as large as the route allows.
       const declared = Number(req.headers["content-length"] ?? EVIDENCE_BODY_LIMIT);
       // Over the route limit nothing is kept: the body is refused with 413.
-      if (declared > EVIDENCE_BODY_LIMIT || reply.raw.destroyed) return true;
-      if (inFlightBytes + declared > EVIDENCE_IN_FLIGHT_BUDGET) return false;
-      inFlightBytes += declared;
-      reply.raw.once("close", () => (inFlightBytes -= declared));
-      return true;
+      let held = declared > EVIDENCE_BODY_LIMIT ? 0 : declared;
+      if (inFlightBytes + held > EVIDENCE_IN_FLIGHT_BUDGET) return undefined;
+      inFlightBytes += held;
+      const upload: Upload = {
+        session,
+        received: false,
+        release: () => {
+          inFlightBytes -= held;
+          held = 0;
+        },
+        stopTimers: () => {
+          clearTimeout(upload.idle);
+          clearTimeout(upload.total);
+        },
+      };
+      return upload;
+    };
+    /** Ends an upload whose body is late: answers 408, then drops the connection and the bytes. */
+    const abandon = (req: FastifyRequest, reply: FastifyReply, upload: Upload) => {
+      upload.stopTimers();
+      upload.release();
+      reply.raw.once("finish", () => req.raw.destroy());
+      void reply.header("connection", "close").code(408).send(uploadTimedOut);
     };
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) =>
@@ -483,21 +529,45 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
             const token = readCookie(req.headers.cookie, SESSION_COOKIE);
             const session = token ? await verifySession(token) : undefined;
             if (!session) return reply.code(401).send(unauthorized);
-            sessions.set(req, session);
-            if (!reserve(req, reply)) {
-              return reply.code(503).header("retry-after", "5").send(busy);
-            }
+            // The client left while the session was checked: nothing to read or to keep.
+            if (reply.raw.destroyed) return reply.hijack();
+            const upload = reserve(req, session);
+            if (!upload) return reply.code(503).header("retry-after", "5").send(busy);
+            uploads.set(req, upload);
+            reply.raw.once("close", () => {
+              upload.stopTimers();
+              // A received body stays in memory until the handler is done with it.
+              if (!upload.received) upload.release();
+            });
           } catch (err) {
             req.log.error({ err: (err as Error).message }, "upstream request failed");
             return reply.code(502).send(unavailable);
           }
         },
+        // A callback hook, so the parser listens in the same tick as the listener added here.
+        preParsing: (req, reply, payload, done) => {
+          const upload = uploads.get(req)!;
+          const expire = () => abandon(req, reply, upload);
+          upload.total = setTimeout(expire, uploadTimeouts.totalMs);
+          upload.idle = setTimeout(expire, uploadTimeouts.idleMs);
+          payload.on("data", () => upload.idle?.refresh());
+          done(null, payload);
+        },
+        preValidation: async (req) => {
+          const upload = uploads.get(req)!;
+          upload.stopTimers();
+          upload.received = true;
+        },
       },
       async (req, reply) => {
+        const upload = uploads.get(req)!;
         const [rawPath = "", query] = req.url.split("?");
         const normalized = normalizePath(rawPath.replace(/^\/api/, ""));
-        if (normalized === undefined) return reply.code(400).send(badRequest);
-        const { user } = sessions.get(req)!.data;
+        if (normalized === undefined) {
+          upload.release();
+          return reply.code(400).send(badRequest);
+        }
+        const { user } = upload.session.data;
         const headers: Record<string, string> = {
           "content-type": "application/json",
           [USER_ID_HEADER]: user.id,
@@ -520,6 +590,8 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
         } catch (err) {
           req.log.error({ err: (err as Error).message }, "upstream request failed");
           return reply.code(502).send(unavailable);
+        } finally {
+          upload.release();
         }
       },
     );
