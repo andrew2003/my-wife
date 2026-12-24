@@ -154,9 +154,13 @@ export interface RoutineStore {
   putCheckin(userId: string, routineId: string, date: string, at: string): void;
   getWakeAsk(userId: string, date: string): WakeAsk | undefined;
   putWakeAsk(userId: string, date: string, ask: WakeAsk): void;
+  /** When the service first looked at a user whose starter routines were not stored yet. */
+  getFirstSeen(userId: string): string | undefined;
+  putFirstSeen(userId: string, at: string): void;
 }
 
 export function createMemoryRoutineStore(): RoutineStore {
+  const firstSeen = new Map<string, string>();
   const changes = new Map<string, LevelChange>();
   const reminded = new Set<string>();
   const checkins = new Map<string, string>();
@@ -171,6 +175,8 @@ export function createMemoryRoutineStore(): RoutineStore {
     getCheckin: (u, r, d) => checkins.get(`${u}|${r}|${d}`),
     putCheckin: (u, r, d, at) => void checkins.set(`${u}|${r}|${d}`, at),
     getWakeAsk: (u, d) => wakeAsks.get(key(u, d)),
+    getFirstSeen: (u) => firstSeen.get(u),
+    putFirstSeen: (u, at) => void firstSeen.set(u, at),
     putWakeAsk: (u, d, ask) => void wakeAsks.set(key(u, d), ask),
   };
 }

@@ -1,8 +1,8 @@
 /**
- * Durable check-ins, sent reminders, wake challenges, sleep nights and habit days, over a
- * per-user cache so the stores stay synchronous. Every change is written as soon as it happens
- * (changes of one synchronous step in one transaction). A failed write stays queued for the next
- * one: a fact that happened is never forgotten by this process.
+ * Durable check-ins, sent reminders, wake challenges, sleep nights, habit days and first sights,
+ * over a per-user cache so the stores stay synchronous. Every change is written as soon as it
+ * happens (changes of one synchronous step in one transaction). A failed write stays queued for
+ * the next one: a fact that happened is never forgotten by this process.
  */
 import { failure } from "./routine-persistence";
 import type { RoutineStore, WakeAsk } from "./routines";
@@ -18,7 +18,8 @@ export type FactKind =
   | "wake_day"
   | "sleep_night"
   | "habit_day"
-  | "habit_proposal";
+  | "habit_proposal"
+  | "first_seen";
 
 export interface Fact {
   kind: FactKind;
@@ -44,7 +45,14 @@ export interface FactPersistence {
 
 export type RoutineFacts = Pick<
   RoutineStore,
-  "hasReminded" | "markReminded" | "getCheckin" | "putCheckin" | "getWakeAsk" | "putWakeAsk"
+  | "hasReminded"
+  | "markReminded"
+  | "getCheckin"
+  | "putCheckin"
+  | "getWakeAsk"
+  | "putWakeAsk"
+  | "getFirstSeen"
+  | "putFirstSeen"
 >;
 
 interface Cached {
@@ -162,6 +170,8 @@ export function createPersistentFactStores(backend: FactBackend): {
       write(userId, "checkin", `${routineId}|${date}`, { at }),
     getWakeAsk: (userId, date) => read<WakeAsk>(userId, "wake_ask", date),
     putWakeAsk: (userId, date, ask) => write(userId, "wake_ask", date, ask),
+    getFirstSeen: (userId) => read<{ at: string }>(userId, "first_seen", "")?.at,
+    putFirstSeen: (userId, at) => write(userId, "first_seen", "", { at }),
   };
 
   const challenge = (challengeId: string): WakeChallenge | undefined => {

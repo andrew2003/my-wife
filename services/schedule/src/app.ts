@@ -90,6 +90,7 @@ import {
   isStarter,
   localDate,
   newCustomRoutineId,
+  overlayFirstSeen,
   overlayRoutineSettings,
   routineView,
   shiftWindow,
@@ -304,18 +305,32 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   });
   const now = deps.now ?? (() => new Date());
   const routineDefs = deps.routineDefStore ?? createMemoryRoutineDefStore();
+  const routineStore = deps.routineStore ?? createMemoryRoutineStore();
   const baseSettings = deps.readSettings ?? defaultReader;
   /** The routines a user edited are laid over their settings (`routine.commit.<routine>` etc.). */
   const withRoutines =
-    (read: (userId: string) => Promise<Record<string, unknown>>) =>
+    (read: (userId: string) => Promise<Record<string, unknown>>, sights = false) =>
     async (userId: string): Promise<Record<string, unknown>> => {
       const base = await read(userId);
       await deps.routinePersistence?.load(userId);
       await deps.factPersistence?.load(userId);
-      return overlayRoutineSettings(base, routineDefs.list(userId), now());
+      const defs = routineDefs.list(userId);
+      if (defs.length > 0) return overlayRoutineSettings(base, defs, now());
+      let firstSeen = routineStore.getFirstSeen(userId);
+      if (!firstSeen && sights) {
+        firstSeen = now().toISOString();
+        routineStore.putFirstSeen(userId, firstSeen);
+      }
+      return firstSeen ? overlayFirstSeen(base, firstSeen) : base;
     };
   const readSettings = withRoutines(baseSettings);
   const readJobSettings = deps.readJobSettings ? withRoutines(deps.readJobSettings) : readSettings;
+  /**
+   * The readers of the day screen and of the jobs that judge a day. Their first read of a user
+   * without stored routines is the first sight (#1394), which stands in for the seeding instant.
+   */
+  const readForScreen = withRoutines(baseSettings, true);
+  const readForJob = withRoutines(deps.readJobSettings ?? baseSettings, true);
   const ledgers = deps.ledgerStore ?? createMemoryLedgerStore();
   const plan: PlanDeps = {
     store: deps.planStore ?? createMemoryPlanStore(),
@@ -811,16 +826,16 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
           userId,
           date,
           timetableRows.on(userId, date),
-          await readSettings(userId),
+          await readForScreen(userId),
           now(),
         ).map(withoutLate),
       },
     };
   });
 
-  const publishActionItems = async (userId: string, at: Date) => {
+  const publishActionItems = async (userId: string, at: Date, read = readJobSettings) => {
     if (!deps.publishActionItems) return;
-    const raw = await readJobSettings(userId);
+    const raw = await read(userId);
     const date = todayOf(at, zoneSetting(raw["calendar.time_zone"]));
     await timetablePersistence?.load(userId);
     const blocks = buildDayBlocks(
@@ -842,7 +857,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const failed: string[] = [];
     for (const userId of users) {
       try {
-        await publishActionItems(userId, at);
+        await publishActionItems(userId, at, readForJob);
       } catch (err) {
         app.log.error({ err, userId }, "schedule action items not published");
         failed.push(userId);
@@ -897,7 +912,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const q = DaysQuerySchema.safeParse(req.query);
     if (!q.success || q.data.from > q.data.to) return fail(reply, 400, "schedule.invalid_request");
     const { from, to } = q.data;
-    const raw = await readSettings(userId);
+    const raw = await readForScreen(userId);
     const intSetting = (
       key: "schedule.days_range_max_days" | "monitor.late_start_grace_minutes",
     ) => {
@@ -1222,7 +1237,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   };
   const sleepQueue = oneAtATime();
   const jobSleepDeps = { ...sleepDeps, readSettings: readJobSettings };
-  const sleepJob = (at: Date) => sleepQueue(async () => saved(await runSleepJob(jobSleepDeps, at)));
+  const sleepRunDeps = { ...sleepDeps, readSettings: readForJob };
+  const sleepJob = (at: Date) => sleepQueue(async () => saved(await runSleepJob(sleepRunDeps, at)));
   app.decorate("runSleepJob", sleepJob);
   app.post("/jobs/sleep", async () => ({ ok: true, data: await sleepJob(now()) }));
   /** Web activity report; after bedtime it sets the soft `late_night` label and sends one reminder. */
@@ -1253,7 +1269,6 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const { userId: _u, ...view } = night;
     return { ok: true, data: { night: view } };
   });
-  const routineStore = deps.routineStore ?? createMemoryRoutineStore();
   const routineDeps = {
     plan,
     store: routineStore,
@@ -1291,10 +1306,11 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     return { ok: true, data: { recorded: true } };
   });
   const routineQueue = oneAtATime();
+  const routineRunDeps = { ...jobRoutineDeps, readSettings: readForJob };
   const runRoutines = (at: Date) =>
     routineQueue(async () => {
-      const reminders = await runRoutineReminderJob(jobRoutineDeps, at);
-      const missed = await runMissedCheckinsJob(jobRoutineDeps, at);
+      const reminders = await runRoutineReminderJob(routineRunDeps, at);
+      const missed = await runMissedCheckinsJob(routineRunDeps, at);
       return saved({ ...reminders, failed: [...new Set([...reminders.failed, ...missed.failed])] });
     });
   app.decorate("runRoutineJob", runRoutines);
@@ -1398,7 +1414,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         }
       }
     }
-    return ensureRoutineDefs(routineDefs, userId, seed, now());
+    // Recorded by the settings read that produced `raw`.
+    const seen = routineStore.getFirstSeen(userId);
+    return ensureRoutineDefs(routineDefs, userId, seed, seen ? new Date(seen) : now());
   };
   /** Routines with the level in force at `at` (default now); starters are seeded on first read. */
   app.get("/routines", async (req, reply) => {
@@ -1632,7 +1650,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     },
   };
   const wakeQueue = oneAtATime();
-  const jobWakeDeps = { ...wakeDeps, readSettings: readJobSettings as WakeDeps["readSettings"] };
+  const jobWakeDeps = { ...wakeDeps, readSettings: readForJob as WakeDeps["readSettings"] };
   const wakeJob = (at: Date) =>
     wakeQueue(async () => {
       await applyHeldGrades();
