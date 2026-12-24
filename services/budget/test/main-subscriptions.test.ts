@@ -55,4 +55,19 @@ describe("budget container (#950)", () => {
     expect(subscriptions.filter((s) => s.subject.includes("receipt."))).toEqual([]);
     vi.unstubAllEnvs();
   });
+
+  // MW-644: the periods are kept, so one declared while budget is down is delivered later.
+  it("consumes special-mode periods from the stream rules owns", async () => {
+    vi.stubEnv("SESSION_SECRET", "x".repeat(32));
+    vi.stubEnv("LOG_LEVEL", "silent");
+    vi.stubEnv("PORT", "0");
+
+    await import("../src/main");
+
+    expect(durable).toContainEqual({
+      filterSubject: expect.stringMatching(/special_mode\.started$/),
+      durable: "budget-special-mode",
+    });
+    vi.unstubAllEnvs();
+  });
 });

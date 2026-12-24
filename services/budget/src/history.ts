@@ -8,8 +8,9 @@ import type {
 import { buildOverLimitList } from "./over-limit";
 import type { SampleBudgetRecord } from "./onboarding";
 import { weekRows } from "./overspend";
-import { weekNumberIn } from "./cycle-week";
+import { TIME_ZONE_SWITCH_SETTING, weekEndsAt, weekNumberIn } from "./cycle-week";
 import { weeklyLimitsForRecord } from "./cycle-plan";
+import { overlapsSpecialPeriod, type SpecialPeriod } from "./special-periods";
 
 const DAY_MS = 86_400_000;
 const WEEK_DAYS = 7;
@@ -21,6 +22,8 @@ export type CycleSummary = ContractCycleSummary;
 export interface HistoryFacts {
   /** Fault points and the issued fault-tier penalty of a week, keyed by its first day. */
   weekFaults?: ReadonlyMap<string, { points: number; penaltyVnd: number }>;
+  /** A week that overlaps one of these is neutral: it is not counted as a clean week. */
+  specialPeriods?: readonly SpecialPeriod[];
   /** `trial.weeks`; the registry default when absent. */
   trialWeeks?: number;
 }
@@ -39,6 +42,24 @@ const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 
 const addDays = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00.000Z`) + days * DAY_MS).toISOString().slice(0, 10);
+
+/**
+ * Pure: the instants a week of the record's cycle runs between, as its close fixed them; a
+ * boundary with no stored end is where the zone in force then, or `timeZone`, puts it.
+ */
+function weekWindow(
+  record: SampleBudgetRecord & { zoneSwitch?: unknown },
+  week: WeekSummary,
+  timeZone: string = SETTINGS["calendar.time_zone"].default,
+): { from: string; to: string } {
+  const endOf = (weekIndex: number, lastDay: string) =>
+    record.closedWeeks.find((w) => w.cycleId === week.cycleId && w.weekIndex === weekIndex)
+      ?.endsAt ?? weekEndsAt(lastDay, timeZone, { [TIME_ZONE_SWITCH_SETTING]: record.zoneSwitch });
+  return {
+    from: endOf(week.weekIndex - 1, addDays(week.firstDay, -1)),
+    to: endOf(week.weekIndex, addDays(week.firstDay, WEEK_DAYS - 1)),
+  };
+}
 
 /** Pure: the closed weeks of the record's current cycle, oldest first. */
 function weekSummaries(
@@ -155,7 +176,12 @@ export function buildHistory(
       state: cycle.state,
       trial: cycle.firstDay < trialEnd,
       weeksClosed: own.length,
-      cleanWeeks: own.filter((w) => w.faultPoints === 0).length,
+      // Waived faults leave no points, so a special-mode week is told apart by its time.
+      cleanWeeks: own.filter((w) => {
+        if (w.faultPoints !== 0) return false;
+        const { from, to } = weekWindow(view, w, timeZone);
+        return !overlapsSpecialPeriod(facts.specialPeriods ?? [], from, to);
+      }).length,
       weeks: cycle.weeks,
       plannedVnd: sum(own.map((w) => w.plannedVnd)),
       spentVnd: sum(own.map((w) => w.spentVnd)),
