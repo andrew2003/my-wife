@@ -6,6 +6,7 @@
 import { SETTINGS } from "@my-wife/contracts";
 import type { LlmProvider } from "../keys/key-validator";
 import type { ResolvedKey } from "../keys/key-service";
+import { isGoogleInvalidKey } from "../llm/post-model";
 import { usageTokens } from "../llm/usage-tokens";
 import { estimateTokens } from "../usage/token-usage";
 import { pickVisionModel } from "../wake/vision-picker";
@@ -145,21 +146,6 @@ export const FILE_ADAPTERS: Partial<Record<LlmProvider, Adapter>> = {
     text: (reply) => joined(reply?.candidates?.[0]?.content?.parts),
   },
 };
-
-/**
- * Google answers a key it does not accept with 400, which it also uses for a bad request. Only the
- * `ErrorInfo` reason in the body tells them apart.
- */
-async function isGoogleInvalidKey(res: Response): Promise<boolean> {
-  const body = (await res.json().catch(() => null)) as {
-    error?: { details?: unknown };
-  } | null;
-  const details = body?.error?.details;
-  return (
-    Array.isArray(details) &&
-    details.some((d) => (d as { reason?: unknown } | null)?.reason === "API_KEY_INVALID")
-  );
-}
 
 /** A time without an offset would be read in the server's zone, so it is no time at all. */
 const zoned = (v: unknown) =>

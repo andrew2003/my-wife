@@ -213,7 +213,7 @@ describe("wake photo grading in the deployed service", () => {
   );
 
   it("grades nothing when the provider fails", async () => {
-    const t = await deployed({ model: () => json(401, {}) });
+    const t = await deployed({ model: () => json(500, {}) });
     expect((await t.photoOf(JPEG)).statusCode).toBe(502);
     expect(t.events).toEqual([]);
   });

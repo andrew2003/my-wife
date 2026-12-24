@@ -559,6 +559,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     expired: 410,
     already_graded: 409,
     empty_image: 400,
+    key_unusable: 409,
     grading_failed: 502,
   } as const;
   app.post("/wake/challenges", async (req, reply) => {
