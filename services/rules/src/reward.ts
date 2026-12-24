@@ -128,7 +128,12 @@ export interface RewardStore {
   previous(userId: string, firstDay: string): Awaitable<RewardWeekRecord | undefined>;
   /** Every stored week of the user, oldest first. */
   list(userId: string): Awaitable<readonly RewardWeekRecord[]>;
-  /** Atomically inserts unless (user, weekId) exists; returns whether it did. */
+  /** The record that judged the week starting on `firstDay`, under whatever week id. */
+  findByFirstDay(userId: string, firstDay: string): Awaitable<RewardWeekRecord | undefined>;
+  /**
+   * Atomically inserts unless the user has a record with its week id or its first day; returns
+   * whether it did.
+   */
   insertOnce(userId: string, record: RewardWeekRecord): Awaitable<boolean>;
   markPublished(userId: string, weekId: string): Awaitable<void>;
   /** Replaces the stored weeks of the same ids, all or none. */
@@ -164,8 +169,12 @@ export class InMemoryRewardStore implements RewardStore {
   list(userId: string) {
     return [...(this.rows.get(userId) ?? [])].sort((a, b) => (a.firstDay < b.firstDay ? -1 : 1));
   }
+  findByFirstDay(userId: string, firstDay: string) {
+    return this.rows.get(userId)?.find((r) => r.firstDay === firstDay);
+  }
   insertOnce(userId: string, record: RewardWeekRecord) {
-    if (this.find(userId, record.weekId)) return false;
+    if (this.find(userId, record.weekId) || this.findByFirstDay(userId, record.firstDay))
+      return false;
     const list = this.rows.get(userId) ?? [];
     list.push(Object.freeze(record));
     this.rows.set(userId, list);
@@ -463,6 +472,15 @@ export function createRewardService(deps: RewardServiceDeps) {
     if (changed.length > 0) await deps.store.rewrite(userId, changed);
   }
 
+  /** The first day was judged under another week id: nothing is judged or unlocked. */
+  const judgedElsewhere = (weekId: string): RewardResult => ({
+    weekId,
+    clean: false,
+    unlocked: false,
+    duplicate: true,
+    waiting: false,
+  });
+
   return {
     /**
      * Consumes `week.closed`: once the user's week has ended and every fault of it is `final`,
@@ -470,7 +488,7 @@ export function createRewardService(deps: RewardServiceDeps) {
      * fault points (outcomes `accepted` and `waived_system` do not count) is clean, unless it
      * overlaps a special-mode period: then it is neutral and the streak is unchanged. Once the clean
      * streak covers `reward.clean_streak_days` it emits `reward.unlocked` with
-     * `reward.unlock_amount_vnd`. Once per (user, week); a redelivery only retries a
+     * `reward.unlock_amount_vnd`. Once per user and first day; a redelivery only retries a
      * publish that failed. The reward only unlocks money: the bot never moves it.
      */
     async onWeekClosed(event: EventEnvelope, now: Date): Promise<RewardResult> {
@@ -533,9 +551,11 @@ export function createRewardService(deps: RewardServiceDeps) {
       const { userId } = event;
       const p = event.payload as EventPayload<"week.closed">;
       const existing = await deps.store.find(userId, p.weekId);
+      const settled = await deps.store.findByFirstDay(userId, p.firstDay);
       if (existing) {
         await settlePoints(userId, event.id, now);
-        await publishOwed(userId, existing);
+        // A second row of one first day, stored before the constraint, pays nothing new.
+        if (settled?.weekId === p.weekId) await publishOwed(userId, existing);
         return {
           weekId: p.weekId,
           clean: existing.clean,
@@ -544,6 +564,7 @@ export function createRewardService(deps: RewardServiceDeps) {
           waiting: false,
         };
       }
+      if (settled) return judgedElsewhere(p.weekId);
       const zone = await deps.readTimeZone?.(userId);
       const { from, to } = zone ? userWeekWindow(p.firstDay, zone) : weekWindow(p.firstDay);
       const settings = withSignedReward(
@@ -606,8 +627,11 @@ export function createRewardService(deps: RewardServiceDeps) {
         published: false,
       };
       const inserted = await deps.store.insertOnce(userId, record);
+      const stored = await deps.store.find(userId, p.weekId);
+      // A concurrent close of another week id took this first day.
+      if (!stored) return judgedElsewhere(p.weekId);
       await settlePoints(userId, event.id, now);
-      await publishOwed(userId, (await deps.store.find(userId, p.weekId))!);
+      await publishOwed(userId, stored);
       return { weekId: p.weekId, clean, unlocked: unlock, duplicate: !inserted, waiting: false };
     }
   }

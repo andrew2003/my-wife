@@ -66,9 +66,14 @@ export type WeeklyPenaltyRecord = {
 };
 
 export interface WeeklyPenaltyStore {
-  /** Atomically inserts the record unless (user, weekId) exists; returns whether it did. */
+  /**
+   * Atomically inserts the record unless the user has one with its week id or its first day;
+   * returns whether it did.
+   */
   insertOnce(userId: string, record: WeeklyPenaltyRecord): Awaitable<boolean>;
   find(userId: string, weekId: string): Awaitable<WeeklyPenaltyRecord | undefined>;
+  /** The record that settled the week starting on `firstDay`, under whatever week id. */
+  findByFirstDay(userId: string, firstDay: string): Awaitable<WeeklyPenaltyRecord | undefined>;
   attachPenalty(userId: string, weekId: string, penaltyId: string): Awaitable<void>;
   /** Debt carried out of the latest week that starts before `firstDay`; 0 when none. */
   carriedInto(userId: string, firstDay: string): Awaitable<number>;
@@ -110,13 +115,17 @@ export class InMemoryWeeklyPenaltyStore implements WeeklyPenaltyStore {
   }
   insertOnce(userId: string, record: WeeklyPenaltyRecord) {
     const list = this.rows.get(userId) ?? [];
-    if (list.some((r) => r.weekId === record.weekId)) return false;
+    if (list.some((r) => r.weekId === record.weekId || r.firstDay === record.firstDay))
+      return false;
     list.push(Object.freeze(record));
     this.rows.set(userId, list);
     return true;
   }
   find(userId: string, weekId: string) {
     return this.rows.get(userId)?.find((r) => r.weekId === weekId);
+  }
+  findByFirstDay(userId: string, firstDay: string) {
+    return this.rows.get(userId)?.find((r) => r.firstDay === firstDay);
   }
   attachPenalty(userId: string, weekId: string, penaltyId: string) {
     const list = this.rows.get(userId) ?? [];
@@ -219,14 +228,28 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
     duplicate,
   });
 
+  /** The first day was settled under another week id: nothing is computed or issued. */
+  const settledElsewhere = (weekId: string): WeeklyPenaltyResult => ({
+    weekId,
+    points: 0,
+    carriedInVnd: 0,
+    rawPenaltyVnd: 0,
+    issuedVnd: 0,
+    carryOutVnd: 0,
+    penaltyId: null,
+    duplicate: true,
+    waiting: false,
+  });
+
   return {
     /**
      * Consumes `week.closed`: waits until the user's week has ended and every fault of it is
      * `final`, then sums
      * the points of the faults (outcomes `accepted` and `waived_system` do not count), computes the penalty with the
      * signed (else current) thresholds and cap and the carried debt, stores the computation, and issues one
-     * `monitoring` ledger entry when the amount is above zero. Once per (user, week): a
-     * redelivery returns the stored result and only completes an event still owed.
+     * `monitoring` ledger entry when the amount is above zero. Once per user and first day: a
+     * redelivery returns the stored result and only completes an event still owed; another week
+     * id with the same first day is a duplicate that issues nothing.
      */
     async onWeekClosed(event: EventEnvelope, now: Date): Promise<WeeklyPenaltyResult> {
       const result = await compute(event, now);
@@ -253,10 +276,15 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
       const { userId } = event;
       const p = event.payload as EventPayload<"week.closed">;
       const existing = await deps.weeklyStore.find(userId, p.weekId);
+      const settled = await deps.weeklyStore.findByFirstDay(userId, p.firstDay);
       if (existing) {
-        await issue(userId, existing, now);
+        // A second row of one first day, stored before the constraint, charges nothing new.
+        if (existing.penaltyId !== null || settled?.weekId === p.weekId) {
+          await issue(userId, existing, now);
+        }
         return view((await deps.weeklyStore.find(userId, p.weekId))!, true);
       }
+      if (settled) return settledElsewhere(p.weekId);
       const zone = await deps.readTimeZone?.(userId);
       const { from, to } = zone ? userWeekWindow(p.firstDay, zone) : weekWindow(p.firstDay);
       const signed = await deps.readSignedTerms?.(userId, { firstDay: p.firstDay, end: to });
@@ -306,7 +334,9 @@ export function createWeeklyPenaltyService(deps: WeeklyPenaltyServiceDeps) {
         penaltyId: null,
       };
       const inserted = await deps.weeklyStore.insertOnce(userId, record);
-      const stored = (await deps.weeklyStore.find(userId, p.weekId))!;
+      const stored = await deps.weeklyStore.find(userId, p.weekId);
+      // A concurrent close of another week id took this first day.
+      if (!stored) return settledElsewhere(p.weekId);
       await issue(userId, stored, now);
       return view((await deps.weeklyStore.find(userId, p.weekId))!, !inserted);
     }

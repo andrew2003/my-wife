@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { EventEnvelope } from "@my-wife/contracts";
@@ -106,6 +107,77 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     const penalties = async (userId: string) => (await get("/penalties", userId)).penalties;
     return { app, stores: opened.stores, events, clock, stop, post, get, penalties };
   }
+
+  it("settles a first day once across restarts and concurrent closes", async () => {
+    const user = `same-week-${run}`;
+    const first = await boot({ at: WEEK_END });
+    await first.post("/events/week-closed-reward", weekClosed(user, "w-a", "2026-11-23"));
+    await first.stop();
+
+    const second = await boot({ at: WEEK_END });
+    const again = await second.post(
+      "/events/week-closed-reward",
+      weekClosed(user, "w-b", "2026-11-23"),
+    );
+    expect(again).toMatchObject({ duplicate: true, unlocked: false, waiting: false });
+    expect((await second.stores.rewardStore.list(user)).map((r) => r.weekId)).toEqual(["w-a"]);
+
+    // The database refuses the second of two inserts, whichever comes first.
+    const record = (weekId: string) =>
+      ({
+        id: weekId,
+        weekId,
+        firstDay: "2026-11-23",
+        carryOutVnd: 0,
+        penaltyId: null,
+      }) as never;
+    const inserted = await Promise.all(
+      ["w-c", "w-d"].map((id) => second.stores.weeklyPenaltyStore.insertOnce(user, record(id))),
+    );
+    expect(inserted.sort()).toEqual([false, true]);
+    await second.stop();
+  });
+
+  it("migrates weeks already settled twice without removing any", async () => {
+    const user = `legacy-${run}`;
+    const migration = await readFile(
+      new URL("../migrations/0006_one_settlement_per_week.sql", import.meta.url),
+      "utf8",
+    );
+    const rollback = new Error("rollback");
+    let marks: unknown[] = [];
+    // All in one transaction that is rolled back, so the shared tables stay as they are.
+    const done = admin.db.transaction(async (tx) => {
+      for (const table of ["weekly_penalty", "reward_week"]) {
+        await tx.execute(sql.raw(`DROP INDEX "rules"."${table}_one_per_first_day"`));
+        await tx.execute(sql.raw(`ALTER TABLE "rules"."${table}" DROP COLUMN "repeated_week"`));
+      }
+      // The later row is the one that charged.
+      for (const [weekId, computedAt, penaltyId] of [
+        ["w-old-1", "2026-11-30T00:00:00.000Z", null],
+        ["w-old-2", "2026-11-30T01:00:00.000Z", "p-1"],
+      ]) {
+        const record = JSON.stringify({ weekId, computedAt, penaltyId });
+        await tx.execute(
+          sql`INSERT INTO "rules"."weekly_penalty" ("user_id", "week_id", "first_day", "record")
+            VALUES (${user}, ${weekId}, '2026-11-23', ${record}::jsonb)`,
+        );
+      }
+      await tx.execute(sql.raw(migration));
+      marks = (
+        await tx.execute(
+          sql`SELECT "week_id", "repeated_week" FROM "rules"."weekly_penalty"
+            WHERE "user_id" = ${user} ORDER BY "week_id"`,
+        )
+      ).rows;
+      throw rollback;
+    });
+    await expect(done).rejects.toBe(rollback);
+    expect(marks).toEqual([
+      { week_id: "w-old-1", repeated_week: true },
+      { week_id: "w-old-2", repeated_week: false },
+    ]);
+  });
 
   it("keeps a retraction across restarts, and a reinstatement lifts it", async () => {
     const user = `retract-${run}`;
