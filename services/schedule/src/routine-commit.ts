@@ -9,6 +9,7 @@ import {
   effectiveLevel,
   MISSED_ID_PREFIX,
   type RoutineDeps,
+  type WakeAsk,
 } from "./routines";
 
 const MINUTE_MS = 60_000;
@@ -175,6 +176,7 @@ async function emitWakeMissedIfDue(
   const checkin = deps.store.getCheckin(userId, "wake", date);
   if (!checkin && !isDueForVerdict(wakeMs, now.getTime(), ask.graceMinutes)) return;
   const late = !checkin || isPastGrace(wakeMs, Date.parse(checkin), ask.graceMinutes);
+  let lateFault: WakeAsk["lateFault"];
   if (
     late &&
     !ask.excused &&
@@ -204,8 +206,14 @@ async function emitWakeMissedIfDue(
         checkinWindow: { from: ask.wakeAt, to: new Date(deadlineMs).toISOString() },
       },
     } as EventEnvelope);
+    lateFault = { occurredAt: new Date(occurredMs).toISOString(), minutesLate };
   }
-  deps.store.putWakeAsk(userId, date, { ...ask, judged: true });
+  // Read again: an excuse may have been stored while the report was going out.
+  deps.store.putWakeAsk(userId, date, {
+    ...deps.store.getWakeAsk(userId, date)!,
+    judged: true,
+    ...(lateFault ? { lateFault } : {}),
+  });
 }
 
 /** The local day before `p`. */

@@ -10,6 +10,11 @@ import type { RoutineLevel, RoutineStore } from "./routines";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 
 const MINUTE_MS = 60_000;
+/**
+ * Technical margin, two ticks of the wake job: a refusal of ai this close to the end of the photo
+ * window may have no later run to be retried by.
+ */
+const LAST_RETRY_MARGIN_MS = 2 * MINUTE_MS;
 
 /** A localized message by key; the chat layer renders it with the user's locale. */
 export interface MessageRef {
@@ -237,7 +242,19 @@ export interface WakeMessage {
   button: boolean;
 }
 
-/** The text of a wake-up that asks for no photo: plain at `remind`, else with the button. */
+/**
+ * The quick question beside a button that replaced the photo (spec 22 section 4.6). It records
+ * nothing, so a failed send is dropped rather than sending the button again.
+ */
+async function askQuickQuestion(deps: WakeDeps, userId: string): Promise<void> {
+  const message = { key: "routine.wake_quick_question", params: {} };
+  await deps.sendReply(userId, message).catch(() => undefined);
+}
+
+/**
+ * The text of a wake-up that asks for no photo: plain at `remind`, else with the button. True when
+ * it went out.
+ */
 async function sendWakeText(
   deps: WakeDeps,
   userId: string,
@@ -249,24 +266,28 @@ async function sendWakeText(
     windowMinutes: number;
   },
   now: Date,
-): Promise<void> {
+): Promise<boolean> {
   const { button, day, wakeMs, graceMinutes, windowMinutes } = input;
   const store = deps.routineStore;
-  if (!store || !deps.sendWakeMessage) return;
+  if (!store || !deps.sendWakeMessage) return false;
   const nowMs = now.getTime();
   const lastMinutes = button ? Math.max(graceMinutes, windowMinutes) : windowMinutes;
-  if (nowMs > wakeMs + lastMinutes * MINUTE_MS) return;
+  if (nowMs > wakeMs + lastMinutes * MINUTE_MS) return false;
   const reminderId = `routine-wake-reminder-${userId}-${day}`;
-  if (!button && store.hasReminded(userId, reminderId)) return;
+  if (!button && store.hasReminded(userId, reminderId)) return false;
   const key = button ? "routine.wake_up" : "routine.wake_reminder";
   await deps.sendWakeMessage(userId, { message: { key, params: {} }, day, button });
-  if (!button) return store.markReminded(userId, reminderId);
+  if (!button) {
+    store.markReminded(userId, reminderId);
+    return true;
+  }
   store.putWakeAsk(userId, day, {
     wakeAt: new Date(wakeMs).toISOString(),
     graceMinutes,
     // Sent in a later minute than the wake time: our delay, not the user's.
     excused: nowMs - wakeMs >= MINUTE_MS,
   });
+  return true;
 }
 
 /**
@@ -303,7 +324,8 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
     return sendWakeText(deps, userId, input, now);
   };
   if (level !== "commit" || commit.method !== "photo_challenge") {
-    return sendText(level !== "remind");
+    await sendText(level !== "remind");
+    return;
   }
   // Last moment to start the challenge; the photo window itself runs from the actual send.
   const windowEndMs = wakeMs + s.windowMinutes * MINUTE_MS;
@@ -319,12 +341,20 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
   const openUntilMs = Math.max(acceptUntilMs, lateFromMs(wakeMs, commit.graceMinutes));
   const generated = await deps.generateChallenge(userId, now, new Date(openUntilMs + MINUTE_MS));
   // ai cannot tell an identity outage from a missing consent: only identity's own "no" counts.
-  // Anything else throws, so the next run asks for the photo again.
-  if (generated === "refused" && (await deps.hasConsent?.(userId))) {
+  // Anything else throws, so the next run asks for the photo again. A refusal that lasts to the
+  // end of the window is not left in silence: the button goes out.
+  if (
+    generated === "refused" &&
+    (await deps.hasConsent?.(userId)) &&
+    nowMs + LAST_RETRY_MARGIN_MS <= windowEndMs
+  ) {
     throw new Error("ai refused a wake challenge although the consent is given");
   }
-  // No vision model, or no consent: the button takes the photo's place.
-  if (!generated || generated === "refused") return sendText(true);
+  // No vision model, or ai will not take a photo: the button takes the photo's place.
+  if (!generated || generated === "refused") {
+    if (await sendText(true)) await askQuickQuestion(deps, userId);
+    return;
+  }
   // Sent so late that a full window no longer ends inside the grace: our delay, not the user's.
   // A window longer than the grace never fits, so there only a send in a later minute excuses.
   const delayMinutes = Math.floor((nowMs - wakeMs) / MINUTE_MS);
@@ -521,17 +551,39 @@ async function offerButton(deps: WakeDeps, c: WakeChallenge, graceMinutes: numbe
     deps.store.put(c);
   } catch {
     // The excuse the caller stored stands.
+    return;
   }
+  await askQuickQuestion(deps, c.userId);
 }
 
-/** A failure of ours found after the fallback also excuses the button. */
+/**
+ * The local day of the button sent for this challenge. Found by its wake time, which needs no
+ * settings: the local date is the UTC date of the wake time or one next to it.
+ */
+function buttonDayOf(store: RoutineStore, c: WakeChallenge): string | undefined {
+  return [0, 1, -1]
+    .map((offset) => new Date(Date.parse(c.wakeAt) + offset * 24 * 60 * MINUTE_MS))
+    .map((date) => date.toISOString().slice(0, 10))
+    .find((day) => store.getWakeAsk(c.userId, day)?.wakeAt === c.wakeAt);
+}
+
+/**
+ * A failure of ours found after the fallback also excuses the button. A lost photo that was in
+ * time takes back the fault the button already raised.
+ */
 async function excuseButton(deps: WakeDeps, c: WakeChallenge): Promise<void> {
-  if (!c.buttonFallback || !(c.excused || c.unchecked)) return;
-  const raw = await deps.readSettings(c.userId);
-  const p = zoneParts(Date.parse(c.wakeAt), zoneSetting(raw["calendar.time_zone"]));
-  const day = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
-  const ask = deps.routineStore?.getWakeAsk(c.userId, day);
-  if (ask) deps.routineStore!.putWakeAsk(c.userId, day, { ...ask, excused: true });
+  const store = deps.routineStore;
+  if (!store || !c.buttonFallback || !(c.excused || c.unchecked)) return;
+  const day = buttonDayOf(store, c);
+  if (!day) return;
+  const ask = store.getWakeAsk(c.userId, day)!;
+  store.putWakeAsk(c.userId, day, { ...ask, excused: true });
+  // `excused` on the challenge means the lost photo was inside the grace.
+  if (!c.excused || !ask.lateFault) return;
+  await publishWithdrawal(deps, c, ask.lateFault);
+  // Kept until the bus took it, so a repeated report retries.
+  const { lateFault: _taken, ...rest } = store.getWakeAsk(c.userId, day)!;
+  store.putWakeAsk(c.userId, day, rest);
 }
 
 /**
@@ -566,16 +618,24 @@ function limitReply(c: WakeChallenge): MessageRef {
   return { key, params: {} };
 }
 
-/** Takes the `wake_late` report back; kept until the bus took it, so a later report retries. */
-async function withdrawLateFault(deps: WakeDeps, c: WakeChallenge): Promise<void> {
-  if (!c.lateFault) return;
-  await deps.plan.publish(
+function publishWithdrawal(
+  deps: WakeDeps,
+  c: WakeChallenge,
+  report: { occurredAt: string; minutesLate: number },
+): void | Promise<void> {
+  return deps.plan.publish(
     envelope(deps, `routine-late-withdrawn-${c.challengeId}`, "routine.late_withdrawn", c.userId, {
       routine: "wake",
       faultType: "wake_late",
-      ...c.lateFault,
+      ...report,
     }),
   );
+}
+
+/** Takes the `wake_late` report back; kept until the bus took it, so a later report retries. */
+async function withdrawLateFault(deps: WakeDeps, c: WakeChallenge): Promise<void> {
+  if (!c.lateFault) return;
+  await publishWithdrawal(deps, c, c.lateFault);
   delete c.lateFault;
   deps.store.put(c);
 }
