@@ -132,7 +132,8 @@ describe("ProviderEvidenceReadModel", () => {
 });
 
 describe("the deployed evidence route", () => {
-  async function deployed(granted: boolean | "down") {
+  type Failure = { key?: boolean; provider?: number; models?: string[]; timeout?: boolean };
+  async function deployed(granted: boolean | "down", failure: Failure = {}) {
     const sent: string[] = [];
     const fetchFn = (async (url: string, init?: RequestInit) => {
       sent.push(String(url));
@@ -141,11 +142,13 @@ describe("the deployed evidence route", () => {
         expect((init!.headers as Record<string, string>)["x-user-id"]).toBe("u1");
         return json(200, { ok: true, data: { kind: "evidence", granted } });
       }
-      return json(200, reply("anthropic", JSON.stringify(FACTS)));
+      // What `AbortSignal.timeout` rejects a fetch with.
+      if (failure.timeout) throw new DOMException("aborted due to timeout", "TimeoutError");
+      return json(failure.provider ?? 200, reply("anthropic", JSON.stringify(FACTS)));
     }) as typeof fetch;
     const app = await createApp(config, {
       readSettings: async () => ({}),
-      modelCatalog: { listModels: async () => ["claude-sonnet-5"] },
+      modelCatalog: { listModels: async () => failure.models ?? ["claude-sonnet-5"] },
       publish: async () => {},
       ...createEvidenceProductionDeps({
         identityUrl: "http://identity:4001",
@@ -154,7 +157,7 @@ describe("the deployed evidence route", () => {
         fetchFn,
       }),
     });
-    await app.llmKeys.save("u1", { apiKey: "sk-ant-test" });
+    if (failure.key !== false) await app.llmKeys.save("u1", { apiKey: "sk-ant-test" });
     const read = (user = "u1") =>
       app.inject({
         method: "POST",
@@ -186,6 +189,26 @@ describe("the deployed evidence route", () => {
     // Only a clear no is reported as a missing consent; `rules` sends the user to the consent.
     expect(res.json().error).toBe(granted === false ? "consent_required" : "consent_unchecked");
     expect(t.sent.filter((u) => u.includes("anthropic"))).toEqual([]);
+  });
+
+  it.each([
+    { name: "no key", key: false, status: 409, error: "key_unusable" },
+    { name: "a refused key", provider: 401, status: 409, error: "key_unusable" },
+    { name: "a forbidden key", provider: 403, status: 409, error: "key_unusable" },
+    {
+      name: "no model that reads files",
+      models: ["text-embedding-3"],
+      status: 409,
+      error: "key_unusable",
+    },
+    { name: "a provider error", provider: 500, status: 502, error: "reading_failed" },
+    { name: "a rate limit", provider: 429, status: 502, error: "reading_failed" },
+    { name: "a provider timeout", timeout: true, status: 504, error: "reading_timeout" },
+  ])("says why it could not read on $name", async ({ status, error, ...failure }) => {
+    const t = await deployed(true, failure);
+    const res = await t.read();
+    expect(res.statusCode).toBe(status);
+    expect(res.json()).toEqual({ ok: false, error });
   });
 
   it("accepts a file of the largest evidence size", async () => {

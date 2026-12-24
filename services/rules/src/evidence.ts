@@ -271,11 +271,31 @@ export class EvidenceNotPermittedError extends Error {
   }
 }
 
+/**
+ * Thrown by a reader when a file was not read for a reason unrelated to the file. Returning null
+ * instead says that the file itself could not be read.
+ */
+export class EvidenceNotReadError extends Error {
+  constructor(
+    readonly code:
+      | "rules.evidence_token_cap"
+      | "rules.evidence_no_key"
+      | "rules.evidence_reading_failed"
+      | "rules.evidence_read_timeout",
+  ) {
+    super(code);
+    this.name = "EvidenceNotReadError";
+  }
+}
+
 export type EvidenceError =
   | "rules.evidence_bad_format"
   | "rules.evidence_too_large"
   | "rules.evidence_no_datetime"
   | "rules.evidence_consent_required"
+  | "rules.evidence_token_cap"
+  | "rules.evidence_no_key"
+  | "rules.evidence_reading_failed"
   | "rules.evidence_kind_not_accepted"
   | "rules.evidence_missing"
   | "rules.evidence_storage_unavailable"
@@ -470,6 +490,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
     try {
       read = reader ? await unlessAborted(() => reader(f, context), context.signal) : null;
     } catch (error) {
+      if (error instanceof EvidenceNotReadError) return { ok: false, error: error.code };
       if (!(error instanceof EvidenceNotPermittedError)) throw error;
       return { ok: false, error: "rules.evidence_consent_required" };
     }

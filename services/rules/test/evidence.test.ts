@@ -792,6 +792,9 @@ describe("locale files", () => {
     "rules.evidence_no_datetime",
     "rules.evidence_kind_not_accepted",
     "rules.evidence_storage_unavailable",
+    "rules.evidence_token_cap",
+    "rules.evidence_no_key",
+    "rules.evidence_reading_failed",
   ];
   it.each(codes)("has a text for %s in vi and en", (code) => {
     expect((en as Record<string, string>)[code]).toBeTruthy();

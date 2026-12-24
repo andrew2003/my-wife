@@ -83,6 +83,12 @@ export const AnswerFaultErrorCodeSchema = z.enum([
   "rules.evidence_no_datetime",
   /** The `evidence` consent is missing or for an older text; no file was sent to a provider. */
   "rules.evidence_consent_required",
+  /** The daily AI token cap stopped the reading; no file was sent. */
+  "rules.evidence_token_cap",
+  /** The user has no key that can read files: none, refused, or without a suitable model. */
+  "rules.evidence_no_key",
+  /** The reading failed for a reason unrelated to the file; the same files may be sent again. */
+  "rules.evidence_reading_failed",
   "rules.evidence_storage_unavailable",
   /** Reading did not finish in time; nothing was stored and the same files may be sent again. */
   "rules.evidence_read_timeout",

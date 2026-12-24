@@ -90,6 +90,14 @@ export interface EvidenceReadInput {
   onUsage?: (tokens: number) => void;
 }
 
+/** The user has no key that can read files: none, refused, or without a model that reads them. */
+export class EvidenceKeyUnusableError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "EvidenceKeyUnusableError";
+  }
+}
+
 /** Port for the vision-capable model of the user; it proposes facts and nothing else. */
 export interface EvidenceReadModel {
   /** Unvalidated output; the service validates it. `null` means nothing was readable. */
