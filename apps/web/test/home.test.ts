@@ -31,7 +31,7 @@ const text = (t: { key: string; params: Record<string, string | number> }) =>
   translate("en", t.key, t.params);
 
 describe("wheelRows", () => {
-  const rows = wheelRows(blocks(), ZONE);
+  const rows = wheelRows(blocks(), ZONE, true);
 
   it("keeps the fixtures valid against the day contract", () => {
     const body = { ok: true, data: { date: "2026-11-28", dayOff: false, blocks: blocks() } };
@@ -49,17 +49,47 @@ describe("wheelRows", () => {
     ]);
   });
 
-  it("can tick a running or upcoming task, never a missed, done or routine row", () => {
-    expect(rows.map((r) => r.completeId !== null)).toEqual([
-      false,
-      // Missed: the server refuses it (Q-0024 is open).
-      false,
-      true,
-      false,
-      true,
-      false,
-    ]);
+  it("can tick a running, upcoming or today's missed task, never a done or routine row", () => {
+    expect(rows.map((r) => r.completeId !== null)).toEqual([false, true, true, false, true, false]);
+    expect(rows[1]!.completeId).toBe(blocks()[1]!.occurrence.id);
     expect(rows[2]!.completeId).toBe(blocks()[2]!.occurrence.id);
+  });
+
+  it("offers no tick on a task missed on an earlier day", () => {
+    const earlier = wheelRows(blocks(), ZONE, false);
+    expect(earlier[1]!.completeId).toBeNull();
+    expect(earlier[2]!.completeId).toBe(blocks()[2]!.occurrence.id);
+  });
+
+  it("offers no tick on a missed routine or a missed block without an occurrence", () => {
+    const missedRoutine = block({
+      state: "missed",
+      routine: { routineId: "r", checkinKind: "button", reminderAt: null },
+    });
+    const noId = block({ state: "missed" });
+    noId.occurrence = { ...noId.occurrence, id: null };
+    expect(wheelRows([missedRoutine, noId], ZONE, true).map((r) => r.completeId)).toEqual([
+      null,
+      null,
+    ]);
+  });
+
+  it("keeps the minutes late on a task done late, not on a routine done late", () => {
+    const done = wheelRows(
+      [
+        block({ state: "done", minutesLate: 20 }),
+        block({
+          start: "10:00",
+          state: "done",
+          minutesLate: 20,
+          routine: { routineId: "r", checkinKind: "button", reminderAt: null },
+        }),
+      ],
+      ZONE,
+      true,
+    );
+    expect(done.map((r) => text(r.sub))).toEqual(["20 minutes late", "Routine"]);
+    expect(done[0]!.completeId).toBeNull();
   });
 
   it("uses the schedule chips for finished early and leave", () => {
@@ -70,6 +100,7 @@ describe("wheelRows", () => {
         block({ name: "c", start: "11:00", state: "leave_granted" }),
       ],
       ZONE,
+      true,
     );
     expect(other.map((r) => [text(r.chip), r.tone])).toEqual([
       ["Finished early", "done"],
@@ -85,6 +116,7 @@ describe("wheelRows", () => {
     const later = wheelRows(
       [block({ state: "done" }), block({ start: "10:00", state: "upcoming" })],
       ZONE,
+      true,
     );
     expect(later.findIndex((r) => r.centre)).toBe(1);
   });
@@ -113,6 +145,11 @@ describe("progressAfter", () => {
   it("adds the saved ticks the loaded day does not show yet", () => {
     expect(progressAfter(list, new Set([id(1)]))).toMatchObject({ done: 2, total: 3 });
     expect(progressAfter(list, new Set([id(1), id(2)]))).toMatchObject({ done: 3, total: 3 });
+  });
+
+  it("counts a missed task once its tick is saved", () => {
+    const missed = blocks()[1]!.occurrence.id!;
+    expect(progressAfter(blocks(), new Set([missed]))).toEqual({ done: 2, total: 6, percent: 33 });
   });
 
   it("never counts a tick twice once the day was reloaded", () => {
