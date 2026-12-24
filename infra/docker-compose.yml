@@ -164,6 +164,10 @@ services:
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
       SECRETS_KEY_ID: ${SECRETS_KEY_ID:-k1}
       SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
+      # Time to read the files of one evidence answer, and how many it may carry (ADR 0150).
+      # Empty keeps the defaults; a time of 30000 ms or more stops the service at startup.
+      EVIDENCE_READ_BUDGET_MS: ${EVIDENCE_READ_BUDGET_MS:-}
+      EVIDENCE_MAX_FILES: ${EVIDENCE_MAX_FILES:-}
   ai:
     <<: *service
     build: { context: .., dockerfile: services/ai/Dockerfile }

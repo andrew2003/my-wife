@@ -2268,6 +2268,8 @@
   "budget.penalties.send.error.evidence_too_large": "A file is larger than the allowed size.",
   "budget.penalties.send.error.evidence_no_datetime": "The date and time of a file cannot be read, so it cannot be used as evidence.",
   "budget.penalties.send.error.evidence_storage_unavailable": "Evidence cannot be stored right now. Try again later.",
+  "budget.penalties.send.error.evidence_read_timeout": "Reading the files took too long, so nothing was saved. Try again, attach fewer files, or send your reason without files.",
+  "budget.penalties.send.error.evidence_too_many_files": "There are too many files for one answer, so nothing was saved. Attach fewer and add the rest afterwards.",
   "budget.penalties.send.error.generic": "Could not send. Try again.",
   "budget.penalties.kind.calendar": "Screenshot of a meeting or work calendar with the time",
   "budget.penalties.kind.message": "Screenshot of a message with the time",

@@ -3,8 +3,8 @@ import { loadConfig } from "@my-wife/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, type RulesDeps } from "../src/app";
 import {
+  EVIDENCE_MAX_FILES,
   EVIDENCE_READ_BUDGET_MS,
-  EVIDENCE_READ_CONCURRENCY,
   InMemoryEvidenceStore,
   type EvidenceReader,
   type ExtractedEvidence,
@@ -36,6 +36,8 @@ const png = (tag: string) => ({
     "base64",
   ),
 });
+
+const names = (n: number) => Array.from({ length: n }, (_, i) => `f${i}`);
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -132,18 +134,67 @@ describe("an answer with several slow files", () => {
   it.each([
     { name: "one file never comes back", slow: ["b"], files: ["a", "b", "c"] },
     { name: "every file is too slow", slow: ["a", "b"], files: ["a", "b"] },
-  ])("refuses in time and stores nothing when $name", async ({ slow, files }) => {
+  ])("says to retry and stores nothing when $name", async ({ slow, files }) => {
     const { read, seen } = slowReader((n) => (slow.includes(n.slice(0, 1)) ? 90_000 : 1_000));
     const t = await build({ readEvidence: read });
     const { res, answeredAfter } = await t.upload(files.map(png));
     expect(answeredAfter).toBeLessThan(WEB_PROXY_TIMEOUT_MS);
     expect(res.statusCode).toBe(422);
-    expect(res.json().error.code).toBe("rules.evidence_no_datetime");
+    expect(res.json().error.code).toBe("rules.evidence_read_timeout");
     expect(seen.signals.every((s) => s.aborted)).toBe(true);
     // A read that finishes late changes nothing.
     await vi.advanceTimersByTimeAsync(120_000);
     expect(t.status()).toBe("pending_reason");
     expect(t.stored()).toBe(0);
+  });
+
+  it("keeps the code of a file that cannot be read for a read that did finish", async () => {
+    const { read } = slowReader(
+      () => 1_000,
+      () => null,
+    );
+    const t = await build({ readEvidence: read });
+    const { res } = await t.upload([png("a")]);
+    expect(res.json().error.code).toBe("rules.evidence_no_datetime");
+  });
+
+  it("reads every allowed file at once, so none waits for another", async () => {
+    const { read, seen } = slowReader(() => 25_000);
+    const t = await build({ readEvidence: read });
+    const { res, answeredAfter } = await t.upload(names(EVIDENCE_MAX_FILES).map(png));
+    expect(answeredAfter).toBeLessThan(WEB_PROXY_TIMEOUT_MS);
+    expect(res.statusCode).toBe(200);
+    expect(seen.most).toBe(EVIDENCE_MAX_FILES);
+    expect(t.stored()).toBe(EVIDENCE_MAX_FILES);
+  });
+
+  it("refuses more slow files than are read at once, then takes them in two answers", async () => {
+    const { read, seen } = slowReader(() => 15_000);
+    const t = await build({ readEvidence: read });
+    const all = names(2 * EVIDENCE_MAX_FILES).map(png);
+    const refused = await t.upload(all);
+    expect(refused.res.statusCode).toBe(422);
+    expect(refused.res.json().error.code).toBe("rules.evidence_too_many_files");
+    expect(seen.started).toEqual([]);
+    expect(t.stored()).toBe(0);
+    for (const part of [all.slice(0, EVIDENCE_MAX_FILES), all.slice(EVIDENCE_MAX_FILES)]) {
+      expect((await t.upload(part)).res.statusCode).toBe(200);
+    }
+    expect(t.stored()).toBe(all.length);
+  });
+
+  it.each([
+    { max: 1, files: 1, status: 200 },
+    { max: 1, files: 2, status: 422 },
+    { max: 8, files: 8, status: 200 },
+  ])("follows a configured limit of $max for $files files", async ({ max, files, status }) => {
+    const t = await build({
+      readEvidence: slowReader(() => 15_000).read,
+      evidenceMaxFiles: max,
+    });
+    const { res } = await t.upload(names(files).map(png));
+    expect(res.statusCode).toBe(status);
+    expect(t.stored()).toBe(status === 200 ? files : 0);
   });
 
   it("counts the time spent on the settings against the same limit", async () => {
@@ -158,13 +209,14 @@ describe("an answer with several slow files", () => {
     const { res, answeredAfter } = await t.upload([png("a")]);
     expect(answeredAfter).toBeLessThan(WEB_PROXY_TIMEOUT_MS);
     expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("rules.evidence_read_timeout");
     expect(t.stored()).toBe(0);
   });
 
   it.each([
     { budget: 5_000, readMs: 4_000, status: 200, stored: 1 },
     { budget: 5_000, readMs: 6_000, status: 422, stored: 0 },
-    { budget: 45_000, readMs: 40_000, status: 200, stored: 1 },
+    { budget: 29_000, readMs: 28_500, status: 200, stored: 1 },
   ])(
     "follows a configured time limit of $budget ms for a $readMs ms read",
     async ({ budget, readMs, status, stored }) => {
@@ -177,31 +229,6 @@ describe("an answer with several slow files", () => {
       expect(t.stored()).toBe(stored);
     },
   );
-
-  it.each([
-    { configured: undefined, most: EVIDENCE_READ_CONCURRENCY },
-    { configured: 1, most: 1 },
-    { configured: 3, most: 3 },
-  ])("reads at most $most files at a time", async ({ configured, most }) => {
-    const { read, seen } = slowReader(() => 1_000);
-    const t = await build({ readEvidence: read, evidenceReadConcurrency: configured });
-    const names = Array.from({ length: EVIDENCE_READ_CONCURRENCY + 2 }, (_, i) => `f${i}`);
-    const { res } = await t.upload(names.map(png));
-    expect(res.statusCode).toBe(200);
-    expect(seen.most).toBe(most);
-    expect(t.stored()).toBe(names.length);
-  });
-
-  it("sends no further file to be read once one is refused", async () => {
-    const { read, seen } = slowReader(
-      () => 1_000,
-      () => null,
-    );
-    const t = await build({ readEvidence: read, evidenceReadConcurrency: 2 });
-    const { res } = await t.upload(["a", "b", "c", "d"].map(png));
-    expect(res.statusCode).toBe(422);
-    expect(seen.started).toEqual(["a.png", "b.png"]);
-  });
 
   it("sends nothing to be read when one file has a refused format", async () => {
     const { read, seen } = slowReader(() => 1_000);
@@ -244,14 +271,23 @@ describe("the time limit of the deployed service", () => {
     });
 
   it("takes the limits from the environment, or leaves the defaults", () => {
-    expect(
-      deps({ EVIDENCE_READ_BUDGET_MS: "12000", EVIDENCE_READ_CONCURRENCY: "2" }),
-    ).toMatchObject({ evidenceReadBudgetMs: 12_000, evidenceReadConcurrency: 2 });
-    expect(deps({}).evidenceReadBudgetMs).toBeUndefined();
-    expect(deps({}).evidenceReadConcurrency).toBeUndefined();
+    expect(deps({ EVIDENCE_READ_BUDGET_MS: "29999", EVIDENCE_MAX_FILES: "2" })).toMatchObject({
+      evidenceReadBudgetMs: 29_999,
+      evidenceMaxFiles: 2,
+    });
+    expect(deps({ EVIDENCE_READ_BUDGET_MS: "" }).evidenceReadBudgetMs).toBeUndefined();
+    expect(deps({}).evidenceMaxFiles).toBeUndefined();
   });
 
   it.each(["0", "-1", "1.5", "soon"])("does not start with a limit of %s", (value) => {
     expect(() => deps({ EVIDENCE_READ_BUDGET_MS: value })).toThrow("EVIDENCE_READ_BUDGET_MS");
+    expect(() => deps({ EVIDENCE_MAX_FILES: value })).toThrow("EVIDENCE_MAX_FILES");
   });
+
+  it.each(["30000", "45000"])(
+    "does not start with %s ms, when the web proxy would give up first",
+    (value) => {
+      expect(() => deps({ EVIDENCE_READ_BUDGET_MS: value })).toThrow("EVIDENCE_READ_BUDGET_MS");
+    },
+  );
 });

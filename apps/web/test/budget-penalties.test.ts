@@ -476,8 +476,14 @@ describe("fault cards (acceptance 1)", () => {
       "evidence_too_large",
       "evidence_no_datetime",
       "evidence_storage_unavailable",
-    ])
-      expect(answerErrorKey(`rules.${code}`)).toBe(`budget.penalties.send.error.${code}`);
+      "evidence_read_timeout",
+      "evidence_too_many_files",
+    ]) {
+      const key = `budget.penalties.send.error.${code}`;
+      expect(answerErrorKey(`rules.${code}`)).toBe(key);
+      expect(en).toHaveProperty([key]);
+      expect(vi).toHaveProperty([key]);
+    }
     expect(answerErrorKey("weird")).toBe("budget.penalties.send.error.generic");
     const doFetch = async () =>
       json(422, { ok: false, error: { code: "rules.evidence_too_large", message: "x" } });

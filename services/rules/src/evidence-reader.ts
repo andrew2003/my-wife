@@ -6,13 +6,13 @@
  */
 import { EvidenceKindSchema } from "@my-wife/contracts";
 import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
-import type { EvidenceReader, ExtractedEvidence } from "./evidence";
+import { WEB_PROXY_TIMEOUT_MS, type EvidenceReader, type ExtractedEvidence } from "./evidence";
 
 /**
- * Longest one read may take, longer than `ai` waits for the provider. The time for all files of
- * an answer (`EVIDENCE_READ_BUDGET_MS`) usually ends first.
+ * Longest one read may take. It equals the web proxy limit, so the limit for the whole answer
+ * (`EVIDENCE_READ_BUDGET_MS`, always below it) ends first and a slow read is reported as such.
  */
-export const EVIDENCE_READ_TIMEOUT_MS = 28_000;
+export const EVIDENCE_READ_TIMEOUT_MS = WEB_PROXY_TIMEOUT_MS;
 
 const textOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
 
