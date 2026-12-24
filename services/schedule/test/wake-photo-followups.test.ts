@@ -28,12 +28,20 @@ async function setup(options: Options = {}) {
   const sent: string[] = [];
   const wakeStore = createMemoryWakeStore();
   let settingsDown = false;
+  let settingsReads = 0;
+  let failWithdrawal = false;
+  let gate: Promise<void> | undefined;
   const app = await createApp(config, {
     now: () => now,
     wakeStore,
-    publish: (e: EventEnvelope) => void events.push(e),
+    publish: async (e: EventEnvelope) => {
+      if (failWithdrawal && e.type === "routine.late_withdrawn") throw new Error("bus down");
+      if (e.type === "routine.late_detected") await gate;
+      events.push(e);
+    },
     readSettings: async () => {
       if (settingsDown) throw new Error("identity down");
+      settingsReads++;
       return {
         "routine.wake.level": "commit",
         "routine.wake_nudge_max": 1,
@@ -103,10 +111,144 @@ async function setup(options: Options = {}) {
       const wake = res.json().data.routines.find((r: { id: string }) => r.id === "wake");
       return wake.week.find((w: { date: string }) => w.date === DAY).mark as string;
     },
+    withdrawals: () => events.filter((e) => e.type === "routine.late_withdrawn"),
+    settingsReads: () => settingsReads,
+    busDown: (v: boolean) => void (failWithdrawal = v),
+    holdFault: () => {
+      let open!: () => void;
+      gate = new Promise<void>((resolve) => (open = resolve));
+      return () => {
+        gate = undefined;
+        open();
+      };
+    },
     faults: () => events.filter((e) => e.type === "routine.late_detected"),
   };
 }
 type Flow = Awaited<ReturnType<typeof setup>>;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const QUESTION = "routine.wake_quick_question";
+
+/** The button replaced the photo after the retry limit; the photo window is long. */
+async function fallback(options: Options = {}) {
+  const t = await setup({
+    ...options,
+    settings: { "routine.wake_photo_window_minutes": 30, ...options.settings },
+  });
+  await t.job(0);
+  await t.photo(3);
+  await t.graded(3.5, "unclear");
+  return t;
+}
+
+describe("the quick question beside the button fallback (spec 22 section 4.6)", () => {
+  const replaced: [string, Options][] = [
+    ["ai has no vision model", { generate: async () => null }],
+    ["the consent is missing", { generate: async () => "refused", consent: async () => false }],
+  ];
+  it.each(replaced)("is sent once after the button when %s", async (_name, options) => {
+    const t = await setup(options);
+    await t.job(0);
+    await t.job(1);
+    expect(t.sent).toEqual(["button", QUESTION]);
+  });
+
+  it("is sent after the button of the retry limit", async () => {
+    const t = await fallback();
+    expect(t.sent.indexOf(QUESTION)).toBe(t.sent.indexOf("button") + 1);
+    expect(t.sent.filter((m) => m === QUESTION)).toHaveLength(1);
+  });
+
+  const notReplaced: [string, Record<string, unknown>][] = [
+    ["at track", { "routine.wake.level": "track" }],
+    ["with the button method", { "routine.commit.wake": { method: "button" } }],
+  ];
+  it.each(notReplaced)("is not sent %s, where no photo was due", async (_name, settings) => {
+    const t = await setup({ settings });
+    await t.job(0);
+    expect(t.sent).toEqual(["button"]);
+  });
+
+  it("is not sent when the chat did not take the button", async () => {
+    const t = await setup({ generate: async () => null, buttonFails: true });
+    await t.job(0);
+    expect(t.sent).toEqual([]);
+  });
+});
+
+describe("an in-time lost photo reported after the button fault (table)", () => {
+  // button tap (null: none), report minute, send minute of the lost photo, withdrawals
+  const cases: [string, number | null, number, number, number][] = [
+    ["no tap, photo in time", null, 18, 2, 1],
+    ["a late tap, photo in time", 20, 21, 2, 1],
+    ["photo sent in the last minute of the grace", null, 18, 15.9, 1],
+    ["photo sent after the grace", null, 18, 16, 0],
+  ];
+  it.each(cases)("%s", async (_name, tap, report, sent, count) => {
+    const t = await fallback();
+    await t.job(17);
+    if (tap !== null) await t.press(tap);
+    expect(t.faults()).toHaveLength(1);
+    await t.lost(report, sent);
+    await t.lost(report + 1, sent);
+    await t.job(30);
+    expect(t.faults()).toHaveLength(1);
+    expect(t.withdrawals()).toHaveLength(count);
+    if (count === 0) return;
+    const { routine, faultType, occurredAt, minutesLate } = t.faults()[0]!.payload as never;
+    expect(t.withdrawals()[0]!.payload).toEqual({ routine, faultType, occurredAt, minutesLate });
+    expect(await t.weekMark()).toBe(tap === null ? "none" : "kept");
+  });
+
+  it("is retried when the bus did not take the withdrawal", async () => {
+    const t = await fallback();
+    await t.job(17);
+    t.busDown(true);
+    await t.lost(18, 2);
+    t.busDown(false);
+    await t.lost(19, 2);
+    expect(t.withdrawals()).toHaveLength(1);
+  });
+
+  it("is taken back when the report arrives while the fault is going out", async () => {
+    const t = await fallback();
+    const open = t.holdFault();
+    const job = t.job(17);
+    await settle();
+    const report = t.lost(17, 2);
+    await settle();
+    open();
+    await Promise.all([job, report]);
+    expect(t.withdrawals()).toHaveLength(t.faults().length);
+  });
+});
+
+describe("identity settings cannot be read when a lost photo is reported (#1471)", () => {
+  it("excuses the button before any fault", async () => {
+    const t = await fallback();
+    t.settingsDown();
+    expect(await t.lost(5, 2)).toMatchObject({ ok: true });
+    expect(t.wakeStore.get(CID)).toMatchObject({ excused: true });
+    await t.job(17);
+    expect(t.faults()).toHaveLength(0);
+  });
+
+  it("takes back a fault already out", async () => {
+    const t = await fallback();
+    await t.job(17);
+    t.settingsDown();
+    expect(await t.lost(18, 2)).toMatchObject({ ok: true });
+    expect(t.withdrawals()).toHaveLength(1);
+  });
+
+  it("keeps the fault when the lost photo was late", async () => {
+    const t = await fallback();
+    await t.job(17);
+    t.settingsDown();
+    await t.lost(18, 16);
+    expect(t.withdrawals()).toHaveLength(0);
+  });
+});
 
 const unclearAt = async (t: Flow, minute: number) => {
   await t.job(0);
@@ -262,6 +404,32 @@ describe("an identity outage behind a refusal of ai", () => {
   it("sends the button when the consent is really not given", async () => {
     const t = await setup({ generate: aiRefusingOnce(), consent: async () => false });
     await t.job(0);
-    expect(t.sent).toEqual(["button"]);
+    expect(t.sent).toEqual(["button", QUESTION]);
+  });
+});
+
+describe("ai keeps refusing although identity shows the consent (#1471)", () => {
+  const stubborn: Options = { generate: async () => "refused", consent: async () => true };
+  // photo window, minutes of the runs, what went out
+  const runs: [number, number[], string[]][] = [
+    [10, [0, 1, 7.9], []],
+    [10, [0, 1, 8.5], ["button", QUESTION]],
+    [10, [0, 9, 9.5, 10], ["button", QUESTION]],
+    [30, [0, 15, 27], []],
+    [1, [0], ["button", QUESTION]],
+  ];
+  it.each(runs)("window %s, runs at %j", async (window, minutes, sent) => {
+    const t = await setup({
+      ...stubborn,
+      settings: { "routine.wake_photo_window_minutes": window },
+    });
+    for (const minute of minutes) await t.job(minute);
+    expect(t.sent).toEqual(sent);
+  });
+
+  it("makes no fault of a button that went out late", async () => {
+    const t = await setup(stubborn);
+    for (const minute of [0, 8.5, 17]) await t.job(minute);
+    expect(t.faults()).toHaveLength(0);
   });
 });

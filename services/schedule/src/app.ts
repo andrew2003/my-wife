@@ -1705,8 +1705,11 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const sentAt = IsoDateTimeSchema.optional().safeParse(b.sentAt);
     if (!id.success || !sentAt.success) return fail(reply, 400, "schedule.invalid_request");
     const lost = sentAt.data ? new Date(sentAt.data) : undefined;
-    // In turn with the grade: a release never writes over one.
-    const res = await wakeQueue(() => releaseWakePhoto(wakeDeps, userId, id.data, lost));
+    // In turn with the grade, so a release never writes over one, and with the missed check-ins,
+    // so it sees the fault of a button that is just going out.
+    const res = await wakeQueue(() =>
+      routineQueue(() => releaseWakePhoto(wakeDeps, userId, id.data, lost)),
+    );
     return res.ok
       ? { ok: true, data: { released: res.released } }
       : fail(reply, 404, "schedule.challenge_not_found");

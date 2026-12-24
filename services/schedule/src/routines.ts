@@ -140,6 +140,8 @@ export interface WakeAsk {
   excused: boolean;
   /** The deadline was decided on; it is never decided twice. */
   judged?: boolean;
+  /** The `wake_late` report of this button, kept so a lost photo can take it back. */
+  lateFault?: { occurredAt: string; minutesLate: number };
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
