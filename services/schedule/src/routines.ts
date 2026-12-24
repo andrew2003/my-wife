@@ -1,10 +1,12 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, WeekdaySchema } from "@my-wife/contracts";
+import { runCustomCheckinsForUser } from "./custom-checkin";
 import { askMealCheckin } from "./meal-checkin";
 import type { OutageDeps } from "./outages";
 import type { PlanDeps } from "./plan";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { resolveCommitSettings } from "./routine-commit";
+import type { RoutineDef } from "./routine-defs";
 import { sessionEndMs, type SessionStore } from "./sessions";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -203,6 +205,8 @@ export interface RoutineDeps {
   plan: PlanDeps;
   store: RoutineStore;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
+  /** The routines the user added, loaded by `readSettings`. */
+  customRoutines?: (userId: string) => readonly RoutineDef[];
   /** Work sessions, to see whether the user worked through a meal window. */
   sessions?: SessionStore;
   /** Today's dish for a meal from the budget menu; undefined when there is none. */
@@ -359,6 +363,7 @@ export async function runRoutineRemindersForUser(
   const nowMs = now.getTime();
   const p = zoneParts(nowMs, zone);
   const date = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+  await runCustomCheckinsForUser(deps, userId, raw, now);
   for (const r of buildStarterRoutines(raw)) {
     if (!r.window) continue;
     const level = effectiveLevel(deps.store, userId, r, now);
