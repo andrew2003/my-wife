@@ -3,8 +3,12 @@
 const DEFAULT_JOB_MINUTES = 15;
 /** About 6,000 tokens: well inside the input limit of any current chat model. */
 export const DEFAULT_SUMMARY_BATCH_CHARS = 24_000;
+const DEFAULT_RETRY_HOURS = 24;
 
-/** How often the job runs and how much transcript one model call gets; not user rules. */
+/**
+ * How often the job runs, how much transcript one model call gets and how long a refused summary
+ * waits before the next try; not user rules.
+ */
 export function loadSummaryJobConfig(env: Record<string, string | undefined> = process.env) {
   const read = (value: string | undefined, fallback: number) => {
     const n = Number(value);
@@ -13,6 +17,7 @@ export function loadSummaryJobConfig(env: Record<string, string | undefined> = p
   return {
     intervalMs: read(env.AI_SUMMARY_JOB_MINUTES, DEFAULT_JOB_MINUTES) * 60_000,
     batchMaxChars: read(env.AI_SUMMARY_BATCH_CHARS, DEFAULT_SUMMARY_BATCH_CHARS),
+    retryAfterMs: read(env.AI_SUMMARY_RETRY_HOURS, DEFAULT_RETRY_HOURS) * 3_600_000,
   };
 }
 

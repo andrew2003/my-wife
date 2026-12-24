@@ -180,10 +180,11 @@ services:
       SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
       # Evidence reads for one open fault once the user's daily token cap is reached.
       AI_EVIDENCE_READS_OVER_CAP: ${AI_EVIDENCE_READS_OVER_CAP:-5}
-      # Summaries of old chat: how often the job runs and how much text one model call gets.
-      # Empty keeps the defaults.
+      # Summaries of old chat: how often the job runs, how much text one model call gets and how
+      # long a refused summary waits. Empty keeps the defaults.
       AI_SUMMARY_JOB_MINUTES: ${AI_SUMMARY_JOB_MINUTES:-}
       AI_SUMMARY_BATCH_CHARS: ${AI_SUMMARY_BATCH_CHARS:-}
+      AI_SUMMARY_RETRY_HOURS: ${AI_SUMMARY_RETRY_HOURS:-}
   notify:
     <<: *service
     build: { context: .., dockerfile: services/notify/Dockerfile }

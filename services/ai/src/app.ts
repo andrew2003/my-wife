@@ -500,6 +500,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     readSettings,
     maxLength: deps.summaryMaxLength ?? loadSummaryMaxLength(),
     batchMaxChars: deps.summaryBatchMaxChars ?? loadSummaryJobConfig().batchMaxChars,
+    retryAfterMs: loadSummaryJobConfig().retryAfterMs,
     locale: config.uiLanguage,
     warn: (fields, message) => app.log.warn(fields, message),
   });

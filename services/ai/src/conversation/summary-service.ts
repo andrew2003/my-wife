@@ -14,8 +14,15 @@ export interface SummaryServiceOptions {
   maxLength: number;
   /** Longest transcript one model call gets; a longer backlog is summarised in several calls. */
   batchMaxChars: number;
+  /** How long a user is left alone after even a single message got a refused summary. */
+  retryAfterMs: number;
   locale: "vi" | "en";
   warn?: (fields: Record<string, unknown>, message: string) => void;
+}
+
+/** Consecutive turns sent to the model in one call. */
+interface Batch {
+  turns: { id: string; line: string; at: Date }[];
 }
 
 type SummarySetting = "ai.summary_trigger_messages" | "ai.recent_messages_kept";
@@ -28,6 +35,8 @@ type SummarySetting = "ai.summary_trigger_messages" | "ai.recent_messages_kept";
  */
 export class SummaryService {
   private running: Promise<number> | undefined;
+  /** When each backed-off user may be tried again; a restart forgets it and tries at once. */
+  private readonly retryAt = new Map<string, number>();
 
   constructor(private readonly options: SummaryServiceOptions) {}
 
@@ -66,6 +75,7 @@ export class SummaryService {
   }
 
   private async summarise(userId: string, now: Date): Promise<boolean> {
+    if (now.getTime() < (this.retryAt.get(userId) ?? 0)) return false;
     const { conversations } = this.options;
     const turns = await conversations.listActive(userId);
     const trigger = await this.setting(userId, "ai.summary_trigger_messages");
@@ -74,41 +84,61 @@ export class SummaryService {
     const old = turns.slice(0, Math.max(0, turns.length - kept));
     if (old.length === 0) return false;
     let stored = false;
-    for (const batch of this.batches(old)) {
-      const outcome = await this.summariseBatch(userId, batch, now);
-      // The model's text was refused: keep this and the newer turns for the next run.
-      if (outcome === "refused") break;
+    let datedAt = 0;
+    const queue = this.batches(old);
+    for (let batch = queue.shift(); batch; batch = queue.shift()) {
+      // Each summary is dated by its last turn, later than the one before, so that "newest first"
+      // is the order of the conversation.
+      datedAt = Math.max(batch.turns.at(-1)!.at.getTime(), datedAt + 1);
+      const outcome = await this.summariseBatch(userId, batch, new Date(datedAt));
       if (outcome === "stored") stored = true;
+      if (outcome !== "refused") continue;
+      // Less text tends to give a shorter summary: try the halves. One message cannot be split,
+      // so wait before trying again, and keep this and the newer turns.
+      if (batch.turns.length === 1) {
+        this.retryAt.set(userId, now.getTime() + this.options.retryAfterMs);
+        break;
+      }
+      const half = Math.floor(batch.turns.length / 2);
+      queue.unshift({ turns: batch.turns.slice(0, half) }, { turns: batch.turns.slice(half) });
     }
     return stored;
   }
 
   /** Consecutive turns as transcript lines, split so no batch is over `batchMaxChars`. */
-  private batches(turns: readonly ConversationTurn[]): { ids: string[]; transcript: string }[] {
+  private batches(turns: readonly ConversationTurn[]): Batch[] {
     const max = this.options.batchMaxChars;
-    const batches: { ids: string[]; transcript: string }[] = [];
+    const batches: Batch[] = [];
+    let length = 0;
     for (const turn of turns) {
       // A single message over the limit is cut: it could never be sent whole.
       const line = `${turn.role}: ${turn.text.replace(/\s+/g, " ")}`.slice(0, max);
+      const item = { id: turn.id, line, at: turn.at };
       const last = batches.at(-1);
-      if (last && last.transcript.length + 1 + line.length <= max) {
-        last.ids.push(turn.id);
-        last.transcript += `\n${line}`;
-      } else batches.push({ ids: [turn.id], transcript: line });
+      if (last && length + 1 + line.length <= max) {
+        last.turns.push(item);
+        length += 1 + line.length;
+      } else {
+        batches.push({ turns: [item] });
+        length = line.length;
+      }
     }
     return batches;
   }
 
   private async summariseBatch(
     userId: string,
-    batch: { ids: string[]; transcript: string },
-    now: Date,
+    batch: Batch,
+    datedAt: Date,
   ): Promise<"stored" | "known" | "refused"> {
     const { conversations, memories, provider, locale } = this.options;
     // Old turns are untrusted data: they go in the user channel, never the instructions.
     const response = await provider.complete({
-      system: renderMessage({ key: "ai.summary.instruction", params: {} }, locale),
-      userText: batch.transcript,
+      system: renderMessage(
+        { key: "ai.summary.instruction", params: { maxLength: this.options.maxLength } },
+        locale,
+      ),
+      userText: batch.turns.map((t) => t.line).join("\n"),
       locale,
       userId,
     });
@@ -118,13 +148,14 @@ export class SummaryService {
     const known = (await memories.list(userId)).some(
       (r) => r.fact.toLowerCase() === fact.toLowerCase(),
     );
+    const ids = batch.turns.map((t) => t.id);
     if (known) {
       // Nothing new to remember; the turns are still covered, so compact them.
-      await conversations.compact(userId, batch.ids);
+      await conversations.compact(userId, ids);
       return "known";
     }
-    const row = await memories.add({ userId, fact, source: "summary", createdAt: now });
-    await conversations.compact(userId, batch.ids);
+    const row = await memories.add({ userId, fact, source: "summary", createdAt: datedAt });
+    await conversations.compact(userId, ids);
     await this.options.publish({
       name: "memory.created",
       payload: aiEvents["memory.created"].parse({ memoryId: row.id }),
