@@ -27,7 +27,7 @@ async function listen(server: Server) {
   return (server.address() as AddressInfo).port;
 }
 
-type Seen = { req: IncomingMessage; bytes: number; done: boolean };
+type Seen = { req: IncomingMessage; bytes: number; done: boolean; body: string };
 
 /** The proxy behind a server that hands it the request as Next does: with a streamed body. */
 async function setup(
@@ -40,9 +40,13 @@ async function setup(
   const gateway = createServer(
     respond ??
       ((req, res) => {
-        const entry = { req, bytes: 0, done: false };
+        const entry = { req, bytes: 0, done: false, body: "" };
         seen.push(entry);
-        req.on("data", (chunk: Buffer) => (entry.bytes += chunk.length));
+        req.on("data", (chunk: Buffer) => {
+          entry.bytes += chunk.length;
+          // Only the small bodies are compared.
+          if (entry.bytes < KIB) entry.body += chunk;
+        });
         req.on("end", async () => {
           entry.done = true;
           if (req.url!.includes("hold")) await gate;
@@ -75,7 +79,13 @@ async function setup(
   });
   const port = await listen(web);
 
-  function start(path: string, headers: Record<string, string | number> = {}, method = "POST") {
+  function start(
+    path: string,
+    given: Record<string, string | number> = {},
+    method = "POST",
+    session = true,
+  ) {
+    const headers = session ? { cookie: "mw_session=s", ...given } : given;
     let client!: ClientRequest;
     const response = new Promise<{ res: IncomingMessage; body: string }>((resolve, reject) => {
       client = httpRequest({ host: "127.0.0.1", port, method, path, headers }, (res) => {
@@ -193,6 +203,94 @@ describe("the /api proxy for requests with a body", () => {
     const sent = start("/api/x");
     sent.client.end("{}");
     expect((await sent.response).res.statusCode).toBe(502);
+  });
+});
+
+describe("the framing of a forwarded request", () => {
+  const smuggled = "GET /api/smuggled HTTP/1.1\r\nHost: x\r\n\r\n";
+  const received = (seen: Seen[]) => seen.map((s) => [s.req.method, s.req.url, s.body]);
+
+  it.each(["DELETE", "OPTIONS", "POST"])(
+    "keeps a chunked %s body inside its own request",
+    async (method) => {
+      const { seen, start } = await setup();
+      const sent = start("/api/x", { "transfer-encoding": "chunked" }, method);
+      sent.client.end(smuggled);
+      expect((await sent.response).res.statusCode).toBe(201);
+      const next = start("/api/next", { "content-length": 2 });
+      next.client.end("{}");
+      expect(JSON.parse((await next.response).body)).toEqual({ bytes: 2 });
+      expect(received(seen)).toEqual([
+        [method, "/api/x", smuggled],
+        ["POST", "/api/next", "{}"],
+      ]);
+    },
+  );
+
+  it.each(["GET", "HEAD"])(
+    "declares no body on a %s whose body it does not pass on",
+    async (method) => {
+      const { seen, start } = await setup();
+      const sent = start("/api/x", { "content-length": smuggled.length }, method);
+      sent.client.end(smuggled);
+      expect((await sent.response).res.statusCode).toBe(201);
+      const next = start("/api/next", { "content-length": 2 });
+      next.client.end("{}");
+      expect((await next.response).res.statusCode).toBe(201);
+      expect(received(seen)).toEqual([
+        [method, "/api/x", ""],
+        ["POST", "/api/next", "{}"],
+      ]);
+      expect(seen[0]?.req.headers["content-length"]).toBeUndefined();
+    },
+  );
+
+  it("drops the headers the client names in Connection", async () => {
+    const { seen, start } = await setup();
+    const sent = start("/api/x", {
+      connection: "close, X-Private, content-length",
+      "x-private": "1",
+      "x-kept": "2",
+      "content-length": 2,
+    });
+    sent.client.end("{}");
+    expect((await sent.response).res.statusCode).toBe(201);
+    expect(seen[0]?.req.headers["x-private"]).toBeUndefined();
+    expect(seen[0]?.req.headers["x-kept"]).toBe("2");
+    expect(seen[0]?.body).toBe("{}");
+  });
+});
+
+describe("large bodies without a credential", () => {
+  const length = 100 * KIB;
+
+  it("are refused before the gateway is called", async () => {
+    const { seen, start } = await setup();
+    const declarations: Record<string, number>[] = [{ "content-length": length }, {}];
+    for (const headers of declarations) {
+      const sent = start("/api/x", headers, "POST", false);
+      sent.client.write("a");
+      expect((await sent.response).res.statusCode).toBe(401);
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  it.each([
+    ["/api/ingest/webhook/inbound-email", "x-ingest-secret"],
+    ["/api/notify/webhooks/telegram/s", "x-telegram-bot-api-secret-token"],
+    ["/api/notify/webhooks/discord/s", "x-signature-ed25519"],
+  ])("pass on %s with its webhook header", async (path, name) => {
+    const { start } = await setup();
+    const sent = start(path, { "content-length": length, [name]: "s" }, "POST", false);
+    sent.client.end(Buffer.alloc(length));
+    expect((await sent.response).res.statusCode).toBe(201);
+  });
+
+  it("are not needed for a small body", async () => {
+    const { start } = await setup();
+    const sent = start("/api/x", { "content-length": 2 }, "POST", false);
+    sent.client.end("{}");
+    expect((await sent.response).res.statusCode).toBe(201);
   });
 });
 
