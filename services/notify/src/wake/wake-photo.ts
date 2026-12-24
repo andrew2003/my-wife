@@ -49,6 +49,16 @@ export class AiRefusedError extends Error {
   }
 }
 
+/**
+ * The photo reached ai after it closed the challenge. Not the user's refusal, but unlike other
+ * failures of ours a resend cannot be checked either.
+ */
+export class AiExpiredError extends Error {
+  constructor() {
+    super("ai no longer takes a photo of this challenge");
+  }
+}
+
 /** A failed hand-off for which schedule already asked the user to send the photo again. */
 export class UserToldError extends Error {
   constructor(cause: unknown) {
@@ -212,6 +222,12 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
         if (reason !== "already_graded") await report(challengeId, { ...lost, refusal: reason });
         return REFUSAL_MESSAGES[reason];
       }
+      // To schedule this is like the retry limit: no other photo is taken, and one sent in time
+      // is excused. Releasing it would ask the user for a resend.
+      if (error instanceof AiExpiredError) {
+        await report(challengeId, { ...lost, refusal: "limit_reached" });
+        return { key: "routine.wake_photo_expired", params: {} };
+      }
       const outcome = await report(challengeId, lost);
       throw outcome === "told" || outcome === "unchanged" ? new UserToldError(error) : error;
     }
@@ -318,6 +334,7 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
           return json.data?.next;
         } catch (error) {
           if (!(error instanceof RequestError)) throw error;
+          if (error.status === 410 && error.code === "expired") throw new AiExpiredError();
           const reason = refusalOf(error);
           throw reason ? new AiRefusedError(reason) : error;
         }

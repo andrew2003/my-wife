@@ -106,7 +106,8 @@ export interface TelegramBotService {
   connect(userId: string, input: { botToken: string; botUsername: string }): Promise<ConnectResult>;
   /**
    * Handles one update posted to the user's webhook; returns false for an unknown secret or a
-   * wrong `X-Telegram-Bot-Api-Secret-Token`.
+   * wrong `X-Telegram-Bot-Api-Secret-Token`. The message time of an update is kept only with
+   * the header secret the URL does not give away.
    */
   handleWebhook(secret: string, update: unknown, secretToken?: string): Promise<boolean>;
   /** Confirms the code the bot sent; throws `LinkCodeError` when it is refused. */
@@ -128,8 +129,21 @@ const START_PATTERN = /^\/start(\s|$)/;
 const sameText = (a: string, b: string) =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+/** The update without `message.date`, so that its time is the time we received it. */
+function withoutMessageTime(update: unknown): unknown {
+  const message = (update as { message?: unknown } | null)?.message;
+  if (typeof message !== "object" || message === null) return update;
+  return { ...(update as object), message: { ...message, date: undefined } };
+}
+
 export function createTelegramBotService(deps: TelegramBotServiceDeps): TelegramBotService {
   const log = deps.log ?? (() => {});
+  /**
+   * The `secret_token` of a webhook. The bot owner can read the URL with `getWebhookInfo`, so
+   * this needs our key to derive from its path secret.
+   */
+  const headerSecretOf = (pathSecret: string) =>
+    blindIndex(deps.secretKey, `telegram-webhook-header:${pathSecret}`);
   /** Open photo requests per user; they must outlive the channel instances built per call. */
   const challengesByUser = new Map<string, Map<string, string>>();
   const challengesOf = (userId: string) => {
@@ -191,7 +205,7 @@ export function createTelegramBotService(deps: TelegramBotServiceDeps): Telegram
         const secret = randomBytes(32).toString("base64url");
         await callTelegramApi(deps.telegramBaseUrl, input.botToken, "setWebhook", {
           url: `${deps.publicBaseUrl}/webhooks/telegram/${secret}`,
-          secret_token: secret,
+          secret_token: headerSecretOf(secret),
           allowed_updates: ["message", "callback_query"],
         });
         await deps.links.remove(userId, "telegram");
@@ -211,9 +225,13 @@ export function createTelegramBotService(deps: TelegramBotServiceDeps): Telegram
       }
     },
 
-    async handleWebhook(secret, update, secretToken) {
-      // `setWebhook` registers the path secret as the header token too.
-      if (secretToken === undefined || !sameText(secretToken, secret)) return false;
+    async handleWebhook(secret, received, secretToken) {
+      if (secretToken === undefined) return false;
+      const trusted = sameText(secretToken, headerSecretOf(secret));
+      // Bots connected earlier send the path secret, which the owner knows: a request with it
+      // may be made up, its message time included.
+      if (!trusted && !sameText(secretToken, secret)) return false;
+      const update = trusted ? received : withoutMessageTime(received);
       const record = await deps.store.findBySecretIndex(blindIndex(deps.secretKey, secret));
       if (!record) return false;
       const incoming = (
