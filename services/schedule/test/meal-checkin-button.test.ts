@@ -167,6 +167,18 @@ describe("a starter meal at track", () => {
     });
   });
 
+  it("is asked when raised from remind inside its window, after the plain reminder", async () => {
+    const t = await setup({ "routine.lunch.level": "remind" });
+    await t.tick(IN_WINDOW);
+    await t.raise("lunch", "remind", "track");
+    t.raw["routine.lunch.level"] = "track";
+    await t.tick("2026-11-23T05:00:00.000Z");
+    await t.tick(AFTER_ALL);
+    expect(t.reminders()).toHaveLength(1);
+    expect(t.asks()).toHaveLength(1);
+    expect(t.faults()).toEqual([]);
+  });
+
   it("raises no fault when nobody presses the button", async () => {
     const t = await setup(TRACK);
     await t.tick(IN_WINDOW);
