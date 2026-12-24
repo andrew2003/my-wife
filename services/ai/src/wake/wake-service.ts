@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { SETTINGS, type PhotoGrade } from "@my-wife/contracts";
-import { encryptSecret, type Keyring } from "../keys/secrets-crypto";
+import { encryptBytes, type Keyring } from "../keys/secrets-crypto";
 import type { ChallengeStore, WakeChallenge } from "./challenge-store";
 import type { FailedPhotoStore } from "./failed-photo-store";
 import type { VisionModel } from "./vision";
@@ -57,6 +57,13 @@ export class WakeError extends Error {
   }
 }
 
+/** A `wake_late` fault that was announced, for a photo graded after the announcement. */
+interface WakeFault {
+  faultId: string;
+  occurredAt: number;
+  final: boolean;
+}
+
 export interface WakeServiceOptions {
   store: ChallengeStore;
   vision: VisionModel;
@@ -78,6 +85,9 @@ export interface WakeServiceOptions {
 }
 
 export class WakeService {
+  /** By user; in memory like the kept photos themselves. */
+  private readonly wakeFaults = new Map<string, WakeFault[]>();
+
   constructor(private readonly o: WakeServiceOptions) {}
 
   /** A setting from the registry: the user's value when valid, else the default. */
@@ -101,11 +111,21 @@ export class WakeService {
 
   /** The fault is final (appeal over): its failing photos are deleted. */
   faultFinal(userId: string, faultId: string): Promise<number> {
+    const known = this.wakeFaults.get(userId)?.find((f) => f.faultId === faultId);
+    if (known) known.final = true;
     return this.o.failedPhotos.deleteForFault(userId, faultId);
   }
 
   /** A `wake_late` fault was opened: ties that morning's kept failing photo to it. */
   linkWakeFault(userId: string, faultId: string, occurredAt: Date): Promise<number> {
+    const at = occurredAt.getTime();
+    // A photo is delivered a day after its morning at most, so older faults can get none.
+    const recent = (this.wakeFaults.get(userId) ?? []).filter(
+      (f) => f.occurredAt >= at - SAME_MORNING_MS - MAX_DELIVERY_DELAY_MS,
+    );
+    if (!recent.some((f) => f.faultId === faultId))
+      recent.push({ faultId, occurredAt: at, final: false });
+    this.wakeFaults.set(userId, recent);
     return this.o.failedPhotos.attachFaultNear(userId, faultId, occurredAt, SAME_MORNING_MS);
   }
 
@@ -206,7 +226,7 @@ export class WakeService {
         const max = await this.setting(userId, NUDGE_MAX_KEY);
         next = unclearCount >= max ? "button_check_in" : "retake";
       }
-      if (grade === "fail") await this.keepFailed(userId, challengeId, image, now);
+      if (grade === "fail") await this.keepFailed(userId, challenge, image, now);
       await this.o.store.save({
         ...challenge,
         grade,
@@ -244,24 +264,33 @@ export class WakeService {
 
   private async keepFailed(
     userId: string,
-    challengeId: string,
+    challenge: WakeChallenge,
     image: Buffer,
     now: Date,
   ): Promise<void> {
+    const challengeId = challenge.id;
     if (!this.o.ring) {
       this.o.warn?.({ challengeId }, "failing wake photo not kept: no encryption key");
       return;
     }
     const hours = await this.setting(userId, RETENTION_KEY);
+    // The fault of this morning may have been announced before the photo was graded.
+    const fault = this.wakeFaults
+      .get(userId)
+      ?.find((f) => Math.abs(f.occurredAt - challenge.sentAt.getTime()) <= SAME_MORNING_MS);
+    // A photo goes when its fault is final, so one that is already final keeps none.
+    if (fault?.final) return;
     const id = randomUUID();
-    await this.o.failedPhotos.save({
+    const dropped = await this.o.failedPhotos.save({
       id,
       userId,
       challengeId,
-      sealed: encryptSecret(image.toString("base64"), this.o.ring, `${userId}:wake_photo:${id}`),
+      sealed: encryptBytes(image, this.o.ring, `${userId}:wake_photo:${id}`),
+      ...(fault ? { faultId: fault.faultId } : {}),
       keptAt: now,
       deleteAfter: new Date(now.getTime() + hours * HOUR_MS),
     });
+    if (dropped > 0) this.o.warn?.({ dropped }, "kept wake photos dropped: memory limit");
     // A revocation that arrived while the photo was graded must not leave it behind. A check that
     // fails deletes nothing: earlier photos may be evidence of open faults.
     if ((await this.o.hasConsent(userId).catch(() => null)) === false)

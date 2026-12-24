@@ -8,6 +8,7 @@ import { FILE_ADAPTERS } from "../evidence/provider-read-model";
 import { renderMessage } from "../i18n";
 import type { ResolvedKey } from "../keys/key-service";
 import type { LlmProvider } from "../keys/key-validator";
+import { fileBody, fileData } from "../llm/file-body";
 import { postModel } from "../llm/post-model";
 import { usageTokens } from "../llm/usage-tokens";
 import { estimateTokens } from "../usage/token-usage";
@@ -83,8 +84,8 @@ export class ProviderVisionModel implements VisionModel {
     if (!mimeType) throw new Error("file_type_unsupported");
     const target = await visionTarget(this.o, input.userId);
     if (!target) throw new Error("no_vision_model");
-    const data = input.image.toString("base64");
-    if (data.length > (target.maxImageBase64 ?? Infinity)) throw new PhotoTooLargeError();
+    const base64Length = Math.ceil(input.image.length / 3) * 4;
+    if (base64Length > (target.maxImageBase64 ?? Infinity)) throw new PhotoTooLargeError();
     const asked = renderMessage({ key: input.challengeKey, params: input.params }, "en");
     const userText = `The request was: ${asked}`;
     const request = target.adapter.request({
@@ -93,10 +94,12 @@ export class ProviderVisionModel implements VisionModel {
       system: SYSTEM_PROMPT,
       userText,
       mimeType,
-      data,
+      data: fileData(input.image),
     });
     const reply = await postModel(this.o.fetchFn ?? fetch, {
-      ...request,
+      url: request.url,
+      headers: request.headers,
+      fileBody: fileBody(request.body, input.image),
       timeoutMs: GRADE_TIMEOUT_MS,
     });
     const text = target.adapter.text(reply as Parameters<typeof target.adapter.text>[0]);

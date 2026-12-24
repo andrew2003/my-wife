@@ -85,6 +85,7 @@ describe("failing photo retention", () => {
     const raw = JSON.stringify(failedPhotos.dump());
     expect(raw).not.toContain("selfie-bytes");
     expect(raw).not.toContain(Buffer.from("fail:selfie-bytes").toString("base64"));
+    expect(failedPhotos.dump()[0]?.sealed.payload.includes("selfie-bytes")).toBe(false);
 
     clock.now = new Date(NOW.getTime() + 6 * HOUR - 1);
     expect((await purge(app)).json().data.deleted).toBe(0);
