@@ -13,6 +13,7 @@ import { postModel } from "../llm/post-model";
 import { usageTokens } from "../llm/usage-tokens";
 import { estimateTokens } from "../usage/token-usage";
 import type { VisionInput, VisionModel } from "./vision";
+import { downscalePhoto } from "./downscale-photo";
 import { pickVisionModel } from "./vision-picker";
 
 /** Below the 10 seconds notify waits for the photo to be taken over. */
@@ -24,7 +25,7 @@ const GRADE_TIMEOUT_MS = 8_000;
  */
 const MAX_IMAGE_BASE64: Partial<Record<LlmProvider, number>> = { anthropic: 10 * 1024 * 1024 };
 
-/** The photo is larger than the user's provider takes; carries no detail of the photo. */
+/** The photo is larger than the provider takes and could not be made smaller; no detail of it. */
 class PhotoTooLargeError extends Error {
   readonly reason = "photo_too_large";
 }
@@ -84,8 +85,24 @@ export class ProviderVisionModel implements VisionModel {
     if (!mimeType) throw new Error("file_type_unsupported");
     const target = await visionTarget(this.o, input.userId);
     if (!target) throw new Error("no_vision_model");
-    const base64Length = Math.ceil(input.image.length / 3) * 4;
-    if (base64Length > (target.maxImageBase64 ?? Infinity)) throw new PhotoTooLargeError();
+    const max = target.maxImageBase64 ?? Infinity;
+    const fits = (image: Buffer) => Math.ceil(image.length / 3) * 4 <= max;
+    if (fits(input.image)) return this.ask(input, target, input.image, mimeType);
+    const smaller = await downscalePhoto(input.image);
+    try {
+      if (!smaller || !fits(smaller)) throw new PhotoTooLargeError();
+      return await this.ask(input, target, smaller, "image/jpeg");
+    } finally {
+      smaller?.fill(0);
+    }
+  }
+
+  private async ask(
+    input: VisionInput,
+    target: NonNullable<Awaited<ReturnType<typeof visionTarget>>>,
+    image: Buffer,
+    mimeType: string,
+  ): Promise<PhotoGrade> {
     const asked = renderMessage({ key: input.challengeKey, params: input.params }, "en");
     const userText = `The request was: ${asked}`;
     const request = target.adapter.request({
@@ -94,12 +111,12 @@ export class ProviderVisionModel implements VisionModel {
       system: SYSTEM_PROMPT,
       userText,
       mimeType,
-      data: fileData(input.image),
+      data: fileData(image),
     });
     const reply = await postModel(this.o.fetchFn ?? fetch, {
       url: request.url,
       headers: request.headers,
-      fileBody: fileBody(request.body, input.image),
+      fileBody: fileBody(request.body, image),
       timeoutMs: GRADE_TIMEOUT_MS,
     });
     const text = target.adapter.text(reply as Parameters<typeof target.adapter.text>[0]);
