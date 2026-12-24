@@ -1684,7 +1684,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const gradePhoto = (userId: string, p: EventPayload<"ai.photo_graded">) =>
     wakeQueue(async () => {
       await deps.factPersistence?.load(userId);
-      const result = await applyPhotoGrade(wakeDeps, p.challengeId, p.grade);
+      const result = await applyPhotoGrade(wakeDeps, p.challengeId, p.grade, p.gradedAt);
       await deps.factPersistence?.flush(userId);
       return result;
     });
