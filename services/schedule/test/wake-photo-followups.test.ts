@@ -462,7 +462,9 @@ describe("which lost photos excuse a closed challenge (#1681, table)", () => {
   it.each(table)("closed by %s: a photo %s, reported before the fault", async (...row) => {
     const [, , sent, excuses, close] = row;
     const t = await closedBy(close);
-    await t.lost(Math.max(sent, 4) + 0.5, sent);
+    const answer = await t.lost(Math.max(sent, 4) + 0.5, sent);
+    // Answered either way, so notify adds no resend request of its own.
+    expect(answer).toEqual({ ok: true, data: { released: true } });
     await t.job(17);
     await t.job(30);
     expect(t.faults()).toHaveLength(excuses ? 0 : 1);

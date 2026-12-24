@@ -693,7 +693,8 @@ export async function releaseWakePhoto(
       deps.store.put(c);
     }
     await deps.sendReply(userId, limitReply(c));
-    return { ok: true, released: held };
+    // The user is answered: with `false` notify would ask for a resend as well.
+    return { ok: true, released: true };
   }
   const inGrace = isWithinGrace(c.wakeAt, lostAt, grace);
   if (inGrace) c.excused = true;
