@@ -73,6 +73,8 @@ export interface ActionItemService {
   isQuiet(userId: string): Promise<boolean>;
   /** Open items only. */
   list(userId: string): Promise<ActionItem[]>;
+  /** Whether the item was resolved and not reported again; forgotten after a while. */
+  isResolved(userId: string, ref: ActionItemRef): Promise<boolean>;
   /** Open items with the messaged facts, the done-today count and the next digest preview. */
   view(userId: string): Promise<ActionItemsView>;
   /**
@@ -229,6 +231,11 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
 
     async list(userId) {
       return (await store.list(userId)).filter((r) => r.resolvedAt === null).map((r) => r.item);
+    },
+
+    async isResolved(userId, ref) {
+      const key = keyOf(ref);
+      return (await store.list(userId)).some((r) => r.key === key && r.resolvedAt !== null);
     },
 
     async view(userId) {
