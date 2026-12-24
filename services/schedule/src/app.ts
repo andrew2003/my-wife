@@ -1673,7 +1673,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!id.success || (reason !== "consent_required" && reason !== "limit_reached")) {
       return fail(reply, 400, "schedule.invalid_request");
     }
-    const res = await wakeQueue(async () => refuseWakePhoto(wakeDeps, userId, id.data, reason));
+    const res = await wakeQueue(() => refuseWakePhoto(wakeDeps, userId, id.data, reason));
     return res.ok
       ? { ok: true, data: { recorded: res.recorded } }
       : fail(reply, 404, "schedule.challenge_not_found");

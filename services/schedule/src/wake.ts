@@ -47,7 +47,7 @@ export interface WakeChallenge {
   graceMinutes?: number;
   /** Unclear photos so far; at `routine.wake_nudge_max` ai takes no further one. */
   unclearCount?: number;
-  /** An unclear photo in time left no other attempt: no fault, a later pass keeps its lateness. */
+  /** A photo in time that was not passed left no other attempt: no fault, a later pass keeps its lateness. */
   unclearExcused?: boolean;
   /** The `wake_late` deadline was decided on; it is never decided twice. */
   judged?: boolean;
@@ -458,18 +458,27 @@ export async function receiveWakePhoto(
 /**
  * An unclear grade is never the reason for a fault, the missing accepted check-in is. It excuses a
  * photo sent in time only when the answer left less than a minute to retake, or when ai takes no
- * other photo for this challenge, which also closes it.
+ * other photo for this challenge, which also closes it. Returns what to change and changes
+ * nothing, so a redelivery after a failure counts the photo once.
  */
-async function noteUnclear(deps: WakeDeps, c: WakeChallenge, receivedAt: string): Promise<void> {
-  c.unclearCount = (c.unclearCount ?? 0) + 1;
+async function judgeUnclear(
+  deps: WakeDeps,
+  c: WakeChallenge,
+  receivedAt: string,
+): Promise<Pick<WakeChallenge, "unclearCount" | "closed" | "unclearExcused">> {
+  const unclearCount = (c.unclearCount ?? 0) + 1;
   const raw = await deps.readSettings(c.userId);
   const grace = c.graceMinutes ?? resolveCommitSettings(raw, "wake").graceMinutes;
   const max = SETTINGS["routine.wake_nudge_max"].schema.safeParse(raw["routine.wake_nudge_max"]);
   const cap = max.success ? max.data : SETTINGS["routine.wake_nudge_max"].default;
-  if (c.unclearCount >= (cap as number)) c.closed = "unclear_limit";
-  if (!isWithinGrace(c.wakeAt, receivedAt, grace)) return;
+  const closed = unclearCount >= (cap as number);
   const leftMs = Date.parse(c.wakeAt) + grace * MINUTE_MS - deps.plan.now().getTime();
-  if (leftMs < MINUTE_MS || c.closed) c.unclearExcused = true;
+  const excused = isWithinGrace(c.wakeAt, receivedAt, grace) && (closed || leftMs < MINUTE_MS);
+  return {
+    unclearCount,
+    ...(closed ? { closed: "unclear_limit" as const } : {}),
+    ...(excused ? { unclearExcused: true } : {}),
+  };
 }
 
 /** The answer on a closed challenge: it never asks for another photo. */
@@ -528,25 +537,33 @@ export async function releaseWakePhoto(
   c.state = "sent";
   c.receivedAt = null;
   deps.store.put(c);
-  await deps.sendReply(userId, { key: "routine.wake_photo_retry", params: {} });
+  const retry = { key: "routine.wake_photo_retry", params: {} };
+  await deps.sendReply(userId, c.closed ? limitReply(c) : retry);
   return { ok: true, released: true };
 }
 
 /**
- * ai will not check the photo for a reason of the user, so nothing is excused; notify tells why.
- * A refused consent leaves the challenge waiting; the photo limit closes it.
+ * ai will not check the photo; notify tells why. A refused consent is the user's doing: nothing is
+ * excused and the challenge waits. The retry limit of ai is our side blocking another attempt: it
+ * closes the challenge and excuses a photo sent in time (MW-626 (1)).
  */
-export function refuseWakePhoto(
+export async function refuseWakePhoto(
   deps: WakeDeps,
   userId: string,
   challengeId: string,
   reason: "consent_required" | "limit_reached",
-): { ok: true; recorded: boolean } | { ok: false; error: "not_found" } {
+): Promise<{ ok: true; recorded: boolean } | { ok: false; error: "not_found" }> {
   const c = deps.store.get(challengeId);
   if (!c || c.userId !== userId) return { ok: false, error: "not_found" };
   if (c.state === "graded") return { ok: true, recorded: false };
-  if (reason === "limit_reached") c.closed = "unclear_limit";
-  else c.refused = reason;
+  if (reason === "consent_required") c.refused = reason;
+  else {
+    if (c.receivedAt) {
+      const grace = c.graceMinutes ?? (await graceOf(deps, userId));
+      if (isWithinGrace(c.wakeAt, c.receivedAt, grace)) c.unclearExcused = true;
+    }
+    c.closed = "unclear_limit";
+  }
   c.state = "sent";
   c.receivedAt = null;
   deps.store.put(c);
@@ -569,13 +586,14 @@ export async function applyPhotoGrade(
   let wakeTime: string | null = null;
   let minutesLate: number | null = null;
   const photoAt = c.receivedAt;
-  if (grade === "unclear") await noteUnclear(deps, c, photoAt);
+  const unclear = grade === "unclear" ? await judgeUnclear(deps, c, photoAt) : undefined;
   // Reported after the fault went out. Taken back first, so a redelivered grade retries it.
-  if (c.lateFault && (grade === "pass" || (grade === "unclear" && c.unclearExcused))) {
+  if (c.lateFault && (grade === "pass" || unclear?.unclearExcused)) {
     const grace = c.graceMinutes ?? (await graceOf(deps, userId));
     if (isWithinGrace(c.wakeAt, photoAt, grace)) await withdrawLateFault(deps, c);
   }
-  if (grade === "unclear") {
+  if (unclear) {
+    Object.assign(c, unclear);
     c.state = "sent";
     c.receivedAt = null;
   } else {

@@ -16,6 +16,7 @@ async function setup(settings: Record<string, unknown> = {}) {
   let now = at(0);
   let gate: Promise<void> | undefined;
   let failWithdrawal = false;
+  let broken = false;
   const events: EventEnvelope[] = [];
   const replies: string[] = [];
   const wakeStore = createMemoryWakeStore();
@@ -28,6 +29,7 @@ async function setup(settings: Record<string, unknown> = {}) {
     },
     readSettings: async () => {
       await gate;
+      if (broken) throw new Error("identity down");
       return { "routine.wake.level": "commit", ...settings };
     },
     generateWakeChallenge: async () => ({
@@ -84,6 +86,12 @@ async function setup(settings: Record<string, unknown> = {}) {
       };
     },
     busDown: (v: boolean) => (failWithdrawal = v),
+    failSettings: () => {
+      broken = true;
+      return () => {
+        broken = false;
+      };
+    },
     ofType: (type: string) => events.filter((e) => e.type === type),
   };
 }
@@ -139,7 +147,47 @@ describe("a photo refused because of the user", () => {
     await t.photo(3);
     await t.refused(3, "limit_reached");
     expect((await t.photo(5)).data.accepted).toBe(false);
-    expect(t.replies.at(-1)).toBe("routine.wake_photo_limit");
+    expect(t.replies.at(-1)).toBe("routine.wake_photo_limit_excused");
+  });
+
+  // send minute of the refused photo, wake faults
+  const atLimit: [string, number, number][] = [
+    ["sent in time: our side takes no other attempt", 3, 0],
+    ["sent in the last minute of the grace", 15.9, 0],
+    ["sent after the grace", 16, 1],
+  ];
+  it.each(atLimit)("at the retry limit of ai, %s", async (_name, minute, faults) => {
+    const t = await setup({ "routine.wake_photo_window_minutes": 30 });
+    await t.job(0);
+    await t.photo(minute);
+    await t.refused(minute, "limit_reached");
+    await t.job(17);
+    await t.job(30);
+    expect(t.ofType("routine.late_detected")).toHaveLength(faults);
+  });
+
+  it("is not asked for again when it is then reported lost", async () => {
+    const t = await setup();
+    await t.job(0);
+    await t.photo(3);
+    await t.refused(3, "limit_reached");
+    const res = await t.lost(4, 3);
+    expect(res.json()).toMatchObject({ data: { released: true } });
+    expect(t.replies).not.toContain("routine.wake_photo_retry");
+    expect(t.replies.at(-1)).toBe("routine.wake_photo_limit_excused");
+  });
+
+  it("counts an unclear grade delivered again after a failure once", async () => {
+    const t = await setup({ "routine.wake_nudge_max": 2 });
+    await t.job(0);
+    await t.photo(3);
+    const open = t.failSettings();
+    expect((await t.graded(4, "unclear")).statusCode).toBe(500);
+    open();
+    await t.graded(5, "unclear");
+    expect(t.wakeStore.get(CID)).toMatchObject({ unclearCount: 1 });
+    expect(t.wakeStore.get(CID)!.closed).toBeUndefined();
+    expect(t.replies.at(-1)).toBe("routine.wake_photo_unclear");
   });
 
   it("does not touch a graded challenge", async () => {
