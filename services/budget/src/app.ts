@@ -77,6 +77,7 @@ import { applyCategoryWrite } from "./category-sheet";
 import { NO_NEXT_DRAFT, nextDraftView, parseCycleSelector } from "./next-cycle-sheet";
 import { t } from "./i18n";
 import { applyCycleWrite, buildCycleSection, planIsLocked, planOf } from "./cycle-sheet";
+import { withZoneSwitch, zoneSwitchOf } from "./cycle-week";
 import { buildOverview, roundingFrom } from "./overview";
 import { withConfirmationRows, type ReceiptStateReader } from "./confirmation-anomalies";
 import { buildCycleRead } from "./cycle-read";
@@ -836,7 +837,12 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
     const settings = (await deps.readSettings?.(userId)) ?? {};
-    const data = buildOverview(record, now(), roundingFrom(settings), timeZoneFrom(settings));
+    const data = buildOverview(
+      withZoneSwitch(record, zoneSwitchOf(settings)),
+      now(),
+      roundingFrom(settings),
+      timeZoneFrom(settings),
+    );
     data.anomalies.push(...(await balanceCheck.gapAnomalies(userId, record)));
     if (deps.readReceiptState) {
       data.anomalies = await withConfirmationRows(
@@ -874,7 +880,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
       return reply.code(404).send({ ok: false, error: { code: "budget.cycle_not_found" } });
     }
     const settings = (await deps.readSettings?.(userId)) ?? {};
-    return { ok: true, data: { items: buildOverLimitRead(record, timeZoneFrom(settings)) } };
+    const view = withZoneSwitch(record, zoneSwitchOf(settings));
+    return { ok: true, data: { items: buildOverLimitRead(view, timeZoneFrom(settings)) } };
   });
   // History summaries per closed week and per cycle (spec 10 section 2), newest first, paginated.
   // Fault points and the fault penalty come from `rules` (ADR 0098); an unreadable `rules` is a 502.
@@ -891,7 +898,8 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         : {}),
     };
     const build = withTransactions ? buildHistoryExport : buildHistory;
-    return build(record, roundingFrom(settings), timeZoneFrom(settings), facts);
+    const view = withZoneSwitch(record, zoneSwitchOf(settings));
+    return build(view, roundingFrom(settings), timeZoneFrom(settings), facts);
   };
   /** Runs `read` for the gateway user; 401 without a user, 404 without a cycle, 502 without rules. */
   const historyRoute =
@@ -958,7 +966,13 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     }
     const record = await store.find(userId);
     const settings = (await deps.readSettings?.(userId)) ?? {};
-    const week = record ? buildCorrectionWeek(record, id, timeZoneFrom(settings)) : null;
+    const week = record
+      ? buildCorrectionWeek(
+          withZoneSwitch(record, zoneSwitchOf(settings)),
+          id,
+          timeZoneFrom(settings),
+        )
+      : null;
     return { ok: true, data: { result, week } };
   });
   // Budget sheet (ADR 0015): five tabs, and writes to plan cells only.
@@ -985,7 +999,7 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     return {
       ok: true,
       data: buildBudgetSheet(
-        record,
+        withZoneSwitch(record, zoneSwitchOf(settings)),
         now(),
         roundingFrom(settings),
         tab as BudgetSheetTab | undefined,
@@ -1048,7 +1062,12 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
         stored: result.stored,
         capped: result.capped,
         requested: result.requested,
-        cycle: buildCycleSection(saved, at, rounding, timeZoneFrom(settings)),
+        cycle: buildCycleSection(
+          withZoneSwitch(saved, zoneSwitchOf(settings)),
+          at,
+          rounding,
+          timeZoneFrom(settings),
+        ),
       },
     };
   });
@@ -1112,7 +1131,13 @@ export function createApp(config: AppConfig, deps: BudgetDeps = {}) {
     const savedFound = await store.find(userId);
     const saved =
       (selector === "next" && savedFound ? nextDraftView(savedFound) : savedFound) ?? record;
-    const sheet = buildBudgetSheet(saved, at, rounding, "categories", timeZoneFrom(settings));
+    const sheet = buildBudgetSheet(
+      withZoneSwitch(saved, zoneSwitchOf(settings)),
+      at,
+      rounding,
+      "categories",
+      timeZoneFrom(settings),
+    );
     return {
       ok: true,
       data: {

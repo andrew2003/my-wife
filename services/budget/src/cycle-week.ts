@@ -44,24 +44,39 @@ export function openedFirstDay(
 /** What week membership needs of a budget record. */
 export interface CycleWeeks {
   cycle: { id: string; firstDay: string; weeks: number };
+  /** The user's switch-over, attached with `withZoneSwitch` for reading; never stored. */
+  zoneSwitch?: TimeZoneSwitch;
   /** `endsAt` is the first instant after a closed week, as it was fixed for its close. */
   closedWeeks?: readonly { cycleId: string; weekIndex: number; endsAt?: string }[];
 }
 
 /**
- * Pure: `weekNumberOf` for a record, keeping the boundaries of its closed weeks. An instant before
- * the stored end of a closed week is never in a later week, one at or after it never in that week
- * or an earlier one, so a later time zone change counts nothing twice and drops nothing.
+ * Pure: `weekNumberOf` for a record, keeping the boundaries of its weeks. A week with no stored end
+ * ends where `weekEndsAt` will close it, so a switch-over counts before the close is handled. An
+ * instant before the stored end of a closed week is never in a later week, one at or after it never
+ * in that week or an earlier one, so a later time zone change counts nothing twice and drops
+ * nothing.
  */
 export function weekNumberIn(
   record: {
     cycle: Pick<CycleWeeks["cycle"], "id" | "firstDay">;
     closedWeeks?: CycleWeeks["closedWeeks"];
+    zoneSwitch?: TimeZoneSwitch;
   },
   at: Date,
   timeZone: string = DEFAULT_ZONE,
 ): number {
   let week = weekNumberOf(record.cycle.firstDay, at, timeZone);
+  if (record.zoneSwitch) {
+    const settings = { [TIME_ZONE_SWITCH_SETTING]: record.zoneSwitch };
+    const endOf = (index: number) => {
+      const lastDay = dayStart(record.cycle.firstDay) + (index * WEEK_DAYS - 1) * DAY_MS;
+      const day = new Date(lastDay).toISOString().slice(0, 10);
+      return Date.parse(weekEndsAt(day, timeZone, settings));
+    };
+    while (at.getTime() >= endOf(week)) week += 1;
+    while (at.getTime() < endOf(week - 1)) week -= 1;
+  }
   for (const closed of record.closedWeeks ?? []) {
     if (closed.cycleId !== record.cycle.id || !closed.endsAt) continue;
     week =
@@ -140,6 +155,19 @@ export function applyTimeZoneSwitch<T extends Record<string, unknown>>(
   return { ...values, "calendar.time_zone": zone, [TIME_ZONE_SWITCH_SETTING]: found };
 }
 
+/** Pure: the switch-over the budget settings reader carries, if any. */
+export function zoneSwitchOf(settings: Record<string, unknown>): TimeZoneSwitch | undefined {
+  return timeZoneSwitchFrom(settings[TIME_ZONE_SWITCH_SETTING]);
+}
+
+/** Pure: a copy of `record` whose week membership follows `zoneSwitch`. For reading only. */
+export function withZoneSwitch<T extends object>(
+  record: T,
+  zoneSwitch: TimeZoneSwitch | undefined,
+): T & { zoneSwitch?: TimeZoneSwitch } {
+  return zoneSwitch ? { ...record, zoneSwitch } : record;
+}
+
 /**
  * Pure: the first instant after the week whose last local day is `lastDay`. A week that ends no
  * later than a zone switch-over keeps the zone in force before it, also after further changes;
@@ -150,7 +178,7 @@ export function weekEndsAt(
   timeZone: string,
   settings: Record<string, unknown>,
 ): string {
-  const found = timeZoneSwitchFrom(settings[TIME_ZONE_SWITCH_SETTING]);
+  const found = zoneSwitchOf(settings);
   for (const past of found ? [...(found.earlier ?? []), found] : []) {
     const oldEnd = localDayEnd(lastDay, past.fromZone).getTime() + 1;
     if (oldEnd <= Date.parse(past.switchesAt)) return new Date(oldEnd).toISOString();

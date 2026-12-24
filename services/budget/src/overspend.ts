@@ -5,7 +5,13 @@ import {
   type SettingKey,
 } from "@my-wife/contracts";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
-import { weekEndsAt, weekNumberIn } from "./cycle-week";
+import {
+  weekEndsAt,
+  weekNumberIn,
+  withZoneSwitch,
+  zoneSwitchOf,
+  type CycleWeeks,
+} from "./cycle-week";
 import { deductionOf } from "./deduction";
 import { weeklyLimitsForRecord } from "./cycle-plan";
 import { writeOffOverdueReceivables } from "./debts";
@@ -208,7 +214,7 @@ export function netSpentWhere(
  * The limit already carries the deductions of earlier weeks; refunds restore their category.
  */
 export function weekRows(
-  record: SampleBudgetRecord,
+  record: SampleBudgetRecord & Pick<CycleWeeks, "zoneSwitch">,
   weekIndex: number,
   firstDay: string,
   roundingVnd: number,
@@ -222,8 +228,11 @@ export function weekRows(
       .slice(0, 10),
   };
   const inWeek = (occurredAt: string) =>
-    weekNumberIn({ cycle, closedWeeks: record.closedWeeks }, new Date(occurredAt), timeZone) ===
-    weekIndex;
+    weekNumberIn(
+      { cycle, closedWeeks: record.closedWeeks, zoneSwitch: record.zoneSwitch },
+      new Date(occurredAt),
+      timeZone,
+    ) === weekIndex;
   return record.categories.map((c) => {
     const base = weeklyLimitsForRecord(record, c.cycleLimitVnd, roundingVnd)[weekIndex - 1]!;
     const spentVnd = netSpentWhere(record, c.id, inWeek);
@@ -426,7 +435,7 @@ function createWeekCloser(deps: WeekClosedDeps) {
       { cycleId, weekIndex, endsAt },
     ];
     const outcome = compute(
-      { ...fresh, closedWeeks },
+      withZoneSwitch({ ...fresh, closedWeeks }, zoneSwitchOf(settings)),
       weekIndex,
       payload.firstDay,
       Number.isSafeInteger(rounding) && (rounding as number) > 0

@@ -2,7 +2,7 @@ import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contract
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
 import { deductionOf } from "./deduction";
 import type { OverspendFinding } from "./overspend";
-import { weekNumberIn } from "./cycle-week";
+import { weekNumberIn, withZoneSwitch, zoneSwitchOf } from "./cycle-week";
 import { timeZoneFrom } from "./onboarding";
 
 /**
@@ -143,7 +143,9 @@ export function createExceptionClaimer(deps: ExceptionClaimerDeps) {
     }
     const at = deps.now();
     const settings = (await deps.readSettings?.(userId)) ?? {};
-    const weekIndex = input.weekIndex ?? weekNumberIn(record, at, timeZoneFrom(settings));
+    const weekIndex =
+      input.weekIndex ??
+      weekNumberIn(withZoneSwitch(record, zoneSwitchOf(settings)), at, timeZoneFrom(settings));
     if (!Number.isInteger(weekIndex) || weekIndex < 1 || weekIndex > record.cycle.weeks) {
       return fail("budget.week_not_open");
     }
