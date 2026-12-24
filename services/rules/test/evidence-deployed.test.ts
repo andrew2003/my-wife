@@ -27,6 +27,7 @@ const json = (status: number, body: unknown) =>
 async function deployed(
   ai: () => Response | Promise<Response>,
   settings: () => Response = () => json(200, { ok: true, data: { values: {} } }),
+  now: () => Date = () => T0,
 ) {
   const calls: Call[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -48,7 +49,7 @@ async function deployed(
     evidenceSealKey: production.evidenceSealKey,
     readEvidence: production.readEvidence,
     readEvidenceSettings: production.readEvidenceSettings,
-    now: () => T0,
+    now,
   });
   await app.inject({
     method: "POST",
@@ -73,6 +74,8 @@ async function deployed(
 
 const aiCalls = (calls: Call[]) => calls.filter((c) => c.url.startsWith("http://ai:4007/"));
 
+const read = () => json(200, { ok: true, data: { proposal: true, facts: FACTS } });
+
 describe("evidence reading in the deployed service", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -93,7 +96,7 @@ describe("evidence reading in the deployed service", () => {
   });
 
   it.each([
-    ["consent refused", () => json(403, { ok: false, error: "consent_required" })],
+    ["consent not checked", () => json(403, { ok: false, error: "consent_unchecked" })],
     ["provider failure", () => json(502, { ok: false, error: "reading_failed" })],
     ["ai unreachable", () => Promise.reject(new Error("ECONNREFUSED"))],
     ["unreadable file", () => json(200, { ok: true, data: { proposal: true, facts: null } })],
@@ -112,6 +115,31 @@ describe("evidence reading in the deployed service", () => {
     // The call spends the user's tokens, so it is not repeated.
     expect(aiCalls(t.calls)).toHaveLength(1);
   });
+
+  // A missing and an outdated consent look the same from here: identity grants neither.
+  it("points to the consent when ai may not read the file without it", async () => {
+    const t = await deployed(() => json(403, { ok: false, error: "consent_required" }));
+    const res = await t.upload();
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("rules.evidence_consent_required");
+    expect(t.status()).toBe("pending_reason");
+    expect(t.evidenceStore.all()).toHaveLength(0);
+    expect(aiCalls(t.calls)).toHaveLength(1);
+  });
+
+  it.each([
+    ["at the deadline", 0],
+    ["after the deadline", 60_000],
+  ])("sends no file %s, also before the fault is made final", async (_name, late) => {
+    const clock = { now: T0 };
+    const t = await deployed(read, undefined, () => clock.now);
+    clock.now = new Date(Date.parse(t.fault.faultDeadline) + late);
+    const res = await t.upload();
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("rules.fault_final");
+    expect(aiCalls(t.calls)).toHaveLength(0);
+    expect(t.evidenceStore.all()).toHaveLength(0);
+  });
 });
 
 describe("configured evidence settings in the deployed service", () => {
@@ -119,7 +147,6 @@ describe("configured evidence settings in the deployed service", () => {
 
   const MB = 1024 * 1024;
   const DAY_MS = 24 * 3_600_000;
-  const read = () => json(200, { ok: true, data: { proposal: true, facts: FACTS } });
   const values = (v: Record<string, unknown>) => () => json(200, { ok: true, data: { values: v } });
   const pngOf = (bytes: number) => Buffer.concat([PNG, Buffer.alloc(bytes - PNG.length)]);
   const maxMb = SETTINGS["evidence.max_file_mb"].default;

@@ -2267,6 +2267,7 @@
   "budget.penalties.send.error.evidence_bad_format": "Only JPG, PNG or PDF files are accepted.",
   "budget.penalties.send.error.evidence_too_large": "A file is larger than the allowed size.",
   "budget.penalties.send.error.evidence_no_datetime": "The date and time of a file cannot be read, so it cannot be used as evidence.",
+  "budget.penalties.send.error.evidence_consent_required": "Sending evidence files to your AI provider is not allowed yet, or the text you agreed to has changed, so nothing was saved. Allow it under Settings, Privacy and data, then send again, or send your reason without files.",
   "budget.penalties.send.error.evidence_storage_unavailable": "Evidence cannot be stored right now. Try again later.",
   "budget.penalties.send.error.evidence_read_timeout": "Reading the files took too long, so nothing was saved. Try again, attach fewer files, or send your reason without files.",
   "budget.penalties.send.error.evidence_too_many_files": "There are too many files for one answer, so nothing was saved. Remove some and keep the ones that show the time most clearly.",

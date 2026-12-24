@@ -86,6 +86,16 @@ describe("ProviderEvidenceReadModel", () => {
     }
   });
 
+  // A transcript of a long document would pass the reply limit and be cut into unreadable JSON.
+  it("asks for the dated lines only and leaves room for the reply", async () => {
+    const t = model("anthropic", ["claude-sonnet-5"]);
+    await t.run("application/pdf");
+    const { system, max_tokens } = t.calls[0]!.body;
+    expect(system).toMatch(/only the lines/);
+    expect(system).toMatch(/never the whole document/);
+    expect(max_tokens).toBeGreaterThanOrEqual(4_000);
+  });
+
   it("never lets the model claim a time from file metadata", async () => {
     const t = model("openai", ["gpt-4o"], JSON.stringify({ ...FACTS, timeSource: "metadata" }));
     expect(await t.run()).toMatchObject({ timeSource: "content" });
@@ -171,7 +181,10 @@ describe("the deployed evidence route", () => {
 
   it.each([false, "down"] as const)("sends nothing when the consent is %s", async (granted) => {
     const t = await deployed(granted);
-    expect((await t.read()).statusCode).toBe(403);
+    const res = await t.read();
+    expect(res.statusCode).toBe(403);
+    // Only a clear no is reported as a missing consent; `rules` sends the user to the consent.
+    expect(res.json().error).toBe(granted === false ? "consent_required" : "consent_unchecked");
     expect(t.sent.filter((u) => u.includes("anthropic"))).toEqual([]);
   });
 

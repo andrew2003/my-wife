@@ -263,10 +263,19 @@ export type EvidenceReader = (
   context: EvidenceContext,
 ) => Promise<ExtractedEvidence | null>;
 
+/** Thrown by a reader that may not send the file: the `evidence` consent is missing or outdated. */
+export class EvidenceNotPermittedError extends Error {
+  constructor() {
+    super("evidence reading not permitted");
+    this.name = "EvidenceNotPermittedError";
+  }
+}
+
 export type EvidenceError =
   | "rules.evidence_bad_format"
   | "rules.evidence_too_large"
   | "rules.evidence_no_datetime"
+  | "rules.evidence_consent_required"
   | "rules.evidence_kind_not_accepted"
   | "rules.evidence_missing"
   | "rules.evidence_storage_unavailable"
@@ -457,7 +466,13 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
     chosen: EvidenceKind | null,
   ): Promise<Checked> {
     const reader = deps.reader;
-    const read = reader ? await unlessAborted(() => reader(f, context), context.signal) : null;
+    let read: ExtractedEvidence | null;
+    try {
+      read = reader ? await unlessAborted(() => reader(f, context), context.signal) : null;
+    } catch (error) {
+      if (!(error instanceof EvidenceNotPermittedError)) throw error;
+      return { ok: false, error: "rules.evidence_consent_required" };
+    }
     const time = acceptedTime(read);
     // Out of time says nothing about the file: the user is told to try again.
     if (!read && context.signal.aborted) return { ok: false, error: "rules.evidence_read_timeout" };
@@ -537,7 +552,10 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
     ): Promise<SubmitResult> {
       const fault = await findFault(userId, faultId);
       if (!fault) return { ok: false, error: "rules.fault_not_found" } as SubmitResult;
-      if (fault.status === "final") return { ok: false, error: "rules.fault_final" };
+      // Past the deadline the answer is refused anyway, so no file is read or sent.
+      if (fault.status === "final" || now.getTime() >= Date.parse(fault.faultDeadline)) {
+        return { ok: false, error: "rules.fault_final" };
+      }
       const chosen = input.typed?.evidenceKind ?? null;
       if (chosen !== null) {
         if (!ACCEPTED_EVIDENCE_KINDS[fault.type].includes(chosen)) {

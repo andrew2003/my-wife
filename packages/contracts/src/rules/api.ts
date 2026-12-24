@@ -81,6 +81,8 @@ export const AnswerFaultErrorCodeSchema = z.enum([
   "rules.evidence_bad_format",
   "rules.evidence_too_large",
   "rules.evidence_no_datetime",
+  /** The `evidence` consent is missing or for an older text; no file was sent to a provider. */
+  "rules.evidence_consent_required",
   "rules.evidence_storage_unavailable",
   /** Reading did not finish in time; nothing was stored and the same files may be sent again. */
   "rules.evidence_read_timeout",

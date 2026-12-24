@@ -13,8 +13,8 @@ import { EVIDENCE_KINDS, type EvidenceReadInput, type EvidenceReadModel } from "
 
 /** Below the time `rules` waits for this service. */
 const READ_TIMEOUT_MS = 25_000;
-/** Required by the Anthropic API; room for the transcribed text of a page. */
-const MAX_REPLY_TOKENS = 2_000;
+/** Required by the Anthropic API; the prompt keeps the copied text far below it. */
+const MAX_REPLY_TOKENS = 4_000;
 const FILE_TYPES = new Set(["image/jpeg", "image/png", "application/pdf"]);
 const PDF = "application/pdf";
 
@@ -36,7 +36,8 @@ const systemPrompt = (timeZone: string, today: string) =>
     `{"kind": <string>, "startAt": <string|null>, "endAt": <string|null>,`,
     ` "timeText": <string|null>, "text": <string>, "contentMatches": <boolean>}`,
     `kind is one of: ${EVIDENCE_KINDS.join(", ")}.`,
-    "text: the text visible in the file, copied exactly.",
+    "text: only the lines of the file that show the date, the time and what the file is,",
+    "copied exactly, at most 20 lines, never the whole document.",
     "timeText: the date and time exactly as written in the file, copied verbatim from text.",
     "startAt and endAt: that date and time in ISO 8601 with a UTC offset.",
     `Times in the file are local to ${timeZone} unless it says otherwise. Today is ${today};`,
