@@ -71,8 +71,8 @@ export function cashDeadlineHoursFromSettings(
  *
  * - An ATM or counter withdrawal is held as unallocated cash: type `cash_withdrawal`, no
  *   category, so it counts against no category until the user allocates it; the allocation
- *   deadline comes from `budget.cash_allocation_deadline_hours`, later if quiet hours would
- *   hide the question.
+ *   deadline comes from `budget.cash_allocation_deadline_hours`, counted from the end of quiet
+ *   hours if it was read in them.
  * - A fee or interest charge is booked automatically to the bank fees category (created on the
  *   first fee when the user has none), type `bank_fee`.
  *

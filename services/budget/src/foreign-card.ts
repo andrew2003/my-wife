@@ -48,8 +48,8 @@ export interface ForeignCardDeps {
  * rules. Books type `foreign_card` with the VND amount of the email (never converted), keeps the
  * foreign currency and amount for the audit trail, and leaves the category unassigned
  * (`unknown`) until the user or a learned merchant rule assigns it, or `budget.unknown_deadline_hours`
- * after it was read passes (`createDeadlineAllocation`), later if quiet hours would hide the
- * question. Once per `bankTransactionRef`.
+ * after it was read passes (`createDeadlineAllocation`), counted from the end of quiet hours if
+ * it was read in them. Once per `bankTransactionRef`.
  */
 export function createForeignCardHandler(deps: ForeignCardDeps) {
   const announce = async (userId: string, txn: TransactionRecord) => {

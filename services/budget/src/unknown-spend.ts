@@ -420,8 +420,8 @@ export function unclassifiedCategory(
 
 /**
  * Books every open unknown-spend anomaly of the user whose answer deadline (`expiresAt`, set from
- * `budget.unknown_deadline_hours` when it was opened, later if quiet hours would hide the
- * question) has passed, into the first `want` category
+ * `budget.unknown_deadline_hours` when it was opened, or from the end of quiet hours if it was
+ * asked in them) has passed, into the first `want` category
  * with room. Time is a parameter. It resolves the anomaly like an answer would (audit record, then
  * `txn.recorded` and `anomaly.resolved` with resolution `deadline:category:<id>`, which tells the
  * user); a failed publish is retried by the next run. With no `want` category the visible

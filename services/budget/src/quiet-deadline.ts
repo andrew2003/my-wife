@@ -1,7 +1,6 @@
 /**
  * The deadline of a question asked in quiet hours (#1658). `notify` holds it until they end
- * (spec 31 section 1), so the deadline rule must not run out before the user can see it: the
- * expiry clock starts at delivery. Time is a parameter.
+ * (spec 31 section 1) and the expiry clock starts at delivery. Time is a parameter.
  */
 import { SETTINGS, type SettingKey, type TimeRange } from "@my-wife/contracts";
 import { timeZoneFrom } from "./onboarding";
@@ -42,9 +41,8 @@ function quietEndAfter(at: Date, range: TimeRange, timeZone: string): Date | und
 }
 
 /**
- * Pure: `deadline`, unless the question is asked in quiet hours and would run out before they
- * end; then `windowHours` after they end. A question asked outside them was seen at once, and one
- * still open when they end is sent then, so both keep their deadline.
+ * Pure: `deadline` for a question asked outside quiet hours, as it is seen at once. One asked in
+ * them is delivered when they end, so it runs `windowHours` from then, whatever `deadline` says.
  */
 export function questionDeadline(input: {
   askedAt: Date;
@@ -55,7 +53,7 @@ export function questionDeadline(input: {
 }): Date {
   const { askedAt, deadline, windowHours, quietHours, timeZone } = input;
   const end = quietEndAfter(askedAt, quietHours, timeZone);
-  if (!end || deadline.getTime() > end.getTime()) return deadline;
+  if (!end) return deadline;
   return new Date(end.getTime() + windowHours * HOUR_MS);
 }
 
