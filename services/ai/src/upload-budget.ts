@@ -6,12 +6,18 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 
 /**
  * The largest file taken: the most a Discord user without a paid plan can upload, far above a
- * Telegram photo, and the default of `evidence.max_file_mb`. One costs about 100 MB while the model
- * call runs; twice the size does not fit the container.
+ * Telegram photo, and the default of `evidence.max_file_mb`.
  */
 const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
-/** That file as base64, plus the JSON around it. It is also all that may be held at one time. */
+/** That file as base64, plus the JSON around it. */
 export const UPLOAD_BODY_LIMIT = Math.ceil(UPLOAD_MAX_BYTES / 3) * 4 + 1024;
+/**
+ * The bodies held at one time: the files of one answer (`rules` takes 4 and reads them side by
+ * side). Once read, a file is held only as its bytes and streamed to the model.
+ */
+const HELD_LIMIT = 4 * UPLOAD_BODY_LIMIT;
+/** Wake photos keep a smaller share of it: one of the largest, or several of the usual size. */
+const WAKE_PHOTO_HELD_LIMIT = UPLOAD_BODY_LIMIT;
 
 /**
  * How long a wake photo waits for room before it is refused. notify waits 30 seconds for the grade,
@@ -19,17 +25,23 @@ export const UPLOAD_BODY_LIMIT = Math.ceil(UPLOAD_MAX_BYTES / 3) * 4 + 1024;
  */
 export const WAKE_PHOTO_WAIT_MS = 8_000;
 /**
- * The same for an evidence file. rules reads the files of one answer side by side and gives all of
- * them 26 seconds, so large ones have to take their turn.
+ * The same for an evidence file. rules gives the reading of one answer 26 seconds; this is what a
+ * second large answer waits for the first.
  */
 export const EVIDENCE_WAIT_MS = 15_000;
-/** A body from this size on has the memory of earlier uploads collected before it is read. */
-const COLLECT_FROM_BYTES = 1024 * 1024;
+/**
+ * A body from this size on is large: receiving and decoding one costs several times its size, so
+ * only one is at that stage at a time, and the memory of earlier uploads is collected first.
+ */
+const LARGE_FROM_BYTES = 1024 * 1024;
 /** Told to a refused caller, in seconds. */
 const RETRY_AFTER_SECONDS = 5;
 
 interface Reservation {
   bytes: number;
+  wake: boolean;
+  /** A large body that is not decoded yet. */
+  reading: boolean;
   held: boolean;
   /** Set once the handler runs: from then on only the handler gives the room back. */
   started: boolean;
@@ -40,10 +52,16 @@ interface Waiter {
   admit: () => void;
 }
 
+/** What a handler does with its room. */
+export interface UploadRoom {
+  /** The body is decoded and no longer referenced: the next large one may be read. */
+  decoded(): void;
+  release(): void;
+}
+
 /**
- * One memory budget for every route that takes a file. The bodies held at one time, over all users
- * and routes, are one of the largest or several smaller ones; a request that does not fit waits
- * before it is read, and is answered 503 `busy` when no room comes in time.
+ * One memory budget for every route that takes a file, over all users. A request that does not fit
+ * waits before it is read, and is answered 503 `busy` when no room comes in time.
  *
  * The budget alone does not bound the container: the runtime frees the large buffers and strings of
  * a finished upload late, so back-to-back uploads pile up past 256 MB. `collect` frees them first;
@@ -51,23 +69,41 @@ interface Waiter {
  */
 export function createUploadBudget(collect: (() => void) | undefined = globalThis.gc) {
   let inFlightBytes = 0;
+  let wakeBytes = 0;
+  let largeReading = false;
   const waiting = new Set<Waiter>();
   const reservations = new WeakMap<FastifyRequest, Reservation>();
 
-  const fits = (r: Reservation) => inFlightBytes + r.bytes <= UPLOAD_BODY_LIMIT;
+  const fits = (r: Reservation) =>
+    inFlightBytes + r.bytes <= HELD_LIMIT &&
+    (!r.wake || wakeBytes + r.bytes <= WAKE_PHOTO_HELD_LIMIT) &&
+    !(r.reading && largeReading);
   const hold = (r: Reservation) => {
     r.held = true;
     inFlightBytes += r.bytes;
+    if (r.wake) wakeBytes += r.bytes;
+    if (r.reading) largeReading = true;
   };
-  const release = (r: Reservation) => {
-    if (!r.held) return;
-    r.held = false;
-    inFlightBytes -= r.bytes;
+  const admitWaiting = () => {
     for (const waiter of waiting) {
       if (!fits(waiter.reservation)) continue;
       waiting.delete(waiter);
       waiter.admit();
     }
+  };
+  const decoded = (r: Reservation) => {
+    if (!r.held || !r.reading) return;
+    r.reading = false;
+    largeReading = false;
+    admitWaiting();
+  };
+  const release = (r: Reservation) => {
+    if (!r.held) return;
+    r.held = false;
+    inFlightBytes -= r.bytes;
+    if (r.wake) wakeBytes -= r.bytes;
+    if (r.reading) largeReading = false;
+    admitWaiting();
   };
   /** True once the room is held; false when none came in time or the caller went away. */
   const room = (r: Reservation, reply: FastifyReply, maxWaitMs: number): Promise<boolean> => {
@@ -98,7 +134,16 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
 
   return {
     /** The options of one upload route; `tooLarge` is its error code for a body over the limit. */
-    route({ maxWaitMs, tooLarge }: { maxWaitMs: number; tooLarge: string }) {
+    route({
+      maxWaitMs,
+      tooLarge,
+      wake = false,
+    }: {
+      maxWaitMs: number;
+      tooLarge: string;
+      /** Wake photos have their own, smaller share. */
+      wake?: boolean;
+    }) {
       return {
         bodyLimit: UPLOAD_BODY_LIMIT,
         onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
@@ -106,14 +151,15 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
           const bytes = Number(req.headers["content-length"] ?? UPLOAD_BODY_LIMIT);
           // Over the route limit nothing is kept: the body is refused with 413.
           if (bytes > UPLOAD_BODY_LIMIT || reply.raw.destroyed) return;
-          const reservation = { bytes, held: false, started: false };
+          const large = bytes >= LARGE_FROM_BYTES;
+          const reservation = { bytes, wake, reading: large, held: false, started: false };
           if (!(await room(reservation, reply, maxWaitMs)))
             return reply
               .code(503)
               .header("retry-after", String(RETRY_AFTER_SECONDS))
               .send({ ok: false, error: "busy" });
           reservations.set(req, reservation);
-          if (collect && bytes >= COLLECT_FROM_BYTES) {
+          if (collect && large) {
             // One turn later the finished request before this one is no longer referenced.
             await new Promise((resolve) => setImmediate(resolve));
             collect();
@@ -134,16 +180,19 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
       };
     },
     /**
-     * Called by the handler before its first await. The room stays held until the returned
-     * function is called, also when the caller has gone: the buffers live as long as the handler.
+     * Called by the handler before its first await. The room stays held until `release`, also when
+     * the caller has gone: the buffers live as long as the handler.
      */
-    start(req: FastifyRequest): () => void {
+    start(req: FastifyRequest): UploadRoom {
       const reservation = reservations.get(req);
-      if (!reservation) return () => {};
+      if (!reservation) return { decoded: () => {}, release: () => {} };
       reservation.started = true;
       // Given back by a close just before the handler ran: the body is in memory all the same.
-      if (!reservation.held) hold(reservation);
-      return () => release(reservation);
+      if (!reservation.held) {
+        reservation.reading = false;
+        hold(reservation);
+      }
+      return { decoded: () => decoded(reservation), release: () => release(reservation) };
     },
   };
 }

@@ -8,9 +8,9 @@ async function setup() {
   const uploads = createUploadBudget(() => log.push("collect"));
   const app = Fastify();
   app.post("/up", uploads.route({ maxWaitMs: 100, tooLarge: "too_large" }), async (req) => {
-    const release = uploads.start(req);
+    const room = uploads.start(req);
     log.push("handle");
-    release();
+    room.release();
     return { ok: true };
   });
   const send = (bytes: number) =>

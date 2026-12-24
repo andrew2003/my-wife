@@ -616,6 +616,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     uploads.route({
       maxWaitMs: deps.wakePhotoWaitMs ?? WAKE_PHOTO_WAIT_MS,
       tooLarge: "photo_too_large",
+      wake: true,
     }),
     async (req, reply) => {
       const body = req.body as { imageBase64?: unknown; sentAt?: unknown } | null;
@@ -624,12 +625,16 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       // The platform time of the chat message, from notify; the gateway keeps browsers off /ai/wake.
       const sentAt = IsoDateTimeSchema.safeParse(body.sentAt);
       // From here the room is given back when grading ends, not when the caller goes away.
-      const release = uploads.start(req);
+      const room = uploads.start(req);
       try {
+        const image = Buffer.from(body.imageBase64, "base64");
+        // Only the bytes are held while the model answers.
+        body.imageBase64 = undefined;
+        room.decoded();
         const outcome = await wake.submitPhoto(
           userOf(req.headers["x-user-id"]),
           req.params.id,
-          Buffer.from(body.imageBase64, "base64"),
+          image,
           now(),
           sentAt.success ? new Date(sentAt.data) : undefined,
         );
@@ -655,7 +660,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         }
         throw error;
       } finally {
-        release();
+        room.release();
       }
     },
   );
@@ -702,11 +707,15 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     )
       return reply.code(400).send({ ok: false, error: "invalid_request" });
     // From here the room is given back when reading ends, not when the caller goes away.
-    const release = uploads.start(req);
+    const room = uploads.start(req);
     try {
+      const file = Buffer.from(body.fileBase64, "base64");
+      // Only the bytes are held while the model answers.
+      body.fileBase64 = undefined;
+      room.decoded();
       const data = await evidence.read(
         userOf(req.headers["x-user-id"]),
-        Buffer.from(body.fileBase64, "base64"),
+        file,
         body.mimeType,
         body.faultType as EvidenceFaultType,
       );
@@ -716,7 +725,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         return reply.code(EVIDENCE_STATUS[error.code]).send({ ok: false, error: error.code });
       throw error;
     } finally {
-      release();
+      room.release();
     }
   });
   // `draft_fault_answer`: a reason text the user edits and sends on the fault's card. Nothing is

@@ -16,24 +16,24 @@ const large = base64(10 * MIB);
 const small = base64(100 * 1024);
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Holds the first call until `release` is called. */
-function gate() {
+/** Holds the first `held` calls until `release` is called; `running` once all of them run. */
+function gate(held = 1) {
   let release!: () => void;
   const open = new Promise<void>((resolve) => (release = resolve));
   let started!: () => void;
   const running = new Promise<void>((resolve) => (started = resolve));
   let calls = 0;
   const hold = async () => {
-    if (++calls === 1) {
-      started();
+    if (++calls <= held) {
+      if (calls === held) started();
       await open;
     }
   };
   return { hold, running, release };
 }
 
-async function setup(waitMs = 2000) {
-  const reading = gate();
+async function setup(waitMs = 2000, heldReads = 1) {
+  const reading = gate(heldReads);
   const grading = gate();
   const evidenceModel: EvidenceReadModel = {
     async read() {
@@ -109,56 +109,91 @@ describe("memory budget shared by evidence reads and wake photos", () => {
     expect((await read(app, large)).statusCode).toBe(200);
   });
 
-  it("answers a second large read 503 busy after waiting, then takes it", async () => {
-    const { app, reading } = await setup(100);
-    const first = read(app, large);
-    await reading.running;
+  it("reads the 4 files of one answer of 10 MiB each side by side", async () => {
+    const files = 4;
+    let release!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    let running = 0;
+    const app = await createApp(config, {
+      readSettings: async () => ({}),
+      evidenceModel: {
+        // Answers only once all of them are being read, so none may wait for another to end.
+        async read() {
+          if (++running === files) release();
+          await open;
+          return null;
+        },
+      },
+      hasEvidenceConsent: async () => true,
+      latestFaults: async () => [],
+      evidenceWaitMs: 2000,
+      publish: async () => {},
+    });
+    const answers = await Promise.all(Array.from({ length: files }, () => read(app, large)));
+    expect(answers.map((r) => r.statusCode)).toEqual([200, 200, 200, 200]);
+  });
+
+  /** Fills the budget with 4 reads of the largest file that stay in the model call. */
+  async function full(waitMs: number) {
+    const all = await setup(waitMs, 4);
+    const reads = Array.from({ length: 4 }, () => read(all.app, large));
+    await all.reading.running;
+    return { ...all, reads };
+  }
+
+  it("answers a fifth large read 503 busy after waiting, then takes it", async () => {
+    const { app, reading, reads } = await full(100);
     const began = Date.now();
-    const second = await read(app, large);
+    const fifth = await read(app, large);
     expect(Date.now() - began).toBeGreaterThanOrEqual(90);
-    expect(second.statusCode).toBe(503);
-    expect(second.json()).toEqual(BUSY);
-    expect(second.headers["retry-after"]).toBeDefined();
+    expect(fifth.statusCode).toBe(503);
+    expect(fifth.json()).toEqual(BUSY);
+    expect(fifth.headers["retry-after"]).toBeDefined();
     reading.release();
-    expect((await first).statusCode).toBe(200);
+    for (const res of await Promise.all(reads)) expect(res.statusCode).toBe(200);
     expect((await read(app, large)).statusCode).toBe(200);
   });
 
-  it("refuses a wake photo while a large read holds the room, keeping the challenge open", async () => {
+  it("refuses a large wake photo while large reads hold the room, keeping the challenge open", async () => {
+    const { app, id, reading, grading, reads } = await full(100);
+    grading.release();
+    const refused = await photo(app, id, large);
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json()).toEqual(BUSY);
+    reading.release();
+    await Promise.all(reads);
+    expect((await photo(app, id, small)).statusCode).toBe(200);
+  });
+
+  it("takes a small wake photo while a large file is read", async () => {
     const { app, id, reading, grading } = await setup(100);
     grading.release();
     const first = read(app, large);
     await reading.running;
-    const refused = await photo(app, id, small);
-    expect(refused.statusCode).toBe(503);
-    expect(refused.json()).toEqual(BUSY);
+    expect((await photo(app, id, small)).statusCode).toBe(200);
     reading.release();
     await first;
-    expect((await photo(app, id, small)).statusCode).toBe(200);
   });
 
-  it("refuses a read while a large wake photo is graded", async () => {
+  it("counts a wake photo being graded against the room of reads", async () => {
     const { app, id, reading, grading } = await setup(100);
     reading.release();
     const first = photo(app, id, large);
     await grading.running;
-    const refused = await read(app, small);
-    expect(refused.statusCode).toBe(503);
-    expect(refused.json()).toEqual(BUSY);
+    const others = Array.from({ length: 4 }, () => read(app, large));
+    const codes = (await Promise.all(others)).map((r) => r.statusCode);
+    expect(codes.filter((c) => c === 503).length).toBeLessThanOrEqual(1);
     grading.release();
     expect((await first).statusCode).toBe(200);
-    expect((await read(app, small)).statusCode).toBe(200);
+    expect((await read(app, large)).statusCode).toBe(200);
   });
 
   it("lets a waiting read in as soon as there is room", async () => {
-    const { app, reading } = await setup();
-    const first = read(app, large);
-    await reading.running;
-    const second = read(app, large);
+    const { app, reading, reads } = await full(2000);
+    const fifth = read(app, large);
     await pause(50);
     reading.release();
-    expect((await first).statusCode).toBe(200);
-    expect((await second).statusCode).toBe(200);
+    for (const res of await Promise.all([...reads, fifth])) expect(res.statusCode).toBe(200);
   });
 
   it("reads small files side by side", async () => {
@@ -184,7 +219,7 @@ describe("memory budget shared by evidence reads and wake photos", () => {
   });
 
   it("keeps the room of a read still running after its caller gave up", async () => {
-    const { app, reading } = await setup(50);
+    const { app, reading } = await setup(50, 4);
     const url = await app.listen({ port: 0, host: "127.0.0.1" });
     const payload = JSON.stringify(body(large));
     const caller = request(`${url}/evidence/read`, {
@@ -197,11 +232,13 @@ describe("memory budget shared by evidence reads and wake photos", () => {
     });
     caller.on("error", () => {});
     caller.end(payload);
+    const others = Array.from({ length: 3 }, () => read(app, large));
     await reading.running;
     caller.destroy();
     await pause(50);
     expect((await read(app, large)).statusCode).toBe(503);
     reading.release();
+    await Promise.all(others);
     await pause(50);
     expect((await read(app, large)).statusCode).toBe(200);
     await app.close();

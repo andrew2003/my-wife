@@ -1,3 +1,5 @@
+import type { FileBodyInit } from "./file-body";
+
 /** A short pause before the second attempt. */
 const RETRY_BACKOFF_MS = 500;
 /** One call plus one retry. */
@@ -29,7 +31,9 @@ export class ModelCallError extends Error {
 export interface PostModelOptions {
   url: string;
   headers: Record<string, string>;
-  body: unknown;
+  body?: unknown;
+  /** Instead of `body` for a request that carries a file (`fileBody`). */
+  fileBody?: () => FileBodyInit;
   /** Upper bound of the whole call, the retry included. */
   timeoutMs: number;
   backoffMs?: number;
@@ -43,17 +47,22 @@ const temporary = (status: number) => status === 429 || status >= 500;
  */
 export async function postModel(fetchFn: typeof fetch, o: PostModelOptions): Promise<unknown> {
   const signal = AbortSignal.timeout(o.timeoutMs);
-  const init = {
-    method: "POST",
-    headers: { "content-type": "application/json", ...o.headers },
-    body: JSON.stringify(o.body),
-    redirect: "error" as const,
-    signal,
+  const json = o.fileBody ? undefined : JSON.stringify(o.body);
+  // A streamed body is used up by an attempt, so each one gets its own.
+  const init = (): RequestInit => {
+    const part = o.fileBody?.() ?? { body: json!, headers: {} };
+    return {
+      ...part,
+      method: "POST",
+      headers: { "content-type": "application/json", ...o.headers, ...part.headers },
+      redirect: "error",
+      signal,
+    };
   };
   for (let attempt = 1; ; attempt++) {
     const last = attempt >= MAX_ATTEMPTS;
     try {
-      const res = await fetchFn(o.url, init);
+      const res = await fetchFn(o.url, init());
       if (res.ok) return await res.json();
       if (res.status === 400 && new URL(o.url).host === GOOGLE_HOST) {
         if (await isGoogleInvalidKey(res)) throw new ModelCallError(res.status, true);

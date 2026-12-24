@@ -16,6 +16,7 @@ import {
   type EvidenceReadInput,
   type EvidenceReadModel,
 } from "./read-model";
+import { fileBody, fileData } from "../llm/file-body";
 
 /** Below the time `rules` waits for this service. */
 const READ_TIMEOUT_MS = 25_000;
@@ -190,12 +191,13 @@ export class ProviderEvidenceReadModel implements EvidenceReadModel {
       system,
       userText,
       mimeType: input.mimeType,
-      data: input.file.toString("base64"),
+      data: fileData(input.file),
     });
+    const part = fileBody(request.body, input.file)();
     const res = await (this.o.fetchFn ?? fetch)(request.url, {
       method: "POST",
-      headers: { "content-type": "application/json", ...request.headers },
-      body: JSON.stringify(request.body),
+      ...part,
+      headers: { "content-type": "application/json", ...request.headers, ...part.headers },
       // The key never follows a redirect to another host.
       redirect: "error",
       signal: AbortSignal.timeout(this.o.timeoutMs ?? READ_TIMEOUT_MS),
