@@ -378,7 +378,7 @@ export function weekCloseDay(summary: Pick<FaultSummary, "weekFirstDay">): Text 
 export interface FaultCardContext {
   zone: string;
   summary: Pick<FaultSummary, "weekFirstDay">;
-  /** The clock of the screen, passed in so nothing here reads it. */
+  /** The server's local day, passed in so nothing here reads a clock. */
   today: string;
 }
 
@@ -415,10 +415,10 @@ export function faultCard(fault: FaultEntry, ctx: FaultCardContext): FaultCard {
   const at = localDayAndTime(new Date(fault.occurredAt), ctx.zone);
   const today = ctx.today;
   const deadline = localDayAndTime(new Date(fault.faultDeadline), ctx.zone);
-  // The service closes a fault with its week: it is open while its week is the running one.
-  const open =
-    (fault.status === "pending_reason" || fault.status === "recorded") &&
-    fault.weekFirstDay === ctx.summary.weekFirstDay;
+  // The service takes an answer until the deadline instant, so its last open day is the one just
+  // before it. The server gives only its local day, and it still refuses a late answer itself.
+  const lastOpen = new Date(Date.parse(fault.faultDeadline) - 1);
+  const open = fault.status !== "final" && today <= localDayAndTime(lastOpen, ctx.zone).day;
   const block = fault.block ?? null;
   const blockKey = BLOCK_TITLES[fault.type];
   const minutes = block?.spanSeconds != null ? Math.round(block.spanSeconds / 60) : null;
@@ -886,13 +886,41 @@ export function emptyDraft(reason = ""): AnswerDraft {
 
 export const validFiles = (draft: AnswerDraft) => draft.files.filter((f) => f.dataBase64 !== null);
 
-/** One hint line under the form (`role="status"`). */
-export function answerHint(draft: AnswerDraft): Text & { ok: boolean } {
+/** The draft of one fault; until the user edits it, it holds the reason the fault already has. */
+export function draftFor(
+  drafts: Record<string, AnswerDraft>,
+  faults: FaultEntry[],
+  faultId: string,
+): AnswerDraft {
+  return drafts[faultId] ?? emptyDraft(faults.find((f) => f.id === faultId)?.reasonText ?? "");
+}
+
+/** The drafts with one of them changed. */
+export function patchDraft(
+  drafts: Record<string, AnswerDraft>,
+  faults: FaultEntry[],
+  faultId: string,
+  change: Partial<AnswerDraft>,
+): Record<string, AnswerDraft> {
+  return { ...drafts, [faultId]: { ...draftFor(drafts, faults, faultId), ...change } };
+}
+
+/** One hint line under the form (`role="status"`); a fault under review stays there. */
+export function answerHint(draft: AnswerDraft, status?: FaultStatus): Text & { ok: boolean } {
+  const review = status === "under_review";
   if (draft.reason.trim() === "") return { key: "budget.penalties.hint.need_reason", ok: false };
-  if (draft.kind === null) return { key: "budget.penalties.hint.reason_only", ok: true };
+  if (draft.kind === null)
+    return {
+      key: `budget.penalties.hint.${review ? "review_reason_only" : "reason_only"}`,
+      ok: true,
+    };
   const count = validFiles(draft).length;
   return count > 0
-    ? { key: "budget.penalties.hint.files_ok", params: { count }, ok: true }
+    ? {
+        key: `budget.penalties.hint.${review ? "review_files_ok" : "files_ok"}`,
+        params: { count },
+        ok: true,
+      }
     : { key: "budget.penalties.hint.need_file", ok: false };
 }
 

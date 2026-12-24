@@ -16,6 +16,6 @@ The web proxy drops a request after 30 s. `rules` read the files of an answer on
 ## Consequences
 
 - The limit on the number of files is not sent to the web, so the text asks for fewer files without naming the number.
-- The web shows no answer form once a fault is `under_review` (as the design canvas draws it), so a web user cannot add files after an accepted answer. The web text therefore asks to keep the files that show the time most clearly. Whether the web should allow adding more is owner question Q-0043.
+- The web shows no answer form once a fault is `under_review` (as the design canvas draws it), so a web user cannot add files after an accepted answer. The web text therefore asks to keep the files that show the time most clearly. Whether the web should allow adding more is owner question Q-0043. Superseded: by option A of Q-0043 the web offers the form on a fault under review until its deadline (#1696).
 - A provider that fails or times out inside `ai` (25 s) is still reported as `rules.evidence_no_datetime`: `ai` answers every failed reading alike. Telling them apart needs a change in `ai` (done in ADR 0152).
 - Over the daily token cap, each file of a refused answer counts against `AI_EVIDENCE_READS_OVER_CAP`.
