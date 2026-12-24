@@ -38,12 +38,12 @@ async function setup(start: Date, extra: ScheduleDeps = {}) {
 }
 
 describe("week strip after a raise to commit", () => {
-  // Lunch is at track from Monday morning; its window ends at 13:00 and the grace follows.
+  // Lunch is at track from Monday morning; its window ends at 13:30 and the grace follows.
   it.each([
     { name: "before the window", raise: local(22, "09:00"), day: 22, expected: "late" },
     {
       name: "after the window, inside the grace",
-      raise: local(22, "13:05"),
+      raise: local(22, "13:35"),
       day: 22,
       expected: "none",
     },
