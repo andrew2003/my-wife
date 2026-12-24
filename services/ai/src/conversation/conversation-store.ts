@@ -11,11 +11,11 @@ export interface ConversationTurn {
   at: Date;
 }
 
-/** Port for conversation turns; the Drizzle table comes with the persistence issue. */
+/** Port for conversation turns. */
 export interface ConversationStore {
   append(input: Omit<ConversationTurn, "id">): Promise<ConversationTurn>;
-  /** Turns not yet compacted into a summary, oldest first. */
-  listActive(userId: string): Promise<ConversationTurn[]>;
+  /** Turns not yet compacted into a summary, oldest first; only the newest `limit` when given. */
+  listActive(userId: string, limit?: number): Promise<ConversationTurn[]>;
   /** Users that have at least one active turn. */
   usersWithTurns(): Promise<string[]>;
   /** Removes the given turns, once their summary is stored. */
@@ -31,8 +31,9 @@ export class InMemoryConversationStore implements ConversationStore {
     return turn;
   }
 
-  async listActive(userId: string): Promise<ConversationTurn[]> {
-    return this.turns.filter((t) => t.userId === userId);
+  async listActive(userId: string, limit?: number): Promise<ConversationTurn[]> {
+    const own = this.turns.filter((t) => t.userId === userId);
+    return limit === undefined ? own : own.slice(-limit);
   }
 
   async usersWithTurns(): Promise<string[]> {

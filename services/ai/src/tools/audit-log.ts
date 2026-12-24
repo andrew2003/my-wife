@@ -13,7 +13,7 @@ export interface ToolAuditEntry {
   at: Date;
 }
 
-/** Port for the `audit_log` table; the Drizzle table comes with the persistence issue. */
+/** Port for the `audit_log` table. */
 export interface AuditLog {
   append(entry: Omit<ToolAuditEntry, "id">): Promise<ToolAuditEntry>;
   list(userId: string): Promise<ToolAuditEntry[]>;

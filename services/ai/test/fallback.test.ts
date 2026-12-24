@@ -133,6 +133,31 @@ describe("fallback model", () => {
   });
 });
 
+describe("return to the primary model", () => {
+  it("answers with the primary again as soon as it works, without any user action", async () => {
+    const { primary, fallback, send } = await setup();
+    primary.fail = true;
+    for (let i = 0; i < 4; i++) await send();
+    expect((await send("still down")).data.reply.text).toBe("fallback");
+    primary.fail = false;
+    const calls = fallback!.requests.length;
+    expect((await send("back")).data.reply.text).toBe("primary");
+    expect(fallback!.requests).toHaveLength(calls);
+  });
+
+  it("tells the user again after a second outage", async () => {
+    const { primary, send } = await setup({ threshold: 1 });
+    primary.fail = true;
+    await send();
+    expect((await send()).data.reply.text).toContain("backup model");
+    primary.fail = false;
+    await send();
+    primary.fail = true;
+    await send();
+    expect((await send()).data.reply.text).toContain("backup model");
+  });
+});
+
 describe("degraded mode", () => {
   it("enters degraded when no model works; the banner flag and the reply say so", async () => {
     const { primary, fallback, send, status, events } = await setup();

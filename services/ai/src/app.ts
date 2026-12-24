@@ -76,7 +76,7 @@ import {
   ProviderUnknownError,
   InMemoryLlmKeyStore,
   LlmKeyService,
-  parseKeyring,
+  keyringFrom,
   SecretsUnavailableError,
   type KeyValidator,
   type ModelCatalog,
@@ -100,7 +100,7 @@ import {
   createSettingsWriter,
   createStrictSettingsReader,
 } from "./settings";
-import { InMemoryAuditLog, ToolExecutor, type ToolBackends } from "./tools";
+import { InMemoryAuditLog, ToolExecutor, type AuditLog, type ToolBackends } from "./tools";
 import {
   createVisionModel,
   createWakeConsentReader,
@@ -179,6 +179,8 @@ export interface AiDeps extends ServiceDeps {
   }) => Promise<void>;
   memoryStore?: MemoryStore;
   conversationStore?: ConversationStore;
+  /** Where tool calls are audited; in memory by default. */
+  auditLog?: AuditLog;
   /** Effective user settings (identity `GET /settings`); defaults to an HTTP reader. */
   readSettings?: (userId: string) => Promise<Record<string, unknown>>;
   /** The user's profile language (identity `GET /profile/locale`); null when unknown. */
@@ -302,7 +304,8 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     fallback: deps.fallbackProvider,
     hasFallback: deps.hasFallback,
     tools: new ToolExecutor({
-      audit: new InMemoryAuditLog(),
+      audit: deps.auditLog ?? new InMemoryAuditLog(),
+      warn: (fields, message) => app.log.warn(fields, message),
       backends: deps.toolBackends ?? captureBackends,
       now: deps.now ?? (() => new Date()),
     }),
@@ -310,13 +313,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     readSettings,
     warn: (fields, message) => app.log.warn(fields, message),
   });
-  const ring = config.secretsMasterKey
-    ? parseKeyring({
-        currentKeyId: config.secretsKeyId,
-        masterKey: config.secretsMasterKey,
-        previousKeys: config.secretsPreviousKeys,
-      })
-    : null;
+  const ring = keyringFrom(config);
   const modelCatalog = deps.modelCatalog ?? createModelCatalog();
   const keys = new LlmKeyService({
     store: deps.keyStore ?? new InMemoryLlmKeyStore(),
