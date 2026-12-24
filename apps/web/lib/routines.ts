@@ -1,4 +1,5 @@
 import {
+  ApiErrorSchema,
   CancelRoutineLevelChangeResponseSchema,
   ChangeRoutineLevelResponseSchema,
   CreateRoutineRequestSchema,
@@ -70,6 +71,8 @@ export interface RoutinesUi {
   editDraft: EditDraft | null;
   /** Routine that waits for the confirmation of raising its level to Commit. */
   confirmId: string | null;
+  /** The consent step of that confirmation; `errorKey` is a failed grant. */
+  consent: { errorKey: string | null } | null;
   busy: boolean;
   /** `add` or a routine id whose last write failed. */
   errorId: string | null;
@@ -82,6 +85,7 @@ export const IDLE_UI: RoutinesUi = {
   editId: null,
   editDraft: null,
   confirmId: null,
+  consent: null,
   busy: false,
   errorId: null,
 };
@@ -253,17 +257,33 @@ export const updateRoutine = (id: string, body: UpdateRoutineRequest, doFetch: F
 export const deleteRoutine = (id: string, doFetch: FetchLike = fetch) =>
   write(doFetch, "DELETE", routineUrl(id), DeleteRoutineResponseSchema);
 
-export const changeLevel = (
+export type LevelOutcome = "changed" | "consent_required" | "failed";
+
+const CONSENT_REFUSAL = "schedule.wake_photo_consent_required";
+
+/** Posts a level change; a refusal for the missing wake photo consent is told apart. */
+export async function changeLevel(
   routineId: string,
   from: RoutineLevel,
   to: RoutineLevel,
   doFetch: FetchLike = fetch,
-) =>
-  write(doFetch, "POST", "/api/routines/level-changes", ChangeRoutineLevelResponseSchema, {
-    routineId,
-    from,
-    to,
-  });
+): Promise<LevelOutcome> {
+  try {
+    const res = await doFetch("/api/routines/level-changes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ routineId, from, to }),
+    });
+    const body: unknown = await res.json();
+    const parsed = ChangeRoutineLevelResponseSchema.safeParse(body);
+    if (res.ok && parsed.success && parsed.data.ok) return "changed";
+    const refusal = ApiErrorSchema.safeParse((body as { error?: unknown } | null)?.error);
+    const required = res.status === 409 && refusal.data?.code === CONSENT_REFUSAL;
+    return required ? "consent_required" : "failed";
+  } catch {
+    return "failed";
+  }
+}
 
 export const cancelLevelChange = (routineId: string, doFetch: FetchLike = fetch) =>
   write(

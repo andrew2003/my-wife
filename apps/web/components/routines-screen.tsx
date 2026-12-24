@@ -20,6 +20,7 @@ import {
   type RoutinesData,
   type RoutinesUi,
 } from "../lib/routines";
+import { createWakeCommit } from "../lib/wake-consent";
 import type { RoutinesActions } from "./routine-card";
 import { RoutinesView, type RoutinesStatus } from "./routines-view";
 
@@ -45,6 +46,8 @@ export function RoutinesScreen({ locale }: { locale: Locale }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const [wakeCommit] = useState(() => createWakeCommit({ patch, reload: () => load(true) }));
 
   // The companion remark; read again after a reload or a saved change.
   useEffect(() => {
@@ -98,15 +101,20 @@ export function RoutinesScreen({ locale }: { locale: Locale }) {
     remove: (id) => void run(id, deleteRoutine(id), { editId: null, editDraft: null }),
     pick: (routine, level) => {
       const action = pickLevel(routine, level);
-      patch({ confirmId: action.type === "confirm" ? routine.id : null });
+      if (action.type === "confirm") void wakeCommit.open(routine);
+      else wakeCommit.dismiss();
       if (action.type === "cancel") void run(routine.id, cancelLevelChange(routine.id));
       if (action.type === "change") {
-        void run(routine.id, changeLevel(routine.id, action.from, action.to));
+        const change = changeLevel(routine.id, action.from, action.to);
+        void run(
+          routine.id,
+          change.then((outcome) => outcome === "changed"),
+        );
       }
     },
-    confirm: (routine) =>
-      void run(routine.id, changeLevel(routine.id, routine.level, "commit"), { confirmId: null }),
-    cancelConfirm: () => patch({ confirmId: null }),
+    allow: () => void wakeCommit.allow(),
+    confirm: (routine) => void wakeCommit.commit(routine),
+    cancelConfirm: wakeCommit.dismiss,
     cancelPending: (id) => void run(id, cancelLevelChange(id)),
     retry: () => void load(),
   };
