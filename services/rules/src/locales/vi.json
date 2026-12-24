@@ -2,6 +2,7 @@
   "rules.evidence_bad_format": "Chỉ nhận tệp JPG, PNG hoặc PDF.",
   "rules.evidence_too_large": "Tệp này lớn hơn dung lượng cho phép.",
   "rules.evidence_no_datetime": "Không đọc được ngày giờ của tệp này nên không dùng được làm minh chứng.",
+  "rules.evidence_consent_required": "Anh chưa cho phép gửi tệp bằng chứng tới nhà cung cấp AI, hoặc nội dung đồng ý đã đổi, nên chưa lưu gì cả. Anh vào Cài đặt, mục Riêng tư và dữ liệu để cho phép rồi gửi lại, hoặc gửi lý do không kèm tệp nha.",
   "rules.evidence_kind_not_accepted": "Loại minh chứng này không được chấp nhận cho lỗi này.",
   "rules.evidence_storage_unavailable": "Hiện chưa thể lưu minh chứng. Hãy thử lại sau.",
   "rules.evidence_read_timeout": "Đọc tệp mất quá lâu nên chưa lưu gì. Hãy thử lại, đính kèm ít tệp hơn, hoặc gửi lý do không kèm tệp.",

@@ -2,11 +2,17 @@
  * Reads an evidence file through `ai` (`POST /evidence/read`), which sends it to the user's own
  * model under the `evidence` consent. The answer is a proposal of facts; `evidence.ts` checks the
  * time and `reviewEvidence` decides. Any failure reads nothing, so the file is refused and the
- * fault is not touched. The file and the answer are never logged.
+ * fault is not touched; a missing or outdated consent is passed on so the user can be told. The
+ * file and the answer are never logged.
  */
 import { EvidenceKindSchema } from "@my-wife/contracts";
 import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
-import { WEB_PROXY_TIMEOUT_MS, type EvidenceReader, type ExtractedEvidence } from "./evidence";
+import {
+  EvidenceNotPermittedError,
+  WEB_PROXY_TIMEOUT_MS,
+  type EvidenceReader,
+  type ExtractedEvidence,
+} from "./evidence";
 
 /**
  * Longest one read may take. It equals the web proxy limit, so the limit for the whole answer
@@ -73,10 +79,15 @@ export function createAiEvidenceReader(opts: {
         },
         { timeoutMs: EVIDENCE_READ_TIMEOUT_MS, fetchFn },
       );
+      if (res.status === 403) {
+        const refusal = (await res.json()) as { error?: unknown } | null;
+        if (refusal?.error === "consent_required") throw new EvidenceNotPermittedError();
+      }
       const facts = parseAnswer(res.ok ? await res.json() : null);
       if (facts === undefined) opts.warn?.("evidence not read", { status: res.status });
       return facts ?? null;
     } catch (error) {
+      if (error instanceof EvidenceNotPermittedError) throw error;
       opts.warn?.("evidence not read", {
         errorName: error instanceof Error ? error.name : "unknown",
       });

@@ -136,6 +136,7 @@ const EVIDENCE_BODY_LIMIT = 48 * 1024 * 1024;
 
 const EVIDENCE_STATUS = {
   consent_required: 403,
+  consent_unchecked: 403,
   empty_file: 400,
   reading_failed: 502,
   token_cap: 429,

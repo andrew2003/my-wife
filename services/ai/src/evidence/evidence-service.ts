@@ -5,8 +5,11 @@ import {
   type EvidenceReadModel,
 } from "./read-model";
 
+type EvidenceReadErrorCode =
+  "consent_required" | "consent_unchecked" | "empty_file" | "reading_failed" | "token_cap";
+
 export class EvidenceReadError extends Error {
-  constructor(readonly code: "consent_required" | "empty_file" | "reading_failed" | "token_cap") {
+  constructor(readonly code: EvidenceReadErrorCode) {
     super(code);
   }
 }
@@ -19,7 +22,7 @@ export interface EvidenceReadResult {
 
 export interface EvidenceReadServiceOptions {
   model: EvidenceReadModel;
-  /** Whether the user gave the `evidence` consent. */
+  /** Whether the user gave the `evidence` consent; throws when that cannot be told. */
   hasConsent: (userId: string) => Promise<boolean>;
   /** Whether one more file of this fault type may go to the model (the daily token cap). */
   mayRead?: (userId: string, faultType: EvidenceFaultType) => Promise<boolean>;
@@ -45,7 +48,10 @@ export class EvidenceReadService {
   ): Promise<EvidenceReadResult> {
     try {
       if (file.length === 0) throw new EvidenceReadError("empty_file");
-      if (!(await this.o.hasConsent(userId))) throw new EvidenceReadError("consent_required");
+      const granted = await this.o.hasConsent(userId).catch(() => {
+        throw new EvidenceReadError("consent_unchecked");
+      });
+      if (!granted) throw new EvidenceReadError("consent_required");
       if (this.o.mayRead && !(await this.o.mayRead(userId, faultType)))
         throw new EvidenceReadError("token_cap");
       let raw: unknown;

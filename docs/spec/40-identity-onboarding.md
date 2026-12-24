@@ -32,7 +32,7 @@ Time zone change: every clock time the user set (blocks, routines, quiet hours, 
 
 ## 3. Consents
 
-Versioned consents with a text version: `camera` (face analysis in the browser), `wake_photo` (photo through chat and an LLM provider), `evidence` (evidence files read with the help of the user's model), `email` (forwarded bank mail), `bank` (reading transaction facts), `google_sync` (Sheets and Google Calendar), `apple_calendar_sync` (Apple Calendar through CalDAV, with an app-specific password).
+Versioned consents with a text version: `camera` (face analysis in the browser), `wake_photo` (photo through chat and an LLM provider), `evidence` (title "Evidence files sent to your AI provider", description "Lets the app send evidence files you upload to your AI provider to be read."), `email` (forwarded bank mail), `bank` (reading transaction facts), `google_sync` (Sheets and Google Calendar), `apple_calendar_sync` (Apple Calendar through CalDAV, with an app-specific password).
 
 `camera`, `email` and `bank` are **required**: they are given in first-time setup and cannot be revoked while the account is active. If the browser blocks the camera, a monitored session cannot start, the user is warned on the spot with the steps to allow it, and a monitored block that starts without a session is handled as a late start (`21-monitor.md`). `wake_photo` is required while the wake-up routine is at `commit` and is asked when the user raises wake-up to `commit`. `evidence` is asked on the first evidence upload. The sync consents are optional and revocable; revoking stops that feature at once.
 

@@ -14,7 +14,8 @@ export interface EvidenceProductionOptions {
 
 /**
  * Reads the `evidence` consent from identity. Fails closed: without a clear yes nothing leaves the
- * service.
+ * service. False is identity's clear no (never given, revoked or outdated); no usable answer throws,
+ * so the user is not told to give a consent they may already have given.
  */
 export function createEvidenceConsentReader(
   identityUrl: string,
@@ -31,13 +32,14 @@ export function createEvidenceConsentReader(
         ok?: boolean;
         data?: { granted?: unknown };
       } | null;
-      return body?.ok === true && body.data?.granted === true;
+      if (body?.ok !== true) throw new Error("consent_unanswered");
+      return body.data?.granted === true;
     } catch (error) {
       warn?.(
         { errorName: error instanceof Error ? error.name : "unknown" },
         "evidence consent not checked",
       );
-      return false;
+      throw error;
     }
   };
 }

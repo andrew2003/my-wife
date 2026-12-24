@@ -478,6 +478,7 @@ describe("fault cards (acceptance 1)", () => {
       "evidence_storage_unavailable",
       "evidence_read_timeout",
       "evidence_too_many_files",
+      "evidence_consent_required",
     ]) {
       const key = `budget.penalties.send.error.${code}`;
       expect(answerErrorKey(`rules.${code}`)).toBe(key);
