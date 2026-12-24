@@ -102,6 +102,11 @@ const openId = (
   date: string,
 ) => `routine-commit-open-${userId}-${routine.id}-${date}-${routine.window?.to}`;
 
+/** A bus that cannot answer counts as a reply still waiting. */
+async function noReplyWaiting(deps: RoutineDeps, now: Date): Promise<boolean> {
+  return deps.repliesDrained ? deps.repliesDrained(now).catch(() => false) : true;
+}
+
 /**
  * Emits `routine.late_detected` (`routine_missed`) once per routine and day when the check-in
  * came after the deadline (window end plus grace), or when none came and `now` passed it. A late
@@ -134,11 +139,15 @@ async function emitMissedIfDue(
   if (deps.checkinsHeldSince && !deps.store.hasReminded(userId, openId(userId, routine, date)))
     return;
   const checkin = deps.store.getCheckin(userId, routine.id, date);
-  const refMs = checkin ? Date.parse(checkin) : now.getTime();
-  if (!isPastGrace(endMs, refMs, c.graceMinutes)) return;
+  const judgeable = checkin
+    ? isPastGrace(endMs, Date.parse(checkin), c.graceMinutes)
+    : isDueForVerdict(endMs, now.getTime(), c.graceMinutes);
+  if (!judgeable) return;
   const id = `${MISSED_ID_PREFIX}${userId}-${routine.id}-${date}`;
   if (deps.store.hasReminded(userId, id)) return;
   if (waivedByOutage(deps, userId, routine.id, date, startMs, deadlineMs)) return;
+  // Silence proves nothing while a tap may be waiting on the bus; a later tick decides.
+  if (!checkin && !(await noReplyWaiting(deps, now))) return;
   await deps.plan.publish({
     id,
     type: "routine.late_detected",
@@ -149,7 +158,10 @@ async function emitMissedIfDue(
       routine: routine.kind,
       faultType: c.faultType,
       occurredAt: new Date(deadlineMs).toISOString(),
-      minutesLate: Math.max(1, Math.floor((refMs - endMs) / MINUTE_MS)),
+      // Without a check-in the deadline counts, however late the verdict is.
+      minutesLate: checkin
+        ? Math.max(1, Math.floor((Date.parse(checkin) - endMs) / MINUTE_MS))
+        : c.graceMinutes + 1,
       weight: c.weight,
       checkinWindow: {
         from: new Date(startMs).toISOString(),

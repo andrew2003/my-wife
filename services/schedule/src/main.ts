@@ -8,7 +8,7 @@ import { createDrizzleTimetableRows } from "./drizzle-timetable";
 import { createDrizzleUptimeBackend } from "./drizzle-uptime";
 import { migrate } from "./migrate";
 import { runOnboardingConsumer } from "./onboarding-consumer";
-import { runReplyConsumer } from "./reply-consumer";
+import { createReplyDrainCheck, startReplyConsumer } from "./reply-consumer";
 import { startScheduledJobs } from "./scheduler";
 import { createSettingsReader } from "./settings";
 import { HEARTBEAT_MS, startUptime } from "./uptime";
@@ -30,6 +30,8 @@ const app = await createApp(config, {
   ...createDrizzleTimetableRows(database.db),
   // Check-ins are durable; only a window seen open at `commit` is judged.
   checkinsHeldSince: new Date(0),
+  // No meal is missed while a tap may still be on its way.
+  repliesDrained: createReplyDrainCheck(nats, config.natsSubjectPrefix),
   // Nothing is blamed on a time when we were not running.
   outages: uptime.outages,
   observeStall: uptime.observe,
@@ -55,7 +57,8 @@ void runPhotoGradedConsumer({
   handler: app.onPhotoGraded,
   log: app.log,
 });
-void runReplyConsumer({
+// Before the jobs: they ask it what is still waiting.
+const replies = await startReplyConsumer({
   nats,
   prefix: config.natsSubjectPrefix,
   handler: app.onReplyReceived,
@@ -74,6 +77,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     stopScheduledJobs();
     clearInterval(heartbeat);
     void beat()
+      .then(() => replies.stop())
       .then(() => app.close())
       .then(() => nats.drain())
       .then(() => database.close());

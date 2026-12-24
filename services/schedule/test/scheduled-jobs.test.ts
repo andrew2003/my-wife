@@ -289,7 +289,7 @@ describe("missed check-ins when check-ins are held in memory", () => {
     ctx.start();
     // Tuesday before lunch, then past the lunch window and its grace.
     await tickAt("2026-12-22T04:58:00Z");
-    await tickAt("2026-12-22T06:09:00Z");
+    await tickAt("2026-12-22T06:10:00Z");
     expect(lunch(ctx)).toBe(1);
     expect(missed(ctx).every((e) => e.id.endsWith("2026-12-22"))).toBe(true);
   });
