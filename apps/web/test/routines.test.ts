@@ -12,6 +12,7 @@ import {
   addRequest,
   cancelLevelChange,
   changeLevel,
+  checkinMethodsFor,
   createRoutine,
   deleteRoutine,
   editDraftOf,
@@ -253,6 +254,62 @@ describe("routines screen: cards", () => {
     const html = card(render({ ui: { errorId: "wake" } }), "wake");
     expect(html).toContain('role="alert"');
     expect(html).toContain(en["routines.error.save"]);
+  });
+});
+
+describe("check-in methods of the edit panel", () => {
+  const lunch = routine({ id: "lunch", kind: "meal" });
+  const staleWake = routine({
+    commit: { method: "web_activity", graceMinutes: 15, faultWeight: 1 },
+  });
+  const panel = (r: RoutineView, locale: "en" | "vi") =>
+    card(
+      render(
+        { data: data({ routines: [r] }), ui: { editId: r.id, editDraft: editDraftOf(r, "Name") } },
+        locale,
+      ),
+      r.id,
+    );
+  const offered = (html: string) => [...html.matchAll(/<option value="(\w+)"[^>]*>([^<]*)</g)];
+
+  it.each([
+    ["wake", routine(), ["button", "photo_challenge"]],
+    ["sleep", sleep, ["button", "photo_challenge", "web_activity"]],
+    ["lunch", lunch, ["button", "photo_challenge", "web_activity"]],
+    ["c_gym", gym, ["button", "photo_challenge", "web_activity"]],
+  ] as const)("offers the accepted methods of %s in artboard order", (id, r, methods) => {
+    expect(checkinMethodsFor(id)).toEqual(methods);
+    for (const [locale, messages] of [
+      ["en", en],
+      ["vi", vi],
+    ] as const) {
+      const options = offered(panel(r, locale));
+      expect(options.map((o) => o[1])).toEqual(methods);
+      expect(options.map((o) => o[2])).toEqual(
+        methods.map((m) => messages[`routines.method.${m}`].replaceAll('"', "&quot;")),
+      );
+    }
+  });
+
+  it("shows the photo method for a stored web activity on wake-up", () => {
+    expect(editDraftOf(staleWake, "Wake up").method).toBe("photo_challenge");
+    expect(panel(staleWake, "en")).toMatch(/<option value="photo_challenge" selected=""/);
+  });
+
+  it("repairs the stored method on save", () => {
+    const draft = editDraftOf(staleWake, "Wake up");
+    expect(editRequest(staleWake, "Wake up", draft)).toEqual({
+      commit: { method: "photo_challenge" },
+    });
+  });
+
+  it("changes nothing for an untouched valid wake-up", () => {
+    const valid = routine();
+    expect(editRequest(valid, "Wake up", editDraftOf(valid, "Wake up"))).toEqual({});
+  });
+
+  it("keeps a stored web activity on other routines", () => {
+    expect(editDraftOf(sleep, "Go to bed").method).toBe("web_activity");
   });
 });
 
