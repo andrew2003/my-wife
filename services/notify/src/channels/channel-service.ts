@@ -65,6 +65,8 @@ export interface PublishedEvent {
 /** Image bytes handed to the caller; notify never stores them. */
 export interface PhotoHandoff extends ChatContext {
   bytes: Uint8Array;
+  /** The download was given up at the size cap, so `bytes` is empty. */
+  tooLarge?: boolean;
   challengeId: string | null;
   /** Channel send time (UTC ISO): the hard fact the wake time is built on. */
   sentAt: string;

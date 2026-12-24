@@ -2,6 +2,7 @@ import { fetchWithPolicy } from "@my-wife/service-kit";
 import type { InboundReply, Question, SendResult } from "@my-wife/contracts";
 import type { MenuChannel } from "../commands/menu";
 import { renderMessage } from "../i18n";
+import { readPhoto } from "./photo-download";
 import { telegramSentAt } from "./channel-time";
 
 export interface TelegramChannelOptions {
@@ -139,7 +140,7 @@ export function createTelegramChannel(opts: TelegramChannelOptions): MenuChannel
         { idempotent: true },
       );
       if (!res.ok) throw new Error(`telegram file download failed with HTTP ${res.status}`);
-      return new Uint8Array(await res.arrayBuffer());
+      return readPhoto(res);
     },
     /** `userToken` is the six-digit code shown on the screen; the user sends it to their bot. */
     async link(userToken, raw: TelegramJson) {
