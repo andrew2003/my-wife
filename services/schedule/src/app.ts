@@ -141,7 +141,7 @@ import {
   type WakeDeps,
   type WakeStore,
 } from "./wake";
-import { answerMealCheckin } from "./meal-checkin-reply";
+import { answerMealCheckin, type CheckinReply } from "./meal-checkin-reply";
 import { pressWakeButton } from "./wake-button";
 import type { DayTemplateMinutes } from "./day-template";
 import { createOnboardingHandler } from "./onboarding";
@@ -1334,17 +1334,28 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return saved({ ...reminders, failed: [...new Set([...reminders.failed, ...missed.failed])] });
     });
   app.decorate("runRoutineJob", runRoutines);
+  /** Answers whose check-in is not saved yet, by question: the redelivery sends them. */
+  const unsentReplies = new Map<string, CheckinReply>();
   app.decorate("onReplyReceived", async (event: EventEnvelope) => {
-    const reply = await routineQueue(() =>
+    // The subject carries the replies of every service; only a check-in is ours to save.
+    if (event.type !== "notify.reply_received") return;
+    const { userId } = event;
+    const { sourceService, kind, questionId } = (event as EventEnvelope<"notify.reply_received">)
+      .payload;
+    if (!userId || sourceService !== "schedule" || kind !== "routine_checkin") return;
+    const answer = await routineQueue(() =>
       answerMealCheckin(routineDeps, jobRoutineDeps, event, now()),
     );
+    if (answer) unsentReplies.set(questionId, answer);
     // The event is acknowledged only once its check-in is durable, also on a redelivery.
-    if (event.userId) await deps.factPersistence?.flush(event.userId);
-    if (!reply || !event.userId) return;
-    // Sent once the queue is free: a slow chat send must not stall check-in jobs or taps (#1716).
+    await deps.factPersistence?.flush(userId);
+    const reply = unsentReplies.get(questionId);
+    if (!reply) return;
+    unsentReplies.delete(questionId);
+    // Not awaited: a slow chat send must not stall check-in jobs or the taps behind (#1716).
     // The check-in is saved whether or not the answer gets through.
-    await deps
-      .sendCheckinReply?.(event.userId, reply.id, reply.message)
+    void deps
+      .sendCheckinReply?.(userId, reply.id, reply.message)
       .catch((err: unknown) => app.log.warn({ err }, "could not answer a check-in button"));
   });
   app.post("/jobs/routines", async () => ({ ok: true, data: await runRoutines(now()) }));

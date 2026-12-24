@@ -124,3 +124,130 @@ describe("the drain check", () => {
     }
   });
 });
+
+/** Just enough of JetStream for the consumer, so its behaviour is checked without a server. */
+function fakeBus(prefix: string) {
+  const stored: Array<{ seq: number; data: string; deliveries: number }> = [];
+  const streams = new Map<string, string[]>();
+  const consumers: Array<{ stream: string; filter_subject?: string }> = [];
+  const dead: Array<{ subject: string; data: string }> = [];
+  const log: string[] = [];
+  const queue: Array<(typeof stored)[number]> = [];
+  let wake: (() => void) | undefined;
+  let closed = false;
+  const push = (item: (typeof stored)[number]) => {
+    queue.push(item);
+    wake?.();
+  };
+  const message = (item: (typeof stored)[number]) => ({
+    subject: subject(prefix, "notify.reply_received"),
+    data: new TextEncoder().encode(item.data),
+    string: () => item.data,
+    info: { deliveryCount: ++item.deliveries, streamSequence: item.seq },
+    ack: () => void log.push(`ack ${item.seq}`),
+    nak: () => {
+      log.push(`nak ${item.seq}`);
+      push(item);
+    },
+    working: () => {},
+  });
+  const consume = async () => ({
+    close: async () => {
+      closed = true;
+      wake?.();
+    },
+    async *[Symbol.asyncIterator]() {
+      while (!closed) {
+        const next = queue.shift();
+        if (next) yield message(next);
+        else await new Promise<void>((resolve) => (wake = resolve));
+      }
+    },
+  });
+  const nats = {
+    jetstreamManager: async () => ({
+      streams: {
+        add: async (c: { name: string; subjects: string[] }) =>
+          void streams.set(c.name, c.subjects),
+      },
+      consumers: {
+        add: async (stream: string, c: { filter_subject?: string }) =>
+          void consumers.push({ stream, ...c }),
+      },
+    }),
+    jetstream: () => ({
+      consumers: { get: async () => ({ consume }) },
+      publish: async (to: string, data: Uint8Array) =>
+        void dead.push({ subject: to, data: new TextDecoder().decode(data) }),
+    }),
+  } as unknown as Parameters<typeof startReplyConsumer>[0]["nats"];
+  const store = (data: string) => {
+    const item = { seq: stored.length + 1, data, deliveries: 0 };
+    stored.push(item);
+    push(item);
+  };
+  return { nats, store, streams, consumers, dead, log };
+}
+
+describe("the reply consumer on a stand-in bus", () => {
+  const stops: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    for (const stop of stops.splice(0)) await stop();
+  });
+
+  async function start(
+    b: ReturnType<typeof fakeBus>,
+    handler: (e: EventEnvelope) => Promise<void>,
+    prefix = "p",
+  ) {
+    const consumer = await startReplyConsumer({ nats: b.nats, prefix, handler, log, policy });
+    stops.push(() => consumer.stop());
+  }
+
+  it("keeps and reads the replies under the prefix", async () => {
+    const b = fakeBus("p");
+    await start(b, async () => {});
+    const stream = jetstreamName("NOTIFY_REPLIES", "p");
+    expect(b.streams.get(stream)).toEqual(["p.notify.reply_received"]);
+    expect(b.streams.get(jetstreamName("SCHEDULE_REPLIES_DEAD", "p"))).toEqual([
+      "p.dead.schedule.>",
+    ]);
+    expect(b.consumers).toMatchObject([{ stream, filter_subject: "p.notify.reply_received" }]);
+  });
+
+  it("delivers a reply stored before it started, and acknowledges only after success", async () => {
+    const b = fakeBus("p");
+    b.store(reply("r1"));
+    let finish = () => {};
+    const handler = vi.fn((_e: EventEnvelope) => new Promise<void>((r) => (finish = r)));
+    await start(b, handler);
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    expect(handler.mock.calls[0]![0].id).toBe("r1");
+    expect(b.log).toEqual([]);
+    finish();
+    await vi.waitFor(() => expect(b.log).toEqual(["ack 1"]));
+  });
+
+  it("asks for a failed tap again before acknowledging it", async () => {
+    const b = fakeBus("p");
+    const handler = vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValue(undefined);
+    await start(b, handler);
+    b.store(reply("r1"));
+    await vi.waitFor(() => expect(b.log).toEqual(["nak 1", "ack 1"]));
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(b.dead).toEqual([]);
+  });
+
+  it.each([
+    ["not JSON", "not json"],
+    ["not a reply event", JSON.stringify({ type: "notify.reply_received" })],
+  ])("sets aside a message that is %s without handling it", async (_name, body) => {
+    const b = fakeBus("p");
+    const handler = vi.fn(async (_e: EventEnvelope) => {});
+    await start(b, handler);
+    b.store(body);
+    await vi.waitFor(() => expect(b.log).toEqual(["ack 1"]));
+    expect(b.dead).toEqual([{ subject: "p.dead.schedule.reply", data: body }]);
+    expect(handler).not.toHaveBeenCalled();
+  });
+});

@@ -46,9 +46,10 @@ describe("a slow chat send after a check-in button", () => {
       },
     } as EventEnvelope);
     await app.runRoutineJob(new Date("2026-11-23T04:32:00.000Z"));
+    // Nor the acknowledgement of the reply, which would hold the taps behind it.
+    await reply;
     expect(sending).toBe(true);
     release();
-    await reply;
     await app.close();
   });
 });

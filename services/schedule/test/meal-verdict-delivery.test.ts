@@ -66,7 +66,24 @@ async function setup(deps: Partial<ScheduleDeps> = {}) {
     } as EventEnvelope);
   };
   const faults = () => events.filter((e) => e.type === "routine.late_detected");
-  return { tick, press, faults };
+  /** A reply to a question of another service, as the same subject carries it. */
+  const foreignReply = () =>
+    app.onReplyReceived({
+      id: "reply-2",
+      type: "notify.reply_received",
+      occurredAt: day("06:00:00"),
+      userId: "u1",
+      schemaVersion: 1,
+      payload: {
+        questionId: "q-budget",
+        sourceService: "budget",
+        kind: "budget_category",
+        value: "food",
+        answeredAt: day("06:00:00"),
+        via: "chat",
+      },
+    } as EventEnvelope);
+  return { tick, press, faults, foreignReply };
 }
 
 describe("the verdict of a committed meal", () => {
@@ -135,21 +152,38 @@ describe("the verdict of a committed meal", () => {
 });
 
 describe("a tap is not acknowledged before its check-in is durable", () => {
-  it("fails while the check-in cannot be saved, also when delivered again", async () => {
-    let down = false;
+  async function failingStore() {
+    const state = { down: false };
+    const sent: string[] = [];
     const t = await setup({
       factPersistence: {
         load: async () => undefined,
         flush: async () => {
-          if (down) throw new Error("schedule.routines_save_failed");
+          if (state.down) throw new Error("schedule.routines_save_failed");
         },
         flushAll: async () => [],
       },
+      sendCheckinReply: async (_userId, id) => void sent.push(id),
     });
-    down = true;
+    return { ...t, state, sent };
+  }
+
+  it("fails while the check-in cannot be saved, also when delivered again", async () => {
+    const t = await failingStore();
+    t.state.down = true;
     await expect(t.press("06:00:00")).rejects.toThrow();
     await expect(t.press("06:00:00")).rejects.toThrow();
-    down = false;
+    expect(t.sent).toEqual([]);
+    t.state.down = false;
     await expect(t.press("06:00:00")).resolves.toBeUndefined();
+    // The answer the failed save held back is sent, once.
+    await t.press("06:00:00");
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it("does not depend on saving for a reply of another service", async () => {
+    const t = await failingStore();
+    t.state.down = true;
+    await expect(t.foreignReply()).resolves.toBeUndefined();
   });
 });
