@@ -128,7 +128,7 @@ export type DetachGrading = (grading: Promise<MessageRef | undefined>) => boolea
  * With `detach`, the handler returns once schedule holds the accepted photo and leaves the grading
  * to the caller (#1687). Schedule blames nothing on a photo it holds without a grade, so stopping
  * the process before the grade cannot make a fault. The turn lasts until the grade is in, so the
- * next photo of the challenge is not acknowledged before that.
+ * next photo of the challenge is handed over only after it, in the order the two were sent.
  *
  * An oversize photo is released like a lost one, but the returned message says that the same file
  * will fail again.

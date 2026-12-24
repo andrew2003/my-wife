@@ -229,7 +229,7 @@ describe("a wake photo that takes long to grade", () => {
     let acked = false;
     const second = sendPhoto().then(() => (acked = true));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    // Not acknowledged, so the platform keeps it if we stop now.
+    // It waits its turn: neither acknowledged nor handed to schedule before the first grade.
     expect(acked).toBe(false);
     expect(log).toEqual(["schedule c1", "grade c1"]);
     grades[0]!.done();
