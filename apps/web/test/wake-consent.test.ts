@@ -534,6 +534,20 @@ describe("Done of the edit panel when a committed wake-up switches to the photo 
     expect(t.ui()).toMatchObject({ editConsent: { errorKey: null }, errorId: null });
   });
 
+  it("names an unjudged method, and a later bad input gets the plain save error", async () => {
+    const t = setupEdit({ put: [() => refused(400, "schedule.method_not_allowed")] });
+    await t.ask();
+    expect(t.ui()).toMatchObject({
+      editId: "wake",
+      editConsent: null,
+      errorId: "wake",
+      errorKey: "routines.error.method_not_allowed",
+      busy: false,
+    });
+    await t.done(photoDraft({ grace: "x" }));
+    expect(t.ui()).toMatchObject({ errorId: "wake", errorKey: null });
+  });
+
   it.each([
     ["503", () => refused(503, "schedule.consent_unavailable")],
     ["another 409", () => refused(409, "schedule.level_conflict")],
