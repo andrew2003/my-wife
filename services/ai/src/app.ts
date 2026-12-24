@@ -113,6 +113,7 @@ import {
   InMemoryFailedPhotoStore,
   WakeError,
   WakeService,
+  wakePhotoUploadGuard,
   type ChallengeStore,
   type FailedPhotoStore,
   type VisionModel,
@@ -133,8 +134,6 @@ declare module "fastify" {
     meterProvider: (provider: LlmProvider) => LlmProvider;
   }
 }
-/** Largest accepted photo request body (base64 text), 10 MiB. */
-const WAKE_PHOTO_BODY_LIMIT = 10 * 1024 * 1024;
 /**
  * Transport guard for one evidence file as base64 text. `rules` enforces `evidence.max_file_mb`;
  * this only has to be above what it lets through.
@@ -614,17 +613,20 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   // The body holds a photo: it is never logged, stored or echoed.
   app.post<{ Params: { id: string } }>(
     "/wake/challenges/:id/photo",
-    { bodyLimit: WAKE_PHOTO_BODY_LIMIT },
+    wakePhotoUploadGuard(),
     async (req, reply) => {
-      const body = req.body as { imageBase64?: unknown } | null;
+      const body = req.body as { imageBase64?: unknown; sentAt?: unknown } | null;
       if (typeof body?.imageBase64 !== "string")
         return reply.code(400).send({ ok: false, error: "invalid_request" });
+      // The platform time of the chat message, from notify; the gateway keeps browsers off /ai/wake.
+      const sentAt = IsoDateTimeSchema.safeParse(body.sentAt);
       try {
         const outcome = await wake.submitPhoto(
           userOf(req.headers["x-user-id"]),
           req.params.id,
           Buffer.from(body.imageBase64, "base64"),
           now(),
+          sentAt.success ? new Date(sentAt.data) : undefined,
         );
         const hint = (
           { retake: "ai.wake.retake", button_check_in: "ai.wake.button_check_in" } as Record<
