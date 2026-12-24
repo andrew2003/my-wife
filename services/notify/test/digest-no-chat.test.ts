@@ -39,7 +39,7 @@ async function setup(telegram?: boolean | "refused", discord?: boolean | "refuse
   const app = createApp(config, {
     inbox,
     ...(telegram === undefined ? {} : { telegramBots: bot(telegram) }),
-    ...(discord === undefined ? {} : { discordBots: bot(discord) as DiscordBotService }),
+    ...(discord === undefined ? {} : { discordBots: bot(discord) as unknown as DiscordBotService }),
   });
   await app.ready();
   const service = createActionItemService({
