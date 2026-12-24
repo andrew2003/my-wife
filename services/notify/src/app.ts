@@ -666,8 +666,11 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
           reply.sentAt,
           context,
         );
-        const at = (deps.now ?? (() => new Date()))();
-        if (!answered && isClosedCheckin(await questionStore.get(reply.questionId), userId, at)) {
+        const tappedAt = new Date(reply.sentAt);
+        if (
+          !answered &&
+          isClosedCheckin(await questionStore.get(reply.questionId), userId, tappedAt)
+        ) {
           await sendChatText(userId, bots, "routine.checkin_closed").catch((err: unknown) =>
             app.log.warn({ err }, "could not answer a late check-in"),
           );

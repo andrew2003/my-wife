@@ -11,6 +11,7 @@ import {
   type QuestionState,
 } from "@my-wife/contracts";
 import type { PublishedEvent } from "../channels/channel-service";
+import { isCheckinQuestion } from "./routine-checkin";
 
 export interface StoredQuestion {
   userId: string;
@@ -175,7 +176,10 @@ export class QuestionService {
     return count;
   }
 
-  /** Records a reply. Returns true only for the reply that answered the question. */
+  /**
+   * Records a reply. Returns true only for the reply that answered the question. A check-in button
+   * counts by the time of the tap, also when the expiry sweep ran before it was processed.
+   */
   async answer(
     userId: string,
     questionId: string,
@@ -188,8 +192,12 @@ export class QuestionService {
     if (!record || record.userId !== userId) return false;
     const { question } = record;
     if (!question.options.some((o) => o.value === value)) return false;
-    if (this.deps.clock.now().getTime() >= Date.parse(question.expiresAt)) return false;
-    if (!(await this.deps.store.transition(questionId, OPEN_STATES, "answered"))) return false;
+    const byTap = isCheckinQuestion(question);
+    const now = this.deps.clock.now().getTime();
+    const at = byTap ? Math.min(Date.parse(answeredAt), now) : now;
+    if (at >= Date.parse(question.expiresAt)) return false;
+    const from: QuestionState[] = byTap ? [...OPEN_STATES, "expired"] : OPEN_STATES;
+    if (!(await this.deps.store.transition(questionId, from, "answered"))) return false;
     try {
       await this.deps.publish({
         name: "notify.reply_received",

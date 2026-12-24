@@ -28,13 +28,13 @@ export function checkinMessage(message: OutboundMessage, locale: Locale) {
 export function isClosedCheckin(
   record: StoredQuestion | undefined,
   userId: string,
-  now: Date,
+  tappedAt: Date,
 ): boolean {
   return (
     !!record &&
     record.userId === userId &&
     isCheckinQuestion(record.question) &&
     record.question.state !== "answered" &&
-    now.getTime() >= Date.parse(record.question.expiresAt)
+    tappedAt.getTime() >= Date.parse(record.question.expiresAt)
   );
 }
