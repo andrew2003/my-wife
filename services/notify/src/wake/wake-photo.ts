@@ -23,6 +23,8 @@ export interface ScheduleWakePort {
   ): Promise<void | { released: boolean }>;
   /** ai will not check the photo for a reason of the user: it is not an accepted check-in. */
   reportRefusal(userId: string, challengeId: string, reason: ScheduleRefusal): Promise<void>;
+  /** True while schedule holds a photo of this challenge that has no grade yet. */
+  holdsPhoto?(userId: string, challengeId: string): Promise<boolean>;
 }
 
 /** What ai does next; `button_check_in` means it takes no further photo of this challenge. */
@@ -101,6 +103,18 @@ const BUSY_RETRY_MS = [2_000, 5_000];
 /** Waits between the attempts to tell schedule about a photo (transport, not a setting). */
 const REPORT_RETRY_MS = [5_000, 30_000, 120_000, 600_000];
 
+/**
+ * Waits between the looks at schedule for a grade ai gave and schedule has not applied yet
+ * (transport, not a setting). The grade comes over the bus, normally within the first wait.
+ */
+const GRADE_APPLY_WAITS_MS = [100, 250, 500, 1_000, 2_000, 4_000];
+
+/** How long a grade is remembered for a next photo of its challenge (a memory bound). */
+const GRADE_MEMORY_MS = 600_000;
+
+/** How long one look at schedule may take. */
+const LOOK_WAIT_MS = 2_000;
+
 /** A photo schedule has to hear of: one we lost, or with `refusal` one ai will not check. */
 interface PendingReport {
   userId: string;
@@ -130,6 +144,10 @@ export type DetachGrading = (grading: Promise<MessageRef | undefined>) => boolea
  * the process before the grade cannot make a fault. The turn lasts until the grade is in, so the
  * next photo of the challenge is handed over only after it, in the order the two were sent.
  *
+ * ai answers before schedule has the grade from the bus, and schedule refuses a photo while it
+ * holds one without a grade. So a next photo first waits, for a bounded time, until schedule has
+ * applied it (#1689); after that schedule answers for itself.
+ *
  * An oversize photo is released like a lost one, but the returned message says that the same file
  * will fail again.
  *
@@ -155,6 +173,31 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
       });
     turns.set(challengeId, done);
     return result;
+  };
+
+  /** Challenges ai graded and schedule was not yet seen to apply. In memory only. */
+  const graded = new Map<string, NodeJS.Timeout>();
+  const gradeSeen = (challengeId: string): void => {
+    clearTimeout(graded.get(challengeId));
+    graded.delete(challengeId);
+  };
+  const gradeGiven = (challengeId: string): void => {
+    gradeSeen(challengeId);
+    const timer = setTimeout(() => graded.delete(challengeId), GRADE_MEMORY_MS);
+    timer.unref();
+    graded.set(challengeId, timer);
+  };
+
+  const gradeApplied = async (userId: string, challengeId: string): Promise<void> => {
+    if (!graded.has(challengeId)) return;
+    for (let attempt = 0; ; attempt++) {
+      // A failed look tells nothing, so it counts as not applied yet.
+      const held = await deps.schedule.holdsPhoto?.(userId, challengeId).catch(() => true);
+      if (!held) return gradeSeen(challengeId);
+      const wait = GRADE_APPLY_WAITS_MS[attempt];
+      if (wait === undefined) return;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   };
 
   const forget = (challengeId: string): PendingReport | undefined => {
@@ -222,6 +265,7 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
     if (earlier && (await report(challengeId, earlier, earlier.sentAt)) === "unreachable") {
       throw new Error("schedule does not know of an earlier photo yet");
     }
+    await gradeApplied(userId, challengeId);
     let verdict: { accepted: boolean; challengeKey: string } | null;
     try {
       verdict = await deps.schedule.reportPhoto(userId, challengeId, sentAt);
@@ -255,6 +299,7 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
       grading();
       // The answer to a graded photo, the unclear limit included, is schedule's to give.
       await deps.ai.gradePhoto(userId, request);
+      gradeGiven(challengeId);
     } catch (error) {
       // Not a failure of ours: releasing it would excuse the morning.
       if (error instanceof AiRefusedError) {
@@ -316,6 +361,24 @@ async function postJson(
   return res.json();
 }
 
+/** Today's wake challenge of the user, as schedule holds it. */
+async function readWake(
+  scheduleUrl: string,
+  userId: string,
+  policy: FetchPolicy,
+): Promise<{ challengeId: string; state: string } | null> {
+  const res = await fetchWithPolicy(
+    `${scheduleUrl}/wake/today`,
+    { headers: { "x-user-id": userId } },
+    policy,
+  );
+  if (!res.ok) throw new Error(`schedule gave no wake challenge: ${res.status}`);
+  const { data } = (await res.json()) as {
+    data: { wake: { challengeId: string; state: string } | null };
+  };
+  return data.wake;
+}
+
 /**
  * Longer than ai may take (its consent check and the model call), so a photo is never released
  * while its grade is still on the way.
@@ -366,6 +429,10 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
       reportRefusal: async (userId, challengeId, reason) => {
         const url = `${urls.schedule}/wake/photos/refused`;
         await postJson(url, userId, { challengeId, reason }, { idempotent: true });
+      },
+      holdsPhoto: async (userId, challengeId) => {
+        const wake = await readWake(urls.schedule, userId, { timeoutMs: LOOK_WAIT_MS });
+        return wake?.challengeId === challengeId && wake.state === "received";
       },
     },
     ai: {
@@ -457,15 +524,7 @@ export function createDeployedWakeLookup(urls: {
   scheduleUrl: () => string;
 }): (userId: string) => Promise<string | null> {
   return async (userId) => {
-    const res = await fetchWithPolicy(
-      `${urls.scheduleUrl()}/wake/today`,
-      { headers: { "x-user-id": userId } },
-      { idempotent: true },
-    );
-    if (!res.ok) throw new Error(`schedule gave no wake challenge: ${res.status}`);
-    const { data } = (await res.json()) as {
-      data: { wake: { challengeId: string; state: string } | null };
-    };
-    return data.wake && data.wake.state !== "graded" ? data.wake.challengeId : null;
+    const wake = await readWake(urls.scheduleUrl(), userId, { idempotent: true });
+    return wake && wake.state !== "graded" ? wake.challengeId : null;
   };
 }
