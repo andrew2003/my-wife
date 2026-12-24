@@ -715,6 +715,27 @@ export async function releaseWakePhoto(
 export type WakeRefusal = "consent_required" | "key_unusable" | "limit_reached";
 
 /**
+ * The photo held from `sentAt` is too large to grade. It is dropped and nothing is excused, so the
+ * deadline runs as if it never came (Q-0045). A report that names another photo changes nothing.
+ */
+export function dropOversizeWakePhoto(
+  deps: WakeDeps,
+  userId: string,
+  challengeId: string,
+  sentAt: Date,
+): { ok: true; recorded: boolean } | { ok: false; error: "not_found" } {
+  const c = deps.store.get(challengeId);
+  if (!c || c.userId !== userId) return { ok: false, error: "not_found" };
+  if (c.state !== "received" || Date.parse(c.receivedAt as string) !== sentAt.getTime()) {
+    return { ok: true, recorded: false };
+  }
+  c.state = "sent";
+  c.receivedAt = null;
+  deps.store.put(c);
+  return { ok: true, recorded: true };
+}
+
+/**
  * ai will not check the photo; notify tells why. A refused consent or an unusable key is the
  * user's to fix: nothing is excused and the challenge waits. The retry limit of ai closes the
  * challenge; for a photo sent in time the button takes over, and where it cannot the morning is
