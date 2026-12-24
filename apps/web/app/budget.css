@@ -936,6 +936,15 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.budget-pen-consent {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--mw-color-line);
+  border-radius: 16px;
+  background: var(--mw-color-surface);
+}
 .budget-pen-row {
   display: flex;
   flex-wrap: wrap;
