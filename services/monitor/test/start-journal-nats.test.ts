@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { connectNats, jetstreamName } from "@my-wife/service-kit";
+import { connectNats, jetstreamName, subject } from "@my-wife/service-kit";
 import { createStartJournal } from "../src/start-journal";
 
 const url = process.env.NATS_URL;
@@ -33,5 +33,32 @@ describe.skipIf(!url)("session start journal (NATS JetStream)", () => {
     await next.remove(a);
     await next.remove(c);
     expect(await next.read()).toEqual([]);
+  });
+
+  it("reports, removes and skips an entry it cannot read", async () => {
+    const skipped: number[] = [];
+    const journal = await createStartJournal(nats, prefix, (id) => skipped.push(id));
+    const publish = async (text: string) =>
+      (await nats.jetstream().publish(subject(prefix, "journal.monitor.start"), text)).seq;
+    const good = { writer: "w1", userId: "u1", sessionId: "s1" };
+    const bad = [
+      "{not json",
+      "null",
+      "[]",
+      JSON.stringify({ writer: "w1", sessionId: "s1" }),
+      JSON.stringify({ ...good, startedAt: "yesterday" }),
+      JSON.stringify({ ...good, heartbeats: "yes" }),
+    ];
+    const badIds: number[] = [];
+    for (const text of bad) badIds.push(await publish(text));
+    const last = { ...good, startedAt: "2026-12-23T02:00:00.000Z", heartbeats: true };
+    const id = await journal.append(last);
+    expect(await journal.read()).toEqual([{ id, entry: last }]);
+    expect(skipped).toEqual(badIds);
+    // Removed, so a later process does not meet them again.
+    skipped.length = 0;
+    expect(await journal.read()).toEqual([{ id, entry: last }]);
+    expect(skipped).toEqual([]);
+    await journal.remove(id);
   });
 });

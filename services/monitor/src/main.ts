@@ -27,7 +27,9 @@ const signals = createDurableSignalStore(createDrizzleSignalBackend(database.db)
 const starts = createDurableStartStore(
   createDrizzleStartBackend(database.db),
   () => app.log.warn("monitor.start_storage_failed: will try again"),
-  await createStartJournal(nats, prefix),
+  await createStartJournal(nats, prefix, (entry) =>
+    app.log.warn({ entry }, "monitor.start_journal_entry_unreadable: skipped"),
+  ),
 );
 const ticketStores = createDurableTicketStores(
   createDrizzleTicketBackend(database.db),
