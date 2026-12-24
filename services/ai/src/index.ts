@@ -9,3 +9,4 @@ export type { LlmProvider } from "./llm";
 export { ModelListError } from "./keys";
 export { InMemoryMemoryStore } from "./memory";
 export type { MemoryStore } from "./memory";
+export { loadSummaryJobConfig, startSummaryJob } from "./conversation";

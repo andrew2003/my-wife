@@ -3,6 +3,7 @@ import type { AppConfig } from "@my-wife/config";
 import { EVENT_SCHEMA_VERSION } from "@my-wife/contracts";
 import { subject } from "@my-wife/service-kit";
 import { createApp, type AiDeps } from "./app";
+import { loadSummaryJobConfig, startSummaryJob } from "./conversation";
 import { pickFallbackModel } from "./keys";
 import { createEvidenceConsentReader } from "./evidence";
 import { createKeyedProvider, createProvider, type LlmProvider } from "./llm";
@@ -20,6 +21,8 @@ export type DeployedDeps = Omit<AiDeps, "nats"> & {
   identityUrl: string;
   fetchFn?: typeof fetch;
   sweepIntervalMs?: number;
+  /** How often conversations are summarised; `AI_SUMMARY_JOB_MINUTES` by default. */
+  summaryIntervalMs?: number;
 };
 
 /**
@@ -35,11 +38,17 @@ export function createTemplateReadProvider(
 
 /**
  * The app of the container entry point: `createApp` with the user's own model for chat and wake
- * photos, plus what keeps wake photos and evidence files private: the real consent checks and the
+ * photos, the timer of the conversation summary job, plus what keeps wake photos and evidence files private: the real consent checks and the
  * deletion of wake photos on events and on time. Everything stops with `app.close()`.
  */
 export async function createDeployedApp(config: AppConfig, deps: DeployedDeps) {
-  const { identityUrl, fetchFn, sweepIntervalMs = SWEEP_INTERVAL_MS, ...rest } = deps;
+  const {
+    identityUrl,
+    fetchFn,
+    sweepIntervalMs = SWEEP_INTERVAL_MS,
+    summaryIntervalMs = loadSummaryJobConfig().intervalMs,
+    ...rest
+  } = deps;
   const vision = {
     resolveKey: (userId: string) => app.llmKeys.resolve(userId, "primary"),
     listModels: async (userId: string) => (await app.llmKeys.models(userId)).models,
@@ -107,5 +116,10 @@ export async function createDeployedApp(config: AppConfig, deps: DeployedDeps) {
     log: app.log,
   });
   app.addHook("onClose", async () => privacy.stop());
+  const summaryJob = startSummaryJob(app.runSummaries, {
+    intervalMs: summaryIntervalMs,
+    warn: (fields, message) => app.log.warn(fields, message),
+  });
+  app.addHook("onClose", async () => summaryJob.stop());
   return app;
 }

@@ -42,7 +42,7 @@ import {
   seedDemoCalendar,
   seedDemoSheetsLink,
 } from "@my-wife/sync";
-import { InMemoryMemoryStore } from "@my-wife/ai";
+import { InMemoryMemoryStore, loadSummaryJobConfig, startSummaryJob } from "@my-wife/ai";
 import { aiDemoOptions } from "./ai-options";
 import { seedDemoMemories } from "./demo-memories";
 import { createDemoSleepStore, seedDemoRoutineCards, seedDemoRoutineFacts } from "./demo-routines";
@@ -326,6 +326,11 @@ mountBudgetTick(
   60_000,
   (err) => console.error(JSON.stringify({ msg: "cycle close failed", error: String(err) })),
 );
+// As the summary timer of ai's deployed app.
+const summaryJob = startSummaryJob(() => runner.runSummaryJob(), {
+  intervalMs: loadSummaryJobConfig().intervalMs,
+  warn: (fields, message) => console.warn(JSON.stringify({ msg: message, ...fields })),
+});
 // As the digest timer of notify's main.ts; notify reads its own (demo) clock.
 let noticeTimer: ReturnType<typeof setInterval> | undefined;
 mountNoticeTick(
@@ -400,6 +405,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     clearInterval(cycleCloseTimer);
     clearInterval(noticeTimer);
     stopScheduledJobs();
+    summaryJob.stop();
     monitorJobs.stop();
     void Promise.resolve(unknownDeadlines?.stop())
       .then(() => Promise.all([runner.stop(), demoLogin?.stop(), demoFakes?.stop()]))
