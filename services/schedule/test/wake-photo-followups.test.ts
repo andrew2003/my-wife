@@ -181,7 +181,8 @@ describe("an in-time lost photo reported after the button fault (table)", () => 
   const cases: [string, number | null, number, number, number][] = [
     ["no tap, photo in time", null, 18, 2, 1],
     ["a late tap, photo in time", 20, 21, 2, 1],
-    ["photo sent in the last minute of the grace", null, 18, 15.9, 1],
+    // In the grace, but the challenge had closed at minute 3.5: it was never to be checked (#1681).
+    ["photo sent after the challenge closed", null, 18, 15.9, 0],
     ["photo sent after the grace", null, 18, 16, 0],
   ];
   it.each(cases)("%s", async (_name, tap, report, sent, count) => {
@@ -432,5 +433,78 @@ describe("ai keeps refusing although identity shows the consent (#1471)", () => 
     const t = await setup(stubborn);
     for (const minute of [0, 8.5, 17]) await t.job(minute);
     expect(t.faults()).toHaveLength(0);
+  });
+});
+
+describe("which lost photos excuse a closed challenge (#1681, table)", () => {
+  // Each closes the challenge on the photo sent at minute 3 and sends the button.
+  const closers: [string, (t: Flow) => Promise<unknown>][] = [
+    ["the last unclear grade", (t) => t.graded(3.5, "unclear")],
+    ["the retry limit of ai", (t) => t.refused(3.5)],
+  ];
+  // send minute of the lost photo, whether it excuses
+  const photos: [string, number, boolean][] = [
+    ["sent before the closing photo", 2, true],
+    ["sent with the closing photo", 3, true],
+    ["sent while the closing photo was checked", 3.2, false],
+    ["sent after the challenge closed", 5, false],
+    ["sent after the grace", 16, false],
+  ];
+  const table = closers.flatMap(([name, close]) => photos.map((p) => [name, ...p, close] as const));
+  const closedBy = async (close: (t: Flow) => Promise<unknown>) => {
+    const t = await setup({ settings: { "routine.wake_photo_window_minutes": 30 } });
+    await t.job(0);
+    await t.photo(3);
+    await close(t);
+    return t;
+  };
+
+  it.each(table)("closed by %s: a photo %s, reported before the fault", async (...row) => {
+    const [, , sent, excuses, close] = row;
+    const t = await closedBy(close);
+    await t.lost(Math.max(sent, 4) + 0.5, sent);
+    await t.job(17);
+    await t.job(30);
+    expect(t.faults()).toHaveLength(excuses ? 0 : 1);
+    expect(t.withdrawals()).toHaveLength(0);
+    if (!excuses) expect(t.sent.at(-1)).toBe("routine.wake_photo_limit");
+  });
+
+  it.each(table)("closed by %s: a photo %s, reported after the fault", async (...row) => {
+    const [, , sent, excuses, close] = row;
+    const t = await closedBy(close);
+    await t.job(17);
+    await t.lost(18, sent);
+    await t.lost(19, sent);
+    expect(t.faults()).toHaveLength(1);
+    expect(t.withdrawals()).toHaveLength(excuses ? 1 : 0);
+  });
+
+  // The limit is reported for a photo this service never heard of: it closes when we hear of it.
+  const unheard: [string, number, number][] = [
+    ["before", 2, 0],
+    ["after", 5, 1],
+  ];
+  it.each(unheard)("closed with no photo held: one sent %s the close", async (_n, sent, faults) => {
+    const t = await setup({ settings: { "routine.wake_photo_window_minutes": 30 } });
+    await t.job(0);
+    await t.refused(4);
+    await t.lost(6, sent);
+    await t.job(17);
+    expect(t.faults()).toHaveLength(faults);
+  });
+
+  it("drops a resend held on a challenge that an earlier photo closed", async () => {
+    const t = await setup({ settings: { "routine.wake_photo_window_minutes": 30 } });
+    await t.job(0);
+    await t.photo(2);
+    await t.lost(2.5, 2);
+    await t.photo(4);
+    // The grade of the released photo, made before the resend was accepted.
+    await t.graded(3.5, "unclear");
+    await t.lost(5, 4);
+    expect(t.wakeStore.get(CID)).toMatchObject({ state: "sent", receivedAt: null });
+    expect(t.wakeStore.get(CID)!.lostPhotos).toEqual([]);
+    expect(t.sent.at(-1)).toBe("routine.wake_photo_limit_excused");
   });
 });

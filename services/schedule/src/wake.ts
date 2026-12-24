@@ -74,6 +74,11 @@ export interface WakeChallenge {
   refused?: "consent_required" | "key_unusable";
   /** ai takes no further photo of this challenge. */
   closed?: "unclear_limit";
+  /**
+   * Send time of the photo that closed the challenge, or when we heard of the limit with no photo
+   * held. A photo sent later would never have been checked.
+   */
+  closedPhotoAt?: string;
   /** The I-am-up button replaced the photo at the retry limit; it is judged in its place. */
   buttonFallback?: boolean;
 }
@@ -604,9 +609,11 @@ async function judgeUnclear(deps: WakeDeps, c: WakeChallenge, receivedAt: string
   const inTime = isWithinGrace(c.wakeAt, receivedAt, grace);
   const button = closed && inTime && canOfferButton(deps, c, grace);
   const excused = inTime && !button && !c.buttonFallback && (closed || leftMs < MINUTE_MS);
-  const change: Pick<WakeChallenge, "unclearCount" | "closed" | "unclearExcused"> = {
+  const change: Partial<WakeChallenge> = {
     unclearCount,
-    ...(closed ? { closed: "unclear_limit" as const } : {}),
+    ...(closed
+      ? { closed: "unclear_limit" as const, closedPhotoAt: c.closedPhotoAt ?? receivedAt }
+      : {}),
     ...(excused ? { unclearExcused: true } : {}),
   };
   return { change, button, grace };
@@ -644,11 +651,17 @@ async function graceOf(deps: WakeDeps, userId: string): Promise<number> {
   return resolveCommitSettings(await deps.readSettings(userId), "wake").graceMinutes;
 }
 
+/** False for a photo sent after the one that closed the challenge (#1681). */
+function couldBeChecked(c: WakeChallenge, sentAt: string): boolean {
+  return c.closedPhotoAt === undefined || Date.parse(sentAt) <= Date.parse(c.closedPhotoAt);
+}
+
 /**
  * notify could not hand a photo over: the challenge waits for another one. A photo that was inside
  * the grace keeps the morning excused, whenever the next one arrives. `sentAt` names a photo that
  * was never recorded here, because telling us failed. A fault raised before that report is taken
- * back when the photo was in time.
+ * back when the photo was in time. Losing a photo that a closed challenge would never have checked
+ * costs the user nothing, so it excuses nothing.
  */
 export async function releaseWakePhoto(
   deps: WakeDeps,
@@ -666,12 +679,22 @@ export async function releaseWakePhoto(
   const excusedBefore = c.excused === true;
   const proof = reported ?? lostAt;
   // Once a grade stands, no report of a lost photo takes back what it led to.
-  if (c.lateFault && proof && c.state !== "graded" && isWithinGrace(c.wakeAt, proof, grace)) {
+  const counts = proof !== null && couldBeChecked(c, proof);
+  if (c.lateFault && counts && c.state !== "graded" && isWithinGrace(c.wakeAt, proof, grace)) {
     c.excused = true;
     deps.store.put(c);
     await withdrawLateFault(deps, c);
   }
   if (!lostAt) return { ok: true, released: false };
+  if (!couldBeChecked(c, lostAt)) {
+    if (held) {
+      c.state = "sent";
+      c.receivedAt = null;
+      deps.store.put(c);
+    }
+    await deps.sendReply(userId, limitReply(c));
+    return { ok: true, released: held };
+  }
   const inGrace = isWithinGrace(c.wakeAt, lostAt, grace);
   if (inGrace) c.excused = true;
   const gaveExcuse = !excusedBefore && c.excused === true;
@@ -720,6 +743,7 @@ export async function refuseWakePhoto(
       }
     }
     c.closed = "unclear_limit";
+    c.closedPhotoAt ??= c.receivedAt ?? deps.plan.now().toISOString();
   }
   c.state = "sent";
   c.receivedAt = null;
