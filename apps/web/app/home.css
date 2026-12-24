@@ -283,11 +283,13 @@ button.home-row:disabled {
   font-weight: 700;
 }
 .home-next-count {
+  flex-shrink: 0;
   color: var(--mw-color-accent-text);
   font-size: 40px;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 /* Character */

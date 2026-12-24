@@ -117,6 +117,16 @@ describe("HomeView", () => {
     expect(html).toContain(`href="/schedule/focus?taskId=${blocks()[2]!.occurrence.id}"`);
   });
 
+  it("keeps a countdown of an hour or more on one line beside the wrapping text", () => {
+    // 07:35 in the user's zone, 2 hours 55 minutes before the block ends at 10:30.
+    const html = render({ nowMs: NOW_MS - 2 * 60 * 60 * 1000 });
+    expect(html).toContain('<span class="home-next-count">2:55:00</span>');
+    const css = readFileSync(new URL("../app/home.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.home-next-count \{[^}]*white-space: nowrap;/);
+    expect(css).toMatch(/\.home-next-count \{[^}]*flex-shrink: 0;/);
+    expect(css).toMatch(/\.home-next-text \{[^}]*min-width: 0;/);
+  });
+
   it("says when no monitored block is left and hides the focus button", () => {
     const html = render({ day: dayOf([block({ state: "done" })]) });
     at(html, "No blocks left today.");
