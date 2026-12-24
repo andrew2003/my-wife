@@ -39,6 +39,8 @@ export interface WeekFacts {
   sleepStore: SleepStore;
   /** A day whose window overlaps one is never late and does not break the streak. */
   outages?: readonly Outage[];
+  /** Since when check-ins are held: an unchecked day that began earlier is not late. */
+  checkinsHeldSince?: Date;
 }
 
 function dayParts(date: string) {
@@ -49,18 +51,41 @@ function dayParts(date: string) {
   };
 }
 
+/**
+ * True when the routine went to `commit` on that very day, after `closedMs`: the day is then not
+ * held against the user. Earlier days keep what was tracked. `closedMs` is the window end for meals
+ * and custom routines, as no fault follows a window never seen open at `commit`, and the deadline
+ * for the wake button.
+ */
+function raisedAfterWindow(
+  def: RoutineDef,
+  raw: Record<string, unknown>,
+  date: string,
+  closedMs: number,
+): boolean {
+  if (!def.committedSince) return false;
+  const since = Date.parse(def.committedSince);
+  const p = zoneParts(since, zoneSetting(raw["calendar.time_zone"]));
+  const { y, mo, d } = dayParts(date);
+  return since > closedMs && p.y === y && p.mo === mo && p.d === d;
+}
+
 /** A wake-up answered by the I-am-up button. */
 function buttonOutcome(
   facts: WeekFacts,
-  userId: string,
+  def: RoutineDef,
+  raw: Record<string, unknown>,
   date: string,
   trackedMs: number,
   nowMs: number,
 ): DayOutcome {
-  const ask = facts.routineStore.getWakeAsk(userId, date);
+  const ask = facts.routineStore.getWakeAsk(def.userId, date);
   if (!ask) return "none";
-  if (Date.parse(ask.wakeAt) + ask.graceMinutes * MINUTE_MS < trackedMs) return "none";
-  return wakeAskOutcome(ask, facts.routineStore.getCheckin(userId, "wake", date), nowMs);
+  const deadlineMs = Date.parse(ask.wakeAt) + ask.graceMinutes * MINUTE_MS;
+  if (deadlineMs < trackedMs) return "none";
+  const at = facts.routineStore.getCheckin(def.userId, "wake", date);
+  if (!at && raisedAfterWindow(def, raw, date, deadlineMs)) return "none";
+  return wakeAskOutcome(ask, at, nowMs);
 }
 
 /** The I-am-up button of one morning, judged with the grace it was sent with. */
@@ -146,7 +171,7 @@ function recordedOutcome(
   const trackedMs = def.trackedSince ? Date.parse(def.trackedSince) : -Infinity;
   if (def.id === "wake") {
     const c = facts.wakeStore.forDay(def.userId, date);
-    if (!c) return buttonOutcome(facts, def.userId, date, trackedMs, nowMs);
+    if (!c) return buttonOutcome(facts, def, raw, date, trackedMs, nowMs);
     // A challenge keeps the grace in force when it was sent; the card may have changed since.
     const graceMinutes = c.graceMinutes ?? def.commit.graceMinutes;
     if (Date.parse(c.wakeAt) + graceMinutes * MINUTE_MS < trackedMs) return "none";
@@ -168,6 +193,9 @@ function recordedOutcome(
   const at = facts.routineStore.getCheckin(def.userId, def.id, date);
   if (at) return late(Date.parse(at)) ? "late" : "on_time";
   if (def.seededAt && deadline < Date.parse(def.seededAt)) return "none";
+  const heldSince = facts.checkinsHeldSince;
+  if (heldSince && zonedInstant(y, mo, d, 0, 0, zone) < heldSince.getTime()) return "excused";
+  if (raisedAfterWindow(def, raw, date, dueMs)) return "none";
   return late(nowMs) ? "late" : "none";
 }
 
