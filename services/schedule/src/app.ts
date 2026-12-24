@@ -1708,9 +1708,17 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const lost = sentAt.data ? new Date(sentAt.data) : undefined;
     // In turn with the grade, so a release never writes over one, and with the missed check-ins,
     // so it sees the fault of a button that is just going out.
+    // The reply goes out after both queues are free: a slow chat call must not stall the missed
+    // check-ins and the button taps (#1682).
+    const replies: MessageRef[] = [];
+    const held: WakeDeps = {
+      ...wakeDeps,
+      sendReply: async (_userId, message) => void replies.push(message),
+    };
     const res = await wakeQueue(() =>
-      routineQueue(() => releaseWakePhoto(wakeDeps, userId, id.data, lost)),
+      routineQueue(() => releaseWakePhoto(held, userId, id.data, lost)),
     );
+    for (const message of replies) await wakeDeps.sendReply(userId, message);
     return res.ok
       ? { ok: true, data: { released: res.released } }
       : fail(reply, 404, "schedule.challenge_not_found");
