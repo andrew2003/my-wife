@@ -16,6 +16,12 @@ export const UPLOAD_BODY_LIMIT = Math.ceil(UPLOAD_MAX_BYTES / 3) * 4 + 1024;
  * side). Once read, a file is held only as its bytes and streamed to the model.
  */
 const HELD_LIMIT = 4 * UPLOAD_BODY_LIMIT;
+/**
+ * The uploads held at one time, whatever their size: each costs memory beyond its bytes (request,
+ * connection to the provider, copies of a small file), so bytes alone would let hundreds of small
+ * ones in. 8 answers of 4 files.
+ */
+export const HELD_COUNT_LIMIT = 32;
 /** Wake photos keep a smaller share of it: one of the largest, or several of the usual size. */
 const WAKE_PHOTO_HELD_LIMIT = UPLOAD_BODY_LIMIT;
 
@@ -82,6 +88,7 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
 
   const fits = (r: Reservation) =>
     heldAlone === 0 &&
+    heldCount < HELD_COUNT_LIMIT &&
     !(r.alone && heldCount > 0) &&
     inFlightBytes + r.bytes <= HELD_LIMIT &&
     (!r.wake || wakeBytes + r.bytes <= WAKE_PHOTO_HELD_LIMIT) &&

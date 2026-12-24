@@ -4,8 +4,11 @@
  * file and the container (256 MB) reads several at once.
  */
 
-/** From this size on the file is streamed. */
-const STREAM_FROM_BYTES = 1024 * 1024;
+/**
+ * From this size on the file is streamed. A file sent as text is held in several copies while the
+ * model answers, and as many are read at once as the upload budget lets in.
+ */
+const STREAM_FROM_BYTES = 64 * 1024;
 /** Bytes encoded at a time; a multiple of 3, so the pieces join into one base64 text. */
 const CHUNK_BYTES = 48 * 1024;
 /** Stands for the file's base64 in the body until it is sent. */
