@@ -36,7 +36,7 @@ import { answeredFacts } from "./questions/answered";
 import { optionLabel, renderMessage } from "./i18n";
 import { PhotoTooLargeError } from "./channels/photo-download";
 import { wakeButton, wakeButtonDay } from "./wake/wake-button";
-import { UserToldError } from "./wake/wake-photo";
+import { UserToldError, type DetachGrading } from "./wake/wake-photo";
 import type { ActionItemService } from "./action-items/action-item-service";
 import {
   COLLECTION_DEADLINE_MS,
@@ -87,7 +87,8 @@ export type NotifyDeps = ServiceDeps & {
   discordBots?: DiscordBotService;
   /** Takes a photo of an open photo request; without it chat photos are ignored. */
   /** A returned message is the reason the photo is not checked; an error asks for it again. */
-  wakePhotos?: (photo: PhotoHandoff) => Promise<MessageRef | void>;
+  /** With `detach` it may return early and leave the grading, with its outcome, to the app. */
+  wakePhotos?: (photo: PhotoHandoff, detach?: DetachGrading) => Promise<MessageRef | void>;
   /** Tells schedule that the I-am-up button of `day` was tapped; without it taps are ignored. */
   wakeCheckin?: (userId: string, day: string, tappedAt: string) => Promise<void>;
   /** schedule's open wake challenge of today, for a photo that no held request explains. */
@@ -169,6 +170,8 @@ function confirmHandler(confirm: (userId: string, code: string) => Promise<void>
 
 /** How many chat updates are remembered; a platform redelivers within minutes. */
 const SEEN_UPDATES_MAX = 1000;
+/** Photo gradings that may outlive their webhook; each holds up to a photo (10 MiB) in memory. */
+const MAX_DETACHED_GRADINGS = 4;
 
 type ChatSender = Pick<TelegramBotService, "linkedChatId" | "deliver">;
 
@@ -512,6 +515,37 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     }
   };
 
+  /** Says in the chat why a handed over photo did not get through; never rejects. */
+  const settlePhoto = async (userId: string, handOver: () => Promise<MessageRef | void>) => {
+    try {
+      const refusal = await handOver();
+      if (refusal) await answerPhoto(userId, refusal);
+    } catch (err) {
+      // Failing the webhook would make the channel send the same photo again.
+      app.log.warn(
+        { errorName: err instanceof Error ? err.name : "unknown" },
+        "could not hand over a chat photo",
+      );
+      if (!(err instanceof UserToldError)) {
+        await answerPhoto(userId, { key: "routine.wake_photo_resend", params: {} });
+      }
+    }
+  };
+
+  /** Gradings that run after their webhook was acknowledged. */
+  const photoGradings = new Set<Promise<void>>();
+  const detachGrading =
+    (userId: string): DetachGrading =>
+    (grading) => {
+      // Full: the webhook waits for this one, which holds the platform back.
+      if (photoGradings.size >= MAX_DETACHED_GRADINGS) return false;
+      const task: Promise<void> = settlePhoto(userId, () => grading).finally(
+        () => void photoGradings.delete(task),
+      );
+      photoGradings.add(task);
+      return true;
+    };
+
   /** One after the other per user, so that answers keep the order of the messages. */
   const chatQueue = new Map<string, Promise<void>>();
   const sendChatText = async (
@@ -568,7 +602,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     });
     chatQueue.set(userId, next);
   };
-  const chatIdle = async () => void (await Promise.all(chatQueue.values()));
+  const chatIdle = async () => void (await Promise.all([...chatQueue.values(), ...photoGradings]));
   app.decorate("chatIdle", chatIdle);
   app.addHook("onClose", chatIdle);
 
@@ -621,8 +655,9 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         return;
       }
       // A photo nobody asked for is not even downloaded.
-      if (!deps.wakePhotos) return;
-      try {
+      const { wakePhotos } = deps;
+      if (!wakePhotos) return;
+      await settlePhoto(userId, async () => {
         const challengeId = reply.challengeId ?? (await deps.openWakeChallenge?.(userId));
         if (!challengeId) return;
         let tooLarge = false;
@@ -631,24 +666,17 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
           tooLarge = error instanceof PhotoTooLargeError;
           return new Uint8Array();
         });
-        const refusal = await deps.wakePhotos({
-          ...context,
-          bytes,
-          ...(tooLarge ? { tooLarge } : {}),
-          challengeId,
-          sentAt: reply.sentAt,
-        });
-        if (refusal) await answerPhoto(userId, refusal);
-      } catch (err) {
-        // Failing the webhook would make the channel send the same photo again.
-        app.log.warn(
-          { errorName: err instanceof Error ? err.name : "unknown" },
-          "could not hand over a chat photo",
+        return wakePhotos(
+          {
+            ...context,
+            bytes,
+            ...(tooLarge ? { tooLarge } : {}),
+            challengeId,
+            sentAt: reply.sentAt,
+          },
+          detachGrading(userId),
         );
-        if (!(err instanceof UserToldError)) {
-          await answerPhoto(userId, { key: "routine.wake_photo_resend", params: {} });
-        }
-      }
+      });
     });
   }
 
