@@ -8,6 +8,17 @@ import { rankByWords } from "./word-rank";
 const EMBED_BACKLOG_PER_CALL = 99;
 /** Longest part of a message that is embedded; embedding models have a small input limit. */
 const MAX_QUERY_CHARS = 8_000;
+/** Pause after a failed embedding call; it doubles with each further failure, up to the maximum. */
+const EMBED_BACKOFF_MS = 60_000;
+const EMBED_BACKOFF_MAX_MS = 60 * 60_000;
+
+interface EmbedState {
+  /** Failures in a row. */
+  failures: number;
+  retryAt: number;
+  /** Summaries sent beside the message; halved by a failure (a large request may time out), doubled by a success. */
+  batchSize: number;
+}
 
 export interface MemoryServiceOptions {
   store: MemoryStore;
@@ -22,6 +33,7 @@ export interface MemoryServiceOptions {
   maxPerTurn: number;
   /** Semantic retrieval of summaries; without one they are matched by words. */
   embedder?: Embedder;
+  now?: () => Date;
   warn?: (fields: Record<string, unknown>, message: string) => void;
 }
 
@@ -51,6 +63,9 @@ export function loadMemoryLimits(env: Record<string, string | undefined> = proce
 }
 
 export class MemoryService {
+  /** By user and embedding model, so another provider is tried at once. */
+  private readonly embedStates = new Map<string, EmbedState>();
+
   constructor(private readonly options: MemoryServiceOptions) {}
 
   /** Confirmed memories for the next context, newest first, at most top-k. */
@@ -78,7 +93,8 @@ export class MemoryService {
 
   /**
    * Ranks by vector distance, embedding summaries that have no vector yet on the way. Null when
-   * that is not possible: no model, a failed call, or a backlog that one call did not finish.
+   * that is not possible: no model, a failed or recently failed call, or a backlog that one call
+   * did not finish.
    */
   private async rankByMeaning(
     userId: string,
@@ -89,13 +105,30 @@ export class MemoryService {
     try {
       const model = await embedder?.forUser(userId);
       if (!model || !query.trim()) return null;
+      const stateKey = JSON.stringify([userId, model.model]);
+      const state = this.embedStates.get(stateKey);
+      const now = (this.options.now?.() ?? new Date()).getTime();
+      if (state && now < state.retryAt) return null;
+      const batchSize = state?.batchSize ?? EMBED_BACKLOG_PER_CALL;
       const known = await store.embedded(userId, model.model);
       const missing = rows.filter((r) => !known.has(r.id));
-      const batch = missing.slice(0, EMBED_BACKLOG_PER_CALL);
-      const { vectors } = await model.embed([
-        query.slice(0, MAX_QUERY_CHARS),
-        ...batch.map((r) => r.fact),
-      ]);
+      const batch = missing.slice(0, batchSize);
+      const { vectors } = await model
+        .embed([query.slice(0, MAX_QUERY_CHARS), ...batch.map((r) => r.fact)])
+        .catch((error: unknown) => {
+          const failures = (state?.failures ?? 0) + 1;
+          const wait = Math.min(EMBED_BACKOFF_MS * 2 ** (failures - 1), EMBED_BACKOFF_MAX_MS);
+          this.embedStates.set(stateKey, {
+            failures,
+            retryAt: now + wait,
+            batchSize: Math.max(1, Math.floor(batchSize / 2)),
+          });
+          throw error;
+        });
+      if (state) {
+        const grown = Math.min(EMBED_BACKLOG_PER_CALL, batchSize * 2);
+        this.embedStates.set(stateKey, { failures: 0, retryAt: 0, batchSize: grown });
+      }
       await store.saveEmbeddings(
         userId,
         model.model,

@@ -281,6 +281,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   const memory = new MemoryService({
     store: memoryStore,
     embedder: deps.embedder && usage.meterEmbedder(deps.embedder),
+    now: deps.now,
     warn: (fields, message) => app.log.warn(fields, message),
     publish,
     topK: async (userId) => {
