@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { ProviderEvidenceReadModel } from "../src/evidence";
+import { EvidenceKeyUnusableError } from "../src/evidence/read-model";
 import { fileBody, fileData } from "../src/llm/file-body";
 import { ProviderVisionModel } from "../src/wake";
 
@@ -44,8 +45,15 @@ describe("a model request that carries a file", () => {
       expect(body).toBeInstanceOf(ReadableStream);
   });
 
-  it("sends a small one as text", async () => {
-    for (const body of await arrived(Buffer.from("small"))) expect(typeof body).toBe("string");
+  // A small file costs several copies of itself as text, and many may be read at once.
+  it("streams a file of 64 KiB", async () => {
+    for (const body of await arrived(Buffer.alloc(64 * 1024, 200)))
+      expect(body).toBeInstanceOf(ReadableStream);
+  });
+
+  it("sends a smaller one as text", async () => {
+    for (const body of await arrived(Buffer.alloc(64 * 1024 - 1, 200)))
+      expect(typeof body).toBe("string");
   });
 });
 
@@ -94,5 +102,73 @@ describe("the models that send a file", () => {
         params: {},
       }),
     );
+  });
+});
+
+/**
+ * `fetch` retries a 401 with the same credentials in some cases, which a streamed body cannot be
+ * read for again, so a refused key must be checked over a real connection on the deployed Node.
+ */
+describe("a provider that refuses the key of a streamed body", () => {
+  const file = Buffer.alloc(2 * MIB, 1);
+  file.set([0xff, 0xd8, 0xff]);
+
+  async function refused(
+    call: (o: ConstructorParameters<typeof ProviderVisionModel>[0]) => Promise<unknown>,
+  ) {
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => res.writeHead(401).end("{}"));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const bodies: unknown[] = [];
+    try {
+      await call({
+        resolveKey: async () => ({
+          provider: "anthropic",
+          apiKey: "k",
+          model: "claude-sonnet-4-5",
+          keyId: "1",
+        }),
+        listModels: async () => ["claude-sonnet-4-5"],
+        fetchFn: ((_url: unknown, init: RequestInit) => {
+          bodies.push(init.body);
+          return fetch(url, init);
+        }) as typeof fetch,
+      });
+      throw new Error("not refused");
+    } catch (error) {
+      for (const body of bodies) expect(body).toBeInstanceOf(ReadableStream);
+      expect(bodies).toHaveLength(1);
+      return error;
+    } finally {
+      server.close();
+    }
+  }
+
+  it("reports an unusable key for an evidence read", async () => {
+    const error = await refused((o) =>
+      new ProviderEvidenceReadModel({ ...o, readSettings: async () => ({}) }).read({
+        userId: "u1",
+        file,
+        mimeType: "image/jpeg",
+        faultType: "late_start",
+      }),
+    );
+    expect(error).toBeInstanceOf(EvidenceKeyUnusableError);
+    expect((error as Error).message).toContain("401");
+  });
+
+  it("reports an invalid key for a wake photo", async () => {
+    const error = await refused((o) =>
+      new ProviderVisionModel(o).grade({
+        userId: "u1",
+        image: file,
+        challengeKey: "ai.wake.challenge.sink",
+        params: {},
+      }),
+    );
+    expect(error).toMatchObject({ name: "ModelCallError", reason: "key_invalid" });
   });
 });
