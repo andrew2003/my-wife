@@ -311,7 +311,10 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
         jobs.push(to("budget", () => budgetApp?.onReceiptUnknown(event)));
         break;
       case "notify.reply_received":
-        jobs.push(to("budget", () => budgetApp?.onReplyReceived(event)));
+        jobs.push(
+          to("budget", () => budgetApp?.onReplyReceived(event)),
+          to("schedule", () => scheduleApp?.onReplyReceived(event)),
+        );
         break;
       case "contract.signed":
         jobs.push(
@@ -432,6 +435,7 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
           sendReply:
             opts.schedule?.sendReply ??
             ((userId, message) => wake.sendReply(userId, message).catch(() => undefined)),
+          sendCheckinReply: opts.schedule?.sendCheckinReply ?? wake.sendCheckinReply,
           // Only questions, focus sessions, reminders, late routines, the week close, the weekly
           // review and special modes have a consumer here.
           publish: async (event) => {
