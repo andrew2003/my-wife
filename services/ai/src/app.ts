@@ -113,7 +113,7 @@ import {
   InMemoryFailedPhotoStore,
   WakeError,
   WakeService,
-  wakePhotoUploadGuard,
+  createWakePhotoUploads,
   type ChallengeStore,
   type FailedPhotoStore,
   type VisionModel,
@@ -200,6 +200,8 @@ export interface AiDeps extends ServiceDeps {
   hasVisionModel?: (userId: string) => Promise<boolean>;
   /** Whether the user gave the `wake_photo` consent; asked of identity by default. */
   hasWakePhotoConsent?: (userId: string) => Promise<boolean>;
+  /** How long a wake photo waits for room in memory before it is refused; shortened by tests. */
+  wakePhotoWaitMs?: number;
   /** The user's newest faults, asked before an evidence read over the token cap; `rules` by default. */
   latestFaults?: (userId: string) => Promise<readonly FaultSummary[]>;
   /** Bounds the evidence reads over the token cap; read from the environment by default. */
@@ -570,6 +572,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     empty_image: 400,
     key_unusable: 409,
     grading_failed: 502,
+    photo_too_large: 413,
   } as const;
   app.post("/wake/challenges", async (req, reply) => {
     try {
@@ -610,16 +613,19 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       throw error;
     }
   });
+  const uploads = createWakePhotoUploads(deps.wakePhotoWaitMs);
   // The body holds a photo: it is never logged, stored or echoed.
   app.post<{ Params: { id: string } }>(
     "/wake/challenges/:id/photo",
-    wakePhotoUploadGuard(),
+    uploads.routeOptions,
     async (req, reply) => {
       const body = req.body as { imageBase64?: unknown; sentAt?: unknown } | null;
       if (typeof body?.imageBase64 !== "string")
         return reply.code(400).send({ ok: false, error: "invalid_request" });
       // The platform time of the chat message, from notify; the gateway keeps browsers off /ai/wake.
       const sentAt = IsoDateTimeSchema.safeParse(body.sentAt);
+      // From here the room is given back when grading ends, not when the caller goes away.
+      const release = uploads.start(req);
       try {
         const outcome = await wake.submitPhoto(
           userOf(req.headers["x-user-id"]),
@@ -649,6 +655,8 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
             .send({ ok: false, error: error.code, ...grade });
         }
         throw error;
+      } finally {
+        release();
       }
     },
   );

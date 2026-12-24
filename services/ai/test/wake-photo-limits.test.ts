@@ -1,7 +1,8 @@
+import { request } from "node:http";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { createApp } from "../src/index";
-import { FakeVisionModel, type VisionModel } from "../src/wake";
+import { FakeVisionModel, ProviderVisionModel, type VisionModel } from "../src/wake";
 
 const config = loadConfig({
   SESSION_SECRET: "x".repeat(32),
@@ -14,11 +15,12 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs).toISOString();
 
-async function setup(vision: VisionModel = new FakeVisionModel()) {
+async function setup(vision: VisionModel = new FakeVisionModel(), wakePhotoWaitMs = 2000) {
   const clock = { now: NOW };
   const app = await createApp(config, {
     readSettings: async () => ({}),
     visionModel: vision,
+    wakePhotoWaitMs,
     hasWakePhotoConsent: async () => true,
     now: () => clock.now,
     publish: async () => {},
@@ -61,27 +63,121 @@ describe("large wake photos", () => {
     expect((await send(app, id, { imageBase64 })).statusCode).toBe(200);
   });
 
-  it("refuses a second large photo while one is being graded, then takes it", async () => {
+  const large = { imageBase64: Buffer.alloc(10 * MIB, "a").toString("base64") };
+  const small = { imageBase64: Buffer.alloc(100 * 1024, "a").toString("base64") };
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** A model that holds the first photo until `release` is called. */
+  function held() {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let started!: () => void;
     const grading = new Promise<void>((resolve) => (started = resolve));
-    const { app, id } = await setup({
+    let calls = 0;
+    const vision: VisionModel = {
       async grade() {
-        started();
-        await gate;
+        if (++calls === 1) {
+          started();
+          await gate;
+        }
         return "unclear";
       },
-    });
-    const large = { imageBase64: Buffer.alloc(8 * MIB, "a").toString("base64") };
+    };
+    return { vision, grading, release };
+  }
+
+  it("grades a small photo that arrives while a large one is graded", async () => {
+    const model = held();
+    const { app, id } = await setup(model.vision);
     const first = send(app, id, large).then((res) => res);
-    await grading;
-    const second = await send(app, id, large);
+    await model.grading;
+    const second = send(app, id, small).then((res) => res);
+    await pause(50);
+    model.release();
+    expect((await second).statusCode).toBe(200);
+    expect((await first).statusCode).toBe(200);
+  });
+
+  it("answers busy only after waiting, then takes the photo once there is room", async () => {
+    const model = held();
+    const { app, id } = await setup(model.vision, 100);
+    const first = send(app, id, large).then((res) => res);
+    await model.grading;
+    const began = Date.now();
+    const second = await send(app, id, small);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(90);
     expect(second.statusCode).toBe(503);
     expect(second.json()).toEqual({ ok: false, error: "busy" });
-    release();
+    model.release();
     expect((await first).statusCode).toBe(200);
     expect((await send(app, id, large)).statusCode).toBe(200);
+  });
+
+  it("keeps the room of a photo still being graded after its caller gave up", async () => {
+    const model = held();
+    const { app, id } = await setup(model.vision, 50);
+    const url = await app.listen({ port: 0, host: "127.0.0.1" });
+    const body = JSON.stringify(large);
+    const caller = request(`${url}/wake/challenges/${id}/photo`, {
+      method: "POST",
+      headers: {
+        "x-user-id": "u1",
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body),
+      },
+    });
+    caller.on("error", () => {});
+    caller.end(body);
+    await model.grading;
+    caller.destroy();
+    await pause(50);
+    expect((await send(app, id, small)).statusCode).toBe(503);
+    model.release();
+    await pause(20);
+    expect((await send(app, id, small)).statusCode).toBe(200);
+    await app.close();
+  });
+});
+
+describe("a photo over the provider's own limit", () => {
+  const jpeg = (size: number) =>
+    Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(size)]);
+  const provider = (name: "anthropic" | "openai") => {
+    const urls: string[] = [];
+    const vision = new ProviderVisionModel({
+      resolveKey: async () => ({ provider: name, apiKey: "test-key", model: "m" }) as never,
+      listModels: async () => (name === "anthropic" ? ["claude-sonnet-5"] : ["gpt-5"]),
+      fetchFn: (async (url: string) => {
+        urls.push(String(url));
+        return new Response(
+          JSON.stringify(
+            name === "anthropic"
+              ? { content: [{ type: "text", text: '{"grade":"pass"}' }] }
+              : { choices: [{ message: { content: '{"grade":"pass"}' } }] },
+          ),
+        );
+      }) as typeof fetch,
+    });
+    return { vision, urls };
+  };
+
+  it("is refused as too large without a call to Anthropic", async () => {
+    const { vision, urls } = provider("anthropic");
+    const { app, id } = await setup(vision);
+    const res = await send(app, id, { imageBase64: jpeg(8 * MIB).toString("base64") });
+    expect(res.statusCode).toBe(413);
+    expect(res.json()).toEqual({ ok: false, error: "photo_too_large" });
+    expect(urls).toEqual([]);
+    const next = await send(app, id, { imageBase64: jpeg(7 * MIB).toString("base64") });
+    expect(next.statusCode).toBe(200);
+    expect(urls).toHaveLength(1);
+  });
+
+  it("is sent to a provider without that limit", async () => {
+    const { vision, urls } = provider("openai");
+    const { app, id } = await setup(vision);
+    await send(app, id, { imageBase64: jpeg(8 * MIB).toString("base64") });
+    expect(urls).toHaveLength(1);
   });
 });
 

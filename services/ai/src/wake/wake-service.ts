@@ -48,7 +48,8 @@ export class WakeError extends Error {
       | "already_graded"
       | "empty_image"
       | "key_unusable"
-      | "grading_failed",
+      | "grading_failed"
+      | "photo_too_large",
     /** Set with `already_graded`. */
     readonly grade?: PhotoGrade,
   ) {
@@ -187,9 +188,10 @@ export class WakeService {
       } catch (error) {
         // The error text could carry request data; log only the fact.
         this.o.warn?.({ challengeId }, "wake photo grading failed");
+        const reason = (error as { reason?: unknown } | null)?.reason;
+        if (reason === "photo_too_large") throw new WakeError(reason);
         // The user's key being refused is theirs to fix, not a failure of the provider.
-        const refused = (error as { reason?: unknown } | null)?.reason === "key_invalid";
-        throw new WakeError(refused ? "key_unusable" : "grading_failed");
+        throw new WakeError(reason === "key_invalid" ? "key_unusable" : "grading_failed");
       }
       await this.o.recordUsage?.(userId, tokens);
       await this.o.publish({
