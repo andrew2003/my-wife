@@ -16,6 +16,7 @@ import {
 
 const CID = "7b0f6f58-0c52-4a3c-9a43-2a0f4b1b9a11";
 const SENT = "2026-11-23T23:02:00.000Z";
+const LATER = "2026-11-23T23:05:00.000Z";
 const URLS = { schedule: "http://schedule.test", ai: "http://ai.test" };
 const TOO_LARGE = { key: "routine.wake_photo_too_large", params: {} };
 
@@ -109,33 +110,57 @@ describe("an oversize photo", () => {
     }
   });
 
-  it("refused by ai: released as before, and the user hears it is too large", async () => {
+  const refusal = { challengeId: CID, reason: "photo_too_large", sentAt: SENT };
+
+  // Q-0045: it is never reported as lost, which would excuse the morning.
+  it.each([
+    ["refused by ai", {}, ["/wake/photos", "ai", "/wake/photos/refused"]],
+    [
+      "over the download cap, without asking ai",
+      { bytes: new Uint8Array(), tooLarge: true },
+      ["/wake/photos", "/wake/photos/refused"],
+    ],
+  ])("%s: not released as lost, and the user hears it is too large", async (_name, over, paths) => {
     const s = services(tooLarge);
-    await expect(handler()(photo())).resolves.toEqual(TOO_LARGE);
-    expect(s.paths()).toEqual(["/wake/photos", "ai", "/wake/photos/failed"]);
+    await expect(handler()(photo(over))).resolves.toEqual(TOO_LARGE);
+    expect(s.paths()).toEqual(paths);
+    expect(s.calls.at(-1)!.body).toEqual(refusal);
   });
 
-  it("over the download cap: released the same way without asking ai", async () => {
-    const s = services(done);
-    await expect(handler()(photo({ bytes: new Uint8Array(), tooLarge: true }))).resolves.toEqual(
-      TOO_LARGE,
-    );
-    expect(s.paths()).toEqual(["/wake/photos", "/wake/photos/failed"]);
+  it("is followed by a smaller photo that is graded as usual", async () => {
+    const s = services(tooLarge, done);
+    const h = handler();
+    await h(photo());
+    await expect(h(photo({ sentAt: LATER }))).resolves.toBeUndefined();
+    expect(s.paths()).toEqual(["/wake/photos", "ai", "/wake/photos/refused", "/wake/photos", "ai"]);
   });
 
-  it("does not ask for a resend when schedule cannot be told yet", async () => {
+  it.each([
+    ["schedule takes the photo but not the report", false],
+    ["schedule cannot be told of the photo at all", true],
+  ])("over the cap, when %s: told again, never as lost", async (_name, down) => {
     vi.useFakeTimers();
+    let up = false;
+    const refusals: unknown[][] = [];
+    const lost: unknown[][] = [];
     const schedule: ScheduleWakePort = {
-      reportPhoto: async () => ({ accepted: true, challengeKey: "k" }),
-      reportFailure: async () => {
-        throw new Error("schedule is down");
+      reportPhoto: async () => {
+        if (down) throw new Error("schedule is down");
+        return { accepted: true, challengeKey: "k" };
       },
-      reportRefusal: async () => undefined,
+      reportFailure: async (...args) => void lost.push(args),
+      reportRefusal: async (...args) => {
+        if (!up) throw new Error("schedule is down");
+        refusals.push(args);
+      },
     };
     const ai = { gradePhoto: async () => undefined };
-    await expect(
-      createWakePhotoHandler({ schedule, ai })(photo({ bytes: new Uint8Array(), tooLarge: true })),
-    ).resolves.toEqual(TOO_LARGE);
+    const h = createWakePhotoHandler({ schedule, ai });
+    await expect(h(photo({ bytes: new Uint8Array(), tooLarge: true }))).resolves.toEqual(TOO_LARGE);
+    up = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(refusals).toEqual([["u1", CID, "photo_too_large", SENT]]);
+    expect(lost).toEqual([]);
   });
 });
 

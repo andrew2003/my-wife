@@ -21,8 +21,16 @@ export interface ScheduleWakePort {
     challengeId: string,
     sentAt?: string,
   ): Promise<void | { released: boolean }>;
-  /** ai will not check the photo for a reason of the user: it is not an accepted check-in. */
-  reportRefusal(userId: string, challengeId: string, reason: ScheduleRefusal): Promise<void>;
+  /**
+   * ai will not check the photo, and not by a failure of ours: it is not an accepted check-in.
+   * `sentAt` names the photo for `photo_too_large`.
+   */
+  reportRefusal(
+    userId: string,
+    challengeId: string,
+    reason: ReportedRefusal,
+    sentAt?: string,
+  ): Promise<void>;
   /** True while schedule holds a photo of this challenge that has no grade yet. */
   holdsPhoto?(userId: string, challengeId: string): Promise<boolean>;
 }
@@ -40,6 +48,9 @@ export interface AiWakePort {
 
 /** The refusals schedule acts on; `limit_reached` is the unclear limit of ai. */
 export type ScheduleRefusal = "consent_required" | "key_unusable" | "limit_reached";
+
+/** `photo_too_large` takes that one photo back: the morning is judged as if it never came. */
+export type ReportedRefusal = ScheduleRefusal | "photo_too_large";
 
 /** `already_graded`: a photo of this challenge passed or failed, and that grade settles it. */
 export type AiRefusal = ScheduleRefusal | "already_graded";
@@ -115,11 +126,11 @@ const GRADE_MEMORY_MS = 600_000;
 /** How long one look at schedule may take. */
 const LOOK_WAIT_MS = 2_000;
 
-/** A photo schedule has to hear of: one we lost, or with `refusal` one ai will not check. */
+/** A photo schedule has to hear of: one we lost, or with `refusal` one that will not be checked. */
 interface PendingReport {
   userId: string;
   sentAt: string;
-  refusal?: ScheduleRefusal;
+  refusal?: ReportedRefusal;
   attempt: number;
   timer?: NodeJS.Timeout;
 }
@@ -148,8 +159,8 @@ export type DetachGrading = (grading: Promise<MessageRef | undefined>) => boolea
  * holds one without a grade. So a next photo first waits, for a bounded time, until schedule has
  * applied it (#1689); after that schedule answers for itself.
  *
- * An oversize photo is released like a lost one, but the returned message says that the same file
- * will fail again.
+ * An oversize photo is not lost by us: schedule takes it back without excusing anything, and the
+ * returned message asks for a smaller one (#1697).
  *
  * Otherwise the photo is released only when our side lost it. When ai refuses it for a reason of the user,
  * schedule is told it was refused and the returned message says why. An error means the photo did not get through; unless it is a
@@ -240,7 +251,8 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
   ): Promise<"told" | "unchanged" | "refused" | "unreachable"> {
     try {
       if (lost.refusal) {
-        await deps.schedule.reportRefusal(lost.userId, challengeId, lost.refusal);
+        const named = lost.refusal === "photo_too_large" ? ([lost.sentAt] as const) : ([] as const);
+        await deps.schedule.reportRefusal(lost.userId, challengeId, lost.refusal, ...named);
         return "told";
       }
       const res = await deps.schedule.reportFailure(lost.userId, challengeId, sentAt);
@@ -266,19 +278,21 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
       throw new Error("schedule does not know of an earlier photo yet");
     }
     await gradeApplied(userId, challengeId);
+    // Never reported as lost, which would excuse the morning: the same file fails again.
+    const tooLarge = async () => {
+      await report(challengeId, { ...lost, refusal: "photo_too_large" });
+      return TOO_LARGE_MESSAGE;
+    };
     let verdict: { accepted: boolean; challengeKey: string } | null;
     try {
       verdict = await deps.schedule.reportPhoto(userId, challengeId, sentAt);
     } catch (error) {
+      // schedule may hold the photo although its answer did not reach us.
+      if (photo.tooLarge) return tooLarge();
       const outcome = await report(challengeId, lost, sentAt);
       throw outcome === "told" ? new UserToldError(error) : error;
     }
     if (!verdict?.accepted) return;
-    // Released as a lost photo is, whatever becomes of the report: a resend of this file is no use.
-    const tooLarge = async () => {
-      await report(challengeId, lost);
-      return TOO_LARGE_MESSAGE;
-    };
     if (photo.tooLarge) return tooLarge();
     // The download failed: our side lost the proof, so the user is asked to send it again.
     if (photo.bytes.length === 0) {
@@ -426,9 +440,10 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
         };
         return json.data;
       },
-      reportRefusal: async (userId, challengeId, reason) => {
+      reportRefusal: async (userId, challengeId, reason, sentAt) => {
         const url = `${urls.schedule}/wake/photos/refused`;
-        await postJson(url, userId, { challengeId, reason }, { idempotent: true });
+        const body = { challengeId, reason, ...(sentAt ? { sentAt } : {}) };
+        await postJson(url, userId, body, { idempotent: true });
       },
       holdsPhoto: async (userId, challengeId) => {
         const wake = await readWake(urls.schedule, userId, { timeoutMs: LOOK_WAIT_MS });

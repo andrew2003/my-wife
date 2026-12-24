@@ -133,6 +133,7 @@ import {
   fakeChallengeGenerator,
   receiveWakePhoto,
   refuseWakePhoto,
+  dropOversizeWakePhoto,
   releaseWakePhoto,
   runWakeJob,
   viewWakeToday,
@@ -1714,19 +1715,25 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       ? { ok: true, data: { released: res.released } }
       : fail(reply, 404, "schedule.challenge_not_found");
   });
-  /** ai refused the photo for a reason of the user (service only, the gateway blocks it). */
+  /** The photo will not be checked, and not by our failure (service only, the gateway blocks it). */
   app.post("/wake/photos/refused", async (req, reply) => {
     const userId = userOf(req.headers);
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
-    const b = (req.body ?? {}) as { challengeId?: unknown; reason?: unknown };
+    const b = (req.body ?? {}) as { challengeId?: unknown; reason?: unknown; sentAt?: unknown };
     const id = IdSchema.safeParse(b.challengeId);
     const reason = b.reason;
+    const oversize = reason === "photo_too_large";
+    const sentAt = IsoDateTimeSchema.safeParse(b.sentAt);
     const known =
       reason === "consent_required" || reason === "key_unusable" || reason === "limit_reached";
-    if (!id.success || !known) {
+    if (!id.success || !(known || (oversize && sentAt.success))) {
       return fail(reply, 400, "schedule.invalid_request");
     }
-    const res = await wakeQueue(() => refuseWakePhoto(wakeDeps, userId, id.data, reason));
+    const res = await wakeQueue(async () =>
+      known
+        ? refuseWakePhoto(wakeDeps, userId, id.data, reason)
+        : dropOversizeWakePhoto(wakeDeps, userId, id.data, new Date(sentAt.data as string)),
+    );
     return res.ok
       ? { ok: true, data: { recorded: res.recorded } }
       : fail(reply, 404, "schedule.challenge_not_found");
