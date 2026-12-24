@@ -237,11 +237,11 @@ export class ChatService {
   }
 
   /** A memory failure must never cost the user a reply: fall back to no memories. */
-  private async recallSafely(userId: string): Promise<[string[], string[]]> {
+  private async recallSafely(userId: string, text: string): Promise<[string[], string[]]> {
     try {
       const memory = this.deps.memory;
       return memory
-        ? [await memory.recall(userId), await memory.recallSummaries(userId)]
+        ? [await memory.recall(userId), await memory.recallSummaries(userId, text)]
         : [[], []];
     } catch (error) {
       this.deps.warn?.(
@@ -346,7 +346,7 @@ export class ChatService {
     }
     const threshold = await this.threshold(userId);
     const strictness = await this.strictness(userId);
-    const [memories, summaries] = await this.recallSafely(userId);
+    const [memories, summaries] = await this.recallSafely(userId, text);
     const baseSystem = buildSystemPrompt(
       locale,
       memories,

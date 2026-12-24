@@ -95,6 +95,7 @@ import {
   loadMemoryLimits,
   loadSummaryMaxLength,
   MemoryService,
+  type Embedder,
   type MemoryRecord,
   type MemoryStore,
 } from "./memory";
@@ -179,6 +180,8 @@ export interface AiDeps extends ServiceDeps {
     payload: unknown;
   }) => Promise<void>;
   memoryStore?: MemoryStore;
+  /** Embeddings for semantic recall; none by default, the user's own in the deployed service. */
+  embedder?: Embedder;
   conversationStore?: ConversationStore;
   /** Where tool calls are audited; in memory by default. */
   auditLog?: AuditLog;
@@ -268,8 +271,17 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   const memoryStore = deps.memoryStore ?? new InMemoryMemoryStore();
   const conversations = deps.conversationStore ?? new InMemoryConversationStore();
   const provider = deps.provider ?? createProvider();
+  // One count for every model call, against the user's `ai.daily_token_cap`.
+  const usage = new TokenMeter({
+    readSettings,
+    publish,
+    now: deps.now,
+    warn: (fields, message) => app.log.warn(fields, message),
+  });
   const memory = new MemoryService({
     store: memoryStore,
+    embedder: deps.embedder && usage.meterEmbedder(deps.embedder),
+    warn: (fields, message) => app.log.warn(fields, message),
     publish,
     topK: async (userId) => {
       const values = await readSettings(userId);
@@ -279,13 +291,6 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       return parsed.success ? parsed.data : SETTINGS["ai.memory_retrieval_top_k"].default;
     },
     ...(deps.memoryLimits ?? loadMemoryLimits()),
-  });
-  // One count for every model call, against the user's `ai.daily_token_cap`.
-  const usage = new TokenMeter({
-    readSettings,
-    publish,
-    now: deps.now,
-    warn: (fields, message) => app.log.warn(fields, message),
   });
   app.decorate("meterProvider", (inner: LlmProvider) => usage.meter(inner));
   const recordUsage = (userId: string, tokens: number) => usage.record(userId, tokens);

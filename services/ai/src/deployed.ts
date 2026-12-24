@@ -7,6 +7,7 @@ import { loadSummaryJobConfig, startSummaryJob } from "./conversation";
 import { pickFallbackModel } from "./keys";
 import { createEvidenceConsentReader } from "./evidence";
 import { createKeyedProvider, createProvider, type LlmProvider } from "./llm";
+import { createHttpEmbedder } from "./memory";
 import { createSettingsReader } from "./settings";
 import { createWakeConsentReader } from "./wake/consent-reader";
 import { ProviderVisionModel, visionTarget } from "./wake/provider-vision-model";
@@ -79,6 +80,7 @@ export async function createDeployedApp(config: AppConfig, deps: DeployedDeps) {
         readSettings,
         fetchFn,
       }),
+    embedder: rest.embedder ?? createHttpEmbedder({ resolveKey: vision.resolveKey, fetchFn }),
     visionModel: rest.visionModel ?? new ProviderVisionModel(vision),
     // Without a model that can look at a photo the wake check-in is a button, not a photo.
     hasVisionModel:

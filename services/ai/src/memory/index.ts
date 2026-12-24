@@ -10,5 +10,7 @@ export {
   type MemorySource,
   type MemoryRecord,
   type MemoryStore,
+  type MemoryVector,
 } from "./memory-store";
+export { createHttpEmbedder, type Embedder, type Embedding, type EmbeddingModel } from "./embedder";
 export { createDrizzleMemoryStore } from "./drizzle-memory-store";
