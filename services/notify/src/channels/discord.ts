@@ -2,6 +2,7 @@ import { fetchWithPolicy } from "@my-wife/service-kit";
 import type { InboundReply, Question, SendResult } from "@my-wife/contracts";
 import type { MenuChannel } from "../commands/menu";
 import { renderMessage } from "../i18n";
+import { discordSentAt } from "./channel-time";
 
 export interface DiscordChannelOptions {
   /** Discord origin; the emulated server in tests, `https://discord.com` otherwise. */
@@ -204,7 +205,8 @@ export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
       return result;
     },
     async parseReply(raw: DiscordJson): Promise<InboundReply | null> {
-      const sentAt = opts.clock.now().toISOString();
+      const receivedAt = opts.clock.now();
+      const sentAt = receivedAt.toISOString();
       if (!raw || raw.channel_id === undefined || !interactionUserId(raw)) return null;
       const externalId = String(raw.channel_id);
       if (raw.type === INTERACTION_COMPONENT) {
@@ -220,7 +222,8 @@ export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
           challengeId: challenges.get(externalId) ?? null,
           fileRef: attachmentUrl,
           externalId,
-          sentAt,
+          // The hard fact of a photo check-in: a late delivery must not count against the user.
+          sentAt: discordSentAt(raw.id, receivedAt),
         };
       }
       const said = commandOptions(raw).find((o) => o.name === CHAT_MESSAGE_OPTION)?.value;

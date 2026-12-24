@@ -2,6 +2,7 @@ import { fetchWithPolicy } from "@my-wife/service-kit";
 import type { InboundReply, Question, SendResult } from "@my-wife/contracts";
 import type { MenuChannel } from "../commands/menu";
 import { renderMessage } from "../i18n";
+import { telegramSentAt } from "./channel-time";
 
 export interface TelegramChannelOptions {
   /** Bot API origin; the emulated server in tests, `https://api.telegram.org` otherwise. */
@@ -107,7 +108,8 @@ export function createTelegramChannel(opts: TelegramChannelOptions): MenuChannel
       return result;
     },
     async parseReply(raw: TelegramJson): Promise<InboundReply | null> {
-      const sentAt = opts.clock.now().toISOString();
+      const receivedAt = opts.clock.now();
+      const sentAt = receivedAt.toISOString();
       const cb = raw?.callback_query;
       if (cb && typeof cb.data === "string") {
         const b = parseButton(cb.data);
@@ -122,7 +124,8 @@ export function createTelegramChannel(opts: TelegramChannelOptions): MenuChannel
           challengeId: challenges.get(externalId) ?? null,
           fileRef: msg.photo.at(-1).file_id,
           externalId,
-          sentAt,
+          // The hard fact of a photo check-in: a late delivery must not count against the user.
+          sentAt: telegramSentAt(msg.date, receivedAt),
         };
       }
       if (typeof msg.text === "string") return { kind: "text", text: msg.text, externalId, sentAt };

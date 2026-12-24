@@ -60,6 +60,8 @@ describe("what notify tells schedule and the user when ai refuses a photo", () =
   const rows: [number, object, string | null, string][] = [
     [403, { error: "consent_required" }, "consent_required", "routine.wake_photo_consent_off"],
     [409, { error: "key_unusable" }, "key_unusable", "routine.wake_photo_key_unusable"],
+    // Delivered after ai closed the challenge: nothing to resend, and schedule excuses it.
+    [410, { error: "expired" }, "limit_reached", "routine.wake_photo_expired"],
     [
       409,
       { error: "already_graded", grade: "unclear" },
