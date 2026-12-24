@@ -27,7 +27,19 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 export const LEVEL_ORDER: readonly RoutineLevel[] = RoutineLevelSchema.options;
 export const START_LEVELS = CreateRoutineRequestSchema.shape.level.options;
-export const CHECKIN_METHODS: readonly RoutineCheckinMethod[] = RoutineCheckinMethodSchema.options;
+
+/** Artboard order; the record makes a new contract value a type error here. */
+const METHOD_RANK: Record<RoutineCheckinMethod, number> = {
+  button: 0,
+  photo_challenge: 1,
+  web_activity: 2,
+};
+
+/** The methods the server accepts for a routine: wake-up refuses `web_activity`. */
+export const checkinMethodsFor = (routineId: string): RoutineCheckinMethod[] =>
+  RoutineCheckinMethodSchema.options
+    .filter((m) => routineId !== "wake" || m !== "web_activity")
+    .sort((a, b) => METHOD_RANK[a] - METHOD_RANK[b]);
 
 export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
 export type UpdateRoutineRequest = z.infer<typeof UpdateRoutineRequestSchema>;
@@ -185,12 +197,14 @@ export function addRequest(draft: AddDraft): CreateRoutineRequest | null {
 }
 
 export function editDraftOf(routine: RoutineView, shownName: string): EditDraft {
+  const { method } = routine.commit;
   return {
     name: shownName,
     time: routine.time,
     lead: String(routine.leadMinutes),
     grace: String(routine.commit.graceMinutes),
-    method: routine.commit.method,
+    // The server counts a stored method that wake-up refuses as the photo challenge.
+    method: checkinMethodsFor(routine.id).includes(method) ? method : "photo_challenge",
     weight: String(routine.commit.faultWeight),
   };
 }

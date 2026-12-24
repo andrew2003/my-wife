@@ -2,7 +2,7 @@ import type { RoutineLevel, RoutineView } from "@my-wife/contracts";
 import { useEffect, useId, useRef, type RefObject } from "react";
 import { translate, type Locale } from "../lib/i18n";
 import { localDayAndTime } from "../lib/dashboard";
-import { CHECKIN_METHODS, LEVEL_ORDER, type EditDraft, type RoutinesUi } from "../lib/routines";
+import { checkinMethodsFor, LEVEL_ORDER, type EditDraft, type RoutinesUi } from "../lib/routines";
 import { weekdayKey } from "../lib/schedule-screen";
 import { isPhotoWake, needsWakeConsent } from "../lib/wake-consent";
 
@@ -212,7 +212,7 @@ function EditPanel({
             value={draft.method}
             onChange={(e) => actions.setEdit({ method: e.target.value })}
           >
-            {CHECKIN_METHODS.map((m) => (
+            {checkinMethodsFor(r.id).map((m) => (
               <option key={m} value={m}>
                 {t(`routines.method.${m}`)}
               </option>
