@@ -21,11 +21,16 @@ const ACTIVITY_GAP_MS = 5 * MINUTE_MS;
 
 export type SleepNightState = ReturnType<typeof SleepNightStateSchema.parse>;
 
-/** One night of the `sleep_night` state machine (spec 22 section 3), keyed by the bedtime date. */
+/**
+ * One night of the `sleep_night` state machine (spec 22 section 3), keyed by the bedtime date. A
+ * date has two nights when the bedtime moves from after midnight to before it (#1735).
+ */
 export interface SleepNight {
   userId: string;
   /** Local date (user's time zone) on which the bedtime falls. */
   nightDate: string;
+  /** Set on the second night of a date: another evening than the one of the first (#1735). */
+  second?: boolean;
   state: SleepNightState;
   /** UTC ISO time of the bedtime. */
   bedtimeAt: string;
@@ -42,7 +47,7 @@ export interface ActivityRun {
   startMs: number;
   lastMs: number;
   /** First report past the deadline of a night, kept in case the fault has to be retried. */
-  firstLate?: { nightDate: string; atMs: number };
+  firstLate?: { nightKey: string; atMs: number };
 }
 
 /** The run that the report at `atMs` belongs to: the previous one, unless there was a gap. */
@@ -53,18 +58,37 @@ export function extendActivityRun(run: ActivityRun | undefined, atMs: number): A
   return { ...run, startMs: Math.min(run.startMs, atMs), lastMs: Math.max(run.lastMs, atMs) };
 }
 
-/** Port: the Drizzle store replaces the in-memory one without touching the logic below. */
+/**
+ * Port: the Drizzle store replaces the in-memory one without touching the logic below. Nights are
+ * stored under `sleepNightKey`.
+ */
 export interface SleepStore {
-  get(userId: string, nightDate: string): SleepNight | undefined;
+  get(userId: string, key: string): SleepNight | undefined;
   put(night: SleepNight): void;
 }
+
+const secondKey = (nightDate: string) => `${nightDate}#2`;
+
+export const sleepNightKey = (night: SleepNight): string =>
+  night.second ? secondKey(night.nightDate) : night.nightDate;
+
+/** The nights whose bedtime falls on `nightDate`, the first stored first. */
+export function nightsOn(store: SleepStore, userId: string, nightDate: string): SleepNight[] {
+  return [store.get(userId, nightDate), store.get(userId, secondKey(nightDate))].filter(
+    (night): night is SleepNight => night !== undefined,
+  );
+}
+
+/** Event ids name a night by its date; the second night of a date needs ids of its own. */
+const nightRef = (night: SleepNight) =>
+  `${night.userId}-${night.nightDate}${night.second ? "-2" : ""}`;
 
 export function createMemorySleepStore(): SleepStore {
   const nights = new Map<string, SleepNight>();
   const key = (u: string, d: string) => `${u}|${d}`;
   return {
     get: (u, d) => nights.get(key(u, d)),
-    put: (n) => void nights.set(key(n.userId, n.nightDate), n),
+    put: (n) => void nights.set(key(n.userId, sleepNightKey(n)), n),
   };
 }
 
@@ -134,9 +158,15 @@ export async function runSleepForUser(deps: SleepDeps, userId: string, now: Date
     const reminderMs = bedtimeMs - s.leadMinutes * MINUTE_MS;
     if (nowMs < reminderMs || nowMs >= bedtimeMs + NIGHT_SPAN_MS) continue;
 
-    const night: SleepNight = deps.store.get(userId, nightDate) ?? {
+    // A stored night keeps its bedtime through a small edit. One further off than a night lasts
+    // is the night of another evening.
+    const stored = nightsOn(deps.store, userId, nightDate);
+    const same = stored.find((n) => Math.abs(Date.parse(n.bedtimeAt) - bedtimeMs) <= NIGHT_SPAN_MS);
+    if (!same && stored.length > 1) continue;
+    const night: SleepNight = same ?? {
       userId,
       nightDate,
+      ...(stored.length > 0 ? { second: true } : {}),
       state: "idle",
       bedtimeAt: new Date(bedtimeMs).toISOString(),
       remindedAt: null,
@@ -165,7 +195,7 @@ function reminderEvent(
   s: SleepSettings,
 ): EventEnvelope {
   return {
-    id: `routine-bedtime-reminder-${night.userId}-${night.nightDate}`,
+    id: `routine-bedtime-reminder-${nightRef(night)}`,
     type: "routine.reminder_due",
     occurredAt: plan.now().toISOString(),
     userId: night.userId,
@@ -212,12 +242,12 @@ export async function recordWebActivity(
   for (const offset of [-1, 0, 1]) {
     const day = new Date(Date.UTC(today.y, today.mo - 1, today.d) + offset * DAY_MS);
     const nightDate = `${day.getUTCFullYear()}-${pad(day.getUTCMonth() + 1)}-${pad(day.getUTCDate())}`;
-    const night = deps.store.get(userId, nightDate);
-    if (!night || night.state !== "sleeping") continue;
-    const bedtimeMs = new Date(night.bedtimeAt).getTime();
-    if (atMs < bedtimeMs || atMs >= Math.min(wakeAfter(raw, night, s), bedtimeMs + NIGHT_SPAN_MS)) {
-      continue;
-    }
+    const night = nightsOn(deps.store, userId, nightDate).find((n) => {
+      const bedtimeMs = Date.parse(n.bedtimeAt);
+      const endMs = nightEndMs(raw, n.nightDate, bedtimeMs, s.zone);
+      return n.state === "sleeping" && atMs >= bedtimeMs && atMs < endMs;
+    });
+    if (!night) continue;
     if (!night.lateNightLabelledAt) {
       await deps.plan.publish(lateNightReminderEvent(deps.plan, night, at));
       night.lateNightLabelledAt = at.toISOString();
@@ -255,12 +285,12 @@ async function detectBedtimeMissed(
   // Raised to `commit` after this bedtime, even inside the grace: nothing was promised tonight.
   const since = raw["routine.committed_since.sleep"];
   if (typeof since === "string" && Date.parse(since) > bedtimeMs) return;
-  if (run.firstLate?.nightDate !== night.nightDate) {
-    run.firstLate = { nightDate: night.nightDate, atMs: at.getTime() };
+  if (run.firstLate?.nightKey !== sleepNightKey(night)) {
+    run.firstLate = { nightKey: sleepNightKey(night), atMs: at.getTime() };
   }
   const lateAt = new Date(run.firstLate.atMs);
   await deps.plan.publish({
-    id: `routine-bedtime-missed-${night.userId}-${night.nightDate}`,
+    id: `routine-bedtime-missed-${nightRef(night)}`,
     type: "routine.late_detected",
     occurredAt: deps.plan.now().toISOString(),
     userId: night.userId,
@@ -277,10 +307,24 @@ async function detectBedtimeMissed(
   deps.store.put(night);
 }
 
-/** First wake time (UTC ms) after the bedtime of `night`; the weekend profile applies to the wake day. */
-function wakeAfter(raw: Record<string, unknown>, night: SleepNight, s: SleepSettings): number {
-  const bedtimeMs = new Date(night.bedtimeAt).getTime();
-  const [y, mo, d] = night.nightDate.split("-").map(Number) as [number, number, number];
+/** The end of the night of `nightDate`: its wake time, at most a night's length after bedtime. */
+export function nightEndMs(
+  raw: Record<string, unknown>,
+  nightDate: string,
+  bedtimeMs: number,
+  zone: string,
+): number {
+  return Math.min(wakeAfter(raw, nightDate, bedtimeMs, zone), bedtimeMs + NIGHT_SPAN_MS);
+}
+
+/** First wake time (UTC ms) after the bedtime; the weekend profile applies to the wake day. */
+function wakeAfter(
+  raw: Record<string, unknown>,
+  nightDate: string,
+  bedtimeMs: number,
+  zone: string,
+): number {
+  const [y, mo, d] = nightDate.split("-").map(Number) as [number, number, number];
   for (const offset of [0, 1]) {
     const day = new Date(Date.UTC(y, mo - 1, d) + offset * DAY_MS);
     const isoDay = `${day.getUTCFullYear()}-${pad(day.getUTCMonth() + 1)}-${pad(day.getUTCDate())}`;
@@ -291,7 +335,7 @@ function wakeAfter(raw: Record<string, unknown>, night: SleepNight, s: SleepSett
       day.getUTCDate(),
       h,
       m,
-      s.zone,
+      zone,
     );
     if (wakeMs > bedtimeMs) return wakeMs;
   }
@@ -300,7 +344,7 @@ function wakeAfter(raw: Record<string, unknown>, night: SleepNight, s: SleepSett
 
 function lateNightReminderEvent(plan: PlanDeps, night: SleepNight, at: Date): EventEnvelope {
   return {
-    id: `routine-late-night-${night.userId}-${night.nightDate}`,
+    id: `routine-late-night-${nightRef(night)}`,
     type: "routine.reminder_due",
     occurredAt: plan.now().toISOString(),
     userId: night.userId,

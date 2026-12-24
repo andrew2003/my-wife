@@ -4,7 +4,7 @@ import { wakeTimeOf } from "./routine-blocks";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { effectiveDef, type RoutineDef } from "./routine-defs";
 import type { RoutineLevel, RoutineStore, WakeAsk } from "./routines";
-import type { SleepStore } from "./sleep";
+import { nightsOn, type SleepNight, type SleepStore } from "./sleep";
 import {
   isWakeNeutral,
   isWithinGrace,
@@ -123,6 +123,7 @@ function checkinSpan(
   def: RoutineDef,
   raw: Record<string, unknown>,
   date: string,
+  night?: SleepNight,
 ): [number, number] {
   const grace = def.commit.graceMinutes * MINUTE_MS;
   const { y, mo, d } = dayParts(date);
@@ -136,7 +137,6 @@ function checkinSpan(
     return [wakeMs, wakeMs + (sent?.graceMinutes ?? def.commit.graceMinutes) * MINUTE_MS];
   }
   if (def.id === "sleep") {
-    const night = facts.sleepStore.get(def.userId, date);
     const bedtimeMs = night ? Date.parse(night.bedtimeAt) : at(def.time);
     return [bedtimeMs, bedtimeMs + grace];
   }
@@ -159,11 +159,30 @@ export function dayOutcome(
   const dayMs = zonedInstant(y, mo, d, 0, 0, zoneSetting(raw["calendar.time_zone"]));
   // A day is judged by what was in force then, which a loosening since has not moved.
   const def = effectiveDef(stored, dayMs);
-  const outcome = recordedOutcome(facts, def, raw, date, now);
+  if (def.id !== "sleep") return judgedOutcome(facts, def, raw, date, now);
+  const nights = nightsOn(facts.sleepStore, def.userId, date);
+  if (nights.length < 2) return judgedOutcome(facts, def, raw, date, now, nights[0]);
+  // Two nights on one date (#1735): the worst of the two marks it.
+  const outcomes = nights.map((night) => judgedOutcome(facts, def, raw, date, now, night));
+  return (["late", "excused", "none"] as const).find((o) => outcomes.includes(o)) ?? "on_time";
+}
+
+/** The outcome of the day, or of one of its nights, with the outage excuse applied. */
+function judgedOutcome(
+  facts: WeekFacts,
+  def: RoutineDef,
+  raw: Record<string, unknown>,
+  date: string,
+  now: Date,
+  night?: SleepNight,
+): DayOutcome {
+  const outcome = recordedOutcome(facts, def, raw, date, now, night);
   if (outcome === "on_time" || !facts.outages?.length) return outcome;
   // Activity seen past bedtime is positive evidence, outage or not.
-  if (def.id === "sleep" && facts.sleepStore.get(def.userId, date)?.bedtimeMissedAt) return outcome;
-  return overlapsOutage(facts.outages, ...checkinSpan(facts, def, raw, date)) ? "excused" : outcome;
+  if (night?.bedtimeMissedAt) return outcome;
+  return overlapsOutage(facts.outages, ...checkinSpan(facts, def, raw, date, night))
+    ? "excused"
+    : outcome;
 }
 
 /**
@@ -179,6 +198,7 @@ function recordedOutcome(
   raw: Record<string, unknown>,
   date: string,
   now: Date,
+  night?: SleepNight,
 ): DayOutcome {
   const nowMs = now.getTime();
   const grace = def.commit.graceMinutes * MINUTE_MS;
@@ -192,7 +212,6 @@ function recordedOutcome(
     return wakeChallengeOutcome(c, graceMinutes, nowMs);
   }
   if (def.id === "sleep") {
-    const night = facts.sleepStore.get(def.userId, date);
     if (!night || Date.parse(night.bedtimeAt) + grace < trackedMs) return "none";
     if (night.bedtimeMissedAt || night.state === "late" || night.state === "missed") return "late";
     return nowMs >= Date.parse(night.bedtimeAt) + NIGHT_SPAN_MS ? "on_time" : "none";

@@ -95,7 +95,8 @@ function forwardedHeaders(request: Request): Record<string, string> {
 
 /**
  * A proxy to the gateway that streams the request body, holding only what is on its way. It does
- * not check the session: the gateway does, and its early answer is passed back at once.
+ * not check the session: the gateway does. An answer it gives early is passed back if it arrives,
+ * but a 413 sent while the body is still uploading can reach the client as 502.
  */
 export function createApiProxy(options: Partial<ApiProxyOptions> = {}) {
   const maxBodyBytes = options.maxBodyBytes ?? MAX_BODY_BYTES;
