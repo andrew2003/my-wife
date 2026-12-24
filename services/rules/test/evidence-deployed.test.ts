@@ -95,21 +95,32 @@ describe("evidence reading in the deployed service", () => {
     });
   });
 
+  // Only a file that was read and shows no usable time is called unreadable.
+  const failed = "rules.evidence_reading_failed";
+  const unreadable = "rules.evidence_no_datetime";
+  const refusal = (status: number, error: string) => () => json(status, { ok: false, error });
+  const answered = (data: unknown) => () => json(200, { ok: true, data });
   it.each([
-    ["consent not checked", () => json(403, { ok: false, error: "consent_unchecked" })],
-    ["provider failure", () => json(502, { ok: false, error: "reading_failed" })],
-    ["ai unreachable", () => Promise.reject(new Error("ECONNREFUSED"))],
-    ["unreadable file", () => json(200, { ok: true, data: { proposal: true, facts: null } })],
-    ["malformed answer", () => json(200, { ok: true, data: { facts: { kind: "nonsense" } } })],
+    ["consent not checked", refusal(403, "consent_unchecked"), failed],
+    ["provider failure", refusal(502, "reading_failed"), failed],
+    ["provider timeout", refusal(504, "reading_timeout"), "rules.evidence_read_timeout"],
+    ["token cap", refusal(429, "token_cap"), "rules.evidence_token_cap"],
+    ["no usable key", refusal(409, "key_unusable"), "rules.evidence_no_key"],
+    ["ai error", () => new Response("oops", { status: 500 }), failed],
+    ["ai unreachable", () => Promise.reject(new Error("ECONNREFUSED")), failed],
+    ["malformed answer", answered({ facts: { kind: "nonsense" } }), failed],
+    ["unreadable file", answered({ proposal: true, facts: null }), unreadable],
     [
       "time not in the text",
-      () => json(200, { ok: true, data: { proposal: true, facts: { ...FACTS, text: "no time" } } }),
+      answered({ proposal: true, facts: { ...FACTS, text: "no time" } }),
+      unreadable,
     ],
-  ])("refuses the file and leaves the fault on %s", async (_name, ai) => {
+  ])("says why the file is refused and leaves the fault on %s", async (_name, ai, code) => {
     const t = await deployed(ai);
     const res = await t.upload();
     expect(res.statusCode).toBe(422);
-    expect(res.json().error.code).toBe("rules.evidence_no_datetime");
+    expect(res.json().error.code).toBe(code);
+    expect(res.json().error.message).not.toBe(code);
     expect(t.status()).toBe("pending_reason");
     expect(t.evidenceStore.all()).toHaveLength(0);
     // The call spends the user's tokens, so it is not repeated.

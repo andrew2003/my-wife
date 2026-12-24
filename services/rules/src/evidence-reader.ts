@@ -1,14 +1,15 @@
 /**
  * Reads an evidence file through `ai` (`POST /evidence/read`), which sends it to the user's own
  * model under the `evidence` consent. The answer is a proposal of facts; `evidence.ts` checks the
- * time and `reviewEvidence` decides. Any failure reads nothing, so the file is refused and the
- * fault is not touched; a missing or outdated consent is passed on so the user can be told. The
+ * time and `reviewEvidence` decides. Any failure refuses the file and leaves the fault untouched;
+ * why it was not read is passed on, so only a file that was read is ever called unreadable. The
  * file and the answer are never logged.
  */
 import { EvidenceKindSchema } from "@my-wife/contracts";
 import { fetchWithPolicy, type FetchPolicy } from "@my-wife/service-kit";
 import {
   EvidenceNotPermittedError,
+  EvidenceNotReadError,
   WEB_PROXY_TIMEOUT_MS,
   type EvidenceReader,
   type ExtractedEvidence,
@@ -21,6 +22,21 @@ import {
 export const EVIDENCE_READ_TIMEOUT_MS = WEB_PROXY_TIMEOUT_MS;
 
 const textOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
+
+/** The refusals of `ai` the user can act on; any other failure is just a failed reading. */
+const AI_REFUSALS = {
+  token_cap: "rules.evidence_token_cap",
+  key_unusable: "rules.evidence_no_key",
+  reading_timeout: "rules.evidence_read_timeout",
+} as const;
+
+async function refusalOf(res: Response): Promise<Error> {
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  if (res.status === 403 && body?.error === "consent_required")
+    return new EvidenceNotPermittedError();
+  const code = Object.entries(AI_REFUSALS).find(([error]) => error === body?.error)?.[1];
+  return new EvidenceNotReadError(code ?? "rules.evidence_reading_failed");
+}
 
 /** The `ai` answer: the facts, null for an unreadable file, undefined when it is not the shape. */
 function parseAnswer(body: unknown): ExtractedEvidence | null | undefined {
@@ -79,19 +95,23 @@ export function createAiEvidenceReader(opts: {
         },
         { timeoutMs: EVIDENCE_READ_TIMEOUT_MS, fetchFn },
       );
-      if (res.status === 403) {
-        const refusal = (await res.json()) as { error?: unknown } | null;
-        if (refusal?.error === "consent_required") throw new EvidenceNotPermittedError();
+      if (!res.ok) {
+        opts.warn?.("evidence not read", { status: res.status });
+        throw await refusalOf(res);
       }
-      const facts = parseAnswer(res.ok ? await res.json() : null);
-      if (facts === undefined) opts.warn?.("evidence not read", { status: res.status });
-      return facts ?? null;
+      const facts = parseAnswer(await res.json());
+      if (facts !== undefined) return facts;
+      opts.warn?.("evidence not read", { status: res.status });
+      throw new EvidenceNotReadError("rules.evidence_reading_failed");
     } catch (error) {
-      if (error instanceof EvidenceNotPermittedError) throw error;
+      if (error instanceof EvidenceNotPermittedError || error instanceof EvidenceNotReadError)
+        throw error;
       opts.warn?.("evidence not read", {
         errorName: error instanceof Error ? error.name : "unknown",
       });
-      return null;
+      // The caller stopped the read when its own time ran out, and says so itself.
+      if (signal?.aborted) return null;
+      throw new EvidenceNotReadError("rules.evidence_reading_failed");
     }
   };
 }

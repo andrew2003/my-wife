@@ -138,7 +138,9 @@ const EVIDENCE_STATUS = {
   consent_required: 403,
   consent_unchecked: 403,
   empty_file: 400,
+  key_unusable: 409,
   reading_failed: 502,
+  reading_timeout: 504,
   token_cap: 429,
 } as const;
 const DRAFT_STATUS = { not_found: 404, fault_final: 409 } as const;

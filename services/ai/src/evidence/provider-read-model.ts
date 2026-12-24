@@ -9,7 +9,12 @@ import type { ResolvedKey } from "../keys/key-service";
 import { usageTokens } from "../llm/usage-tokens";
 import { estimateTokens } from "../usage/token-usage";
 import { pickVisionModel } from "../wake/vision-picker";
-import { EVIDENCE_KINDS, type EvidenceReadInput, type EvidenceReadModel } from "./read-model";
+import {
+  EVIDENCE_KINDS,
+  EvidenceKeyUnusableError,
+  type EvidenceReadInput,
+  type EvidenceReadModel,
+} from "./read-model";
 
 /** Below the time `rules` waits for this service. */
 const READ_TIMEOUT_MS = 25_000;
@@ -165,12 +170,12 @@ export class ProviderEvidenceReadModel implements EvidenceReadModel {
   async read(input: EvidenceReadInput): Promise<unknown> {
     if (!FILE_TYPES.has(input.mimeType)) throw new Error("file_type_unsupported");
     const key = await this.o.resolveKey(input.userId);
-    if (!key) throw new Error("no_key");
+    if (!key) throw new EvidenceKeyUnusableError("no_key");
     const adapter = FILE_ADAPTERS[key.provider];
-    if (!adapter) throw new Error("provider_unsupported");
+    if (!adapter) throw new EvidenceKeyUnusableError("provider_unsupported");
     const listed = await this.o.listModels(input.userId);
     const model = pickVisionModel(key.provider, listed.length > 0 ? listed : [key.model]);
-    if (!model) throw new Error("no_vision_model");
+    if (!model) throw new EvidenceKeyUnusableError("no_vision_model");
     const setting = SETTINGS["calendar.time_zone"];
     const zone = setting.schema.safeParse(
       (await this.o.readSettings(input.userId))["calendar.time_zone"],
@@ -194,6 +199,8 @@ export class ProviderEvidenceReadModel implements EvidenceReadModel {
       redirect: "error",
       signal: AbortSignal.timeout(this.o.timeoutMs ?? READ_TIMEOUT_MS),
     });
+    if (res.status === 401 || res.status === 403)
+      throw new EvidenceKeyUnusableError(`provider_status_${res.status}`);
     if (!res.ok) throw new Error(`provider_status_${res.status}`);
     const reply = (await res.json()) as Reply;
     const text = adapter.text(reply);

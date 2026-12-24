@@ -1,4 +1,5 @@
 import {
+  EvidenceKeyUnusableError,
   parseEvidenceFacts,
   type EvidenceFacts,
   type EvidenceFaultType,
@@ -6,7 +7,21 @@ import {
 } from "./read-model";
 
 type EvidenceReadErrorCode =
-  "consent_required" | "consent_unchecked" | "empty_file" | "reading_failed" | "token_cap";
+  | "consent_required"
+  | "consent_unchecked"
+  | "empty_file"
+  | "key_unusable"
+  | "reading_failed"
+  | "reading_timeout"
+  | "token_cap";
+
+/** Why a model call failed; `rules` tells the user this instead of blaming the file. */
+function failureCode(error: unknown): EvidenceReadErrorCode {
+  if (error instanceof EvidenceKeyUnusableError) return "key_unusable";
+  // `AbortSignal.timeout` rejects with this name.
+  if (error instanceof Error && error.name === "TimeoutError") return "reading_timeout";
+  return "reading_failed";
+}
 
 export class EvidenceReadError extends Error {
   constructor(readonly code: EvidenceReadErrorCode) {
@@ -64,10 +79,11 @@ export class EvidenceReadService {
           faultType,
           onUsage: (used) => (tokens += used),
         });
-      } catch {
-        // The error text could carry file content; log only the fact.
-        this.o.warn?.({ faultType }, "evidence reading failed");
-        throw new EvidenceReadError("reading_failed");
+      } catch (error) {
+        // The error text could carry file content; log only the code.
+        const code = failureCode(error);
+        this.o.warn?.({ faultType, code }, "evidence reading failed");
+        throw new EvidenceReadError(code);
       }
       await this.o.recordUsage?.(userId, tokens);
       return { proposal: true, facts: parseEvidenceFacts(raw) };
