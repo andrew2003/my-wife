@@ -5,7 +5,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { createDb } from "@my-wife/service-kit";
 import { createApp, type RulesDeps } from "../src/app";
 import { openRulesStores } from "../src/drizzle-stores";
-import { config, detected, HOUR, MIN, ownUsersOnly, T0 } from "./fault-fixtures";
+import { config, detected, HOUR, MIN, ownUsersOnly, sentFor, T0 } from "./fault-fixtures";
 
 const url = process.env.DATABASE_URL;
 
@@ -438,6 +438,10 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     const closed = weekClosed(user, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "2026-11-23");
     const first = await boot({ readWeeklyPenaltySettings: settings });
     await first.post("/events/fault-detected", detected(user, "s1"));
+    // Silence costs points only once the question was delivered.
+    expect(await first.post("/events/urgent-sent", sentFor(detected(user, "s1")))).toEqual({
+      applied: true,
+    });
     // The week has ended: only the open fault keeps it waiting.
     first.clock.now = WEEK_END;
     expect(await first.post("/events/week-closed", closed)).toMatchObject({ waiting: true });

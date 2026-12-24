@@ -5,7 +5,17 @@ import { createDb } from "@my-wife/service-kit";
 import { createApp } from "../src/app";
 import { openFaultStore } from "../src/drizzle-faults";
 import { DEFAULT_FAULT_SETTINGS, type FaultSettings } from "../src/fault";
-import { config, detected, given, HOUR, iso, MIN, ownUsersOnly, T0 } from "./fault-fixtures";
+import {
+  config,
+  detected,
+  given,
+  HOUR,
+  iso,
+  MIN,
+  ownUsersOnly,
+  sentFor,
+  T0,
+} from "./fault-fixtures";
 
 const url = process.env.DATABASE_URL;
 
@@ -123,7 +133,7 @@ describe.skipIf(!url)("fault ledger (PostgreSQL)", () => {
     await second.stop();
   });
 
-  it("counts the silence limit from the ticket across a restart", async () => {
+  it("counts the silence limit from the delivery across a restart", async () => {
     const user = `asked-${run}`;
     const first = await boot();
     // The ticket opened ten minutes after the fact it is about.
@@ -131,12 +141,18 @@ describe.skipIf(!url)("fault ledger (PostgreSQL)", () => {
       ...detected(user, "s1"),
       occurredAt: iso(10 * MIN),
     });
+    // The question reached the user ten minutes after that.
+    expect(
+      await first.post("/events/urgent-sent", sentFor(detected(user, "s1", 20 * MIN))),
+    ).toEqual({ applied: true });
     await first.stop();
     const second = await boot();
     const silent = DEFAULT_FAULT_SETTINGS.urgentSilentAfterSeconds * 1000;
-    await second.app.runFaultJob!(new Date(T0.getTime() + 10 * MIN + silent - 1));
-    expect((await second.faults(user)).faults[0]).toMatchObject({ status: "pending_reason" });
     await second.app.runFaultJob!(new Date(T0.getTime() + 10 * MIN + silent));
+    expect((await second.faults(user)).faults[0]).toMatchObject({ status: "pending_reason" });
+    await second.app.runFaultJob!(new Date(T0.getTime() + 20 * MIN + silent - 1));
+    expect((await second.faults(user)).faults[0]).toMatchObject({ status: "pending_reason" });
+    await second.app.runFaultJob!(new Date(T0.getTime() + 20 * MIN + silent));
     expect((await second.faults(user)).faults[0]).toMatchObject({ status: "recorded" });
     await second.stop();
   });
@@ -145,6 +161,9 @@ describe.skipIf(!url)("fault ledger (PostgreSQL)", () => {
     const user = `job-${run}`;
     const first = await boot();
     await first.post("/events/fault-detected", detected(user, "s1"));
+    expect(await first.post("/events/urgent-sent", sentFor(detected(user, "s1")))).toEqual({
+      applied: true,
+    });
     await first.stop();
     const second = await boot();
     const late = new Date(T0.getTime() + 30 * 24 * HOUR);
