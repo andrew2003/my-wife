@@ -30,7 +30,8 @@ const secretKey = channelSecretKey(config.secretsMasterKey);
 const database = secretKey ? createDb(config.databaseUrl) : undefined;
 if (database) await migrate(database.db);
 // The digest is sent through the app (inbox and linked chat), which is built after the service.
-let deliverDigest: (userId: string, message: OutboundMessage) => Promise<void> = async () => {};
+let deliverDigest: (userId: string, message: OutboundMessage) => Promise<boolean> = async () =>
+  false;
 const actionItemSettings = {
   get: createActionItemSettingsReader(
     process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`,
