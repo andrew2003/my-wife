@@ -41,6 +41,12 @@ describe("week strip after a raise to commit", () => {
   // Lunch is at track from Monday morning; its window ends at 13:00 and the grace follows.
   it.each([
     { name: "before the window", raise: local(22, "09:00"), day: 22, expected: "late" },
+    {
+      name: "after the window, inside the grace",
+      raise: local(22, "13:05"),
+      day: 22,
+      expected: "none",
+    },
     { name: "after the window", raise: local(22, "15:00"), day: 22, expected: "none" },
     { name: "the next day", raise: local(23, "09:00"), day: 22, expected: "late" },
   ])("raised $name: day $day is $expected", async ({ raise, day, expected }) => {

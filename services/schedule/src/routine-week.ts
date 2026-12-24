@@ -52,20 +52,22 @@ function dayParts(date: string) {
 }
 
 /**
- * True when the routine went to `commit` on that very day, after its window had passed: the day
- * is then not held against the user. Earlier days keep what was tracked.
+ * True when the routine went to `commit` on that very day, after `closedMs`: the day is then not
+ * held against the user. Earlier days keep what was tracked. `closedMs` is the window end for meals
+ * and custom routines, as no fault follows a window never seen open at `commit`, and the deadline
+ * for the wake button.
  */
 function raisedAfterWindow(
   def: RoutineDef,
   raw: Record<string, unknown>,
   date: string,
-  deadlineMs: number,
+  closedMs: number,
 ): boolean {
   if (!def.committedSince) return false;
   const since = Date.parse(def.committedSince);
   const p = zoneParts(since, zoneSetting(raw["calendar.time_zone"]));
   const { y, mo, d } = dayParts(date);
-  return since > deadlineMs && p.y === y && p.mo === mo && p.d === d;
+  return since > closedMs && p.y === y && p.mo === mo && p.d === d;
 }
 
 /** A wake-up answered by the I-am-up button. */
@@ -193,7 +195,7 @@ function recordedOutcome(
   if (def.seededAt && deadline < Date.parse(def.seededAt)) return "none";
   const heldSince = facts.checkinsHeldSince;
   if (heldSince && zonedInstant(y, mo, d, 0, 0, zone) < heldSince.getTime()) return "excused";
-  if (raisedAfterWindow(def, raw, date, deadline)) return "none";
+  if (raisedAfterWindow(def, raw, date, dueMs)) return "none";
   return late(nowMs) ? "late" : "none";
 }
 
