@@ -166,6 +166,50 @@ describe("a photo refused because of the user", () => {
     expect(t.ofType("routine.late_detected")).toHaveLength(faults);
   });
 
+  it("with an unusable key waits for another photo and excuses nothing", async () => {
+    const t = await setup();
+    await t.job(0);
+    await t.photo(3);
+    const res = await t.refused(3, "key_unusable");
+    expect(res.json()).toMatchObject({ data: { recorded: true } });
+    expect(t.wakeStore.get(CID)).toMatchObject({
+      state: "sent",
+      refused: "key_unusable",
+      receivedAt: null,
+    });
+    await t.job(17);
+    expect(t.ofType("routine.late_detected")).toHaveLength(1);
+  });
+
+  // send minute, refusal reason, withdrawals of the fault raised before the photo was heard of
+  const afterFault: [string, number, string, number][] = [
+    ["the retry limit, photo in time", 14, "limit_reached", 1],
+    ["the retry limit, photo after the grace", 16, "limit_reached", 0],
+    ["a refused consent", 14, "consent_required", 0],
+    ["an unusable key", 14, "key_unusable", 0],
+  ];
+  it.each(afterFault)("after the fault went out, %s", async (_name, sent, reason, count) => {
+    const t = await setup({ "routine.wake_photo_window_minutes": 30 });
+    await t.job(0);
+    await t.job(17);
+    await t.photo(18, sent);
+    await t.refused(19, reason);
+    await t.refused(20, reason);
+    expect(t.ofType("routine.late_withdrawn")).toHaveLength(count);
+  });
+
+  it("withdraws on the next report when the first one could not be announced", async () => {
+    const t = await setup();
+    await t.job(0);
+    await t.job(17);
+    await t.photo(18, 14);
+    t.busDown(true);
+    expect((await t.refused(19, "limit_reached")).statusCode).toBe(500);
+    t.busDown(false);
+    await t.refused(20, "limit_reached");
+    expect(t.ofType("routine.late_withdrawn")).toHaveLength(1);
+  });
+
   it("is not asked for again when it is then reported lost", async () => {
     const t = await setup();
     await t.job(0);
