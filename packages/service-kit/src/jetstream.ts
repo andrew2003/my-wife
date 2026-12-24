@@ -128,7 +128,8 @@ export interface DurableConsumerOptions {
   stream: string;
   /** Replicas with the same name share the messages. */
   durable: string;
-  filterSubject: string;
+  /** One subject, or several read in stream order by this one consumer. */
+  filterSubject: string | readonly string[];
   /** Subject of an existing dead-letter stream for this consumer. */
   deadLetterSubject: string;
   handle: (msg: DurableMessage) => Promise<void>;
@@ -137,9 +138,11 @@ export interface DurableConsumerOptions {
 }
 
 const RESTART_DELAY_MS = 1_000;
+/** `consumer already exists`: with another configuration. */
+const CONSUMER_EXISTS = 10148;
 
 /**
- * Consumes one subject of a stream, one message at a time, from a durable pull consumer that
+ * Consumes subjects of a stream, one message at a time, from a durable pull consumer that
  * starts at the oldest stored message. Resolves once the consumer exists.
  */
 export async function startDurableConsumer(
@@ -160,16 +163,28 @@ export async function startDurableConsumer(
     });
   };
 
+  const filter =
+    typeof opts.filterSubject === "string"
+      ? { filter_subject: opts.filterSubject }
+      : { filter_subjects: [...opts.filterSubject] };
+
   const open = async () => {
     const jsm = await nats.jetstreamManager();
-    await jsm.consumers.add(stream, {
-      durable_name: durable,
-      filter_subject: opts.filterSubject,
-      ack_policy: AckPolicy.Explicit,
-      deliver_policy: DeliverPolicy.All,
-      ack_wait: nanos(policy.ackWaitMs),
-      max_deliver: -1,
-    });
+    try {
+      await jsm.consumers.add(stream, {
+        durable_name: durable,
+        ...filter,
+        ack_policy: AckPolicy.Explicit,
+        deliver_policy: DeliverPolicy.All,
+        ack_wait: nanos(policy.ackWaitMs),
+        max_deliver: -1,
+      });
+    } catch (err) {
+      const code = (err as { api_error?: { err_code?: number } }).api_error?.err_code;
+      if (code !== CONSUMER_EXISTS || !filter.filter_subjects) throw err;
+      // A durable made for one subject takes the others and keeps its position.
+      await jsm.consumers.update(stream, durable, { ...filter, filter_subject: undefined });
+    }
     const consumer = await js.consumers.get(stream, durable);
     return consumer.consume({ max_messages: 1, abort_on_missing_resource: true });
   };
