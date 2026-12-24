@@ -1,4 +1,5 @@
 import {
+  ConsentGrantResponseSchema,
   ConsentListResponseSchema,
   ExportResponseSchema,
   type ConsentKind,
@@ -34,16 +35,35 @@ export async function loadConsents(doFetch: FetchLike = fetch): Promise<Consents
   }
 }
 
+const postConsent = (kind: ConsentKind, doFetch: FetchLike) =>
+  doFetch("/api/consents", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind, textVersion: consentTextVersion(kind) }),
+  });
+
 export async function grantConsent(kind: ConsentKind, doFetch: FetchLike = fetch) {
   try {
-    const res = await doFetch("/api/consents", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind, textVersion: consentTextVersion(kind) }),
-    });
-    return res.ok;
+    return (await postConsent(kind, doFetch)).ok;
   } catch {
     return false;
+  }
+}
+
+export type GrantOutcome = "granted" | "outdated" | "error";
+
+/** A 409 `identity.consent_text_outdated` means the shown text is not the current one. */
+export async function grantConsentOutcome(
+  kind: ConsentKind,
+  doFetch: FetchLike = fetch,
+): Promise<GrantOutcome> {
+  try {
+    const res = await postConsent(kind, doFetch);
+    if (res.status === 409) return "outdated";
+    const parsed = ConsentGrantResponseSchema.safeParse(await res.json());
+    return res.ok && parsed.success && parsed.data.ok ? "granted" : "error";
+  } catch {
+    return "error";
   }
 }
 

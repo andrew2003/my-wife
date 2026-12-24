@@ -3,18 +3,17 @@
 import type { EvidenceKind } from "@my-wife/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  canSendAnswer,
   emptyDraft,
   loadPenaltiesScreen,
   precheckFile,
   reloadFaults,
-  submitAnswer,
   type AnswerDraft,
   type FaultFilter,
   type FaultQuery,
   type FileDraft,
   type PenaltiesData,
 } from "../lib/budget-penalties";
+import { createAnswerSender, type AnswerSendState } from "../lib/evidence-consent";
 import type { Locale } from "../lib/i18n";
 import { BudgetPenaltiesView, type BudgetPenaltiesViewProps } from "./budget-penalties-view";
 
@@ -35,7 +34,7 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
   const [query, setQuery] = useState<FaultQuery>({ status: "all", week: null });
   const [openId, setOpenId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>({});
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [{ busyId, ask }, setSending] = useState<AnswerSendState>({ busyId: null, ask: null });
   const [errorKeys, setErrorKeys] = useState<Record<string, string>>({});
   const queryRef = useRef(query);
   queryRef.current = query;
@@ -59,17 +58,38 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
     } else setStatus("error");
   };
 
+  const [sender] = useState(() =>
+    createAnswerSender({
+      onState: setSending,
+      onError: (id, errorKey) =>
+        setErrorKeys((prev) => {
+          const { [id]: _removed, ...rest } = prev;
+          return errorKey ? { ...rest, [id]: errorKey } : rest;
+        }),
+      onSent: async (id) => {
+        setOpenId((prev) => (prev === id ? null : prev));
+        setDrafts((prev) => {
+          const { [id]: _removed, ...rest } = prev;
+          return rest;
+        });
+        await reloadAll();
+      },
+    }),
+  );
+
   const draftOf = (id: string) => drafts[id] ?? emptyDraft();
   const patch = (id: string, change: Partial<AnswerDraft>) =>
     setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] ?? emptyDraft()), ...change } }));
 
   const pick = (next: FaultQuery) => {
+    sender.dismiss();
     setQuery(next);
     setOpenId(null);
     void refresh(next);
   };
 
   const onFiles = async (id: string, files: File[]) => {
+    sender.dismiss();
     const max = data?.maxFileMb ?? 0;
     const added: FileDraft[] = await Promise.all(
       files.map(async (file, index) => {
@@ -83,30 +103,11 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
         };
       }),
     );
+    sender.dismiss();
     setDrafts((prev) => {
       const draft = prev[id] ?? emptyDraft();
       return { ...prev, [id]: { ...draft, files: [...draft.files, ...added] } };
     });
-  };
-
-  const onSend = async (id: string) => {
-    const draft = draftOf(id);
-    if (!canSendAnswer(draft)) return;
-    setBusyId(id);
-    setErrorKeys((prev) => {
-      const { [id]: _removed, ...rest } = prev;
-      return rest;
-    });
-    const res = await submitAnswer(id, draft);
-    if (res.ok) {
-      setOpenId(null);
-      setDrafts((prev) => {
-        const { [id]: _removed, ...rest } = prev;
-        return rest;
-      });
-      await reloadAll();
-    } else setErrorKeys((prev) => ({ ...prev, [id]: res.errorKey }));
-    setBusyId(null);
   };
 
   /** After a send the faults, the summary and the penalty rows are read again. */
@@ -127,6 +128,9 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
       drafts={drafts}
       busyId={busyId}
       errorKeys={errorKeys}
+      consentAsk={ask}
+      onConsentAccept={() => void sender.allowAndSend()}
+      onConsentLater={() => sender.dismiss()}
       onRetry={() => void load()}
       onFilter={(filter: FaultFilter) => pick({ status: filter, week: null })}
       onWeek={(week) => {
@@ -135,14 +139,24 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
           .querySelector("[data-pen-faults]")
           ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
       }}
-      onToggle={(id) => setOpenId((prev) => (prev === id ? null : id))}
-      onReason={(id, reason) => patch(id, { reason })}
-      onKind={(id, kind: EvidenceKind | null) => patch(id, { kind, files: [] })}
+      onToggle={(id) => {
+        sender.dismiss();
+        setOpenId((prev) => (prev === id ? null : id));
+      }}
+      onReason={(id, reason) => {
+        sender.dismiss();
+        patch(id, { reason });
+      }}
+      onKind={(id, kind: EvidenceKind | null) => {
+        sender.dismiss();
+        patch(id, { kind, files: [] });
+      }}
       onFiles={(id, files) => void onFiles(id, files)}
-      onRemoveFile={(id, fileId) =>
-        patch(id, { files: draftOf(id).files.filter((f) => f.id !== fileId) })
-      }
-      onSend={(id) => void onSend(id)}
+      onRemoveFile={(id, fileId) => {
+        sender.dismiss();
+        patch(id, { files: draftOf(id).files.filter((f) => f.id !== fileId) });
+      }}
+      onSend={(id) => void sender.send(id, draftOf(id))}
     />
   );
 }

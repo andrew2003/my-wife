@@ -1,4 +1,5 @@
 import { REASON_TEXT_MAX, type EvidenceKind } from "@my-wife/contracts";
+import { useEffect, useId, useRef, type Ref } from "react";
 import {
   answerHint,
   canSendAnswer,
@@ -23,6 +24,7 @@ import {
   type PenaltiesData,
   type Text,
 } from "../lib/budget-penalties";
+import type { ConsentAsk } from "../lib/evidence-consent";
 import { translate, type Locale } from "../lib/i18n";
 import { ScreenState, stateKeys } from "./screen-state";
 import { ScrollArea } from "./ui";
@@ -41,6 +43,9 @@ export interface BudgetPenaltiesViewProps {
   /** The fault being sent. */
   busyId: string | null;
   errorKeys: Record<string, string>;
+  consentAsk: ConsentAsk | null;
+  onConsentAccept: () => void;
+  onConsentLater: () => void;
   onRetry: () => void;
   onFilter: (filter: FaultFilter) => void;
   onWeek: (firstDay: string) => void;
@@ -238,6 +243,20 @@ function AnswerForm(props: BudgetPenaltiesViewProps & Shared & { card: FaultCard
   const hint = answerHint(draft);
   const send = canSendAnswer(draft) && props.busyId === null;
   const error = props.errorKeys[card.id];
+  const ask = props.consentAsk?.faultId === card.id ? props.consentAsk : null;
+  const asking = ask !== null;
+  const panelRef = useRef<HTMLDivElement>(null);
+  const sendRef = useRef<HTMLButtonElement>(null);
+  const declined = useRef(false);
+  useEffect(() => {
+    if (asking) panelRef.current?.focus();
+    else if (declined.current) sendRef.current?.focus();
+    declined.current = false;
+  }, [asking]);
+  const later = () => {
+    declined.current = true;
+    props.onConsentLater();
+  };
   return (
     <div className="budget-pen-form">
       <label className="budget-pen-field">
@@ -313,24 +332,94 @@ function AnswerForm(props: BudgetPenaltiesViewProps & Shared & { card: FaultCard
           {t(error)}
         </p>
       ) : null}
-      <div className="budget-pen-form-actions">
-        {send ? (
-          <button type="button" className="budget-primary" onClick={() => props.onSend(card.id)}>
-            {t(`${P}.form.send`)}
-          </button>
-        ) : (
+      {ask ? (
+        <ConsentPanel
+          ref={panelRef}
+          t={t}
+          errorKey={ask.errorKey}
+          busy={props.busyId !== null}
+          onAccept={props.onConsentAccept}
+          onLater={later}
+        />
+      ) : (
+        <div className="budget-pen-form-actions">
+          {send ? (
+            <button
+              ref={sendRef}
+              type="button"
+              className="budget-primary"
+              onClick={() => props.onSend(card.id)}
+            >
+              {t(`${P}.form.send`)}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="budget-choice budget-debt-save-off"
+              disabled
+              aria-disabled="true"
+              aria-busy={props.busyId === card.id ? true : undefined}
+            >
+              {t(`${P}.form.send`)}
+            </button>
+          )}
           <button
             type="button"
-            className="budget-choice budget-debt-save-off"
-            disabled
-            aria-disabled="true"
-            aria-busy={props.busyId === card.id ? true : undefined}
+            className="budget-secondary"
+            onClick={() => props.onToggle(card.id)}
           >
-            {t(`${P}.form.send`)}
+            {t(`${P}.form.close`)}
           </button>
-        )}
-        <button type="button" className="budget-secondary" onClick={() => props.onToggle(card.id)}>
-          {t(`${P}.form.close`)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Asks for the `evidence` consent before the first file leaves the browser. */
+function ConsentPanel({
+  ref,
+  t,
+  errorKey,
+  busy,
+  onAccept,
+  onLater,
+}: Pick<Shared, "t"> & {
+  ref: Ref<HTMLDivElement>;
+  errorKey: string | null;
+  busy: boolean;
+  onAccept: () => void;
+  onLater: () => void;
+}) {
+  const titleId = useId();
+  return (
+    <div
+      ref={ref}
+      role="group"
+      aria-labelledby={titleId}
+      tabIndex={-1}
+      className="budget-pen-consent"
+    >
+      <span id={titleId} className="budget-pen-form-heading">
+        {t("privacy.consent.evidence")}
+      </span>
+      <span className="budget-note">{t("privacy.consent.evidence.help")}</span>
+      {errorKey ? (
+        <p role="alert" className="budget-error">
+          {t(errorKey)}
+        </p>
+      ) : null}
+      <div className="budget-pen-form-actions">
+        <button
+          type="button"
+          className="budget-primary budget-pen-consent-accept"
+          disabled={busy}
+          onClick={onAccept}
+        >
+          {t(`${P}.consent.accept`)}
+        </button>
+        <button type="button" className="budget-secondary" disabled={busy} onClick={onLater}>
+          {t(`${P}.consent.later`)}
         </button>
       </div>
     </div>

@@ -807,6 +807,9 @@ describe("the view (acceptance 2)", () => {
     drafts: {},
     busyId: null,
     errorKeys: {},
+    consentAsk: null,
+    onConsentAccept: () => {},
+    onConsentLater: () => {},
     onRetry: () => {},
     onFilter: () => {},
     onWeek: () => {},
@@ -881,6 +884,51 @@ describe("the view (acceptance 2)", () => {
     });
     expect(sendable).toMatch(/<button type="button" class="budget-primary">Send</);
     expect(sendable).toContain('role="alert"');
+  });
+
+  const filed = {
+    reason: "x",
+    kind: "calendar" as const,
+    files: [
+      {
+        id: "f",
+        name: "b.png",
+        mimeType: "image/png",
+        dataBase64: "aGVsbG8=",
+        refusalKey: null,
+      },
+    ],
+  };
+  const asking = { openId: ID(2), drafts: { [ID(2)]: filed } };
+
+  it("shows the consent panel in place of Send and Close", () => {
+    const out = html({ ...asking, consentAsk: { faultId: ID(2), errorKey: null } });
+    expect(out).toContain('role="group" aria-labelledby=');
+    expect(out).toContain(en["privacy.consent.evidence"]);
+    expect(out).toContain(en["privacy.consent.evidence.help"]);
+    expect(out).toContain(">Allow and send<");
+    expect(out).toContain(">Not now<");
+    expect(out).not.toContain(">Send</button>");
+    expect(out).not.toContain(">Close</button>");
+    expect(out.match(/budget-primary budget-pen-consent-accept/g)?.length).toBe(1);
+    expect(out.indexOf('role="status"')).toBeLessThan(out.indexOf("budget-pen-consent"));
+  });
+
+  it("shows the grant error in the panel as an alert, in Vietnamese too", () => {
+    const out = html({
+      ...asking,
+      locale: "vi",
+      consentAsk: { faultId: ID(2), errorKey: "budget.penalties.consent.outdated" },
+    });
+    expect(out).toContain('role="alert"');
+    expect(out).toContain(vi["budget.penalties.consent.outdated"]);
+    expect(out).toContain(">Cho phép và gửi<");
+  });
+
+  it("never shows the panel on another fault's card", () => {
+    const out = html({ ...asking, consentAsk: { faultId: ID(1), errorKey: null } });
+    expect(out).not.toContain("budget-pen-consent");
+    expect(out).toContain(">Send</button>");
   });
 
   it("shows the loading, empty and error states and an empty filter line", () => {

@@ -15,5 +15,5 @@ Without the `evidence` consent, or with a consent for an older text (Q-0038), `a
 
 ## Consequences
 
-- The web does not ask for the consent during upload; the text points to the privacy settings.
+- The web does not ask for the consent during upload; the text points to the privacy settings. Reversed by #1435: the fault answer form asks before it sends a file (`docs/decisions.md`, 2026-12-24).
 - Other reasons a readable file is not read were still reported as `rules.evidence_no_datetime`; ADR 0152 names them.
