@@ -319,7 +319,10 @@ describe("wake photo path across the deployed services", () => {
 
     expect((await d.sendPhoto("a morning photo")).statusCode).toBe(200);
 
-    expect(lastText()).toMatch(/^Something went wrong on my side.*send it again/);
+    // The webhook is acknowledged before the grading, so the reply follows it (#1687).
+    await vi.waitFor(() =>
+      expect(lastText()).toMatch(/^Something went wrong on my side.*send it again/),
+    );
     expect(await d.today()).toMatchObject({ state: "sent", grade: null });
 
     visionDown = false;

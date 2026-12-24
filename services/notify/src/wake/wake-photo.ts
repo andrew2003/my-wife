@@ -93,8 +93,8 @@ const REFUSAL_MESSAGES: Record<AiRefusal, MessageRef> = {
 const TOO_LARGE_MESSAGE: MessageRef = { key: "routine.wake_photo_too_large", params: {} };
 
 /**
- * Waits before asking a busy ai again (transport, not a setting). Short, because the chat's webhook
- * is waiting: with ai's own wait for room, both fit well inside a minute.
+ * Waits before asking a busy ai again (transport, not a setting). Short, because the user waits for
+ * the answer, and a next photo of the same challenge waits behind this one.
  */
 const BUSY_RETRY_MS = [2_000, 5_000];
 
@@ -111,6 +111,12 @@ interface PendingReport {
 }
 
 /**
+ * Takes over what is left of a hand-off, the grading, so that the chat's webhook does not wait for
+ * it. False: not taken, and the caller of the handler gets the outcome itself.
+ */
+export type DetachGrading = (grading: Promise<MessageRef | undefined>) => boolean;
+
+/**
  * `onPhoto` for the channel service. A photo goes to ai only when schedule accepts it (inside the
  * window); otherwise schedule has already answered in plain words. The bytes are wiped in every
  * outcome and are never stored or logged.
@@ -118,6 +124,11 @@ interface PendingReport {
  * Photos and retries of one challenge take turns, and no newer photo is handed over while schedule
  * does not know of a lost or refused one: a late report would act on whatever photo schedule holds
  * by then.
+ *
+ * With `detach`, the handler returns once schedule holds the accepted photo and leaves the grading
+ * to the caller (#1687). Schedule blames nothing on a photo it holds without a grade, so stopping
+ * the process before the grade cannot make a fault. The turn lasts until the grade is in, so the
+ * next photo of the challenge is not acknowledged before that.
  *
  * An oversize photo is released like a lost one, but the returned message says that the same file
  * will fail again.
@@ -202,6 +213,7 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
   const handOver = async (
     photo: PhotoHandoff,
     challengeId: string,
+    grading: () => void,
   ): Promise<MessageRef | undefined> => {
     const { userId, sentAt } = photo;
     const lost = { userId, sentAt, attempt: 0 };
@@ -233,14 +245,16 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
       return;
     }
     try {
-      // The answer to a graded photo, the unclear limit included, is schedule's to give.
-      await deps.ai.gradePhoto(userId, {
+      const request = {
         challengeId,
         challengeKey: verdict.challengeKey,
         imageBase64: Buffer.from(photo.bytes).toString("base64"),
         // A photo processed after the window is still graded when it was sent inside it.
         sentAt,
-      });
+      };
+      grading();
+      // The answer to a graded photo, the unclear limit included, is schedule's to give.
+      await deps.ai.gradePhoto(userId, request);
     } catch (error) {
       // Not a failure of ours: releasing it would excuse the morning.
       if (error instanceof AiRefusedError) {
@@ -260,11 +274,17 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
     }
   };
 
-  return async (photo: PhotoHandoff): Promise<MessageRef | undefined> => {
+  return async (photo: PhotoHandoff, detach?: DetachGrading): Promise<MessageRef | undefined> => {
     try {
       const { challengeId } = photo;
       if (!challengeId) return;
-      return await inTurn(challengeId, () => handOver(photo, challengeId));
+      let grading = () => {};
+      const reachedAi = new Promise<boolean>((resolve) => (grading = () => resolve(true)));
+      const outcome = inTurn(challengeId, () => handOver(photo, challengeId, grading));
+      const settled = () => false;
+      const pending = await Promise.race([reachedAi, outcome.then(settled, settled)]);
+      if (pending && detach?.(outcome)) return;
+      return await outcome;
     } finally {
       photo.bytes.fill(0);
     }
@@ -415,7 +435,7 @@ export function createScheduleChatPorts(opts: {
 export function createDeployedWakePhotos(urls: {
   scheduleUrl: () => string;
   aiUrl: () => string;
-}): (photo: PhotoHandoff) => Promise<MessageRef | undefined> {
+}): ReturnType<typeof createWakePhotoHandler> {
   // One handler for all photos: it remembers the lost ones. The URLs are read per request.
   return createWakePhotoHandler(
     createWakeRestClients({
