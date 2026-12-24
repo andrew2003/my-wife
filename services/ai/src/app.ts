@@ -113,11 +113,11 @@ import {
   InMemoryFailedPhotoStore,
   WakeError,
   WakeService,
-  createWakePhotoUploads,
   type ChallengeStore,
   type FailedPhotoStore,
   type VisionModel,
 } from "./wake";
+import { createUploadBudget, EVIDENCE_WAIT_MS, WAKE_PHOTO_WAIT_MS } from "./upload-budget";
 
 export const SERVICE_NAME = "ai";
 
@@ -134,12 +134,6 @@ declare module "fastify" {
     meterProvider: (provider: LlmProvider) => LlmProvider;
   }
 }
-/**
- * Transport guard for one evidence file as base64 text. `rules` enforces `evidence.max_file_mb`;
- * this only has to be above what it lets through.
- */
-const EVIDENCE_BODY_LIMIT = 48 * 1024 * 1024;
-
 const EVIDENCE_STATUS = {
   consent_required: 403,
   consent_unchecked: 403,
@@ -202,6 +196,8 @@ export interface AiDeps extends ServiceDeps {
   hasWakePhotoConsent?: (userId: string) => Promise<boolean>;
   /** How long a wake photo waits for room in memory before it is refused; shortened by tests. */
   wakePhotoWaitMs?: number;
+  /** The same for an evidence file. */
+  evidenceWaitMs?: number;
   /** The user's newest faults, asked before an evidence read over the token cap; `rules` by default. */
   latestFaults?: (userId: string) => Promise<readonly FaultSummary[]>;
   /** Bounds the evidence reads over the token cap; read from the environment by default. */
@@ -613,11 +609,14 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       throw error;
     }
   });
-  const uploads = createWakePhotoUploads(deps.wakePhotoWaitMs);
+  const uploads = createUploadBudget();
   // The body holds a photo: it is never logged, stored or echoed.
   app.post<{ Params: { id: string } }>(
     "/wake/challenges/:id/photo",
-    uploads.routeOptions,
+    uploads.route({
+      maxWaitMs: deps.wakePhotoWaitMs ?? WAKE_PHOTO_WAIT_MS,
+      tooLarge: "photo_too_large",
+    }),
     async (req, reply) => {
       const body = req.body as { imageBase64?: unknown; sentAt?: unknown } | null;
       if (typeof body?.imageBase64 !== "string")
@@ -690,7 +689,11 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   });
   // The body holds an evidence file: it is never logged, stored or echoed. The reply is a
   // proposal of facts; `rules` decides the outcome.
-  app.post("/evidence/read", { bodyLimit: EVIDENCE_BODY_LIMIT }, async (req, reply) => {
+  const evidenceUpload = uploads.route({
+    maxWaitMs: deps.evidenceWaitMs ?? EVIDENCE_WAIT_MS,
+    tooLarge: "file_too_large",
+  });
+  app.post("/evidence/read", evidenceUpload, async (req, reply) => {
     const body = req.body as { faultType?: unknown; mimeType?: unknown; fileBase64?: unknown };
     if (
       !(EVIDENCE_FAULT_TYPES as readonly unknown[]).includes(body?.faultType) ||
@@ -698,6 +701,8 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       typeof body.fileBase64 !== "string"
     )
       return reply.code(400).send({ ok: false, error: "invalid_request" });
+    // From here the room is given back when reading ends, not when the caller goes away.
+    const release = uploads.start(req);
     try {
       const data = await evidence.read(
         userOf(req.headers["x-user-id"]),
@@ -710,6 +715,8 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       if (error instanceof EvidenceReadError)
         return reply.code(EVIDENCE_STATUS[error.code]).send({ ok: false, error: error.code });
       throw error;
+    } finally {
+      release();
     }
   });
   // `draft_fault_answer`: a reason text the user edits and sends on the fault's card. Nothing is
