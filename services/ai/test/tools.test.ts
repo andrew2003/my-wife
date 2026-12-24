@@ -88,3 +88,27 @@ describe("tool set", () => {
     expect((await audit.list("u1"))[0]).toMatchObject({ outcome: "failed" });
   });
 });
+
+describe("audit failure", () => {
+  it("keeps the result of a tool that already ran when the entry cannot be stored", async () => {
+    const warnings: unknown[] = [];
+    let ran = 0;
+    const executor = new ToolExecutor({
+      audit: {
+        append: async () => {
+          throw new Error("db down");
+        },
+        list: async () => [],
+      },
+      backends: { recordCashExpense: async () => ++ran },
+      now: () => NOW,
+      warn: (fields) => warnings.push(fields),
+    });
+    const result = await executor.execute("u1", {
+      tool: "record_cash_expense",
+      args: { amountVnd: 35000, note: "milk" },
+    });
+    expect(result).toEqual({ status: "ok", data: 1 });
+    expect(warnings).toEqual([{ errorName: "Error" }]);
+  });
+});

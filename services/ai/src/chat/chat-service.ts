@@ -80,7 +80,8 @@ function reasonOf(error: unknown): DegradedReason {
  * reply. On a trusted turn the model may propose the quick-capture tools; code runs them.
  *
  * Failover: after `ai.fallback_after_failures` consecutive primary failures the fallback model
- * answers the next message with the same prompt (same memories) and the user is told once. When
+ * answers the next message with the same prompt (same memories) and the user is told once. The
+ * primary is still tried first on every message, so it answers again as soon as it works. When
  * no model is left the service is degraded and chat free text points to the inbox and buttons.
  */
 export class ChatService {
@@ -111,10 +112,9 @@ export class ChatService {
     try {
       const values = (await this.deps.readSettings?.(userId).catch(() => null)) ?? {};
       const parsed = def.schema.safeParse(values["ai.recent_messages_kept"]);
-      const turns = (await this.deps.conversations?.listActive(userId)) ?? [];
-      return turns
-        .slice(-(parsed.success ? parsed.data : def.default))
-        .map(({ role, text }) => ({ role, text }));
+      const kept = parsed.success ? parsed.data : def.default;
+      const turns = (await this.deps.conversations?.listActive(userId, kept)) ?? [];
+      return turns.map(({ role, text }) => ({ role, text }));
     } catch (error) {
       this.deps.warn?.(
         { errorName: error instanceof Error ? error.name : "unknown" },
@@ -376,9 +376,8 @@ export class ChatService {
     const stored = this.statusOf(userId);
     // Without a second model the primary is the one that is tried.
     const before = fallback ? stored : { ...stored, active: "primary" as const };
-    const slots: [ModelSlot, LlmProvider][] = [];
-    // While degraded every model is probed again, so recovery is noticed on the first success.
-    if (before.degraded || before.active === "primary") slots.push(["primary", this.deps.provider]);
+    // The primary always goes first, so its recovery is noticed on the first success.
+    const slots: [ModelSlot, LlmProvider][] = [["primary", this.deps.provider]];
     if (fallback && (before.degraded || before.active === "fallback"))
       slots.push(["fallback", fallback]);
     let state = before;

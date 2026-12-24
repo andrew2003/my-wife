@@ -25,4 +25,4 @@ export {
   type ModelCatalog,
 } from "./model-catalog";
 export { openKeyStore } from "./open-key-store";
-export { parseKeyring } from "./secrets-crypto";
+export { keyringFrom, parseKeyring } from "./secrets-crypto";

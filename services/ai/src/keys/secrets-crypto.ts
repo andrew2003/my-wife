@@ -35,6 +35,20 @@ export function parseKeyring(input: {
   return { currentKeyId: input.currentKeyId, keys };
 }
 
+/** The keyring of the service configuration; null without a master key. */
+export function keyringFrom(config: {
+  secretsMasterKey?: string;
+  secretsKeyId: string;
+  secretsPreviousKeys?: string;
+}): Keyring | null {
+  if (!config.secretsMasterKey) return null;
+  return parseKeyring({
+    currentKeyId: config.secretsKeyId,
+    masterKey: config.secretsMasterKey,
+    previousKeys: config.secretsPreviousKeys,
+  });
+}
+
 /** `binding` (for example `userId:kind`) is authenticated, so a row cannot be moved to another owner. */
 export function encryptSecret(plain: string, ring: Keyring, binding: string): SealedSecret {
   const key = ring.keys.get(ring.currentKeyId);

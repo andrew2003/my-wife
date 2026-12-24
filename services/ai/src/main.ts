@@ -12,7 +12,7 @@ const config = loadConfig(process.env);
 const nats = await connectNats(config.natsUrl, SERVICE_NAME);
 const publish = async (event: { name: string; payload: unknown }) =>
   nats.publish(subject(config.natsSubjectPrefix, event.name), JSON.stringify(event));
-const keys = await openKeyStore(config.databaseUrl);
+const keys = await openKeyStore(config.databaseUrl, config);
 const identityUrl = process.env.IDENTITY_URL ?? `http://localhost:${servicePort("identity")}`;
 const app = await createDeployedApp(config, {
   identityUrl,
@@ -25,6 +25,8 @@ const app = await createDeployedApp(config, {
   }),
   keyStore: keys.store,
   memoryStore: keys.memories,
+  conversationStore: keys.conversations,
+  auditLog: keys.audit,
   nats,
   publish,
   seedSampleCommands: process.env.DEMO_LOGIN === "1",
@@ -34,6 +36,8 @@ const app = await createDeployedApp(config, {
     readSettings: createSettingsReader(identityUrl),
   }),
 });
+
+if (!keys.conversations) app.log.warn("no secrets master key: chat history is kept in memory only");
 
 // `template.read_requested` from ingest: the model has no tools and returns fields only.
 void runTemplateReadConsumer({

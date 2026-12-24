@@ -31,6 +31,8 @@ export interface ToolExecutorDeps {
   audit: AuditLog;
   backends: ToolBackends;
   now: () => Date;
+  /** Structured warn logger; never receives arguments or secrets. */
+  warn?: (fields: Record<string, unknown>, message: string) => void;
 }
 
 export function listToolNames(): readonly string[] {
@@ -42,7 +44,7 @@ const CONFIRM = new Set<string>(AI_TOOLS_REQUIRING_CONFIRM);
 export class ToolExecutor {
   constructor(private readonly deps: ToolExecutorDeps) {}
 
-  /** Validates a model-proposed call against the contracts, runs it, and always audits it. */
+  /** Validates a model-proposed call against the contracts, runs it, and audits it. */
   async execute(userId: string, raw: { tool: string; args: unknown }): Promise<ToolResult> {
     const parsed = AiToolCallSchema.safeParse(raw);
     if (!parsed.success) {
@@ -84,6 +86,14 @@ export class ToolExecutor {
   }
 
   private async log(userId: string, tool: string, outcome: ToolOutcome, args?: unknown) {
-    await this.deps.audit.append({ userId, tool, outcome, args, at: this.deps.now() });
+    // A store failure must not report a tool that already ran as failed.
+    try {
+      await this.deps.audit.append({ userId, tool, outcome, args, at: this.deps.now() });
+    } catch (error) {
+      this.deps.warn?.(
+        { errorName: error instanceof Error ? error.name : "unknown" },
+        "tool audit write failed",
+      );
+    }
   }
 }
