@@ -21,6 +21,8 @@ export interface ScheduleWakePort {
     challengeId: string,
     sentAt?: string,
   ): Promise<void | { released: boolean }>;
+  /** ai will not check the photo for a reason of the user: it is not an accepted check-in. */
+  reportRefusal(userId: string, challengeId: string, reason: ScheduleRefusal): Promise<void>;
 }
 
 /** What ai does next; `button_check_in` means it takes no further photo of this challenge. */
@@ -34,7 +36,11 @@ export interface AiWakePort {
   ): Promise<void | GradeNext>;
 }
 
-export type AiRefusal = "consent_required" | "limit_reached";
+/** The refusals schedule acts on; `limit_reached` is the unclear limit of ai. */
+export type ScheduleRefusal = "consent_required" | "key_unusable" | "limit_reached";
+
+/** `already_graded`: a photo of this challenge passed or failed, and that grade settles it. */
+export type AiRefusal = ScheduleRefusal | "already_graded";
 
 /** ai is up and will not grade this photo, for a reason on the user's side. */
 export class AiRefusedError extends Error {
@@ -54,6 +60,7 @@ class RequestError extends Error {
   constructor(
     readonly status: number,
     readonly code: unknown,
+    readonly grade?: unknown,
   ) {
     super(`request failed with status ${status}`);
   }
@@ -61,15 +68,19 @@ class RequestError extends Error {
 
 const REFUSAL_MESSAGES: Record<AiRefusal, MessageRef> = {
   consent_required: { key: "routine.wake_photo_consent_off", params: {} },
+  key_unusable: { key: "routine.wake_photo_key_unusable", params: {} },
   limit_reached: { key: "routine.wake_photo_limit", params: {} },
+  already_graded: { key: "routine.wake_photo_already_checked", params: {} },
 };
 
-/** Waits between the attempts to tell schedule about a lost photo (transport, not a setting). */
-const LOST_PHOTO_RETRY_MS = [5_000, 30_000, 120_000, 600_000];
+/** Waits between the attempts to tell schedule about a photo (transport, not a setting). */
+const REPORT_RETRY_MS = [5_000, 30_000, 120_000, 600_000];
 
-interface LostPhoto {
+/** A photo schedule has to hear of: one we lost, or with `refusal` one ai will not check. */
+interface PendingReport {
   userId: string;
   sentAt: string;
+  refusal?: ScheduleRefusal;
   attempt: number;
   timer?: NodeJS.Timeout;
 }
@@ -80,15 +91,16 @@ interface LostPhoto {
  * outcome and are never stored or logged.
  *
  * Photos and retries of one challenge take turns, and no newer photo is handed over while schedule
- * does not know of a lost one: a late report would release whatever photo schedule holds by then.
+ * does not know of a lost or refused one: a late report would act on whatever photo schedule holds
+ * by then.
  *
  * The photo is released only when our side lost it. When ai refuses it for a reason of the user,
- * the returned message says so. An error means the photo did not get through; unless it is a
+ * schedule is told it was refused and the returned message says why. An error means the photo did not get through; unless it is a
  * `UserToldError`, the caller asks the user to send it again.
  */
 export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: AiWakePort }) {
-  /** Lost photos schedule has not heard of yet, by challenge. In memory only. */
-  const unreported = new Map<string, LostPhoto>();
+  /** Lost or refused photos schedule has not heard of yet, by challenge. In memory only. */
+  const unreported = new Map<string, PendingReport>();
 
   /** The last task of each busy challenge. */
   const turns = new Map<string, Promise<unknown>>();
@@ -106,27 +118,27 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
     return result;
   };
 
-  const forget = (challengeId: string): LostPhoto | undefined => {
+  const forget = (challengeId: string): PendingReport | undefined => {
     const lost = unreported.get(challengeId);
     clearTimeout(lost?.timer);
     unreported.delete(challengeId);
     return lost;
   };
 
-  const remember = (challengeId: string, lost: LostPhoto): void => {
+  const remember = (challengeId: string, lost: PendingReport): void => {
     const known = forget(challengeId);
     // The earliest send time is the one that can still excuse the morning.
     const sentAt =
       known && Date.parse(known.sentAt) < Date.parse(lost.sentAt) ? known.sentAt : lost.sentAt;
-    const entry: LostPhoto = { ...lost, sentAt };
-    const delay = LOST_PHOTO_RETRY_MS[entry.attempt];
+    const entry: PendingReport = { ...lost, sentAt };
+    const delay = REPORT_RETRY_MS[entry.attempt];
     if (delay !== undefined) {
       const timer = setTimeout(() => {
         void inTurn(challengeId, async () => {
           // A photo that came first has reported it, or started a new wait.
           if (unreported.get(challengeId)?.timer !== timer) return;
           forget(challengeId);
-          await release(challengeId, { ...entry, attempt: entry.attempt + 1 }, sentAt);
+          await report(challengeId, { ...entry, attempt: entry.attempt + 1 }, sentAt);
         });
       }, delay);
       timer.unref();
@@ -136,15 +148,19 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
   };
 
   /**
-   * `told`: schedule asked for another photo. `refused`: it will never take the report.
-   * `unreachable`: it does not know yet, and the report is kept.
+   * `told`: schedule took the report (for a lost photo: it asked for another one). `refused`: it
+   * will never take the report. `unreachable`: it does not know yet, and the report is kept.
    */
-  async function release(
+  async function report(
     challengeId: string,
-    lost: LostPhoto,
+    lost: PendingReport,
     sentAt?: string,
   ): Promise<"told" | "unchanged" | "refused" | "unreachable"> {
     try {
+      if (lost.refusal) {
+        await deps.schedule.reportRefusal(lost.userId, challengeId, lost.refusal);
+        return "told";
+      }
       const res = await deps.schedule.reportFailure(lost.userId, challengeId, sentAt);
       return res && !res.released ? "unchanged" : "told";
     } catch (error) {
@@ -163,36 +179,40 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
     const lost = { userId, sentAt, attempt: 0 };
     // The send time of an earlier lost photo must reach schedule before this photo does.
     const earlier = forget(challengeId);
-    if (earlier && (await release(challengeId, earlier, earlier.sentAt)) === "unreachable") {
-      throw new Error("schedule does not know of an earlier lost photo yet");
+    if (earlier && (await report(challengeId, earlier, earlier.sentAt)) === "unreachable") {
+      throw new Error("schedule does not know of an earlier photo yet");
     }
     let verdict: { accepted: boolean; challengeKey: string } | null;
     try {
       verdict = await deps.schedule.reportPhoto(userId, challengeId, sentAt);
     } catch (error) {
-      const outcome = await release(challengeId, lost, sentAt);
+      const outcome = await report(challengeId, lost, sentAt);
       throw outcome === "told" ? new UserToldError(error) : error;
     }
     if (!verdict?.accepted) return;
     // The download failed: our side lost the proof, so the user is asked to send it again.
     if (photo.bytes.length === 0) {
-      const outcome = await release(challengeId, lost);
+      const outcome = await report(challengeId, lost);
       if (outcome === "refused" || outcome === "unreachable") {
         throw new Error("could not download the photo or tell schedule");
       }
       return;
     }
     try {
-      const next = await deps.ai.gradePhoto(userId, {
+      // The answer to a graded photo, the unclear limit included, is schedule's to give.
+      await deps.ai.gradePhoto(userId, {
         challengeId,
         challengeKey: verdict.challengeKey,
         imageBase64: Buffer.from(photo.bytes).toString("base64"),
       });
-      return next === "button_check_in" ? REFUSAL_MESSAGES.limit_reached : undefined;
     } catch (error) {
       // Not a failure of ours: releasing it would excuse the morning.
-      if (error instanceof AiRefusedError) return REFUSAL_MESSAGES[error.reason];
-      const outcome = await release(challengeId, lost);
+      if (error instanceof AiRefusedError) {
+        const { reason } = error;
+        if (reason !== "already_graded") await report(challengeId, { ...lost, refusal: reason });
+        return REFUSAL_MESSAGES[reason];
+      }
+      const outcome = await report(challengeId, lost);
       throw outcome === "told" || outcome === "unchanged" ? new UserToldError(error) : error;
     }
   };
@@ -224,8 +244,11 @@ async function postJson(
     policy,
   );
   if (!res.ok) {
-    const failure = (await res.json().catch(() => null)) as { error?: unknown } | null;
-    throw new RequestError(res.status, failure?.error);
+    const failure = (await res.json().catch(() => null)) as {
+      error?: unknown;
+      grade?: unknown;
+    } | null;
+    throw new RequestError(res.status, failure?.error, failure?.grade);
   }
   return res.json();
 }
@@ -239,9 +262,16 @@ const AI_GRADE_WAIT_MS = 30_000;
 /** ai's answers that are about the user, not about ai being unavailable. */
 const AI_REFUSALS: Record<string, AiRefusal> = {
   "403:consent_required": "consent_required",
-  // ai closes a challenge after the last unclear photo it takes.
-  "409:already_graded": "limit_reached",
+  "409:key_unusable": "key_unusable",
+  "409:already_graded": "already_graded",
 };
+
+function refusalOf({ status, code, grade }: RequestError): AiRefusal | undefined {
+  const reason = AI_REFUSALS[`${status}:${String(code)}`];
+  // Only an `unclear` close is the retry limit. Reporting a pass or a fail as the limit would
+  // excuse a failed photo whose grade schedule has not applied yet.
+  return reason === "already_graded" && grade === "unclear" ? "limit_reached" : reason;
+}
 
 /** Internal REST clients; base URLs come from configuration. */
 export function createWakeRestClients(urls: { schedule: string; ai: string }): {
@@ -270,6 +300,10 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
         };
         return json.data;
       },
+      reportRefusal: async (userId, challengeId, reason) => {
+        const url = `${urls.schedule}/wake/photos/refused`;
+        await postJson(url, userId, { challengeId, reason }, { idempotent: true });
+      },
     },
     ai: {
       gradePhoto: async (userId, request) => {
@@ -284,7 +318,7 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
           return json.data?.next;
         } catch (error) {
           if (!(error instanceof RequestError)) throw error;
-          const reason = AI_REFUSALS[`${error.status}:${String(error.code)}`];
+          const reason = refusalOf(error);
           throw reason ? new AiRefusedError(reason) : error;
         }
       },

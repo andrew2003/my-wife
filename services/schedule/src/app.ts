@@ -1670,7 +1670,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const b = (req.body ?? {}) as { challengeId?: unknown; reason?: unknown };
     const id = IdSchema.safeParse(b.challengeId);
     const reason = b.reason;
-    if (!id.success || (reason !== "consent_required" && reason !== "limit_reached")) {
+    const known =
+      reason === "consent_required" || reason === "key_unusable" || reason === "limit_reached";
+    if (!id.success || !known) {
       return fail(reply, 400, "schedule.invalid_request");
     }
     const res = await wakeQueue(() => refuseWakePhoto(wakeDeps, userId, id.data, reason));

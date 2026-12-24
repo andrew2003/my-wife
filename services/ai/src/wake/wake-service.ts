@@ -35,6 +35,8 @@ export class WakeError extends Error {
       | "empty_image"
       | "key_unusable"
       | "grading_failed",
+    /** Set with `already_graded`. */
+    readonly grade?: PhotoGrade,
   ) {
     super(code);
   }
@@ -149,7 +151,10 @@ export class WakeService {
       if (!consent) throw new WakeError("consent_required");
       const challenge = await this.o.store.get(challengeId);
       if (!challenge || challenge.userId !== userId) throw new WakeError("not_found");
-      if (challenge.status === "graded") throw new WakeError("already_graded");
+      if (challenge.status === "graded") {
+        // The caller must not take a closed pass or fail for the retry limit (`unclear`).
+        throw new WakeError("already_graded", challenge.grade ?? undefined);
+      }
       if (now.getTime() > challenge.expiresAt.getTime()) throw new WakeError("expired");
       let grade: PhotoGrade;
       let tokens = 0;
