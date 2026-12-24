@@ -100,7 +100,11 @@ describe("evidence reading in the deployed service", () => {
   const unreadable = "rules.evidence_no_datetime";
   const refusal = (status: number, error: string) => () => json(status, { ok: false, error });
   const answered = (data: unknown) => () => json(200, { ok: true, data });
+  const tooLarge = "rules.evidence_too_large";
   it.each([
+    // `ai` takes a smaller file than a raised `evidence.max_file_mb` may allow.
+    ["a file over what ai takes", refusal(413, "file_too_large"), tooLarge],
+    ["ai busy", refusal(503, "busy"), failed],
     ["consent not checked", refusal(403, "consent_unchecked"), failed],
     ["provider failure", refusal(502, "reading_failed"), failed],
     ["provider timeout", refusal(504, "reading_timeout"), "rules.evidence_read_timeout"],
