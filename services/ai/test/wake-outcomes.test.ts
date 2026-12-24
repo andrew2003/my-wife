@@ -130,3 +130,21 @@ describe("failing photo retention", () => {
     expect(failedPhotos.size()).toBe(0);
   });
 });
+
+describe("a photo of a challenge that has its grade", () => {
+  // photos sent before, the grade the refusal names
+  const rows: [string, string[], string][] = [
+    ["failed", ["fail"], "fail"],
+    ["passed", ["fine"], "pass"],
+    ["reached the unclear limit", ["unclear", "unclear"], "unclear"],
+  ];
+
+  it.each(rows)("that %s is refused with that grade", async (_name, photos, grade) => {
+    const { app } = await setup({ settings: { "routine.wake_nudge_max": 2 } });
+    const id = await newChallenge(app);
+    for (const body of photos) await photo(app, id, body);
+    const res = await photo(app, id, "fine");
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: "already_graded", grade });
+  });
+});

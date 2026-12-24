@@ -54,7 +54,7 @@ export interface WakeChallenge {
   /** The `wake_late` report that went out, until it is taken back. */
   lateFault?: { occurredAt: string; minutesLate: number };
   /** ai refused the latest photo for a reason of the user; the challenge waits again. */
-  refused?: "consent_required";
+  refused?: "consent_required" | "key_unusable";
   /** ai takes no further photo of this challenge. */
   closed?: "unclear_limit";
 }
@@ -541,25 +541,32 @@ export async function releaseWakePhoto(
   return { ok: true, released: true };
 }
 
+export type WakeRefusal = "consent_required" | "key_unusable" | "limit_reached";
+
 /**
- * ai will not check the photo; notify tells why. A refused consent is the user's doing: nothing is
- * excused and the challenge waits. The retry limit of ai is our side blocking another attempt: it
- * closes the challenge and excuses a photo sent in time (MW-626 (1)).
+ * ai will not check the photo; notify tells why. A refused consent or an unusable key is the
+ * user's to fix: nothing is excused and the challenge waits. The retry limit of ai is our side
+ * blocking another attempt: it closes the challenge and excuses a photo sent in time (MW-626 (1)),
+ * taking back a fault raised before we heard of that photo.
  */
 export async function refuseWakePhoto(
   deps: WakeDeps,
   userId: string,
   challengeId: string,
-  reason: "consent_required" | "limit_reached",
+  reason: WakeRefusal,
 ): Promise<{ ok: true; recorded: boolean } | { ok: false; error: "not_found" }> {
   const c = deps.store.get(challengeId);
   if (!c || c.userId !== userId) return { ok: false, error: "not_found" };
   if (c.state === "graded") return { ok: true, recorded: false };
-  if (reason === "consent_required") c.refused = reason;
+  if (reason !== "limit_reached") c.refused = reason;
   else {
     if (c.receivedAt) {
       const grace = c.graceMinutes ?? (await graceOf(deps, userId));
-      if (isWithinGrace(c.wakeAt, c.receivedAt, grace)) c.unclearExcused = true;
+      if (isWithinGrace(c.wakeAt, c.receivedAt, grace)) {
+        c.unclearExcused = true;
+        // Before the photo is dropped, so a report repeated after a failure retries it.
+        await withdrawLateFault(deps, c);
+      }
     }
     c.closed = "unclear_limit";
   }

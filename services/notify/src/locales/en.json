@@ -71,6 +71,8 @@
   "routine.wake_photo_retry": "Something went wrong on my side while checking your photo. Please send it again. If it still does not work, this morning will not count as late.",
   "routine.wake_photo_resend": "Something went wrong on my side and I could not check that photo. Please send it again.",
   "routine.wake_photo_consent_off": "I did not check that photo because your permission to check wake-up photos is off. Sending it again will not help.",
+  "routine.wake_photo_key_unusable": "I did not check that photo because your AI key cannot be used. Check the key in the app settings, then send the photo again.",
+  "routine.wake_photo_already_checked": "I have already checked a photo for this wake-up, so you do not need to send another one.",
   "routine.wake_photo_limit": "That was the last photo I can check for this wake-up, so you do not need to send another one. An unclear photo never counts as a failed check.",
   "routine.wake_photo_limit_excused": "That was the last photo I can check for this wake-up, so you do not need to send another one. An unclear photo never counts as a failed check. This morning will not count as late.",
   "routine.wake_photo_late": "That photo came after the time window, so it does not count as your wake-up proof.",
