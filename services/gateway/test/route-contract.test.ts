@@ -1996,6 +1996,10 @@ const WEB_ROUTES: WebRoute[] = [
       schema: UpdateRoutineRequestSchema,
       body: { time: "17:30", leadMinutes: 10, commit: { graceMinutes: 0 } },
     },
+    errors: [
+      { status: 409, error: { code: "schedule.wake_photo_consent_required" } },
+      { status: 503, error: { code: "schedule.consent_unavailable" } },
+    ],
   },
   r("DELETE", "/api/routines/:id", "schedule", DeleteRoutineResponseSchema, {
     deleted: false,

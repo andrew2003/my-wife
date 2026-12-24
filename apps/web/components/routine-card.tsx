@@ -1,10 +1,10 @@
 import type { RoutineLevel, RoutineView } from "@my-wife/contracts";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, type RefObject } from "react";
 import { translate, type Locale } from "../lib/i18n";
 import { localDayAndTime } from "../lib/dashboard";
 import { CHECKIN_METHODS, LEVEL_ORDER, type EditDraft, type RoutinesUi } from "../lib/routines";
 import { weekdayKey } from "../lib/schedule-screen";
-import { needsWakeConsent } from "../lib/wake-consent";
+import { isPhotoWake, needsWakeConsent } from "../lib/wake-consent";
 
 export interface RoutinesActions {
   toggleAdd: () => void;
@@ -18,6 +18,9 @@ export interface RoutinesActions {
   allow: () => void;
   confirm: (routine: RoutineView) => void;
   cancelConfirm: () => void;
+  /** "Allow" and "Cancel" of the consent step inside the edit panel. */
+  allowEdit: () => void;
+  cancelEditConsent: () => void;
   cancelPending: (id: string) => void;
   retry: () => void;
 }
@@ -52,6 +55,56 @@ interface CardProps {
   actions: RoutinesActions;
 }
 
+/**
+ * The wake photo consent question of a panel; renders nothing while there is none. The focus
+ * moves into it when it appears, and back to the panel when it goes.
+ */
+function ConsentStep({
+  t,
+  ask,
+  busy,
+  panel,
+}: {
+  t: T;
+  ask: RoutinesUi["consent"];
+  busy: boolean;
+  panel: RefObject<HTMLDivElement | null>;
+}) {
+  const asking = ask !== null;
+  const titleId = useId();
+  const group = useRef<HTMLDivElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asking) group.current?.focus();
+    // A field that is being edited keeps the focus, for example the method that ended the step.
+    else if (asked.current && !panel.current?.contains(document.activeElement)) {
+      panel.current?.focus();
+    }
+    asked.current = asking;
+  }, [asking, panel]);
+  // A disabled "Allow" drops the focus; bring it back to the consent step after a failure.
+  const failed = Boolean(ask?.errorKey) && !busy;
+  useEffect(() => {
+    if (failed) group.current?.focus();
+  }, [failed]);
+  if (!ask) return null;
+  return (
+    <>
+      <div role="group" aria-labelledby={titleId} tabIndex={-1} ref={group}>
+        <p id={titleId} className="routine-note">
+          {t("privacy.consent.wake_photo")}
+        </p>
+        <p className="routine-note">{t("privacy.consent.wake_photo.help")}</p>
+      </div>
+      {ask.errorKey ? (
+        <p className="routines-error" role="alert">
+          {t(ask.errorKey)}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 /** The confirmation of Commit; asks for a missing wake photo consent before "Commit". */
 function ConfirmPanel({
   t,
@@ -65,22 +118,7 @@ function ConfirmPanel({
   actions: RoutinesActions;
 }) {
   const ask = needsWakeConsent(r) ? ui.consent : null;
-  const asking = ask !== null;
-  const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
-  const group = useRef<HTMLDivElement>(null);
-  const asked = useRef(false);
-  // Focus follows the consent step: into it when it appears, back to the panel when it goes.
-  useEffect(() => {
-    if (asking) group.current?.focus();
-    else if (asked.current) panel.current?.focus();
-    asked.current = asking;
-  }, [asking]);
-  // A disabled "Allow" drops the focus; bring it back to the consent step after a failure.
-  const failed = Boolean(ask?.errorKey) && !ui.busy;
-  useEffect(() => {
-    if (failed) group.current?.focus();
-  }, [failed]);
   return (
     <div className="routine-panel" ref={panel} tabIndex={-1}>
       <p className="routine-note">{t("routines.legend.commit")}</p>
@@ -90,21 +128,7 @@ function ConfirmPanel({
           weight: r.commit.faultWeight,
         })}
       </p>
-      {ask ? (
-        <>
-          <div role="group" aria-labelledby={titleId} tabIndex={-1} ref={group}>
-            <p id={titleId} className="routine-note">
-              {t("privacy.consent.wake_photo")}
-            </p>
-            <p className="routine-note">{t("privacy.consent.wake_photo.help")}</p>
-          </div>
-          {ask.errorKey ? (
-            <p className="routines-error" role="alert">
-              {t(ask.errorKey)}
-            </p>
-          ) : null}
-        </>
-      ) : null}
+      <ConsentStep t={t} ask={ask} busy={ui.busy} panel={panel} />
       <div className="routines-actions">
         {ask ? (
           <button
@@ -139,21 +163,24 @@ function ConfirmPanel({
   );
 }
 
-/** One routine: level switch, note, pending change, edit panel and the week's marks. */
-export function RoutineCard({ locale, timeZone, routine: r, ui, actions }: CardProps) {
-  const t: T = (key, params) => translate(locale, key, params);
-  const name = routineName(t, r);
-  const draft = ui.editId === r.id ? ui.editDraft : null;
-  const pending = r.pendingChange;
-  let pendingText = "";
-  if (pending) {
-    const { day } = localDayAndTime(new Date(pending.effectiveFrom), timeZone);
-    pendingText = t("routines.pending", {
-      weekday: t(`routines.weekday_long.${weekdayKey(day)}`),
-      date: `${day.slice(8, 10)}/${day.slice(5, 7)}`,
-      level: t(`routines.level.${pending.to}`),
-    });
-  }
+/** The edit panel; asks for a missing wake photo consent between the fields and the actions. */
+function EditPanel({
+  t,
+  routine: r,
+  name,
+  draft,
+  ui,
+  actions,
+}: {
+  t: T;
+  routine: RoutineView;
+  name: string;
+  draft: EditDraft;
+  ui: RoutinesUi;
+  actions: RoutinesActions;
+}) {
+  const ask = isPhotoWake(r.id, draft.method) ? ui.editConsent : null;
+  const panel = useRef<HTMLDivElement>(null);
   const field = (
     key: keyof EditDraft,
     label: string,
@@ -171,6 +198,94 @@ export function RoutineCard({ locale, timeZone, routine: r, ui, actions }: CardP
       />
     </label>
   );
+  return (
+    <div className="routine-panel" ref={panel} tabIndex={-1}>
+      <div className="routine-fields">
+        {field("name", "routines.field.name", "text", draft.name)}
+        {field("time", "routines.field.time", "time", draft.time)}
+        {field("lead", "routines.field.lead", "number", draft.lead)}
+        {field("grace", "routines.field.grace", "number", draft.grace)}
+        <label className="routines-field">
+          {t("routines.field.method")}
+          <select
+            className="routines-input"
+            value={draft.method}
+            onChange={(e) => actions.setEdit({ method: e.target.value })}
+          >
+            {CHECKIN_METHODS.map((m) => (
+              <option key={m} value={m}>
+                {t(`routines.method.${m}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {field("weight", "routines.field.weight", "number", draft.weight)}
+      </div>
+      <ConsentStep t={t} ask={ask} busy={ui.busy} panel={panel} />
+      {/* Keys keep a focused button from turning into another one when the step comes or goes. */}
+      <div className="routines-actions">
+        {ask ? (
+          <>
+            <button
+              key="allow"
+              type="button"
+              className="routines-button"
+              disabled={ui.busy}
+              onClick={actions.allowEdit}
+            >
+              {t("privacy.consent.grant")}
+            </button>
+            <button
+              key="cancel"
+              type="button"
+              className="routines-button routines-button-line"
+              onClick={actions.cancelEditConsent}
+            >
+              {t("routines.confirm.cancel")}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              key="done"
+              type="button"
+              className="routines-button"
+              disabled={ui.busy}
+              onClick={() => actions.done(r, name)}
+            >
+              {t("routines.done")}
+            </button>
+            <button
+              key="delete"
+              type="button"
+              className="routines-button routines-button-line routines-button-delete"
+              disabled={ui.busy}
+              onClick={() => actions.remove(r.id)}
+            >
+              {t("routines.delete")}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One routine: level switch, note, pending change, edit panel and the week's marks. */
+export function RoutineCard({ locale, timeZone, routine: r, ui, actions }: CardProps) {
+  const t: T = (key, params) => translate(locale, key, params);
+  const name = routineName(t, r);
+  const draft = ui.editId === r.id ? ui.editDraft : null;
+  const pending = r.pendingChange;
+  let pendingText = "";
+  if (pending) {
+    const { day } = localDayAndTime(new Date(pending.effectiveFrom), timeZone);
+    pendingText = t("routines.pending", {
+      weekday: t(`routines.weekday_long.${weekdayKey(day)}`),
+      date: `${day.slice(8, 10)}/${day.slice(5, 7)}`,
+      level: t(`routines.level.${pending.to}`),
+    });
+  }
   return (
     <section className="routine-card" data-routine={r.id}>
       <div className="routine-head">
@@ -213,47 +328,7 @@ export function RoutineCard({ locale, timeZone, routine: r, ui, actions }: CardP
         </div>
       ) : null}
       {draft ? (
-        <div className="routine-panel">
-          <div className="routine-fields">
-            {field("name", "routines.field.name", "text", draft.name)}
-            {field("time", "routines.field.time", "time", draft.time)}
-            {field("lead", "routines.field.lead", "number", draft.lead)}
-            {field("grace", "routines.field.grace", "number", draft.grace)}
-            <label className="routines-field">
-              {t("routines.field.method")}
-              <select
-                className="routines-input"
-                value={draft.method}
-                onChange={(e) => actions.setEdit({ method: e.target.value })}
-              >
-                {CHECKIN_METHODS.map((m) => (
-                  <option key={m} value={m}>
-                    {t(`routines.method.${m}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {field("weight", "routines.field.weight", "number", draft.weight)}
-          </div>
-          <div className="routines-actions">
-            <button
-              type="button"
-              className="routines-button"
-              disabled={ui.busy}
-              onClick={() => actions.done(r, name)}
-            >
-              {t("routines.done")}
-            </button>
-            <button
-              type="button"
-              className="routines-button routines-button-line routines-button-delete"
-              disabled={ui.busy}
-              onClick={() => actions.remove(r.id)}
-            >
-              {t("routines.delete")}
-            </button>
-          </div>
-        </div>
+        <EditPanel t={t} routine={r} name={name} draft={draft} ui={ui} actions={actions} />
       ) : null}
       {ui.errorId === r.id ? (
         <p className="routines-error" role="alert">

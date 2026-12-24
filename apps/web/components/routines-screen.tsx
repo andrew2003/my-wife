@@ -8,19 +8,15 @@ import {
   cancelLevelChange,
   changeLevel,
   createRoutine,
-  deleteRoutine,
-  editDraftOf,
-  editRequest,
   EMPTY_DRAFT,
   IDLE_UI,
   loadRoutinesRemarkFacts,
   loadRoutinesScreen,
   pickLevel,
-  updateRoutine,
   type RoutinesData,
   type RoutinesUi,
 } from "../lib/routines";
-import { createWakeCommit } from "../lib/wake-consent";
+import { createWakeCommit, createWakeEdit } from "../lib/wake-consent";
 import type { RoutinesActions } from "./routine-card";
 import { RoutinesView, type RoutinesStatus } from "./routines-view";
 
@@ -48,6 +44,7 @@ export function RoutinesScreen({ locale }: { locale: Locale }) {
   }, [load]);
 
   const [wakeCommit] = useState(() => createWakeCommit({ patch, reload: () => load(true) }));
+  const [wakeEdit] = useState(() => createWakeEdit({ patch, reload: () => load(true) }));
 
   // The companion remark; read again after a reload or a saved change.
   useEffect(() => {
@@ -82,23 +79,17 @@ export function RoutinesScreen({ locale }: { locale: Locale }) {
         void run("add", createRoutine(body), { addOpen: false, addDraft: EMPTY_DRAFT });
       }
     },
-    toggleEdit: (routine, shownName) =>
-      patch(
-        ui.editId === routine.id
-          ? { editId: null, editDraft: null, errorId: null }
-          : { editId: routine.id, editDraft: editDraftOf(routine, shownName), errorId: null },
-      ),
-    setEdit: (next) =>
-      setUi((now) => (now.editDraft ? { ...now, editDraft: { ...now.editDraft, ...next } } : now)),
-    done: (routine, shownName) => {
-      if (!ui.editDraft) return;
-      const closed = { editId: null, editDraft: null };
-      const body = editRequest(routine, shownName, ui.editDraft);
-      if (!body) patch({ errorId: routine.id });
-      else if (Object.keys(body).length === 0) patch({ ...closed, errorId: null });
-      else void run(routine.id, updateRoutine(routine.id, body), closed);
+    toggleEdit: wakeEdit.toggle,
+    setEdit: (next) => {
+      setUi((now) => (now.editDraft ? { ...now, editDraft: { ...now.editDraft, ...next } } : now));
+      wakeEdit.change(next);
     },
-    remove: (id) => void run(id, deleteRoutine(id), { editId: null, editDraft: null }),
+    done: (routine, shownName) => {
+      if (ui.editDraft) void wakeEdit.done(routine, shownName, ui.editDraft);
+    },
+    remove: (id) => void wakeEdit.remove(id),
+    allowEdit: () => void wakeEdit.allow(),
+    cancelEditConsent: wakeEdit.cancel,
     pick: (routine, level) => {
       const action = pickLevel(routine, level);
       if (action.type === "confirm") void wakeCommit.open(routine);
