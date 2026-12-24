@@ -63,6 +63,7 @@ function setup(replies: { read?: Reply; grant?: Reply; raise?: Reply } = {}) {
   const bodies: unknown[] = [];
   let ui: RoutinesUi = IDLE_UI;
   let reloads = 0;
+  let time = 0;
   const doFetch = async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url}`;
     calls.push(key);
@@ -73,6 +74,7 @@ function setup(replies: { read?: Reply; grant?: Reply; raise?: Reply } = {}) {
   };
   const flow = createWakeCommit({
     doFetch,
+    now: () => time,
     patch: (next) => {
       ui = { ...ui, ...next };
     },
@@ -80,7 +82,10 @@ function setup(replies: { read?: Reply; grant?: Reply; raise?: Reply } = {}) {
       reloads += 1;
     },
   });
-  return { flow, calls, bodies, ui: () => ui, reloads: () => reloads };
+  const wait = (ms: number) => {
+    time += ms;
+  };
+  return { flow, calls, bodies, wait, ui: () => ui, reloads: () => reloads };
 }
 
 /** A reply that stays open until `release` is called. */
@@ -174,11 +179,40 @@ describe("Allow", () => {
     expect(t.ui()).toMatchObject({ confirmId: "wake", consent: null, busy: false });
     expect(t.calls).toEqual([READ, GRANT]);
     expect(t.bodies).toEqual([{ kind: "wake_photo", textVersion: 1 }]);
+    t.wait(1000);
     await t.flow.commit(wake);
     expect(t.calls).toEqual([READ, GRANT, RAISE]);
     expect(t.bodies[1]).toEqual({ routineId: "wake", from: "remind", to: "commit" });
     expect(t.ui()).toMatchObject({ confirmId: null, consent: null, busy: false, errorId: null });
     expect(t.reloads()).toBe(1);
+  });
+
+  // "Commit" can land under the pointer once the consent lines are gone.
+  it("ignores a Commit press that belongs to the double press on Allow", async () => {
+    const t = setup();
+    await t.flow.open(wake);
+    await t.flow.allow();
+    for (const gap of [0, 60, 150, 250]) {
+      t.wait(gap);
+      await t.flow.commit(wake);
+    }
+    expect(t.calls).toEqual([READ, GRANT]);
+    expect(t.ui()).toMatchObject({ confirmId: "wake", consent: null, busy: false, errorId: null });
+    t.wait(300);
+    await t.flow.commit(wake);
+    expect(t.calls).toEqual([READ, GRANT, RAISE]);
+  });
+
+  it("counts the wait from the answer to the grant, not from the press", async () => {
+    const grant = held(() => ok({ consent: consent() }));
+    const t = setup({ grant: grant.reply });
+    await t.flow.open(wake);
+    const allowing = t.flow.allow();
+    t.wait(5000);
+    grant.release();
+    await allowing;
+    await t.flow.commit(wake);
+    expect(t.calls).toEqual([READ, GRANT]);
   });
 
   it.each([

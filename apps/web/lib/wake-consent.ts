@@ -9,8 +9,17 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 export const needsWakeConsent = (routine: RoutineView): boolean =>
   routine.id === "wake" && routine.commit.method === "photo_challenge";
 
+/**
+ * How long "Commit" ignores presses after a grant. The panel gets shorter then, so "Commit" can
+ * land under the pointer and take the second half of a double press on "Allow". Longer than the
+ * usual 500 ms double-click interval.
+ */
+const COMMIT_SETTLE_MS = 700;
+
 export interface WakeCommitOptions {
   doFetch?: FetchLike;
+  /** Milliseconds from a clock that never goes back. */
+  now?: () => number;
   patch: (next: Partial<RoutinesUi>) => void;
   /** Reads the screen again after a saved change. */
   reload: () => Promise<void>;
@@ -20,7 +29,13 @@ export interface WakeCommitOptions {
  * The confirmation of raising a level to Commit. For wake-up with a photo it asks for a missing
  * consent first: "Allow" only grants it, and the level changes on a separate "Commit".
  */
-export function createWakeCommit({ doFetch, patch, reload }: WakeCommitOptions) {
+export function createWakeCommit({
+  doFetch,
+  now = () => performance.now(),
+  patch,
+  reload,
+}: WakeCommitOptions) {
+  let grantedAt = -Infinity;
   /** Routine whose panel is open or opening. */
   let target: string | null = null;
   /** Raised by every opening and closing; an older request must not show anything after it. */
@@ -71,7 +86,10 @@ export function createWakeCommit({ doFetch, patch, reload }: WakeCommitOptions) 
         patch({ consent: { errorKey: null } });
         const outcome = await grantConsentOutcome("wake_photo", doFetch);
         if (started !== revision) return;
-        if (outcome === "granted") return patch({ consent: null });
+        if (outcome === "granted") {
+          grantedAt = now();
+          return patch({ consent: null });
+        }
         const errorKey =
           outcome === "outdated"
             ? "onboarding.connect.error.identity.consent_text_outdated"
@@ -81,6 +99,7 @@ export function createWakeCommit({ doFetch, patch, reload }: WakeCommitOptions) 
     },
 
     commit: async (routine: RoutineView) => {
+      if (now() - grantedAt < COMMIT_SETTLE_MS) return;
       await lock(async () => {
         const started = revision;
         const outcome = await changeLevel(routine.id, routine.level, "commit", doFetch);

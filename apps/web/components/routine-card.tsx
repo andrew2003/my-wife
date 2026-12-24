@@ -76,6 +76,11 @@ function ConfirmPanel({
     else if (asked.current) panel.current?.focus();
     asked.current = asking;
   }, [asking]);
+  // A disabled "Allow" drops the focus; bring it back to the consent step after a failure.
+  const failed = Boolean(ask?.errorKey) && !ui.busy;
+  useEffect(() => {
+    if (failed) group.current?.focus();
+  }, [failed]);
   return (
     <div className="routine-panel" ref={panel} tabIndex={-1}>
       <p className="routine-note">{t("routines.legend.commit")}</p>
