@@ -3,8 +3,9 @@
 import type { EvidenceKind } from "@my-wife/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  emptyDraft,
+  draftFor,
   loadPenaltiesScreen,
+  patchDraft,
   precheckFile,
   reloadFaults,
   type AnswerDraft,
@@ -77,9 +78,10 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
     }),
   );
 
-  const draftOf = (id: string) => drafts[id] ?? emptyDraft();
+  const faults = data?.faults ?? [];
+  const draftOf = (id: string) => draftFor(drafts, faults, id);
   const patch = (id: string, change: Partial<AnswerDraft>) =>
-    setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] ?? emptyDraft()), ...change } }));
+    setDrafts((prev) => patchDraft(prev, faults, id, change));
 
   const pick = (next: FaultQuery) => {
     sender.dismiss();
@@ -104,10 +106,9 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
       }),
     );
     sender.dismiss();
-    setDrafts((prev) => {
-      const draft = prev[id] ?? emptyDraft();
-      return { ...prev, [id]: { ...draft, files: [...draft.files, ...added] } };
-    });
+    setDrafts((prev) =>
+      patchDraft(prev, faults, id, { files: [...draftFor(prev, faults, id).files, ...added] }),
+    );
   };
 
   /** After a send the faults, the summary and the penalty rows are read again. */

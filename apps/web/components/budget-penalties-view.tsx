@@ -4,6 +4,7 @@ import {
   answerHint,
   canSendAnswer,
   catalogueRows,
+  draftFor,
   faultCard,
   filterCount,
   FAULT_FILTERS,
@@ -238,9 +239,9 @@ function FaultCardView(
 
 function AnswerForm(props: BudgetPenaltiesViewProps & Shared & { card: FaultCard }) {
   const { card, t, data } = props;
-  const draft = props.drafts[card.id] ?? { reason: "", kind: null, files: [] };
+  const draft = draftFor(props.drafts, data.faults, card.id);
   const row = data.catalogue?.find((r) => r.faultType === card.type);
-  const hint = answerHint(draft);
+  const hint = answerHint(draft, card.status);
   const send = canSendAnswer(draft) && props.busyId === null;
   const error = props.errorKeys[card.id];
   const ask = props.consentAsk?.faultId === card.id ? props.consentAsk : null;
@@ -269,7 +270,11 @@ function AnswerForm(props: BudgetPenaltiesViewProps & Shared & { card: FaultCard
           onChange={(e) => props.onReason(card.id, e.target.value)}
         />
       </label>
-      <span className="budget-pen-form-heading">{t(`${P}.form.evidence_heading`)}</span>
+      <span className="budget-pen-form-heading">
+        {t(
+          `${P}.form.${card.status === "under_review" ? "evidence_heading_review" : "evidence_heading"}`,
+        )}
+      </span>
       {row ? <span className="budget-note">{t(ruleLocaleKey(row.ruleKey))}</span> : null}
       <div role="group" aria-label={t(`${P}.form.kind_label`)} className="budget-pen-kinds">
         {(row?.kinds ?? []).map((kind) => (

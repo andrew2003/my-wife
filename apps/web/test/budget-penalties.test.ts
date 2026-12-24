@@ -20,6 +20,7 @@ import {
   canSendAnswer,
   catalogueRows,
   currentRules,
+  draftFor,
   emptyDraft,
   faultCard,
   filterCount,
@@ -27,6 +28,7 @@ import {
   sortFaults,
   loadPenaltiesScreen,
   overLimitRows,
+  patchDraft,
   penaltyRows,
   precheckFile,
   renderText,
@@ -37,6 +39,7 @@ import {
   weekCloseDay,
   type PenaltiesData,
 } from "../lib/budget-penalties";
+import { createAnswerSender } from "../lib/evidence-consent";
 import { translate } from "../lib/i18n";
 import en from "../locales/en.json";
 import vi from "../locales/vi.json";
@@ -317,10 +320,12 @@ describe("fault cards (acceptance 1)", () => {
     expect(words("vi", card.title)).toBe("deep work thứ Ba 24/11 bắt đầu trễ 12 phút");
   });
 
-  it("an under review fault counts for now 0 points and cannot be answered again", () => {
+  it("an under review fault counts for now 0 points and can still be added to", () => {
     const card = faultCard(review, ctx);
     expect(words("en", card.points)).toBe("0 points for now");
-    expect(card.canAct).toBe(false);
+    expect(card.canAct).toBe(true);
+    expect(card.awaiting).toBe(false);
+    expect(words("en", card.action)).toBe("Add a reason or evidence");
     expect(words("en", card.statusLine)).toContain("Sent 1 evidence.");
     expect(words("en", card.title)).toBe(
       "Away from the desk for 9 minutes while monitored, Thursday 26/11",
@@ -343,7 +348,7 @@ describe("fault cards (acceptance 1)", () => {
     expect(faultCard(finalKept, ctx).canAct).toBe(false);
   });
 
-  it("is open by server facts: its week is the running week, whatever the browser clock says", () => {
+  it("is open by server facts: its deadline day has not passed, whatever the browser clock says", () => {
     const realNow = Date.now;
     Date.now = () => new Date("2031-01-01T00:00:00Z").getTime();
     try {
@@ -352,7 +357,12 @@ describe("fault cards (acceptance 1)", () => {
     } finally {
       Date.now = realNow;
     }
-    expect(faultCard({ ...recorded, weekFirstDay: "2026-11-16" }, ctx).canAct).toBe(false);
+    expect(
+      faultCard(
+        { ...recorded, weekFirstDay: "2026-11-16", faultDeadline: "2026-11-22T16:59:00.000Z" },
+        ctx,
+      ).canAct,
+    ).toBe(false);
     expect(faultCard({ ...awaiting, status: "final", outcome: "kept" }, ctx).canAct).toBe(false);
     // Another server day: the same fault is dated, not "today".
     const later = { ...ctx, today: "2026-11-29" };
@@ -508,6 +518,136 @@ describe("fault cards (acceptance 1)", () => {
       ok: false,
       errorKey: "budget.penalties.send.error.generic",
     });
+  });
+});
+
+describe("the action on a fault by state and deadline day", () => {
+  // The fixture deadline is Sunday 29/11 23:59 local.
+  const states = [
+    ["pending_reason", true],
+    ["recorded", true],
+    ["under_review", true],
+    ["final", false],
+  ] as const;
+  const days = [
+    ["before the deadline day", "2026-11-28", true],
+    ["on the deadline day", "2026-11-29", true],
+    ["after the deadline day", "2026-11-30", false],
+  ] as const;
+  it.each(states.flatMap(([status, open]) => days.map((d) => [status, open, ...d] as const)))(
+    "%s (open state: %s), %s",
+    (status, open, _label, today, inTime) => {
+      expect(faultCard({ ...review, status }, { ...ctx, today }).canAct).toBe(open && inTime);
+    },
+  );
+
+  it("treats a deadline of Monday 00:00 local as closed on Monday", () => {
+    const f = { ...review, faultDeadline: "2026-11-29T17:00:00.000Z" };
+    expect(faultCard(f, { ...ctx, today: "2026-11-29" }).canAct).toBe(true);
+    expect(faultCard(f, { ...ctx, today: "2026-11-30" }).canAct).toBe(false);
+  });
+
+  it("keeps a late Sunday fault open on Monday morning, in every open state", () => {
+    const monday = {
+      zone: ZONE,
+      today: "2026-11-30",
+      summary: { weekFirstDay: "2026-11-30" },
+    };
+    for (const status of ["pending_reason", "recorded", "under_review"] as const)
+      expect(
+        faultCard(
+          {
+            ...review,
+            status,
+            occurredAt: "2026-11-29T15:00:00.000Z",
+            faultDeadline: "2026-11-30T03:00:00.000Z",
+          },
+          monday,
+        ).canAct,
+      ).toBe(true);
+  });
+});
+
+describe("adding to a fault under review", () => {
+  const png = {
+    id: "f",
+    name: "a.png",
+    mimeType: "image/png",
+    dataBase64: "QQ==",
+    refusalKey: null,
+  };
+
+  it("has hints that match the state of the fault", () => {
+    const reason = emptyDraft("r");
+    const files = { reason: "r", kind: "call_log" as const, files: [png] };
+    const hint = (d: typeof files | typeof reason, s: FaultEntry["status"]) => answerHint(d, s).key;
+    for (const s of ["pending_reason", "recorded"] as const) {
+      expect(hint(reason, s)).toBe("budget.penalties.hint.reason_only");
+      expect(hint(files, s)).toBe("budget.penalties.hint.files_ok");
+    }
+    expect(words("en", answerHint(reason, "under_review"))).toBe(
+      "Reason only: the fault stays “Under review”.",
+    );
+    expect(words("vi", answerHint(reason, "under_review"))).toBe(
+      "Chỉ gửi lý do: lỗi vẫn ở “Đang xét”.",
+    );
+    expect(words("en", answerHint(files, "under_review"))).toBe(
+      "1 valid files: they are added to the fault under review.",
+    );
+    expect(words("vi", answerHint(files, "under_review"))).toBe(
+      "Có 1 tệp hợp lệ: gửi thêm vào lỗi đang xét.",
+    );
+    expect(hint(emptyDraft(), "under_review")).toBe("budget.penalties.hint.need_reason");
+    expect(hint({ ...files, files: [] }, "under_review")).toBe("budget.penalties.hint.need_file");
+  });
+
+  it("prefills the reason from the fault and keeps it through the first edit", () => {
+    const faults = [awaiting, recorded, review];
+    expect(draftFor({}, faults, ID(3))).toEqual(emptyDraft("sang phòng bên"));
+    expect(draftFor({}, faults, ID(2))).toEqual(emptyDraft("ngủ quên"));
+    expect(draftFor({}, faults, ID(1))).toEqual(emptyDraft());
+    const kind = patchDraft({}, faults, ID(3), { kind: "call_log" });
+    expect(kind[ID(3)]).toEqual({ reason: "sang phòng bên", kind: "call_log", files: [] });
+    const filed = patchDraft({}, faults, ID(3), { files: [png] });
+    expect(filed[ID(3)]?.reason).toBe("sang phòng bên");
+    const cleared = patchDraft({}, faults, ID(3), { reason: "" });
+    expect(draftFor(cleared, faults, ID(3)).reason).toBe("");
+  });
+
+  it.each([
+    ["a reason alone", emptyDraft("new reason"), { evidenceKind: null, files: [] }],
+    [
+      "a reason with files",
+      { reason: "new reason", kind: "call_log" as const, files: [png] },
+      {
+        evidenceKind: "call_log",
+        files: [{ name: "a.png", mimeType: "image/png", dataBase64: "QQ==" }],
+      },
+    ],
+  ])("sends %s", async (_label, draft, body) => {
+    const sent: unknown[] = [];
+    const res = await submitAnswer(review.id, draft, async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return ok({ fault: review });
+    });
+    expect(res).toEqual({ ok: true });
+    expect(sent).toEqual([{ reasonText: "new reason", ...body }]);
+  });
+
+  it.each(["fault_final", "evidence_too_many_files"])("keeps the form open on %s", async (code) => {
+    let sentCount = 0;
+    const errors: (string | null)[] = [];
+    const sender = createAnswerSender({
+      doFetch: async () => json(422, { ok: false, error: { code: `rules.${code}`, message: "x" } }),
+      onState: () => {},
+      onError: (_id, key) => errors.push(key),
+      onSent: async () => {
+        sentCount += 1;
+      },
+    });
+    await sender.send(review.id, emptyDraft("r"));
+    expect(sentCount).toBe(0);
+    expect(errors.at(-1)).toBe(`budget.penalties.send.error.${code}`);
   });
 });
 
@@ -845,7 +985,7 @@ describe("the view (acceptance 2)", () => {
     expect(out).toContain("Final · 11");
     expect(out).not.toMatch(/appeal|waiver|Prototype/i);
     expect(out).toContain('href="/budget/sheet?tab=rules"');
-    expect(out.match(/aria-expanded="false"/g)?.length).toBe(2);
+    expect(out.match(/aria-expanded="false"/g)?.length).toBe(3);
   });
 
   it("opens one form with the kind chips, the hint and a disabled Send until it can be sent", () => {
@@ -884,6 +1024,45 @@ describe("the view (acceptance 2)", () => {
     });
     expect(sendable).toMatch(/<button type="button" class="budget-primary">Send</);
     expect(sendable).toContain('role="alert"');
+  });
+
+  it("draws the under review card with the action, and without it after the deadline", () => {
+    const one = { ...data, faults: [review] };
+    const closed = html({ data: one });
+    expect(closed).toMatch(
+      /<button type="button" class="budget-primary budget-pen-act" aria-expanded="false">Add a reason or evidence</,
+    );
+    expect(closed).toContain("0 points for now");
+    expect(closed).toContain("budget-pen-state-under_review");
+    expect(closed).not.toContain("data-awaiting");
+    for (const over of [
+      { data: { ...one, today: "2026-11-30" } },
+      { data: { ...data, faults: [{ ...finalKept }] } },
+    ]) {
+      const out = html({ ...over, openId: ID(3) });
+      expect(out).not.toContain("Add a reason or evidence");
+      expect(out).not.toContain("budget-pen-form");
+    }
+  });
+
+  it("opens the under review form with the reason, No evidence and its own texts", () => {
+    const out = html({ openId: ID(3) });
+    expect(out).toContain('value="sang phòng bên"');
+    expect(out).toMatch(/aria-pressed="true">Send no evidence</);
+    expect(out).toContain("More evidence (optional)");
+    expect(out).not.toContain("with evidence the fault goes to review");
+    expect(out).toContain("Reason only: the fault stays “Under review”.");
+    expect(out).toMatch(/<button type="button" class="budget-primary">Send</);
+    expect(out).toContain(">Close<");
+    const vn = html({ openId: ID(3), locale: "vi" });
+    expect(vn).toContain("Bằng chứng bổ sung (không bắt buộc)");
+  });
+
+  it("prefills the recorded form too and keeps the other states' texts", () => {
+    const out = html({ openId: ID(2) });
+    expect(out).toContain('value="ngủ quên"');
+    expect(out).toContain("with evidence the fault goes to review");
+    expect(out).toContain("the fault moves to “Recorded”");
   });
 
   const filed = {
