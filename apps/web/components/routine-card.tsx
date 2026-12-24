@@ -212,7 +212,7 @@ function EditPanel({
             value={draft.method}
             onChange={(e) => actions.setEdit({ method: e.target.value })}
           >
-            {checkinMethodsFor(r.id).map((m) => (
+            {checkinMethodsFor(r.id, r.commit.method).map((m) => (
               <option key={m} value={m}>
                 {t(`routines.method.${m}`)}
               </option>
