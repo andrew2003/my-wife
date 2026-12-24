@@ -369,7 +369,7 @@ export async function runRoutineRemindersForUser(
     const endMs = zonedInstant(p.y, p.mo, p.d, th, tm, zone);
     if (nowMs < startMs || nowMs >= endMs) continue;
     const id = `routine-reminder-${userId}-${r.id}-${date}`;
-    if (level === "commit" && resolveCommitSettings(raw, r.id).method === "button") {
+    if (level === "commit" && resolveCommitSettings(raw, r.id, startMs).method === "button") {
       const day = { date, endMs };
       await askMealCheckin(deps, userId, raw, { ...r, window: r.window }, day);
       // Should the method change later today, no second reminder follows.
