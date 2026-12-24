@@ -63,7 +63,7 @@ export function RoutinesScreen({ locale }: { locale: Locale }) {
   const run = async (id: string, write: Promise<boolean>, done: Partial<RoutinesUi> = {}) => {
     patch({ busy: true, errorId: null });
     if (!(await write)) {
-      patch({ busy: false, errorId: id });
+      patch({ busy: false, errorId: id, errorKey: null });
       return;
     }
     await load(true);

@@ -2,6 +2,7 @@ import type { RoutineView } from "@my-wife/contracts";
 import { grantConsentOutcome, loadConsents } from "./privacy";
 import {
   changeLevel,
+  saveErrorKey,
   deleteRoutine,
   editDraftOf,
   editRequest,
@@ -125,7 +126,7 @@ export function createWakeCommit({
           if (started === revision) dismiss();
         } else if (outcome === "consent_required" && needsWakeConsent(routine)) {
           if (started === revision) patch({ consent: { errorKey: null } });
-        } else patch({ errorId: routine.id });
+        } else patch({ errorId: routine.id, errorKey: saveErrorKey(outcome) });
       });
     },
   };
@@ -184,7 +185,7 @@ export function createWakeEdit({
     done: async (routine: RoutineView, shownName: string, draft: EditDraft) => {
       if (settling(grantedAt)) return;
       const body = editRequest(routine, shownName, draft);
-      if (!body) return patch({ errorId: routine.id });
+      if (!body) return patch({ errorId: routine.id, errorKey: null });
       if (Object.keys(body).length === 0) return show(null);
       await lock(async () => {
         const startedPanel = panel;
@@ -201,7 +202,7 @@ export function createWakeEdit({
           asking = true;
           askedAt = now();
           patch({ editConsent: { errorKey: null } });
-        } else patch({ errorId: routine.id });
+        } else patch({ errorId: routine.id, errorKey: saveErrorKey(outcome) });
       });
     },
 
@@ -229,7 +230,7 @@ export function createWakeEdit({
       if (settling(grantedAt) || settling(cancelledAt)) return;
       await lock(async () => {
         const started = panel;
-        if (!(await deleteRoutine(id, doFetch))) return patch({ errorId: id });
+        if (!(await deleteRoutine(id, doFetch))) return patch({ errorId: id, errorKey: null });
         await reload();
         if (started === panel) show(null);
       });

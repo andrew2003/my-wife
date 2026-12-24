@@ -929,6 +929,7 @@
   "routines.done": "Done",
   "routines.delete": "Delete routine",
   "routines.error.save": "Could not save the change. Please try again.",
+  "routines.error.method_not_allowed": "This check-in method cannot be judged for this routine yet. Choose another one under Edit, then try again.",
   "routines.weekday.mon": "Mon",
   "routines.weekday.tue": "Tue",
   "routines.weekday.wed": "Wed",

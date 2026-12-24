@@ -332,7 +332,7 @@ export function RoutineCard({ locale, timeZone, routine: r, ui, actions }: CardP
       ) : null}
       {ui.errorId === r.id ? (
         <p className="routines-error" role="alert">
-          {t("routines.error.save")}
+          {t(ui.errorKey ?? "routines.error.save")}
         </p>
       ) : null}
       <div className="routine-week">
