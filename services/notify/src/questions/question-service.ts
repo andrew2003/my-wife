@@ -57,7 +57,8 @@ export interface QuestionServiceDeps {
   clock: { now(): Date };
   defaultLocale: Locale;
   publish: (event: PublishedEvent) => Promise<void>;
-  deliver: (userId: string, message: OutboundMessage, question: Question) => Promise<void>;
+  /** Resolves `held` when the question waits for quiet hours to end and is not in the chat. */
+  deliver: (userId: string, message: OutboundMessage, question: Question) => Promise<void | "held">;
   /** Called after the question reached the chat (not when it is kept for the web inbox only). */
   onDelivered?: (userId: string, message: OutboundMessage) => Promise<void>;
   /** Called once, after the first accepted answer was announced (the thread records it). */
@@ -131,7 +132,10 @@ export class QuestionService {
       createdAt: this.deps.clock.now().toISOString(),
     };
     try {
-      await this.deps.deliver(event.userId, message, question);
+      if ((await this.deps.deliver(event.userId, message, question)) === "held") {
+        await this.deps.store.transition(question.id, ["created"], "delivered_inbox_only");
+        return;
+      }
       await this.deps.store.transition(question.id, ["created"], "delivered");
       // A failing hook must not turn a delivered question into an inbox-only one.
       await this.deps.onDelivered?.(event.userId, message).catch(() => {});

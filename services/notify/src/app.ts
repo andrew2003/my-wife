@@ -46,6 +46,7 @@ import {
 import { calendarProblemMessage } from "./action-items/calendar-problem-message";
 import { ChatDeliveryError, createChatHealth } from "./action-items/chat-health";
 import { createFaultQuestionDelivery, isFaultQuestion } from "./questions/fault-question";
+import { createHeldQuestions, QUESTION_MESSAGE_PREFIX } from "./questions/held-questions";
 import { createScheduleNotices, type NoticeSettings } from "./reminders/schedule-notices";
 import { InMemoryHeldStore, type HeldStore } from "./reminders/held-store";
 import { suggestCommands } from "./commands/menu";
@@ -92,7 +93,7 @@ export type NotifyDeps = ServiceDeps & {
   openWakeChallenge?: (userId: string) => Promise<string | null>;
   /** Message history behind `GET /inbox`; defaults to an in-memory inbox. */
   inbox?: Inbox;
-  /** Messages held by quiet hours until their digest; defaults to memory. */
+  /** Messages and questions held by quiet hours; defaults to memory. */
   heldMessages?: HeldStore;
   /** Joins the question of a question message; defaults to an in-memory store. */
   questionStore?: QuestionStore;
@@ -114,8 +115,6 @@ export type NotifyDeps = ServiceDeps & {
 };
 
 const INBOX_MAX_PAGE = 100;
-/** Question messages are stored as `question-<questionId>` by the question service. */
-const QUESTION_MESSAGE_PREFIX = "question-";
 const CURSOR_PATTERN = /^[0-9TZ:.+-]+\|.+$/;
 
 const SUGGEST_QUERY_MAX = 64;
@@ -259,6 +258,26 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     });
   app.decorate("refreshActionItems", async (userId: string) => collector?.refresh(userId));
   const markLinked = deps.actionItems && markMessagedOnDelivery(deps.actionItems);
+  const heldMessages = deps.heldMessages ?? new InMemoryHeldStore();
+  const onQuestionDelivered =
+    markLinked &&
+    (async (userId: string, message: OutboundMessage) => {
+      await markLinked(userId, message);
+      await collector?.refreshQuestions(userId);
+    });
+  const heldQuestions = createHeldQuestions({
+    held: heldMessages,
+    store: questionStore,
+    now: deps.now ?? (() => new Date()),
+    settings: deps.dispatchSettings && ((userId) => deps.dispatchSettings!.get(userId)),
+    linked: async (userId) => (await channelOf(userId)) !== undefined,
+    deliver: deliverToChat,
+    onDelivered: async (userId, message) => onQuestionDelivered?.(userId, message),
+    onRefused: async (userId, err) => {
+      if (err instanceof ChatDeliveryError) await chatHealth?.failed(userId);
+    },
+    log: app.log,
+  });
   const questions = new QuestionService({
     store: questionStore,
     clock: { now: deps.now ?? (() => new Date()) },
@@ -278,6 +297,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     },
     deliver: async (userId, message, question) => {
       await inbox.add(userId, { message, pendingDigest: false });
+      if (await heldQuestions.hold(userId, message)) return "held";
       try {
         if (await deliverToChat(userId, message, question)) return;
       } catch (err) {
@@ -288,12 +308,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       // Thrown so the question is marked inbox only: no linked chat, or no chat channel wired.
       throw new Error("no linked chat channel");
     },
-    onDelivered:
-      markLinked &&
-      (async (userId, message) => {
-        await markLinked(userId, message);
-        await collector?.refreshQuestions(userId);
-      }),
+    onDelivered: onQuestionDelivered,
     logError: (err) => app.log.error({ err }, "could not record an answer in the thread"),
     // The answer is the user's message in the thread; the owner's confirmation is the reply.
     onAnswered: async ({ userId, questionId, value, answeredAt, origin }) => {
@@ -363,7 +378,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   };
   const notices = createScheduleNotices({
     inbox,
-    held: deps.heldMessages ?? new InMemoryHeldStore(),
+    held: heldMessages,
     now: deps.now ?? (() => new Date()),
     locale: localeOf,
     settings: deps.dispatchSettings,
@@ -426,6 +441,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
   app.decorate("runNoticeRetries", async () => {
     await urgent.runRetries();
     await notices.runRetries();
+    await heldQuestions.run();
   });
   /**
    * `POST /channels/<kind>/test`: one message to that channel, at once even in quiet hours because
@@ -1138,7 +1154,7 @@ declare module "fastify" {
     onScheduleNotice: (event: EventEnvelope) => Promise<void>;
     /** Consumer of `user.updated`: says when a saved setting is not applied as it is. */
     onUserUpdated: (event: EventEnvelope) => Promise<void>;
-    /** Retries refused routine and review messages and sends the digest of held ones. */
+    /** Retries refused messages and sends what quiet hours held: the digest and the questions. */
     runNoticeRetries: () => Promise<void>;
   }
 }
