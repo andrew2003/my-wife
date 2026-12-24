@@ -1,11 +1,13 @@
 /**
  * The routines the user added, at `commit` on the button method (spec 22 section 1, #1723). Such
  * a routine has no window: it is due at its time, and the deadline is that time plus the grace.
- * It is reminded with a check-in button, and only an occurrence that was asked about can be
- * missed, so nothing is raised for days that passed unasked.
+ * It is reminded with a check-in button, and only a question that could reach the user can be
+ * missed, by the deadline it named.
  */
+import { SETTINGS } from "@my-wife/contracts";
 import { lateFromMs } from "./checkin-lateness";
 import { askCheckin, clockTime } from "./meal-checkin";
+import { questionDeadline } from "./quiet-deadline";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { committedAfter, resolveCommitSettings } from "./routine-commit";
 import { effectiveDef, isDeleted, type RoutineDef } from "./routine-defs";
@@ -47,13 +49,25 @@ export const customRoutine = (
   routineId: string,
 ): RoutineDef | undefined => deps.customRoutines?.(userId).find((d) => d.id === routineId);
 
-/** Marks an occurrence the user was asked about; a moved time is a new occurrence. */
-export const askedId = (userId: string, { def, date }: CustomOccurrence): string =>
-  `routine-commit-open-${userId}-${def.id}-${date}-${def.time}`;
+/**
+ * False when the question is asked in quiet hours that do not end before the deadline: `notify`
+ * holds it until they end (spec 31 section 1) and drops it once expired.
+ */
+function reachesChat(raw: Record<string, unknown>, askedAt: Date, deadlineMs: number): boolean {
+  const quiet = SETTINGS["notify.quiet_hours"].schema.safeParse(raw["notify.quiet_hours"]);
+  const seenAt = questionDeadline(
+    askedAt,
+    0,
+    quiet.success ? quiet.data : SETTINGS["notify.quiet_hours"].default,
+    zoneSetting(raw["calendar.time_zone"]),
+  ).getTime();
+  return seenAt === askedAt.getTime() || seenAt < deadlineMs;
+}
 
 /**
- * Sends the question from the routine time, less its lead, until the deadline. A day committed
- * only after the routine time asks nothing. `now` is a parameter.
+ * Sends one question per routine and day, from the routine time less its lead until the deadline,
+ * and keeps what it said. A day committed only after the routine time asks nothing. `now` is a
+ * parameter.
  */
 export async function runCustomCheckinsForUser(
   deps: RoutineDeps,
@@ -68,6 +82,7 @@ export async function runCustomCheckinsForUser(
       const occurrence = customOccurrence(def, raw, dateAround(now, raw, offset));
       if (!occurrence) continue;
       const { date, dueMs } = occurrence;
+      if (deps.store.getAsked(userId, def.id, date)) continue;
       const c = resolveCommitSettings(raw, def.id, dueMs);
       if (c.method !== "button") continue;
       if (effectiveLevel(deps.store, userId, def, now) !== "commit") continue;
@@ -87,7 +102,41 @@ export async function runCustomCheckinsForUser(
           time: clockTime(dueMs, zoneSetting(raw["calendar.time_zone"])),
         },
       });
-      deps.store.markReminded(userId, askedId(userId, occurrence));
+      deps.store.putAsked(userId, def.id, date, {
+        dueMs,
+        graceMinutes: c.graceMinutes,
+        reachable: reachesChat(raw, now, dueMs + c.graceMinutes * MINUTE_MS),
+      });
     }
   }
+}
+
+/**
+ * The day a check-in without a named day belongs to: the one whose span, from the routine time
+ * less its lead to the deadline, holds `at`, across midnight either way; else the day of `at`.
+ */
+export function checkinDate(
+  deps: RoutineDeps,
+  userId: string,
+  raw: Record<string, unknown>,
+  def: RoutineDef,
+  at: Date,
+): string {
+  const open = [-1, 0, 1]
+    .map((offset) => dateAround(at, raw, offset))
+    .filter((date) => {
+      const asked = deps.store.getAsked(userId, def.id, date);
+      const dueMs = asked?.dueMs ?? customOccurrence(def, raw, date)?.dueMs;
+      if (dueMs === undefined) return false;
+      const grace = asked?.graceMinutes ?? resolveCommitSettings(raw, def.id, dueMs).graceMinutes;
+      return (
+        at.getTime() >= dueMs - def.leadMinutes * MINUTE_MS &&
+        at.getTime() < lateFromMs(dueMs, grace)
+      );
+    });
+  return (
+    open.find((date) => !deps.store.getCheckin(userId, def.id, date)) ??
+    open[0] ??
+    dateAround(at, raw, 0)
+  );
 }

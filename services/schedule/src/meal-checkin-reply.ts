@@ -14,21 +14,33 @@ export interface CheckinReply {
   message: MessageRef;
 }
 
-/** The instant the grace of that day counts from: a meal's window end, or the routine time. */
-function dueInstant(
+/**
+ * The instant the grace of that day counts from and the grace: a meal's window end, or what the
+ * question of a user routine said.
+ */
+function deadlineOf(
   deps: RoutineDeps,
   userId: string,
   raw: Record<string, unknown>,
   routineId: string,
   date: string,
-): number | undefined {
+): { dueMs: number; graceMinutes: number } | undefined {
+  const graceAt = (dueMs: number) => ({
+    dueMs,
+    graceMinutes: resolveCommitSettings(raw, routineId, dueMs).graceMinutes,
+  });
   const own = customRoutine(deps, userId, routineId);
-  if (own) return customOccurrence(own, raw, date)?.dueMs;
+  if (own) {
+    const asked = deps.store.getAsked(userId, routineId, date);
+    if (asked) return asked;
+    const occurrence = customOccurrence(own, raw, date);
+    return occurrence && graceAt(occurrence.dueMs);
+  }
   const window = buildStarterRoutines(raw).find((r) => r.id === routineId)?.window;
   if (!window) return undefined;
   const [y, mo, d] = date.split("-").map(Number) as [number, number, number];
   const [h, m] = window.to.split(":").map(Number) as [number, number];
-  return zonedInstant(y, mo, d, h, m, zoneSetting(raw["calendar.time_zone"]));
+  return graceAt(zonedInstant(y, mo, d, h, m, zoneSetting(raw["calendar.time_zone"])));
 }
 
 /**
@@ -52,8 +64,8 @@ export async function answerMealCheckin(
   if (!userId || !asked || value !== CHECKIN_BUTTON_VALUE) return;
   const at = new Date(Math.min(Date.parse(answeredAt), now.getTime()));
   const raw = await deps.readSettings(userId);
-  const due = dueInstant(deps, userId, raw, asked.routineId, asked.date);
-  if (due === undefined) return;
+  const deadline = deadlineOf(deps, userId, raw, asked.routineId, asked.date);
+  if (!deadline) return;
   const { recorded } = await recordRoutineCheckin(
     deps,
     userId,
@@ -64,11 +76,7 @@ export async function answerMealCheckin(
   );
   if (!recorded) return;
   const zone = zoneSetting(raw["calendar.time_zone"]);
-  const late = isPastGrace(
-    due,
-    at.getTime(),
-    resolveCommitSettings(raw, asked.routineId, due).graceMinutes,
-  );
+  const late = isPastGrace(deadline.dueMs, at.getTime(), deadline.graceMinutes);
   return {
     id: `routine-checkin-reply-${questionId}`,
     message: {

@@ -1,18 +1,12 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
 import { isDueForVerdict, isPastGrace, wakeGraceMinutes } from "./checkin-lateness";
-import {
-  askedId,
-  customOccurrence,
-  customRoutine,
-  dateAround,
-  type CustomOccurrence,
-} from "./custom-checkin";
+import { checkinDate, customRoutine, dateAround } from "./custom-checkin";
 import { waivedByOutage } from "./outages";
 import { heldAt, stricter, type HeldObligation } from "./routine-held";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { wakeTimeOf } from "./routine-blocks";
-import type { RoutineDef } from "./routine-defs";
+import { isDeleted, type RoutineDef } from "./routine-defs";
 import {
   buildStarterRoutines,
   effectiveLevel,
@@ -179,16 +173,22 @@ async function emitMissedIfDue(
   );
 }
 
-/** A user routine is judged only for an occurrence it was asked about. */
+/**
+ * A user routine is judged only for a question that could reach the user, by the deadline it
+ * named: a later edit of the grace, time or time zone does not move it.
+ */
 async function emitCustomMissedIfDue(
   deps: RoutineDeps,
   userId: string,
   raw: Record<string, unknown>,
-  occurrence: CustomOccurrence,
+  def: RoutineDef,
+  date: string,
   now: Date,
 ): Promise<void> {
-  const { def, date, dueMs } = occurrence;
-  if (!deps.store.hasReminded(userId, askedId(userId, occurrence))) return;
+  const asked = deps.store.getAsked(userId, def.id, date);
+  if (!asked?.reachable) return;
+  const { dueMs, graceMinutes } = asked;
+  if (isDeleted(def, new Date(dueMs))) return;
   if (effectiveLevel(deps.store, userId, def, new Date(dueMs)) !== "commit") return;
   const since = deps.checkinsHeldSince;
   const [y, mo, d] = date.split("-").map(Number) as [number, number, number];
@@ -196,10 +196,11 @@ async function emitCustomMissedIfDue(
   if (since && zonedInstant(y, mo, d, 0, 0, zone) < since.getTime()) return;
   const c = resolveCommitSettings(raw, def.id, dueMs);
   if (c.method !== "button") return;
+  const commit = { ...c, graceMinutes };
   await emitIfMissed(
     deps,
     userId,
-    { routineId: def.id, kind: def.kind, date, startMs: dueMs, dueMs, commit: c },
+    { routineId: def.id, kind: def.kind, date, startMs: dueMs, dueMs, commit },
     now,
   );
 }
@@ -322,7 +323,6 @@ function previousDay(p: { y: number; mo: number; d: number }) {
 
 /**
  * The check-in of a user routine. The contract has no check-in kind for it, so none is announced.
- * After midnight, without a named day, it answers yesterday's question while that is still open.
  */
 async function recordCustomCheckin(
   deps: RoutineDeps,
@@ -333,22 +333,11 @@ async function recordCustomCheckin(
   judge: Pick<RoutineDeps, "readSettings">,
   day?: string,
 ): Promise<{ recorded: boolean }> {
-  const before = day ? undefined : customOccurrence(def, raw, dateAround(at, raw, -1));
-  const stillOpen =
-    before &&
-    deps.store.hasReminded(userId, askedId(userId, before)) &&
-    !deps.store.getCheckin(userId, def.id, before.date) &&
-    !isPastGrace(
-      before.dueMs,
-      at.getTime(),
-      resolveCommitSettings(raw, def.id, before.dueMs).graceMinutes,
-    );
-  const date = day ?? (stillOpen ? before.date : dateAround(at, raw, 0));
+  const date = day ?? checkinDate(deps, userId, raw, def, at);
   if (deps.store.getCheckin(userId, def.id, date)) return { recorded: false };
   deps.store.putCheckin(userId, def.id, date, at.toISOString());
   const judged = await judge.readSettings(userId).catch(() => undefined);
-  const occurrence = judged && customOccurrence(def, judged, date);
-  if (judged && occurrence) await emitCustomMissedIfDue(deps, userId, judged, occurrence, at);
+  if (judged) await emitCustomMissedIfDue(deps, userId, judged, def, date, at);
   return { recorded: true };
 }
 
@@ -412,7 +401,7 @@ export async function recordRoutineCheckin(
   return { recorded: true };
 }
 
-/** The user routines of yesterday and today. */
+/** The user routines asked about lately; a time-zone change can move the dates by one. */
 async function runCustomMissedForUser(
   deps: RoutineDeps,
   userId: string,
@@ -420,9 +409,9 @@ async function runCustomMissedForUser(
   now: Date,
 ): Promise<void> {
   for (const def of deps.customRoutines?.(userId) ?? []) {
-    for (const offset of [-1, 0]) {
-      const occurrence = customOccurrence(def, raw, dateAround(now, raw, offset));
-      if (occurrence) await emitCustomMissedIfDue(deps, userId, raw, occurrence, now);
+    for (const offset of [-2, -1, 0, 1]) {
+      const date = dateAround(now, raw, offset);
+      await emitCustomMissedIfDue(deps, userId, raw, def, date, now);
     }
   }
 }

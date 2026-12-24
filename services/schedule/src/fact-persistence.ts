@@ -5,13 +5,14 @@
  * the next one: a fact that happened is never forgotten by this process.
  */
 import { failure } from "./routine-persistence";
-import { MISSED_ID_PREFIX, type RoutineStore, type WakeAsk } from "./routines";
+import { MISSED_ID_PREFIX, type AskedCheckin, type RoutineStore, type WakeAsk } from "./routines";
 import type { HabitStore } from "./routine-tapering";
 import type { SleepNight, SleepStore } from "./sleep";
 import type { WakeChallenge, WakeStore } from "./wake";
 
 export type FactKind =
   | "checkin"
+  | "asked"
   | "reminder"
   | "wake_ask"
   | "wake_challenge"
@@ -49,6 +50,8 @@ export type RoutineFacts = Pick<
   | "markReminded"
   | "getCheckin"
   | "putCheckin"
+  | "getAsked"
+  | "putAsked"
   | "getWakeAsk"
   | "putWakeAsk"
   | "getFirstSeen"
@@ -169,6 +172,10 @@ export function createPersistentFactStores(backend: FactBackend): {
       read<{ at: string }>(userId, "checkin", `${routineId}|${date}`)?.at,
     putCheckin: (userId, routineId, date, at) =>
       write(userId, "checkin", `${routineId}|${date}`, { at }),
+    getAsked: (userId, routineId, date) =>
+      read<AskedCheckin>(userId, "asked", `${routineId}|${date}`),
+    putAsked: (userId, routineId, date, asked) =>
+      write(userId, "asked", `${routineId}|${date}`, asked),
     getWakeAsk: (userId, date) => read<WakeAsk>(userId, "wake_ask", date),
     putWakeAsk: (userId, date, ask) => write(userId, "wake_ask", date, ask),
     getFirstSeen: (userId) => read<{ at: string }>(userId, "first_seen", "")?.at,
