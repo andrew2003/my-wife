@@ -814,7 +814,7 @@ Regions, top to bottom: title and "Add routine"; the morning challenge banner; f
 | Level note (method, time, grace, fault points; reminder lead when not off) | same | `commit.method`, `commit.graceMinutes`, `commit.faultWeight`, `leadMinutes`, `time` | schedule | OK |
 | Pending lowering or deletion: dashed target and the pending line | same | `pendingChange.to`, `.effectiveFrom` in `calendar.time_zone` | schedule, identity | OK |
 | Raise or lower a level | `POST /api/routines/level-changes` | `ChangeRoutineLevelRequestSchema`, `ChangeRoutineLevelResponseSchema` | schedule | OK (no `PUT /api/settings`) |
-| Confirmation when a level is raised to Commit | none | `commit.graceMinutes`, `commit.faultWeight` of the card | web | OK (Q-BE A) |
+| Confirmation when a level is raised to Commit | `GET /api/consents`, `POST /api/consents` (both only for `wake` with `commit.method` `photo_challenge`) | `commit.graceMinutes`, `commit.faultWeight` of the card; `ConsentListResponseSchema` `consents[]` `kind`, `revokedAt`, `textVersion`; `ConsentRequestSchema` `kind: "wake_photo"`, `ConsentGrantResponseSchema`; refusals `schedule.wake_photo_consent_required` and `identity.consent_text_outdated` | web, identity, schedule | OK (Q-BE A) |
 | Cancel change | `DELETE /api/routines/level-changes/:routineId` | `CancelRoutineLevelChangeResponseSchema` | schedule | OK |
 | Edit panel and "Done" | `PUT /api/routines/:id` | `UpdateRoutineRequestSchema`, `UpdateRoutineResponseSchema` | schedule | OK |
 | "Delete routine" | `DELETE /api/routines/:id` | `DeleteRoutineResponseSchema` | schedule | OK |
@@ -833,7 +833,7 @@ Regions, top to bottom: title and "Add routine"; the morning challenge banner; f
 
 The former `/routines/sleep` page is removed (Q-BI A). Its settings keep their defaults until the owner draws a place for them.
 
-Route-contract test (`services/gateway/test/route-contract.test.ts`): every route above is listed; `GET /api/wake/today` validates a graded, on-time sample and `GET /api/routines` a sample with a `pendingChange`.
+Route-contract test (`services/gateway/test/route-contract.test.ts`): every route above is listed; `GET /api/wake/today` validates a graded, on-time sample and `GET /api/routines` a sample with a `pendingChange`. `POST /api/consents` also takes a `wake_photo` body, and `POST /api/routines/level-changes` lists its two consent refusals (`GET /api/consents` is listed with Settings).
 
 ## Messages (`/inbox`)
 

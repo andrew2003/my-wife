@@ -1,8 +1,10 @@
 import type { RoutineLevel, RoutineView } from "@my-wife/contracts";
+import { useEffect, useId, useRef } from "react";
 import { translate, type Locale } from "../lib/i18n";
 import { localDayAndTime } from "../lib/dashboard";
 import { CHECKIN_METHODS, LEVEL_ORDER, type EditDraft, type RoutinesUi } from "../lib/routines";
 import { weekdayKey } from "../lib/schedule-screen";
+import { needsWakeConsent } from "../lib/wake-consent";
 
 export interface RoutinesActions {
   toggleAdd: () => void;
@@ -13,6 +15,7 @@ export interface RoutinesActions {
   done: (routine: RoutineView, shownName: string) => void;
   remove: (id: string) => void;
   pick: (routine: RoutineView, level: RoutineLevel) => void;
+  allow: () => void;
   confirm: (routine: RoutineView) => void;
   cancelConfirm: () => void;
   cancelPending: (id: string) => void;
@@ -47,6 +50,88 @@ interface CardProps {
   routine: RoutineView;
   ui: RoutinesUi;
   actions: RoutinesActions;
+}
+
+/** The confirmation of Commit; asks for a missing wake photo consent before "Commit". */
+function ConfirmPanel({
+  t,
+  routine: r,
+  ui,
+  actions,
+}: {
+  t: T;
+  routine: RoutineView;
+  ui: RoutinesUi;
+  actions: RoutinesActions;
+}) {
+  const ask = needsWakeConsent(r) ? ui.consent : null;
+  const asking = ask !== null;
+  const titleId = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const group = useRef<HTMLDivElement>(null);
+  const asked = useRef(false);
+  // Focus follows the consent step: into it when it appears, back to the panel when it goes.
+  useEffect(() => {
+    if (asking) group.current?.focus();
+    else if (asked.current) panel.current?.focus();
+    asked.current = asking;
+  }, [asking]);
+  return (
+    <div className="routine-panel" ref={panel} tabIndex={-1}>
+      <p className="routine-note">{t("routines.legend.commit")}</p>
+      <p className="routine-note">
+        {t("routines.confirm.detail", {
+          grace: r.commit.graceMinutes,
+          weight: r.commit.faultWeight,
+        })}
+      </p>
+      {ask ? (
+        <>
+          <div role="group" aria-labelledby={titleId} tabIndex={-1} ref={group}>
+            <p id={titleId} className="routine-note">
+              {t("privacy.consent.wake_photo")}
+            </p>
+            <p className="routine-note">{t("privacy.consent.wake_photo.help")}</p>
+          </div>
+          {ask.errorKey ? (
+            <p className="routines-error" role="alert">
+              {t(ask.errorKey)}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+      <div className="routines-actions">
+        {ask ? (
+          <button
+            key="allow"
+            type="button"
+            className="routines-button"
+            disabled={ui.busy}
+            onClick={actions.allow}
+          >
+            {t("privacy.consent.grant")}
+          </button>
+        ) : (
+          <button
+            key="commit"
+            type="button"
+            className="routines-button"
+            disabled={ui.busy}
+            onClick={() => actions.confirm(r)}
+          >
+            {t("routines.confirm.accept")}
+          </button>
+        )}
+        <button
+          type="button"
+          className="routines-button routines-button-line"
+          onClick={actions.cancelConfirm}
+        >
+          {t("routines.confirm.cancel")}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /** One routine: level switch, note, pending change, edit panel and the week's marks. */
@@ -113,34 +198,7 @@ export function RoutineCard({ locale, timeZone, routine: r, ui, actions }: CardP
         ))}
       </div>
       <p className="routine-note">{levelNote(t, r)}</p>
-      {ui.confirmId === r.id ? (
-        <div className="routine-panel">
-          <p className="routine-note">{t("routines.legend.commit")}</p>
-          <p className="routine-note">
-            {t("routines.confirm.detail", {
-              grace: r.commit.graceMinutes,
-              weight: r.commit.faultWeight,
-            })}
-          </p>
-          <div className="routines-actions">
-            <button
-              type="button"
-              className="routines-button"
-              disabled={ui.busy}
-              onClick={() => actions.confirm(r)}
-            >
-              {t("routines.confirm.accept")}
-            </button>
-            <button
-              type="button"
-              className="routines-button routines-button-line"
-              onClick={actions.cancelConfirm}
-            >
-              {t("routines.confirm.cancel")}
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {ui.confirmId === r.id ? <ConfirmPanel t={t} routine={r} ui={ui} actions={actions} /> : null}
       {pending ? (
         <div className="routine-pending" role="status">
           <span>{pendingText}</span>

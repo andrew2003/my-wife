@@ -650,6 +650,7 @@ const WEB_ROUTES: WebRoute[] = [
         { kind: "google_sync", textVersion: 1 },
         { kind: "apple_calendar_sync", textVersion: 1 },
         { kind: "evidence", textVersion: 2 },
+        { kind: "wake_photo", textVersion: 1 },
       ],
     },
     errors: [{ status: 409, error: { code: "identity.consent_text_outdated" } }],
@@ -1958,6 +1959,10 @@ const WEB_ROUTES: WebRoute[] = [
       schema: ChangeRoutineLevelRequestSchema,
       body: { routineId: "wake", from: "commit", to: "track" },
     },
+    errors: [
+      { status: 409, error: { code: "schedule.wake_photo_consent_required" } },
+      { status: 503, error: { code: "schedule.consent_unavailable" } },
+    ],
   },
   r(
     "DELETE",
