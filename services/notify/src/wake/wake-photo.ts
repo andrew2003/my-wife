@@ -79,6 +79,9 @@ interface LostPhoto {
  * window); otherwise schedule has already answered in plain words. The bytes are wiped in every
  * outcome and are never stored or logged.
  *
+ * Photos and retries of one challenge take turns, and no newer photo is handed over while schedule
+ * does not know of a lost one: a late report would release whatever photo schedule holds by then.
+ *
  * The photo is released only when our side lost it. When ai refuses it for a reason of the user,
  * the returned message says so. An error means the photo did not get through; unless it is a
  * `UserToldError`, the caller asks the user to send it again.
@@ -86,6 +89,22 @@ interface LostPhoto {
 export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: AiWakePort }) {
   /** Lost photos schedule has not heard of yet, by challenge. In memory only. */
   const unreported = new Map<string, LostPhoto>();
+
+  /** The last task of each busy challenge. */
+  const turns = new Map<string, Promise<unknown>>();
+  const inTurn = <T>(challengeId: string, task: () => Promise<T>): Promise<T> => {
+    const result = (turns.get(challengeId) ?? Promise.resolve()).then(task);
+    const done: Promise<void> = result
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .then(() => {
+        if (turns.get(challengeId) === done) turns.delete(challengeId);
+      });
+    turns.set(challengeId, done);
+    return result;
+  };
 
   const forget = (challengeId: string): LostPhoto | undefined => {
     const lost = unreported.get(challengeId);
@@ -95,72 +114,94 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
   };
 
   const remember = (challengeId: string, lost: LostPhoto): void => {
-    forget(challengeId);
-    const delay = LOST_PHOTO_RETRY_MS[lost.attempt];
-    const timer =
-      delay === undefined
-        ? undefined
-        : setTimeout(() => {
-            forget(challengeId);
-            const next = { ...lost, attempt: lost.attempt + 1 };
-            void release(challengeId, next, lost.sentAt);
-          }, delay);
-    timer?.unref();
-    unreported.set(challengeId, { ...lost, ...(timer ? { timer } : {}) });
+    const known = forget(challengeId);
+    // The earliest send time is the one that can still excuse the morning.
+    const sentAt =
+      known && Date.parse(known.sentAt) < Date.parse(lost.sentAt) ? known.sentAt : lost.sentAt;
+    const entry: LostPhoto = { ...lost, sentAt };
+    const delay = LOST_PHOTO_RETRY_MS[entry.attempt];
+    if (delay !== undefined) {
+      const timer = setTimeout(() => {
+        void inTurn(challengeId, async () => {
+          // A photo that came first has reported it, or started a new wait.
+          if (unreported.get(challengeId)?.timer !== timer) return;
+          forget(challengeId);
+          await release(challengeId, { ...entry, attempt: entry.attempt + 1 }, sentAt);
+        });
+      }, delay);
+      timer.unref();
+      entry.timer = timer;
+    }
+    unreported.set(challengeId, entry);
   };
 
-  /** `told`: schedule asked for another photo. `unreachable`: it does not know yet. */
+  /**
+   * `told`: schedule asked for another photo. `refused`: it will never take the report.
+   * `unreachable`: it does not know yet, and the report is kept.
+   */
   async function release(
     challengeId: string,
     lost: LostPhoto,
     sentAt?: string,
-  ): Promise<"told" | "unchanged" | "unreachable"> {
+  ): Promise<"told" | "unchanged" | "refused" | "unreachable"> {
     try {
       const res = await deps.schedule.reportFailure(lost.userId, challengeId, sentAt);
       return res && !res.released ? "unchanged" : "told";
     } catch (error) {
       // A 4xx is schedule's final answer; anything else is worth another try.
-      if (!(error instanceof RequestError && error.status < 500)) remember(challengeId, lost);
+      if (error instanceof RequestError && error.status < 500) return "refused";
+      remember(challengeId, lost);
       return "unreachable";
     }
   }
 
+  const handOver = async (
+    photo: PhotoHandoff,
+    challengeId: string,
+  ): Promise<MessageRef | undefined> => {
+    const { userId, sentAt } = photo;
+    const lost = { userId, sentAt, attempt: 0 };
+    // The send time of an earlier lost photo must reach schedule before this photo does.
+    const earlier = forget(challengeId);
+    if (earlier && (await release(challengeId, earlier, earlier.sentAt)) === "unreachable") {
+      throw new Error("schedule does not know of an earlier lost photo yet");
+    }
+    let verdict: { accepted: boolean; challengeKey: string } | null;
+    try {
+      verdict = await deps.schedule.reportPhoto(userId, challengeId, sentAt);
+    } catch (error) {
+      const outcome = await release(challengeId, lost, sentAt);
+      throw outcome === "told" ? new UserToldError(error) : error;
+    }
+    if (!verdict?.accepted) return;
+    // The download failed: our side lost the proof, so the user is asked to send it again.
+    if (photo.bytes.length === 0) {
+      const outcome = await release(challengeId, lost);
+      if (outcome === "refused" || outcome === "unreachable") {
+        throw new Error("could not download the photo or tell schedule");
+      }
+      return;
+    }
+    try {
+      const next = await deps.ai.gradePhoto(userId, {
+        challengeId,
+        challengeKey: verdict.challengeKey,
+        imageBase64: Buffer.from(photo.bytes).toString("base64"),
+      });
+      return next === "button_check_in" ? REFUSAL_MESSAGES.limit_reached : undefined;
+    } catch (error) {
+      // Not a failure of ours: releasing it would excuse the morning.
+      if (error instanceof AiRefusedError) return REFUSAL_MESSAGES[error.reason];
+      const outcome = await release(challengeId, lost);
+      throw outcome === "told" || outcome === "unchanged" ? new UserToldError(error) : error;
+    }
+  };
+
   return async (photo: PhotoHandoff): Promise<MessageRef | undefined> => {
     try {
-      const { userId, challengeId, sentAt } = photo;
+      const { challengeId } = photo;
       if (!challengeId) return;
-      const lost = { userId, sentAt, attempt: 0 };
-      // The send time of an earlier lost photo must reach schedule before this photo does.
-      const earlier = forget(challengeId);
-      if (earlier) await release(challengeId, earlier, earlier.sentAt);
-      let verdict: { accepted: boolean; challengeKey: string } | null;
-      try {
-        verdict = await deps.schedule.reportPhoto(userId, challengeId, sentAt);
-      } catch (error) {
-        const outcome = await release(challengeId, lost, sentAt);
-        throw outcome === "told" ? new UserToldError(error) : error;
-      }
-      if (!verdict?.accepted) return;
-      // The download failed: our side lost the proof, so the user is asked to send it again.
-      if (photo.bytes.length === 0) {
-        if ((await release(challengeId, lost)) === "unreachable") {
-          throw new Error("could not download the photo or tell schedule");
-        }
-        return;
-      }
-      try {
-        const next = await deps.ai.gradePhoto(userId, {
-          challengeId,
-          challengeKey: verdict.challengeKey,
-          imageBase64: Buffer.from(photo.bytes).toString("base64"),
-        });
-        return next === "button_check_in" ? REFUSAL_MESSAGES.limit_reached : undefined;
-      } catch (error) {
-        // Not a failure of ours: releasing it would excuse the morning.
-        if (error instanceof AiRefusedError) return REFUSAL_MESSAGES[error.reason];
-        const outcome = await release(challengeId, lost);
-        throw outcome === "unreachable" ? error : new UserToldError(error);
-      }
+      return await inTurn(challengeId, () => handOver(photo, challengeId));
     } finally {
       photo.bytes.fill(0);
     }

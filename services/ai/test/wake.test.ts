@@ -164,3 +164,34 @@ describe("M1 vision model", () => {
     expect(() => createVisionModel("openai")).toThrow(/M4/);
   });
 });
+
+describe("a consent check that fails", () => {
+  const failing = async () => {
+    let down = false;
+    const app = await createApp(config, {
+      readSettings: async () => ({}),
+      visionModel: new FakeVisionModel(),
+      hasWakePhotoConsent: async () => {
+        if (down) throw new Error("identity is down");
+        return true;
+      },
+      now: () => NOW,
+      publish: async () => {},
+    });
+    const id = (await challenge(app)).json().data.challengeId as string;
+    down = true;
+    return { app, id };
+  };
+
+  it("is not reported as a missing consent for a photo", async () => {
+    const { app, id } = await failing();
+    const res = await photo(app, id, Buffer.from("photo"));
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ ok: false, error: "consent_unavailable" });
+  });
+
+  it("still refuses to ask for a photo", async () => {
+    const { app } = await failing();
+    expect((await challenge(app)).statusCode).toBe(403);
+  });
+});

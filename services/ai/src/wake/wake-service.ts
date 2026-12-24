@@ -28,6 +28,7 @@ export class WakeError extends Error {
   constructor(
     readonly code:
       | "consent_required"
+      | "consent_unavailable"
       | "not_found"
       | "expired"
       | "already_graded"
@@ -95,12 +96,12 @@ export class WakeService {
     return (await this.o.failedPhotos.userIds()).includes(userId);
   }
 
-  /** The consent is given only when the check says so; a check that fails is a refusal. */
-  private async consented(userId: string): Promise<boolean> {
+  /** The consent is given only when the check says so; null when the check itself failed. */
+  private async consented(userId: string): Promise<boolean | null> {
     try {
       return await this.o.hasConsent(userId);
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -141,7 +142,10 @@ export class WakeService {
     try {
       if (image.length === 0) throw new WakeError("empty_image");
       // Checked again here: the consent may be withdrawn after the challenge was sent.
-      if (!(await this.consented(userId))) throw new WakeError("consent_required");
+      const consent = await this.consented(userId);
+      // A failed check is our failure, not the user's refusal: the caller may try again.
+      if (consent === null) throw new WakeError("consent_unavailable");
+      if (!consent) throw new WakeError("consent_required");
       const challenge = await this.o.store.get(challengeId);
       if (!challenge || challenge.userId !== userId) throw new WakeError("not_found");
       if (challenge.status === "graded") throw new WakeError("already_graded");

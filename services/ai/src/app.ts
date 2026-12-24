@@ -554,6 +554,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
   app.decorate("wakePhotos", wake);
   const WAKE_STATUS = {
     consent_required: 403,
+    consent_unavailable: 503,
     not_found: 404,
     expired: 410,
     already_graded: 409,

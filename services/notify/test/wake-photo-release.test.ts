@@ -102,6 +102,7 @@ describe("ai refuses the photo because of the user", () => {
     [404, "not_found"],
     [410, "expired"],
     [502, "grading_failed"],
+    [503, "consent_unavailable"],
   ])("reads %s %s from ai as our failure", async (status, error) => {
     vi.stubGlobal("fetch", async () => respond(status, { ok: false, error }));
     const outcome = createWakeRestClients(URLS).ai.gradePhoto("u1", {
@@ -199,5 +200,108 @@ describe("the download or the handoff to schedule fails", () => {
     );
     const rest = createWakeRestClients(URLS);
     await expect(rest.schedule.reportPhoto("u1", CID, SENT)).resolves.toBeNull();
+  });
+});
+
+describe("lost and newer photos of one challenge", () => {
+  const LATER = "2026-11-23T23:20:00.000Z";
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  /** schedule as it behaves: a release takes back whatever photo it holds as received. */
+  interface FakeSchedule {
+    up: boolean;
+    received: string | null;
+    calls: string[];
+    hold?: Promise<void>;
+    port: ScheduleWakePort;
+  }
+
+  /** schedule as it behaves: a release takes back whatever photo it holds as received. */
+  function fakeSchedule(): FakeSchedule {
+    const s: FakeSchedule = {
+      up: true,
+      received: null,
+      calls: [],
+      port: {
+        reportPhoto: async (_u, _c, sentAt) => {
+          if (!s.up) throw new Error("schedule is down");
+          s.calls.push(`photo:${sentAt}`);
+          const accepted = s.received === null;
+          if (accepted) s.received = sentAt;
+          return { accepted, challengeKey: "k" };
+        },
+        reportFailure: async (_u, _c, sentAt) => {
+          if (!s.up) throw new Error("schedule is down");
+          await s.hold;
+          s.calls.push(`lost:${sentAt}`);
+          s.received = null;
+          return { released: true };
+        },
+      },
+    };
+    return s;
+  }
+
+  it("takes no newer photo while schedule does not know of the lost one", async () => {
+    vi.useFakeTimers();
+    const s = fakeSchedule();
+    const graded: string[] = [];
+    let failures = 0;
+    const handler = createWakePhotoHandler(
+      ports({
+        schedule: {
+          reportPhoto: s.port.reportPhoto,
+          reportFailure: async (...args) => {
+            if (failures++ < 2) throw new Error("schedule is down");
+            return s.port.reportFailure(...args);
+          },
+        },
+        ai: {
+          gradePhoto: async () => {
+            graded.push("graded");
+            if (graded.length === 1) throw new Error("ai is down");
+          },
+        },
+      }),
+    );
+    await expect(handler(photo())).rejects.toThrow("ai is down");
+    await expect(handler(photo({ sentAt: LATER }))).rejects.not.toBeInstanceOf(UserToldError);
+    expect(s.calls).toEqual([`photo:${SENT}`]);
+    await handler(photo({ sentAt: LATER }));
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(s.calls).toEqual([`photo:${SENT}`, `lost:${SENT}`, `photo:${LATER}`]);
+    expect(s.received).toBe(LATER);
+  });
+
+  it("holds a photo back while the lost one is being reported", async () => {
+    vi.useFakeTimers();
+    const s = fakeSchedule();
+    s.up = false;
+    const handler = createWakePhotoHandler(ports({ schedule: s.port }));
+    await expect(handler(photo())).rejects.toThrow();
+    let answer = () => {};
+    s.hold = new Promise<void>((resolve) => (answer = resolve));
+    s.up = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    const newer = handler(photo({ sentAt: LATER }));
+    await settle();
+    expect(s.calls).toEqual([]);
+    answer();
+    await newer;
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(s.calls).toEqual([`lost:${SENT}`, `photo:${LATER}`]);
+    expect(s.received).toBe(LATER);
+  });
+
+  it("reports the earliest send time when a second photo is lost too", async () => {
+    vi.useFakeTimers();
+    const s = fakeSchedule();
+    s.up = false;
+    const handler = createWakePhotoHandler(ports({ schedule: s.port }));
+    await expect(handler(photo())).rejects.toThrow();
+    await expect(handler(photo({ sentAt: LATER }))).rejects.toThrow();
+    s.up = true;
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(s.calls).toEqual([`lost:${SENT}`]);
   });
 });
