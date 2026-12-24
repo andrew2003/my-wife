@@ -65,6 +65,7 @@ async function setup(level = "commit", extra: Record<string, unknown> = {}) {
       .filter((p) => p.routine === routine);
   return {
     faults,
+    events,
     wakeSent,
     atInstant: (iso: string) => void (clock = iso),
     sleepTick: async (iso: string) => {
@@ -400,5 +401,153 @@ describe("a lapsed hold stays for the days it covered (#1733)", () => {
     const on = (day: number) =>
       effectiveDef(later, Date.parse(local(day, "00:00"))).commit.graceMinutes;
     expect([on(10), on(17), on(30)]).toEqual([first, second, third]);
+  });
+});
+
+// Nights are stored by the local date of the bedtime, so the first evening with a bedtime before
+// midnight shares its date with the last night after midnight (#1735).
+describe("a bedtime moved across midnight keeps a night for every evening (#1735)", () => {
+  const SAIGON = { zone: "Asia/Ho_Chi_Minh", offset: "+07:00" };
+  const NEW_YORK = { zone: "America/New_York", offset: "-05:00" };
+  const QUARTER_MS = 15 * 60_000;
+  /** UTC ISO of `[day, local time]`; days past 30 roll over into December. */
+  const instant = (offset: string, [day, time]: [number, string]) => {
+    const date = new Date(Date.UTC(2026, 10, day)).toISOString().slice(0, 10);
+    return new Date(`${date}T${time}:00${offset}`).toISOString();
+  };
+  const sleepSetup = async (zone: typeof SAIGON, old: string, lead: number) => {
+    const t = await setup("commit", {
+      "calendar.time_zone": zone.zone,
+      "routine.sleep.start": old,
+      "routine.bedtime_lead_minutes": lead,
+    });
+    /** Runs the sleep job every quarter hour from `from` to `to`. */
+    const run = async (from: [number, string], to: [number, string]) => {
+      const end = Date.parse(instant(zone.offset, to));
+      for (let ms = Date.parse(instant(zone.offset, from)); ms <= end; ms += QUARTER_MS) {
+        await t.sleepTick(new Date(ms).toISOString());
+      }
+    };
+    const reminders = () =>
+      t.events
+        .filter((e) => e.type === "routine.reminder_due")
+        .map((e) => ({ id: e.id, ...(e.payload as { routine: string; dueAt: string }) }))
+        .filter((e) => e.routine === "sleep");
+    return { ...t, run, reminders };
+  };
+
+  interface Row {
+    name: string;
+    zone: typeof SAIGON;
+    lead: number;
+    old: string;
+    edit: [number, string];
+    next: string;
+    /** Last tick. */
+    until: [number, string];
+    /** The bedtime of each evening from the one of the edit on. */
+    bedtimes: [number, string][];
+  }
+  // prettier-ignore
+  const rows: Row[] = [
+    { name: "earlier, edited the evening before", zone: SAIGON, lead: 30, old: "00:30", edit: [23, "23:15"], next: "22:00", until: [25, "23:00"], bedtimes: [[24, "00:30"], [24, "22:00"], [25, "22:00"]] },
+    { name: "earlier, another zone", zone: NEW_YORK, lead: 30, old: "00:30", edit: [23, "23:15"], next: "22:00", until: [25, "23:00"], bedtimes: [[24, "00:30"], [24, "22:00"], [25, "22:00"]] },
+    { name: "earlier, edited in the afternoon", zone: SAIGON, lead: 30, old: "00:30", edit: [23, "13:00"], next: "23:00", until: [24, "23:30"], bedtimes: [[24, "00:30"], [24, "23:00"]] },
+    { name: "earlier, edited during the night", zone: SAIGON, lead: 0, old: "00:30", edit: [23, "00:45"], next: "22:00", until: [23, "23:00"], bedtimes: [[23, "00:30"], [23, "22:00"]] },
+    { name: "later, on the last evening of the week", zone: SAIGON, lead: 30, old: "00:30", edit: [29, "23:15"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
+    { name: "later, on the last afternoon of the week", zone: SAIGON, lead: 30, old: "00:30", edit: [29, "13:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
+    { name: "later, on the last evening, another zone", zone: NEW_YORK, lead: 90, old: "00:30", edit: [29, "22:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
+    // Edited after the wake time: the night of that date is over, the coming one is the next.
+    { name: "earlier, at 09:00 mid-week", zone: SAIGON, lead: 30, old: "00:30", edit: [25, "09:00"], next: "22:00", until: [27, "23:00"], bedtimes: [[26, "00:30"], [26, "22:00"], [27, "22:00"]] },
+    { name: "earlier, at 09:00 on the last day of the week", zone: SAIGON, lead: 30, old: "00:30", edit: [29, "09:00"], next: "22:00", until: [30, "23:00"], bedtimes: [[30, "00:30"], [30, "22:00"]] },
+    { name: "later, at 09:00 mid-week", zone: SAIGON, lead: 30, old: "00:30", edit: [25, "09:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[26, "00:30"], [27, "00:30"], [28, "00:30"], [29, "00:30"], [30, "03:00"], [31, "03:00"]] },
+    { name: "later, at 09:00 on the last day of the week", zone: SAIGON, lead: 30, old: "00:30", edit: [29, "09:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
+    { name: "later, at 09:00 on the last day, another zone", zone: NEW_YORK, lead: 30, old: "00:30", edit: [29, "09:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
+    { name: "before midnight, at 08:00", zone: SAIGON, lead: 30, old: "23:00", edit: [25, "08:00"], next: "22:00", until: [26, "22:30"], bedtimes: [[25, "23:00"], [26, "22:00"]] },
+  ];
+
+  it.each(rows)("$name", async ({ zone, lead, old, edit, next, until, bedtimes }) => {
+    const t = await sleepSetup(zone, old, lead);
+    // The night of the edit may already be open before it.
+    await t.run([edit[0] - 1, "12:00"], edit);
+    const before = t.reminders().length;
+    t.atInstant(instant(zone.offset, edit));
+    await t.put("sleep", { time: next });
+    await t.run(edit, until);
+    const after = t.reminders();
+    const due = (b: [number, string]) =>
+      new Date(Date.parse(instant(zone.offset, b)) - lead * 60_000).toISOString();
+    // The bedtimes after the edit, also one already reminded when it was made.
+    const expected = bedtimes.map(due);
+    expect(after.map((r) => r.dueAt).filter((d) => d >= expected[0]!)).toEqual(expected);
+    expect(after.length).toBeGreaterThanOrEqual(before);
+    expect(new Set(after.map((r) => r.id)).size).toBe(after.length);
+  });
+
+  // Moved to 22:00 on the 23rd, so the 24th has the nights of 00:30 and of 22:00.
+  // [name, evenings browsed past bedtime, faults, week mark of the 24th]
+  it.each([
+    ["both evenings", ["00:30", "22:00"], 2, "late"],
+    ["only the old night", ["00:30"], 1, "late"],
+    ["only the new night", ["22:00"], 1, "late"],
+    ["neither", [], 0, "kept"],
+  ] as const)("faults and marks each night: %s", async (_name, browsed, faults, mark) => {
+    const t = await sleepSetup(SAIGON, "00:30", 30);
+    t.at(23, "23:15");
+    await t.put("sleep", { time: "22:00" });
+    await t.run([23, "23:30"], [24, "00:00"]);
+    if ((browsed as readonly string[]).includes("00:30")) await t.browse(24, "00:26", "00:54");
+    await t.run([24, "01:00"], [24, "21:45"]);
+    if ((browsed as readonly string[]).includes("22:00")) await t.browse(24, "21:56", "22:24");
+    await t.run([24, "22:30"], [24, "23:45"]);
+    const events = t.events.filter((e) => e.type === "routine.late_detected");
+    expect(events).toHaveLength(faults);
+    expect(new Set(events.map((e) => e.id)).size).toBe(faults);
+    t.at(25, "11:00");
+    expect(await t.mark("sleep", "2026-11-24")).toBe(mark);
+  });
+
+  it.each(["22:00", "03:00"])(
+    "still raises the fault of the coming night after a 09:00 move to %s",
+    async (time) => {
+      const t = await sleepSetup(SAIGON, "00:30", 30);
+      t.at(29, "09:00");
+      await t.put("sleep", { time });
+      await t.run([29, "09:15"], [30, "00:15"]);
+      await t.browse(30, "00:26", "00:54");
+      expect(t.events.filter((e) => e.type === "routine.late_detected")).toHaveLength(1);
+    },
+  );
+
+  // Moved from 00:30 to 03:00 on Sunday the 29th at 09:00; the old time is kept until Monday 12:30.
+  // [name, edit on Monday the 30th, local time of it, bedtimes of Monday evening and the next Monday]
+  it.each([
+    ["a rename in the morning", { name: "Bed" }, "09:00", "03:00", "03:00"],
+    ["a rename before the old bedtime", { name: "Bed" }, "00:10", "03:00", "03:00"],
+    ["a later move in the morning", { time: "04:00" }, "09:00", "03:00", "04:00"],
+  ])("does not hold the old bedtime another week after %s", async (_n, edit, at, first, later) => {
+    const t = await sleepSetup(SAIGON, "00:30", 30);
+    t.at(29, "09:00");
+    await t.put("sleep", { time: "03:00" });
+    await t.run([29, "09:15"], [30, "00:00"]);
+    t.at(30, at);
+    await t.put("sleep", edit);
+    await t.run([30, at === "00:10" ? "00:15" : at], [31, "05:00"]);
+    await t.run([37, "12:00"], [38, "05:00"]);
+    const due = t.reminders().map((r) => r.dueAt);
+    const bedtime = (b: [number, string]) =>
+      new Date(Date.parse(instant(SAIGON.offset, b)) - 30 * 60_000).toISOString();
+    expect(due).toContain(bedtime([31, first]));
+    expect(due).toContain(bedtime([38, later]));
+  });
+
+  it("does not open a second night for a small edit of the same evening", async () => {
+    const t = await setup("track");
+    await t.sleepTick(local(23, "22:45"));
+    t.at(23, "22:50");
+    await t.put("sleep", { time: "23:30" });
+    await t.sleepTick(local(23, "23:15"));
+    expect(t.events.filter((e) => e.type === "routine.reminder_due")).toHaveLength(1);
+    expect(await t.bedtimeOf("2026-11-23")).toBe(local(23, "23:00"));
   });
 });

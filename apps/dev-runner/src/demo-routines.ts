@@ -1,5 +1,5 @@
 import { CONSENT_TEXT_VERSIONS } from "@my-wife/identity";
-import type { ScheduleDeps, WakeStore } from "@my-wife/schedule";
+import { sleepNightKey, type ScheduleDeps, type WakeStore } from "@my-wife/schedule";
 import { demoWeekFirstDay } from "./demo-faults";
 import { send } from "./demo-setup";
 
@@ -43,7 +43,7 @@ export function createDemoSleepStore(): SleepStore {
   const key = (u: string, d: string) => `${u}|${d}`;
   return {
     get: (u, d) => nights.get(key(u, d)),
-    put: (n) => void nights.set(key(n.userId, n.nightDate), n),
+    put: (n) => void nights.set(key(n.userId, sleepNightKey(n)), n),
   };
 }
 

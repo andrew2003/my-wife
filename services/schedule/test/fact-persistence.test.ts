@@ -5,6 +5,7 @@ import { createMemoryRoutineDefStore } from "../src/routine-defs";
 import { createApp } from "../src/app";
 import { createMemoryRoutineStore } from "../src/routines";
 import { createPersistentFactStores, type Fact, type FactBackend } from "../src/fact-persistence";
+import { nightsOn } from "../src/sleep";
 
 function fakeBackend() {
   const rows = new Map<string, Fact>();
@@ -142,6 +143,28 @@ describe("durable facts over a backend", () => {
     expect(failed.body).not.toContain("secrets");
     db.failing.load = false;
     expect((await checkIn()).json().data).toEqual({ recorded: true });
+  });
+
+  it("keeps both nights of one date apart over a restart (#1735)", async () => {
+    const db = fakeBackend();
+    const first = service(db.backend).stores;
+    await first.factPersistence.load("u1");
+    const night = (bedtimeAt: string) => ({
+      userId: "u1",
+      nightDate: "2026-12-21",
+      state: "sleeping" as const,
+      bedtimeAt,
+      remindedAt: null,
+    });
+    first.sleepStore.put(night("2026-12-20T17:30:00.000Z"));
+    first.sleepStore.put({ ...night("2026-12-21T15:00:00.000Z"), second: true });
+    await first.factPersistence.flush("u1");
+    const second = service(db.backend).stores;
+    await second.factPersistence.load("u1");
+    expect(nightsOn(second.sleepStore, "u1", "2026-12-21").map((n) => n.bedtimeAt)).toEqual([
+      "2026-12-20T17:30:00.000Z",
+      "2026-12-21T15:00:00.000Z",
+    ]);
   });
 
   it("does not write an unchanged fact again, and writes one tick in one transaction", async () => {

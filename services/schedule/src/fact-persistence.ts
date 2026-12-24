@@ -7,7 +7,7 @@
 import { failure } from "./routine-persistence";
 import { MISSED_ID_PREFIX, type AskedCheckin, type RoutineStore, type WakeAsk } from "./routines";
 import type { HabitStore } from "./routine-tapering";
-import type { SleepNight, SleepStore } from "./sleep";
+import { sleepNightKey, type SleepNight, type SleepStore } from "./sleep";
 import type { WakeChallenge, WakeStore } from "./wake";
 
 export type FactKind =
@@ -209,8 +209,8 @@ export function createPersistentFactStores(backend: FactBackend): {
   };
 
   const sleepStore: SleepStore = {
-    get: (userId, nightDate) => read<SleepNight>(userId, "sleep_night", nightDate),
-    put: (night) => write(night.userId, "sleep_night", night.nightDate, night),
+    get: (userId, key) => read<SleepNight>(userId, "sleep_night", key),
+    put: (night) => write(night.userId, "sleep_night", sleepNightKey(night), night),
   };
 
   const habitStore: HabitStore = {
