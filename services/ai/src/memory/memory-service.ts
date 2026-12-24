@@ -16,7 +16,7 @@ interface EmbedState {
   /** Failures in a row. */
   failures: number;
   retryAt: number;
-  /** Summaries sent beside the message; halved by a failure, as a large request may time out. */
+  /** Summaries sent beside the message; halved by a failure (a large request may time out), doubled by a success. */
   batchSize: number;
 }
 
@@ -125,7 +125,10 @@ export class MemoryService {
           });
           throw error;
         });
-      if (state) this.embedStates.set(stateKey, { failures: 0, retryAt: 0, batchSize });
+      if (state) {
+        const grown = Math.min(EMBED_BACKLOG_PER_CALL, batchSize * 2);
+        this.embedStates.set(stateKey, { failures: 0, retryAt: 0, batchSize: grown });
+      }
       await store.saveEmbeddings(
         userId,
         model.model,

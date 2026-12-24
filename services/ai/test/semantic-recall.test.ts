@@ -242,13 +242,27 @@ describe("after a failed embedding call", () => {
     expect(t.sizes).toHaveLength(5);
   });
 
+  it("grows the batch back to its full size after successes", async () => {
+    let down = true;
+    const t = await setup(() => down, 300);
+    await t.recall();
+    down = false;
+    t.wait(MINUTE);
+    for (let i = 0; i < 3; i++) await t.recall();
+    // 99 summaries and the message, then 49, 98 and no more than 99 again.
+    expect(t.sizes).toEqual([100, 50, 99, 100]);
+  });
+
   it("sends a smaller batch on the next try, so a slow backlog still gets embedded", async () => {
     const t = await setup((texts) => texts.length > 60, 150);
     await t.recall();
     t.wait(MINUTE);
     await t.recall();
     await t.recall();
-    expect(t.sizes).toEqual([100, 50, 50]);
+    // The batch grows again after the success; if that is too large, it is halved once more.
+    t.wait(MINUTE);
+    await t.recall();
+    expect(t.sizes).toEqual([100, 50, 99, 50]);
   });
 });
 
