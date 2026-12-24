@@ -141,6 +141,7 @@ import {
   type WakeDeps,
   type WakeStore,
 } from "./wake";
+import { answerMealCheckin } from "./meal-checkin-reply";
 import { pressWakeButton } from "./wake-button";
 import type { DayTemplateMinutes } from "./day-template";
 import { createOnboardingHandler } from "./onboarding";
@@ -231,6 +232,8 @@ export type ScheduleDeps = ServiceDeps & {
   sendWakeMessage?: WakeDeps["sendWakeMessage"];
   /** Plain chat reply through notify; a no-op without notify. */
   sendReply?: (userId: string, message: MessageRef) => Promise<void>;
+  /** The answer to a check-in button, in chat and in Messages; `id` lists it once. */
+  sendCheckinReply?: (userId: string, id: string, message: MessageRef) => Promise<void>;
   /** Hands the complete set of schedule action items to notify; a no-op without it. */
   publishActionItems?: (userId: string, items: ActionItemReport[]) => Promise<void>;
 };
@@ -249,6 +252,8 @@ declare module "fastify" {
     runSleepJob: (now: Date) => Promise<{ checked: number; failed: string[] }>;
     /** Sends the meal reminders whose window opened; the caller passes `now`. */
     runRoutineJob: (now: Date) => Promise<{ checked: number; failed: string[] }>;
+    /** Consumer of `notify.reply_received` (check-in buttons); wired by main.ts and dev runner. */
+    onReplyReceived: (event: EventEnvelope) => Promise<void>;
     /** Proposes lower routine levels after stable streaks; the caller passes `now`. */
     runTaperingReview: (
       now: Date,
@@ -1326,6 +1331,17 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return saved({ ...reminders, failed: [...new Set([...reminders.failed, ...missed.failed])] });
     });
   app.decorate("runRoutineJob", runRoutines);
+  app.decorate("onReplyReceived", async (event: EventEnvelope) => {
+    const reply = await routineQueue(() =>
+      answerMealCheckin(routineDeps, jobRoutineDeps, event, now()),
+    );
+    if (!reply || !event.userId) return;
+    // Sent once the queue is free: a slow chat send must not stall check-in jobs or taps (#1716).
+    // The check-in is saved whether or not the answer gets through.
+    await deps
+      .sendCheckinReply?.(event.userId, reply.id, reply.message)
+      .catch((err: unknown) => app.log.warn({ err }, "could not answer a check-in button"));
+  });
   app.post("/jobs/routines", async () => ({ ok: true, data: await runRoutines(now()) }));
   /** The button check-in of a routine; the server time is the hard fact. */
   app.post("/routines/checkins", async (req, reply) => {

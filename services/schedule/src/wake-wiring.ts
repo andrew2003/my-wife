@@ -60,6 +60,11 @@ export function createWakePorts(urls: { aiUrl: () => string; notifyUrl: () => st
       tell(userId, "photo-requests", { message, challengeId }),
     sendWakeMessage: (userId: string, message: WakeMessage) => tell(userId, "messages", message),
     sendReply: (userId: string, message: MessageRef) => tell(userId, "replies", { message }),
+    sendCheckinReply: async (userId: string, id: string, message: MessageRef): Promise<void> => {
+      const url = `${urls.notifyUrl()}/internal/routine/replies`;
+      const res = await postAs(userId, url, { id, message });
+      if (!res.ok) throw new Error(`notify refused the check-in reply: ${res.status}`);
+    },
   };
 }
 

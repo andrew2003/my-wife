@@ -274,7 +274,11 @@ export async function recordRoutineCheckin(
   const judgedRoutine = judged && buildStarterRoutines(judged).find((r) => r.id === routineId);
   if (judged && judgedRoutine) {
     if (routineId === "wake") await emitWakeMissedIfDue(deps, userId, judged, date, at);
-    else await emitMissedIfDue(deps, userId, judged, judgedRoutine, p, at);
+    else {
+      // The day of the check-in, which a late tap on an earlier button is not `p`.
+      const [y, mo, d] = date.split("-").map(Number) as [number, number, number];
+      await emitMissedIfDue(deps, userId, judged, judgedRoutine, { y, mo, d }, at);
+    }
   }
   return { recorded: true };
 }
