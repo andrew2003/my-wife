@@ -246,9 +246,9 @@ async function detectBedtimeMissed(
     ? deps.levelOf(night.userId, raw, at)
     : resolveRoutineLevel(raw, "sleep", "routine.sleep.level");
   if (level !== "commit" || night.bedtimeMissedAt) return;
-  const c = resolveCommitSettings(raw, "sleep");
-  if (c.method !== "web_activity") return;
   const bedtimeMs = new Date(night.bedtimeAt).getTime();
+  const c = resolveCommitSettings(raw, "sleep", bedtimeMs);
+  if (c.method !== "web_activity") return;
   const deadlineMs = bedtimeMs + c.graceMinutes * MINUTE_MS;
   const late = isPastGrace(bedtimeMs, at.getTime(), c.graceMinutes);
   if (!late || run.startMs > deadlineMs || committedAfter(raw, "sleep", deadlineMs)) return;

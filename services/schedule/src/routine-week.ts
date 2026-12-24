@@ -2,7 +2,7 @@ import { isPastGrace } from "./checkin-lateness";
 import { overlapsOutage, type Outage } from "./outages";
 import { wakeTimeOf } from "./routine-blocks";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
-import type { RoutineDef } from "./routine-defs";
+import { effectiveDef, type RoutineDef } from "./routine-defs";
 import type { RoutineLevel, RoutineStore, WakeAsk } from "./routines";
 import type { SleepStore } from "./sleep";
 import {
@@ -146,11 +146,15 @@ function checkinSpan(
 /** The recorded outcome of the day, `excused` when an outage overlaps it and it is not on time. */
 export function dayOutcome(
   facts: WeekFacts,
-  def: RoutineDef,
+  stored: RoutineDef,
   raw: Record<string, unknown>,
   date: string,
   now: Date,
 ): DayOutcome {
+  const { y, mo, d } = dayParts(date);
+  const dayMs = zonedInstant(y, mo, d, 0, 0, zoneSetting(raw["calendar.time_zone"]));
+  // A day is judged by what was in force then, which a loosening since has not moved.
+  const def = effectiveDef(stored, dayMs);
   const outcome = recordedOutcome(facts, def, raw, date, now);
   if (outcome === "on_time" || !facts.outages?.length) return outcome;
   // Activity seen past bedtime is positive evidence, outage or not.
