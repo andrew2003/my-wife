@@ -67,7 +67,7 @@ import {
   type SessionStore,
   type PauseResult,
 } from "./sessions";
-import { zoneSetting } from "./review";
+import { zonedInstant, zoneSetting } from "./review";
 import {
   buildReview,
   type ReviewOverrunOptions,
@@ -307,6 +307,17 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const routineDefs = deps.routineDefStore ?? createMemoryRoutineDefStore();
   const routineStore = deps.routineStore ?? createMemoryRoutineStore();
   const baseSettings = deps.readSettings ?? defaultReader;
+  /**
+   * The first sight of a user with none recorded: now, or the start of the earliest day already
+   * judged, so that a day with a fault never stops reading as missed (#1394).
+   */
+  const firstSightOf = (userId: string, raw: Record<string, unknown>): Date => {
+    const day = routineStore.earliestJudgedDay(userId);
+    if (!day) return now();
+    const [y, mo, d] = day.split("-").map(Number) as [number, number, number];
+    const midnight = zonedInstant(y, mo, d, 0, 0, zoneSetting(raw["calendar.time_zone"]));
+    return new Date(Math.min(midnight, now().getTime()));
+  };
   /** The routines a user edited are laid over their settings (`routine.commit.<routine>` etc.). */
   const withRoutines =
     (read: (userId: string) => Promise<Record<string, unknown>>, sights = false) =>
@@ -318,7 +329,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       if (defs.length > 0) return overlayRoutineSettings(base, defs, now());
       let firstSeen = routineStore.getFirstSeen(userId);
       if (!firstSeen && sights) {
-        firstSeen = now().toISOString();
+        firstSeen = firstSightOf(userId, base).toISOString();
         routineStore.putFirstSeen(userId, firstSeen);
       }
       return firstSeen ? overlayFirstSeen(base, firstSeen) : base;
@@ -1416,7 +1427,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     }
     // Recorded by the settings read that produced `raw`.
     const seen = routineStore.getFirstSeen(userId);
-    return ensureRoutineDefs(routineDefs, userId, seed, seen ? new Date(seen) : now());
+    const at = seen ? new Date(seen) : firstSightOf(userId, raw);
+    return ensureRoutineDefs(routineDefs, userId, seed, at);
   };
   /** Routines with the level in force at `at` (default now); starters are seeded on first read. */
   app.get("/routines", async (req, reply) => {

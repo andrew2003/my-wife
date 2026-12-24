@@ -157,7 +157,12 @@ export interface RoutineStore {
   /** When the service first looked at a user whose starter routines were not stored yet. */
   getFirstSeen(userId: string): string | undefined;
   putFirstSeen(userId: string, at: string): void;
+  /** Earliest local day holding a meal fault mark or a wake ask; undefined when there is none. */
+  earliestJudgedDay(userId: string): string | undefined;
 }
+
+/** Start of the reminder id that marks a meal fault as raised. */
+export const MISSED_ID_PREFIX = "routine-missed-";
 
 export function createMemoryRoutineStore(): RoutineStore {
   const firstSeen = new Map<string, string>();
@@ -177,6 +182,15 @@ export function createMemoryRoutineStore(): RoutineStore {
     getWakeAsk: (u, d) => wakeAsks.get(key(u, d)),
     getFirstSeen: (u) => firstSeen.get(u),
     putFirstSeen: (u, at) => void firstSeen.set(u, at),
+    earliestJudgedDay: (u) => {
+      const days = [
+        ...[...reminded]
+          .filter((k) => k.startsWith(`${u}|${MISSED_ID_PREFIX}`))
+          .map((k) => k.slice(-10)),
+        ...[...wakeAsks.keys()].filter((k) => k.startsWith(`${u}|`)).map((k) => k.slice(-10)),
+      ];
+      return days.sort()[0];
+    },
     putWakeAsk: (u, d, ask) => void wakeAsks.set(key(u, d), ask),
   };
 }

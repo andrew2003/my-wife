@@ -4,7 +4,12 @@ import { isDueForVerdict, isPastGrace, wakeGraceMinutes } from "./checkin-latene
 import { waivedByOutage } from "./outages";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { wakeTimeOf } from "./routine-blocks";
-import { buildStarterRoutines, effectiveLevel, type RoutineDeps } from "./routines";
+import {
+  buildStarterRoutines,
+  effectiveLevel,
+  MISSED_ID_PREFIX,
+  type RoutineDeps,
+} from "./routines";
 
 const MINUTE_MS = 60_000;
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -127,7 +132,7 @@ async function emitMissedIfDue(
   const checkin = deps.store.getCheckin(userId, routine.id, date);
   const refMs = checkin ? Date.parse(checkin) : now.getTime();
   if (!isPastGrace(endMs, refMs, c.graceMinutes)) return;
-  const id = `routine-missed-${userId}-${routine.id}-${date}`;
+  const id = `${MISSED_ID_PREFIX}${userId}-${routine.id}-${date}`;
   if (deps.store.hasReminded(userId, id)) return;
   if (waivedByOutage(deps, userId, routine.id, date, startMs, deadlineMs)) return;
   await deps.plan.publish({

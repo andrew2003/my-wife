@@ -5,7 +5,7 @@
  * the next one: a fact that happened is never forgotten by this process.
  */
 import { failure } from "./routine-persistence";
-import type { RoutineStore, WakeAsk } from "./routines";
+import { MISSED_ID_PREFIX, type RoutineStore, type WakeAsk } from "./routines";
 import type { HabitStore } from "./routine-tapering";
 import type { SleepNight, SleepStore } from "./sleep";
 import type { WakeChallenge, WakeStore } from "./wake";
@@ -53,6 +53,7 @@ export type RoutineFacts = Pick<
   | "putWakeAsk"
   | "getFirstSeen"
   | "putFirstSeen"
+  | "earliestJudgedDay"
 >;
 
 interface Cached {
@@ -172,6 +173,15 @@ export function createPersistentFactStores(backend: FactBackend): {
     putWakeAsk: (userId, date, ask) => write(userId, "wake_ask", date, ask),
     getFirstSeen: (userId) => read<{ at: string }>(userId, "first_seen", "")?.at,
     putFirstSeen: (userId, at) => write(userId, "first_seen", "", { at }),
+    earliestJudgedDay: (userId) =>
+      [...factsOf(userId).facts.keys()]
+        .filter(
+          (id) =>
+            id.startsWith(idOf("wake_ask", "")) ||
+            id.startsWith(idOf("reminder", MISSED_ID_PREFIX)),
+        )
+        .map((id) => id.slice(-10))
+        .sort()[0],
   };
 
   const challenge = (challengeId: string): WakeChallenge | undefined => {
