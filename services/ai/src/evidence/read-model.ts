@@ -86,7 +86,7 @@ export interface EvidenceReadInput {
   file: Buffer;
   mimeType: string;
   faultType: EvidenceFaultType;
-  /** Takes the tokens a successful call used. */
+  /** Takes the tokens of a call the provider answered, even when the reading then fails. */
   onUsage?: (tokens: number) => void;
 }
 
