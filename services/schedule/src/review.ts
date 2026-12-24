@@ -3,7 +3,7 @@ import { isPastGrace } from "./checkin-lateness";
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
 import type { PlanDeps, PlanStore, PlanWeek } from "./plan";
 import { workedMs, type SessionStore } from "./sessions";
-import { isWakeNeutral } from "./wake";
+import { isWakeNeutral, photoChallengeOf } from "./wake";
 import type { WakeStore } from "./wake";
 import type { WakeAsk } from "./routines";
 import {
@@ -363,7 +363,8 @@ function timelineFacts(
   const today = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
   const wakeDays: WakeDayFact[] = [];
   for (const day of [...days].sort()) {
-    const c = day <= today ? clock.wake?.forDay(week.userId, day) : undefined;
+    const c =
+      day <= today && clock.wake ? photoChallengeOf(clock.wake, week.userId, day) : undefined;
     if (!c) {
       const button = day <= today ? clock.wakeButton?.(day) : undefined;
       if (!button) continue;

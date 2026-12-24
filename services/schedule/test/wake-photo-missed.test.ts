@@ -186,7 +186,7 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
       0,
     ],
     [
-      "unclear up to the retry cap: our side takes no other photo",
+      "unclear up to the retry cap, then a tap on the button that replaces the photo",
       { settings: { "routine.wake_nudge_max": 2 } },
       async (t) => {
         await t.job(0);
@@ -194,6 +194,7 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
         await t.graded(3, "unclear");
         await t.photo(4);
         await t.graded(5, "unclear");
+        await t.press(6);
       },
       0,
     ],
