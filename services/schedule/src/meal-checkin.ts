@@ -1,6 +1,6 @@
 /**
- * The check-in button of a committed meal on the button method (spec 22 sections 1 and 6, #1720).
- * The meal reminder is asked as an `ask.routine_checkin` question, which notify shows with a button
+ * The check-in button of a committed routine on the button method (spec 22 sections 1 and 6,
+ * #1720, #1723). The reminder is asked as an `ask.routine_checkin` question, which notify shows with a button
  * in chat and in Messages. The tap comes back as `notify.reply_received`.
  */
 import { createHash } from "node:crypto";
@@ -58,21 +58,31 @@ export function parseCheckinQuestionId(
     : undefined;
 }
 
+/** One occurrence of a routine to check in; `dueMs` is the instant the grace counts from. */
+export interface CheckinAsk {
+  routineId: string;
+  date: string;
+  dueMs: number;
+  graceMinutes: number;
+  buttonLabelKey: string;
+  /** Text shown by notify; `deadline` is added here. */
+  params: Record<string, string | number>;
+}
+
 /**
- * Asks once for the check-in of this day and deadline, so a meal raised to `commit` after its plain
- * reminder still gets a button. A late tap is not accepted: the question ends with the deadline.
+ * Asks once for the check-in of this day and deadline. A late tap is not accepted: the question
+ * ends with the deadline.
  */
-export async function askMealCheckin(
+export async function askCheckin(
   deps: RoutineDeps,
   userId: string,
   raw: Record<string, unknown>,
-  routine: StarterRoutine & { window: NonNullable<StarterRoutine["window"]> },
-  day: MealDay,
+  ask: CheckinAsk,
 ): Promise<void> {
-  if (deps.store.getCheckin(userId, routine.id, day.date)) return;
-  const { graceMinutes } = resolveCommitSettings(raw, routine.id);
-  const deadlineMs = day.endMs + graceMinutes * MINUTE_MS;
-  const questionId = checkinQuestionId(userId, routine.id, day.date, deadlineMs);
+  const { routineId, date, dueMs, graceMinutes } = ask;
+  if (deps.store.getCheckin(userId, routineId, date)) return;
+  const deadlineMs = dueMs + graceMinutes * MINUTE_MS;
+  const questionId = checkinQuestionId(userId, routineId, date, deadlineMs);
   if (deps.store.hasReminded(userId, questionId)) return;
   await deps.plan.publish({
     id: `ask-${questionId}`,
@@ -83,18 +93,38 @@ export async function askMealCheckin(
     payload: {
       questionId,
       kind: "routine_checkin",
-      subjectRef: `routine:${routine.id}`,
-      options: [{ value: CHECKIN_BUTTON_VALUE, labelKey: "routine.checkin_button" }],
+      subjectRef: `routine:${routineId}`,
+      options: [{ value: CHECKIN_BUTTON_VALUE, labelKey: ask.buttonLabelKey }],
       // Lateness counts whole minutes: the button works while a tap is still in time.
-      expiresAt: new Date(lateFromMs(day.endMs, graceMinutes)).toISOString(),
+      expiresAt: new Date(lateFromMs(dueMs, graceMinutes)).toISOString(),
       params: {
-        messageKey: `routine.meal_checkin.${routine.id}`,
-        from: routine.window.from,
-        to: routine.window.to,
-        minutes: routine.window.durationMinutes,
+        ...ask.params,
         deadline: clockTime(deadlineMs, zoneSetting(raw["calendar.time_zone"])),
       },
     },
   } as EventEnvelope);
   deps.store.markReminded(userId, questionId);
+}
+
+/** The question of a meal; a meal raised to `commit` after its plain reminder gets one too. */
+export async function askMealCheckin(
+  deps: RoutineDeps,
+  userId: string,
+  raw: Record<string, unknown>,
+  routine: StarterRoutine & { window: NonNullable<StarterRoutine["window"]> },
+  day: MealDay,
+): Promise<void> {
+  await askCheckin(deps, userId, raw, {
+    routineId: routine.id,
+    date: day.date,
+    dueMs: day.endMs,
+    graceMinutes: resolveCommitSettings(raw, routine.id).graceMinutes,
+    buttonLabelKey: "routine.checkin_button",
+    params: {
+      messageKey: `routine.meal_checkin.${routine.id}`,
+      from: routine.window.from,
+      to: routine.window.to,
+      minutes: routine.window.durationMinutes,
+    },
+  });
 }

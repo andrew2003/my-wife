@@ -1294,6 +1294,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     plan,
     store: routineStore,
     sessions: sessionDeps.sessions,
+    customRoutines: (userId: string) => routineDefs.list(userId).filter((d) => d.kind === "custom"),
     ...(deps.menuSource ? { menuSource: deps.menuSource } : {}),
     ...(deps.checkinsHeldSince ? { checkinsHeldSince: deps.checkinsHeldSince } : {}),
     ...(deps.repliesDrained ? { repliesDrained: deps.repliesDrained } : {}),

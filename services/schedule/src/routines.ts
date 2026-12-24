@@ -1,10 +1,12 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, WeekdaySchema } from "@my-wife/contracts";
+import { runCustomCheckinsForUser } from "./custom-checkin";
 import { askMealCheckin } from "./meal-checkin";
 import type { OutageDeps } from "./outages";
 import type { PlanDeps } from "./plan";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { resolveCommitSettings } from "./routine-commit";
+import type { RoutineDef } from "./routine-defs";
 import { sessionEndMs, type SessionStore } from "./sessions";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -146,6 +148,15 @@ export interface WakeAsk {
   lateFault?: { occurredAt: string; minutesLate: number };
 }
 
+/** What the check-in question of a user routine said; the day is judged by it (#1723). */
+export interface AskedCheckin {
+  /** UTC instant of the routine time the grace counts from. */
+  dueMs: number;
+  graceMinutes: number;
+  /** False when quiet hours kept the question from the chat until its deadline: no fault. */
+  reachable: boolean;
+}
+
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
 export interface RoutineStore {
   getChange(userId: string, routineId: string): LevelChange | undefined;
@@ -156,6 +167,8 @@ export interface RoutineStore {
   /** UTC ISO time of the first check-in of a local day, if any. */
   getCheckin(userId: string, routineId: string, date: string): string | undefined;
   putCheckin(userId: string, routineId: string, date: string, at: string): void;
+  getAsked(userId: string, routineId: string, date: string): AskedCheckin | undefined;
+  putAsked(userId: string, routineId: string, date: string, asked: AskedCheckin): void;
   getWakeAsk(userId: string, date: string): WakeAsk | undefined;
   putWakeAsk(userId: string, date: string, ask: WakeAsk): void;
   /** When the service first looked at a user whose starter routines were not stored yet. */
@@ -174,6 +187,7 @@ export function createMemoryRoutineStore(): RoutineStore {
   const reminded = new Set<string>();
   const checkins = new Map<string, string>();
   const wakeAsks = new Map<string, WakeAsk>();
+  const asks = new Map<string, AskedCheckin>();
   const key = (u: string, r: string) => `${u}|${r}`;
   return {
     getChange: (u, r) => changes.get(key(u, r)),
@@ -183,6 +197,8 @@ export function createMemoryRoutineStore(): RoutineStore {
     markReminded: (u, id) => void reminded.add(key(u, id)),
     getCheckin: (u, r, d) => checkins.get(`${u}|${r}|${d}`),
     putCheckin: (u, r, d, at) => void checkins.set(`${u}|${r}|${d}`, at),
+    getAsked: (u, r, d) => asks.get(`${u}|${r}|${d}`),
+    putAsked: (u, r, d, asked) => void asks.set(`${u}|${r}|${d}`, asked),
     getWakeAsk: (u, d) => wakeAsks.get(key(u, d)),
     getFirstSeen: (u) => firstSeen.get(u),
     putFirstSeen: (u, at) => void firstSeen.set(u, at),
@@ -203,6 +219,8 @@ export interface RoutineDeps {
   plan: PlanDeps;
   store: RoutineStore;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
+  /** The routines the user added, loaded by `readSettings`. */
+  customRoutines?: (userId: string) => readonly RoutineDef[];
   /** Work sessions, to see whether the user worked through a meal window. */
   sessions?: SessionStore;
   /** Today's dish for a meal from the budget menu; undefined when there is none. */
@@ -359,6 +377,7 @@ export async function runRoutineRemindersForUser(
   const nowMs = now.getTime();
   const p = zoneParts(nowMs, zone);
   const date = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+  await runCustomCheckinsForUser(deps, userId, raw, now);
   for (const r of buildStarterRoutines(raw)) {
     if (!r.window) continue;
     const level = effectiveLevel(deps.store, userId, r, now);

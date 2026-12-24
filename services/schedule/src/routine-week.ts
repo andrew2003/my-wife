@@ -140,6 +140,8 @@ function checkinSpan(
     const bedtimeMs = night ? Date.parse(night.bedtimeAt) : at(def.time);
     return [bedtimeMs, bedtimeMs + grace];
   }
+  const asked = facts.routineStore.getAsked(def.userId, def.id, date);
+  if (asked) return [asked.dueMs, asked.dueMs + asked.graceMinutes * MINUTE_MS];
   return [at(def.window?.from ?? def.time), at(def.window?.to ?? def.time) + grace];
 }
 
@@ -196,9 +198,13 @@ function recordedOutcome(
   const zone = zoneSetting(raw["calendar.time_zone"]);
   const { y, mo, d } = dayParts(date);
   const end = def.window?.to ?? def.time;
-  const dueMs = zonedInstant(y, mo, d, Number(end.slice(0, 2)), Number(end.slice(3, 5)), zone);
-  const deadline = dueMs + grace;
-  const late = (ms: number) => isPastGrace(dueMs, ms, def.commit.graceMinutes);
+  // A user routine that was asked about is judged by what the question said.
+  const asked = facts.routineStore.getAsked(def.userId, def.id, date);
+  const dueMs =
+    asked?.dueMs ?? zonedInstant(y, mo, d, Number(end.slice(0, 2)), Number(end.slice(3, 5)), zone);
+  const graceMinutes = asked?.graceMinutes ?? def.commit.graceMinutes;
+  const deadline = dueMs + graceMinutes * MINUTE_MS;
+  const late = (ms: number) => isPastGrace(dueMs, ms, graceMinutes);
   if (deadline < trackedMs) return "none";
   const at = facts.routineStore.getCheckin(def.userId, def.id, date);
   if (at) return late(Date.parse(at)) ? "late" : "on_time";
@@ -206,7 +212,9 @@ function recordedOutcome(
   const heldSince = facts.checkinsHeldSince;
   if (heldSince && zonedInstant(y, mo, d, 0, 0, zone) < heldSince.getTime()) return "excused";
   if (raisedAfterWindow(def, raw, date, dueMs)) return "none";
-  return late(nowMs) ? "late" : "none";
+  if (!late(nowMs)) return "none";
+  // Quiet hours kept the question from the user: not late, and the streak goes on.
+  return asked && !asked.reachable ? "excused" : "late";
 }
 
 /** The seven marks of the strip for one routine. `dates` are the local days of the week. */
