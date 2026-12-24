@@ -150,16 +150,16 @@ describe("wake photo consent in the deployed service", () => {
   });
 
   it.each([
-    ["withdrawn", false],
-    ["unreadable", "down"],
+    ["withdrawn", false, 403],
+    ["unreadable", "down", 503],
   ] as const)(
     "sends no photo to the model when the consent is %s after the challenge",
-    async (_name, granted) => {
+    async (_name, granted, status) => {
       const { app, identity, grade, photos } = await setup();
       const id = (await newChallenge(app)).json().data.challengeId as string;
       identity.granted = granted;
       const res = await sendPhoto(app, id);
-      expect(res.statusCode).toBe(403);
+      expect(res.statusCode).toBe(status);
       expect(grade).not.toHaveBeenCalled();
       expect(photos.size()).toBe(0);
     },

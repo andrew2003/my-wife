@@ -74,7 +74,7 @@ export interface ChannelServiceDeps {
   channels: ChatChannel[];
   links: ChannelLinkStore;
   publish: (event: PublishedEvent) => Promise<void>;
-  onPhoto: (photo: PhotoHandoff) => Promise<void>;
+  onPhoto: (photo: PhotoHandoff) => Promise<unknown>;
   /** When set, button taps go through the first-reply-wins question state machine. */
   questions?: QuestionService;
 }
