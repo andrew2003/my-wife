@@ -219,7 +219,8 @@ describe("an in-time lost photo reported after the button fault (table)", () => 
     await settle();
     open();
     await Promise.all([job, report]);
-    expect(t.withdrawals()).toHaveLength(t.faults().length);
+    expect(t.faults()).toHaveLength(1);
+    expect(t.withdrawals()).toHaveLength(1);
   });
 });
 

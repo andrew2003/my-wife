@@ -228,7 +228,10 @@ async function deploy() {
     },
     events,
     tapButton: async () => {
-      const message = telegram.lastBotMessage(CHAT)!;
+      const message = telegram
+        .botMessages(CHAT)
+        .filter((m) => m.buttons.length > 0)
+        .at(-1)!;
       telegram.tapButton(CHAT, message.id, message.buttons[0]!.value);
       return webhook();
     },
@@ -362,10 +365,11 @@ describe("wake photo path across the deployed services", () => {
 
     expect(await d.runWakeJob()).toEqual({ checked: 1, failed: [] });
 
-    expect(botMessages()).toHaveLength(before + 1);
-    expect(telegram.lastBotMessage(CHAT)).toMatchObject({
+    expect(botMessages()).toHaveLength(before + 2);
+    expect(telegram.botMessages(CHAT).at(-2)).toMatchObject({
       buttons: [{ label: "I am up", value: "wake.2026-11-24:up" }],
     });
+    expect(lastText()).toMatch(/^Quick question:/);
     expect(d.sent()).toHaveLength(0);
     expect(await d.today()).toBeNull();
     expect((await d.tapButton()).statusCode).toBe(200);
