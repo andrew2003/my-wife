@@ -354,7 +354,12 @@ describe("a wake photo that may have to be downscaled", () => {
 describe("the upload budget around a photo held alone", () => {
   const collect = undefined;
   /** One request up to its handler, as far as the budget sees it. */
-  function upload(budget: ReturnType<typeof createUploadBudget>, bytes: number, waitMs = 50, aloneAbove = MIB) {
+  function upload(
+    budget: ReturnType<typeof createUploadBudget>,
+    bytes: number,
+    waitMs = 50,
+    aloneAbove = MIB,
+  ) {
     const route = budget.route({ maxWaitMs: waitMs, tooLarge: "x", aloneAbove });
     const raw = Object.assign(new EventEmitter(), { destroyed: false });
     const req = { headers: { "content-length": String(bytes) } } as never;
