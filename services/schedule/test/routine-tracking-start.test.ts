@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
-import { createApp } from "../src/index";
+import { createApp, type ScheduleDeps } from "../src/index";
 import { createMemoryRoutineDefStore, type RoutineDefStore } from "../src/routine-defs";
+import { createMemoryRoutineStore } from "../src/routines";
 import { createMemorySleepStore } from "../src/sleep";
 import { createMemoryWakeStore, type WakeChallenge } from "../src/wake";
 
@@ -21,6 +22,7 @@ async function setup(
   settings: Record<string, unknown> = {},
   start = SATURDAY,
   routineDefStore?: RoutineDefStore,
+  extra: ScheduleDeps = {},
 ) {
   const wakeStore = createMemoryWakeStore();
   const sleepStore = createMemorySleepStore();
@@ -33,6 +35,7 @@ async function setup(
     wakeStore,
     sleepStore,
     ...(routineDefStore ? { routineDefStore } : {}),
+    ...extra,
   });
   const post = async (url: string, payload: object) => {
     const res = await app.inject({ method: "POST", url, headers: H, payload });
@@ -303,6 +306,114 @@ describe("seeded starters (#1391)", () => {
     await marks("lunch");
     await post("/routines/checkins", { routineId: "lunch" });
     expect(faults()).toEqual([]);
+  });
+});
+
+/** Saturday 2026-11-28 08:00 local: before the deadlines of breakfast (08:15) and lunch (13:45). */
+const EARLY = "2026-11-28T01:00:00.000Z";
+/** Saturday 2026-11-28 15:00 local: lunch ended. */
+const AFTERNOON = "2026-11-28T08:00:00.000Z";
+
+describe("first sight before the routines are stored (#1394)", () => {
+  const COMMITTED = { "routine.meals.level": "commit" };
+  const lunchFaults = (all: EventEnvelope[]) =>
+    all.filter((e) => e.id === "routine-missed-u1-lunch-2026-11-28");
+
+  it("reads late on the routines screen for a day the job faulted", async () => {
+    const { post, marks, faults, setNow } = await setup(COMMITTED, EARLY);
+    await post("/weeks", { firstDay: "2026-11-23" });
+    await post("/jobs/routines", {});
+    setNow(AFTERNOON);
+    await post("/jobs/routines", {});
+    expect(lunchFaults(faults())).toHaveLength(1);
+    expect((await marks("lunch"))[5]).toBe("late");
+  });
+
+  it("faults a deadline that passed between the first sight and the next job run", async () => {
+    const { app, post, faults, setNow } = await setup(COMMITTED, EARLY);
+    await post("/weeks", { firstDay: "2026-11-23" });
+    await app.inject({ method: "GET", url: "/timetable-rows/day/2026-11-28", headers: H });
+    setNow(AFTERNOON);
+    await post("/jobs/routines", {});
+    expect(lunchFaults(faults())).toHaveLength(1);
+  });
+
+  it("faults nothing whose deadline passed before the job first saw the user", async () => {
+    const { post, marks, faults } = await setup(COMMITTED, AFTERNOON);
+    await post("/weeks", { firstDay: "2026-11-23" });
+    await post("/jobs/routines", {});
+    expect(faults()).toEqual([]);
+    expect(await marks("lunch")).toEqual(NONE);
+  });
+
+  it("faults a window the ticking service saw open, on the deployed path", async () => {
+    const held = { checkinsHeldSince: new Date(0) };
+    const s = await setup(COMMITTED, EARLY, undefined, held);
+    await s.post("/weeks", { firstDay: "2026-11-23" });
+    await s.app.inject({ method: "GET", url: "/timetable-rows/day/2026-11-28", headers: H });
+    s.setNow("2026-11-28T05:00:00.000Z"); // Saturday 12:00, lunch is open.
+    await s.post("/jobs/routines", {});
+    expect(lunchFaults(s.faults())).toEqual([]);
+    s.setNow(AFTERNOON);
+    await s.post("/jobs/routines", {});
+    expect(lunchFaults(s.faults())).toHaveLength(1);
+    expect((await s.marks("lunch"))[5]).toBe("late");
+  });
+
+  it("records the first sight from the day range too", async () => {
+    const { app, marks, setNow } = await setup({}, EARLY);
+    const url = "/timetable-rows/days?from=2026-11-23&to=2026-11-29";
+    expect((await app.inject({ method: "GET", url, headers: H })).statusCode).toBe(200);
+    setNow(AFTERNOON);
+    expect((await marks("lunch"))[5]).toBe("late");
+  });
+
+  async function dayScreen(start: string, extra: ScheduleDeps = {}) {
+    const s = await setup({}, start, undefined, extra);
+    const row = await s.app.inject({
+      method: "POST",
+      url: "/timetable-rows",
+      headers: H,
+      payload: {
+        start: "11:30",
+        end: "12:30",
+        name: "Lunch",
+        type: "routine_block",
+        monitored: false,
+        repeatDays: ["saturday"],
+      },
+    });
+    expect(row.statusCode).toBe(201);
+    const lunch = async (date: string) =>
+      (await s.app.inject({ method: "GET", url: `/timetable-rows/day/${date}`, headers: H })).json()
+        .data.blocks[0].occurrence as { state: string };
+    return { ...s, lunch };
+  }
+
+  it("shows no meal block missed whose deadline passed before the day screen was opened", async () => {
+    const { lunch } = await dayScreen(AFTERNOON);
+    expect((await lunch("2026-11-28")).state).toBe("done");
+  });
+
+  it.each([
+    ["the day screen", true],
+    ["the routines screen", false],
+  ])("keeps an already faulted day missed when %s comes first", async (_n, dayFirst) => {
+    // What a user without stored routines holds from before the first sight was recorded.
+    const routineStore = createMemoryRoutineStore();
+    routineStore.markReminded("u1", "routine-missed-u1-lunch-2026-11-28");
+    const { lunch, marks } = await dayScreen(AFTERNOON, { routineStore });
+    if (dayFirst) expect((await lunch("2026-11-28")).state).toBe("missed");
+    expect((await marks("lunch"))[5]).toBe("late");
+    expect((await lunch("2026-11-28")).state).toBe("missed");
+  });
+
+  it("keeps the first sight of the day screen when routines are opened later", async () => {
+    const { lunch, marks, setNow } = await dayScreen(EARLY);
+    await lunch("2026-11-28");
+    setNow(AFTERNOON);
+    expect((await lunch("2026-11-28")).state).toBe("missed");
+    expect((await marks("lunch"))[5]).toBe("late");
   });
 });
 

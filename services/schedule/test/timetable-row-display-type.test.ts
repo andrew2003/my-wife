@@ -6,6 +6,7 @@ import {
   TimetableRowsResponseSchema,
 } from "@my-wife/contracts";
 import { createApp } from "../src/index";
+import { createMemoryRoutineStore } from "../src/routines";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const H = { "x-user-id": "u1" };
@@ -23,8 +24,8 @@ const row = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-async function setup() {
-  const app = await createApp(config, { now: () => NOW });
+async function setup(routineStore = createMemoryRoutineStore()) {
+  const app = await createApp(config, { now: () => NOW, routineStore });
   const call = (method: "GET" | "POST" | "PUT", url: string, payload?: object) =>
     app.inject({ method, url, headers: H, ...(payload ? { payload } : {}) });
   const create = async (over: Record<string, unknown> = {}) => {
@@ -103,7 +104,10 @@ describe("timetable rows: display type", () => {
   ])("a %s block is judged the same whatever its display type", async (type, start, end) => {
     const occurrences = [];
     for (const displayType of ["work", "study", "routine", "rest"]) {
-      const { create, blocks } = await setup();
+      // Seen the day before, so the block counts (#1394).
+      const seen = createMemoryRoutineStore();
+      seen.putFirstSeen("u1", "2026-11-27T00:00:00.000Z");
+      const { create, blocks } = await setup(seen);
       await create({ type, start, end, displayType });
       occurrences.push((await blocks())[0].occurrence);
     }

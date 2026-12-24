@@ -97,6 +97,30 @@ describe("durable facts over a backend", () => {
     expect(c.sent("ask.routine_checkin")).toBe(0);
   });
 
+  it("keeps the first sight of a user across a restart", async () => {
+    const db = fakeBackend();
+    const a = await restarted(db.backend);
+    await a.call("GET", "/timetable-rows/day/2026-12-21");
+    const seen = () => [...db.rows].filter(([k]) => k.startsWith("u1/first_seen/"));
+    expect(seen().map(([, f]) => f.data)).toEqual([{ at: "2026-12-21T05:00:00.000Z" }]);
+    const { app } = service(db.backend); // Half an hour later.
+    const url = "/timetable-rows/day/2026-12-21";
+    await app.inject({ method: "GET", url, headers: { "x-user-id": "u1" } });
+    expect(seen().map(([, f]) => f.data)).toEqual([{ at: "2026-12-21T05:00:00.000Z" }]);
+  });
+
+  it.each([
+    ["reminder", "routine-missed-u1-lunch-2026-12-19", "2026-12-18T17:00:00.000Z"],
+    ["wake_ask", "2026-12-20", "2026-12-19T17:00:00.000Z"],
+    ["reminder", "routine-reminder-u1-lunch-2026-12-19", "2026-12-21T05:00:00.000Z"],
+  ] as const)("dates the first sight from a stored %s %s", async (kind, key, at) => {
+    const db = fakeBackend();
+    db.rows.set(`u1/${kind}/${key}`, { kind, key, data: {} });
+    const a = await restarted(db.backend);
+    await a.call("GET", "/timetable-rows/day/2026-12-21");
+    expect(db.rows.get("u1/first_seen/")?.data).toEqual({ at });
+  });
+
   it("answers an error without the query when a check-in cannot be saved, and saves it later", async () => {
     const db = fakeBackend();
     const { checkIn } = service(db.backend);

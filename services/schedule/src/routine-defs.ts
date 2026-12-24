@@ -57,8 +57,9 @@ export interface RoutineDef {
   /** Since when it has been at `commit`; no fault for a deadline earlier than this. */
   committedSince?: string;
   /**
-   * Starters only: when it was first stored. A deadline before it with no check-in is not a
-   * miss, and no fault; recorded facts are still marked. Routines stored earlier have none.
+   * Starters only: when the service first saw the user (#1394), which can be before they were
+   * stored. A deadline before it with no check-in is not a miss, and no fault; recorded facts
+   * are still marked. Routines stored before #1391 have none.
    */
   seededAt?: string;
   /** Since when the level has been `off` or `remind`, when a level change put it there. */
@@ -177,6 +178,19 @@ export function seedRoutineDefs(
       seededAt: at.toISOString(),
     };
   });
+}
+
+/**
+ * The settings view of a user whose starters are not stored yet: nothing was promised before
+ * `firstSeen`, so no starter deadline earlier than it is missed or faulted.
+ */
+export function overlayFirstSeen(
+  raw: Record<string, unknown>,
+  firstSeen: string,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw };
+  for (const id of STARTER_ORDER) out[`routine.seeded_at.${id}`] = firstSeen;
+  return out;
 }
 
 /** Reads the routines of a user, seeding the starter set from the settings on the first read. */
