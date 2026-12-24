@@ -1,7 +1,7 @@
 import type { EventEnvelope } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
 import { isDueForVerdict, isPastGrace, wakeGraceMinutes } from "./checkin-lateness";
-import { checkinDate, customRoutine, dateAround } from "./custom-checkin";
+import { checkinDate, customOccurrence, customRoutine, dateAround } from "./custom-checkin";
 import { waivedByOutage } from "./outages";
 import { heldAt, stricter, type HeldObligation } from "./routine-held";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
@@ -155,16 +155,21 @@ async function emitMissedIfDue(
   if (since && zonedInstant(day.y, day.mo, day.d, 0, 0, zone) < since.getTime()) return;
   const [fh, fm] = routine.window.from.split(":").map(Number) as [number, number];
   const [th, tm] = routine.window.to.split(":").map(Number) as [number, number];
-  const startMs = zonedInstant(day.y, day.mo, day.d, fh, fm, zone);
-  const endMs = zonedInstant(day.y, day.mo, day.d, th, tm, zone);
-  const c = resolveCommitSettings(raw, routine.id, startMs);
-  if (c.method !== "button") return;
+  // An asked meal is judged by what its question said (#1747).
+  const asked = deps.store.getAsked(userId, routine.id, date);
+  if (asked && !asked.reachable) return;
+  const startMs = asked?.startMs ?? zonedInstant(day.y, day.mo, day.d, fh, fm, zone);
+  const endMs = asked?.dueMs ?? zonedInstant(day.y, day.mo, day.d, th, tm, zone);
+  const resolved = resolveCommitSettings(raw, routine.id, startMs);
+  if (resolved.method !== "button") return;
+  const c = asked ? { ...resolved, graceMinutes: asked.graceMinutes } : resolved;
   const deadlineMs = endMs + c.graceMinutes * MINUTE_MS;
   if (committedAfter(raw, routine.id, deadlineMs)) return;
   // A ticking service blames only a window it saw open at `commit` with the button method:
-  // raising a routine or switching its method after the window asks nothing of that day.
-  if (deps.checkinsHeldSince && !deps.store.hasReminded(userId, openId(userId, routine, date)))
-    return;
+  // raising a routine or switching its method after the window asks nothing of that day. A
+  // question that was sent is proof enough.
+  const seenOpen = () => deps.store.hasReminded(userId, openId(userId, routine, date));
+  if (deps.checkinsHeldSince && !asked && !seenOpen()) return;
   await emitIfMissed(
     deps,
     userId,
@@ -186,7 +191,7 @@ async function emitCustomMissedIfDue(
   now: Date,
 ): Promise<void> {
   const asked = deps.store.getAsked(userId, def.id, date);
-  if (!asked?.reachable) return;
+  if (!asked?.reachable || asked.trackOnly) return;
   const { dueMs, graceMinutes } = asked;
   if (isDeleted(def, new Date(dueMs))) return;
   if (effectiveLevel(deps.store, userId, def, new Date(dueMs)) !== "commit") return;
@@ -321,9 +326,24 @@ function previousDay(p: { y: number; mo: number; d: number }) {
   return { y: t.getUTCFullYear(), mo: t.getUTCMonth() + 1, d: t.getUTCDate() };
 }
 
-/**
- * The check-in of a user routine. The contract has no check-in kind for it, so none is announced.
- */
+async function publishCheckin(
+  deps: RoutineDeps,
+  userId: string,
+  routineId: string,
+  date: string,
+  checkin: { kind: "meal" | "exercise" | "wake" | "custom"; at: Date; minutesLate: number },
+): Promise<void> {
+  await deps.plan.publish({
+    id: `routine-checkin-${userId}-${routineId}-${date}`,
+    type: "routine.checkin_recorded",
+    occurredAt: deps.plan.now().toISOString(),
+    userId,
+    schemaVersion: 1,
+    payload: { ...checkin, at: checkin.at.toISOString() },
+  } as EventEnvelope);
+}
+
+/** The check-in of a user routine, late by the minutes past its routine time. */
 async function recordCustomCheckin(
   deps: RoutineDeps,
   userId: string,
@@ -335,6 +355,11 @@ async function recordCustomCheckin(
 ): Promise<{ recorded: boolean }> {
   const date = day ?? checkinDate(deps, userId, raw, def, at);
   if (deps.store.getCheckin(userId, def.id, date)) return { recorded: false };
+  const dueMs =
+    deps.store.getAsked(userId, def.id, date)?.dueMs ?? customOccurrence(def, raw, date)?.dueMs;
+  const minutesLate =
+    dueMs === undefined ? 0 : Math.max(0, Math.floor((at.getTime() - dueMs) / MINUTE_MS));
+  await publishCheckin(deps, userId, def.id, date, { kind: "custom", at, minutesLate });
   deps.store.putCheckin(userId, def.id, date, at.toISOString());
   const judged = await judge.readSettings(userId).catch(() => undefined);
   if (judged) await emitCustomMissedIfDue(deps, userId, judged, def, date, at);
@@ -377,16 +402,7 @@ export async function recordRoutineCheckin(
       if (!ask.excused) minutesLate = Math.floor((at.getTime() - wakeMs) / MINUTE_MS);
     }
   }
-  if (kind) {
-    await deps.plan.publish({
-      id: `routine-checkin-${userId}-${routineId}-${date}`,
-      type: "routine.checkin_recorded",
-      occurredAt: deps.plan.now().toISOString(),
-      userId,
-      schemaVersion: 1,
-      payload: { kind, at: at.toISOString(), minutesLate },
-    } as EventEnvelope);
-  }
+  if (kind) await publishCheckin(deps, userId, routineId, date, { kind, at, minutesLate });
   deps.store.putCheckin(userId, routineId, date, at.toISOString());
   const judged = await judge.readSettings(userId).catch(() => undefined);
   const judgedRoutine = judged && buildStarterRoutines(judged).find((r) => r.id === routineId);
