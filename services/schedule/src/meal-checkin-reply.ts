@@ -15,8 +15,8 @@ export interface CheckinReply {
 }
 
 /**
- * The instant the grace of that day counts from and the grace: a meal's window end, or what the
- * question of a user routine said.
+ * The instant the grace of that day counts from and the grace: what the question said, else a
+ * meal's window end or a user routine's time.
  */
 function deadlineOf(
   deps: RoutineDeps,
@@ -29,10 +29,10 @@ function deadlineOf(
     dueMs,
     graceMinutes: resolveCommitSettings(raw, routineId, dueMs).graceMinutes,
   });
+  const asked = deps.store.getAsked(userId, routineId, date);
+  if (asked) return asked;
   const own = customRoutine(deps, userId, routineId);
   if (own) {
-    const asked = deps.store.getAsked(userId, routineId, date);
-    if (asked) return asked;
     const occurrence = customOccurrence(own, raw, date);
     return occurrence && graceAt(occurrence.dueMs);
   }

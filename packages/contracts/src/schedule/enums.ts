@@ -35,5 +35,13 @@ export const SleepNightStateSchema = z.enum([
 ]);
 export const PhotoGradeSchema = z.enum(["pass", "fail", "unclear"]);
 export type PhotoGrade = z.infer<typeof PhotoGradeSchema>;
-export const CheckinKindSchema = z.enum(["wake", "meal", "exercise", "offline_task_start", "offline_task_end"]);
+export const CheckinKindSchema = z.enum([
+  "wake",
+  "meal",
+  "exercise",
+  /** A routine the user added (ADR 0158). */
+  "custom",
+  "offline_task_start",
+  "offline_task_end",
+]);
 export const WaiverReasonSchema = z.enum(["special_mode"]);

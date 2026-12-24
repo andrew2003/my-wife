@@ -291,6 +291,9 @@ function parseStartSession(body: unknown) {
 }
 
 /** Without a settings source every answer falls back to its registry default. */
+/** The missed check-in job looks two local days back; a deleted routine outlives that. */
+const DELETED_KEPT_MS = 3 * 24 * 60 * 60_000;
+
 const defaultReader = async (): Promise<Record<string, unknown>> => ({});
 
 /**
@@ -1482,11 +1485,14 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     );
     return { ok: true, data: { today: localDate(at, raw), routines } };
   });
-  /** The routines still shown at `at`; deleted own routines are dropped from the store. */
+  /**
+   * The routines still shown at `at`. A deleted own routine leaves the store only once its last
+   * occurrence can no longer be judged.
+   */
   const purgeDeleted = (userId: string, defs: RoutineDef[], at: Date): RoutineDef[] =>
     defs.filter((d) => {
       if (!isDeleted(d, at)) return true;
-      if (!isStarter(d)) {
+      if (!isStarter(d) && isDeleted(d, new Date(at.getTime() - DELETED_KEPT_MS))) {
         routineDefs.remove(userId, d.id);
         routineDeps.store.deleteChange(userId, d.id);
       }

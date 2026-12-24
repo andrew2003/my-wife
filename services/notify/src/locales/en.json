@@ -85,6 +85,7 @@
   "routine.wake_photo_failed": "That photo did not show the check-in. The result can be appealed.",
   "routine.wake_recorded": "Recorded wake at {time}, on time.",
   "routine.wake_recorded_late": "Recorded wake at {time}, {minutes} minutes late.",
+  "routine.reminder.custom": "Time for {name} ({time}).",
   "routine.checkin.custom": "Time for {name} ({time}). When it is done, tap the button by {deadline}.",
   "routine.checkin_button": "I have eaten",
   "routine.checkin_closed": "The check-in time for this is over, so nothing was recorded.",

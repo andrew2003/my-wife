@@ -1,13 +1,12 @@
 /**
- * The routines the user added, at `commit` on the button method (spec 22 section 1, #1723). Such
- * a routine has no window: it is due at its time, and the deadline is that time plus the grace.
- * It is reminded with a check-in button, and only a question that could reach the user can be
- * missed, by the deadline it named.
+ * The routines the user added (spec 22 section 1, #1723, #1747). Such a routine has no window: it
+ * is due at its time, and the deadline is that time plus the grace. At `remind` it sends a
+ * message; at `track` and `commit` it asks with a check-in button. Only a `commit` question that
+ * could reach the user can be missed, by the deadline it named.
  */
-import { SETTINGS } from "@my-wife/contracts";
+import type { EventEnvelope } from "@my-wife/contracts";
 import { lateFromMs } from "./checkin-lateness";
 import { askCheckin, clockTime } from "./meal-checkin";
-import { questionDeadline } from "./quiet-deadline";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { committedAfter, resolveCommitSettings } from "./routine-commit";
 import { effectiveDef, isDeleted, type RoutineDef } from "./routine-defs";
@@ -50,24 +49,8 @@ export const customRoutine = (
 ): RoutineDef | undefined => deps.customRoutines?.(userId).find((d) => d.id === routineId);
 
 /**
- * False when the question is asked in quiet hours that do not end before the deadline: `notify`
- * holds it until they end (spec 31 section 1) and drops it once expired.
- */
-function reachesChat(raw: Record<string, unknown>, askedAt: Date, deadlineMs: number): boolean {
-  const quiet = SETTINGS["notify.quiet_hours"].schema.safeParse(raw["notify.quiet_hours"]);
-  const seenAt = questionDeadline(
-    askedAt,
-    0,
-    quiet.success ? quiet.data : SETTINGS["notify.quiet_hours"].default,
-    zoneSetting(raw["calendar.time_zone"]),
-  ).getTime();
-  return seenAt === askedAt.getTime() || seenAt < deadlineMs;
-}
-
-/**
- * Sends one question per routine and day, from the routine time less its lead until the deadline,
- * and keeps what it said. A day committed only after the routine time asks nothing. `now` is a
- * parameter.
+ * Sends the question or message of each routine and day, from the routine time less its lead until
+ * the deadline. A day committed only after the routine time asks nothing. `now` is a parameter.
  */
 export async function runCustomCheckinsForUser(
   deps: RoutineDeps,
@@ -82,33 +65,62 @@ export async function runCustomCheckinsForUser(
       const occurrence = customOccurrence(def, raw, dateAround(now, raw, offset));
       if (!occurrence) continue;
       const { date, dueMs } = occurrence;
-      if (deps.store.getAsked(userId, def.id, date)) continue;
       const c = resolveCommitSettings(raw, def.id, dueMs);
-      if (c.method !== "button") continue;
-      if (effectiveLevel(deps.store, userId, def, now) !== "commit") continue;
+      const level = effectiveLevel(deps.store, userId, def, now);
+      if (level === "off") continue;
       if (nowMs < dueMs - def.leadMinutes * MINUTE_MS) continue;
       if (nowMs >= lateFromMs(dueMs, c.graceMinutes)) continue;
-      if (committedAfter(raw, def.id, dueMs)) continue;
       if (deps.store.getCheckin(userId, def.id, date)) continue;
+      const committed = level === "commit";
+      if (committed && committedAfter(raw, def.id, dueMs)) continue;
+      const params = {
+        name: def.name ?? "",
+        time: clockTime(dueMs, zoneSetting(raw["calendar.time_zone"])),
+      };
+      // A committed routine on a method that cannot be judged asks for nothing.
+      if (level === "remind" || (committed && c.method !== "button")) {
+        await remindCustom(deps, userId, def.id, date, dueMs, params);
+        continue;
+      }
       await askCheckin(deps, userId, raw, {
         routineId: def.id,
         date,
         dueMs,
         graceMinutes: c.graceMinutes,
+        askedAt: now,
+        trackOnly: !committed,
         buttonLabelKey: "routine.done_button",
-        params: {
-          messageKey: "routine.checkin.custom",
-          name: def.name ?? "",
-          time: clockTime(dueMs, zoneSetting(raw["calendar.time_zone"])),
-        },
-      });
-      deps.store.putAsked(userId, def.id, date, {
-        dueMs,
-        graceMinutes: c.graceMinutes,
-        reachable: reachesChat(raw, now, dueMs + c.graceMinutes * MINUTE_MS),
+        params: { ...params, messageKey: "routine.checkin.custom" },
       });
     }
   }
+}
+
+/** The message of a user routine that asks for no check-in, once per day. */
+async function remindCustom(
+  deps: RoutineDeps,
+  userId: string,
+  routineId: string,
+  date: string,
+  dueMs: number,
+  params: Record<string, string>,
+): Promise<void> {
+  const id = `routine-reminder-${userId}-${routineId}-${date}`;
+  if (deps.store.hasReminded(userId, id)) return;
+  await deps.plan.publish({
+    id,
+    type: "routine.reminder_due",
+    occurredAt: deps.plan.now().toISOString(),
+    userId,
+    schemaVersion: 1,
+    payload: {
+      routine: "custom",
+      dueAt: new Date(dueMs).toISOString(),
+      messageKey: "routine.reminder.custom",
+      params,
+    },
+  } as EventEnvelope);
+  deps.store.markReminded(userId, id);
 }
 
 /**

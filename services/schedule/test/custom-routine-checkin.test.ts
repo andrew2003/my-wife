@@ -1,4 +1,4 @@
-/** A committed user routine on the button method is reminded, checked in and judged (#1723). */
+/** User routines are reminded, checked in and, at `commit`, judged (#1723, #1747). */
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { parseEvent, type EventEnvelope, type MessageRef } from "@my-wife/contracts";
@@ -159,14 +159,104 @@ describe("the reminder of a committed user routine on the button method", () => 
     await t.tick("2026-11-23T09:50:00.000Z");
     expect(t.asks()).toHaveLength(1);
   });
+});
 
-  it.each(["remind", "track"])("is not asked at %s, and nothing is judged", async (level) => {
+describe.each([
+  // [level, messages, questions]
+  ["remind", 1, 0],
+  ["track", 0, 1],
+])("a user routine at %s", (level, messages, questions) => {
+  it(`gets ${messages} message(s) and ${questions} question(s), once, and no fault`, async () => {
     const t = await setup();
     await t.create({ level });
-    await t.tick(AT_TIME);
-    await t.tick(AFTER_ALL);
+    await t.tick("2026-11-23T09:59:00.000Z");
+    expect(t.of("routine.reminder_due")).toEqual([]);
     expect(t.asks()).toEqual([]);
+    await t.tick(AT_TIME);
+    await t.tick("2026-11-23T10:05:00.000Z");
+    await t.tick(AFTER_ALL);
+    await t.tick("2026-11-24T02:00:00.000Z");
+    expect(t.of("routine.reminder_due")).toHaveLength(messages);
+    expect(t.asks()).toHaveLength(questions);
     expect(t.faults()).toEqual([]);
+  });
+
+  it("is sent nothing once the deadline passed", async () => {
+    const t = await setup();
+    await t.create({ level });
+    await t.tick(AFTER_ALL);
+    expect(t.of("routine.reminder_due")).toEqual([]);
+    expect(t.asks()).toEqual([]);
+  });
+});
+
+describe("the message and the question below commit", () => {
+  it("names the routine and its time in the message", async () => {
+    const t = await setup();
+    await t.create({ level: "remind" });
+    await t.tick(AT_TIME);
+    const [message] = t.of("routine.reminder_due");
+    expect(parseEvent(message).success).toBe(true);
+    expect(message!.payload).toEqual({
+      routine: "custom",
+      dueAt: "2026-11-23T10:00:00.000Z",
+      messageKey: "routine.reminder.custom",
+      params: { name: "Stretch", time: "17:00" },
+    });
+  });
+
+  it("records a tap at track and answers it", async () => {
+    const t = await setup();
+    await t.create({ level: "track" });
+    await t.tick(AT_TIME);
+    await t.press("2026-11-23T10:05:00.000Z");
+    expect(t.replies.map((r) => r.key)).toEqual(["routine.checkin_recorded"]);
+    expect(t.of("routine.checkin_recorded")).toHaveLength(1);
+  });
+
+  it.each([
+    ["before", "2026-11-23T09:55:00.000Z", 1],
+    ["after", "2026-11-23T10:05:00.000Z", 0],
+  ])("raised to commit %s the routine time: %s", async (_name, raisedAt, commitFaults) => {
+    const t = await setup();
+    const id = await t.create({ level: "track" });
+    await t.put(id, { leadMinutes: 10 });
+    await t.tick("2026-11-23T09:50:00.000Z");
+    expect(t.asks()).toHaveLength(1);
+    t.at(raisedAt as string);
+    const raised = await t.app.inject({
+      method: "POST",
+      url: "/routines/level-changes",
+      headers: H,
+      payload: { routineId: id, from: "track", to: "commit" },
+    });
+    expect(raised.statusCode).toBe(200);
+    await t.tick("2026-11-23T10:06:00.000Z");
+    await t.tick(AFTER_ALL);
+    // A question asked at `track` promised nothing; a committed one has to follow it.
+    expect(t.asks()).toHaveLength(1 + (commitFaults as number));
+    expect(t.faults()).toHaveLength(commitFaults as number);
+    const ids = t.asks().map((a) => a.questionId);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("the check-in event of a user routine", () => {
+  it.each([
+    ["before the time", "2026-11-23T09:59:00.000Z", 0],
+    ["at the time", "2026-11-23T10:00:00.000Z", 0],
+    ["after it", "2026-11-23T10:05:30.000Z", 5],
+  ])("carries the minutes late for a check-in %s", async (_name, iso, minutesLate) => {
+    const t = await setup();
+    const id = await t.create();
+    await t.put(id, { leadMinutes: 10 });
+    await t.tick("2026-11-23T09:50:00.000Z");
+    await t.checkIn(id, iso as string);
+    await t.checkIn(id, iso as string);
+    expect(t.of("routine.checkin_recorded").map((e) => e.payload)).toEqual([
+      { kind: "custom", at: iso, minutesLate },
+    ]);
+    expect(parseEvent(t.of("routine.checkin_recorded")[0]).success).toBe(true);
   });
 });
 
@@ -206,8 +296,7 @@ describe("judging a committed user routine", () => {
     expect(t.replies.map((r) => r.key)).toEqual([
       faults ? "routine.checkin_late" : "routine.checkin_recorded",
     ]);
-    // The contract has no check-in kind for a user routine.
-    expect(t.of("routine.checkin_recorded")).toEqual([]);
+    expect(t.of("routine.checkin_recorded")).toMatchObject([{ payload: { kind: "custom" } }]);
   });
 
   it("accepts the check-in route", async () => {
@@ -401,8 +490,53 @@ describe("lowering from commit", () => {
     expect(t.faults()).toHaveLength(1);
     await t.tick("2026-11-30T10:00:30.000Z");
     await t.tick("2026-11-30T12:00:00.000Z");
-    expect(t.asks()).toHaveLength(1);
+    // From then on it is at `track`: still asked, never judged.
+    expect(t.asks()).toHaveLength(2);
     expect(t.faults()).toHaveLength(1);
+  });
+});
+
+describe("the last occurrence of a deleted routine", () => {
+  // The deletion takes effect at 00:00 local on Monday the 30th (17:00Z on the 29th); the
+  // Sunday occurrence at 23:50 has its deadline at 00:05.
+  async function deleted() {
+    const t = await setup(BEFORE, NO_QUIET);
+    const id = await t.create({ time: "23:50" });
+    await t.app.inject({ method: "DELETE", url: `/routines/${id}`, headers: H });
+    await t.tick("2026-11-29T16:50:30.000Z");
+    const list = async () => {
+      const res = await t.app.inject({ method: "GET", url: "/routines", headers: H });
+      return (res.json().data.routines as Array<{ id: string }>).map((r) => r.id);
+    };
+    return { t, id, list };
+  }
+
+  it("is judged although the routine was listed after the deletion took effect", async () => {
+    const { t, id, list } = await deleted();
+    expect(t.asks()).toHaveLength(1);
+    t.at("2026-11-29T17:01:00.000Z");
+    expect(await list()).not.toContain(id);
+    await t.tick("2026-11-29T18:00:00.000Z");
+    expect(t.faults()).toHaveLength(1);
+  });
+
+  it("can still be checked in", async () => {
+    const { t, list } = await deleted();
+    t.at("2026-11-29T17:01:00.000Z");
+    await list();
+    await t.press("2026-11-29T17:02:00.000Z");
+    await t.tick("2026-11-29T18:00:00.000Z");
+    expect(t.faults()).toEqual([]);
+    expect(t.replies.map((r) => r.key)).toEqual(["routine.checkin_recorded"]);
+  });
+
+  it("cannot be edited, and is gone once nothing of it can be judged", async () => {
+    const { t, id, list } = await deleted();
+    t.at("2026-11-29T17:01:00.000Z");
+    expect((await t.put(id, { time: "10:00" })).statusCode).toBe(404);
+    t.at("2026-12-04T00:00:00.000Z");
+    expect(await list()).not.toContain(id);
+    expect((await t.put(id, { time: "10:00" })).statusCode).toBe(404);
   });
 });
 
