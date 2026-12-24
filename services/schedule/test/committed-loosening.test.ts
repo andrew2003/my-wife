@@ -457,6 +457,13 @@ describe("a bedtime moved across midnight keeps a night for every evening (#1735
     { name: "later, on the last evening of the week", zone: SAIGON, lead: 30, old: "00:30", edit: [29, "23:15"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
     { name: "later, on the last afternoon of the week", zone: SAIGON, lead: 30, old: "00:30", edit: [29, "13:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
     { name: "later, on the last evening, another zone", zone: NEW_YORK, lead: 90, old: "00:30", edit: [29, "22:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
+    // Edited after the wake time: the night of that date is over, the coming one is the next.
+    { name: "earlier, at 09:00 mid-week", zone: SAIGON, lead: 30, old: "00:30", edit: [25, "09:00"], next: "22:00", until: [27, "23:00"], bedtimes: [[26, "00:30"], [26, "22:00"], [27, "22:00"]] },
+    { name: "earlier, at 09:00 on the last day of the week", zone: SAIGON, lead: 30, old: "00:30", edit: [29, "09:00"], next: "22:00", until: [30, "23:00"], bedtimes: [[30, "00:30"], [30, "22:00"]] },
+    { name: "later, at 09:00 mid-week", zone: SAIGON, lead: 30, old: "00:30", edit: [25, "09:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[26, "00:30"], [27, "00:30"], [28, "00:30"], [29, "00:30"], [30, "03:00"], [31, "03:00"]] },
+    { name: "later, at 09:00 on the last day of the week", zone: SAIGON, lead: 30, old: "00:30", edit: [29, "09:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
+    { name: "later, at 09:00 on the last day, another zone", zone: NEW_YORK, lead: 30, old: "00:30", edit: [29, "09:00"], next: "03:00", until: [31, "04:00"], bedtimes: [[30, "00:30"], [31, "03:00"]] },
+    { name: "before midnight, at 08:00", zone: SAIGON, lead: 30, old: "23:00", edit: [25, "08:00"], next: "22:00", until: [26, "22:30"], bedtimes: [[25, "23:00"], [26, "22:00"]] },
   ];
 
   it.each(rows)("$name", async ({ zone, lead, old, edit, next, until, bedtimes }) => {
@@ -498,6 +505,40 @@ describe("a bedtime moved across midnight keeps a night for every evening (#1735
     expect(new Set(events.map((e) => e.id)).size).toBe(faults);
     t.at(25, "11:00");
     expect(await t.mark("sleep", "2026-11-24")).toBe(mark);
+  });
+
+  it.each(["22:00", "03:00"])(
+    "still raises the fault of the coming night after a 09:00 move to %s",
+    async (time) => {
+      const t = await sleepSetup(SAIGON, "00:30", 30);
+      t.at(29, "09:00");
+      await t.put("sleep", { time });
+      await t.run([29, "09:15"], [30, "00:15"]);
+      await t.browse(30, "00:26", "00:54");
+      expect(t.events.filter((e) => e.type === "routine.late_detected")).toHaveLength(1);
+    },
+  );
+
+  // Moved from 00:30 to 03:00 on Sunday the 29th at 09:00; the old time is kept until Monday 12:30.
+  // [name, edit on Monday the 30th, local time of it, bedtimes of Monday evening and the next Monday]
+  it.each([
+    ["a rename in the morning", { name: "Bed" }, "09:00", "03:00", "03:00"],
+    ["a rename before the old bedtime", { name: "Bed" }, "00:10", "03:00", "03:00"],
+    ["a later move in the morning", { time: "04:00" }, "09:00", "03:00", "04:00"],
+  ])("does not hold the old bedtime another week after %s", async (_n, edit, at, first, later) => {
+    const t = await sleepSetup(SAIGON, "00:30", 30);
+    t.at(29, "09:00");
+    await t.put("sleep", { time: "03:00" });
+    await t.run([29, "09:15"], [30, "00:00"]);
+    t.at(30, at);
+    await t.put("sleep", edit);
+    await t.run([30, at === "00:10" ? "00:15" : at], [31, "05:00"]);
+    await t.run([37, "12:00"], [38, "05:00"]);
+    const due = t.reminders().map((r) => r.dueAt);
+    const bedtime = (b: [number, string]) =>
+      new Date(Date.parse(instant(SAIGON.offset, b)) - 30 * 60_000).toISOString();
+    expect(due).toContain(bedtime([31, first]));
+    expect(due).toContain(bedtime([38, later]));
   });
 
   it("does not open a second night for a small edit of the same evening", async () => {

@@ -244,7 +244,7 @@ export async function recordWebActivity(
     const nightDate = `${day.getUTCFullYear()}-${pad(day.getUTCMonth() + 1)}-${pad(day.getUTCDate())}`;
     const night = nightsOn(deps.store, userId, nightDate).find((n) => {
       const bedtimeMs = Date.parse(n.bedtimeAt);
-      const endMs = Math.min(wakeAfter(raw, n, s), bedtimeMs + NIGHT_SPAN_MS);
+      const endMs = nightEndMs(raw, n.nightDate, bedtimeMs, s.zone);
       return n.state === "sleeping" && atMs >= bedtimeMs && atMs < endMs;
     });
     if (!night) continue;
@@ -307,10 +307,24 @@ async function detectBedtimeMissed(
   deps.store.put(night);
 }
 
-/** First wake time (UTC ms) after the bedtime of `night`; the weekend profile applies to the wake day. */
-function wakeAfter(raw: Record<string, unknown>, night: SleepNight, s: SleepSettings): number {
-  const bedtimeMs = new Date(night.bedtimeAt).getTime();
-  const [y, mo, d] = night.nightDate.split("-").map(Number) as [number, number, number];
+/** The end of the night of `nightDate`: its wake time, at most a night's length after bedtime. */
+export function nightEndMs(
+  raw: Record<string, unknown>,
+  nightDate: string,
+  bedtimeMs: number,
+  zone: string,
+): number {
+  return Math.min(wakeAfter(raw, nightDate, bedtimeMs, zone), bedtimeMs + NIGHT_SPAN_MS);
+}
+
+/** First wake time (UTC ms) after the bedtime; the weekend profile applies to the wake day. */
+function wakeAfter(
+  raw: Record<string, unknown>,
+  nightDate: string,
+  bedtimeMs: number,
+  zone: string,
+): number {
+  const [y, mo, d] = nightDate.split("-").map(Number) as [number, number, number];
   for (const offset of [0, 1]) {
     const day = new Date(Date.UTC(y, mo - 1, d) + offset * DAY_MS);
     const isoDay = `${day.getUTCFullYear()}-${pad(day.getUTCMonth() + 1)}-${pad(day.getUTCDate())}`;
@@ -321,7 +335,7 @@ function wakeAfter(raw: Record<string, unknown>, night: SleepNight, s: SleepSett
       day.getUTCDate(),
       h,
       m,
-      s.zone,
+      zone,
     );
     if (wakeMs > bedtimeMs) return wakeMs;
   }

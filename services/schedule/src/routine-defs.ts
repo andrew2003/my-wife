@@ -10,7 +10,7 @@ import {
   type Obligation,
 } from "./routine-held";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
-import { NIGHT_SPAN_MS } from "./sleep";
+import { NIGHT_SPAN_MS, nightEndMs } from "./sleep";
 import { routineStreak, weekMarks, type WeekFacts } from "./routine-week";
 import {
   buildStarterRoutines,
@@ -259,16 +259,17 @@ const obligationOf = (def: RoutineDef): Obligation => ({ ...def.commit, time: de
 /**
  * Until when the time `was`, in force at the edit, has to stay although the routine now reads
  * `time`; undefined when the new time may apply at once. A bedtime applies from the next night:
- * the running or coming night keeps the old one for as long as the sleep job may still open it.
- * Another time applies from tomorrow when its new moment of today is already past.
+ * the running or coming night, the first one not over at its wake time, keeps the old one for as
+ * long as the sleep job may still open it. Another time applies from tomorrow when its new moment of today is already past.
  */
 function timeHeldUntil(
   routineId: string,
   was: string,
   time: string,
   atMs: number,
-  zone: string,
+  raw: Record<string, unknown>,
 ): number | undefined {
+  const zone = zoneSetting(raw["calendar.time_zone"]);
   const p = zoneParts(atMs, zone);
   /** The instant of `hhmm` on the local date `offset` days from that of the edit. */
   const on = (offset: number, hhmm: string) => {
@@ -284,10 +285,32 @@ function timeHeldUntil(
     );
   };
   if (routineId === "sleep") {
-    const offset = [-1, 0].find((o) => on(o, was) + NIGHT_SPAN_MS > atMs) ?? 1;
+    const dateOf = (offset: number) =>
+      new Date(Date.UTC(p.y, p.mo - 1, p.d) + offset * DAY_MS).toISOString().slice(0, 10);
+    let offset = -1;
+    while (atMs >= nightEndMs(raw, dateOf(offset), on(offset, was), zone)) offset += 1;
     return on(offset, was) + NIGHT_SPAN_MS;
   }
   return on(0, time) > atMs ? undefined : on(1, "00:00");
+}
+
+/**
+ * The times of a committed bedtime at `atMs`. `heldTime` carries one night only: once that night
+ * is over, or when the week's own time is more lenient, it must not become a hold of a week.
+ */
+function bedtimesAt(before: RoutineDef, atMs: number, raw: Record<string, unknown>) {
+  const inForce = effectiveDef(before, atMs).time;
+  const kept = before.heldTime;
+  if (!kept || atMs >= Date.parse(kept.until)) return { coming: inForce, toHold: inForce };
+  const weekTime = effectiveDef({ ...before, heldTime: undefined }, atMs).time;
+  const zone = zoneSetting(raw["calendar.time_zone"]);
+  const bedtimeMs = Date.parse(kept.until) - NIGHT_SPAN_MS;
+  const p = zoneParts(bedtimeMs, zone);
+  const date = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+  if (atMs >= nightEndMs(raw, date, bedtimeMs, zone)) return { coming: weekTime, toHold: weekTime };
+  const commit = { ...before.commit, time: weekTime };
+  const carryIsStricter = stricter(before.id, { time: inForce }, commit).time === inForce;
+  return { coming: inForce, toHold: carryIsStricter ? weekTime : inForce };
 }
 
 /**
@@ -303,7 +326,9 @@ export function holdLoosening(
   raw: Record<string, unknown>,
 ): RoutineDef {
   const atMs = at.getTime();
-  const was = obligationOf(effectiveDef(before, atMs));
+  const bedtime = next.id === "sleep" ? bedtimesAt(before, atMs, raw) : undefined;
+  const inForce = obligationOf(effectiveDef(before, atMs));
+  const was = bedtime ? { ...inForce, time: bedtime.toHold } : inForce;
   const holds = holdsOf(before) ?? [];
   const lapsed = holds.filter((h) => Date.parse(h.until) <= atMs);
   // A week start setting moved since must not end a running hold early.
@@ -315,14 +340,18 @@ export function holdLoosening(
   const added = heldAfterEdit(next.id, was, obligationOf(plain), until);
   const held = added ? [...lapsed, added] : lapsed;
   const result: RoutineDef = { ...plain, ...(held.length > 0 ? { held } : {}) };
+  // An edit that leaves the bedtime alone leaves the night it is carried for alone too.
+  if (bedtime && next.time === before.time) {
+    return before.heldTime ? { ...result, heldTime: before.heldTime } : result;
+  }
   // A bedtime counts as moved also while a hold keeps the old one: the hold can end between now
   // and the coming night, as on the last evening of the week (#1735).
-  const { time } = next.id === "sleep" ? result : effectiveDef(result, atMs);
-  if (time === was.time) return result;
-  const zone = zoneSetting(raw["calendar.time_zone"]);
-  const keptUntil = timeHeldUntil(next.id, was.time, time, atMs, zone);
+  const from = bedtime ? bedtime.coming : was.time;
+  const time = bedtime ? next.time : effectiveDef(result, atMs).time;
+  if (time === from) return result;
+  const keptUntil = timeHeldUntil(next.id, from, time, atMs, raw);
   if (keptUntil === undefined) return result;
-  return { ...result, heldTime: { time: was.time, until: new Date(keptUntil).toISOString() } };
+  return { ...result, heldTime: { time: from, until: new Date(keptUntil).toISOString() } };
 }
 
 /** Order of the starter routines on the Routines screen; own routines follow as created. */
