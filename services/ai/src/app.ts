@@ -630,8 +630,12 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
           },
         };
       } catch (error) {
-        if (error instanceof WakeError)
-          return reply.code(WAKE_STATUS[error.code]).send({ ok: false, error: error.code });
+        if (error instanceof WakeError) {
+          const grade = error.grade ? { grade: error.grade } : {};
+          return reply
+            .code(WAKE_STATUS[error.code])
+            .send({ ok: false, error: error.code, ...grade });
+        }
         throw error;
       }
     },
