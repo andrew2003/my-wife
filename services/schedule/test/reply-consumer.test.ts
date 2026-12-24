@@ -238,6 +238,16 @@ describe("the reply consumer on a stand-in bus", () => {
     expect(b.dead).toEqual([]);
   });
 
+  it("sets a tap aside after its last try", async () => {
+    const b = fakeBus("p");
+    const handler = vi.fn().mockRejectedValue(new Error("down"));
+    await start(b, handler);
+    b.store(reply("r1"));
+    await vi.waitFor(() => expect(b.log).toEqual(["nak 1", "nak 1", "ack 1"]));
+    expect(handler).toHaveBeenCalledTimes(policy.maxDeliveries);
+    expect(b.dead).toEqual([{ subject: "p.dead.schedule.reply", data: reply("r1") }]);
+  });
+
   it.each([
     ["not JSON", "not json"],
     ["not a reply event", JSON.stringify({ type: "notify.reply_received" })],
