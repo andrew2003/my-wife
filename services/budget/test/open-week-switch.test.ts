@@ -1,6 +1,7 @@
 import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { describe, expect, it } from "vitest";
+import { cycleEndsAt } from "../src/cycle-close-job";
 import { weekNumberIn, type TimeZoneSwitch } from "../src/cycle-week";
 import { createExceptionClaimer } from "../src/exceptions";
 import { createApp } from "../src/index";
@@ -79,7 +80,17 @@ async function seeded(zoneSwitch: TimeZoneSwitch, zone: string) {
   const gt = record.categories.find((c) => c.shortCode === "GT")!;
   for (const c of record.categories) c.cycleLimitVnd = 0;
   gt.cycleLimitVnd = 400_000;
-  const spend = createTransactionHandler({ store, now, newId, publish: () => undefined });
+  const readSettings = async () => ({
+    "calendar.time_zone": zone,
+    "internal.time_zone_switch": zoneSwitch,
+  });
+  const spend = createTransactionHandler({
+    store,
+    now,
+    newId,
+    publish: () => undefined,
+    readSettings,
+  });
   const book = async (amountVnd: number, at: string) => {
     const ref = newId();
     await spend({
@@ -103,10 +114,6 @@ async function seeded(zoneSwitch: TimeZoneSwitch, zone: string) {
       },
     } as unknown as EventEnvelope);
   };
-  const readSettings = async () => ({
-    "calendar.time_zone": zone,
-    "internal.time_zone_switch": zoneSwitch,
-  });
   return { store, record, gt, book, newId, now, setNow, readSettings };
 }
 
@@ -163,5 +170,49 @@ describe("a week closed at a switch instant but not yet closed in budget", () =>
       payload: { weekId: "w2", firstDay: "2026-03-09", weekIndexInCycle: 2 },
     } as unknown as EventEnvelope);
     expect(s.store.get("u1")!.overspends).toMatchObject([{ weekIndex: 2, excessVnd: 50_000 }]);
+  });
+
+  it("a late purchase recomputes the next week when that one closed first", async () => {
+    const s = await seeded(westward, NEW_YORK);
+    s.setNow("2026-03-16T12:00:00.000Z");
+    await createWeekClosedHandler({
+      store: s.store,
+      now: s.now,
+      publish: () => undefined,
+      readSettings: s.readSettings,
+    })({
+      id: "wc-2",
+      type: "week.closed",
+      occurredAt: "2026-03-16T12:00:00.000Z",
+      userId: "u1",
+      schemaVersion: 1,
+      payload: { weekId: "w2", firstDay: "2026-03-09", weekIndexInCycle: 2 },
+    } as unknown as EventEnvelope);
+    expect(s.store.get("u1")!.overspends).toEqual([]);
+    await s.book(150_000, AFTER);
+    expect(s.store.get("u1")!.overspends).toMatchObject([{ weekIndex: 2, excessVnd: 50_000 }]);
+  });
+});
+
+describe("the cycle ends at the instant its last week already had", () => {
+  // The last day of the four-week cycle is Sunday 29 March.
+  it.each<[string, TimeZoneSwitch, string, string]>([
+    [
+      // The old end has passed; the UTC boundary of `schedule` is the later of the two.
+      "westward",
+      { fromZone: HCM, toZone: NEW_YORK, switchesAt: "2026-03-29T17:00:00.000Z" },
+      NEW_YORK,
+      "2026-03-30T00:00:00.000Z",
+    ],
+    [
+      "eastward",
+      { fromZone: NEW_YORK, toZone: HCM, switchesAt: "2026-03-30T04:00:00.000Z" },
+      HCM,
+      "2026-03-30T04:00:00.000Z",
+    ],
+  ])("%s", (_name, zoneSwitch, zone, end) => {
+    const record = { cycle: { id: "c1", firstDay: FIRST_DAY, weeks: 4 }, closedWeeks: [] };
+    const settings = { "internal.time_zone_switch": zoneSwitch };
+    expect(cycleEndsAt(record as never, zone, settings).toISOString()).toBe(end);
   });
 });

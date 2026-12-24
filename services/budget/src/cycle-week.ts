@@ -92,8 +92,15 @@ export function weekIndexIn(record: CycleWeeks, at: Date, timeZone?: string): nu
   return Math.min(Math.max(weekNumberIn(record, at, timeZone), 1), record.cycle.weeks);
 }
 
+/** Day ends already searched, by `day|zone`: week membership asks for the same few over and over. */
+const dayEnds = new Map<string, number>();
+const MAX_CACHED_DAY_ENDS = 10_000;
+
 /** Pure: the last millisecond of the local date `day` (`YYYY-MM-DD`) in `timeZone`. */
 export function localDayEnd(day: string, timeZone: string = DEFAULT_ZONE): Date {
+  const key = `${day}|${timeZone}`;
+  const known = dayEnds.get(key);
+  if (known !== undefined) return new Date(known);
   // No zone is more than 36 hours from UTC, so the first instant of a later date lies in between.
   let low = dayStart(day) + DAY_MS - 36 * 3_600_000;
   let high = low + 72 * 3_600_000;
@@ -102,6 +109,8 @@ export function localDayEnd(day: string, timeZone: string = DEFAULT_ZONE): Date 
     if (localDate(new Date(middle), timeZone) > day) high = middle;
     else low = middle;
   }
+  if (dayEnds.size >= MAX_CACHED_DAY_ENDS) dayEnds.clear();
+  dayEnds.set(key, low);
   return new Date(low);
 }
 
