@@ -12,6 +12,8 @@ import type { QuestionStore } from "./question-service";
 /** Question messages are stored as `question-<questionId>`. */
 export const QUESTION_MESSAGE_PREFIX = "question-";
 
+const questionIdOf = (message: OutboundMessage) => message.id.slice(QUESTION_MESSAGE_PREFIX.length);
+
 export interface HeldQuestionsDeps {
   held: HeldStore;
   store: QuestionStore;
@@ -51,9 +53,15 @@ export function createHeldQuestions(deps: HeldQuestionsDeps) {
     const waiting = (await deps.held.list(userId))
       .filter((h) => h.message.class === "question")
       .sort((a, b) => a.message.createdAt.localeCompare(b.message.createdAt));
-    if (waiting.length === 0 || (await isQuiet(userId))) return;
+    if (waiting.length === 0) return;
+    // The row is written before the question service moves the state on. One still `created` (a
+    // crash, or a run in between) is moved on here, so it can be answered and can expire.
     for (const { message } of waiting) {
-      const id = message.id.slice(QUESTION_MESSAGE_PREFIX.length);
+      await deps.store.transition(questionIdOf(message), ["created"], "delivered_inbox_only");
+    }
+    if (await isQuiet(userId)) return;
+    for (const { message } of waiting) {
+      const id = questionIdOf(message);
       const question = (await deps.store.get(id))?.question;
       // Answered, cancelled, expired or already sent questions are only forgotten.
       const open =

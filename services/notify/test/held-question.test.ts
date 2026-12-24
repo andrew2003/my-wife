@@ -187,4 +187,51 @@ describe("a question asked in quiet hours", () => {
     await at(24, "06:30");
     expect(sent).toHaveLength(1);
   });
+
+  /** The held row is written before the state moves on: a crash or a run can fall between. */
+  const stopBetweenTheWrites = async () => {
+    const transition = store.transition.bind(store);
+    store.transition = () => false;
+    await askAt(23, "23:10");
+    store.transition = transition;
+    expect(state()).toBe("created");
+  };
+
+  it("becomes answerable and is still sent when the state was never moved on", async () => {
+    await stopBetweenTheWrites();
+    await app.close();
+    start();
+    await at(23, "23:11");
+    expect(state()).toBe("delivered_inbox_only");
+    expect(sent).toEqual([]);
+    await at(24, "06:30");
+    expect(sent).toHaveLength(1);
+    expect(state()).toBe("delivered");
+  });
+
+  it("is sent when the first run after it comes once quiet hours ended", async () => {
+    await stopBetweenTheWrites();
+    await at(24, "06:30");
+    expect(sent).toHaveLength(1);
+    expect(state()).toBe("delivered");
+  });
+
+  it("can be answered after such a run", async () => {
+    await stopBetweenTheWrites();
+    await at(23, "23:11");
+    expect((await answer()).json().data.accepted).toBe(true);
+  });
+
+  it("still expires when it was left as created", async () => {
+    await clock.advanceTo(local(23, "23:10"));
+    const transition = store.transition.bind(store);
+    store.transition = () => false;
+    await ask(local(24, "05:00"));
+    store.transition = transition;
+    await at(24, "06:30");
+    await app.runQuestionExpiry();
+    expect(sent).toEqual([]);
+    expect(state()).toBe("expired");
+    expect(await held.userIds()).toEqual([]);
+  });
 });
