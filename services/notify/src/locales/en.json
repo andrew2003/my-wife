@@ -77,6 +77,7 @@
   "routine.wake_photo_limit": "That was the last photo I can check for this wake-up, so you do not need to send another one. An unclear photo never counts as a failed check. If I sent you an \"I am up\" button, tap it to check in.",
   "routine.wake_photo_limit_excused": "That was the last photo I can check for this wake-up, so you do not need to send another one. An unclear photo never counts as a failed check. This morning will not count as late.",
   "routine.wake_photo_expired": "Your photo reached me after the time I could check it, so you do not need to send another one. If you sent it within your grace time, this morning will not count as late.",
+  "routine.wake_photo_too_large": "That photo file is too large for me to check, so sending the same file again will not work. Please send a smaller photo.",
   "routine.wake_photo_late": "That photo came after the time window, so it does not count as your wake-up proof.",
   "routine.wake_photo_pending": "I am still checking your first photo. Please wait for the result.",
   "routine.wake_photo_unclear": "I could not tell from that photo. Please send another one.",

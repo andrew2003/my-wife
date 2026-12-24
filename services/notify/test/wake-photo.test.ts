@@ -51,6 +51,7 @@ describe("wake photo hand-off", () => {
       challengeId: CID,
       challengeKey: "routine.wake_challenge.sink",
       imageBase64: Buffer.from([1, 2, 3]).toString("base64"),
+      sentAt: SENT,
     });
   });
 
