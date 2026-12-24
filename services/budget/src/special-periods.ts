@@ -3,8 +3,7 @@
  * week that overlaps one is neutral in the history: neither clean nor not (docs/decisions.md).
  * `special_mode.ended` only announces that a window passed, so it changes nothing here.
  */
-import { SETTINGS, type EventEnvelope, type EventPayload } from "@my-wife/contracts";
-import { localDate } from "./onboarding";
+import type { EventEnvelope, EventPayload } from "@my-wife/contracts";
 
 /** UTC instants; `to` is exclusive. */
 export interface SpecialPeriod {
@@ -33,17 +32,17 @@ export class MemorySpecialPeriodStore implements SpecialPeriodStore {
   }
 }
 
-/** Pure: whether a period covers any instant of the local days `firstDay`..`lastDay`. */
+/**
+ * Pure: whether a period covers any instant from `from` up to, not including, `to`. Instants, not
+ * local days: a week keeps its boundaries when the user later changes time zone.
+ */
 export function overlapsSpecialPeriod(
   periods: readonly SpecialPeriod[],
-  firstDay: string,
-  lastDay: string,
-  timeZone: string = SETTINGS["calendar.time_zone"].default,
+  from: string,
+  to: string,
 ): boolean {
   return periods.some(
-    (p) =>
-      localDate(new Date(p.from), timeZone) <= lastDay &&
-      localDate(new Date(Date.parse(p.to) - 1), timeZone) >= firstDay,
+    (p) => Date.parse(p.from) < Date.parse(to) && Date.parse(p.to) > Date.parse(from),
   );
 }
 

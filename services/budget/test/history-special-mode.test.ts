@@ -8,6 +8,7 @@ import { loadConfig } from "@my-wife/config";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { createDb } from "@my-wife/service-kit";
 import { createApp } from "../src/app";
+import { withZoneSwitch } from "../src/cycle-week";
 import { openBudgetStore } from "../src/drizzle-ledger";
 import { buildHistory, buildHistoryExport } from "../src/history";
 import { MemorySampleBudgetStore, type SampleBudgetRecord } from "../src/onboarding";
@@ -117,6 +118,41 @@ describe("a week that overlaps a special-mode period is not a clean week", () =>
       specialPeriods: [days("2026-03-04", "2026-03-05")],
     });
     expect(cycles[0]!.cleanWeeks).toBe(1);
+  });
+});
+
+// The user moved after the sick day: the closed weeks keep the boundaries they had.
+describe("after a time zone change", () => {
+  const AWAY = "America/Los_Angeles";
+  const zoneSwitch = { fromZone: ZONE, toZone: AWAY, switchesAt: "2026-03-15T17:00:00.000Z" };
+  const withoutStoredEnds = (r: SampleBudgetRecord): SampleBudgetRecord => ({
+    ...r,
+    closedWeeks: r.closedWeeks.map(({ endsAt: _endsAt, ...w }) => w),
+  });
+
+  it.each<[string, (r: SampleBudgetRecord) => SampleBudgetRecord]>([
+    ["stored week ends and the switch", (r) => withZoneSwitch(r, zoneSwitch)],
+    ["stored week ends only", (r) => r],
+    ["the switch only", (r) => withZoneSwitch(withoutStoredEnds(r), zoneSwitch)],
+  ])("a sick Monday does not reach the week before, with %s", async (_name, view) => {
+    const { record } = await seeded();
+    const sickMonday = days("2026-03-09", "2026-03-10");
+    const { cycles } = buildHistory(view(record), 1000, AWAY, { specialPeriods: [sickMonday] });
+    expect(cycles[0]!.cleanWeeks).toBe(1);
+    // It is week 2 that is neutral: without week 2 closed, week 1 is still clean.
+    const first = { ...record, closedWeeks: record.closedWeeks.filter((w) => w.weekIndex === 1) };
+    expect(
+      buildHistory(view(first), 1000, AWAY, { specialPeriods: [sickMonday] }).cycles[0]!.cleanWeeks,
+    ).toBe(1);
+  });
+
+  it("a sick last Sunday stays in its week", async () => {
+    const { record } = await seeded();
+    const first = { ...record, closedWeeks: record.closedWeeks.filter((w) => w.weekIndex === 1) };
+    const { cycles } = buildHistory(withZoneSwitch(first, zoneSwitch), 1000, AWAY, {
+      specialPeriods: [days("2026-03-08", "2026-03-09")],
+    });
+    expect(cycles[0]!.cleanWeeks).toBe(0);
   });
 });
 
