@@ -35,10 +35,22 @@ const METHOD_RANK: Record<RoutineCheckinMethod, number> = {
   web_activity: 2,
 };
 
-/** The methods the server accepts for a routine: wake-up refuses `web_activity`. */
-export const checkinMethodsFor = (routineId: string): RoutineCheckinMethod[] =>
+/**
+ * The methods the edit panel offers. `web_activity` is for bedtime only (spec 22 section 1).
+ * A meal or user routine that already stores it keeps it on offer, so an unrelated save never
+ * changes it. Wake-up never offers it: the server refuses it there.
+ */
+export const checkinMethodsFor = (
+  routineId: string,
+  storedMethod: RoutineCheckinMethod,
+): RoutineCheckinMethod[] =>
   RoutineCheckinMethodSchema.options
-    .filter((m) => routineId !== "wake" || m !== "web_activity")
+    .filter(
+      (m) =>
+        m !== "web_activity" ||
+        routineId === "sleep" ||
+        (routineId !== "wake" && storedMethod === m),
+    )
     .sort((a, b) => METHOD_RANK[a] - METHOD_RANK[b]);
 
 export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
@@ -204,7 +216,7 @@ export function editDraftOf(routine: RoutineView, shownName: string): EditDraft 
     lead: String(routine.leadMinutes),
     grace: String(routine.commit.graceMinutes),
     // The server counts a stored method that wake-up refuses as the photo challenge.
-    method: checkinMethodsFor(routine.id).includes(method) ? method : "photo_challenge",
+    method: checkinMethodsFor(routine.id, method).includes(method) ? method : "photo_challenge",
     weight: String(routine.commit.faultWeight),
   };
 }

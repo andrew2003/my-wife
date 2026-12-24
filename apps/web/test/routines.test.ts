@@ -275,10 +275,10 @@ describe("check-in methods of the edit panel", () => {
   it.each([
     ["wake", routine(), ["button", "photo_challenge"]],
     ["sleep", sleep, ["button", "photo_challenge", "web_activity"]],
-    ["lunch", lunch, ["button", "photo_challenge", "web_activity"]],
-    ["c_gym", gym, ["button", "photo_challenge", "web_activity"]],
+    ["lunch", lunch, ["button", "photo_challenge"]],
+    ["c_gym", gym, ["button", "photo_challenge"]],
   ] as const)("offers the accepted methods of %s in artboard order", (id, r, methods) => {
-    expect(checkinMethodsFor(id)).toEqual(methods);
+    expect(checkinMethodsFor(id, r.commit.method)).toEqual(methods);
     for (const [locale, messages] of [
       ["en", en],
       ["vi", vi],
@@ -310,6 +310,53 @@ describe("check-in methods of the edit panel", () => {
 
   it("keeps a stored web activity on other routines", () => {
     expect(editDraftOf(sleep, "Go to bed").method).toBe("web_activity");
+  });
+
+  const stored = { method: "web_activity", graceMinutes: 15, faultWeight: 1 } as const;
+
+  describe.each([
+    ["a meal", routine({ id: "lunch", kind: "meal", commit: stored })],
+    ["a user routine", routine({ id: "c_gym", kind: "custom", name: "Name", commit: stored })],
+  ])("a stored web activity on %s", (_, r) => {
+    const draft = editDraftOf(r, "Name");
+
+    it.each([
+      ["en", en],
+      ["vi", vi],
+    ] as const)("is shown selected among three options in %s", (locale, messages) => {
+      const html = panel(r, locale);
+      expect(offered(html).map((o) => o[1])).toEqual(["button", "photo_challenge", "web_activity"]);
+      const label = messages["routines.method.web_activity"].replaceAll('"', "&quot;");
+      expect(html).toContain(`<option value="web_activity" selected="">${label}<`);
+    });
+
+    it("stays on offer while the draft holds another method", () => {
+      const ui = { editId: r.id, editDraft: { ...draft, method: "button" } };
+      const html = card(render({ data: data({ routines: [r] }), ui }), r.id);
+      expect(offered(html).map((o) => o[1])).toContain("web_activity");
+    });
+
+    it("is not changed by an untouched or unrelated save", () => {
+      expect(draft.method).toBe("web_activity");
+      expect(editRequest(r, "Name", draft)).toEqual({});
+      expect(editRequest(r, "Name", { ...draft, grace: "20" })).toEqual({
+        commit: { graceMinutes: 20 },
+      });
+      expect(editRequest(r, "Name", { ...draft, name: "Other", time: "07:00", lead: "5" })).toEqual(
+        { name: "Other", time: "07:00", leadMinutes: 5 },
+      );
+    });
+
+    it("is replaced only when the user picks another method", () => {
+      expect(editRequest(r, "Name", { ...draft, method: "button" })).toEqual({
+        commit: { method: "button" },
+      });
+    });
+
+    it("is gone once the reloaded routine holds the new method", () => {
+      const saved = { ...r, commit: { ...r.commit, method: "button" as const } };
+      expect(offered(panel(saved, "en")).map((o) => o[1])).toEqual(["button", "photo_challenge"]);
+    });
   });
 });
 
