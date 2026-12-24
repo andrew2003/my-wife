@@ -15,6 +15,7 @@ import {
   lateSpendOptions,
 } from "./late-spend";
 import type { SampleBudgetRecord, SampleBudgetStore } from "./onboarding";
+import { questionDeadlineFromSettings } from "./quiet-deadline";
 import { isGapSpend, type TransactionRecord } from "./transactions";
 
 /** The bank fees category of the cycle, or the one to create for it. */
@@ -70,7 +71,8 @@ export function cashDeadlineHoursFromSettings(
  *
  * - An ATM or counter withdrawal is held as unallocated cash: type `cash_withdrawal`, no
  *   category, so it counts against no category until the user allocates it; the allocation
- *   deadline comes from `budget.cash_allocation_deadline_hours`.
+ *   deadline comes from `budget.cash_allocation_deadline_hours`, counted from the end of quiet
+ *   hours if it was read in them.
  * - A fee or interest charge is booked automatically to the bank fees category (created on the
  *   first fee when the user has none), type `bank_fee`.
  *
@@ -155,6 +157,8 @@ export function createBankEventHandler(deps: BankEventDeps) {
             ended ? `bank-fees-${userId}-${cycleId}` : `bank-fees-${userId}`,
           )
         : undefined;
+    // Only a withdrawal waits for an answer, so only it has a deadline.
+    const cashHours = cashDeadlineHoursFromSettings(settings);
     const txn: TransactionRecord = {
       id: deps.newId(),
       cycleId,
@@ -172,9 +176,11 @@ export function createBankEventHandler(deps: BankEventDeps) {
       categoryId: fees?.id ?? null,
       ...(kind === "cash_withdrawal"
         ? {
-            allocationDeadlineAt: cashAllocationDeadline(
-              payload.occurredAt,
-              cashDeadlineHoursFromSettings(settings),
+            allocationDeadlineAt: questionDeadlineFromSettings(
+              settings,
+              deps.now(),
+              new Date(cashAllocationDeadline(payload.occurredAt, cashHours)),
+              cashHours,
             ),
           }
         : {}),
