@@ -92,9 +92,9 @@ export function HomeView(props: HomeViewProps) {
 function DayCard(props: ViewProps) {
   const { t, day, zone, nowMs, locale } = props;
   const blocks = day.status === "ready" ? day.data.blocks : [];
-  const rows = wheelRows(blocks, zone);
-  const progress = dayProgress(blocks);
   const now = localDayAndTime(new Date(nowMs), zone);
+  const rows = wheelRows(blocks, zone, day.status === "ready" && day.data.date === now.day);
+  const progress = dayProgress(blocks);
   const centreId = rows.find((r) => r.centre)?.id;
   const wheel = useRef<HTMLDivElement>(null);
 

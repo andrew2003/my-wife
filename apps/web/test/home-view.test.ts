@@ -94,8 +94,15 @@ describe("HomeView", () => {
     );
   });
 
-  it("makes a button of each running or upcoming task row, and of no other row", () => {
-    expect(render().match(/<button[^>]*class="home-row /g)).toHaveLength(2);
+  it("makes a button of each open or today's missed task row, and of no other row", () => {
+    expect(render().match(/<button[^>]*class="home-row /g)).toHaveLength(3);
+  });
+
+  it("makes no button of a missed row once the loaded day is past", () => {
+    // 29 November 00:05 in the user's zone, with 28 November still on screen.
+    const html = render({ nowMs: Date.parse("2026-11-28T17:05:00.000Z") });
+    expect(html.match(/<button[^>]*class="home-row /g)).toHaveLength(2);
+    expect(html).not.toMatch(/<button[^>]*class="home-row "[^]{0,400}Review the weekly plan/);
   });
 
   it("keeps every row with a tick in flight disabled", () => {

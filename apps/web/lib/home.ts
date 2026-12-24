@@ -51,7 +51,9 @@ function subLine(block: DayBlock, zone: string): Text {
   if (onLeave(block)) return text("schedule.note.leave_requested");
   const done = blockKind(occ.state) === "done";
   const late = occ.minutesLate ?? 0;
-  if (!done && late > 0) return text("schedule.note.late", { minutes: late });
+  // A task done late keeps saying how late it was; a routine only until it is done.
+  if (late > 0 && (!done || block.type === "task"))
+    return text("schedule.note.late", { minutes: late });
   const routine = occ.routine;
   if (block.type === "routine_block" || routine) {
     if (done) return text(late === 0 ? "schedule.note.routine_on_time" : "schedule.note.routine");
@@ -65,7 +67,8 @@ function subLine(block: DayBlock, zone: string): Text {
   return text("schedule.note.minutes", { minutes });
 }
 
-export function wheelRows(blocks: DayBlock[], zone: string): WheelRow[] {
+/** `isToday`: the loaded day is the current day in `zone`. */
+export function wheelRows(blocks: DayBlock[], zone: string, isToday: boolean): WheelRow[] {
   const sorted = byStart(blocks);
   const centre =
     sorted.find((b) => b.occurrence.state === "in_progress") ??
@@ -81,9 +84,13 @@ export function wheelRows(blocks: DayBlock[], zone: string): WheelRow[] {
       chip: text(chipKey(occ.state)),
       tone,
       centre: block === centre,
-      // The server refuses a missed task, and a leave turns the plan task into a skipped one.
+      // A missed task can still be marked done on its own day (Q-0024 A). A leave turns the plan
+      // task into a skipped one, which the server refuses.
       completeId:
-        block.type === "task" && (occ.state === "upcoming" || occ.state === "in_progress")
+        block.type === "task" &&
+        (occ.state === "upcoming" ||
+          occ.state === "in_progress" ||
+          (occ.state === "missed" && isToday))
           ? occ.id
           : null,
     };
