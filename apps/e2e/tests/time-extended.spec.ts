@@ -212,13 +212,17 @@ it("carry-over: unfinished tasks roll forward, then the bot asks after the limit
   });
   expect(stale.status).toBe(409);
 
-  // The other question stays unanswered; once it expires the task rolls forward by itself.
-  await world.clock.advanceBy(26 * HOUR);
-  const rolled = world.ofType("task.carried").filter((e) => {
-    const p = e.payload as { taskId: string; carriedCount: number };
-    return p.taskId === ids.bank && p.carriedCount === 3;
-  });
-  expect(rolled).toHaveLength(1);
+  // The other question stays unanswered; once it expires the task rolls forward by itself. It
+  // was asked in quiet hours, so its day runs from their end (06:30 local, 2026-12-09T23:30Z).
+  const rolled = () =>
+    world.ofType("task.carried").filter((e) => {
+      const p = e.payload as { taskId: string; carriedCount: number };
+      return p.taskId === ids.bank && p.carriedCount === 3;
+    });
+  await world.clock.advanceBy(26 * HOUR); // 2026-12-10T20:00Z
+  expect(rolled()).toHaveLength(0);
+  await world.clock.advanceTo("2026-12-11T00:30:00.000Z");
+  expect(rolled()).toHaveLength(1);
 });
 
 it("special mode: a retroactive sick day waives the fault of that day", async () => {
