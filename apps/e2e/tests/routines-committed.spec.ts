@@ -12,8 +12,8 @@ import { WebhookTelegramFake } from "../../../services/notify/test/helpers/teleg
  * on simulated time, two users in the default zone, Asia/Ho_Chi_Minh: one with a linked
  * (emulated) Telegram chat, one with none.
  *
- * Dinner (window 18:30 to 20:00) is raised to `commit` with the button method, a grace of 30
- * minutes and its own fault weight:
+ * Dinner (window 18:30 to 20:00) gets the button method, a grace of 30 minutes and its own fault
+ * weight while it is at `track`, and is then raised to `commit`:
  *   - a missed check-in opens a `routine_missed` fault, a check-in in time opens none;
  *   - a lowering shows as pending, keeps the routine at `commit` and can be cancelled;
  *   - a lowering that is not cancelled applies from Monday 00:00 local, not before.
@@ -189,28 +189,35 @@ const questions = () =>
 const december = (...days: number[]) => days.map((d) => `2026-12-${String(d).padStart(2, "0")}`);
 
 it("routines: a committed routine opens a fault, and lowering it waits and can be cancelled", async () => {
-  await step("raising dinner to commit applies at once, with its own settings", async () => {
-    await data(
-      await send("POST", `${runner.urls.schedule}/weeks`, {
-        firstDay: FIRST_DAY,
-      }),
-    );
-    expect(await dinner()).toMatchObject({ level: "track", pendingChange: null });
-    expect(await setLevel("track", "commit")).toMatchObject({
-      from: "track",
-      to: "commit",
-      effectiveFrom: clock.now().toISOString(),
-    });
-    await data(
-      await send("PUT", `${runner.urls.schedule}/routines/dinner`, {
+  await step(
+    "dinner gets its own settings, then raising it to commit applies at once",
+    async () => {
+      await data(
+        await send("POST", `${runner.urls.schedule}/weeks`, {
+          firstDay: FIRST_DAY,
+        }),
+      );
+      expect(await dinner()).toMatchObject({ level: "track", pendingChange: null });
+      await data(
+        await send("PUT", `${runner.urls.schedule}/routines/dinner`, {
+          commit: { method: "button", graceMinutes: GRACE, faultWeight: WEIGHT },
+        }),
+      );
+      expect(await dinner()).toMatchObject({
+        level: "track",
         commit: { method: "button", graceMinutes: GRACE, faultWeight: WEIGHT },
-      }),
-    );
-    expect(await dinner()).toMatchObject({
-      level: "commit",
-      commit: { method: "button", graceMinutes: GRACE, faultWeight: WEIGHT },
-    });
-  });
+      });
+      expect(await setLevel("track", "commit")).toMatchObject({
+        from: "track",
+        to: "commit",
+        effectiveFrom: clock.now().toISOString(),
+      });
+      expect(await dinner()).toMatchObject({
+        level: "commit",
+        commit: { method: "button", graceMinutes: GRACE, faultWeight: WEIGHT },
+      });
+    },
+  );
 
   await step("Monday: a missed check-in opens a fault once the grace has passed", async () => {
     await at(FIRST_DAY, "20:30");
@@ -322,7 +329,6 @@ it("routines: without a linked chat nobody was asked, so the fault ends with no 
     await at(NO_CHAT_DAY, "09:00");
     const { schedule } = runner.urls;
     await data(await send("POST", `${schedule}/weeks`, { firstDay: NO_CHAT_DAY }, NO_CHAT_USER));
-    await setLevel("track", "commit", NO_CHAT_USER);
     await data(
       await send(
         "PUT",
@@ -331,6 +337,7 @@ it("routines: without a linked chat nobody was asked, so the fault ends with no 
         NO_CHAT_USER,
       ),
     );
+    await setLevel("track", "commit", NO_CHAT_USER);
     expect(await dinner(NO_CHAT_USER)).toMatchObject({ level: "commit" });
     await at(NO_CHAT_DAY, "20:35");
     expect(lateEvents(NO_CHAT_USER)).toHaveLength(1);
