@@ -2,6 +2,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, WeekdaySchema } from "@my-wife/contracts";
 import { runCustomCheckinsForUser } from "./custom-checkin";
 import { askMealCheckin } from "./meal-checkin";
+import { sendRoutineMessage } from "./routine-message";
 import type { OutageDeps } from "./outages";
 import type { PlanDeps } from "./plan";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
@@ -159,6 +160,13 @@ export interface AskedCheckin {
   startMs?: number;
   /** Asked below `commit` (a user routine at `track`): nothing was promised, so no fault. */
   trackOnly?: boolean;
+  /** The plain message of `remind` was sent, not a question (#1751). */
+  messageOnly?: boolean;
+  /**
+   * The record as last sent, while the routine is moved later and the new time has not been sent
+   * yet; the fields above are already those of the new time (#1751).
+   */
+  sent?: Omit<AskedCheckin, "sent">;
 }
 
 /** Port: the Drizzle store replaces the in-memory one without touching the logic. */
@@ -402,21 +410,20 @@ export async function runRoutineRemindersForUser(
       deps.store.markReminded(userId, id);
       continue;
     }
-    if (deps.store.hasReminded(userId, id)) continue;
-    await deps.plan.publish({
-      id,
-      type: "routine.reminder_due",
-      occurredAt: deps.plan.now().toISOString(),
-      userId,
-      schemaVersion: 1,
+    await sendRoutineMessage(deps, userId, {
+      routineId: r.id,
+      date,
+      startMs,
+      dueMs: endMs,
+      graceMinutes: resolveCommitSettings(raw, r.id, startMs).graceMinutes,
+      belowCommit: level !== "commit",
       payload: {
         routine: r.kind,
         dueAt: new Date(startMs).toISOString(),
         messageKey: `routine.meal_reminder.${r.id}`,
         params: { from: r.window.from, to: r.window.to, minutes: r.window.durationMinutes },
       },
-    } as EventEnvelope);
-    deps.store.markReminded(userId, id);
+    });
   }
 }
 

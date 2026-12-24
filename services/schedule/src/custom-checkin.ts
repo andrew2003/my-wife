@@ -4,13 +4,13 @@
  * message; at `track` and `commit` it asks with a check-in button. Only a `commit` question that
  * could reach the user can be missed, by the deadline it named.
  */
-import type { EventEnvelope } from "@my-wife/contracts";
 import { lateFromMs } from "./checkin-lateness";
 import { askCheckin, clockTime } from "./meal-checkin";
+import { sendRoutineMessage } from "./routine-message";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { committedAfter, resolveCommitSettings } from "./routine-commit";
 import { effectiveDef, isDeleted, type RoutineDef } from "./routine-defs";
-import { effectiveLevel, type RoutineDeps } from "./routines";
+import { effectiveLevel, type RoutineDeps, type RoutineLevel } from "./routines";
 
 const MINUTE_MS = 60_000;
 
@@ -79,7 +79,10 @@ export async function runCustomCheckinsForUser(
       };
       // A committed routine on a method that cannot be judged asks for nothing.
       if (level === "remind" || (committed && c.method !== "button")) {
-        await remindCustom(deps, userId, def.id, date, dueMs, params);
+        await remindCustom(deps, userId, def.id, date, dueMs, params, {
+          level,
+          graceMinutes: c.graceMinutes,
+        });
         continue;
       }
       await askCheckin(deps, userId, raw, {
@@ -96,7 +99,7 @@ export async function runCustomCheckinsForUser(
   }
 }
 
-/** The message of a user routine that asks for no check-in, once per day. */
+/** The message of a user routine that asks for no check-in, once per day and time. */
 async function remindCustom(
   deps: RoutineDeps,
   userId: string,
@@ -104,23 +107,21 @@ async function remindCustom(
   date: string,
   dueMs: number,
   params: Record<string, string>,
+  { level, graceMinutes }: { level: RoutineLevel; graceMinutes: number },
 ): Promise<void> {
-  const id = `routine-reminder-${userId}-${routineId}-${date}`;
-  if (deps.store.hasReminded(userId, id)) return;
-  await deps.plan.publish({
-    id,
-    type: "routine.reminder_due",
-    occurredAt: deps.plan.now().toISOString(),
-    userId,
-    schemaVersion: 1,
+  await sendRoutineMessage(deps, userId, {
+    routineId,
+    date,
+    dueMs,
+    graceMinutes,
+    belowCommit: level !== "commit",
     payload: {
       routine: "custom",
       dueAt: new Date(dueMs).toISOString(),
       messageKey: "routine.reminder.custom",
       params,
     },
-  } as EventEnvelope);
-  deps.store.markReminded(userId, id);
+  });
 }
 
 /**
