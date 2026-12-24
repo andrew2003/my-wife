@@ -1,14 +1,16 @@
-import { CarryOverRuleSchema, SETTINGS } from "@my-wife/contracts";
+import { CarryOverRuleSchema, SETTINGS, type TimeRange } from "@my-wife/contracts";
 import { addDays } from "./week-plan";
 import { zoneParts, zoneSetting } from "./review";
 import { envelope, type PlanDeps, type PlanTask, type TaskPriority } from "./plan";
+import { questionDeadline } from "./quiet-deadline";
 
 type CarryOverRule = "roll_forward" | "lower_priority" | "ask";
 export const CARRY_OVER_ANSWERS = ["roll_forward", "lower_priority", "skip"] as const;
 export type CarryOverAnswer = (typeof CARRY_OVER_ANSWERS)[number];
 
 /**
- * An unanswered question falls back to `roll_forward` after this long (decisions.md, M3 audit).
+ * An unanswered question falls back to `roll_forward` after this long (decisions.md, M3 audit),
+ * counted from the end of quiet hours if it was asked in them.
  * Known default: there is no settings key yet, so it is an injected option (ADR pending).
  */
 export const DEFAULT_ASK_EXPIRY_MS = 86_400_000;
@@ -24,15 +26,19 @@ export interface CarryOverSettings {
   maxTimes: number;
   /** IANA zone of the user; task days are dates in this zone. */
   zone: string;
+  /** `notify.quiet_hours`: a question asked in them is seen only when they end. */
+  quietHours: TimeRange;
 }
 
-/** Reads the two carry-over settings; invalid or missing values fall back to registry defaults. */
+/** Reads the settings carry-over uses; invalid or missing values fall back to registry defaults. */
 export function resolveCarryOverSettings(values: Record<string, unknown>): CarryOverSettings {
   const rule = CarryOverRuleSchema.safeParse(values["schedule.carry_over_rule"]);
   const max = values["schedule.carry_over_max_times"];
+  const quiet = SETTINGS["notify.quiet_hours"].schema.safeParse(values["notify.quiet_hours"]);
   return {
     rule: rule.success ? rule.data : SETTINGS["schedule.carry_over_rule"].default,
     zone: zoneSetting(values["calendar.time_zone"]),
+    quietHours: quiet.success ? quiet.data : SETTINGS["notify.quiet_hours"].default,
     maxTimes:
       typeof max === "number" && Number.isInteger(max) && max > 0
         ? max
@@ -85,7 +91,8 @@ async function carry(deps: PlanDeps, task: PlanTask, demote: boolean, today: str
 
 async function ask(deps: PlanDeps, task: PlanTask, settings: CarryOverSettings, expiryMs: number) {
   const questionId = `carry-${task.id}-${task.carriedCount}`;
-  const expiresAt = new Date(deps.now().getTime() + expiryMs).toISOString();
+  const { quietHours, zone } = settings;
+  const expiresAt = questionDeadline(deps.now(), expiryMs, quietHours, zone).toISOString();
   task.pendingAsk = { questionId, expiresAt };
   try {
     await deps.publish(
