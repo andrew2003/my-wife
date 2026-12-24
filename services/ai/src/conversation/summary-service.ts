@@ -87,11 +87,14 @@ export class SummaryService {
     let datedAt = 0;
     const queue = this.batches(old);
     for (let batch = queue.shift(); batch; batch = queue.shift()) {
-      // Each summary is dated by its last turn, later than the one before, so that "newest first"
-      // is the order of the conversation.
-      datedAt = Math.max(batch.turns.at(-1)!.at.getTime(), datedAt + 1);
-      const outcome = await this.summariseBatch(userId, batch, new Date(datedAt));
-      if (outcome === "stored") stored = true;
+      // Each summary is dated by its last turn, later than the one stored before, so that
+      // "newest first" is the order of the conversation.
+      const date = Math.max(batch.turns.at(-1)!.at.getTime(), datedAt + 1);
+      const outcome = await this.summariseBatch(userId, batch, new Date(date));
+      if (outcome === "stored") {
+        stored = true;
+        datedAt = date;
+      }
       if (outcome !== "refused") continue;
       // Less text tends to give a shorter summary: try the halves. One message cannot be split,
       // so wait before trying again, and keep this and the newer turns.

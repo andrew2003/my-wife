@@ -262,6 +262,23 @@ describe("a refused summary", () => {
     expect(await memoryStore.list("u1")).toHaveLength(n);
   });
 
+  it("does not use up a date on a refused batch", async () => {
+    const provider = new FakeLlmProvider({
+      reply: (r) => ({
+        text: r.userText.length > 300 ? "x".repeat(2000) : r.userText.split("\n").at(-1)!,
+        toolCalls: [],
+      }),
+    });
+    const { app, conversationStore, memoryStore } = await setup(provider, 1_000);
+    await fill(conversationStore, 100);
+    await run(app);
+    const rows = await memoryStore.list("u1");
+    expect(rows.length).toBeGreaterThan(1);
+    // Each summary names its last turn, whose time is its date.
+    for (const row of rows)
+      expect(row.createdAt).toEqual(new Date(2026, 0, 1, 0, Number(row.fact.split(": m")[1])));
+  });
+
   it("backs off when even the smallest batch is refused", async () => {
     let time = Date.parse("2026-12-24T00:00:00Z");
     const provider = new FakeLlmProvider({
