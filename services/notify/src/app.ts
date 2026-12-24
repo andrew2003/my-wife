@@ -11,6 +11,7 @@ import {
   RecordThreadEntryRequestSchema,
   IdSchema,
   IsoDateSchema,
+  type MessageRef,
   MessageRefSchema,
   LocaleSchema,
   type Locale,
@@ -34,6 +35,7 @@ import { topicOf } from "./topic";
 import { answeredFacts } from "./questions/answered";
 import { optionLabel, renderMessage } from "./i18n";
 import { wakeButton, wakeButtonDay } from "./wake/wake-button";
+import { UserToldError } from "./wake/wake-photo";
 import type { ActionItemService } from "./action-items/action-item-service";
 import {
   COLLECTION_DEADLINE_MS,
@@ -82,7 +84,8 @@ export type NotifyDeps = ServiceDeps & {
   /** Per-user Discord bots behind signed interaction webhooks (ADR 0022); mounted only when given. */
   discordBots?: DiscordBotService;
   /** Takes a photo of an open photo request; without it chat photos are ignored. */
-  wakePhotos?: (photo: PhotoHandoff) => Promise<void>;
+  /** A returned message is the reason the photo is not checked; an error asks for it again. */
+  wakePhotos?: (photo: PhotoHandoff) => Promise<MessageRef | void>;
   /** Tells schedule that the I-am-up button of `day` was tapped; without it taps are ignored. */
   wakeCheckin?: (userId: string, day: string, tappedAt: string) => Promise<void>;
   /** schedule's open wake challenge of today, for a photo that no held request explains. */
@@ -483,6 +486,14 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     }
   };
 
+  const answerPhoto = async (userId: string, ref: MessageRef): Promise<void> => {
+    try {
+      await deliverToChat(userId, await scheduleMessage(userId, ref));
+    } catch (error) {
+      app.log.warn({ err: error }, "could not answer a chat photo");
+    }
+  };
+
   /** One after the other per user, so that answers keep the order of the messages. */
   const chatQueue = new Map<string, Promise<void>>();
   const sendChatText = async (
@@ -596,19 +607,23 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       try {
         const challengeId = reply.challengeId ?? (await deps.openWakeChallenge?.(userId));
         if (!challengeId) return;
-        await deps.wakePhotos({
+        const refusal = await deps.wakePhotos({
           ...context,
           // Empty when the download failed: schedule must still learn that a photo was sent.
           bytes: await channel.receivePhoto(reply).catch(() => new Uint8Array()),
           challengeId,
           sentAt: reply.sentAt,
         });
+        if (refusal) await answerPhoto(userId, refusal);
       } catch (err) {
         // Failing the webhook would make the channel send the same photo again.
         app.log.warn(
           { errorName: err instanceof Error ? err.name : "unknown" },
           "could not hand over a chat photo",
         );
+        if (!(err instanceof UserToldError)) {
+          await answerPhoto(userId, { key: "routine.wake_photo_resend", params: {} });
+        }
       }
     });
   }
