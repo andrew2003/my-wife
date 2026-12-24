@@ -5,7 +5,7 @@
  * money moves. Time is a parameter; integer VND only.
  */
 import { type BudgetCategory, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
-import { weekIndexIn, weekNumberIn } from "./cycle-week";
+import { weekIndexIn, weekNumberIn, withZoneSwitch, zoneSwitchOf } from "./cycle-week";
 import { contingencyBalanceOf, exceptionQuotaFrom, type ExceptionClaim } from "./exceptions";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
 import { appendGapReversals, planGapReversals, type GapReversal } from "./gap-reversals";
@@ -41,6 +41,7 @@ export function lateSpendOptions(settings: Partial<Record<SettingKey, unknown>>)
     needMode: needModeFrom(settings),
     deductionPercent: percentFrom(settings),
     timeZone: timeZoneFrom(settings),
+    zoneSwitch: zoneSwitchOf(settings),
     shares: surplusSettings(settings),
     exceptionQuota: exceptionQuotaFrom(settings),
   };
@@ -505,7 +506,11 @@ export function addSpendToCycle(
   at: Date,
   add: () => void,
 ) {
-  const fromWeek = weekIndexIn(view, new Date(txn.occurredAt), options.timeZone);
+  const fromWeek = weekIndexIn(
+    withZoneSwitch(view, options.zoneSwitch),
+    new Date(txn.occurredAt),
+    options.timeZone,
+  );
   settleClosedWeeks(record, view, fromWeek, txn.id, options, at, () => {
     add();
     // Read after `add`: a booking by deadline gives the transaction its category there.
@@ -524,7 +529,11 @@ export function addSpendToRunningCycle(
   at: Date,
   add: () => void,
 ) {
-  const week = weekIndexIn(record, new Date(txn.occurredAt), options.timeZone);
+  const week = weekIndexIn(
+    withZoneSwitch(record, options.zoneSwitch),
+    new Date(txn.occurredAt),
+    options.timeZone,
+  );
   const closed =
     !!txn.categoryId &&
     (record.closedWeeks ?? []).some((w) => w.cycleId === record.cycle.id && w.weekIndex >= week);
@@ -549,7 +558,7 @@ function settleClosedWeeks(
   const before = surplusTotalVnd(asClosed(view));
   const categoryIds = new Set(change());
   const reversals = appendGapReversals(record, at, view.cycle.id);
-  const touched = touchedBy(record, view, reversals, options.timeZone);
+  const touched = touchedBy(record, view, reversals, options);
   for (const id of touched.categoryIds) categoryIds.add(id);
   const from = Math.min(fromWeek, ...touched.weeks);
   recomputeOverspend(record, view, categoryIds, from, transactionId, options, at);
@@ -570,13 +579,13 @@ function touchedBy(
   record: SampleBudgetRecord,
   view: SampleBudgetRecord,
   reversals: readonly GapReversal[],
-  timeZone: string,
+  { timeZone, zoneSwitch }: LateSpendOptions,
 ) {
   const categoryIds = new Set<string>();
   const weeks: number[] = [];
   for (const { answer } of reversals) {
     const since = answer.balanceGap!.previousAt;
-    weeks.push(weekIndexIn(view, new Date(since), timeZone));
+    weeks.push(weekIndexIn(withZoneSwitch(view, zoneSwitch), new Date(since), timeZone));
     categoryIds.add(answer.categoryId!);
     for (const t of record.transactions) {
       if (

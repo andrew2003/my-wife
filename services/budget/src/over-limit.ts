@@ -16,7 +16,7 @@ import {
   type PenaltyDebt,
   type WeekCloseOutcome,
 } from "./overspend";
-import { weekIndexIn, weekNumberIn } from "./cycle-week";
+import { weekIndexIn, weekNumberIn, withZoneSwitch, type TimeZoneSwitch } from "./cycle-week";
 import { announceLateOverspends, lateSpendOptions, recomputeCorrectedWeeks } from "./late-spend";
 
 export { deductionOf };
@@ -195,6 +195,8 @@ export interface RecomputeOptions {
   deductionPercent: number;
   /** The user's time zone; the registry default when omitted. */
   timeZone?: string;
+  /** The user's switch-over, so an open week ends at the instant it already had. */
+  zoneSwitch?: TimeZoneSwitch;
   /**
    * Further contingency funding of an excess that remains, asked week by week in order, so it
    * also shapes the limits of the weeks after.
@@ -228,7 +230,7 @@ export function recomputeClosedWeeks(
       .toISOString()
       .slice(0, 10);
     const rows = weekRows(
-      { ...record, limitAdjustments: adjustments },
+      withZoneSwitch({ ...record, limitAdjustments: adjustments }, options.zoneSwitch),
       week,
       firstDay,
       options.roundingVnd,
@@ -340,7 +342,11 @@ export function createTransactionReclassifier(deps: TransactionReclassifierDeps)
     const record = await deps.store.find(userId);
     if (!record) return "not_found";
     const options = lateSpendOptions((await deps.readSettings?.(userId)) ?? {});
-    const week = weekIndexIn(record, new Date(changed.transaction.occurredAt), options.timeZone);
+    const week = weekIndexIn(
+      withZoneSwitch(record, options.zoneSwitch),
+      new Date(changed.transaction.occurredAt),
+      options.timeZone,
+    );
     if (!record.closedWeeks.some((w) => w.cycleId === record.cycle.id && w.weekIndex >= week)) {
       return "reclassified";
     }

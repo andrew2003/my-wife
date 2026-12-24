@@ -4,7 +4,7 @@
  * repeated after a failed publish or a restart. Time is a parameter.
  */
 import { SETTINGS, type EventEnvelope, type SettingKey } from "@my-wife/contracts";
-import { localDayEnd } from "./cycle-week";
+import { weekEndsAt } from "./cycle-week";
 import { hasOpenUnknownSpend } from "./deadline-allocation";
 import { timeZoneFrom, type SampleBudgetRecord, type SampleBudgetStore } from "./onboarding";
 import { createWeekClosedHandler } from "./overspend";
@@ -17,20 +17,21 @@ const addDays = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00.000Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
 /**
- * Pure: the instant the cycle is over: the last week has ended in the user's time zone and the
- * UTC boundary at which `schedule` closes it has passed. A closed last week keeps the end fixed
+ * Pure: the instant the cycle is over: the last week has ended as `weekEndsAt` will close it and
+ * the UTC boundary at which `schedule` closes it has passed. A closed last week keeps the end fixed
  * for its close.
  */
 export function cycleEndsAt(
   record: Pick<SampleBudgetRecord, "cycle" | "closedWeeks">,
   timeZone: string = SETTINGS["calendar.time_zone"].default,
+  settings: Record<string, unknown> = {},
 ): Date {
   const { id, firstDay, weeks } = record.cycle;
   const dayAfter = addDays(firstDay, weeks * WEEK_DAYS);
   const stored = record.closedWeeks.find((w) => w.cycleId === id && w.weekIndex === weeks)?.endsAt;
   const local = stored
     ? Date.parse(stored)
-    : localDayEnd(addDays(dayAfter, -1), timeZone).getTime() + 1;
+    : Date.parse(weekEndsAt(addDays(dayAfter, -1), timeZone, settings));
   return new Date(Math.max(local, Date.parse(`${dayAfter}T00:00:00.000Z`)));
 }
 
@@ -70,7 +71,7 @@ export function createDueCycleCloses(deps: DueCycleClosesDeps) {
 
     if (record.cycle.state === "running") {
       const settings = (await deps.readSettings?.(userId)) ?? {};
-      const endsAt = cycleEndsAt(record, timeZoneFrom(settings));
+      const endsAt = cycleEndsAt(record, timeZoneFrom(settings), settings);
       if (now < endsAt) return;
       // Spec 10 section 3: reconciliation of the cycle first. Spending after its end does not
       // hold it back, or daily new expenses would keep it running for ever.
