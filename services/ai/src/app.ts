@@ -111,6 +111,7 @@ import {
   createWakeConsentReader,
   InMemoryChallengeStore,
   InMemoryFailedPhotoStore,
+  SMALLEST_IMAGE_LIMIT_BASE64,
   WakeError,
   WakeService,
   type ChallengeStore,
@@ -617,6 +618,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
       maxWaitMs: deps.wakePhotoWaitMs ?? WAKE_PHOTO_WAIT_MS,
       tooLarge: "photo_too_large",
       wake: true,
+      aloneAbove: SMALLEST_IMAGE_LIMIT_BASE64,
     }),
     async (req, reply) => {
       const body = req.body as { imageBase64?: unknown; sentAt?: unknown } | null;

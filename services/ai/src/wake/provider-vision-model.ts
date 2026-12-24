@@ -13,7 +13,7 @@ import { postModel } from "../llm/post-model";
 import { usageTokens } from "../llm/usage-tokens";
 import { estimateTokens } from "../usage/token-usage";
 import type { VisionInput, VisionModel } from "./vision";
-import { downscalePhoto } from "./downscale-photo";
+import { downscalePhoto, type LoadSharp } from "./downscale-photo";
 import { pickVisionModel } from "./vision-picker";
 
 /** Below the 10 seconds notify waits for the photo to be taken over. */
@@ -24,6 +24,8 @@ const GRADE_TIMEOUT_MS = 8_000;
  * (about 7.5 MB of file): https://platform.claude.com/docs/en/build-with-claude/vision
  */
 const MAX_IMAGE_BASE64: Partial<Record<LlmProvider, number>> = { anthropic: 10 * 1024 * 1024 };
+/** No image up to this size is ever downscaled, whoever the provider. */
+export const SMALLEST_IMAGE_LIMIT_BASE64 = Math.min(...Object.values(MAX_IMAGE_BASE64));
 
 /** The photo is larger than the provider takes and could not be made smaller; no detail of it. */
 class PhotoTooLargeError extends Error {
@@ -43,6 +45,8 @@ export interface ProviderVisionModelOptions {
   /** The provider's model list kept with the key. */
   listModels: (userId: string) => Promise<string[]>;
   fetchFn?: typeof fetch;
+  /** Loads the image library; replaced by tests. */
+  loadSharp?: LoadSharp;
 }
 
 /** The key and model that can look at the user's photo, or null when there is none. */
@@ -88,7 +92,7 @@ export class ProviderVisionModel implements VisionModel {
     const max = target.maxImageBase64 ?? Infinity;
     const fits = (image: Buffer) => Math.ceil(image.length / 3) * 4 <= max;
     if (fits(input.image)) return this.ask(input, target, input.image, mimeType);
-    const smaller = await downscalePhoto(input.image);
+    const smaller = await downscalePhoto(input.image, this.o.loadSharp);
     try {
       if (!smaller || !fits(smaller)) throw new PhotoTooLargeError();
       return await this.ask(input, target, smaller, "image/jpeg");

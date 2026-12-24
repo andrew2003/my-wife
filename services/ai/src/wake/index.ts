@@ -16,6 +16,7 @@ export {
 export { pickVisionModel } from "./vision-picker";
 export {
   ProviderVisionModel,
+  SMALLEST_IMAGE_LIMIT_BASE64,
   visionTarget,
   type ProviderVisionModelOptions,
 } from "./provider-vision-model";

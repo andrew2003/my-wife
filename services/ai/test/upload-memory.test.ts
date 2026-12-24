@@ -198,7 +198,8 @@ describe("memory budget shared by evidence reads and wake photos", () => {
 
   it("counts a wake photo being graded against the room of reads", async () => {
     const { app, id, reading, grading } = await setup(100, 3);
-    const first = photo(app, id, large);
+    // The largest photo that is never downscaled; a larger one is held alone (below).
+    const first = photo(app, id, base64(7 * MIB));
     await grading.running;
     // The photo takes one of the 4 places: 3 reads fit beside it and a fourth does not.
     const others = await holdReads(app, reading, 3);
@@ -264,5 +265,48 @@ describe("memory budget shared by evidence reads and wake photos", () => {
     await pause(50);
     expect((await read(app, large)).statusCode).toBe(200);
     await app.close();
+  });
+});
+
+describe("a wake photo that may have to be downscaled", () => {
+  /** Over the largest image a provider takes as it is (10 MiB of base64), so it may be decoded. */
+  const oversize = base64(8 * MIB);
+
+  it("waits while another upload is held, and is graded after it", async () => {
+    const { app, id, reading, grading } = await setup(100);
+    grading.release();
+    const held = read(app, small);
+    await reading.running;
+    const refused = await photo(app, id, oversize);
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json()).toEqual(BUSY);
+    reading.release();
+    await held;
+    expect((await photo(app, id, oversize)).statusCode).toBe(200);
+  });
+
+  it("is let in as soon as the upload before it ends", async () => {
+    const { app, id, reading, grading } = await setup();
+    grading.release();
+    const held = read(app, large);
+    await reading.running;
+    const waiting = photo(app, id, oversize);
+    await pause(100);
+    reading.release();
+    expect((await held).statusCode).toBe(200);
+    expect((await waiting).statusCode).toBe(200);
+  });
+
+  it("holds other uploads back while it is graded", async () => {
+    const { app, id, reading, grading } = await setup(100);
+    reading.release();
+    const graded = photo(app, id, oversize);
+    await grading.running;
+    const refused = await read(app, small);
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json()).toEqual(BUSY);
+    grading.release();
+    expect((await graded).statusCode).toBe(200);
+    expect((await read(app, small)).statusCode).toBe(200);
   });
 });
