@@ -186,7 +186,7 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
       0,
     ],
     [
-      "unclear up to the retry cap: our side takes no other photo",
+      "unclear up to the retry cap, then a tap on the button that replaces the photo",
       { settings: { "routine.wake_nudge_max": 2 } },
       async (t) => {
         await t.job(0);
@@ -194,6 +194,7 @@ describe("committed photo wake-up: wake_late at wake time plus grace (table)", (
         await t.graded(3, "unclear");
         await t.photo(4);
         await t.graded(5, "unclear");
+        await t.press(6);
       },
       0,
     ],
@@ -453,14 +454,14 @@ describe("no vision model or ai refuses: the button fallback", () => {
 
   afterEach(() => void vi.unstubAllGlobals());
 
-  const answers: [string, number, unknown][] = [
-    ["ai without a vision model", 201, { ok: true, data: { method: "button" } }],
-    ["ai refusing without consent", 403, { ok: false, error: { code: "ai.consent_required" } }],
+  const answers: [string, number, unknown, "refused" | null][] = [
+    ["ai without a vision model", 201, { ok: true, data: { method: "button" } }, null],
+    ["ai refusing", 403, { ok: false, error: "consent_required" }, "refused"],
   ];
 
-  it.each(answers)("%s gives no photo challenge", async (_name, status, body) => {
+  it.each(answers)("%s gives no photo challenge", async (_name, status, body, result) => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body), { status }));
     const ports = createWakePorts({ aiUrl: () => "http://ai", notifyUrl: () => "http://notify" });
-    await expect(ports.generateWakeChallenge("u1")).resolves.toBeNull();
+    await expect(ports.generateWakeChallenge("u1")).resolves.toBe(result);
   });
 });

@@ -15,7 +15,7 @@ import { pomodoroCount, resolvePomodoroSettings } from "./pomodoro";
 import { completedNaturally, type WorkSession } from "./sessions";
 import { isPastGrace } from "./checkin-lateness";
 import { wakeAskOutcome, wakeChallengeOutcome } from "./routine-week";
-import { isWakeNeutral } from "./wake";
+import { isWakeNeutral, photoChallengeOf } from "./wake";
 import type { WakeStore } from "./wake";
 import type { TimetableRow } from "./timetable-rows";
 
@@ -203,7 +203,9 @@ export function buildDayBlocks(
       const occurrenceId = `${routine.routineId}:${date}`;
       let checkinMs: number | null = null;
       const challenge =
-        routine.checkinKind === "wake_photo" ? deps.wakeStore.forDay(userId, date) : undefined;
+        routine.checkinKind === "wake_photo"
+          ? photoChallengeOf(deps.wakeStore, userId, date)
+          : undefined;
       // A wake-up without a photo challenge is answered by the I-am-up button.
       const ask =
         routine.checkinKind === "wake_photo" && !challenge

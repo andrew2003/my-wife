@@ -69,6 +69,18 @@ export interface WakeChallenge {
   refused?: "consent_required" | "key_unusable";
   /** ai takes no further photo of this challenge. */
   closed?: "unclear_limit";
+  /** The I-am-up button replaced the photo at the retry limit; it is judged in its place. */
+  buttonFallback?: boolean;
+}
+
+/** The day's photo challenge; none once the I-am-up button took its place. */
+export function photoChallengeOf(
+  store: WakeStore,
+  userId: string,
+  day: string,
+): WakeChallenge | undefined {
+  const c = store.forDay(userId, day);
+  return c?.buttonFallback ? undefined : c;
 }
 
 /** True when nothing about this morning may count, neither as on time nor as late. */
@@ -112,12 +124,17 @@ export interface WakeDeps {
   plan: PlanDeps;
   store: WakeStore;
   readSettings: (userId: string) => Promise<Record<string, unknown>>;
-  /** Null when no photo challenge applies today: nothing is sent or recorded. */
+  /**
+   * Null: there is no photo challenge, the button takes its place. `refused`: ai says the consent
+   * is missing, which is checked with `hasConsent` first.
+   */
   generateChallenge: (
     userId: string,
     now: Date,
     acceptUntil?: Date,
-  ) => Promise<GeneratedChallenge | null>;
+  ) => Promise<GeneratedChallenge | "refused" | null>;
+  /** Identity's `wake_photo` consent; throws when identity gives no clear answer. */
+  hasConsent?: (userId: string) => Promise<boolean>;
   /** notify `sendPhotoRequest` through the shared channel adapter. */
   sendPhotoRequest: (userId: string, message: MessageRef, challengeId: string) => Promise<void>;
   /** False when `sendPhotoRequest` reaches nobody: a request nobody got makes no fault. */
@@ -301,8 +318,13 @@ export async function runWakeForUser(deps: WakeDeps, userId: string, now: Date):
   // transport slack: the send time judged here is what decides.
   const openUntilMs = Math.max(acceptUntilMs, lateFromMs(wakeMs, commit.graceMinutes));
   const generated = await deps.generateChallenge(userId, now, new Date(openUntilMs + MINUTE_MS));
-  // No vision model, or ai refuses: the button takes the photo's place.
-  if (!generated) return sendText(true);
+  // ai cannot tell an identity outage from a missing consent: only identity's own "no" counts.
+  // Anything else throws, so the next run asks for the photo again.
+  if (generated === "refused" && (await deps.hasConsent?.(userId))) {
+    throw new Error("ai refused a wake challenge although the consent is given");
+  }
+  // No vision model, or no consent: the button takes the photo's place.
+  if (!generated || generated === "refused") return sendText(true);
   // Sent so late that a full window no longer ends inside the grace: our delay, not the user's.
   // A window longer than the grace never fits, so there only a send in a later minute excuses.
   const delayMinutes = Math.floor((nowMs - wakeMs) / MINUTE_MS);
@@ -354,7 +376,8 @@ async function judgeWakeChallenge(
   now: Date,
 ): Promise<void> {
   const c = deps.store.forDay(userId, day);
-  if (!c || c.judged || deps.delivers === false) return;
+  // After the fallback the button is judged instead (`runMissedCheckinsForUser`).
+  if (!c || c.judged || c.buttonFallback || deps.delivers === false) return;
   const commit = resolveCommitSettings(raw, "wake");
   const graceMinutes = c.graceMinutes ?? commit.graceMinutes;
   const wakeMs = Date.parse(c.wakeAt);
@@ -468,17 +491,57 @@ export async function receiveWakePhoto(
   return { ok: true, accepted: true, challengeKey: c.challengeKey };
 }
 
+/** True when the button may still give the user another way to check in at the retry limit. */
+function canOfferButton(deps: WakeDeps, c: WakeChallenge, graceMinutes: number): boolean {
+  if (!deps.routineStore || !deps.sendWakeMessage) return false;
+  // A morning that is neutral already needs no other way.
+  if (c.excused || c.unchecked || c.buttonFallback) return false;
+  return Date.parse(c.wakeAt) + graceMinutes * MINUTE_MS - deps.plan.now().getTime() >= MINUTE_MS;
+}
+
+/**
+ * Sends the I-am-up button in place of the photo. From then on the button is judged, with the
+ * grace of the challenge. The caller has already stored the morning as excused, so that no fault
+ * can come without a button: the excuse is lifted only once the chat took it.
+ */
+async function offerButton(deps: WakeDeps, c: WakeChallenge, graceMinutes: number): Promise<void> {
+  try {
+    const raw = await deps.readSettings(c.userId);
+    const p = zoneParts(Date.parse(c.wakeAt), zoneSetting(raw["calendar.time_zone"]));
+    const day = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+    const message = { key: "routine.wake_up", params: {} };
+    await deps.sendWakeMessage!(c.userId, { message, day, button: true });
+    deps.routineStore!.putWakeAsk(c.userId, day, {
+      wakeAt: c.wakeAt,
+      graceMinutes,
+      excused: false,
+    });
+    c.buttonFallback = true;
+    delete c.unclearExcused;
+    deps.store.put(c);
+  } catch {
+    // The excuse the caller stored stands.
+  }
+}
+
+/** A failure of ours found after the fallback also excuses the button. */
+async function excuseButton(deps: WakeDeps, c: WakeChallenge): Promise<void> {
+  if (!c.buttonFallback || !(c.excused || c.unchecked)) return;
+  const raw = await deps.readSettings(c.userId);
+  const p = zoneParts(Date.parse(c.wakeAt), zoneSetting(raw["calendar.time_zone"]));
+  const day = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+  const ask = deps.routineStore?.getWakeAsk(c.userId, day);
+  if (ask) deps.routineStore!.putWakeAsk(c.userId, day, { ...ask, excused: true });
+}
+
 /**
  * An unclear grade is never the reason for a fault, the missing accepted check-in is. It excuses a
  * photo sent in time only when the answer left less than a minute to retake, or when ai takes no
- * other photo for this challenge, which also closes it. Returns what to change and changes
- * nothing, so a redelivery after a failure counts the photo once.
+ * other photo for this challenge and no button can replace it. The last one closes the challenge.
+ * Returns what to change and changes nothing, so a redelivery after a failure counts the photo
+ * once.
  */
-async function judgeUnclear(
-  deps: WakeDeps,
-  c: WakeChallenge,
-  receivedAt: string,
-): Promise<Pick<WakeChallenge, "unclearCount" | "closed" | "unclearExcused">> {
+async function judgeUnclear(deps: WakeDeps, c: WakeChallenge, receivedAt: string) {
   const unclearCount = (c.unclearCount ?? 0) + 1;
   const raw = await deps.readSettings(c.userId);
   const grace = c.graceMinutes ?? resolveCommitSettings(raw, "wake").graceMinutes;
@@ -486,12 +549,15 @@ async function judgeUnclear(
   const cap = max.success ? max.data : SETTINGS["routine.wake_nudge_max"].default;
   const closed = unclearCount >= (cap as number);
   const leftMs = Date.parse(c.wakeAt) + grace * MINUTE_MS - deps.plan.now().getTime();
-  const excused = isWithinGrace(c.wakeAt, receivedAt, grace) && (closed || leftMs < MINUTE_MS);
-  return {
+  const inTime = isWithinGrace(c.wakeAt, receivedAt, grace);
+  const button = closed && inTime && canOfferButton(deps, c, grace);
+  const excused = inTime && !button && !c.buttonFallback && (closed || leftMs < MINUTE_MS);
+  const change: Pick<WakeChallenge, "unclearCount" | "closed" | "unclearExcused"> = {
     unclearCount,
     ...(closed ? { closed: "unclear_limit" as const } : {}),
     ...(excused ? { unclearExcused: true } : {}),
   };
+  return { change, button, grace };
 }
 
 /** The answer on a closed challenge: it never asks for another photo. */
@@ -556,6 +622,7 @@ export async function releaseWakePhoto(
   c.state = "sent";
   c.receivedAt = null;
   deps.store.put(c);
+  await excuseButton(deps, c);
   const retry = { key: "routine.wake_photo_retry", params: {} };
   await deps.sendReply(userId, c.closed ? limitReply(c) : retry);
   return { ok: true, released: true };
@@ -565,9 +632,9 @@ export type WakeRefusal = "consent_required" | "key_unusable" | "limit_reached";
 
 /**
  * ai will not check the photo; notify tells why. A refused consent or an unusable key is the
- * user's to fix: nothing is excused and the challenge waits. The retry limit of ai is our side
- * blocking another attempt: it closes the challenge and excuses a photo sent in time (MW-626 (1)),
- * taking back a fault raised before we heard of that photo.
+ * user's to fix: nothing is excused and the challenge waits. The retry limit of ai closes the
+ * challenge; for a photo sent in time the button takes over, and where it cannot the morning is
+ * excused (MW-626 (1)), taking back a fault raised before we heard of that photo.
  */
 export async function refuseWakePhoto(
   deps: WakeDeps,
@@ -578,21 +645,27 @@ export async function refuseWakePhoto(
   const c = deps.store.get(challengeId);
   if (!c || c.userId !== userId) return { ok: false, error: "not_found" };
   if (c.state === "graded") return { ok: true, recorded: false };
+  let button: number | undefined;
   if (reason !== "limit_reached") c.refused = reason;
   else {
-    if (c.receivedAt) {
+    if (c.receivedAt && !c.buttonFallback) {
       const grace = c.graceMinutes ?? (await graceOf(deps, userId));
       if (isWithinGrace(c.wakeAt, c.receivedAt, grace)) {
-        c.unclearExcused = true;
-        // Before the photo is dropped, so a report repeated after a failure retries it.
-        await withdrawLateFault(deps, c);
+        if (canOfferButton(deps, c, grace)) button = grace;
+        else {
+          c.unclearExcused = true;
+          // Before the photo is dropped, so a report repeated after a failure retries it.
+          await withdrawLateFault(deps, c);
+        }
       }
     }
     c.closed = "unclear_limit";
   }
   c.state = "sent";
   c.receivedAt = null;
+  if (button !== undefined) c.unclearExcused = true;
   deps.store.put(c);
+  if (button !== undefined) await offerButton(deps, c, button);
   return { ok: true, recorded: true };
 }
 
@@ -645,12 +718,12 @@ export async function applyPhotoGrade(
   let minutesLate: number | null = null;
   const unclear = grade === "unclear" ? await judgeUnclear(deps, c, photoAt) : undefined;
   // Reported after the fault went out. Taken back first, so a redelivered grade retries it.
-  if (c.lateFault && (grade === "pass" || unclear?.unclearExcused)) {
+  if (c.lateFault && (grade === "pass" || unclear?.change.unclearExcused)) {
     const grace = c.graceMinutes ?? (await graceOf(deps, userId));
     if (isWithinGrace(c.wakeAt, photoAt, grace)) await withdrawLateFault(deps, c);
   }
   if (unclear) {
-    Object.assign(c, unclear);
+    Object.assign(c, unclear.change);
     if (lost) c.lostPhotos = c.lostPhotos?.filter((p) => p !== lost);
     else {
       c.state = "sent";
@@ -670,7 +743,10 @@ export async function applyPhotoGrade(
       minutesLate = lateMinutesOf(c, wakeTime);
     }
   }
+  if (unclear?.button) c.unclearExcused = true;
   deps.store.put(c);
+  // Before anything that can fail: a redelivered grade is not looked at again.
+  if (unclear?.button) await offerButton(deps, c, unclear.grace);
   await deps.plan.publish(
     envelope(
       deps,
@@ -806,7 +882,7 @@ export async function viewWakeToday(
 ): Promise<WakeView | null> {
   const s = wakeSettings(await deps.readSettings(userId));
   const t = zoneParts(now.getTime(), s.zone);
-  const c = deps.store.forDay(userId, `${t.y}-${pad(t.mo)}-${pad(t.d)}`);
+  const c = photoChallengeOf(deps.store, userId, `${t.y}-${pad(t.mo)}-${pad(t.d)}`);
   if (!c) return null;
   const passed = c.state === "graded" && c.grade === "pass" && c.receivedAt;
   const minutesLate = passed ? lateMinutesOf(c, c.receivedAt as string) : null;

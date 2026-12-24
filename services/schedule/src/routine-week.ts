@@ -5,7 +5,13 @@ import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import type { RoutineDef } from "./routine-defs";
 import type { RoutineLevel, RoutineStore, WakeAsk } from "./routines";
 import type { SleepStore } from "./sleep";
-import { isWakeNeutral, isWithinGrace, type WakeChallenge, type WakeStore } from "./wake";
+import {
+  isWakeNeutral,
+  isWithinGrace,
+  photoChallengeOf,
+  type WakeChallenge,
+  type WakeStore,
+} from "./wake";
 
 const MINUTE_MS = 60_000;
 /** A night counts as over this long after bedtime; the sleep job ignores later arrivals too. */
@@ -170,7 +176,7 @@ function recordedOutcome(
   const grace = def.commit.graceMinutes * MINUTE_MS;
   const trackedMs = def.trackedSince ? Date.parse(def.trackedSince) : -Infinity;
   if (def.id === "wake") {
-    const c = facts.wakeStore.forDay(def.userId, date);
+    const c = photoChallengeOf(facts.wakeStore, def.userId, date);
     if (!c) return buttonOutcome(facts, def, raw, date, trackedMs, nowMs);
     // A challenge keeps the grace in force when it was sent; the card may have changed since.
     const graceMinutes = c.graceMinutes ?? def.commit.graceMinutes;
