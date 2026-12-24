@@ -1518,7 +1518,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const def = defs.find((d) => d.id === id);
     if (!def) return fail(reply, 404, "schedule.routine_not_found");
     const { name, time, leadMinutes, commit } = body.data;
-    if (def.id === "wake" && commit?.method === "web_activity") {
+    // Only bedtime is proven by web activity (spec 22 section 1); a stored value is left as is.
+    if (def.id !== "sleep" && commit?.method === "web_activity") {
       return fail(reply, 400, "schedule.method_not_allowed");
     }
     // Checked before anything is changed: switching a committed wake-up to the photo method.

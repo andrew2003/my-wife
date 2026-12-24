@@ -92,7 +92,10 @@ function wakeInstant(raw: Record<string, unknown>, date: string): number {
   return zonedInstant(y, mo, d, h, m, zoneSetting(raw["calendar.time_zone"]));
 }
 
-/** Marks a day's window as seen open at `commit`; a moved window end is a new window. */
+/**
+ * Marks a day's window as seen open at `commit` with the button method; a moved window end is a
+ * new window.
+ */
 const openId = (
   userId: string,
   routine: ReturnType<typeof buildStarterRoutines>[number],
@@ -126,8 +129,8 @@ async function emitMissedIfDue(
   const endMs = zonedInstant(day.y, day.mo, day.d, th, tm, zone);
   const deadlineMs = endMs + c.graceMinutes * MINUTE_MS;
   if (committedAfter(raw, routine.id, deadlineMs)) return;
-  // A ticking service blames only a window it saw open at `commit`: raising a routine after the
-  // window, on the screen or in the settings, asks nothing of that day.
+  // A ticking service blames only a window it saw open at `commit` with the button method:
+  // raising a routine or switching its method after the window asks nothing of that day.
   if (deps.checkinsHeldSince && !deps.store.hasReminded(userId, openId(userId, routine, date)))
     return;
   const checkin = deps.store.getCheckin(userId, routine.id, date);
@@ -297,7 +300,12 @@ export async function runMissedCheckinsForUser(
       // Yesterday is scanned only if the routine was seen at commit that day, so raising a routine
       // to commit today does not blame the days before.
       if (day !== today && !deps.store.hasReminded(userId, seenId(r.id, day))) continue;
-      if (day === today && r.window && effectiveLevel(deps.store, userId, r, now) === "commit") {
+      if (
+        day === today &&
+        r.window &&
+        effectiveLevel(deps.store, userId, r, now) === "commit" &&
+        resolveCommitSettings(raw, r.id).method === "button"
+      ) {
         const zone = zoneSetting(raw["calendar.time_zone"]);
         const [h, m] = r.window.to.split(":").map(Number) as [number, number];
         if (now.getTime() < zonedInstant(day.y, day.mo, day.d, h, m, zone)) {
