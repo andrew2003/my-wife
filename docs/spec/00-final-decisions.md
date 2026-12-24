@@ -110,7 +110,7 @@ Use these English terms in identifiers, contracts and documentation.
 - Only hard signals add fault points. Soft signals only nudge.
 - Camera monitoring requires a computer. Phones use the checklist, the countdown and chat.
 - Routines are a separate layer with four levels; by default no camera and no penalty. Any routine can be raised to `commit` with its own check-in method, grace period and fault weight. Raising applies at once; lowering from `commit` applies from the next week.
-- Waking up is proven by a photo sent in chat with a random challenge, graded by a vision model. That photo passes through the chat channel and the LLM provider, so it needs its own consent; it is deleted after grading, or when its fault is final if it failed.
+- Waking up is proven by a photo sent in chat with a random challenge, graded by a vision model. That photo passes through the chat channel and the LLM provider, so it needs its own consent; it is deleted after grading; a failed one is deleted when its fault is final, and no later than the time the privacy notice states (24 hours by default).
 
 ## Messaging
 

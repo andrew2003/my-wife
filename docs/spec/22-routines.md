@@ -59,7 +59,7 @@ Optional anti-resleep: a second check-in after `routine.wake_second_check_minute
 2. **Send:** the user takes a photo inside Telegram or Discord and sends it within `routine.wake_photo_window_minutes`.
 3. **Grade:** a vision model checks for a person, open eyes, out of bed and the challenge. Result `pass`, `fail` or `unclear`. `unclear` requests another photo and is never a failure. The grade is a proposal only; the time the accepted photo was sent is the hard fact.
 4. **Record:** wake time = the send time of the passing photo. Reply, for example, "Recorded wake at 6:02, on time" or "14 minutes late". At `commit`, being later than the grace period opens a fault the user can answer with a reason and evidence (`12-rules.md`).
-5. **Privacy:** this photo travels through the chat channel and the LLM provider, so it needs separate consent (`wake_photo`). The server stores only the result and deletes the image after grading; a `fail` photo is kept until the fault it belongs to is final, then deleted.
+5. **Privacy:** this photo travels through the chat channel and the LLM provider, so it needs separate consent (`wake_photo`). The server stores only the result and deletes the image after grading; a `fail` photo is kept until the fault it belongs to is final, but no longer than the time the privacy notice states (default 24 hours), then deleted.
 6. **No vision model:** the user enters only the API key; the vision role model is chosen by code from the provider's list (`30-ai.md`). Without a vision-capable model the flow falls back to a button plus a quick question.
 7. The same photo-in-chat mechanism serves other check-ins: offline tasks, meals, exercise.
 
@@ -80,7 +80,7 @@ Consumed: `ai.photo_graded`, `notify.reply_received` (check-in buttons), `specia
 1. Given a routine at `remind`, When the time arrives, Then a message is sent and no check-in or fault exists.
 2. Given `wake` at `commit` and an accepted photo 14 minutes after wake time with grace 15 minutes, Then the wake is recorded 14 minutes late and no fault is emitted; at 16 minutes a `routine.late_detected` is emitted and a fault opens in `pending_reason`.
 3. Given a grade `unclear`, Then another photo is requested and nothing is recorded as failed.
-4. Given a passing photo, Then the image is deleted after grading and only the result remains; a failing photo is deleted when its fault is final.
+4. Given a passing photo, Then the image is deleted after grading and only the result remains; a failing photo is deleted when its fault is final or when the stated retention time ends, whichever comes first.
 5. Given activity on the web after bedtime, Then one reminder and the `late_night` soft label, with no fault.
 6. Given a week with more routine hours than available, Then the plan shows "overloaded" at planning time.
 7. Given the user lowers a routine from `commit`, Then the change takes effect from the next week.
