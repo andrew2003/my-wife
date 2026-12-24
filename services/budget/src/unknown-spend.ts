@@ -11,6 +11,7 @@ import { cashDeadlineHoursFromSettings } from "./bank-event-wiring";
 import { isForeignCardReceipt } from "./foreign-card";
 import { createDeadlineAllocation } from "./deadline-allocation";
 import { heldReceiptOf } from "./held-receipts";
+import { questionDeadlineFromSettings } from "./quiet-deadline";
 import { reversedVnd } from "./reversals";
 import { isInternalTransferPair, parseInternalTransferMemo } from "./refunds";
 import { matchWindowFromSettings } from "./refund-wiring";
@@ -419,7 +420,8 @@ export function unclassifiedCategory(
 
 /**
  * Books every open unknown-spend anomaly of the user whose answer deadline (`expiresAt`, set from
- * `budget.unknown_deadline_hours` when it was opened) has passed, into the first `want` category
+ * `budget.unknown_deadline_hours` when it was opened, later if quiet hours would hide the
+ * question) has passed, into the first `want` category
  * with room. Time is a parameter. It resolves the anomaly like an answer would (audit record, then
  * `txn.recorded` and `anomaly.resolved` with resolution `deadline:category:<id>`, which tells the
  * user); a failed publish is retried by the next run. With no `want` category the visible
@@ -735,7 +737,12 @@ export function createUnknownSpendHandlers(deps: UnknownSpendDeps) {
         receiptId,
         cycleId: ended?.cycle.id ?? record.cycle.id,
         questionId: `q-${id}`,
-        expiresAt: new Date(at.getTime() + hours * HOUR_MS).toISOString(),
+        expiresAt: questionDeadlineFromSettings(
+          settings,
+          at,
+          new Date(at.getTime() + hours * HOUR_MS),
+          hours,
+        ),
         receipt,
         state: "open",
         resolvedCategoryId: null,
