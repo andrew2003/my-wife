@@ -73,7 +73,13 @@ describe("a minimum urgent gap above the default", () => {
     })();
     await consumeNotifyEvents(
       messages,
-      { onAsk: vi.fn(), onAnomalyResolved: vi.fn(), onScheduleNotice: vi.fn(), onUserUpdated },
+      {
+        onAsk: vi.fn(),
+        onAnomalyResolved: vi.fn(),
+        onScheduleNotice: vi.fn(),
+        onUserUpdated,
+        onPenaltyIssued: vi.fn(),
+      },
       { warn: vi.fn(), error: vi.fn() },
     );
     expect(onUserUpdated).toHaveBeenCalledOnce();

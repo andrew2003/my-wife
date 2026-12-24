@@ -15,6 +15,6 @@ Under ADR 0032 each owning service pushes its complete set to `PUT /action-items
 
 ## Consequences
 
-- An item that opens between two reads and two digests is stored only at the next of them. Its `openedAt` is then that time, unless the fact carries its own time (a fault does, a penalty and a question do not).
+- An item that opens between two reads and two digests is stored only at the next of them. Its `openedAt` is then that time, unless the fact carries its own time (a fault does, a penalty and a question do not). Since #1549 the opened time of a penalty comes from its `penalty.issued` event.
 - A digest sent after a collection that failed or took too long reflects the last stored set.
 - The demo dev runner does not collect; it keeps its seeded list.

@@ -384,6 +384,9 @@ export async function startAll(config: AppConfig, opts: RunnerOptions = {}): Pro
       case "user.updated":
         jobs.push(to("notify", () => notifyApp?.onUserUpdated(event)));
         break;
+      case "penalty.issued":
+        jobs.push(to("notify", () => notifyApp?.onPenaltyIssued(event)));
+        break;
     }
     if (event.type.startsWith("session.")) {
       jobs.push(to("monitor", () => monitorApp?.onScheduleSession(event)));

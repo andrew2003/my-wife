@@ -10,6 +10,8 @@ import {
   ListPenaltiesResponseSchema,
   SETTINGS,
   type ActionItemReport,
+  type EventEnvelope,
+  type EventPayload,
   type ServiceName,
 } from "@my-wife/contracts";
 import type { QuestionStore, StoredQuestion } from "../questions/question-service";
@@ -96,26 +98,68 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
   const timeZone = async (userId: string) =>
     (await deps.timeZoneOf(userId)) ?? SETTINGS["calendar.time_zone"].default;
 
+  const dayFormat = async (userId: string) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: await timeZone(userId) });
+
+  const penaltyItem = (
+    p: { id: string; amountVnd: number; dueDate: string | null },
+    day: Intl.DateTimeFormat,
+  ): ActionItemReport => ({
+    kind: "penalty_due",
+    ownerService: "rules",
+    ref: p.id,
+    title: p.dueDate
+      ? {
+          key: "rules.action.penalty_due",
+          params: { amountVnd: p.amountVnd, dueDate: day.format(new Date(p.dueDate)) },
+        }
+      : { key: "rules.action.penalty_due_undated", params: { amountVnd: p.amountVnd } },
+    dueAt: p.dueDate,
+    link: "/penalties",
+  });
+
   async function penaltyItems(userId: string): Promise<ActionItemReport[]> {
     const body = ListPenaltiesResponseSchema.parse(await read(userId, "/penalties"));
     if (!body.ok) throw new Error(body.error.code);
     const due = body.data.penalties.filter((p) => p.status === "due");
     if (due.length === 0) return [];
-    const zone = await timeZone(userId);
-    const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
-    return due.map((p): ActionItemReport => ({
-      kind: "penalty_due",
-      ownerService: "rules",
-      ref: p.id,
-      title: p.dueDate
-        ? {
-            key: "rules.action.penalty_due",
-            params: { amountVnd: p.amountVnd, dueDate: day.format(new Date(p.dueDate)) },
-          }
-        : { key: "rules.action.penalty_due_undated", params: { amountVnd: p.amountVnd } },
-      dueAt: p.dueDate,
-      link: "/penalties",
-    }));
+    const day = await dayFormat(userId);
+    return due.map((p) => penaltyItem(p, day));
+  }
+
+  /**
+   * The ledger entry does not say since when it is due; the `penalty.issued` event does. It
+   * is stored as the item's opened time, and collections keep it. The earliest time wins: the same
+   * payment may be asked for again, and a collection may have listed the penalty before its event.
+   * Throws when the item cannot be stored, so the event is delivered again.
+   */
+  async function penaltyIssued(event: EventEnvelope): Promise<void> {
+    const { userId } = event;
+    if (event.type !== "penalty.issued" || !userId) return;
+    const { penaltyId, amountVnd, dueDate } = event.payload as EventPayload<"penalty.issued">;
+    let failure: { err: unknown } | undefined;
+    await serialized(userId, async () => {
+      try {
+        const open = (await deps.actionItems.list(userId)).find(
+          (i) => i.kind === "penalty_due" && i.ref === penaltyId,
+        );
+        const openedAt =
+          open && Date.parse(open.openedAt) < Date.parse(event.occurredAt)
+            ? open.openedAt
+            : event.occurredAt;
+        const item = penaltyItem({ id: penaltyId, amountVnd, dueDate }, await dayFormat(userId));
+        await deps.actionItems.sync(
+          userId,
+          "rules",
+          [{ ...item, openedAt }],
+          (other) => other.kind === "penalty_due" && other.ref === penaltyId,
+        );
+      } catch (err) {
+        // Kept out of the queue, which later jobs of the user wait on.
+        failure = { err };
+      }
+    });
+    if (failure) throw failure.err;
   }
 
   async function faultItems(userId: string): Promise<ActionItemReport[]> {
@@ -266,6 +310,7 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
   };
 
   return {
+    penaltyIssued,
     /** Brings every collected kind of the user up to date; never throws. */
     refresh,
     /** Only the questions, for the moment one reaches the chat; never throws. */
