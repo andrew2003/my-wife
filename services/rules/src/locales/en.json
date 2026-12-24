@@ -4,6 +4,8 @@
   "rules.evidence_no_datetime": "The date and time of this file cannot be read, so it cannot be used as evidence.",
   "rules.evidence_kind_not_accepted": "This kind of evidence is not accepted for this fault.",
   "rules.evidence_storage_unavailable": "Evidence cannot be stored right now. Try again later.",
+  "rules.evidence_read_timeout": "Reading the files took too long, so nothing was saved. Try again, attach fewer files, or send the reason without files.",
+  "rules.evidence_too_many_files": "There are too many files for one answer. Attach fewer and add the rest afterwards.",
   "rules.reason_required": "Write a reason before sending.",
   "rules.evidence_missing": "Attach at least one file for the chosen kind of evidence.",
   "rules.fault_final": "This fault is final and takes no more reasons or evidence.",

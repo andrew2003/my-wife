@@ -19,6 +19,20 @@ import type { Awaitable } from "./keyed-queue";
 const DAY_MS = 24 * 3_600_000;
 const MB = 1024 * 1024;
 
+/** The web proxy drops a request with no answer after this long (Next `proxyTimeout`). */
+export const WEB_PROXY_TIMEOUT_MS = 30_000;
+/**
+ * Default time for one answer to have its files read, counted from the start of the request. It is
+ * above the time `ai` waits for the provider; the rest of the proxy's time is for storing and
+ * replying.
+ */
+export const EVIDENCE_READ_BUDGET_MS = 26_000;
+/**
+ * Default number of files one answer may carry. All are read at once, so none waits for another
+ * and the number does not change the time an answer takes; each one is held in memory.
+ */
+export const EVIDENCE_MAX_FILES = 4;
+
 /** Evidence settings of one user (admin scope); defaults come from the registry. */
 export type EvidenceSettings = {
   /** `evidence.max_file_mb` */
@@ -237,7 +251,12 @@ export type ExtractedEvidence = {
 };
 
 /** Whose file it is and what it should prove; the reader needs both to read it. */
-export type EvidenceContext = { userId: string; faultType: FaultType };
+export type EvidenceContext = {
+  userId: string;
+  faultType: FaultType;
+  /** Aborted when the time for reading is over; the answer of the read is then not used. */
+  signal?: AbortSignal;
+};
 
 export type EvidenceReader = (
   file: EvidenceFileInput,
@@ -250,7 +269,9 @@ export type EvidenceError =
   | "rules.evidence_no_datetime"
   | "rules.evidence_kind_not_accepted"
   | "rules.evidence_missing"
-  | "rules.evidence_storage_unavailable";
+  | "rules.evidence_storage_unavailable"
+  | "rules.evidence_read_timeout"
+  | "rules.evidence_too_many_files";
 
 const MAGIC: readonly { mime: string; prefix: readonly number[] }[] = [
   { mime: "image/jpeg", prefix: [0xff, 0xd8, 0xff] },
@@ -282,6 +303,27 @@ export function acceptedTime(
     if (Number.isNaN(end.getTime()) || end.getTime() < start.getTime()) return null;
   }
   return { start, end };
+}
+
+// ---- reading within the time limit ----
+
+/** A signal aborted `ms` from now; `stop` releases the timer once reading is done. */
+function startDeadline(ms: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return { signal: controller.signal, stop: () => clearTimeout(timer) };
+}
+
+/** `work`, or null as soon as `signal` aborts, also when the work ignores the signal. */
+function unlessAborted<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T | null> {
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve(null);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
 
 // ---- sealing ----
@@ -353,6 +395,10 @@ export type EvidenceServiceDeps = {
   /** 32-byte key; without it nothing is stored (never in the clear). */
   sealKey?: Buffer;
   readSettings?: (userId: string) => Promise<EvidenceSettings>;
+  /** Time to read the files of one answer; `EVIDENCE_READ_BUDGET_MS` when absent. */
+  readBudgetMs?: number;
+  /** Files one answer may carry; `EVIDENCE_MAX_FILES` when absent. */
+  maxFiles?: number;
   /** Fault scoring settings in force when the fault happened; registry defaults when absent. */
   readFaultSettings?: (userId: string, at: Date) => Promise<FaultSettings>;
   /** The time span of the fault; defaults to `faultSpan`. */
@@ -379,6 +425,14 @@ export type SubmitInput = {
   typed?: { reasonText: string; evidenceKind: EvidenceKind | null };
 };
 
+/** What checking one read file gave: the facts to store, or why it is refused. */
+type Checked =
+  | {
+      ok: true;
+      facts: Pick<EvidenceRecord, "kind" | "startAt" | "endAt" | "contentMatches" | "mimeType">;
+    }
+  | { ok: false; error: EvidenceError };
+
 export type SubmitResult = FaultActionResult | { ok: false; error: EvidenceError };
 
 export function createEvidenceService(deps: EvidenceServiceDeps) {
@@ -394,6 +448,36 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         r.faultId === faultId && (r.action === "fault.final" || r.action === "fault.waived_system"),
     );
     return a ? Date.parse(a.at) : null;
+  }
+
+  /** Reads one file; a file not read in time is refused like one that cannot be read. */
+  async function readFile(
+    f: EvidenceFileInput,
+    context: EvidenceContext & { signal: AbortSignal },
+    chosen: EvidenceKind | null,
+  ): Promise<Checked> {
+    const reader = deps.reader;
+    const read = reader ? await unlessAborted(() => reader(f, context), context.signal) : null;
+    const time = acceptedTime(read);
+    // Out of time says nothing about the file: the user is told to try again.
+    if (!read && context.signal.aborted) return { ok: false, error: "rules.evidence_read_timeout" };
+    if (!read || !time) return { ok: false, error: "rules.evidence_no_datetime" };
+    if (
+      !ACCEPTED_EVIDENCE_KINDS[context.faultType].includes(read.kind) ||
+      (chosen !== null && read.kind !== chosen)
+    ) {
+      return { ok: false, error: "rules.evidence_kind_not_accepted" };
+    }
+    return {
+      ok: true,
+      facts: {
+        kind: read.kind,
+        startAt: time.start.toISOString(),
+        endAt: time.end ? time.end.toISOString() : null,
+        contentMatches: read.contentMatches,
+        mimeType: f.mimeType,
+      },
+    };
   }
 
   /**
@@ -441,8 +525,9 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
   return {
     /**
      * The reason and the evidence of one action. Every file is checked first; one refused file
-     * refuses the action and the fault does not change state. Valid files are sealed and stored
-     * only when the fault accepted the answer.
+     * refuses the action and the fault does not change state. The files are read all at once within
+     * one time limit, so the answer comes while the caller still waits for it. Valid files are
+     * sealed and stored only when the fault accepted the answer.
      */
     async submit(
       userId: string,
@@ -460,34 +545,36 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         }
         if (input.files.length === 0) return { ok: false, error: "rules.evidence_missing" };
       }
-      const settings = await readSettings(userId);
-      const prepared: Omit<EvidenceRecord, "sealed" | "userId" | "faultId" | "uploadedAt">[] = [];
-      const clear: Buffer[] = [];
-      for (const f of input.files) {
-        if (!isAllowedFormat(f)) return { ok: false, error: "rules.evidence_bad_format" };
-        if (f.bytes.length > settings.maxFileMb * MB) {
-          return { ok: false, error: "rules.evidence_too_large" };
+      if (input.files.length > (deps.maxFiles ?? EVIDENCE_MAX_FILES)) {
+        return { ok: false, error: "rules.evidence_too_many_files" };
+      }
+      // Started here, so that everything the request does before the files are read counts.
+      const deadline = startDeadline(deps.readBudgetMs ?? EVIDENCE_READ_BUDGET_MS);
+      let checked: Checked[];
+      try {
+        const settings = await readSettings(userId);
+        // Every file is checked before the first one is sent to be read.
+        for (const f of input.files) {
+          if (!isAllowedFormat(f)) return { ok: false, error: "rules.evidence_bad_format" };
+          if (f.bytes.length > settings.maxFileMb * MB) {
+            return { ok: false, error: "rules.evidence_too_large" };
+          }
         }
         // A file that could not be stored is not sent anywhere.
-        if (!deps.sealKey) return { ok: false, error: "rules.evidence_storage_unavailable" };
-        const read = deps.reader ? await deps.reader(f, { userId, faultType: fault.type }) : null;
-        const time = acceptedTime(read);
-        if (!read || !time) return { ok: false, error: "rules.evidence_no_datetime" };
-        if (
-          !ACCEPTED_EVIDENCE_KINDS[fault.type].includes(read.kind) ||
-          (chosen !== null && read.kind !== chosen)
-        ) {
-          return { ok: false, error: "rules.evidence_kind_not_accepted" };
+        if (input.files.length > 0 && !deps.sealKey) {
+          return { ok: false, error: "rules.evidence_storage_unavailable" };
         }
-        prepared.push({
-          id: newId(),
-          kind: read.kind,
-          startAt: time.start.toISOString(),
-          endAt: time.end ? time.end.toISOString() : null,
-          contentMatches: read.contentMatches,
-          mimeType: f.mimeType,
-        });
-        clear.push(f.bytes);
+        const context = { userId, faultType: fault.type, signal: deadline.signal };
+        checked = await Promise.all(input.files.map((f) => readFile(f, context, chosen)));
+      } finally {
+        deadline.stop();
+      }
+      const prepared: Omit<EvidenceRecord, "sealed" | "userId" | "faultId" | "uploadedAt">[] = [];
+      const clear: Buffer[] = [];
+      for (const [i, result] of checked.entries()) {
+        if (!result.ok) return { ok: false, error: result.error };
+        prepared.push({ id: newId(), ...result.facts });
+        clear.push(input.files[i]!.bytes);
       }
       const records: EvidenceRecord[] = prepared.map((p, i) => ({
         ...p,

@@ -82,6 +82,10 @@ export const AnswerFaultErrorCodeSchema = z.enum([
   "rules.evidence_too_large",
   "rules.evidence_no_datetime",
   "rules.evidence_storage_unavailable",
+  /** Reading did not finish in time; nothing was stored and the same files may be sent again. */
+  "rules.evidence_read_timeout",
+  /** More files than one answer may carry; nothing was read or stored. */
+  "rules.evidence_too_many_files",
 ]);
 export const AnswerFaultResponseSchema = okOrError(z.object({ fault: FaultEntrySchema }));
 

@@ -4,6 +4,8 @@
   "rules.evidence_no_datetime": "Không đọc được ngày giờ của tệp này nên không dùng được làm minh chứng.",
   "rules.evidence_kind_not_accepted": "Loại minh chứng này không được chấp nhận cho lỗi này.",
   "rules.evidence_storage_unavailable": "Hiện chưa thể lưu minh chứng. Hãy thử lại sau.",
+  "rules.evidence_read_timeout": "Đọc tệp mất quá lâu nên chưa lưu gì. Hãy thử lại, đính kèm ít tệp hơn, hoặc gửi lý do không kèm tệp.",
+  "rules.evidence_too_many_files": "Một lần gửi quá nhiều tệp. Hãy đính kèm ít hơn rồi bổ sung phần còn lại sau.",
   "rules.reason_required": "Hãy nhập lý do trước khi gửi.",
   "rules.evidence_missing": "Hãy đính kèm ít nhất một tệp cho loại minh chứng đã chọn.",
   "rules.fault_final": "Lỗi này đã chốt, không nhận thêm lý do hay minh chứng.",
