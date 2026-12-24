@@ -486,7 +486,8 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
               continue;
             }
             const heldAlone = request.imageBase64.length > AI_HELD_ALONE_FROM_BASE64;
-            if (status === 503 && code === "busy" && heldAlone) throw new AiPhotoTooLargeError(true);
+            if (status === 503 && code === "busy" && heldAlone)
+              throw new AiPhotoTooLargeError(true);
             if (status === 410 && code === "expired") throw new AiExpiredError();
             if (status === 413 && code === "photo_too_large") throw new AiPhotoTooLargeError();
             const reason = refusalOf(error);

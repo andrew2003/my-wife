@@ -205,14 +205,16 @@ describe("a downscale that the photo itself can make fail", () => {
 describe("memory of a downscale while other uploads are held", () => {
   it("collects the finished uploads before the decode", async () => {
     const steps: string[] = [];
-    const { send } = await setup("pass", async () =>
-      Object.assign(
-        (...args: Parameters<typeof sharp>) => {
-          steps.push("decode");
-          return sharp(...args);
-        },
-        { cache: sharp.cache, concurrency: sharp.concurrency },
-      ) as typeof sharp,
+    const { send } = await setup(
+      "pass",
+      async () =>
+        Object.assign(
+          (...args: Parameters<typeof sharp>) => {
+            steps.push("decode");
+            return sharp(...args);
+          },
+          { cache: sharp.cache, concurrency: sharp.concurrency },
+        ) as typeof sharp,
     );
     const image = padded(await flat(3000, 2000).jpeg().toBuffer());
     vi.stubGlobal("gc", () => steps.push("collect"));
