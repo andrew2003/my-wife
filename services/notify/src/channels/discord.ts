@@ -3,6 +3,7 @@ import type { InboundReply, Question, SendResult } from "@my-wife/contracts";
 import type { MenuChannel } from "../commands/menu";
 import { renderMessage } from "../i18n";
 import { discordSentAt } from "./channel-time";
+import { readPhoto } from "./photo-download";
 
 export interface DiscordChannelOptions {
   /** Discord origin; the emulated server in tests, `https://discord.com` otherwise. */
@@ -236,7 +237,7 @@ export function createDiscordChannel(opts: DiscordChannelOptions): MenuChannel {
       if (!attachmentAllowed(reply.fileRef)) throw new Error("attachment host is not allowed");
       const res = await fetchWithPolicy(reply.fileRef, { redirect: "error" }, { idempotent: true });
       if (!res.ok) throw new Error(`discord attachment download failed with HTTP ${res.status}`);
-      return new Uint8Array(await res.arrayBuffer());
+      return readPhoto(res);
     },
     async link(userToken, raw: DiscordJson) {
       const code =

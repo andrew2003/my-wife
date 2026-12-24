@@ -32,7 +32,7 @@ export type GradeNext = "done" | "retake" | "button_check_in";
 export interface AiWakePort {
   gradePhoto(
     userId: string,
-    request: { challengeId: string; challengeKey: string; imageBase64: string },
+    request: { challengeId: string; challengeKey: string; imageBase64: string; sentAt?: string },
   ): Promise<void | GradeNext>;
 }
 
@@ -56,6 +56,13 @@ export class AiRefusedError extends Error {
 export class AiExpiredError extends Error {
   constructor() {
     super("ai no longer takes a photo of this challenge");
+  }
+}
+
+/** The photo file is larger than ai, or the user's model, takes: the same file fails again. */
+export class AiPhotoTooLargeError extends Error {
+  constructor() {
+    super("the photo is too large to grade");
   }
 }
 
@@ -83,6 +90,14 @@ const REFUSAL_MESSAGES: Record<AiRefusal, MessageRef> = {
   already_graded: { key: "routine.wake_photo_already_checked", params: {} },
 };
 
+const TOO_LARGE_MESSAGE: MessageRef = { key: "routine.wake_photo_too_large", params: {} };
+
+/**
+ * Waits before asking a busy ai again (transport, not a setting). Short, because the chat's webhook
+ * is waiting: with ai's own wait for room, both fit well inside a minute.
+ */
+const BUSY_RETRY_MS = [2_000, 5_000];
+
 /** Waits between the attempts to tell schedule about a photo (transport, not a setting). */
 const REPORT_RETRY_MS = [5_000, 30_000, 120_000, 600_000];
 
@@ -104,7 +119,10 @@ interface PendingReport {
  * does not know of a lost or refused one: a late report would act on whatever photo schedule holds
  * by then.
  *
- * The photo is released only when our side lost it. When ai refuses it for a reason of the user,
+ * An oversize photo is released like a lost one, but the returned message says that the same file
+ * will fail again.
+ *
+ * Otherwise the photo is released only when our side lost it. When ai refuses it for a reason of the user,
  * schedule is told it was refused and the returned message says why. An error means the photo did not get through; unless it is a
  * `UserToldError`, the caller asks the user to send it again.
  */
@@ -200,6 +218,12 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
       throw outcome === "told" ? new UserToldError(error) : error;
     }
     if (!verdict?.accepted) return;
+    // Released as a lost photo is, whatever becomes of the report: a resend of this file is no use.
+    const tooLarge = async () => {
+      await report(challengeId, lost);
+      return TOO_LARGE_MESSAGE;
+    };
+    if (photo.tooLarge) return tooLarge();
     // The download failed: our side lost the proof, so the user is asked to send it again.
     if (photo.bytes.length === 0) {
       const outcome = await report(challengeId, lost);
@@ -214,6 +238,8 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
         challengeId,
         challengeKey: verdict.challengeKey,
         imageBase64: Buffer.from(photo.bytes).toString("base64"),
+        // A photo processed after the window is still graded when it was sent inside it.
+        sentAt,
       });
     } catch (error) {
       // Not a failure of ours: releasing it would excuse the morning.
@@ -228,6 +254,7 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
         await report(challengeId, { ...lost, refusal: "limit_reached" });
         return { key: "routine.wake_photo_expired", params: {} };
       }
+      if (error instanceof AiPhotoTooLargeError) return tooLarge();
       const outcome = await report(challengeId, lost);
       throw outcome === "told" || outcome === "unchanged" ? new UserToldError(error) : error;
     }
@@ -324,19 +351,27 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
     ai: {
       gradePhoto: async (userId, request) => {
         const url = `${urls.ai}/wake/challenges/${request.challengeId}/photo`;
-        try {
-          const json = (await postJson(
-            url,
-            userId,
-            { imageBase64: request.imageBase64 },
-            { timeoutMs: AI_GRADE_WAIT_MS },
-          )) as { data?: { next?: GradeNext } };
-          return json.data?.next;
-        } catch (error) {
-          if (!(error instanceof RequestError)) throw error;
-          if (error.status === 410 && error.code === "expired") throw new AiExpiredError();
-          const reason = refusalOf(error);
-          throw reason ? new AiRefusedError(reason) : error;
+        const body = { imageBase64: request.imageBase64, sentAt: request.sentAt };
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const json = (await postJson(url, userId, body, { timeoutMs: AI_GRADE_WAIT_MS })) as {
+              data?: { next?: GradeNext };
+            };
+            return json.data?.next;
+          } catch (error) {
+            if (!(error instanceof RequestError)) throw error;
+            const { status, code } = error;
+            // ai refused the upload before reading it, so asking again cannot grade it twice.
+            const wait = BUSY_RETRY_MS[attempt];
+            if (status === 503 && code === "busy" && wait !== undefined) {
+              await new Promise((resolve) => setTimeout(resolve, wait));
+              continue;
+            }
+            if (status === 410 && code === "expired") throw new AiExpiredError();
+            if (status === 413 && code === "photo_too_large") throw new AiPhotoTooLargeError();
+            const reason = refusalOf(error);
+            throw reason ? new AiRefusedError(reason) : error;
+          }
         }
       },
     },

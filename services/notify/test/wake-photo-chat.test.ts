@@ -4,7 +4,8 @@ import { loadConfig } from "@my-wife/config";
 import type { MessageRef } from "@my-wife/contracts";
 import { SimClock } from "@my-wife/test-kit";
 import { createApp } from "../src/app";
-import { InMemoryChannelLinkStore } from "../src/channels/channel-service";
+import { InMemoryChannelLinkStore, type PhotoHandoff } from "../src/channels/channel-service";
+import { MAX_PHOTO_BYTES } from "../src/channels/photo-download";
 import { createTelegramBotService, InMemoryBotStore } from "../src/channels/telegram-bots";
 import { InMemoryInbox } from "../src/dispatch/dispatcher";
 import { renderMessage } from "../src/i18n";
@@ -18,6 +19,7 @@ let telegram: WebhookTelegramFake;
 let app: ReturnType<typeof createApp>;
 let outcome: () => Promise<MessageRef | undefined>;
 let lookup: () => Promise<string | null>;
+let handed: PhotoHandoff[];
 
 beforeEach(async () => {
   const clock = new SimClock("2026-11-23T23:00:00.000Z");
@@ -25,6 +27,7 @@ beforeEach(async () => {
   await telegram.start();
   outcome = async () => undefined;
   lookup = async () => CID;
+  handed = [];
   app = createApp(loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" }), {
     telegramBots: createTelegramBotService({
       links: new InMemoryChannelLinkStore(),
@@ -39,7 +42,10 @@ beforeEach(async () => {
     userLocale: async () => "vi",
     now: () => clock.now(),
     openWakeChallenge: () => lookup(),
-    wakePhotos: () => outcome(),
+    wakePhotos: (photo) => {
+      handed.push({ ...photo, bytes: photo.bytes.slice() });
+      return outcome();
+    },
   });
 });
 afterEach(async () => {
@@ -65,14 +71,14 @@ async function webhook() {
   });
 }
 
-async function sendPhoto() {
+async function sendPhoto(bytes = new Uint8Array([1, 2, 3])) {
   await post("/channels/telegram", { botToken: telegram.token, botUsername: "fake_bot" });
   telegram.injectText(CHAT, "/start");
   await webhook();
   const code = /\b\d{6}\b/.exec(telegram.lastBotMessage(CHAT)!.text)![0];
   await post("/channels/telegram/confirm", { code });
   const before = telegram.botMessages(CHAT).length;
-  telegram.injectPhoto(CHAT, new Uint8Array([1, 2, 3]));
+  telegram.injectPhoto(CHAT, bytes);
   expect((await webhook()).statusCode).toBe(200);
   return telegram
     .botMessages(CHAT)
@@ -106,5 +112,10 @@ describe("a wake photo that does not get through", () => {
   it("says why the photo was refused", async () => {
     outcome = async () => ({ key: "routine.wake_photo_limit", params: {} });
     expect(await sendPhoto()).toEqual([vi("routine.wake_photo_limit")]);
+  });
+
+  it("hands over a photo above the download cap without its bytes, marked too large", async () => {
+    await sendPhoto(new Uint8Array(MAX_PHOTO_BYTES + 1));
+    expect(handed).toMatchObject([{ tooLarge: true, bytes: new Uint8Array() }]);
   });
 });

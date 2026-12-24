@@ -34,6 +34,7 @@ import type { PhotoHandoff } from "./channels/channel-service";
 import { topicOf } from "./topic";
 import { answeredFacts } from "./questions/answered";
 import { optionLabel, renderMessage } from "./i18n";
+import { PhotoTooLargeError } from "./channels/photo-download";
 import { wakeButton, wakeButtonDay } from "./wake/wake-button";
 import { UserToldError } from "./wake/wake-photo";
 import type { ActionItemService } from "./action-items/action-item-service";
@@ -624,10 +625,16 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       try {
         const challengeId = reply.challengeId ?? (await deps.openWakeChallenge?.(userId));
         if (!challengeId) return;
+        let tooLarge = false;
+        // Empty when the download failed: schedule must still learn that a photo was sent.
+        const bytes = await channel.receivePhoto(reply).catch((error: unknown) => {
+          tooLarge = error instanceof PhotoTooLargeError;
+          return new Uint8Array();
+        });
         const refusal = await deps.wakePhotos({
           ...context,
-          // Empty when the download failed: schedule must still learn that a photo was sent.
-          bytes: await channel.receivePhoto(reply).catch(() => new Uint8Array()),
+          bytes,
+          ...(tooLarge ? { tooLarge } : {}),
           challengeId,
           sentAt: reply.sentAt,
         });
