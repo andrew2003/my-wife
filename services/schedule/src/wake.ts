@@ -24,6 +24,14 @@ export interface GeneratedChallenge extends MessageRef {
 export type WakeChallengeState = "sent" | "received" | "graded";
 
 /** Result only; a photo never reaches this service. */
+/** A photo notify reported as lost; `ai` may still have graded it (#1650). */
+export interface LostPhoto {
+  sentAt: string;
+  /** Releasing this photo is what excused the morning. */
+  gaveExcuse: boolean;
+  inGrace: boolean;
+}
+
 export interface WakeChallenge {
   challengeId: string;
   userId: string;
@@ -41,6 +49,8 @@ export interface WakeChallenge {
   grade: PhotoGrade | null;
   /** Our delay or our failure took the user's margin: this morning can never count as late. */
   excused?: boolean;
+  /** Released photos whose grade may still arrive. */
+  lostPhotos?: LostPhoto[];
   /** A photo came that our side could not check: without a grade the morning stays neutral. */
   unchecked?: boolean;
   /** Grace in force when the challenge was sent; a later change of the settings does not move it. */
@@ -523,6 +533,7 @@ export async function releaseWakePhoto(
   const reported = sentAt && isInWindow(c, sentAt.getTime()) ? sentAt.toISOString() : null;
   if (c.state === "sent" && reported) lostAt = reported;
   const grace = c.graceMinutes ?? (await graceOf(deps, userId));
+  const excusedBefore = c.excused === true;
   const proof = reported ?? lostAt;
   // Once a grade stands, no report of a lost photo takes back what it led to.
   if (c.lateFault && proof && c.state !== "graded" && isWithinGrace(c.wakeAt, proof, grace)) {
@@ -531,7 +542,10 @@ export async function releaseWakePhoto(
     await withdrawLateFault(deps, c);
   }
   if (!lostAt) return { ok: true, released: false };
-  if (isWithinGrace(c.wakeAt, lostAt, grace)) c.excused = true;
+  const inGrace = isWithinGrace(c.wakeAt, lostAt, grace);
+  if (inGrace) c.excused = true;
+  const gaveExcuse = !excusedBefore && c.excused === true;
+  c.lostPhotos = [...(c.lostPhotos ?? []), { sentAt: lostAt, gaveExcuse, inGrace }];
   c.unchecked = true;
   c.state = "sent";
   c.receivedAt = null;
@@ -577,21 +591,50 @@ export async function refuseWakePhoto(
 }
 
 /**
- * `ai.photo_graded`: ai already deleted the image. A pass makes the send time of the accepted
- * photo the wake time; `unclear` asks for another photo and records no wake time; a repeated
- * delivery is ignored once the challenge is graded.
+ * The released photo a grade belongs to: the latest one sent before `ai` made the grade. A grade
+ * made after the photo now held was sent belongs to that one.
+ */
+function lostPhotoOf(c: WakeChallenge, gradedAt?: string): LostPhoto | undefined {
+  const madeMs = gradedAt ? Date.parse(gradedAt) : Infinity;
+  if (c.state === "received" && (!gradedAt || madeMs >= Date.parse(c.receivedAt as string))) return;
+  return c.lostPhotos?.filter((p) => Date.parse(p.sentAt) <= madeMs).at(-1);
+}
+
+/**
+ * The released photo failed after all, so losing it excuses nothing and the morning is judged
+ * again. Another lost photo sent in time takes over the excuse.
+ */
+function revokeExcuse(c: WakeChallenge, failed: LostPhoto): void {
+  if (failed.gaveExcuse) {
+    const other = c.lostPhotos?.find((p) => p !== failed && p.inGrace);
+    if (other) other.gaveExcuse = true;
+    else delete c.excused;
+  }
+  // A fault already reported stands; only a morning passed over without one is looked at again.
+  if (!c.excused && !c.lateFault) delete c.judged;
+}
+
+/**
+ * `ai.photo_graded`: ai already deleted the image. A pass makes the send time of the graded photo
+ * the wake time; `unclear` asks for another photo and records no wake time; a repeated delivery is
+ * ignored once the grade is applied. The grade of a released photo still counts (#1650).
  */
 export async function applyPhotoGrade(
   deps: WakeDeps,
   challengeId: string,
   grade: PhotoGrade,
+  gradedAt?: string,
 ): Promise<"applied" | "ignored"> {
   const c = deps.store.get(challengeId);
-  if (!c || c.state !== "received" || !c.receivedAt) return "ignored";
+  if (!c || c.state === "graded") return "ignored";
+  const lost = lostPhotoOf(c, gradedAt);
+  const photoAt = lost?.sentAt ?? (c.state === "received" ? c.receivedAt : null);
+  if (!photoAt) return "ignored";
+  /** A resend is being checked while an earlier photo gets its grade. */
+  const holdsResend = lost !== undefined && c.state === "received";
   const userId = c.userId;
   let wakeTime: string | null = null;
   let minutesLate: number | null = null;
-  const photoAt = c.receivedAt;
   const unclear = grade === "unclear" ? await judgeUnclear(deps, c, photoAt) : undefined;
   // Reported after the fault went out. Taken back first, so a redelivered grade retries it.
   if (c.lateFault && (grade === "pass" || unclear?.unclearExcused)) {
@@ -600,13 +643,22 @@ export async function applyPhotoGrade(
   }
   if (unclear) {
     Object.assign(c, unclear);
-    c.state = "sent";
-    c.receivedAt = null;
+    if (lost) c.lostPhotos = c.lostPhotos?.filter((p) => p !== lost);
+    else {
+      c.state = "sent";
+      c.receivedAt = null;
+    }
   } else {
+    if (lost) {
+      if (grade === "fail") revokeExcuse(c, lost);
+      delete c.lostPhotos;
+      delete c.unchecked;
+      c.receivedAt = photoAt;
+    }
     c.state = "graded";
     c.grade = grade;
     if (grade === "pass") {
-      wakeTime = c.receivedAt;
+      wakeTime = photoAt;
       minutesLate = lateMinutesOf(c, wakeTime);
     }
   }
@@ -625,6 +677,8 @@ export async function applyPhotoGrade(
       },
     ),
   );
+  // The resend answers for itself.
+  if (unclear && holdsResend) return "applied";
   const raw = await deps.readSettings(userId);
   if (grade === "pass" && wakeTime !== null && minutesLate !== null) {
     await recordLateness(deps, userId, raw, c, wakeTime, minutesLate);
