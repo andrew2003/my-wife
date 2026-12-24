@@ -34,8 +34,11 @@ export interface ActionItemServiceDeps {
   /** Time is a parameter so the due reminder can be simulated. */
   now: () => Date;
   settings: { get(userId: string): Promise<ActionItemSettings> };
-  /** Sends one digest message that lists the given items. */
-  sendDigest: (userId: string, items: ActionItem[], slot?: string) => Promise<void>;
+  /**
+   * Sends one digest message that lists the given items. `false` means no chat took it, so the
+   * items are not marked as messaged.
+   */
+  sendDigest: (userId: string, items: ActionItem[], slot?: string) => Promise<boolean | void>;
   /** Where items and their facts live; in memory when absent. */
   store?: ActionItemStore;
 }
@@ -80,9 +83,10 @@ export interface ActionItemService {
   /**
    * The digest rule: sends one digest of the items not yet messaged (plus those whose due time
    * came within the reminder window and were not reminded); nothing when there are none or
-   * `notify.todo_digest_enabled` is off. Every item sent gets the time of the digest as its
-   * `messagedAt`.
-   * Returns the number of items sent.
+   * `notify.todo_digest_enabled` is off. Every item sent to a chat gets the time of the digest
+   * as its `messagedAt`; a digest that reached no chat marks nothing.
+   * Returns the number of items the digest listed, whether or not a chat took it; 0 when no
+   * digest was sent.
    */
   runDigest(userId: string, slot?: string): Promise<number>;
   /** Users with action items, for the scheduled digest. */
@@ -280,11 +284,12 @@ export function createActionItemService(deps: ActionItemServiceDeps): ActionItem
       });
       if (due.length === 0) return 0;
       // Sent outside the queue: a slow chat must not hold up the list.
-      await deps.sendDigest(
+      const reached = await deps.sendDigest(
         userId,
         due.map((t) => t.item),
         slot,
       );
+      if (reached === false) return due.length;
       const messagedAt = deps.now().toISOString();
       await exclusive(userId, async () => {
         // Read again: what was resolved or changed while sending must stay as it is now.

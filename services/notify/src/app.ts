@@ -345,7 +345,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     },
   });
   // A bot message sent by notify itself (the action item digest): recorded in the inbox, then
-  // sent to the linked chat when there is one. Never throws for a missing chat.
+  // sent to the linked chat when there is one. Never throws for a missing chat: it returns whether
+  // a chat took the message.
   app.decorate("deliverOutbound", async (userId: string, message: OutboundMessage) => {
     // A retried message keeps its id, so it is listed once, with what the retry says and in its
     // first place.
@@ -356,7 +357,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     } else {
       await inbox.add(userId, { message, pendingDigest: false });
     }
-    await deliverToChat(userId, message);
+    return deliverToChat(userId, message);
   });
   app.decorate("digestGivenUp", async (userId: string, err: unknown) => {
     if (err instanceof ChatDeliveryError) await chatHealth?.failed(userId);
@@ -1145,7 +1146,7 @@ declare module "fastify" {
     /** Collects the user's action items from their sources. Wired by main.ts. */
     refreshActionItems: (userId: string) => Promise<void>;
     /** Records a notify bot message in the inbox and sends it to the linked chat, if any. */
-    deliverOutbound: (userId: string, message: OutboundMessage) => Promise<void>;
+    deliverOutbound: (userId: string, message: OutboundMessage) => Promise<boolean>;
     /** Told when the action item digest is given up; records a chat that refused it. */
     digestGivenUp: (userId: string, err: unknown) => Promise<void>;
     /** Consumer of `anomaly.resolved`; closes the pending chat question. Wired by main.ts. */
