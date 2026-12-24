@@ -96,6 +96,25 @@ describe("a week that overlaps a special-mode period is not a clean week", () =>
     expect(cycles[0]).toMatchObject({ weeksClosed: 2, cleanWeeks });
   });
 
+  it.each<[string, SpecialPeriod[], boolean[]]>([
+    ["no period", [], [false, false]],
+    ["a day in week 1", [days("2026-03-04", "2026-03-05")], [true, false]],
+    ["a day in week 2", [days("2026-03-09", "2026-03-10")], [false, true]],
+    ["a period across both weeks", [days("2026-03-08", "2026-03-10")], [true, true]],
+    ["a period that only touches the edges", [days("2026-03-16", "2026-03-18")], [false, false]],
+  ])("says which week is neutral: %s", async (_name, specialPeriods, neutral) => {
+    record = (await seeded()).record;
+    const byWeek = (weeks: { weekIndex: number; neutral?: boolean }[]) =>
+      [...weeks].sort((a, b) => a.weekIndex - b.weekIndex).map((w) => w.neutral);
+    expect(byWeek(buildHistory(record, 1000, ZONE, { specialPeriods }).weeks)).toEqual(neutral);
+    expect(byWeek(buildHistoryExport(record, 1000, ZONE, { specialPeriods }).weeks)).toEqual(
+      neutral,
+    );
+    // Also while the cycle runs, when the weeks are listed without a cycle row.
+    record.cycle.state = "running";
+    expect(byWeek(buildHistory(record, 1000, ZONE, { specialPeriods }).weeks)).toEqual(neutral);
+  });
+
   it("changes no other figure, and a faulted special week is not clean either", async () => {
     record = (await seeded()).record;
     const weekFaults = new Map([["2026-03-02", { points: 3, penaltyVnd: 10_000 }]]);
@@ -104,7 +123,10 @@ describe("a week that overlaps a special-mode period is not a clean week", () =>
       weekFaults,
       specialPeriods: [days("2026-03-04", "2026-03-05")],
     });
-    expect(special).toEqual(plain);
+    expect(special.cycles).toEqual(plain.cycles);
+    expect(special.weeks).toEqual(
+      plain.weeks.map((w) => ({ ...w, neutral: w.firstDay === "2026-03-02" })),
+    );
     expect(special.cycles[0]).toMatchObject({
       cleanWeeks: 1,
       faultPoints: 3,
@@ -185,6 +207,19 @@ describe("special_mode.started", () => {
       ).json().data.items[0].cleanWeeks;
     expect(await clean("u1")).toBe(1);
     expect(await clean("u2")).toBe(2);
+    const neutral = async (userId: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/budget/history/weeks",
+          headers: { "x-user-id": userId },
+        })
+      )
+        .json()
+        .data.items.map((w: { neutral: boolean }) => w.neutral);
+    // Newest week first.
+    expect(await neutral("u1")).toEqual([false, true]);
+    expect(await neutral("u2")).toEqual([false, false]);
     await app.close();
   });
 });

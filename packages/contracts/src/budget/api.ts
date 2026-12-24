@@ -423,6 +423,8 @@ export const WeekSummarySchema = z.object({
   faultPoints: z.number().int().nonnegative(),
   faultPenaltyVnd: NonNegativeVndSchema,
   categories: z.array(HistoryCategorySchema),
+  /** The week overlaps a special-mode period, so it is neither clean nor not (ADR 0154). */
+  neutral: z.boolean().optional(),
 });
 export type WeekSummary = z.infer<typeof WeekSummarySchema>;
 

@@ -49,7 +49,7 @@ const addDays = (day: string, days: number) =>
  */
 function weekWindow(
   record: SampleBudgetRecord & { zoneSwitch?: unknown },
-  week: WeekSummary,
+  week: Pick<WeekSummary, "cycleId" | "weekIndex" | "firstDay">,
   timeZone: string = SETTINGS["calendar.time_zone"].default,
 ): { from: string; to: string } {
   const endOf = (weekIndex: number, lastDay: string) =>
@@ -67,6 +67,7 @@ function weekSummaries(
   roundingVnd: number,
   timeZone: string | undefined,
   faults: NonNullable<HistoryFacts["weekFaults"]>,
+  specialPeriods: readonly SpecialPeriod[],
 ): WeekSummary[] {
   const { cycle } = record;
   const closed = [
@@ -99,6 +100,7 @@ function weekSummaries(
           ]
         : [];
     });
+    const { from, to } = weekWindow(record, { cycleId: cycle.id, weekIndex, firstDay }, timeZone);
     return {
       cycleId: cycle.id,
       cycleSequence: cycle.sequence,
@@ -111,6 +113,8 @@ function weekSummaries(
       faultPoints: fault?.points ?? 0,
       faultPenaltyVnd: fault?.penaltyVnd ?? 0,
       categories,
+      // Waived faults leave no points, so a special-mode week is told apart by its time.
+      neutral: overlapsSpecialPeriod(specialPeriods, from, to),
     };
   });
 }
@@ -163,7 +167,7 @@ export function buildHistory(
   const cycles: CycleSummary[] = [];
   for (const view of views) {
     const { cycle } = view;
-    const own = weekSummaries(view, roundingVnd, timeZone, faults);
+    const own = weekSummaries(view, roundingVnd, timeZone, faults, facts.specialPeriods ?? []);
     if (own.length === 0) continue;
     weeks.push(...[...own].reverse());
     // A cycle is a history row once it is closed; its closed weeks are listed meanwhile.
@@ -176,12 +180,7 @@ export function buildHistory(
       state: cycle.state,
       trial: cycle.firstDay < trialEnd,
       weeksClosed: own.length,
-      // Waived faults leave no points, so a special-mode week is told apart by its time.
-      cleanWeeks: own.filter((w) => {
-        if (w.faultPoints !== 0) return false;
-        const { from, to } = weekWindow(view, w, timeZone);
-        return !overlapsSpecialPeriod(facts.specialPeriods ?? [], from, to);
-      }).length,
+      cleanWeeks: own.filter((w) => w.faultPoints === 0 && !w.neutral).length,
       weeks: cycle.weeks,
       plannedVnd: sum(own.map((w) => w.plannedVnd)),
       spentVnd: sum(own.map((w) => w.spentVnd)),
