@@ -216,6 +216,93 @@ describe("penalty_due opened time", () => {
   });
 });
 
+describe("a late or redelivered penalty.issued", () => {
+  const DUE_SINCE = "2026-10-30T02:00:00.000Z";
+  // What rules holds after the amount was raised: a later due date as well.
+  const raised = {
+    ...penalty("p1", "due"),
+    amountVnd: 80_000,
+    dueDate: "2026-11-20T17:30:00.000Z",
+  };
+  const raisedItem = {
+    ref: "p1",
+    openedAt: DUE_SINCE,
+    title: { params: { amountVnd: 80_000, dueDate: "2026-11-21" } },
+    dueAt: "2026-11-20T17:30:00.000Z",
+  };
+
+  async function view(app: Awaited<ReturnType<typeof createApp>>) {
+    const res = await app.inject({ url: "/action-items", headers: { "x-user-id": USER } });
+    const body = ActionItemsResponseSchema.parse(res.json());
+    if (!body.ok) throw new Error(body.error.code);
+    return body.data;
+  }
+
+  // A retracted penalty is not in the list rules answers with.
+  const gone = [
+    ["paid", [penalty("p1", "paid")]],
+    ["retracted", []],
+  ] as const;
+
+  it.each(gone)("opens no item for a penalty that was %s", async (_name, ledger) => {
+    const { state, actionItems, create } = setup();
+    const app = await create();
+    state.penalties = [...ledger];
+    await app.onPenaltyIssued(issued("p1", DUE_SINCE));
+    expect(await actionItems.list(USER)).toEqual([]);
+    expect(await view(app)).toMatchObject({ items: [], doneTodayCount: 0 });
+  });
+
+  it.each(gone)("does not bring back the item of a %s penalty", async (_name, ledger) => {
+    const { state, actionItems, create } = setup();
+    const app = await create();
+    state.penalties = [penalty("p1", "due")];
+    await app.onPenaltyIssued(issued("p1", DUE_SINCE));
+    await todo(app);
+    state.penalties = [...ledger];
+    expect(await view(app)).toMatchObject({ items: [], doneTodayCount: 1 });
+    await app.onPenaltyIssued(issued("p1", DUE_SINCE));
+    expect(await actionItems.list(USER)).toEqual([]);
+    expect(await view(app)).toMatchObject({ items: [], doneTodayCount: 1 });
+  });
+
+  it("does not bring back a resolved item while rules cannot be read", async () => {
+    const { state, actionItems, create } = setup();
+    const app = await create();
+    state.penalties = [penalty("p1", "due")];
+    await todo(app);
+    state.penalties = [];
+    await todo(app);
+    state.down = true;
+    // Thrown, so that the event is delivered again.
+    await expect(app.onPenaltyIssued(issued("p1", DUE_SINCE))).rejects.toThrow();
+    expect(await actionItems.list(USER)).toEqual([]);
+    expect(await view(app)).toMatchObject({ items: [], doneTodayCount: 1 });
+  });
+
+  it.each([
+    ["read", false],
+    ["not read", true],
+  ])("keeps a raised amount and due date when rules is %s", async (_name, down) => {
+    const { state, create } = setup();
+    const app = await create();
+    state.penalties = [raised];
+    await todo(app);
+    state.down = down;
+    await app.onPenaltyIssued(issued("p1", DUE_SINCE));
+    expect(await todo(app)).toMatchObject([raisedItem]);
+  });
+
+  it("opens the item with the amount and due date of the ledger", async () => {
+    const { state, create } = setup();
+    const app = await create();
+    state.penalties = [raised];
+    await app.onPenaltyIssued(issued("p1", DUE_SINCE));
+    state.down = true;
+    expect(await todo(app)).toMatchObject([raisedItem]);
+  });
+});
+
 describe("penalty_due", () => {
   it("lists a due penalty and removes it once paid", async () => {
     const { state, create } = setup();

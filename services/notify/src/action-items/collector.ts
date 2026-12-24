@@ -9,6 +9,7 @@ import {
   ListFaultsResponseSchema,
   ListPenaltiesResponseSchema,
   SETTINGS,
+  type ActionItem,
   type ActionItemReport,
   type EventEnvelope,
   type EventPayload,
@@ -118,13 +119,43 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
     link: "/penalties",
   });
 
-  async function penaltyItems(userId: string): Promise<ActionItemReport[]> {
+  /** The entries rules asks payment for now: a retracted one is not listed, a paid one not `due`. */
+  async function duePenalties(userId: string) {
     const body = ListPenaltiesResponseSchema.parse(await read(userId, "/penalties"));
     if (!body.ok) throw new Error(body.error.code);
-    const due = body.data.penalties.filter((p) => p.status === "due");
+    return body.data.penalties.filter((p) => p.status === "due");
+  }
+
+  async function penaltyItems(userId: string): Promise<ActionItemReport[]> {
+    const due = await duePenalties(userId);
     if (due.length === 0) return [];
     const day = await dayFormat(userId);
     return due.map((p) => penaltyItem(p, day));
+  }
+
+  /**
+   * What an issued penalty asks for now, or undefined when nothing. The event may be late or
+   * delivered again, so the ledger decides. While it cannot be read, an open item stays as it is,
+   * a resolved one stays resolved and only an unknown penalty is taken from the event.
+   */
+  async function issuedItem(
+    userId: string,
+    issued: EventPayload<"penalty.issued">,
+    open: ActionItem | undefined,
+  ): Promise<ActionItemReport | undefined> {
+    const { penaltyId, amountVnd, dueDate } = issued;
+    let due: Awaited<ReturnType<typeof duePenalties>>;
+    try {
+      due = await duePenalties(userId);
+    } catch (err) {
+      if (open) return open;
+      const ref = { ownerService: "rules", kind: "penalty_due", ref: penaltyId } as const;
+      // Delivered again, when the ledger can tell whether it is owed once more.
+      if (await deps.actionItems.isResolved(userId, ref)) throw err;
+      return penaltyItem({ id: penaltyId, amountVnd, dueDate }, await dayFormat(userId));
+    }
+    const entry = due.find((p) => p.id === penaltyId);
+    return entry && penaltyItem(entry, await dayFormat(userId));
   }
 
   /**
@@ -136,18 +167,20 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
   async function penaltyIssued(event: EventEnvelope): Promise<void> {
     const { userId } = event;
     if (event.type !== "penalty.issued" || !userId) return;
-    const { penaltyId, amountVnd, dueDate } = event.payload as EventPayload<"penalty.issued">;
+    const issued = event.payload as EventPayload<"penalty.issued">;
+    const { penaltyId } = issued;
     let failure: { err: unknown } | undefined;
     await serialized(userId, async () => {
       try {
         const open = (await deps.actionItems.list(userId)).find(
           (i) => i.kind === "penalty_due" && i.ref === penaltyId,
         );
+        const item = await issuedItem(userId, issued, open);
+        if (!item) return;
         const openedAt =
           open && Date.parse(open.openedAt) < Date.parse(event.occurredAt)
             ? open.openedAt
             : event.occurredAt;
-        const item = penaltyItem({ id: penaltyId, amountVnd, dueDate }, await dayFormat(userId));
         await deps.actionItems.sync(
           userId,
           "rules",
