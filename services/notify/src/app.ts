@@ -567,14 +567,16 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       if (taken) await chatHealth?.restored(userId);
     }
   };
-  /** Ids of the text updates taken, oldest first; in memory, like the queue. */
+  /** Ids of the text and photo updates taken, oldest first; in memory, like the queue. */
   const seenUpdates = new Set<string>();
-  const seenBefore = (userId: string, channel: string, update: unknown): boolean => {
+  const updateKey = (userId: string, channel: string, update: unknown): string | undefined => {
     const { update_id, id } = update as { update_id?: unknown; id?: unknown };
     const updateId = channel === "telegram" ? update_id : id;
-    if (updateId === undefined) return false;
     // Each user has their own bot, so the id is unique per user and channel.
-    const key = `${channel}:${userId}:${String(updateId)}`;
+    return updateId === undefined ? undefined : `${channel}:${userId}:${String(updateId)}`;
+  };
+  const seenBefore = (key: string | undefined): boolean => {
+    if (key === undefined) return false;
     if (seenUpdates.has(key)) return true;
     seenUpdates.add(key);
     if (seenUpdates.size > SEEN_UPDATES_MAX) seenUpdates.delete(seenUpdates.values().next().value!);
@@ -623,7 +625,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       if (reply.kind === "text") {
         if (!deps.chat || reply.text.trim() === "") return;
         // A platform may deliver an update again; answering it would record and bill it twice.
-        if (seenBefore(userId, context.channel, update)) return;
+        if (seenBefore(updateKey(userId, context.channel, update))) return;
         // Others can write in a server channel; the answers hold the user's own data.
         if (bots === deps.discordBots && !isBotDirectMessage(update)) {
           await sendChatText(userId, bots, "notify.chat.direct_only").catch((err: unknown) =>
@@ -657,25 +659,45 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       // A photo nobody asked for is not even downloaded.
       const { wakePhotos } = deps;
       if (!wakePhotos) return;
+      // A platform may deliver a photo again; grading it twice uses up one of the user's photos.
+      // It is marked before any work, so one that arrives during the first grading is dropped too.
+      const key = updateKey(userId, context.channel, update);
+      if (seenBefore(key)) return;
+      /** The photo was lost before a grade: the same update delivered again is handled again. */
+      const forget = () => void (key !== undefined && seenUpdates.delete(key));
       await settlePhoto(userId, async () => {
-        const challengeId = reply.challengeId ?? (await deps.openWakeChallenge?.(userId));
-        if (!challengeId) return;
-        let tooLarge = false;
-        // Empty when the download failed: schedule must still learn that a photo was sent.
-        const bytes = await channel.receivePhoto(reply).catch((error: unknown) => {
-          tooLarge = error instanceof PhotoTooLargeError;
-          return new Uint8Array();
-        });
-        return wakePhotos(
-          {
-            ...context,
-            bytes,
-            ...(tooLarge ? { tooLarge } : {}),
-            challengeId,
-            sentAt: reply.sentAt,
-          },
-          detachGrading(userId),
-        );
+        try {
+          const challengeId = reply.challengeId ?? (await deps.openWakeChallenge?.(userId));
+          if (!challengeId) return forget();
+          let tooLarge = false;
+          let lost = false;
+          // Empty when the download failed: schedule must still learn that a photo was sent.
+          const bytes = await channel.receivePhoto(reply).catch((error: unknown) => {
+            tooLarge = error instanceof PhotoTooLargeError;
+            // The same file would be too large again.
+            lost = !tooLarge;
+            return new Uint8Array();
+          });
+          const detach = detachGrading(userId);
+          const answer = await wakePhotos(
+            {
+              ...context,
+              bytes,
+              ...(tooLarge ? { tooLarge } : {}),
+              challengeId,
+              sentAt: reply.sentAt,
+            },
+            (grading) => {
+              void grading.catch(forget);
+              return detach(grading);
+            },
+          );
+          if (lost) forget();
+          return answer;
+        } catch (error) {
+          forget();
+          throw error;
+        }
       });
     });
   }

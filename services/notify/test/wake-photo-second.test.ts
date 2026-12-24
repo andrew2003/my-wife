@@ -117,6 +117,42 @@ describe("a second wake photo waiting its turn", () => {
     expect(vi.getTimerCount()).toBeLessThanOrEqual(1);
   });
 
+  it("waits only once for a grade that is never applied, however many photos queue", async () => {
+    applyAfterMs = null;
+    const handler = handlerOf();
+    await handler(photo());
+
+    const queued = Promise.all([handler(photo()), handler(photo()), handler(photo())]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await queued;
+
+    // One full wait: the first look and one after each of its six pauses.
+    expect(lookups).toBe(7);
+    expect(replies).toEqual(["pending", "pending", "pending"]);
+    expect(gradings).toBe(1);
+  });
+
+  it("waits again for the grade of a later photo", async () => {
+    applyAfterMs = null;
+    grades = ["unclear", "unclear"];
+    const handler = handlerOf();
+    await handler(photo());
+    const late = handler(photo());
+    await vi.advanceTimersByTimeAsync(60_000);
+    await late;
+    // The first grade arrives after all, and the next photo is graded.
+    state = "sent";
+    applyAfterMs = 700;
+    grades = ["unclear", "pass"];
+    await handler(photo());
+
+    const next = handler(photo());
+    await vi.advanceTimersByTimeAsync(60_000);
+    await next;
+
+    expect(gradings).toBe(3);
+  });
+
   it("keeps waiting while schedule cannot be asked", async () => {
     lookupFailures = 2;
 

@@ -25,6 +25,9 @@ let app: ReturnType<typeof createApp>;
 let log: string[];
 let taps: string[];
 let nextChallenge: () => string;
+/** Schedule fails to answer about that many photos, and takes a release only when `releases`. */
+let photoFailures: number;
+let releases: boolean;
 /** Each call of ai waits here until the test answers it. */
 let grades: Array<{ done: () => void; fail: (error: Error) => void }>;
 
@@ -39,11 +42,13 @@ function start(ai: AiWakePort = heldAi) {
   const handler = createWakePhotoHandler({
     schedule: {
       reportPhoto: async (_u, challengeId) => {
+        if (photoFailures-- > 0) throw new Error("schedule is down");
         log.push(`schedule ${challengeId}`);
         return { accepted: true, challengeKey: "k" };
       },
       reportFailure: async () => {
         log.push("released");
+        if (releases) return;
         // Schedule cannot be told, so notify itself has to ask for the resend.
         throw new Error("schedule is down");
       },
@@ -78,6 +83,8 @@ beforeEach(async () => {
   taps = [];
   grades = [];
   nextChallenge = () => "c1";
+  photoFailures = 0;
+  releases = false;
 });
 afterEach(async () => {
   for (const grade of grades) grade.done();
@@ -89,16 +96,17 @@ afterEach(async () => {
 const post = (url: string, payload: object) =>
   app.inject({ method: "POST", url, headers: { "x-user-id": "u1" }, payload });
 
+async function latestUpdate() {
+  const res = await fetch(`${telegram.url}/bot${telegram.token}/getUpdates`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  return ((await res.json()) as { result: object[] }).result.at(-1)!;
+}
+
 async function webhook(update?: object) {
-  let payload = update;
-  if (!payload) {
-    const res = await fetch(`${telegram.url}/bot${telegram.token}/getUpdates`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    });
-    payload = ((await res.json()) as { result: object[] }).result.at(-1)!;
-  }
+  const payload = update ?? (await latestUpdate());
   return app.inject({
     method: "POST",
     url: new URL(telegram.webhookUrl!).pathname,
@@ -235,5 +243,101 @@ describe("a wake photo that takes long to grade", () => {
     grades[0]!.done();
     await vitest.waitFor(() => expect(grades).toHaveLength(2));
     await second;
+  });
+});
+
+describe("a photo update the platform delivers again", () => {
+  async function photoUpdate() {
+    telegram.injectPhoto(CHAT, new Uint8Array([1, 2, 3]));
+    return latestUpdate();
+  }
+  const graded = () => log.filter((entry) => entry.startsWith("grade")).length;
+
+  it("is not graded twice after an unclear grade", async () => {
+    start();
+    await link();
+    const update = await photoUpdate();
+    await webhook(update);
+    grades[0]!.done();
+    await app.chatIdle();
+    const before = botTexts().length;
+
+    expect((await webhook(update)).statusCode).toBe(200);
+    await app.chatIdle();
+
+    expect(log).toEqual(["schedule c1", "grade c1"]);
+    expect(botTexts()).toHaveLength(before);
+  });
+
+  it("is acknowledged at once while the first delivery is still being graded", async () => {
+    start();
+    await link();
+    const update = await photoUpdate();
+    await webhook(update);
+
+    expect((await webhook(update)).statusCode).toBe(200);
+
+    expect(log).toEqual(["schedule c1", "grade c1"]);
+  });
+
+  it("is graded again when the grading failed", async () => {
+    releases = true;
+    start();
+    await link();
+    const update = await photoUpdate();
+    await webhook(update);
+    grades[0]!.fail(new Error("ai is down"));
+    await app.chatIdle();
+
+    await webhook(update);
+
+    expect(graded()).toBe(2);
+  });
+
+  it("is handled again when schedule did not take it", async () => {
+    releases = true;
+    photoFailures = 1;
+    start();
+    await link();
+    const update = await photoUpdate();
+    await webhook(update);
+    expect(graded()).toBe(0);
+
+    await webhook(update);
+
+    expect(graded()).toBe(1);
+  });
+
+  it("is handled again when the download failed", async () => {
+    releases = true;
+    start();
+    await link();
+    const update = await photoUpdate();
+    const broken = structuredClone(update) as {
+      message: { photo: Array<{ file_id: string }> };
+    };
+    for (const size of broken.message.photo) size.file_id = "gone";
+    await webhook(broken);
+    expect(graded()).toBe(0);
+
+    await webhook(update);
+
+    expect(graded()).toBe(1);
+  });
+
+  it("is handled again when the open challenge could not be read", async () => {
+    let asked = 0;
+    nextChallenge = () => {
+      if (asked++ === 0) throw new Error("schedule is down");
+      return "c1";
+    };
+    start();
+    await link();
+    const update = await photoUpdate();
+    await webhook(update);
+
+    await webhook(update);
+
+    expect(graded()).toBe(1);
   });
 });

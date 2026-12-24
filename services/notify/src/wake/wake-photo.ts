@@ -157,7 +157,8 @@ export type DetachGrading = (grading: Promise<MessageRef | undefined>) => boolea
  *
  * ai answers before schedule has the grade from the bus, and schedule refuses a photo while it
  * holds one without a grade. So a next photo first waits, for a bounded time, until schedule has
- * applied it (#1689); after that schedule answers for itself.
+ * applied it (#1689); after that schedule answers for itself. A grade that did not arrive in that
+ * time is not waited for again, so queued photos do not each repeat the wait (#1695).
  *
  * An oversize photo is not lost by us: schedule takes it back without excusing anything, and the
  * returned message asks for a smaller one (#1697).
@@ -206,7 +207,8 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
       const held = await deps.schedule.holdsPhoto?.(userId, challengeId).catch(() => true);
       if (!held) return gradeSeen(challengeId);
       const wait = GRADE_APPLY_WAITS_MS[attempt];
-      if (wait === undefined) return;
+      // Waited out: the photos queued behind this one go straight to schedule.
+      if (wait === undefined) return gradeSeen(challengeId);
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
   };
