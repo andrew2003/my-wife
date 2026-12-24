@@ -49,12 +49,17 @@ export type StartStore = DurableStore<SessionStart> & {
   journal(observation: StartObservation): void;
   /** Resolves once every observation so far is journaled, or has failed to be; never rejects. */
   journaled(): Promise<void>;
+  /**
+   * For a session whose stored values are known and that nothing is about to write: leaves no time
+   * in the journal for it.
+   */
+  settle(sessionId: string): void;
 };
 export type StartBackend = Backend<SessionStart>;
 
 const keyOf = (s: SessionStart) => s.sessionId;
 
-const noJournal = { journal: () => {}, journaled: async () => {} };
+const noJournal = { journal: () => {}, journaled: async () => {}, settle: () => {} };
 
 export const createMemoryStartStore = (): StartStore => ({
   ...createMemoryStore(keyOf),
@@ -67,8 +72,20 @@ export function createDurableStartStore(
   journal?: StartJournal,
 ): StartStore {
   if (!journal) return { ...createDurableStore(keyOf, backend, onError), ...noJournal };
-  const { journaled, write, backend: recovering } = journaledBackend(backend, journal, onError);
-  return { ...createDurableStore(keyOf, recovering, onError), journal: write, journaled };
+  const journaling = journaledBackend(backend, journal, onError);
+  const store = createDurableStore(keyOf, journaling.backend, onError);
+  return {
+    ...store,
+    journal: journaling.write,
+    journaled: journaling.journaled,
+    settle(sessionId) {
+      if (!journaling.holds(sessionId)) return;
+      const record = store.get(sessionId);
+      // A write is what removes an entry; without a record there is nothing to write.
+      if (record) store.put(record);
+      else journaling.discard(sessionId);
+    },
+  };
 }
 
 /** What the journal knows that the stored record does not; a stored value is never replaced. */
@@ -151,6 +168,12 @@ function journaledBackend(
 
   return {
     write,
+    holds: (sessionId: string) => of(sessionId).length > 0,
+    /** Drops the entries of a session without a record, unless its opening is about to make one. */
+    discard(sessionId: string) {
+      const entries = of(sessionId);
+      if (!entries.some((p) => p.opening)) void forget(entries);
+    },
     journaled: async () => void (await Promise.all([...pending].map((p) => p.id))),
     backend: {
       load,

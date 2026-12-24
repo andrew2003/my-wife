@@ -284,3 +284,101 @@ describe("a session start made while the database is down", () => {
     expect(w.rows.get("s1")?.startedAt).toBe(iso(1));
   });
 });
+
+/** Lets the removals that nobody waits for finish. */
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+describe("heartbeats of a session that has no record", () => {
+  it("are not journaled once the store is ready", async () => {
+    const w = world();
+    const p = await boot(w, -60);
+    for (const id of ["made-up-1", "made-up-2", "made-up-3"]) await p.beat(1, id);
+    await settled();
+    expect(w.entries.size).toBe(0);
+    expect(w.state.nextId).toBe(0);
+  });
+
+  it("leave nothing in the journal once a store that was not ready is", async () => {
+    const w = world();
+    w.state.dbDown = true;
+    const p = await boot(w, -60);
+    for (const id of ["made-up-1", "made-up-2", "made-up-3"]) await p.beat(1, id);
+    w.state.dbDown = false;
+    await p.starts.flush();
+    await settled();
+    expect(w.entries.size).toBe(0);
+  });
+
+  it("leave nothing when the session is another user's", async () => {
+    const w = world();
+    await (await boot(w, -60)).open(-30, "s1", "camera", "u2");
+    w.state.dbDown = true;
+    const p = await boot(w, -20);
+    await p.beat(1);
+    w.state.dbDown = false;
+    await p.starts.flush();
+    await settled();
+    expect(w.entries.size).toBe(0);
+    expect(w.rows.get("s1")?.startedAt).toBeUndefined();
+  });
+
+  it("leave nothing when the session has ended", async () => {
+    const w = world();
+    w.rows.set("s1", { sessionId: "s1", userId: "u1", heartbeats: true, endedAt: iso(-10) });
+    w.state.dbDown = true;
+    const p = await boot(w, -5);
+    await p.beat(1);
+    w.state.dbDown = false;
+    await p.starts.flush();
+    await settled();
+    expect(w.entries.size).toBe(0);
+    expect(w.rows.get("s1")?.startedAt).toBeUndefined();
+  });
+
+  it("keep the first signal of a stored session heard before the store is ready", async () => {
+    const w = world();
+    await (await boot(w, -60)).open(0);
+    w.state.dbDown = true;
+    const p = await boot(w, 0.5);
+    await p.beat(1);
+    w.state.dbDown = false;
+    await p.check(31);
+    await settled();
+    expect(p.faults()).toEqual([]);
+    expect(w.rows.get("s1")?.startedAt).toBe(iso(1));
+    expect(w.entries.size).toBe(0);
+  });
+
+  it("keep a signal heard just before its session is opened, for the next process", async () => {
+    const w = world();
+    w.state.dbDown = true;
+    const first = await boot(w, -60);
+    await first.beat(1);
+    await first.open(2);
+    const next = await boot(w, 3);
+    w.state.dbDown = false;
+    await next.check(31);
+    await settled();
+    expect(next.faults()).toEqual([]);
+    expect(w.entries.size).toBe(0);
+  });
+
+  it("keep the signal when the session is opened before the store is ready", async () => {
+    const w = world();
+    w.state.dbDown = true;
+    const p = await boot(w, -60);
+    await p.beat(1);
+    await p.open(2);
+    w.state.dbDown = false;
+    // The store loads, then the database fails again before the opened record is written.
+    const save = w.backend.save;
+    w.backend.save = async () => {
+      throw new Error("database down");
+    };
+    await p.starts.flush();
+    w.backend.save = save;
+    const next = await boot(w, 3);
+    await next.check(31);
+    expect(next.faults()).toEqual([]);
+  });
+});
