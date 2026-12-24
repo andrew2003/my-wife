@@ -2,6 +2,7 @@ import type { EventEnvelope } from "@my-wife/contracts";
 import { SETTINGS } from "@my-wife/contracts";
 import { isDueForVerdict, isPastGrace, wakeGraceMinutes } from "./checkin-lateness";
 import { waivedByOutage } from "./outages";
+import { heldAt, stricter, type HeldObligation } from "./routine-held";
 import { zoneParts, zoneSetting, zonedInstant } from "./review";
 import { wakeTimeOf } from "./routine-blocks";
 import {
@@ -34,17 +35,14 @@ const nonNegInt = (v: unknown): v is number =>
  * routine, `fault.weight.wake_late`, `fault.weight.bedtime_missed` and `fault.weight.routine_missed`
  * for the weight. Each invalid field falls back on its own.
  *
- * `dayStartMs` is the start of a meal window: one before `routine.button_until.<routine>` keeps
- * the button method, whatever method was chosen since.
+ * `dayStartMs` is an instant of the judged day (window start, wake time, bedtime): one before the
+ * end of `routine.held.<routine>` keeps the stricter values held there (#1733).
  */
 export function resolveCommitSettings(
   raw: Record<string, unknown>,
   routineId: string,
   dayStartMs?: number,
 ): CommitSettings {
-  const until = raw[`routine.button_until.${routineId}`];
-  const held =
-    dayStartMs !== undefined && typeof until === "string" && dayStartMs < Date.parse(until);
   const own = raw[`routine.commit.${routineId}`] as
     { method?: unknown; grace_minutes?: unknown; fault_weight?: unknown } | undefined;
   const faultType =
@@ -56,21 +54,30 @@ export function resolveCommitSettings(
   const globalWeight = raw[`fault.weight.${faultType}`];
   const defaultMethod: CheckinMethod =
     routineId === "wake" ? "photo_challenge" : routineId === "sleep" ? "web_activity" : "button";
-  return {
+  const chosen = {
     // Web activity proves nothing about getting up, so a wake-up never uses it.
-    method: held
-      ? "button"
-      : typeof own?.method === "string" &&
-          METHODS.includes(own.method) &&
-          !(routineId === "wake" && own.method === "web_activity")
+    method:
+      typeof own?.method === "string" &&
+      METHODS.includes(own.method) &&
+      !(routineId === "wake" && own.method === "web_activity")
         ? (own.method as CheckinMethod)
         : defaultMethod,
     graceMinutes: nonNegInt(own?.grace_minutes) ? own.grace_minutes : wakeGraceMinutes(raw),
-    weight: nonNegInt(own?.fault_weight)
+    faultWeight: nonNegInt(own?.fault_weight)
       ? own.fault_weight
       : nonNegInt(globalWeight)
         ? globalWeight
         : (SETTINGS[`fault.weight.${faultType}`].default as number),
+    // Times are already those of the settings view.
+    time: "00:00",
+  };
+  const holds = raw[`routine.held.${routineId}`] as HeldObligation[] | undefined;
+  const held = dayStartMs === undefined ? undefined : heldAt(holds, dayStartMs);
+  const inForce = held ? stricter(routineId, { ...held, time: undefined }, chosen) : chosen;
+  return {
+    method: inForce.method,
+    graceMinutes: inForce.graceMinutes,
+    weight: inForce.faultWeight,
     faultType,
   };
 }
@@ -208,7 +215,7 @@ async function emitWakeMissedIfDue(
   ) {
     // Not marked as judged: the waiver is decided again from the recorded outages.
     if (waivedByOutage(deps, userId, "wake", date, wakeMs, deadlineMs)) return;
-    const c = resolveCommitSettings(raw, "wake");
+    const c = resolveCommitSettings(raw, "wake", wakeMs);
     // `occurredAt - minutesLate` is the wake time: rules counts one wake-up once by it.
     const minutesLate = checkin
       ? Math.floor((Date.parse(checkin) - wakeMs) / MINUTE_MS)

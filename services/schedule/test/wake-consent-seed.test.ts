@@ -15,8 +15,9 @@ async function setup(
   consent: () => Promise<boolean> = async () => false,
 ) {
   const requests: string[] = [];
+  let clock = new Date("2026-11-23T10:00:00.000Z");
   const app = await createApp(config, {
-    now: () => new Date("2026-11-23T10:00:00.000Z"),
+    now: () => clock,
     readSettings: async () => settings,
     hasWakePhotoConsent: consent,
     generateWakeChallenge: async () => ({ challengeId: CID, key: "k", params: {} }),
@@ -31,7 +32,8 @@ async function setup(
   const list = () => app.inject({ method: "GET", url: "/routines", headers: H });
   const card = async (id = "wake") =>
     (await list()).json().data.routines.find((r: { id: string }) => r.id === id);
-  return { app, requests, list, card };
+  const setClock = (at: Date) => void (clock = at);
+  return { app, requests, list, card, setClock };
 }
 
 describe("seeding a wake-up set to commit in the settings", () => {
@@ -92,8 +94,9 @@ describe("a method switch at commit", () => {
     expect(requests).toEqual(["u1"]);
   });
 
-  it("to button asks for no photo: the button check-in replaces it", async () => {
-    const { app, card, requests } = await setup(COMMIT, async () => true);
+  // A button proves less than a photo, so the switch waits for the next week (#1733).
+  it("to button keeps the photo this week, then the button check-in replaces it", async () => {
+    const { app, card, requests, setClock } = await setup(COMMIT, async () => true);
     await card();
     const res = await app.inject({
       method: "PUT",
@@ -103,6 +106,11 @@ describe("a method switch at commit", () => {
     });
     expect(res.statusCode).toBe(200);
     await app.runWakeJob(WAKE_TIME);
-    expect(requests).toEqual([]);
+    expect(requests).toEqual(["u1"]);
+    // Monday of the next week, at wake time.
+    const nextWeek = new Date("2026-11-29T23:01:00.000Z");
+    setClock(nextWeek);
+    await app.runWakeJob(nextWeek);
+    expect(requests).toEqual(["u1"]);
   });
 });

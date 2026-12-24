@@ -413,9 +413,9 @@ async function judgeWakeChallenge(
   const c = deps.store.forDay(userId, day);
   // After the fallback the button is judged instead (`runMissedCheckinsForUser`).
   if (!c || c.judged || c.buttonFallback || deps.delivers === false) return;
-  const commit = resolveCommitSettings(raw, "wake");
-  const graceMinutes = c.graceMinutes ?? commit.graceMinutes;
   const wakeMs = Date.parse(c.wakeAt);
+  const commit = resolveCommitSettings(raw, "wake", wakeMs);
+  const graceMinutes = c.graceMinutes ?? commit.graceMinutes;
   const deadlineMs = wakeMs + graceMinutes * MINUTE_MS;
   if (!isDueForVerdict(wakeMs, now.getTime(), graceMinutes)) return;
   const inTime = c.receivedAt !== null && isWithinGrace(c.wakeAt, c.receivedAt, graceMinutes);
@@ -901,7 +901,7 @@ async function recordLateness(
   minutesLate: number,
 ): Promise<void> {
   const level = levelInForce(deps, userId, raw, deps.plan.now());
-  const commit = resolveCommitSettings(raw, "wake");
+  const commit = resolveCommitSettings(raw, "wake", Date.parse(challenge.wakeAt));
   const graceMinutes = challenge.graceMinutes ?? commit.graceMinutes;
   const result = evaluateLateness({
     level,
