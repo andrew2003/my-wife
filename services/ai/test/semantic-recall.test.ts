@@ -36,10 +36,16 @@ async function summaries(store: InMemoryMemoryStore, count = 8, userId = "u1") {
     await store.add({ userId, fact: newer(i), source: "summary", createdAt: day(1 + i) });
 }
 
-function service(store: InMemoryMemoryStore, embedder?: Embedder, warnings: unknown[] = []) {
+function service(
+  store: InMemoryMemoryStore,
+  embedder?: Embedder,
+  warnings: unknown[] = [],
+  now?: () => Date,
+) {
   return new MemoryService({
     store,
     embedder,
+    now,
     publish: async () => {},
     topK: async () => 3,
     maxFactLength: 300,
@@ -112,6 +118,23 @@ describe("summary recall", () => {
     expect(JSON.stringify(warnings)).not.toMatch(/exam|awake/);
   });
 
+  it.each([
+    ["mat ngu qua", "Người dùng kể về chuyện mất ngủ trước kỳ thi."],
+    ["di dam cuoi", "Người dùng sắp đi đám cưới ở Đà Nẵng."],
+    ["Đám cưới", "Nguoi dung sap di dam cuoi."],
+  ])("matches words across diacritics: %s", async (query, old) => {
+    const store = new InMemoryMemoryStore();
+    await store.add({ userId: "u1", fact: old, source: "summary", createdAt: day(1) });
+    for (let i = 2; i < 8; i++)
+      await store.add({
+        userId: "u1",
+        fact: `Người dùng nói về bữa trưa ${i}.`,
+        source: "summary",
+        createdAt: day(i),
+      });
+    expect(await service(store).recallSummaries("u1", query)).toContain(old);
+  });
+
   it("keeps the newest first when nothing relates", async () => {
     const store = new InMemoryMemoryStore();
     await summaries(store);
@@ -140,6 +163,92 @@ describe("summary recall", () => {
     await store.saveEmbeddings("u2", "test/topics", [{ memoryId: "nope", vector: [1, 0, 0, 0] }]);
     const memory = service(store, fakeEmbedder().embedder);
     expect(await memory.recallSummaries("u1", "insomnia")).toHaveLength(3);
+  });
+});
+
+describe("after a failed embedding call", () => {
+  const MINUTE = 60_000;
+
+  /** A provider that fails while `down` answers true for the request. */
+  function flaky(down: (texts: readonly string[]) => boolean) {
+    const sizes: number[] = [];
+    const embedder: Embedder = {
+      forUser: async () => ({
+        model: "test/topics",
+        embed: async (texts) => {
+          sizes.push(texts.length);
+          if (down(texts)) throw new Error("timeout");
+          return { vectors: texts.map(vectorOf) };
+        },
+      }),
+    };
+    return { embedder, sizes };
+  }
+
+  async function setup(down: (texts: readonly string[]) => boolean, count = 8) {
+    const store = new InMemoryMemoryStore();
+    await summaries(store, count);
+    await summaries(store, count, "u2");
+    const fake = flaky(down);
+    let at = NOW.getTime();
+    const memory = service(store, fake.embedder, [], () => new Date(at));
+    const wait = (ms: number) => void (at += ms);
+    const recall = (userId = "u1") => memory.recallSummaries(userId, "the exam");
+    return { ...fake, wait, recall };
+  }
+
+  it("makes no new request for a message shortly after, and still matches words", async () => {
+    const t = await setup(() => true);
+    await t.recall();
+    t.wait(MINUTE - 1);
+    expect(await t.recall()).toContain(OLD);
+    expect(t.sizes).toHaveLength(1);
+  });
+
+  it("does not hold back other users", async () => {
+    const t = await setup(() => true);
+    await t.recall();
+    await t.recall("u2");
+    expect(t.sizes).toHaveLength(2);
+  });
+
+  it("waits twice as long after each further failure, at most an hour", async () => {
+    const t = await setup(() => true);
+    await t.recall();
+    for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+      const before = t.sizes.length;
+      t.wait(minutes * MINUTE - 1);
+      await t.recall();
+      expect(t.sizes).toHaveLength(before);
+      t.wait(1);
+      await t.recall();
+      expect(t.sizes).toHaveLength(before + 1);
+    }
+  });
+
+  it("starts over with the shortest wait after a success", async () => {
+    let down = true;
+    const t = await setup(() => down);
+    await t.recall();
+    t.wait(MINUTE);
+    await t.recall();
+    down = false;
+    t.wait(2 * MINUTE);
+    await t.recall();
+    down = true;
+    await t.recall();
+    t.wait(MINUTE);
+    await t.recall();
+    expect(t.sizes).toHaveLength(5);
+  });
+
+  it("sends a smaller batch on the next try, so a slow backlog still gets embedded", async () => {
+    const t = await setup((texts) => texts.length > 60, 150);
+    await t.recall();
+    t.wait(MINUTE);
+    await t.recall();
+    await t.recall();
+    expect(t.sizes).toEqual([100, 50, 50]);
   });
 });
 
