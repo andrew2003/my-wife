@@ -17,6 +17,7 @@ const at = (minutes: number) => new Date(WAKE_MS + minutes * 60_000);
 interface Options {
   settings?: Record<string, unknown>;
   buttonFails?: boolean;
+  onButton?: () => void;
   consent?: () => Promise<boolean>;
   generate?: (userId: string) => Promise<unknown>;
 }
@@ -26,15 +27,19 @@ async function setup(options: Options = {}) {
   const events: EventEnvelope[] = [];
   const sent: string[] = [];
   const wakeStore = createMemoryWakeStore();
+  let settingsDown = false;
   const app = await createApp(config, {
     now: () => now,
     wakeStore,
     publish: (e: EventEnvelope) => void events.push(e),
-    readSettings: async () => ({
-      "routine.wake.level": "commit",
-      "routine.wake_nudge_max": 1,
-      ...options.settings,
-    }),
+    readSettings: async () => {
+      if (settingsDown) throw new Error("identity down");
+      return {
+        "routine.wake.level": "commit",
+        "routine.wake_nudge_max": 1,
+        ...options.settings,
+      };
+    },
     generateWakeChallenge: (options.generate ??
       (async () => ({
         challengeId: CID,
@@ -44,6 +49,7 @@ async function setup(options: Options = {}) {
     ...(options.consent ? { hasWakePhotoConsent: options.consent } : {}),
     sendPhotoRequest: async () => void sent.push("photo"),
     sendWakeMessage: async (_u, { button }) => {
+      options.onButton?.();
       if (options.buttonFails) throw new Error("chat down");
       sent.push(button ? "button" : "plain");
     },
@@ -62,6 +68,7 @@ async function setup(options: Options = {}) {
   return {
     sent,
     wakeStore,
+    settingsDown: () => void (settingsDown = true),
     job: async (minutes: number) => {
       now = at(minutes);
       const result = await app.runWakeJob(now);
@@ -162,6 +169,33 @@ describe("the last unclear photo sends the I-am-up button (table)", () => {
     await t.job(17);
     await t.job(30);
     expect(t.faults()).toHaveLength(0);
+  });
+
+  const paths: [string, (t: Flow) => Promise<unknown>][] = [
+    ["an unclear grade", (t) => t.graded(4, "unclear")],
+    ["the retry limit of ai", (t) => t.refused(4)],
+  ];
+  it.each(paths)("stays excused until the chat took the button, after %s", async (_n, close) => {
+    const seen: (boolean | undefined)[] = [];
+    const t: Flow = await setup({
+      onButton: () => void seen.push(t.wakeStore.get(CID)!.unclearExcused),
+    });
+    await t.job(0);
+    await t.photo(3);
+    await close(t);
+    // What a crash during the send would leave behind.
+    expect(seen).toEqual([true]);
+    expect(t.wakeStore.get(CID)!.unclearExcused).toBeUndefined();
+  });
+
+  it("excuses the morning when the settings fail before the button goes out", async () => {
+    const t = await setup();
+    await t.job(0);
+    await t.photo(3);
+    t.settingsDown();
+    await t.refused(4);
+    expect(t.sent).not.toContain("button");
+    expect(t.wakeStore.get(CID)).toMatchObject({ closed: "unclear_limit", unclearExcused: true });
   });
 
   it("sends the button when ai reports its retry limit instead of a grade", async () => {

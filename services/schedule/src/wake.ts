@@ -501,13 +501,14 @@ function canOfferButton(deps: WakeDeps, c: WakeChallenge, graceMinutes: number):
 
 /**
  * Sends the I-am-up button in place of the photo. From then on the button is judged, with the
- * grace of the challenge. A button the chat did not take is our failure and excuses the morning.
+ * grace of the challenge. The caller has already stored the morning as excused, so that no fault
+ * can come without a button: the excuse is lifted only once the chat took it.
  */
 async function offerButton(deps: WakeDeps, c: WakeChallenge, graceMinutes: number): Promise<void> {
-  const raw = await deps.readSettings(c.userId);
-  const p = zoneParts(Date.parse(c.wakeAt), zoneSetting(raw["calendar.time_zone"]));
-  const day = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
   try {
+    const raw = await deps.readSettings(c.userId);
+    const p = zoneParts(Date.parse(c.wakeAt), zoneSetting(raw["calendar.time_zone"]));
+    const day = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
     const message = { key: "routine.wake_up", params: {} };
     await deps.sendWakeMessage!(c.userId, { message, day, button: true });
     deps.routineStore!.putWakeAsk(c.userId, day, {
@@ -516,10 +517,11 @@ async function offerButton(deps: WakeDeps, c: WakeChallenge, graceMinutes: numbe
       excused: false,
     });
     c.buttonFallback = true;
+    delete c.unclearExcused;
+    deps.store.put(c);
   } catch {
-    c.unclearExcused = true;
+    // The excuse the caller stored stands.
   }
-  deps.store.put(c);
 }
 
 /** A failure of ours found after the fallback also excuses the button. */
@@ -661,6 +663,7 @@ export async function refuseWakePhoto(
   }
   c.state = "sent";
   c.receivedAt = null;
+  if (button !== undefined) c.unclearExcused = true;
   deps.store.put(c);
   if (button !== undefined) await offerButton(deps, c, button);
   return { ok: true, recorded: true };
@@ -740,6 +743,7 @@ export async function applyPhotoGrade(
       minutesLate = lateMinutesOf(c, wakeTime);
     }
   }
+  if (unclear?.button) c.unclearExcused = true;
   deps.store.put(c);
   // Before anything that can fail: a redelivered grade is not looked at again.
   if (unclear?.button) await offerButton(deps, c, unclear.grace);
