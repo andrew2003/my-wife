@@ -109,8 +109,9 @@ async function readOutcome(deps: MonitorDeps, userId: string, sessionId: string)
 }
 
 /**
- * The entry for the end of the session. A stop reason wins; a session that ran to its planned end
- * is a finished pomodoro (the last of the block: all pomodoros); any other end is "early".
+ * The entry for the end of the session. A session that ran to its planned end is a finished
+ * pomodoro (the last of the block: all pomodoros), also when leave was asked in its break and
+ * schedule kept the reason. An earlier end is a stop with its reason, or else "early".
  */
 function endEntry(monitorEndedAt: string | null, outcome: SessionOutcome | undefined) {
   const at = outcome?.endedAt ?? monitorEndedAt;
@@ -122,12 +123,12 @@ function endEntry(monitorEndedAt: string | null, outcome: SessionOutcome | undef
     params,
   });
   if (!outcome || outcome.endedAt === null) return entry("session_ended");
-  if (outcome.stopReason !== null) {
-    return entry("stopped_with_reason", { reasonKind: outcome.stopReason });
+  if (Date.parse(outcome.endedAt) < Date.parse(outcome.plannedEndAt)) {
+    return outcome.stopReason === null
+      ? entry("finished_early")
+      : entry("stopped_with_reason", { reasonKind: outcome.stopReason });
   }
   const places = { pomodoroIndex: outcome.pomodoroIndex, pomodoroCount: outcome.pomodoroCount };
-  if (Date.parse(outcome.endedAt) < Date.parse(outcome.plannedEndAt))
-    return entry("finished_early");
   return outcome.pomodoroIndex >= outcome.pomodoroCount
     ? entry("all_pomodoros_finished", places)
     : entry("pomodoro_finished", places);
