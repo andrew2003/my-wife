@@ -50,8 +50,8 @@ const INBOUND_BODY_LIMIT = Math.ceil((SETTINGS["ingest.max_email_bytes"].default
 
 /**
  * The one route that carries files (base64 in JSON). The limit of one file is the user setting
- * `evidence.max_file_mb`, which `rules` enforces; it has no upper bound of its own, so the gateway
- * only mirrors the transport guard of that route in `rules`, which holds several files.
+ * `evidence.max_file_mb` (at most 10 MB, ADR 0163), which `rules` enforces; one answer holds
+ * several files, so the gateway only mirrors the transport guard of that route in `rules`.
  */
 const EVIDENCE_PATH = "/api/faults/:id/answer";
 const EVIDENCE_BODY_LIMIT = 48 * 1024 * 1024;
