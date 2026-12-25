@@ -16,7 +16,7 @@ export type ApiProxyOptions = {
   bodyTimeoutMs: number;
 };
 
-const MAX_BODY_BYTES = 50 * 1024 * 1024;
+const MAX_BODY_BYTES = 56 * 1024 * 1024;
 const MAX_UPLOADS = 32;
 const BODY_TIMEOUT_MS = 150_000;
 /** A body up to this size is not counted: it costs little and is what most actions send. */

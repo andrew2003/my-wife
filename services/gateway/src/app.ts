@@ -51,10 +51,11 @@ const INBOUND_BODY_LIMIT = Math.ceil((SETTINGS["ingest.max_email_bytes"].default
 /**
  * The one route that carries files (base64 in JSON). The limit of one file is the user setting
  * `evidence.max_file_mb` (at most 10 MB, ADR 0163), which `rules` enforces; one answer holds
- * several files, so the gateway only mirrors the transport guard of that route in `rules`.
+ * several files, so the gateway only mirrors the transport guard of that route in `rules`: it
+ * takes 4 files of 10 MB as base64 (#1821).
  */
 const EVIDENCE_PATH = "/api/faults/:id/answer";
-const EVIDENCE_BODY_LIMIT = 48 * 1024 * 1024;
+const EVIDENCE_BODY_LIMIT = 54 * 1024 * 1024;
 /**
  * Upload bodies held in memory at one time, over all users: one of the largest, or several of
  * the usual size. More than this does not fit the container (256 MB).
@@ -68,6 +69,26 @@ const busy = { ok: false, error: { code: "gateway.busy" } } as const;
 const UPLOAD_IDLE_TIMEOUT_MS = 20_000;
 const UPLOAD_BODY_TIMEOUT_MS = 120_000;
 const uploadTimedOut = { ok: false, error: { code: "gateway.upload_timeout" } } as const;
+
+/** How much of a received body is handed to `fetch` at a time. */
+const FORWARD_PIECE_BYTES = 64 * 1024;
+
+/**
+ * A received body as `fetch` options that send it in views of the one buffer. A string or a
+ * buffer given as the body would be copied whole, which does not fit the container (#1821).
+ */
+function forwardedBody(body: Buffer) {
+  let at = 0;
+  return {
+    duplex: "half",
+    body: new ReadableStream<Uint8Array>({
+      pull(out) {
+        if (at >= body.length) return out.close();
+        out.enqueue(body.subarray(at, (at += FORWARD_PIECE_BYTES)));
+      },
+    }),
+  };
+}
 
 /** A positive number of milliseconds from the environment, else the default. */
 function millisFromEnv(name: string, fallback: number): number {
@@ -517,7 +538,7 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
       void reply.header("connection", "close").code(408).send(uploadTimedOut);
     };
     scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) =>
+    scope.addContentTypeParser("application/json", { parseAs: "buffer" }, (_req, body, done) =>
       done(null, body),
     );
     scope.post(
@@ -568,8 +589,10 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
           return reply.code(400).send(badRequest);
         }
         const { user } = upload.session.data;
+        const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
         const headers: Record<string, string> = {
           "content-type": "application/json",
+          "content-length": String(body.length),
           [USER_ID_HEADER]: user.id,
         };
         if (user.role) headers[USER_ROLE_HEADER] = user.role;
@@ -577,9 +600,9 @@ export function createApp(config: AppConfig, deps: ServiceDeps = {}, options: Ga
           const res = await doFetch(
             `${upstreams.rules}${normalized.clean}${forwardedQuery(query)}`,
             {
+              ...forwardedBody(body),
               method: "POST",
               headers,
-              body: typeof req.body === "string" ? req.body : "",
               redirect: "manual",
             },
           );

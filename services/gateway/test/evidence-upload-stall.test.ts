@@ -7,7 +7,7 @@ import { createApp, SESSION_COOKIE, type GatewayOptions } from "../src/index";
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
 const MIB = 1024 * 1024;
 const ANSWER = "/api/faults/f1/answer";
-/** Two of these do not fit in the 48 MiB budget together. */
+/** Two of these do not fit in the 54 MiB budget together. */
 const big = Buffer.from(JSON.stringify({ data: "a".repeat(29 * MIB) }));
 const small = Buffer.from(JSON.stringify({ data: "a" }));
 
@@ -26,7 +26,7 @@ async function setup(uploadTimeouts?: GatewayOptions["uploadTimeouts"], hold = f
     if (url === "http://identity/sessions/verify") {
       return Response.json({ ok: true, data: { user: { id: "u1", role: "user" } } });
     }
-    bodies.push(String(init.body).length);
+    bodies.push((await new Response(init.body).arrayBuffer()).byteLength);
     await gate;
     return Response.json({ ok: true });
   }) as unknown as typeof fetch;
