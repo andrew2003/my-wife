@@ -1,5 +1,5 @@
 {
-  "routine.late_night_reminder": "Đã quá giờ đi ngủ mà bạn vẫn còn hoạt động. Hãy nghỉ ngơi nhé. Nếu việc gấp thì cứ tiếp tục; đây chỉ là ghi chú, không phải lỗi.",
+  "routine.late_night_question": "Lúc {time} bạn vẫn còn thức. Điều gì khiến bạn chưa ngủ vậy?",
   "routine.late_night.reason.urgent_work": "Việc gấp",
   "routine.late_night.reason.cannot_sleep": "Không ngủ được",
   "routine.bedtime_reminder": "Còn {minutes} phút nữa là đến giờ đi ngủ ({bedtime}). Hãy chuẩn bị kết thúc.",

@@ -414,6 +414,22 @@ describe("question_open", () => {
     expect(await todo(app)).toEqual([]);
   });
 
+  it("does not list the optional late-night question as something to do", async () => {
+    const { create } = setup();
+    const app = await create();
+    const late = ask("q1");
+    await app.onAsk({
+      ...late,
+      type: "ask.routine_checkin",
+      payload: {
+        ...(late.payload as object),
+        kind: "routine_checkin",
+        subjectRef: "routine:sleep:late_night",
+      },
+    } as typeof late);
+    expect(await todo(app)).toEqual([]);
+  });
+
   it("drops an expired question, also before the expiry sweep", async () => {
     const { clock, create } = setup();
     const app = await create();

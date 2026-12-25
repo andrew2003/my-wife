@@ -1354,6 +1354,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     // A quick reason of the late-night reminder: kept on the night, with no answer back.
     if (isLateNightQuestionId(questionId)) {
       const { value } = (event as EventEnvelope<"notify.reply_received">).payload;
+      // The tap may be the first thing heard of this user since a restart.
+      await deps.factPersistence?.load(userId);
       await sleepQueue(async () =>
         recordLateNightReason(sleepDeps.store, userId, questionId, value),
       );

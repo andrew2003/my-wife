@@ -224,11 +224,10 @@ function MessagesCard(props: DashboardViewProps) {
     <>
       <ul className="dash-messages-list">
         {messages.items.slice(0, 3).map((item) => {
-          const text = translate(
-            locale,
-            item.messageKey,
-            item.params as Record<string, string | number>,
-          );
+          // notify sends the text for keys the web has no catalogue for.
+          const text =
+            item.text ??
+            translate(locale, item.messageKey, item.params as Record<string, string | number>);
           const q = item.question;
           return (
             <li key={item.id}>
@@ -246,9 +245,10 @@ function MessagesCard(props: DashboardViewProps) {
                   <div className="dash-chips">
                     {q.options.map((o) => (
                       <Chip key={o.value} onClick={() => props.onAnswer?.(q.id, o.value)}>
-                        {translate(locale, o.labelKey) === o.labelKey
-                          ? o.value
-                          : translate(locale, o.labelKey)}
+                        {o.label ??
+                          (translate(locale, o.labelKey) === o.labelKey
+                            ? o.value
+                            : translate(locale, o.labelKey))}
                       </Chip>
                     ))}
                   </div>

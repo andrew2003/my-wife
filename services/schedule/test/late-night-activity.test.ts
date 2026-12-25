@@ -32,7 +32,7 @@ async function setup(settings: Record<string, unknown> = {}) {
       (e) =>
         e.type === "ask.routine_checkin" &&
         (e.payload as { params: Record<string, unknown> }).params.messageKey ===
-          "routine.late_night_reminder",
+          "routine.late_night_question",
     );
   const night = async (date = "2026-11-23") =>
     (await app.inject({ method: "GET", url: `/sleep/night?date=${date}`, headers: H })).json().data
@@ -66,7 +66,7 @@ describe("late-night web activity after bedtime", () => {
     });
     expect(second.data.labelled).toBe(true);
     expect(lateReminders()).toHaveLength(1);
-    expect(lateReminders()[0]!.payload).toMatchObject({ subjectRef: "routine:sleep" });
+    expect(lateReminders()[0]!.payload).toMatchObject({ subjectRef: "routine:sleep:late_night" });
     expect((await night()).state).toBe("sleeping");
     expect((await night()).lateNightLabelledAt).toBe("2026-11-23T16:10:00.000Z");
     expect(events.some((e) => e.type === "routine.late_detected")).toBe(false);

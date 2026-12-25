@@ -63,14 +63,18 @@ describe("late-night quick reasons", () => {
         payload: {
           questionId: "late-night.2026-11-23.1.0123456789abcdef",
           kind: "routine_checkin",
-          subjectRef: "routine:sleep",
+          subjectRef: "routine:sleep:late_night",
           options: reasons,
           expiresAt: "2026-11-24T23:30:00.000Z",
-          params: { messageKey: "routine.late_night_reminder" },
+          params: { messageKey: "routine.late_night_question", time: "23:10" },
         },
       } as EventEnvelope);
 
-      const text = renderMessage({ key: "routine.late_night_reminder", params: {} }, locale);
+      const text = renderMessage(
+        { key: "routine.late_night_question", params: { time: "23:10" } },
+        locale,
+      );
+      expect(text).toContain("23:10");
       expect(sent).toEqual([]);
       expect((await inbox.list("u1")).map((e) => e.thread?.text)).toEqual([text]);
 

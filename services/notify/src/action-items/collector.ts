@@ -45,6 +45,10 @@ export interface ActionItemCollectorDeps extends ActionItemSources {
   log: { warn: (details: object, message: string) => void };
 }
 
+/** The late-night reasons of `schedule` may be left unanswered: nothing to do about them (#1484). */
+const isOptional = ({ question, subjectRef }: StoredQuestion) =>
+  question.sourceService === "schedule" && subjectRef === "routine:sleep:late_night";
+
 /**
  * Waits for a collection at most `ms`; it goes on in the background and what is stored is used
  * meanwhile.
@@ -223,7 +227,9 @@ export function createActionItemCollector(deps: ActionItemCollectorDeps) {
   async function openQuestions(userId: string): Promise<StoredQuestion[]> {
     const now = deps.now().getTime();
     const open = await deps.questions.listByState(["delivered", "delivered_inbox_only"]);
-    return open.filter((q) => q.userId === userId && Date.parse(q.question.expiresAt) > now);
+    return open.filter(
+      (q) => q.userId === userId && Date.parse(q.question.expiresAt) > now && !isOptional(q),
+    );
   }
 
   async function collectQuestions(userId: string): Promise<void> {

@@ -67,12 +67,13 @@ describe("late-night quick reasons", () => {
     expect(asks()).toHaveLength(1);
     expect(asks()[0]).toMatchObject({
       kind: "routine_checkin",
-      subjectRef: "routine:sleep",
+      subjectRef: "routine:sleep:late_night",
       options: [
         { value: "urgent_work", labelKey: "routine.late_night.reason.urgent_work" },
         { value: "cannot_sleep", labelKey: "routine.late_night.reason.cannot_sleep" },
       ],
-      params: { messageKey: "routine.late_night_reminder" },
+      // The text says when, so it reads right after quiet hours too (local time).
+      params: { messageKey: "routine.late_night_question", time: "23:10" },
     });
     expect(events.every((e) => parseEvent(e).success)).toBe(true);
     // One reminder: the question is that reminder, not a second message.
@@ -81,6 +82,12 @@ describe("late-night quick reasons", () => {
     for (const { value } of asks()[0]!.options) {
       expect(Buffer.byteLength(`${asks()[0]!.questionId}:${value}`)).toBeLessThanOrEqual(64);
     }
+  });
+
+  it("says the time in the user's time zone", async () => {
+    const { activity, asks } = await setup({ "calendar.time_zone": "Asia/Tokyo" });
+    await activity("2026-11-23T14:10:00.000Z"); // 23:10 in Tokyo
+    expect(asks()[0]!.params.time).toBe("23:10");
   });
 
   it.each([

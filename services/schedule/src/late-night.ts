@@ -5,12 +5,15 @@
  */
 import { createHash } from "node:crypto";
 import { SETTINGS, type EventEnvelope } from "@my-wife/contracts";
+import { clockTime } from "./meal-checkin";
 import { questionDeadline } from "./quiet-deadline";
 import { zoneSetting } from "./review";
 import { sleepNightKey, type SleepNight, type SleepStore } from "./sleep";
 
 const HOUR_MS = 60 * 60_000;
 const PREFIX = "late-night.";
+/** `notify` lists no action item for it: answering is optional. */
+const SUBJECT_REF = "routine:sleep:late_night";
 
 /** Quick reasons offered with the late-night label (locale keys `routine.late_night.reason.<id>`). */
 export const LATE_NIGHT_QUICK_REASONS = ["urgent_work", "cannot_sleep"] as const;
@@ -60,13 +63,17 @@ export function lateNightQuestion(
     payload: {
       questionId,
       kind: "routine_checkin",
-      subjectRef: "routine:sleep",
+      subjectRef: SUBJECT_REF,
       options: LATE_NIGHT_QUICK_REASONS.map((value) => ({
         value,
         labelKey: `routine.late_night.reason.${value}`,
       })),
       expiresAt: expiryOf(raw, at).toISOString(),
-      params: { messageKey: "routine.late_night_reminder" },
+      // It may arrive after quiet hours, so it says when the activity was.
+      params: {
+        messageKey: "routine.late_night_question",
+        time: clockTime(at.getTime(), zoneSetting(raw["calendar.time_zone"])),
+      },
     },
   } as EventEnvelope;
 }

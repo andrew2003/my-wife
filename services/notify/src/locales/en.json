@@ -108,6 +108,7 @@
   "routine.bedtime_reminder": "Bedtime is at {bedtime}, {minutes} minutes from now. Time to wrap up.",
   "routine.bedtime_now_reminder": "It is {bedtime}, time for bed.",
   "routine.late_night_reminder": "It is past your bedtime. Put things down and get some sleep.",
+  "routine.late_night_question": "You were still up at {time}. What kept you up?",
   "routine.late_night.reason.urgent_work": "Urgent work",
   "routine.late_night.reason.cannot_sleep": "Cannot sleep",
   "schedule.review_ready": "Your weekly review for the week of {date} is ready. Open the schedule to read it.",

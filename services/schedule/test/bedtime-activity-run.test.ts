@@ -77,7 +77,7 @@ async function setup(
       (e) =>
         e.type === "ask.routine_checkin" &&
         (e.payload as { params: Record<string, unknown> }).params.messageKey ===
-          "routine.late_night_reminder",
+          "routine.late_night_question",
     );
   return { report, faults, reminders };
 }
