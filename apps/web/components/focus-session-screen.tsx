@@ -55,7 +55,10 @@ import { browserPipApi, openCountdownPip, type CountdownPip } from "../lib/pip";
 import { CameraMonitor } from "./camera-monitor";
 import { FocusSessionView, type SwitchId } from "./focus-session-view";
 
-/** How often the summary and the urgent ticket are read again, in milliseconds. */
+/**
+ * How often the session, its summary and the urgent ticket are read again, in milliseconds. There
+ * is no push channel, so this is how a change made elsewhere reaches an open screen.
+ */
 const POLL_MS = 15_000;
 
 /** Loads the block and its session, runs the server-clock countdown and wires every action. */
@@ -130,6 +133,7 @@ export function FocusSessionScreen(props: {
       onChange: show,
       onTick: setRemaining,
       visibility: documentVisibility,
+      pollMs: POLL_MS,
     });
     return c.stop;
   }, [session, show]);
@@ -358,10 +362,19 @@ export function FocusSessionScreen(props: {
     });
   };
 
-  // The camera is gone in a break, so a heartbeat that failed around the end says nothing now.
+  // The camera is gone in a break and after the end, so a heartbeat that failed around either says
+  // nothing now.
   useEffect(() => {
-    if (session?.phase === "break") setConnection("stable");
+    if (session?.phase === "break" || session?.phase === "done") setConnection("stable");
   }, [session]);
+
+  // The session can end elsewhere, with the leave panel open or an alert line up: Ended has neither.
+  useEffect(() => {
+    if (!ended) return;
+    setLeaveOpen(false);
+    setLeaveReason("");
+    setNotice(null);
+  }, [ended]);
 
   const away = ticket !== null && running;
   const state = focusState({ session, away, blockEnded: block?.ended ?? false });

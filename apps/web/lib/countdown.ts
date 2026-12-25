@@ -201,23 +201,29 @@ export interface FollowOptions<S extends SessionClock> {
   ticker?: Ticker;
   visibility?: VisibilitySource;
   delay?: Delay;
+  /** When set, a session with time left is also read every `pollMs`, for changes made elsewhere. */
+  pollMs?: number;
 }
+
+/** Timers fire a few milliseconds early or late; without this a poll could slip by a whole tick. */
+const POLL_SLACK_MS = 100;
 
 /**
  * Shows the clock of a session. Running, it counts down to the end and reads the session again
  * there; paused, the number stands still and the session is read again when the pause ends on the
- * server clock. Both also read when the tab turns visible.
+ * server clock. Both also read when the tab turns visible, and every `pollMs` when that is given.
  */
 export function followSessionClock<S extends SessionClock>(
   opts: FollowOptions<S>,
 ): { stop: () => void } {
-  const { session, onTick, visibility } = opts;
+  const { session, onTick, visibility, pollMs } = opts;
   const clock = opts.clock ?? systemClock;
   let stopped = false;
   const delay = opts.delay ?? timeoutDelay;
   let cancel = () => {};
+  let reading: Promise<S | null> | null = null;
   /** Reports a changed clock; otherwise returns the fresh read, if there is one. */
-  const reread = async (): Promise<S | null> => {
+  const readOnce = async (): Promise<S | null> => {
     const fresh = await opts.read().catch(() => null);
     if (stopped || !fresh) return null;
     // Reaching zero is a change even within the rounding of the end: the work phase is over.
@@ -228,6 +234,8 @@ export function followSessionClock<S extends SessionClock>(
     opts.onChange(fresh);
     return null;
   };
+  /** One read at a time: whoever asks while one is in flight gets its answer. */
+  const reread = (): Promise<S | null> => (reading ??= readOnce().finally(() => (reading = null)));
 
   const { pause } = session;
   if (!pause) {
@@ -237,6 +245,14 @@ export function followSessionClock<S extends SessionClock>(
         if (!stopped) cancel = delay(readAtEnd, fresh ? END_REREAD_MS : REREAD_MS);
       });
     };
+    let readAtMs = clock.now();
+    const poll = (left: number) => {
+      // From zero on `readAtEnd` asks.
+      if (pollMs === undefined || left === 0 || stopped || reading) return;
+      if (clock.now() - readAtMs < pollMs - POLL_SLACK_MS) return;
+      readAtMs = clock.now();
+      void reread();
+    };
     const countdown = createCountdown({
       endsAtMs: session.endsAtMs,
       serverOffsetMs: session.serverOffsetMs,
@@ -244,7 +260,10 @@ export function followSessionClock<S extends SessionClock>(
       ticker: opts.ticker,
       visibility,
       resync: async () => (await reread())?.serverOffsetMs ?? null,
-      onTick,
+      onTick: (left) => {
+        onTick(left);
+        poll(left);
+      },
       // A session followed from zero (the break itself) has no end left to wait for.
       onEnd: session.remainingSeconds > 0 ? readAtEnd : undefined,
     });
@@ -258,14 +277,18 @@ export function followSessionClock<S extends SessionClock>(
   }
 
   onTick(session.remainingSeconds);
-  const wait = (ms: number) => {
+  const untilEndMs = () => pause.endsAtMs - (clock.now() + session.serverOffsetMs);
+  /** Waits for the end of the pause, or for the next poll when that comes first. */
+  const wait = (afterEndMs: number) => {
+    const left = untilEndMs();
+    const ms = left > 0 ? Math.min(left, pollMs ?? left) : afterEndMs;
     cancel = delay(() => {
       void reread().then(() => {
         if (!stopped) wait(REREAD_MS);
       });
     }, ms);
   };
-  wait(Math.max(0, pause.endsAtMs - (clock.now() + session.serverOffsetMs)));
+  wait(0);
   const unsubscribe = visibility?.subscribe(() => void reread());
   return {
     stop: () => {

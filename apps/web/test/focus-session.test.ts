@@ -644,3 +644,175 @@ describe("end sound on a session change", () => {
     expect(endSoundAction(session, on)).toBe(action);
   });
 });
+
+describe("a session changed elsewhere, noticed on an open screen", () => {
+  const POLL = 15_000;
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  /** What the server answers for a session finished early or stopped elsewhere. */
+  const DONE: FocusSession = { ...SESSION, phase: "done", remainingSeconds: 0, endsAtMs: START };
+  const PAUSED: FocusSession = {
+    ...SESSION,
+    remainingSeconds: 900,
+    pause: { endsAtMs: START + 5 * 60_000 },
+  };
+  const follow = (
+    session: FocusSession,
+    read: () => Promise<FocusSession | null>,
+    startMs = START,
+  ) => {
+    const t = fakeTime(startMs);
+    const changes: FocusSession[] = [];
+    const seen: number[] = [];
+    const followed = followSessionClock({
+      session,
+      read,
+      onChange: (s) => changes.push(s),
+      onTick: (n) => seen.push(n),
+      pollMs: POLL,
+      ...t,
+    });
+    return { t, changes, seen, followed };
+  };
+  /** Advances the ticker second by second. */
+  const run = async (t: ReturnType<typeof fakeTime>, seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      t.advance(1000);
+      await flush();
+    }
+  };
+
+  it("reports the end of a running session once, after the poll time and not before", async () => {
+    const read = vi.fn(async () => DONE);
+    const { t, changes } = follow(SESSION, read);
+    await run(t, 14);
+    expect(read).not.toHaveBeenCalled();
+    await run(t, 1);
+    expect(changes).toEqual([DONE]);
+    await run(t, 30);
+    expect(changes).toEqual([DONE]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the end of a paused session", async () => {
+    const read = vi.fn(async () => DONE);
+    const { t, changes } = follow(PAUSED, read);
+    expect(read).not.toHaveBeenCalled();
+    expect(t.timerMs()).toBe(POLL);
+    await t.fire();
+    expect(changes).toEqual([DONE]);
+    expect(t.timerMs()).toBeNull();
+  });
+
+  it("changes nothing for an unchanged running session and reads it again", async () => {
+    const read = vi.fn(async () => SESSION);
+    const { t, changes, seen } = follow(SESSION, read);
+    await run(t, 30);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(changes).toEqual([]);
+    expect(seen.at(-1)).toBe(25 * 60 - 30);
+    expect(t.ticking()).toBe(true);
+  });
+
+  it("changes nothing for an unchanged paused session and reads it again", async () => {
+    const read = vi.fn(async () => PAUSED);
+    const { t, changes, seen } = follow(PAUSED, read);
+    await t.fire();
+    expect(t.timerMs()).toBe(POLL);
+    await t.fire();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(changes).toEqual([]);
+    expect(seen).toEqual([900]);
+  });
+
+  it("goes on after a failed read and tries again at the next poll", async () => {
+    let calls = 0;
+    const read = vi.fn(async () => {
+      if (calls++ === 0) throw new Error("offline");
+      return DONE;
+    });
+    const { t, changes, seen } = follow(SESSION, read);
+    await run(t, 16);
+    expect(changes).toEqual([]);
+    expect(seen.at(-1)).toBe(25 * 60 - 16);
+    await run(t, 14);
+    expect(changes).toEqual([DONE]);
+  });
+
+  it("tries a paused session again at the next poll after a failed read", async () => {
+    const answers = [null, DONE];
+    const { t, changes } = follow(PAUSED, async () => answers.shift()!);
+    await t.fire();
+    expect(changes).toEqual([]);
+    expect(t.timerMs()).toBe(POLL);
+    await t.fire();
+    expect(changes).toEqual([DONE]);
+  });
+
+  it("starts no second read while one is in flight", async () => {
+    let answer: (s: FocusSession) => void = () => {};
+    const read = vi.fn(() => new Promise<FocusSession>((r) => (answer = r)));
+    const { t, changes } = follow(SESSION, read);
+    await run(t, 45);
+    t.show();
+    expect(read).toHaveBeenCalledTimes(1);
+    answer(DONE);
+    await flush();
+    expect(changes).toEqual([DONE]);
+  });
+
+  it("drops an answer that arrives after stop", async () => {
+    let answer: (s: FocusSession) => void = () => {};
+    const read = vi.fn(() => new Promise<FocusSession>((r) => (answer = r)));
+    const { t, changes, followed } = follow(SESSION, read);
+    await run(t, 15);
+    followed.stop();
+    answer(DONE);
+    await flush();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(changes).toEqual([]);
+  });
+
+  it("still reads a pause at its end when that is before the next poll", async () => {
+    const running = { ...SESSION, endsAtMs: START + 30 * 60_000 };
+    const answers = [PAUSED, running];
+    const { t, changes } = follow(
+      PAUSED,
+      async () => answers.shift()!,
+      START + 5 * 60_000 - 20_000,
+    );
+    expect(t.timerMs()).toBe(POLL);
+    await t.fire();
+    expect(t.timerMs()).toBe(5000);
+    await t.fire();
+    expect(changes).toEqual([running]);
+  });
+
+  it("reads nothing extra without a poll time", async () => {
+    const read = vi.fn(async () => SESSION);
+    const t = fakeTime(START);
+    followSessionClock({ session: SESSION, read, onChange: () => {}, onTick: () => {}, ...t });
+    await run(t, 60);
+    followSessionClock({ session: PAUSED, read, onChange: () => {}, onTick: () => {}, ...t });
+    // the pause end, a minute closer by now
+    expect(t.timerMs()).toBe(4 * 60_000);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("does not poll from zero on: the end reads take over", async () => {
+    const almost = { ...SESSION, remainingSeconds: 1, endsAtMs: START + 25 * 60_000 + 500 };
+    const read = vi.fn(async () => almost);
+    const { t } = follow(SESSION, read, SESSION.endsAtMs - 1000);
+    t.advance(30_000);
+    await flush();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(t.timerMs()).toBe(1000);
+  });
+
+  it("does not poll a session followed from zero", async () => {
+    const onBreak: FocusSession = { ...SESSION, phase: "break", remainingSeconds: 0 };
+    const read = vi.fn(async () => onBreak);
+    const { t } = follow({ ...onBreak, endsAtMs: START }, read);
+    await run(t, 60);
+    expect(read).not.toHaveBeenCalled();
+  });
+});
