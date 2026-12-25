@@ -31,7 +31,11 @@ export const RoutinePendingChangeSchema = z.object({
 });
 
 /** What the service enforces now; differs from `time` and `commit` while a change is held. */
-export const RoutineInForceSchema = RoutineCommitSettingsSchema.extend({ time: TimeOfDaySchema });
+export const RoutineInForceSchema = RoutineCommitSettingsSchema.extend({
+  time: TimeOfDaySchema,
+  /** Local time the grace counts from: the window end of a meal, otherwise `time`. */
+  dueTime: TimeOfDaySchema,
+});
 
 export const RoutineHeldFieldSchema = z.enum(["time", "method", "graceMinutes", "faultWeight"]);
 export type RoutineHeldField = z.infer<typeof RoutineHeldFieldSchema>;

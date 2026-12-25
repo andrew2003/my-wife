@@ -49,7 +49,8 @@ const routine = (over: Partial<RoutineView> = {}): RoutineView => {
     ...over,
   };
   // Nothing is held unless a test says otherwise.
-  return { inForce: { time: chosen.time, ...chosen.commit }, ...chosen, ...over };
+  const inForce = { time: chosen.time, dueTime: chosen.time, ...chosen.commit };
+  return { inForce, ...chosen, ...over };
 };
 const sleep = routine({
   id: "sleep",
@@ -171,6 +172,23 @@ describe("routines screen: cards", () => {
     expect(html).toContain('role="group" aria-label="Level"');
   });
 
+  it.each([
+    ["en", "Later than 13:30 plus 15 minutes of grace records 2 fault points in that week."],
+    ["vi", "Quá hạn 13:30 cộng 15 phút ân hạn thì ghi 2 điểm lỗi vào tuần đó."],
+  ] as const)("counts the grace of a meal from the window end (%s)", (locale, note) => {
+    const commit = { method: "button", graceMinutes: 15, faultWeight: 2 } as const;
+    const lunch = routine({
+      id: "lunch",
+      kind: "meal",
+      time: "11:30",
+      commit,
+      inForce: { time: "11:30", dueTime: "13:30", ...commit },
+    });
+    const html = card(render({ data: data({ routines: [lunch] }) }, locale), "lunch");
+    expect(html).toContain(">11:30<");
+    expect(html).toContain(note);
+  });
+
   it("words the other levels and adds the reminder only when not off", () => {
     const html = render();
     expect(card(html, "sleep")).toContain(
@@ -264,6 +282,7 @@ describe("held values of a committed routine", () => {
   const TOMORROW = "2026-11-27T17:00:00.000Z"; // Saturday 28/11
   const inForce = {
     time: "06:30",
+    dueTime: "06:30",
     method: "photo_challenge" as const,
     graceMinutes: 15,
     faultWeight: 2,

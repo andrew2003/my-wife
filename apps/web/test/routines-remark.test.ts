@@ -20,7 +20,8 @@ const routine = (over: Record<string, unknown>) => {
     ...over,
   };
   // Nothing is held unless a test says otherwise.
-  return { inForce: { time: chosen.time, ...chosen.commit }, ...chosen, ...over };
+  const inForce = { time: chosen.time, dueTime: chosen.time, ...chosen.commit };
+  return { inForce, ...chosen, ...over };
 };
 const wake = (over: Record<string, unknown> = {}) => routine({ streak: 5, ...over });
 const sleep = (over: Record<string, unknown> = {}) =>
@@ -55,7 +56,13 @@ describe("routinesRemarkFacts", () => {
         wake(),
         sleep({
           time: "23:45",
-          inForce: { time: "23:00", method: "web_activity", graceMinutes: 0, faultWeight: 1 },
+          inForce: {
+            time: "23:00",
+            dueTime: "23:00",
+            method: "web_activity",
+            graceMinutes: 0,
+            faultWeight: 1,
+          },
         }),
       ],
       { wakeStreak: 5, bedtimeReminder: "22:30" },

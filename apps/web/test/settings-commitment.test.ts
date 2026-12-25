@@ -43,7 +43,8 @@ const routine = (over: Record<string, unknown>) => {
     ...over,
   };
   // Nothing is held unless a test says otherwise.
-  return { inForce: { time: chosen.time, ...chosen.commit }, ...chosen, ...over };
+  const inForce = { time: chosen.time, dueTime: chosen.time, ...chosen.commit };
+  return { inForce, ...chosen, ...over };
 };
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const data: CommitmentData = {
@@ -102,7 +103,13 @@ describe("commitment model", () => {
     const held = routine({
       time: "07:00",
       commit: { method: "button", graceMinutes: 30, faultWeight: 1 },
-      inForce: { time: "06:30", method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
+      inForce: {
+        time: "06:30",
+        dueTime: "06:30",
+        method: "photo_challenge",
+        graceMinutes: 15,
+        faultWeight: 1,
+      },
       heldChanges: [{ field: "time", effectiveFrom: "2026-11-29T17:00:00.000Z" }],
     });
     const rows = texts({ ...data, routines: [held] as CommitmentData["routines"] });

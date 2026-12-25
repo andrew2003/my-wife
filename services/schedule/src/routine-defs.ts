@@ -277,7 +277,9 @@ function heldView(def: RoutineDef, atMs: number) {
       return { field, effectiveFrom: new Date(last).toISOString() };
     },
   );
-  return { inForce, heldChanges };
+  // Not a held field: it follows the time in force. A meal is asked, and judged, at its window end.
+  const dueTime = effectiveDef(def, atMs).window?.to ?? inForce.time;
+  return { inForce: { ...inForce, dueTime }, heldChanges };
 }
 
 /**

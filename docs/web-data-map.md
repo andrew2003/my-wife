@@ -811,7 +811,7 @@ Regions, top to bottom: title and "Add routine"; the morning challenge banner; f
 | --- | --- | --- | --- | --- |
 | Routine cards in service order: id, name (locale name by id when `name` is null), time in force | `GET /api/routines` | `ListRoutinesResponseSchema`, `RoutineView` `id`, `name`, `inForce.time` | schedule | OK |
 | Level segment and selected level | same | `level` | schedule | OK |
-| Level note (method, time, grace, fault points; reminder lead when not off) | same | `inForce.method`, `inForce.graceMinutes`, `inForce.faultWeight`, `inForce.time`; `leadMinutes` | schedule | OK (ADR 0159) |
+| Level note (method, time, grace, fault points; reminder lead when not off) | same | `inForce.method`, `inForce.graceMinutes`, `inForce.faultWeight`, `inForce.dueTime`; `leadMinutes` | schedule | OK (ADR 0159, ADR 0160) |
 | Held box under the note: which values change and when (no cancel control; setting the old value again under "Edit" clears it) | same | `heldChanges[]` `field`, `effectiveFrom` in `calendar.time_zone`; the new value from `time` or `commit` | schedule, identity | OK (ADR 0159; not drawn, decision MW-758) |
 | Edit panel fields | same | `time`, `leadMinutes`, `commit` (the chosen values, not `inForce`) | schedule | OK |
 | Pending lowering or deletion: dashed target and the pending line | same | `pendingChange.to`, `.effectiveFrom` in `calendar.time_zone` | schedule, identity | OK |
