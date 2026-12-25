@@ -56,6 +56,7 @@ import {
 } from "./week-plan";
 import { createMemoryLeaveStore, requestLeave, type LeaveStore } from "./leave";
 import {
+  DEFAULT_SESSION_MAX_MINUTES,
   createMemorySessionStore,
   finishEarly,
   runSessionJob,
@@ -185,6 +186,10 @@ export type ScheduleDeps = ServiceDeps & {
   publish?: (event: EventEnvelope) => void | Promise<void>;
   /** How long a carry-over question stays open; defaults to 24 hours (ADR pending for a setting). */
   carryOverAskExpiryMs?: number;
+  /** Longest work session; a longer request is refused (#1778). */
+  sessionMaxMinutes?: number;
+  /** How long past a task's day a session may still hold back its carry (#1778). */
+  carryOverMaxSessionDeferMs?: number;
   /** Overrun thresholds of the weekly review duration suggestion; defaults in `review.ts`. */
   reviewOverrun?: Partial<ReviewOverrunOptions>;
   /** Plan storage port; in memory until the Drizzle store lands. */
@@ -508,6 +513,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     dayEndQueue(() =>
       runDayEndJob({ ...plan, now: () => at }, readJobSettings, {
         askExpiryMs: deps.carryOverAskExpiryMs,
+        maxSessionDeferMs: deps.carryOverMaxSessionDeferMs,
         sessions: sessionDeps.sessions,
       }),
     );
@@ -1121,7 +1127,11 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const parsed = parseStartSession(req.body);
     if (!parsed) return fail(reply, 400, "schedule.invalid_request");
     const pomodoro = resolvePomodoroSettings(await readSettings(userId));
-    const minutes = parsed.durationMinutes ?? pomodoro.workMinutes;
+    const maxMinutes = deps.sessionMaxMinutes ?? DEFAULT_SESSION_MAX_MINUTES;
+    if ((parsed.durationMinutes ?? 0) > maxMinutes)
+      return fail(reply, 400, "schedule.invalid_request");
+    // The user's own pomodoro length is cut to the limit, so starting never fails on it.
+    const minutes = parsed.durationMinutes ?? Math.min(pomodoro.workMinutes, maxMinutes);
     const res = await startSession(sessionDeps, userId, parsed.taskId, minutes, pomodoro);
     if (res.ok) return { ok: true, data: { session: viewSession(res.session, now()) } };
     if (res.error === "not_in_plan") return fail(reply, 404, "schedule.task_not_in_plan");

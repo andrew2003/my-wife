@@ -13,6 +13,9 @@ type ReasonKind = NonNullable<StopSessionRequest["reason"]>;
 
 const MINUTE_MS = 60_000;
 
+/** Longest session a start may ask for; no settings key yet, so it is an injected option. */
+export const DEFAULT_SESSION_MAX_MINUTES = 240;
+
 /**
  * A work session. The server owns both timestamps: the client clock is never trusted, and the
  * remaining time is always derived from `startedAt` and `durationMinutes`, never stored.
