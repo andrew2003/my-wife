@@ -7,6 +7,7 @@ import {
   SessionSummaryResponseSchema,
   StartSessionRequestSchema,
   StopSessionRequestSchema,
+  TaskStateSchema,
   TicketSignalSchema,
 } from "@my-wife/contracts";
 import en from "../locales/en.json";
@@ -22,6 +23,7 @@ import {
   loadFocusTarget,
   loadFocusSettings,
   loadSummary,
+  loadTaskOpen,
   logLine,
   pickBlock,
   sessionLog,
@@ -404,6 +406,66 @@ describe("actions", () => {
     for (const kind of ["restroom", "interruption", "water", "other"]) {
       expect(GiveReasonRequestSchema.safeParse({ ticketId: SID, kind }).success).toBe(true);
     }
+  });
+});
+
+describe("loadTaskOpen: may a finished session be followed by a new one", () => {
+  const task = (state: string) => ({
+    ok: true,
+    data: {
+      task: {
+        id: TASK,
+        title: "Deep work block",
+        day: "2026-11-28",
+        window: null,
+        estimatedMinutes: 90,
+        energyLevel: null,
+        definitionOfDone: null,
+        monitoringProfile: "camera",
+        kind: "desk",
+        state,
+        carriedCount: 0,
+        parentRecurrenceId: null,
+      },
+    },
+  });
+  const open: Record<string, boolean> = {
+    planned: true,
+    in_progress: true,
+    done: false,
+    skipped: false,
+    carried: false,
+    cancelled: false,
+  };
+
+  it.each(TaskStateSchema.options)("state %s", async (state) => {
+    const f = vi.fn(async () => json(200, task(state)));
+    expect(await loadTaskOpen(TASK, f)).toBe(open[state]);
+  });
+
+  it("reads the task route", async () => {
+    const f = vi.fn(async (_url: string) => json(200, task("in_progress")));
+    await loadTaskOpen(TASK, f);
+    expect(f.mock.calls[0]?.[0]).toBe(`/api/tasks/${TASK}`);
+  });
+
+  it.each([
+    [
+      "a 404",
+      async () =>
+        json(404, { ok: false, error: { code: "schedule.task_not_found", message: "x" } }),
+    ],
+    ["an open task on a refused answer", async () => json(500, task("in_progress"))],
+    ["an invalid body", async () => json(200, { ok: true, data: {} })],
+    ["a body that is not JSON", async () => new Response("<html>", { status: 200 })],
+    [
+      "a network error",
+      async () => {
+        throw new Error("offline");
+      },
+    ],
+  ])("is false on %s", async (_name, f) => {
+    expect(await loadTaskOpen(TASK, f)).toBe(false);
   });
 });
 
