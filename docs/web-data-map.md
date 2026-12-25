@@ -390,7 +390,7 @@ States drawn by the artboard (state chip, clock note, actions):
 | Focusing | "Focusing" | "Counted on the server clock" | Pause, Finished early (primary), Ask for leave | "Sees you", "Analysing on your device" |
 | Paused | "Paused" (clock pulses) | same | Resume (primary), Ask for leave | "Paused", "Camera paused" |
 | Break between pomodoros | "On a break between pomodoros" | same | Resume (primary), Ask for leave | same as paused |
-| Ended | "Ended" | "Session ended" | Start a new session | "Paused" |
+| Ended | "Ended" | "Session ended" | Start a new session (only while the task is open; none after Finished early) | "Paused" |
 | Away (hard signal open) | "I can't see you at your desk" | unchanged | those of the session under it (Resume and Ask for leave while paused or on a break, the clock pulsing while paused), plus the urgent prompt | "No person", "No face in the frame"; paused or on a break: the same for `no_face` ("Present" reads "No"), "Paused", "Camera paused" for any other signal ("Present" not measured) |
 
 | Value or action | Gateway route | Contract schema and field | Service | Status |
@@ -409,6 +409,7 @@ States drawn by the artboard (state chip, clock note, actions):
 | "Pomodoro 1 / 3" and its bar while a session exists | `GET /api/sessions/:id` | `SessionViewSchema` `pomodoroIndex`, `pomodoroCount`, `remainingSeconds`, `durationMinutes` | schedule | OK (ADR 0092) |
 | "Pomodoro 1 / 3" in the Not started state (no session yet) | `GET /api/timetable-rows/day/:date` | `DayBlockOccurrenceSchema` `pomodoroIndex`, `pomodoroCount` (ADR 0094; null with no plan task, then `1 / 1`) | schedule | OK |
 | Start; Resume after a pomodoro break; "Start a new session" | `POST /api/sessions/start` body `{ taskId }`; `monitor` opens its session from `session.started` (ADR 0087), so the web does not call `POST /api/monitor/sessions/start` | `StartSessionRequestSchema` `taskId`, `StartSessionResponseSchema` (ADR 0094); 409 `START_SESSION_ERROR_CODES` show the generic action line; in the route-contract test | schedule | OK |
+| "Start a new session" offered in Ended: only while the task is `planned` or `in_progress`; not after Finished early, here or elsewhere, nor when the task cannot be read | `GET /api/tasks/:id` | `GetTaskResponseSchema` `task.state` | schedule | OK (#1781); in the route-contract test |
 | Pause, Resume of a user pause (pause time does not count) | `POST /api/sessions/:id/pause`, `POST /api/sessions/:id/resume` | `PauseSessionResponseSchema`, `ResumeSessionResponseSchema` `data.session`; 409 `PAUSE_SESSION_ERROR_CODES`, `RESUME_SESSION_ERROR_CODES` | schedule | OK (ADR 0086); a refusal shows one alert line under the actions (Q-0029) |
 | Break between pomodoros ("On a break between pomodoros") | `GET /api/sessions/:id` | `phase: "break"`, `break.endsAt`, `break.remainingSeconds` | schedule | OK |
 | Finished early | `POST /api/tasks/:id/finish-early` (`occurrence.id`) | `FinishEarlyResponseSchema` `task`, `session`; 409 `FINISH_EARLY_ERROR_CODES`; monitoring ends from `session.ended` (ADR 0087) | schedule | OK (ADR 0049) |

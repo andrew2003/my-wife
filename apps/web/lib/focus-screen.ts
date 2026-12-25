@@ -298,6 +298,30 @@ export async function loadFocusBlock(
   };
 }
 
+/** A session can be started only for these task states; a finished block takes no more work. */
+function isOpenTask(state: string): boolean {
+  return state === "planned" || state === "in_progress";
+}
+
+/** The task as the server holds it now; null when it cannot be read. */
+async function loadTask(taskId: string, doFetch: FetchLike) {
+  try {
+    const res = await doFetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
+      cache: "no-store",
+    });
+    const parsed = GetTaskResponseSchema.safeParse(await res.json());
+    return res.ok && parsed.success && parsed.data.ok ? parsed.data.data.task : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a new session may follow one that is over; false when the task cannot be read. */
+export async function loadTaskOpen(taskId: string, doFetch: FetchLike = fetch): Promise<boolean> {
+  const task = await loadTask(taskId, doFetch);
+  return task !== null && isOpenTask(task.state);
+}
+
 /**
  * The card of a task that is no block of today: planned outside the timetable, or on another day,
  * as after a session that ran past midnight. Null when the task cannot be read.
@@ -307,30 +331,22 @@ async function loadTaskBlock(
   session: FocusSession | null,
   doFetch: FetchLike,
 ): Promise<Extract<BlockResult, { status: "ready" }> | null> {
-  try {
-    const res = await doFetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
-      cache: "no-store",
-    });
-    const parsed = GetTaskResponseSchema.safeParse(await res.json());
-    if (!res.ok || !parsed.success || !parsed.data.ok) return null;
-    const { task } = parsed.data.data;
-    const open = task.state === "planned" || task.state === "in_progress";
-    return {
-      status: "ready",
-      startAllowed: open,
-      block: {
-        title: task.title,
-        range: task.window ? `${task.window.start} – ${task.window.end}` : "",
-        taskId: task.id,
-        monitored: task.monitoringProfile === "camera",
-        pomodoroIndex: session?.pomodoroIndex ?? 1,
-        pomodoroCount: session?.pomodoroCount ?? 1,
-        ended: !open,
-      },
-    };
-  } catch {
-    return null;
-  }
+  const task = await loadTask(taskId, doFetch);
+  if (!task) return null;
+  const open = isOpenTask(task.state);
+  return {
+    status: "ready",
+    startAllowed: open,
+    block: {
+      title: task.title,
+      range: task.window ? `${task.window.start} – ${task.window.end}` : "",
+      taskId: task.id,
+      monitored: task.monitoringProfile === "camera",
+      pomodoroIndex: session?.pomodoroIndex ?? 1,
+      pomodoroCount: session?.pomodoroCount ?? 1,
+      ended: !open,
+    },
+  };
 }
 
 export type FocusTarget =

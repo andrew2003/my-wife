@@ -18,6 +18,7 @@ import {
   loadFocusSettings,
   loadFocusTarget,
   loadSummary,
+  loadTaskOpen,
   sessionLog,
   startSession,
   stopWithReason,
@@ -142,6 +143,22 @@ export function FocusSessionScreen(props: {
 
   const sessionId = session?.id ?? null;
   const ended = session?.phase === "done";
+  const taskId = block?.taskId ?? null;
+
+  // After a session is over only the server knows whether its task still takes work: "Finished
+  // early" completes it, here or elsewhere. The answer is kept with the session it was read for.
+  const [restartFor, setRestartFor] = useState<string | null>(null);
+  useEffect(() => {
+    setRestartFor(null);
+    if (!ended || !sessionId || !taskId) return;
+    let alive = true;
+    void loadTaskOpen(taskId).then((open) => {
+      if (alive && open) setRestartFor(sessionId);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [ended, sessionId, taskId]);
   useEffect(() => {
     if (!sessionId || !settings) return;
     let alive = true;
@@ -332,7 +349,7 @@ export function FocusSessionScreen(props: {
       }}
       state={state}
       halt={halt}
-      startAllowed={startAllowed}
+      startAllowed={ended ? restartFor === sessionId : startAllowed}
       block={block}
       reducedMonitoring={reduced}
       clockText={formatRemaining(shownRemaining)}
