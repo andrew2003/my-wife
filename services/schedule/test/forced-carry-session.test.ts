@@ -61,7 +61,13 @@ async function setup(settings: Record<string, unknown> = {}, deps: ScheduleDeps 
       (e) =>
         e.type === "session.ended" && (e.payload as { sessionId: string }).sessionId === sessionId,
     );
+  /** When the latest carry-over question expires. */
+  const expiresAt = () =>
+    (events.filter((e) => e.type === "ask.carry_over").at(-1)!.payload as { expiresAt: string })
+      .expiresAt;
   return {
+    expiresAt,
+    create,
     app,
     events,
     failing,
@@ -164,13 +170,100 @@ describe("forced question with an open session past the limit", () => {
     const s = await setup(ask, { carryOverAskExpiryMs: 60 * MINUTE_MS });
     const { id } = await s.openPastLimit();
     await s.dayEnd();
+    const early = (await s.post("/sessions/start", { taskId: id })).json().data.session.id;
+    // The deferral is over 6 hours after the expiry (#1811); restart so a session is still open.
+    const bound = Date.parse(s.expiresAt()) + 360 * MINUTE_MS;
+    s.setNow(bound - 5 * MINUTE_MS);
+    await s.post(`/sessions/${early}/stop`);
     const started = await s.post("/sessions/start", { taskId: id, durationMinutes: 240 });
-    s.setNow(LIMIT + 180 * MINUTE_MS);
+    s.setNow(bound);
 
     expect((await s.dayEnd()).carried).toEqual([id]);
 
     expect(await s.active(id)).toBeNull();
     expect(s.endedOf(started.json().data.session.id)).toHaveLength(1);
+  });
+});
+
+describe("an expiring question and an open session (#1811)", () => {
+  const HOUR_MS = 60 * MINUTE_MS;
+  const DEFER_MS = 6 * HOUR_MS;
+
+  /** A task with no time window, asked about at day end, then started just before expiry. */
+  async function asked() {
+    const s = await setup({ "schedule.carry_over_rule": "ask" }, { carryOverAskExpiryMs: HOUR_MS });
+    const id = await s.create();
+    s.setNow(END + MINUTE_MS);
+    expect((await s.dayEnd()).asked).toEqual([id]);
+    const expiry = Date.parse(s.expiresAt());
+    const startAt = async (ms: number) => {
+      s.setNow(ms);
+      const res = await s.post("/sessions/start", { taskId: id, durationMinutes: 240 });
+      return res.json().data.session.id as string;
+    };
+    const runAt = async (ms: number) => {
+      s.setNow(ms);
+      return s.dayEnd();
+    };
+    return { ...s, id, expiry, startAt, runAt };
+  }
+
+  const NOTHING = { carried: [], asked: [], failed: [] };
+
+  it.each(["running", "paused"])("keeps the %s session when the question expires", async (kind) => {
+    const s = await asked();
+    const sessionId = await s.startAt(s.expiry - MINUTE_MS);
+    if (kind === "paused") await s.post(`/sessions/${sessionId}/pause`);
+
+    expect(await s.runAt(s.expiry)).toEqual(NOTHING);
+    expect(await s.runAt(s.expiry + MINUTE_MS)).toEqual(NOTHING);
+
+    expect((await s.active(s.id)).id).toBe(sessionId);
+    expect(s.endedOf(sessionId)).toHaveLength(0);
+    expect(await s.task(s.id)).toMatchObject({ state: "in_progress", day: "2026-11-23" });
+  });
+
+  it("applies the expiry on the first run after the session ends", async () => {
+    const s = await asked();
+    const sessionId = await s.startAt(s.expiry - MINUTE_MS);
+    await s.runAt(s.expiry);
+    s.setNow(s.expiry + HOUR_MS);
+    await s.post(`/sessions/${sessionId}/stop`);
+
+    expect((await s.dayEnd()).carried).toEqual([s.id]);
+
+    expect(await s.task(s.id)).toMatchObject({ state: "planned", carriedCount: 1 });
+    expect(await s.dayEnd()).toEqual(NOTHING);
+  });
+
+  it("applies the expiry 6 hours after it, however often the session restarted", async () => {
+    const s = await asked();
+    const first = await s.startAt(s.expiry - MINUTE_MS);
+    s.setNow(s.expiry + DEFER_MS - 2 * MINUTE_MS);
+    await s.post(`/sessions/${first}/stop`);
+    const sessionId = await s.startAt(s.expiry + DEFER_MS - 2 * MINUTE_MS);
+    expect(await s.runAt(s.expiry + DEFER_MS - 1)).toEqual(NOTHING);
+
+    expect((await s.runAt(s.expiry + DEFER_MS)).carried).toEqual([s.id]);
+
+    expect(await s.active(s.id)).toBeNull();
+    expect(s.endedOf(sessionId)).toHaveLength(1);
+  });
+
+  it("still ends the session when the question is answered", async () => {
+    const s = await asked();
+    const sessionId = await s.startAt(s.expiry - MINUTE_MS);
+    await s.runAt(s.expiry);
+
+    const res = await s.post("/tasks/carry-over-answer", {
+      taskId: s.id,
+      questionId: `carry-${s.id}-0`,
+      value: "roll_forward",
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(await s.active(s.id)).toBeNull();
+    expect(s.endedOf(sessionId)).toHaveLength(1);
   });
 });
 
