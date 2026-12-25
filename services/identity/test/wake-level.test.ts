@@ -10,6 +10,8 @@ const routine = (id: string, level: string) => ({
   level,
   commit: { method: "button", graceMinutes: 10, faultWeight: 1, weight: 1 },
   pendingChange: null,
+  inForce: { time: "06:30", method: "button", graceMinutes: 10, faultWeight: 1 },
+  heldChanges: [],
   week: Array.from({ length: 7 }, (_, i) => ({ date: `2026-12-2${i}`, mark: "none" })),
   streak: 0,
 });
