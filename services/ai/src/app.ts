@@ -707,7 +707,12 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
     tooLarge: "file_too_large",
   });
   app.post("/evidence/read", evidenceUpload, async (req, reply) => {
-    const body = req.body as { faultType?: unknown; mimeType?: unknown; fileBase64?: unknown };
+    const body = req.body as {
+      faultId?: unknown;
+      faultType?: unknown;
+      mimeType?: unknown;
+      fileBase64?: unknown;
+    };
     if (
       !(EVIDENCE_FAULT_TYPES as readonly unknown[]).includes(body?.faultType) ||
       typeof body.mimeType !== "string" ||
@@ -726,6 +731,7 @@ export function createApp(config: AppConfig, deps: AiDeps = {}) {
         file,
         body.mimeType,
         body.faultType as EvidenceFaultType,
+        typeof body.faultId === "string" ? body.faultId : undefined,
       );
       return { ok: true, data };
     } catch (error) {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EventEnvelope, EventPayload, FaultType } from "@my-wife/contracts";
 import { DEFAULT_FAULT_SETTINGS, InMemoryFaultStore, createFaultService } from "../src/fault";
 import {
+  EvidenceNotReadError,
   ACCEPTED_EVIDENCE_KINDS,
   DEFAULT_EVIDENCE_SETTINGS,
   InMemoryEvidenceStore,
@@ -515,6 +516,7 @@ async function setup(
     maxFileMb?: number;
     retentionDays?: number;
     key?: Buffer | null;
+    reader?: EvidenceReader;
   } = {},
 ) {
   const faultStore = new InMemoryFaultStore();
@@ -526,8 +528,8 @@ async function setup(
   await faults.onFaultDetected(envelope, T0);
   const fault = faultStore.list(USER)[0]!;
   const store = new InMemoryEvidenceStore();
-  const reader: EvidenceReader = async () =>
-    opts.extracted === undefined ? extraction() : opts.extracted;
+  const reader: EvidenceReader =
+    opts.reader ?? (async () => (opts.extracted === undefined ? extraction() : opts.extracted));
   const evidence = createEvidenceService({
     faults,
     faultStore,
@@ -662,6 +664,53 @@ describe("upload refusal leaves the fault unchanged", () => {
       at(60_000),
     );
     expect(r).toEqual({ ok: false, error: "rules.fault_final" });
+  });
+});
+
+describe("an answer with more files than `ai` reads over the daily cap", () => {
+  type Read = "good" | "unreadable" | "wrong_kind" | "slow" | "over_cap";
+  const READS: Record<Read, () => ExtractedEvidence | null> = {
+    good: () => extraction(),
+    unreadable: () => null,
+    wrong_kind: () => extraction({ kind: "ticket" }),
+    slow: () => {
+      throw new EvidenceNotReadError("rules.evidence_read_timeout");
+    },
+    over_cap: () => {
+      throw new EvidenceNotReadError("rules.evidence_token_cap");
+    },
+  };
+  const cap = "rules.evidence_token_cap";
+
+  it.each<[string, Read[], string]>([
+    ["the files over the limit come last", ["good", "good", "over_cap"], cap],
+    ["an unreadable file comes first", ["unreadable", "over_cap"], cap],
+    ["a file of another kind comes first", ["wrong_kind", "over_cap"], cap],
+    ["a slow file comes first", ["slow", "over_cap"], cap],
+    ["the unreadable file comes last", ["over_cap", "unreadable"], cap],
+    ["no file is over the cap", ["unreadable", "good"], "rules.evidence_no_datetime"],
+  ])("says why when %s", async (_name, reads, code) => {
+    const { evidence, faultStore, store, fault } = await setup({
+      reader: async (f) => READS[f.name as Read](),
+    });
+    const files = reads.map((name) => ({ ...file(PNG, "image/png"), name }));
+    const r = await evidence.submit(USER, fault.id, { reasonRef: REASON, files }, at(60_000));
+    expect(r).toEqual({ ok: false, error: code });
+    expect(faultStore.list(USER)[0]!.status).toBe("pending_reason");
+    expect(store.all()).toHaveLength(0);
+  });
+
+  it("tells the reader which fault is answered", async () => {
+    const asked: string[] = [];
+    const { evidence, fault } = await setup({
+      reader: async (_file, context) => {
+        asked.push(context.faultId);
+        return extraction();
+      },
+    });
+    const files = [file(PNG, "image/png")];
+    await evidence.submit(USER, fault.id, { reasonRef: REASON, files }, at(60_000));
+    expect(asked).toEqual([fault.id]);
   });
 });
 

@@ -254,7 +254,7 @@ describe("createAiEvidenceReader", () => {
     const stop = new AbortController();
     const read = reader(
       { name: "a.png", mimeType: "image/png", bytes: Buffer.from("x") },
-      { userId: USER, faultType: "no_face", signal: stop.signal },
+      { userId: USER, faultId: "f1", faultType: "no_face", signal: stop.signal },
     );
     stop.abort();
     await expect(read).resolves.toBeNull();
