@@ -302,6 +302,17 @@ export async function reloadFaults(
   return summary && list.ok ? { faults: list.faults, summary } : null;
 }
 
+/**
+ * The tab after a reload. The server's local day comes with the summary, so a tab left open past
+ * midnight stops offering an answer on a fault whose deadline day is over.
+ */
+export function withReload(
+  data: PenaltiesData,
+  reload: { faults: FaultEntry[]; summary: FaultSummary },
+): PenaltiesData {
+  return { ...data, ...reload, today: reload.summary.today };
+}
+
 // ---------------------------------------------------------------- tiles and filters
 
 /** The count of a filter chip: every fault of the user, not the page. */

@@ -31,12 +31,14 @@ import {
   patchDraft,
   penaltyRows,
   precheckFile,
+  reloadFaults,
   renderText,
   rewardModel,
   ruleLines,
   submitAnswer,
   tiles,
   weekCloseDay,
+  withReload,
   type PenaltiesData,
 } from "../lib/budget-penalties";
 import { createAnswerSender } from "../lib/evidence-consent";
@@ -822,6 +824,31 @@ describe("fault order (L-12)", () => {
       f(6, "final", "2026-11-29T00:00:00.000Z"),
     ]);
     expect(sorted.map((x) => x.id)).toEqual([ID(5), ID(4), ID(3), ID(2), ID(6), ID(1)]);
+  });
+});
+
+describe("a reload after the day has changed", () => {
+  // `awaiting` can be answered until Sunday 29/11 23:59 local.
+  const reloadOn = async (today: string) => {
+    const doFetch = async (url: string) =>
+      url.startsWith("/api/faults/summary")
+        ? ok({ ...summary, today })
+        : ok({ faults: [awaiting], nextCursor: null });
+    const reload = await reloadFaults({ status: "all", week: null }, doFetch);
+    return withReload({ ...data, today: "2026-11-29" }, reload!);
+  };
+  const addOffered = (next: PenaltiesData) =>
+    faultCard(next.faults[0]!, { zone: next.zone, summary: next.summary, today: next.today })
+      .canAct;
+
+  it("offers no add action once the deadline day has passed", async () => {
+    const next = await reloadOn("2026-11-30");
+    expect(next.today).toBe("2026-11-30");
+    expect(addOffered(next)).toBe(false);
+  });
+
+  it("keeps the action while the deadline day still runs", async () => {
+    expect(addOffered(await reloadOn("2026-11-29"))).toBe(true);
   });
 });
 
