@@ -499,12 +499,15 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     return fail(reply, 409, "schedule.no_open_question");
   });
 
+  const sessionDeps = { plan, sessions: deps.sessionStore ?? createMemorySessionStore() };
+
   /** Internal entry for the scheduler; safe to run any number of times. */
   const dayEndQueue = oneAtATime();
   const dayEnd = (at: Date) =>
     dayEndQueue(() =>
       runDayEndJob({ ...plan, now: () => at }, readJobSettings, {
         askExpiryMs: deps.carryOverAskExpiryMs,
+        sessions: sessionDeps.sessions,
       }),
     );
   app.decorate("runDayEndJob", dayEnd);
@@ -548,6 +551,15 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       return fail(reply, 404, "schedule.task_not_in_plan");
     const checkIns = plan.store.checkInsOf(userId, taskId.data).map(({ userId: _u, ...c }) => c);
     return { ok: true, data: { checkIns } };
+  });
+
+  /** One task of any day, for a screen that knows only its id (ADR 0161). */
+  app.get("/tasks/:id", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const task = plan.store.getTask(userId, (req.params as { id: string }).id);
+    if (!task) return fail(reply, 404, "schedule.task_not_in_plan");
+    return { ok: true, data: { task: taskView(task) } };
   });
 
   const subtaskView = ({ userId: _userId, ...s }: PlanSubtask) => s;
@@ -1100,8 +1112,6 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (res.status === "not_found") return fail(reply, 404, "schedule.task_not_in_plan");
     return { ok: true, data: res };
   });
-
-  const sessionDeps = { plan, sessions: deps.sessionStore ?? createMemorySessionStore() };
 
   /** The start time is always the server time; the body only carries the task and length. */
   app.post("/sessions/start", async (req, reply) => {
