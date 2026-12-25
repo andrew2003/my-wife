@@ -36,6 +36,8 @@ const routine = (over: Record<string, unknown>) => ({
   level: "commit",
   commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
   pendingChange: null,
+  inForce: { time: "06:30", method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
+  heldChanges: [],
   week: [],
   streak: 0,
   ...over,

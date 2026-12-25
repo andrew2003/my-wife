@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import type { EventEnvelope } from "@my-wife/contracts";
+import { RoutineViewSchema } from "@my-wife/contracts";
+import type { EventEnvelope, RoutineView } from "@my-wife/contracts";
 import { createApp } from "../src/index";
 import { resolveCommitSettings } from "../src/routine-commit";
 import {
@@ -10,6 +11,7 @@ import {
   overlayRoutineSettings,
   type RoutineDef,
 } from "../src/routine-defs";
+import { NIGHT_SPAN_MS } from "../src/sleep";
 import { createMemoryRoutineStore } from "../src/routines";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
@@ -84,6 +86,15 @@ async function setup(level = "commit", extra: Record<string, unknown> = {}) {
       return routines.find((r) => r.id === id)!.week.find((d) => d.date === date)!.mark;
     },
     at: (day: number, time: string) => void (clock = local(day, time)),
+    card: async (id: string, at?: string) => {
+      const res = await call("GET", at ? `/routines?at=${encodeURIComponent(at)}` : "/routines");
+      return (res.json().data.routines as RoutineView[]).find((r) => r.id === id)!;
+    },
+    /** Writes a record as an earlier version of the service stored it. */
+    storedDef: async (id: string, patch: Partial<RoutineDef>) => {
+      await call("GET", "/routines");
+      routineDefStore.put({ ...routineDefStore.get("u1", id)!, ...patch });
+    },
     put: async (id: string, payload: object) => {
       const res = await call("PUT", `/routines/${id}`, payload);
       expect(res.statusCode).toBe(200);
@@ -549,5 +560,121 @@ describe("a bedtime moved across midnight keeps a night for every evening (#1735
     await t.sleepTick(local(23, "23:15"));
     expect(t.events.filter((e) => e.type === "routine.reminder_due")).toHaveLength(1);
     expect(await t.bedtimeOf("2026-11-23")).toBe(local(23, "23:00"));
+  });
+});
+
+// The card says what is enforced now and when an edited value takes over (MW-758, ADR 0159).
+describe("the routine view shows what is held (#1741)", () => {
+  const weekStart = local(30, "00:00");
+  const chosen = { method: "button", graceMinutes: 15, faultWeight: 2, time: "11:30" };
+  const held = (...fields: string[]) =>
+    fields.map((field) => ({ field, effectiveFrom: weekStart }));
+
+  interface Row {
+    name: string;
+    edits: object[];
+    inForce: Partial<typeof chosen>;
+    heldChanges: { field: string; effectiveFrom: string }[];
+    level?: string;
+    editAt?: string;
+  }
+  const grace = (graceMinutes: number) => ({ commit: { graceMinutes } });
+  const weight = (faultWeight: number) => ({ commit: { faultWeight } });
+  // prettier-ignore
+  const rows: Row[] = [
+    { name: "nothing edited", edits: [], inForce: {}, heldChanges: [] },
+    { name: "a longer grace", edits: [grace(90)], inForce: {}, heldChanges: held("graceMinutes") },
+    { name: "a lower weight", edits: [weight(1)], inForce: {}, heldChanges: held("faultWeight") },
+    { name: "a tightening", edits: [{ commit: { graceMinutes: 5, faultWeight: 5 } }], inForce: { graceMinutes: 5, faultWeight: 5 }, heldChanges: [] },
+    { name: "tightened, then loosened", edits: [grace(5), grace(90)], inForce: { graceMinutes: 5 }, heldChanges: held("graceMinutes") },
+    { name: "one loosened, one tightened", edits: [{ commit: { graceMinutes: 90, faultWeight: 5 } }], inForce: { faultWeight: 5 }, heldChanges: held("graceMinutes") },
+    { name: "loosened, then set back", edits: [grace(90), grace(15)], inForce: {}, heldChanges: [] },
+    { name: "a later time", edits: [{ time: "14:00" }], inForce: {}, heldChanges: held("time") },
+    { name: "an earlier time already past today", edits: [{ time: "09:00" }], editAt: "12:00", inForce: {}, heldChanges: [{ field: "time", effectiveFrom: local(24, "00:00") }] },
+    { name: "several fields, in order", edits: [{ time: "14:00", commit: { graceMinutes: 90, faultWeight: 1 } }], inForce: {}, heldChanges: held("time", "graceMinutes", "faultWeight") },
+    { name: "two different days", edits: [{ time: "09:00", commit: { graceMinutes: 90 } }], editAt: "12:00", inForce: {}, heldChanges: [{ field: "time", effectiveFrom: local(24, "00:00") }, ...held("graceMinutes")] },
+    { name: "at track", level: "track", edits: [{ time: "14:00", commit: { graceMinutes: 90, faultWeight: 1 } }], inForce: { time: "14:00", graceMinutes: 90, faultWeight: 1 }, heldChanges: [] },
+  ];
+
+  it.each(rows)("$name", async ({ edits, inForce, heldChanges, level, editAt }) => {
+    const t = await setup(level);
+    if (editAt) {
+      await t.tick(23, "11:31");
+      t.at(23, editAt);
+    }
+    let returned: RoutineView | undefined;
+    for (const edit of edits) returned = await t.put("lunch", edit);
+    const card = await t.card("lunch");
+    expect(RoutineViewSchema.safeParse(card).success).toBe(true);
+    expect(card.inForce).toEqual({ ...chosen, ...inForce });
+    expect(card.heldChanges).toEqual(heldChanges);
+    if (returned) {
+      expect(returned.inForce).toEqual(card.inForce);
+      expect(returned.heldChanges).toEqual(card.heldChanges);
+    }
+  });
+
+  it("keeps the choice in `time` and `commit`", async () => {
+    const t = await setup();
+    const card = await t.put("lunch", { time: "14:00", ...grace(90) });
+    expect(card).toMatchObject({ time: "14:00", commit: { graceMinutes: 90 } });
+  });
+
+  it("shows the new values when read at the week start", async () => {
+    const t = await setup();
+    await t.put("lunch", grace(90));
+    const card = await t.card("lunch", weekStart);
+    expect(card.inForce.graceMinutes).toBe(90);
+    expect(card.heldChanges).toEqual([]);
+  });
+
+  it("returns both for a new routine", async () => {
+    const t = await setup();
+    const card = await t.card("wake");
+    expect(card.inForce).toMatchObject({ time: "07:00", method: "photo_challenge" });
+    expect(card.heldChanges).toEqual([]);
+  });
+
+  it("holds the wake-up photo against the button", async () => {
+    const t = await setup();
+    const card = await t.put("wake", { commit: { method: "button" } });
+    expect(card.inForce.method).toBe("photo_challenge");
+    expect(card.heldChanges).toEqual(held("method"));
+  });
+
+  // [name, old bedtime, edit at, new bedtime, the instant the new one takes over]
+  it.each([
+    ["later, mid-week", "23:00", [23, "09:00"], "23:45", weekStart],
+    [
+      "later, on the last evening of the week",
+      "00:30",
+      [29, "23:15"],
+      "03:00",
+      new Date(Date.parse(local(30, "00:30")) + NIGHT_SPAN_MS).toISOString(),
+    ],
+    [
+      "earlier",
+      "23:00",
+      [23, "09:00"],
+      "22:00",
+      new Date(Date.parse(local(23, "23:00")) + NIGHT_SPAN_MS).toISOString(),
+    ],
+  ] as const)("a bedtime moved %s", async (_name, old, [day, at], time, effectiveFrom) => {
+    const t = await setup("commit", { "routine.sleep.start": old });
+    t.at(day, at);
+    const card = await t.put("sleep", { time });
+    expect(card.inForce.time).toBe(old);
+    expect(card.heldChanges).toEqual([{ field: "time", effectiveFrom }]);
+  });
+
+  it("reads a meal method switch stored before `held`", async () => {
+    const t = await setup();
+    await t.storedDef("lunch", {
+      commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 2 },
+      buttonUntil: weekStart,
+    });
+    const card = await t.card("lunch");
+    expect(card.inForce.method).toBe("button");
+    expect(card.heldChanges).toEqual(held("method"));
   });
 });

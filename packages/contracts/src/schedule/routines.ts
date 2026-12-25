@@ -30,6 +30,18 @@ export const RoutinePendingChangeSchema = z.object({
   effectiveFrom: IsoDateTimeSchema,
 });
 
+/** What the service enforces now; differs from `time` and `commit` while a change is held. */
+export const RoutineInForceSchema = RoutineCommitSettingsSchema.extend({ time: TimeOfDaySchema });
+
+export const RoutineHeldFieldSchema = z.enum(["time", "method", "graceMinutes", "faultWeight"]);
+export type RoutineHeldField = z.infer<typeof RoutineHeldFieldSchema>;
+
+/** An edited value that is not in force yet; the new value is in `time` or `commit`. */
+export const RoutineHeldChangeSchema = z.object({
+  field: RoutineHeldFieldSchema,
+  effectiveFrom: IsoDateTimeSchema,
+});
+
 export const RoutineViewSchema = z.object({
   id: RoutineIdSchema,
   kind: RoutineKindSchema,
@@ -42,6 +54,9 @@ export const RoutineViewSchema = z.object({
   level: RoutineLevelSchema,
   commit: RoutineCommitSettingsSchema,
   pendingChange: RoutinePendingChangeSchema.nullable(),
+  inForce: RoutineInForceSchema,
+  /** Empty when nothing is held. */
+  heldChanges: z.array(RoutineHeldChangeSchema),
   /** The seven local days of the running week, from `calendar.week_start_day`. */
   week: z.array(RoutineWeekDaySchema).length(7),
   /** Consecutive kept days ending today (or yesterday while today is still open). */

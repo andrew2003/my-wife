@@ -42,6 +42,8 @@ const routine = (over: Partial<RoutineView> = {}): RoutineView => ({
   level: "commit",
   commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
   pendingChange: null,
+  inForce: { time: "06:30", method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
+  heldChanges: [],
   week: WEEK.map((date, i) => ({ date, mark: i === 3 ? "late" : i < 6 ? "kept" : "none" })),
   streak: 2,
   ...over,

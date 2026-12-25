@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { SETTINGS, WeekdaySchema } from "@my-wife/contracts";
+import { RoutineHeldFieldSchema, SETTINGS, WeekdaySchema } from "@my-wife/contracts";
 import type { RoutineCheckinMethod } from "@my-wife/contracts";
 import { resolveCommitSettings } from "./routine-commit";
 import {
@@ -256,6 +256,30 @@ export function effectiveDef(def: RoutineDef, atMs: number): RoutineDef {
 
 const obligationOf = (def: RoutineDef): Obligation => ({ ...def.commit, time: def.time });
 
+const HELD_FIELDS = RoutineHeldFieldSchema.options;
+
+/**
+ * The values in force at `atMs` and, for each that is not the user's choice yet, the instant the
+ * choice takes over: the last end of a hold before which another value still applies (MW-758).
+ */
+function heldView(def: RoutineDef, atMs: number) {
+  const inForceAt = (ms: number) => obligationOf(effectiveDef(def, ms));
+  const chosen = obligationOf(def);
+  const inForce = inForceAt(atMs);
+  const ends = [...(holdsOf(def) ?? []), ...(def.heldTime ? [def.heldTime] : [])]
+    .map((h) => Date.parse(h.until))
+    .filter((end) => end > atMs)
+    .sort((a, b) => b - a);
+  const heldChanges = HELD_FIELDS.filter((field) => inForce[field] !== chosen[field]).map(
+    (field) => {
+      // A value differs now, so it differs just before at least one of these ends.
+      const last = ends.find((end) => inForceAt(end - 1)[field] !== chosen[field])!;
+      return { field, effectiveFrom: new Date(last).toISOString() };
+    },
+  );
+  return { inForce, heldChanges };
+}
+
 /**
  * Until when the time `was`, in force at the edit, has to stay although the routine now reads
  * `time`; undefined when the new time may apply at once. A bedtime applies from the next night:
@@ -459,6 +483,7 @@ export function routineView(
       weight: def.commit.faultWeight,
     },
     pendingChange: pending ? { to: pending.to, effectiveFrom: pending.effectiveFrom } : null,
+    ...heldView(def, at.getTime()),
     week: facts
       ? weekMarks(facts, def, level, raw, weekDates(at, raw), at)
       : weekDates(at, raw).map((date) => ({ date, mark: "none" as const })),
