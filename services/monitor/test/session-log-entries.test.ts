@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
 import { SETTINGS, SessionSummaryResponseSchema } from "@my-wife/contracts";
 import { createApp } from "../src/index";
+import { createSessionOutcomeReader } from "../src/readers";
 import en from "../src/locales/en.json";
 import vi from "../src/locales/vi.json";
 
@@ -17,6 +18,7 @@ type Outcome = {
   pomodoroIndex: number;
   pomodoroCount: number;
   stopReason: string | null;
+  endedByCarryOver?: boolean;
 };
 type Fault = { points: number; signalRef?: string };
 
@@ -100,6 +102,19 @@ const outcomes: [string, Outcome, string, Record<string, string | number>][] = [
     {},
   ],
   [
+    "a forced carry cuts the pomodoro short",
+    {
+      endedAt: iso(600),
+      plannedEndAt: planned,
+      pomodoroIndex: 1,
+      pomodoroCount: 3,
+      stopReason: null,
+      endedByCarryOver: true,
+    },
+    "session_ended",
+    {},
+  ],
+  [
     "the user stops with a reason",
     {
       endedAt: iso(600),
@@ -147,7 +162,9 @@ describe("session end entry", () => {
     expect(last.kind).toBe(kind);
     expect(last.at).toBe(outcome.endedAt);
     expect(last.params).toMatchObject(params);
-    expect(data.log.filter((l) => l.kind === "session_ended")).toHaveLength(0);
+    expect(data.log.filter((l) => l.kind === "session_ended")).toHaveLength(
+      kind === "session_ended" ? 1 : 0,
+    );
     expect(en).toHaveProperty([last.messageKey]);
     expect(vi).toHaveProperty([last.messageKey]);
   });
@@ -201,5 +218,24 @@ describe("fault points on reason and silence entries", () => {
     expect(silence.faultPoints).toBe(expected);
     expect(en).toHaveProperty([silence.messageKey]);
     expect(vi).toHaveProperty([silence.messageKey]);
+  });
+});
+
+describe("reading how a session ended", () => {
+  it.each([true, undefined])("keeps the carry-over mark of schedule (%s)", async (mark) => {
+    const session = {
+      endedAt: iso(600),
+      plannedEndAt: planned,
+      pomodoroIndex: 1,
+      pomodoroCount: 3,
+      stopReason: null,
+      ...(mark ? { endedByCarryOver: mark } : {}),
+    };
+    const read = createSessionOutcomeReader(
+      "http://schedule",
+      (async () => new Response(JSON.stringify({ ok: true, data: { session } }))) as typeof fetch,
+    );
+
+    expect((await read("u1", "s1")).endedByCarryOver).toBe(mark);
   });
 });

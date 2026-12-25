@@ -147,7 +147,9 @@ async function ask(deps: PlanDeps, task: PlanTask, settings: CarryOverSettings, 
 async function endOpenSession(deps: PlanDeps, task: PlanTask, sessions?: SessionStore) {
   const open = sessions?.activeForTask(task.userId, task.id);
   if (!sessions || !open) return;
-  await stopSession({ plan: deps, sessions }, task.userId, open.id).catch(() => undefined);
+  await stopSession({ plan: deps, sessions }, task.userId, open.id, undefined, true).catch(
+    () => undefined,
+  );
 }
 
 /**
