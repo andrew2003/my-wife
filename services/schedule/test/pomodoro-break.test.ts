@@ -130,3 +130,62 @@ describe("pomodoro break", () => {
     for (const k of keys) expect(vi).toHaveProperty([k]);
   });
 });
+
+describe("leave during a break (#1793)", () => {
+  type Setup = ReturnType<typeof setup>;
+
+  const stop = async (app: App, id: string) =>
+    (
+      await app.inject({
+        method: "POST",
+        url: `/sessions/${id}/stop`,
+        headers: H,
+        payload: { reason: "other" },
+      })
+    ).json().data.session;
+
+  /** A session one minute into its break; `jobRan` is the state after the session job. */
+  async function inBreak({ appP, advance }: Setup, jobRan: boolean) {
+    const app = await appP;
+    const { id: taskId, session } = await start(app);
+    advance(26 * MIN);
+    if (jobRan) await app.runSessionJob(new Date("2026-11-23T08:26:00.000Z"));
+    expect((await read(app, session.id)).phase).toBe("break");
+    return { app, taskId, id: session.id as string };
+  }
+
+  it.each([
+    ["after the session job ran", true],
+    ["before the session job ran", false],
+  ])("ends the session, which then reads as ended, %s", async (_name, jobRan) => {
+    const env = setup();
+    const { app, taskId, id } = await inBreak(env, jobRan);
+    const ended = { phase: "done", monitoringPaused: false, break: null, stopReason: "other" };
+
+    expect(await stop(app, id)).toMatchObject(ended);
+    expect(await read(app, id)).toMatchObject({ ...ended, endedAt: "2026-11-23T08:25:00.000Z" });
+    const active = await app.inject({
+      method: "GET",
+      url: `/sessions/active?taskId=${taskId}`,
+      headers: H,
+    });
+    expect(active.json().data.session).toBeNull();
+    expect(env.events.filter((e) => e.type === "session.ended")).toHaveLength(1);
+  });
+
+  it("keeps the finished pomodoro counted for the next session", async () => {
+    const env = setup();
+    const { app, taskId, id } = await inBreak(env, true);
+    await stop(app, id);
+    const next = await start(app, taskId);
+    expect(next.session.pomodoroIndex).toBe(2);
+  });
+
+  it("changes nothing once the break is over", async () => {
+    const env = setup();
+    const { app, id } = await inBreak(env, true);
+    env.advance(10 * MIN);
+    const before = await read(app, id);
+    expect(await stop(app, id)).toEqual(before);
+  });
+});
