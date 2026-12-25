@@ -44,11 +44,13 @@ import {
   signalRows,
   pauseSession,
   resumeSession,
+  stillOpen,
   urgentSecondsLeft,
   type ClockChange,
   type FocusSession,
   type OpenTicket,
   type ReasonKind,
+  type ShownSession,
 } from "../lib/focus-session";
 import { translate, type Locale } from "../lib/i18n";
 import { browserPipApi, openCountdownPip, type CountdownPip } from "../lib/pip";
@@ -99,9 +101,9 @@ export function FocusSessionScreen(props: {
   const [tabVisible, setTabVisible] = useState(true);
   const pip = useRef<CountdownPip | null>(null);
   const sound = useRef<EndSound | null>(null);
-  // The session on the screen, so that a late summary of an earlier one is dropped.
-  const shownSession = useRef<string | null>(null);
-  shownSession.current = session?.id ?? null;
+  // The session on the screen, so that a late answer about an earlier or ended one is dropped.
+  const shownSession = useRef<ShownSession | null>(null);
+  shownSession.current = session && { id: session.id, ended: session.phase === "done" };
 
   const show = useCallback((s: FocusSession) => setSession(s), []);
 
@@ -142,7 +144,7 @@ export function FocusSessionScreen(props: {
   const readSummary = useCallback(
     async (id: string) => {
       const data = await loadSummary(id);
-      if (shownSession.current !== id) return;
+      if (shownSession.current?.id !== id) return;
       setSummaryFailed(data === null);
       if (!data || !settings) return;
       setSummary({
@@ -269,13 +271,21 @@ export function FocusSessionScreen(props: {
   /** Reads the session again after it was stopped, so the ended state comes from the server. */
   const refresh = async (id: string) => {
     const fresh = await loadFocusSession(id);
+    if (shownSession.current?.id !== id) return;
     if (fresh) show(fresh);
-    else setNotice("focus.action_failed");
+    else failOpen(id);
   };
 
-  const changeClock = (change: Promise<ClockChange>) =>
+  /** The alert line of a failed action; an ended or replaced session has none. */
+  const failOpen = (sentFor: string, messageKey = "focus.action_failed") => {
+    if (stillOpen(shownSession.current, sentFor)) setNotice(messageKey);
+  };
+
+  const changeClock = (sentFor: string, change: Promise<ClockChange>) =>
     void change.then((res) => {
-      if (!res.ok) return setNotice(res.messageKey);
+      if (!res.ok) return failOpen(sentFor, res.messageKey);
+      // A late success must not put Paused or Focusing back over Ended.
+      if (!stillOpen(shownSession.current, sentFor)) return;
       setNotice(null);
       show(res.session);
     });
@@ -300,7 +310,10 @@ export function FocusSessionScreen(props: {
     restarting.current = null;
     if (found.status === "error") return setNotice("focus.action_failed");
     if (found.status === "closed") return setRestartFor(null);
-    shownSession.current = found.session?.id ?? null;
+    shownSession.current = found.session && {
+      id: found.session.id,
+      ended: found.session.phase === "done",
+    };
     setBlock(found.block);
     setStartAllowed(found.startAllowed);
     setSession(found.session);
@@ -329,15 +342,15 @@ export function FocusSessionScreen(props: {
     if (action === "restart") return void restart();
     if (action === "leave") return setLeaveOpen(true);
     if (!session) return;
-    if (action === "pause") return changeClock(pauseSession(session.id));
+    if (action === "pause") return changeClock(session.id, pauseSession(session.id));
     if (action === "resume") {
       // A pomodoro break ends with the next pomodoro; a user pause ends with a resume.
       if (session.phase === "break") return void startNew();
-      return changeClock(resumeSession(session.id));
+      return changeClock(session.id, resumeSession(session.id));
     }
     if (action === "finish" && block) {
       void finishEarlyTask(block.taskId).then((ok) =>
-        ok ? refresh(session.id) : setNotice("focus.action_failed"),
+        ok ? refresh(session.id) : failOpen(session.id),
       );
     }
   };
@@ -346,7 +359,7 @@ export function FocusSessionScreen(props: {
     if (!session || leaveReason.trim() === "") return;
     // The contract keeps the reason kind only; the words stay on this screen.
     void stopWithReason(session.id, "other").then((ok) => {
-      if (!ok) return setNotice("focus.action_failed");
+      if (!ok) return failOpen(session.id);
       setLeaveOpen(false);
       setLeaveReason("");
       return refresh(session.id);
@@ -354,11 +367,11 @@ export function FocusSessionScreen(props: {
   };
 
   const pickReason = (kind: ReasonKind) => {
-    if (!ticket) return;
+    if (!ticket || !session) return;
     void giveReason(ticket.ticketId, kind).then((ok) => {
-      if (!ok) return setNotice("focus.action_failed");
+      if (!ok) return failOpen(session.id);
       setTicket(null);
-      if (session) void readSummary(session.id);
+      void readSummary(session.id);
     });
   };
 

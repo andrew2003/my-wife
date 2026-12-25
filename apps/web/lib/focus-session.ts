@@ -200,6 +200,22 @@ export function toFocusSession(
   };
 }
 
+/**
+ * A session read with no full answer after this long has failed. The screen shares one read at a
+ * time, so a hung one would block every later read. A technical limit, not a user setting.
+ */
+export const SESSION_READ_TIMEOUT_MS = 5000;
+
+/** The session on the screen, as far as a late answer needs to know it. */
+export interface ShownSession {
+  id: string;
+  ended: boolean;
+}
+
+/** True while the session an action was sent for is still on screen and not ended. */
+export const stillOpen = (shown: ShownSession | null, sentFor: string): boolean =>
+  shown !== null && shown.id === sentFor && !shown.ended;
+
 /** Reads one session from the schedule service; null on any failure. */
 export async function loadFocusSession(
   sessionId: string,
@@ -212,7 +228,9 @@ export async function loadFocusSession(
     const before = clock.now();
     const res = await doFetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
       cache: "no-store",
+      signal: AbortSignal.timeout(SESSION_READ_TIMEOUT_MS),
     });
+    // Inside the try: the signal also cuts off a body that never arrives.
     const view = await readSessionView(res);
     return view ? toFocusSession(view, before, clock.now()) : null;
   } catch {

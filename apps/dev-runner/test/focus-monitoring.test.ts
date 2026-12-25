@@ -61,8 +61,9 @@ async function setup() {
     kind: "desk",
     monitoringProfile: "camera",
   });
+  const taskId = task.json().data.task.id as string;
   const start = await post("/api/sessions/start", {
-    taskId: task.json().data.task.id,
+    taskId,
     durationMinutes: 25,
   });
   const sessionId = start.json().data.session.id as string;
@@ -75,7 +76,7 @@ async function setup() {
       method: "POST",
       headers: { "x-user-id": "u1" },
     });
-  return { clock, events, post, sessionId, beat, faults, end };
+  return { clock, events, post, taskId, sessionId, beat, faults, end };
 }
 
 describe("focus monitoring in the dev runner", () => {
@@ -90,18 +91,26 @@ describe("focus monitoring in the dev runner", () => {
     expect((await s.end(sessionId)).status).toBe(200);
   });
 
-  it("returns the end entries of a stopped session, not the session_ended fallback", async () => {
+  // A bare stop on an open task is not "finished early" (#1813).
+  it.each([
+    ["finished early", "finish-early", undefined, "finished_early"],
+    ["stopped with a reason", "stop", { reason: "interruption" }, "stopped_with_reason"],
+    ["stopped with no reason", "stop", undefined, "session_ended"],
+  ])("returns the end entry of a session %s", async (_name, action, body, kind) => {
     const s = await setup();
     await s.beat();
     await s.clock.advanceBy(4 * MIN);
-    expect((await s.post(`/api/sessions/${s.sessionId}/stop`)).statusCode).toBe(200);
+    const url =
+      action === "stop"
+        ? `/api/sessions/${s.sessionId}/stop`
+        : `/api/tasks/${s.taskId}/finish-early`;
+    expect((await s.post(url, body)).statusCode).toBe(200);
     expect((await s.end(s.sessionId)).status).toBe(200);
     const res = await fetch(`${runner!.urls.monitor}/sessions/${s.sessionId}/summary`, {
       headers: { "x-user-id": "u1" },
     });
-    const kinds = ((await res.json()).data.log as { kind: string }[]).map((l) => l.kind);
-    expect(kinds).not.toContain("session_ended");
-    expect(kinds.at(-1)).toBe("finished_early");
+    const log = (await res.json()).data.log as { kind: string }[];
+    expect(log.at(-1)?.kind).toBe(kind);
   });
 
   it("raises no fault during a schedule pause, and none after stopping while paused", async () => {

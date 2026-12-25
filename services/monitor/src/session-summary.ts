@@ -111,8 +111,9 @@ async function readOutcome(deps: MonitorDeps, userId: string, sessionId: string)
 /**
  * The entry for the end of the session. A session that ran to its planned end is a finished
  * pomodoro (the last of the block: all pomodoros), also when leave was asked in its break and
- * schedule kept the reason. An earlier end is a stop with its reason, or else "early", unless a
- * forced carry ended it: then it only ended.
+ * schedule kept the reason. An earlier end is a stop with its reason, or else "early", unless
+ * schedule marks it as not finished early (a forced carry, or a stop with no reason while the task
+ * stayed open): then it only ended.
  */
 function endEntry(monitorEndedAt: string | null, outcome: SessionOutcome | undefined) {
   const at = outcome?.endedAt ?? monitorEndedAt;
