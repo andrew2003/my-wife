@@ -125,6 +125,32 @@ describe.each(ZONES)("running session past local midnight in $zone", (z) => {
     expect(s.carryEvents()).toBe(0);
   });
 
+  it("resumes a pause that runs across midnight and pauses again after it", async () => {
+    const s = await setup({ "calendar.time_zone": z.zone, "monitor.break_max_minutes": 10 });
+    const id = await s.create("2026-11-23");
+    s.setNow(z.late);
+    const sessionId = await s.startSession(id);
+    // Paused at 23:55 local; the pause may run until 00:05.
+    s.setNow(new Date(Date.parse(z.late) + 5 * 60_000).toISOString());
+    expect((await s.post(`/sessions/${sessionId}/pause`)).statusCode).toBe(200);
+
+    s.setNow(z.past);
+    expect((await s.dayEnd()).carried).toEqual([]);
+    const resumed = await s.post(`/sessions/${sessionId}/resume`);
+    expect(resumed.statusCode).toBe(200);
+    expect(resumed.json().data.session).toMatchObject({ pause: null, endedAt: null });
+
+    const paused = await s.post(`/sessions/${sessionId}/pause`);
+    expect(paused.statusCode).toBe(200);
+    expect(paused.json().data.session.pause).toMatchObject({ startedAt: z.past });
+    expect((await s.dayEnd()).carried).toEqual([]);
+    expect((await s.post(`/sessions/${sessionId}/resume`)).statusCode).toBe(200);
+    expect(await s.task(id)).toMatchObject({ day: "2026-11-23", state: "in_progress" });
+    expect(s.count("session.paused")).toBe(2);
+    expect(s.count("session.resumed")).toBe(2);
+    expect(s.carryEvents()).toBe(0);
+  });
+
   it("stays bounded when the client goes away while paused", async () => {
     const s = await setup({ "calendar.time_zone": z.zone, "monitor.break_max_minutes": 5 });
     const id = await s.create("2026-11-23");
