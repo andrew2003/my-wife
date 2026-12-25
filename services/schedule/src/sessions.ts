@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { EventEnvelope, StopSessionRequest } from "@my-wife/contracts";
 import { completeTask, startTask, type PlanDeps, type PlanTask } from "./plan";
 import {
+  MAX_BREAK_MINUTES,
   planBreak,
   pomodoroCount,
   type BreakKind,
@@ -12,9 +13,6 @@ import {
 type ReasonKind = NonNullable<StopSessionRequest["reason"]>;
 
 const MINUTE_MS = 60_000;
-
-/** Longest session a start may ask for; no settings key yet, so it is an injected option. */
-export const DEFAULT_SESSION_MAX_MINUTES = 240;
 
 /**
  * A work session. The server owns both timestamps: the client clock is never trusted, and the
@@ -347,7 +345,9 @@ export async function pauseSession(
   const pause: SessionPause = {
     startedAt: now.toISOString(),
     endedAt: null,
-    endsAt: new Date(nowMs + limits.maxMinutes * MINUTE_MS).toISOString(),
+    endsAt: new Date(
+      nowMs + Math.min(limits.maxMinutes, MAX_BREAK_MINUTES) * MINUTE_MS,
+    ).toISOString(),
   };
   // A pause that ran out is closed at its longest length, so only one is ever open.
   for (const p of s.pauses ?? []) p.endedAt ??= p.endsAt;

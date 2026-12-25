@@ -3,7 +3,7 @@ import { addDays } from "./week-plan";
 import { zoneParts, zoneSetting } from "./review";
 import { envelope, type PlanDeps, type PlanTask, type TaskPriority } from "./plan";
 import { questionDeadline } from "./quiet-deadline";
-import type { SessionStore } from "./sessions";
+import { stopSession, type SessionStore } from "./sessions";
 
 type CarryOverRule = "roll_forward" | "lower_priority" | "ask";
 export const CARRY_OVER_ANSWERS = ["roll_forward", "lower_priority", "skip"] as const;
@@ -26,8 +26,11 @@ export const DEFAULT_MAX_SESSION_DEFER_MS = 6 * 3_600_000;
 export interface CarryOverOptions {
   askExpiryMs?: number;
   maxSessionDeferMs?: number;
-  /** A task with a session that has not ended is left to a later run, up to the limit above. */
-  sessions?: Pick<SessionStore, "activeForTask">;
+  /**
+   * A task with a session that has not ended is left to a later run, up to the limit above.
+   * After it the session is ended together with the carry or the question.
+   */
+  sessions?: SessionStore;
 }
 
 const DEMOTE: Record<TaskPriority, TaskPriority> = { high: "normal", normal: "low", low: "low" };
@@ -137,11 +140,23 @@ async function ask(deps: PlanDeps, task: PlanTask, settings: CarryOverSettings, 
 }
 
 /**
+ * A carried or asked task is no longer running, so its open session ends now; otherwise it
+ * could neither be finished early nor started again (#1789). If `session.ended` cannot be sent,
+ * the session job sends it later.
+ */
+async function endOpenSession(deps: PlanDeps, task: PlanTask, sessions?: SessionStore) {
+  const open = sessions?.activeForTask(task.userId, task.id);
+  if (!sessions || !open) return;
+  await stopSession({ plan: deps, sessions }, task.userId, open.id).catch(() => undefined);
+}
+
+/**
  * Day-end job. Every task of a past day still `planned` or `in_progress` is handled by the
  * carry-over rule; once `carry_over_max_times` is reached the bot asks regardless of the rule.
  * A task with an open question is left alone until it expires, then it rolls forward.
  * A running or paused session defers its task, so the session can still be finished (#1297), but
  * no longer than `maxSessionDeferMs` past the task's day, however often it is restarted (#1778).
+ * A session still open then ends with the carry or the question.
  * Idempotent: a carried task sits on a later day, an asked task holds its open question.
  */
 export async function runDayEndJob(
@@ -170,6 +185,7 @@ export async function runDayEndJob(
       if (task.pendingAsk) {
         if (Date.parse(task.pendingAsk.expiresAt) > now.getTime()) continue;
         await carry(deps, task, false, today);
+        await endOpenSession(deps, task, options.sessions);
         result.carried.push(task.id);
         continue;
       }
@@ -182,6 +198,7 @@ export async function runDayEndJob(
         await carry(deps, task, settings.rule === "lower_priority", today);
         result.carried.push(task.id);
       }
+      await endOpenSession(deps, task, options.sessions);
     } catch {
       result.failed.push(task.id);
     }
@@ -201,6 +218,7 @@ export async function answerCarryOver(
   questionId: string,
   value: string,
   readSettings: (userId: string) => Promise<Record<string, unknown>>,
+  sessions?: SessionStore,
 ): Promise<AnswerResult> {
   const task = deps.store.getTask(userId, taskId);
   if (!task) return { ok: false, error: "not_in_plan" };
@@ -212,6 +230,7 @@ export async function answerCarryOver(
   if (value === "skip") {
     task.state = "skipped";
     task.pendingAsk = null;
+    await endOpenSession(deps, task, sessions);
     return { ok: true, task };
   }
   try {
@@ -221,5 +240,6 @@ export async function answerCarryOver(
     task.pendingAsk = pending;
     throw err;
   }
+  await endOpenSession(deps, task, sessions);
   return { ok: true, task };
 }
