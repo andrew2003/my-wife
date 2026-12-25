@@ -8,6 +8,7 @@ import {
   patchDraft,
   precheckFile,
   reloadFaults,
+  withReload,
   type AnswerDraft,
   type FaultFilter,
   type FaultQuery,
@@ -55,7 +56,7 @@ export function BudgetPenaltiesScreen({ locale }: { locale: Locale }) {
   const refresh = async (next: FaultQuery) => {
     const res = await reloadFaults(next);
     if (res) {
-      setData((prev) => (prev ? { ...prev, faults: res.faults, summary: res.summary } : prev));
+      setData((prev) => (prev ? withReload(prev, res) : prev));
     } else setStatus("error");
   };
 
