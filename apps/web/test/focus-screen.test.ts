@@ -1197,6 +1197,14 @@ describe("focus.css against the canvas", () => {
     expect(css).not.toMatch(/flex-basis:\s*378px/);
     expect(css).not.toMatch(/\.focus-time \{\s*font-size:\s*38px/);
   });
+  it("fills the chip of a break or a pause with the gold of the canvas, light and dark", () => {
+    const rule = css.match(/\.focus-state-warning \{[^}]*\}/)?.[0];
+    expect(rule).toContain("light-dark(var(--mw-gold-bg), rgb(217 181 110 / 0.14))");
+    expect(rule).toContain("light-dark(var(--mw-gold-ink), rgb(232 203 142))");
+  });
+  it("wraps the title at spaces only", () => {
+    expect(css.match(/\.focus-title \{[^}]*\}/)?.[0]).toMatch(/overflow-wrap:\s*normal/);
+  });
   it("the back link never wraps or shrinks", () => {
     expect(css.match(/\.focus-back \{[^}]*\}/)?.[0]).toMatch(/flex-shrink:\s*0/);
     expect(css.match(/\.focus-back \{[^}]*\}/)?.[0]).toMatch(/white-space:\s*nowrap/);
