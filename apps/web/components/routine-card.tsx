@@ -68,7 +68,7 @@ function levelNote(t: T, r: RoutineView): string {
   else if (r.level === "commit") {
     note = t("routines.note.commit", {
       how,
-      time: r.inForce.time,
+      time: r.inForce.dueTime,
       grace: r.inForce.graceMinutes,
       weight: r.inForce.faultWeight,
     });
