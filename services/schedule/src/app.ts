@@ -861,6 +861,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     sessionMaxMinutes: deps.sessionMaxMinutes,
     routineStore,
     wakeStore: wakeDeps.store,
+    customRoutines: (userId: string) => routineDefs.list(userId).filter((d) => d.kind === "custom"),
     ...(deps.outages ? { outages: deps.outages } : {}),
   });
 

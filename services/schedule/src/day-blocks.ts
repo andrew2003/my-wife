@@ -1,8 +1,10 @@
 import { overlapsOutage, type Outage } from "./outages";
 import { SETTINGS } from "@my-wife/contracts";
+import { customOccurrence } from "./custom-checkin";
 import type { LeaveRecord } from "./leave";
 import type { PlanTask } from "./plan";
 import { zonedInstant, zoneSetting } from "./review";
+import type { RoutineDef } from "./routine-defs";
 import {
   effectiveLevel,
   buildStarterRoutines,
@@ -86,6 +88,8 @@ export interface DayBlocksDeps {
   leaves(userId: string): LeaveRecord[];
   routineStore: RoutineStore;
   wakeStore: WakeStore;
+  /** The routines the user added. */
+  customRoutines?(userId: string): RoutineDef[];
   /** A routine block that overlaps one is never missed or late. */
   outages?: readonly Outage[];
 }
@@ -102,31 +106,82 @@ interface RoutineMatch {
   due: string;
 }
 
-/** Which routine a routine block stands for, by the times the routine is planned at. */
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The routines the user added that a block can stand for, by what was in force on `date`. They
+ * have no window, only a time, which has to fall inside the block.
+ */
+function customCandidates(
+  row: TimetableRow,
+  raw: Record<string, unknown>,
+  date: string,
+  deps: DayBlocksDeps,
+  userId: string,
+  at: Date,
+) {
+  return (deps.customRoutines?.(userId) ?? []).flatMap((stored) => {
+    const occurrence = customOccurrence(stored, raw, date);
+    if (!occurrence) return [];
+    const { time, name, leadMinutes } = occurrence.def;
+    const minutes = toMinutes(time);
+    if (minutes < toMinutes(row.start) || minutes >= toMinutes(row.end)) return [];
+    const level = effectiveLevel(deps.routineStore, userId, stored, at);
+    if (level === "off") return [];
+    const match: RoutineMatch = {
+      routineId: stored.id,
+      level,
+      checkinKind: level === "remind" ? "reminder_only" : "button",
+      reminderMinutes: minutes - leadMinutes,
+      due: time,
+    };
+    return [{ match, named: sameName(name ?? "", row.name), atStart: time === row.start }];
+  });
+}
+
+/**
+ * Which routine a routine block stands for, by the times the routine is planned at. Wake and
+ * bedtime come first; then a user routine the block is named after, or one starting with a block
+ * no meal window starts with; then a meal; then a user routine whose time falls in the block.
+ */
 function matchRoutine(
   row: TimetableRow,
   raw: Record<string, unknown>,
   date: string,
-  store: RoutineStore,
+  deps: DayBlocksDeps,
   userId: string,
   at: Date,
 ): RoutineMatch | null {
+  const store = deps.routineStore;
   const plan = planRoutineBlocks(raw, date, []);
-  const rs = buildStarterRoutines(raw);
+  // A routine at `off` is not in the schedule (spec 22 section 1), so no block stands for it.
+  const rs = buildStarterRoutines(raw).filter(
+    (r) => effectiveLevel(store, userId, r, at) !== "off",
+  );
   const start = toMinutes(row.start);
   const end = toMinutes(row.end);
-  const found = rs.find((r) => {
+  const isMeal = (r: (typeof rs)[number]) => r.kind !== "wake" && r.kind !== "sleep";
+  const fixed = rs.find((r) => {
     if (r.kind === "wake") return row.start === wakeTimeOf(raw, date);
     if (r.kind === "sleep") {
       const b = plan.blocks.find((x) => x.id === r.id);
       return !!b?.start && row.start === b.start;
     }
-    // A meal block is the row that overlaps the meal window.
-    return !!r.window && start < toMinutes(r.window.to) && toMinutes(r.window.from) < end;
+    return false;
   });
-  if (!found) return null;
+  const own = fixed ? [] : customCandidates(row, raw, date, deps, userId, at);
+  const mealStarts = rs.some((r) => isMeal(r) && r.window?.from === row.start);
+  const named = own.find((c) => c.named) ?? (mealStarts ? undefined : own.find((c) => c.atStart));
+  if (named) return named.match;
+  // A meal block is the row that overlaps the meal window.
+  const found =
+    fixed ??
+    rs.find(
+      (r) =>
+        isMeal(r) && !!r.window && start < toMinutes(r.window.to) && toMinutes(r.window.from) < end,
+    );
+  if (!found) return own[0]?.match ?? null;
   const level = effectiveLevel(store, userId, found, at);
-  if (level === "off") return null;
   const placed = plan.blocks.find((x) => x.id === found.id);
   let reminderMinutes: number | null = null;
   if (found.kind === "wake") reminderMinutes = toMinutes(wakeTimeOf(raw, date));
@@ -197,13 +252,12 @@ export function buildDayBlocks(
       endsAt: new Date(endMs).toISOString(),
     };
     const routine =
-      row.type === "routine_block"
-        ? matchRoutine(row, raw, date, deps.routineStore, userId, now)
-        : null;
+      row.type === "routine_block" ? matchRoutine(row, raw, date, deps, userId, now) : null;
 
     if (routine) {
       const occurrenceId = `${routine.routineId}:${date}`;
       let checkinMs: number | null = null;
+      const isWake = routine.checkinKind === "wake_photo";
       const challenge =
         routine.checkinKind === "wake_photo"
           ? photoChallengeOf(deps.wakeStore, userId, date)
@@ -245,6 +299,8 @@ export function buildDayBlocks(
         checkinMs = rec ? Date.parse(rec) : null;
       }
       const confirms = routine.checkinKind === "wake_photo" || routine.checkinKind === "button";
+      // A wake-up nothing was sent for asked nothing, as the routine week reads it.
+      const unasked = isWake && !challenge && !ask;
       let state: BlockState;
       let minutesLate: number | null = null;
       if (checkinMs !== null) {
@@ -264,13 +320,19 @@ export function buildDayBlocks(
           const since = raw[`routine.${key}.${routine.routineId}`];
           return typeof since === "string" && Date.parse(since) > deadlineMs;
         };
-        if (neutral || after("tracked_since") || (!challenge && after("seeded_at"))) state = "done";
+        if (unasked || neutral || after("tracked_since") || (!challenge && after("seeded_at")))
+          state = "done";
       }
       // Whether the check-in was late: the same rules as the routine week marks.
       let late: boolean | undefined;
       if (confirms) {
         const { graceMinutes } = resolveCommitSettings(raw, routine.routineId);
-        if (neutral || state === "upcoming" || (state === "done" && checkinMs === null)) {
+        if (
+          unasked ||
+          neutral ||
+          state === "upcoming" ||
+          (state === "done" && checkinMs === null)
+        ) {
           late = false;
         } else if (challenge) {
           late =
@@ -291,7 +353,7 @@ export function buildDayBlocks(
           if (state === "missed") state = "done";
         }
       }
-      if (neutral || waived) minutesLate = null;
+      if (unasked || neutral || waived) minutesLate = null;
       else if ((challenge?.excused || ask?.excused) && checkinMs !== null) minutesLate = 0;
       return {
         ...row,
