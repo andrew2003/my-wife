@@ -16,9 +16,17 @@ export type CarryOverAnswer = (typeof CARRY_OVER_ANSWERS)[number];
  */
 export const DEFAULT_ASK_EXPIRY_MS = 86_400_000;
 
+/**
+ * A session stops holding back the carry this long after the task's local day ended (#1778).
+ * Longer than the longest session plus a day's pauses at their defaults.
+ * No settings key yet, so it is an injected option.
+ */
+export const DEFAULT_MAX_SESSION_DEFER_MS = 6 * 3_600_000;
+
 export interface CarryOverOptions {
   askExpiryMs?: number;
-  /** A task with a session that has not ended is left to a later run. */
+  maxSessionDeferMs?: number;
+  /** A task with a session that has not ended is left to a later run, up to the limit above. */
   sessions?: Pick<SessionStore, "activeForTask">;
 }
 
@@ -132,7 +140,8 @@ async function ask(deps: PlanDeps, task: PlanTask, settings: CarryOverSettings, 
  * Day-end job. Every task of a past day still `planned` or `in_progress` is handled by the
  * carry-over rule; once `carry_over_max_times` is reached the bot asks regardless of the rule.
  * A task with an open question is left alone until it expires, then it rolls forward.
- * A running or paused session defers its task, so the session can still be finished (#1297).
+ * A running or paused session defers its task, so the session can still be finished (#1297), but
+ * no longer than `maxSessionDeferMs` past the task's day, however often it is restarted (#1778).
  * Idempotent: a carried task sits on a later day, an asked task holds its open question.
  */
 export async function runDayEndJob(
@@ -142,6 +151,7 @@ export async function runDayEndJob(
 ): Promise<{ carried: string[]; asked: string[]; failed: string[] }> {
   const now = deps.now();
   const expiryMs = options.askExpiryMs ?? DEFAULT_ASK_EXPIRY_MS;
+  const deferMs = options.maxSessionDeferMs ?? DEFAULT_MAX_SESSION_DEFER_MS;
   const result = { carried: [] as string[], asked: [] as string[], failed: [] as string[] };
   const cache = new Map<string, CarryOverSettings>();
   for (const task of deps.store.allTasks()) {
@@ -154,7 +164,9 @@ export async function runDayEndJob(
       }
       const today = todayOf(now, settings.zone);
       if (task.day >= today) continue;
-      if (options.sessions?.activeForTask(task.userId, task.id)) continue;
+      // True while less than `deferMs` has passed since the local midnight that ended the day.
+      const mayDefer = todayOf(new Date(now.getTime() - deferMs), settings.zone) <= task.day;
+      if (mayDefer && options.sessions?.activeForTask(task.userId, task.id)) continue;
       if (task.pendingAsk) {
         if (Date.parse(task.pendingAsk.expiresAt) > now.getTime()) continue;
         await carry(deps, task, false, today);
