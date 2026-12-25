@@ -395,7 +395,7 @@ export async function loadFocusTarget(
   if (found.status === "error") return found;
   if (!session) {
     const blockTask = found.status === "ready" ? found.block.taskId : null;
-    // null looks through every task in progress today; a link that names a task keeps to it.
+    // null looks through every task in progress today or yesterday; a link that names a task keeps to it.
     const asked = link.taskId ? [link.taskId] : [blockTask, null];
     for (const taskId of new Set(asked)) {
       const running = await findRunningSession(taskId, now, doFetch);

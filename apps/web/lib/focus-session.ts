@@ -17,6 +17,7 @@ import {
   type SessionClock,
 } from "./countdown";
 import { localDayAndTime } from "./dashboard";
+import { shiftDay } from "./schedule-screen";
 
 export type ReasonKind = z.infer<typeof ReasonKindSchema>;
 /** Every reason the monitor accepts, in contract order. */
@@ -134,8 +135,9 @@ async function saysNoSession(res: Response): Promise<boolean> {
 
 /**
  * Finds the running session: of the given task, or, when the screen is opened without one, of a
- * task in progress today, preferring one with time left over one that has run out. A day is read
- * both as the UTC date (checklist days) and as the date in the user's time zone (timetable days).
+ * task in progress today or yesterday, preferring one with time left over one that has run out.
+ * Task days are the user's local dates, and a running session keeps its task on its day past local
+ * midnight, so both local days are read, and the UTC date as well.
  */
 export async function findRunningSession(
   taskId: string | null,
@@ -146,7 +148,9 @@ export async function findRunningSession(
     let taskIds = taskId ? [taskId] : [];
     if (!taskId) {
       const zone = await loadTimeZone(doFetch);
-      const days = new Set([utcDate(now), localDayAndTime(now, zone).day]);
+      const today = localDayAndTime(now, zone).day;
+      // The calendar day before, not 24 hours ago: a day can be shorter or longer than that.
+      const days = new Set([today, shiftDay(today, -1), utcDate(now)]);
       const lists = await Promise.all([...days].map((day) => loadChecklist(day, doFetch)));
       if (lists.some((list) => !list.ok)) return { status: "error" };
       taskIds = lists.flatMap((list) =>

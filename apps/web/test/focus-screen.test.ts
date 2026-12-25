@@ -901,6 +901,147 @@ describe("loadFocusTarget: which block and running session the screen follows", 
   it("is an error for a session that cannot be read", async () => {
     expect(await load(server([block()], [], null), SID)).toEqual({ status: "error" });
   });
+
+  describe("opened without a link just after local midnight (#1779)", () => {
+    const BLOCK_SID = "0190a0a0-0000-7000-8000-0000000000bb";
+    const late = {
+      ...own,
+      day: "2026-11-27",
+      window: { start: "23:30", end: "00:30" },
+    };
+    interface World {
+      zone: string;
+      now: number;
+      /** Checklist per date; a date not named is an empty list, null cannot be read. */
+      lists: Record<string, object[] | null>;
+      blocks?: unknown[];
+      /** Open session per task id. */
+      sessions?: Record<string, Record<string, unknown>>;
+    }
+    const open = (taskId: string, now: number, over: object = {}) => ({
+      ...sessionView(taskId),
+      startedAt: new Date(now - 20 * 60_000).toISOString(),
+      plannedEndAt: new Date(now + 5 * 60_000).toISOString(),
+      remainingSeconds: 5 * 60,
+      serverNow: new Date(now).toISOString(),
+      ...over,
+    });
+    const world = ({ zone, lists, blocks = [], sessions = {} }: World) =>
+      vi.fn(async (url: string) => {
+        const u = new URL(url, "http://web");
+        if (u.pathname.startsWith("/api/timetable-rows/day/")) return json(200, dayBody(blocks));
+        if (u.pathname === "/api/checklist") {
+          const date = u.searchParams.get("date") ?? "";
+          const tasks = date in lists ? lists[date] : [];
+          return tasks ? json(200, { ok: true, data: { tasks } }) : json(500, {});
+        }
+        if (u.pathname.startsWith("/api/tasks/")) {
+          const id = u.pathname.slice("/api/tasks/".length);
+          const task = Object.values(lists)
+            .flatMap((list) => (list ?? []) as { id: string }[])
+            .find((t) => t.id === id);
+          return task
+            ? json(200, { ok: true, data: { task: fullTask(task) } })
+            : json(404, { ok: false, error: { code: "schedule.task_not_in_plan", message: "x" } });
+        }
+        if (u.pathname === "/api/settings") {
+          return json(200, { ok: true, data: { values: { "calendar.time_zone": zone } } });
+        }
+        const session =
+          u.pathname === "/api/sessions/active"
+            ? sessions[u.searchParams.get("taskId") ?? ""]
+            : Object.values(sessions).find((s) => u.pathname === `/api/sessions/${String(s.id)}`);
+        return json(200, { ok: true, data: { session: session ?? null } });
+      });
+    const openScreen = (w: World, f = world(w)) =>
+      loadFocusTarget(
+        { sessionId: "", taskId: null },
+        new Date(w.now),
+        { ...settings, timeZone: w.zone },
+        f,
+      );
+    const yesterdays = (zone: string, iso: string, over: object = {}): World => {
+      const now = Date.parse(iso);
+      return {
+        zone,
+        now,
+        lists: { "2026-11-27": [late] },
+        sessions: { [OTHER]: open(OTHER, now, over) },
+      };
+    };
+    const shown = {
+      status: "ready",
+      session: { id: SID, taskId: OTHER, remainingSeconds: 5 * 60 },
+      block: { taskId: OTHER, title: "Read the report", range: "23:30 – 00:30", ended: false },
+    };
+
+    it.each([
+      ["UTC", "2026-11-28T00:10:00.000Z"],
+      ["America/New_York", "2026-11-28T05:10:00.000Z"],
+      ["Europe/Berlin", "2026-11-28T01:00:00.000Z"],
+      ["Asia/Ho_Chi_Minh", "2026-11-27T17:10:00.000Z"],
+    ])("shows yesterday's running session in %s", async (zone, iso) => {
+      expect(await openScreen(yesterdays(zone, iso))).toMatchObject(shown);
+    });
+
+    it("shows a paused one as paused", async () => {
+      const w = yesterdays("UTC", "2026-11-28T00:10:00.000Z", {
+        pause: {
+          startedAt: "2026-11-28T00:09:00.000Z",
+          endsAt: "2026-11-28T00:19:00.000Z",
+        },
+      });
+      const got = await openScreen(w);
+      expect(got).toMatchObject(shown);
+      if (got.status !== "ready" || !got.session) throw new Error("no session");
+      expect(focusState({ session: got.session, away: false })).toBe("paused");
+    });
+
+    it("is shown instead of a current block that has no session", async () => {
+      const w = yesterdays("UTC", "2026-11-28T00:10:00.000Z");
+      expect(await openScreen({ ...w, blocks: [block()] })).toMatchObject(shown);
+    });
+
+    it("gives way to the running session of the current block", async () => {
+      const w = yesterdays("UTC", "2026-11-28T00:10:00.000Z");
+      const sessions = { ...w.sessions, [TASK]: open(TASK, w.now, { id: BLOCK_SID }) };
+      expect(await openScreen({ ...w, blocks: [block()], sessions })).toMatchObject({
+        session: { id: BLOCK_SID, taskId: TASK },
+        block: { taskId: TASK },
+      });
+    });
+
+    it("changes nothing when yesterday's task has no open session", async () => {
+      const w = { ...yesterdays("UTC", "2026-11-28T00:10:00.000Z"), sessions: {} };
+      expect(await openScreen({ ...w, blocks: [block()] })).toMatchObject({
+        status: "ready",
+        session: null,
+        block: { taskId: TASK },
+      });
+      expect(await openScreen(w)).toEqual({ status: "empty" });
+    });
+
+    it("is an error when yesterday's list cannot be read", async () => {
+      const w = yesterdays("UTC", "2026-11-28T00:10:00.000Z");
+      const lists = { "2026-11-27": null };
+      for (const blocks of [[], [block()]]) {
+        expect(await openScreen({ ...w, blocks, lists })).toEqual({ status: "error" });
+      }
+    });
+
+    it("asks for the calendar day before, also after a 23-hour day", async () => {
+      const w: World = {
+        zone: "America/New_York",
+        now: Date.parse("2026-03-09T04:10:00.000Z"),
+        lists: {},
+      };
+      const f = world(w);
+      await openScreen(w, f);
+      expect(
+        f.mock.calls.map(([url]) => url).filter((u) => u.startsWith("/api/checklist")),
+      ).toEqual(["/api/checklist?date=2026-03-09", "/api/checklist?date=2026-03-08"]);
+    });
+  });
 });
 
 describe("Pomodoro bar of a session", () => {
