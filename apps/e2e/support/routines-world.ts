@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { loadConfig } from "@my-wife/config";
-import { SETTINGS, type ChannelKind, type EventEnvelope } from "@my-wife/contracts";
+import {
+  SETTINGS,
+  type ChannelKind,
+  type EventEnvelope,
+  type OutboundMessage,
+  type Question,
+} from "@my-wife/contracts";
 import {
   DiscordFake,
   SimClock,
@@ -15,6 +21,10 @@ import {
   InMemoryChannelLinkStore,
 } from "../../../services/notify/src/channels/channel-service";
 import { createDispatcher, InMemoryInbox } from "../../../services/notify/src/dispatch/dispatcher";
+import { createApp as createNotifyApp } from "../../../services/notify/src/app";
+import type { DiscordBotService } from "../../../services/notify/src/channels/discord-bots";
+import type { TelegramBotService } from "../../../services/notify/src/channels/telegram-bots";
+import { InMemoryHeldStore } from "../../../services/notify/src/reminders/held-store";
 import {
   createScheduleChatPorts,
   createWakePhotoHandler,
@@ -28,11 +38,19 @@ export const DISCORD_CHANNEL = "77001";
 export const DISCORD_AUTHOR = "9001";
 const MINUTE_MS = 60_000;
 
+export const isLateNightQuestion = (e: EventEnvelope) =>
+  e.type === "ask.routine_checkin" &&
+  (e.payload as { params: { messageKey?: string } }).params.messageKey ===
+    "routine.late_night_question";
+
 /**
  * The routines flow of two users, one on Telegram and one on Discord, in one process on one
  * `SimClock`: schedule (sleep and wake jobs), ai (challenge and fake vision grading), notify's
  * channel service with the shared adapter interface, against the emulated Telegram and Discord
  * servers. Every job receives `now` from the simulator.
+ *
+ * The late-night question goes through a real notify app (quiet hours, buttons, the tap back to
+ * schedule). Meal check-in questions are not bridged.
  *
  * Bridges stand in for wiring that does not exist yet: `routine.reminder_due` to a chat message,
  * the challenge id of schedule to the one ai knows (#254), and `ai.photo_graded` to schedule
@@ -82,19 +100,65 @@ export async function startRoutinesWorld(opts: {
   });
   const channelOf = (userId: string): ChannelKind =>
     userId === TELEGRAM_USER ? "telegram" : "discord";
+  const channels = {
+    telegram: createFakeTelegramChannel(telegram),
+    discord: createFakeDiscordChannel(discord),
+  };
+  /** Handlers notify registers for the updates of linked chats, per channel. */
+  const linkedHandlers = new Map<ChannelKind, (userId: string, update: unknown) => unknown>();
+  const botsOf = (kind: ChannelKind) => {
+    const chatOf = async (userId: string) => (await links.findByUser(userId, kind))?.externalId;
+    return {
+      linkedChatId: chatOf,
+      channelFor: async (userId: string) => ((await chatOf(userId)) ? channels[kind] : undefined),
+      deliver: async (
+        userId: string,
+        message: OutboundMessage,
+        question?: Question,
+      ): Promise<boolean> => {
+        const target = await chatOf(userId);
+        if (!target) return false;
+        await (question
+          ? channels[kind].sendQuestion(target, message, question)
+          : channels[kind].send(target, message));
+        return true;
+      },
+      onLinkedUpdate: (handler: (userId: string, update: unknown) => unknown) =>
+        void linkedHandlers.set(kind, handler),
+    } as unknown as TelegramBotService;
+  };
+
   // Routine reminders pass notify's dispatcher, so quiet hours apply to them (the wake challenge
   // is the wake-up message and goes straight out).
   const inbox = new InMemoryInbox();
+  const held = new InMemoryHeldStore();
+  const quietHoursOf = () =>
+    (settings["notify.quiet_hours"] ?? SETTINGS["notify.quiet_hours"].default) as {
+      from: string;
+      to: string;
+    };
+  const timeZoneOf = () => (settings["calendar.time_zone"] ?? "Asia/Ho_Chi_Minh") as string;
+  const notify = createNotifyApp(config, {
+    inbox,
+    heldMessages: held,
+    telegramBots: botsOf("telegram"),
+    // No interaction route is driven here: the parts above are all a question needs.
+    discordBots: botsOf("discord") as unknown as DiscordBotService,
+    now,
+    userLocale: async () => "en",
+    dispatchSettings: {
+      get: async () => ({ quietHours: quietHoursOf(), timeZone: timeZoneOf() }),
+    },
+    publish: async (e) => {
+      events.push(e);
+      // Only replies have a consumer in this world.
+      if (e.type === "notify.reply_received") await runner.publish(e);
+    },
+  });
   const dispatcher = createDispatcher({
     now,
     settings: {
-      get: async () => ({
-        quietHours: (settings["notify.quiet_hours"] ?? SETTINGS["notify.quiet_hours"].default) as {
-          from: string;
-          to: string;
-        },
-        timeZone: (settings["calendar.time_zone"] ?? "Asia/Ho_Chi_Minh") as string,
-      }),
+      get: async () => ({ quietHours: quietHoursOf(), timeZone: timeZoneOf() }),
     },
     inbox,
     deliver: async (userId, message) =>
@@ -124,6 +188,8 @@ export async function startRoutinesWorld(opts: {
       readSettings: async () => settings,
       publish: async (e) => {
         events.push(e);
+        // The late-night reminder is a question (#1484): it takes notify's own question path.
+        if (isLateNightQuestion(e)) await notify.onAsk(e);
         if (e.type === "routine.reminder_due") {
           const p = e.payload as { messageKey: string; params: Record<string, string | number> };
           await dispatcher.send(e.userId, {
@@ -176,6 +242,8 @@ export async function startRoutinesWorld(opts: {
   urls = runner.urls;
 
   mountSleepJob(runner, clock, MINUTE_MS);
+  // What quiet hours held is sent once they end.
+  clock.scheduleEvery(MINUTE_MS, async () => await notify.runNoticeRetries());
   clock.scheduleEvery(
     MINUTE_MS,
     async () => void (await postAs(TELEGRAM_USER, `${urls.schedule}/jobs/wake`)),
@@ -208,6 +276,8 @@ export async function startRoutinesWorld(opts: {
     clock,
     events,
     inbox,
+    /** Questions quiet hours are holding back from the chat. */
+    held,
     settings,
     urls,
     telegram,
@@ -230,7 +300,12 @@ export async function startRoutinesWorld(opts: {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ offset: (result.at(-1)?.update_id ?? 0) + 1 }),
       });
-      for (const update of result) await service.handleUpdate("telegram", update);
+      for (const update of result) {
+        // A button tap is answered by notify; everything else by the channel service.
+        const tap = (update as { callback_query?: unknown }).callback_query;
+        if (tap) await linkedHandlers.get("telegram")?.(TELEGRAM_USER, update);
+        else await service.handleUpdate("telegram", update);
+      }
     },
     /** Feeds the frames the Discord bot received over its gateway to the channel service. */
     drainDiscord: async () => {
@@ -249,6 +324,7 @@ export async function startRoutinesWorld(opts: {
     },
     stop: async () => {
       socket.close();
+      await notify.close();
       await runner.stop();
       await telegram.stop();
       await discord.stop();

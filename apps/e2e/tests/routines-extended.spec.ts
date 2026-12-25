@@ -5,6 +5,7 @@ import {
   DISCORD_USER,
   TELEGRAM_CHAT,
   TELEGRAM_USER,
+  isLateNightQuestion,
   startRoutinesWorld,
   type RoutinesWorld,
 } from "../support/routines-world";
@@ -83,12 +84,7 @@ const levelChanges = () => world.ofType("routine.level_changed");
 const activity = async (userId: string) =>
   ((await (await world.postAs(userId, `${world.urls.schedule}/sleep/activity`)).json()) as Json)
     .data;
-const lateNightEvents = () =>
-  world
-    .ofType("routine.reminder_due")
-    .filter(
-      (e) => (e.payload as { messageKey: string }).messageKey === "routine.late_night_reminder",
-    );
+const lateNightEvents = () => world.ofType("ask.routine_checkin").filter(isLateNightQuestion);
 
 it("routines extended: levels, late-night label, quiet hours, unclear photo and late wake", async () => {
   await step("both users have a planned week; starter levels apply", async () => {
@@ -175,10 +171,14 @@ it("routines extended: levels, late-night label, quiet hours, unclear photo and 
   });
 
   await step("quiet hours hold the reminder back and the night stays silent", async () => {
-    // 23:10 is inside 23:00-06:30: the reminder waits in the inbox for a digest.
+    // 23:10 is inside 23:00-06:30: the question is in Messages and waits for the chat.
     expect(keys("telegram")).toEqual(["routine.meal_reminder.dinner", "routine.bedtime_reminder"]);
-    const held = await world.inbox.pending(TELEGRAM_USER);
-    expect(held.map((i) => i.message.message.key)).toEqual(["routine.late_night_reminder"]);
+    const held = await world.held.list(TELEGRAM_USER);
+    expect(held.map((i) => [i.message.class, i.message.message.key])).toEqual([
+      ["question", "routine.late_night_question"],
+    ]);
+    const listed = await world.inbox.list(TELEGRAM_USER);
+    expect(listed.filter((i) => i.message.class === "question")).toHaveLength(1);
     await at("2026-12-07T22:59:00.000Z"); // 05:59
     expect(keys("telegram")).toHaveLength(2);
     expect(keys("discord")).toHaveLength(2);
@@ -244,7 +244,7 @@ it("routines extended: levels, late-night label, quiet hours, unclear photo and 
     expect(world.ofType("routine.checkin_recorded")).toHaveLength(2);
   });
 
-  await step("a normal reminder passes again when the quiet range ends", async () => {
+  await step("when quiet hours end the question and a normal reminder reach the chat", async () => {
     // At `track` a meal asks for a check-in, which this world does not bridge to the chats.
     for (const user of [TELEGRAM_USER, DISCORD_USER]) {
       await setLevel(user, "breakfast", "track", "remind");
@@ -252,8 +252,30 @@ it("routines extended: levels, late-night label, quiet hours, unclear photo and 
     await at("2026-12-07T23:29:00.000Z"); // 06:29, breakfast window not open yet
     expect(keys("telegram")).toHaveLength(5);
     await at("2026-12-07T23:30:00.000Z"); // 06:30, quiet hours end (exclusive)
-    expect(keys("telegram")[5]).toBe("routine.meal_reminder.breakfast");
-    expect(keys("discord")[4]).toBe("routine.meal_reminder.breakfast");
+    expect(keys("telegram").slice(5).sort()).toEqual([
+      "routine.late_night_question",
+      "routine.meal_reminder.breakfast",
+    ]);
+    expect(keys("discord").slice(4)).toEqual(["routine.meal_reminder.breakfast"]);
+    expect(await world.held.list(TELEGRAM_USER)).toEqual([]);
+  });
+
+  await step("a tap on a quick reason is kept on the night and raises no fault", async () => {
+    const question = world.telegram
+      .botMessages(TELEGRAM_CHAT)
+      .find((m) => m.text === "routine.late_night_question")!;
+    // The reference channel of the test kit sends the label keys.
+    expect(question.buttons.map((b) => b.label)).toEqual([
+      "routine.late_night.reason.urgent_work",
+      "routine.late_night.reason.cannot_sleep",
+    ]);
+    world.telegram.tapButton(TELEGRAM_CHAT, question.id, question.buttons[0]!.value);
+    await world.pollTelegram();
+    const night = (await (
+      await world.getAs(TELEGRAM_USER, `${world.urls.schedule}/sleep/night?date=${FIRST_DAY}`)
+    ).json()) as Json;
+    expect(night.data.night.lateNightReason).toBe("urgent_work");
+    expect(world.ofType("routine.late_detected")).toHaveLength(1);
   });
 
   await step("lowering wake from commit waits for next week", async () => {

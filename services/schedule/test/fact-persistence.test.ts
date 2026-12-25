@@ -181,3 +181,53 @@ describe("durable facts over a backend", () => {
     expect(db.saves.map((s) => s.map((f) => f.kind))).toEqual([["reminder", "habit_proposal"]]);
   });
 });
+
+it("takes a late-night reason tapped after a restart", async () => {
+  const db = fakeBackend();
+  const night = () => {
+    const stores = createPersistentFactStores(db.backend);
+    const events: EventEnvelope[] = [];
+    const app = createApp(loadConfig({ SESSION_SECRET: "k".repeat(32), LOG_LEVEL: "silent" }), {
+      ...stores,
+      now: () => new Date("2026-12-21T16:10:00Z"), // 23:10, after the default bedtime
+      publish: (e: EventEnvelope) => void events.push(e),
+    });
+    return { app, stores, events };
+  };
+  const headers = { "x-user-id": "u1" };
+  const before = night();
+  await before.app.inject({
+    method: "POST",
+    url: "/weeks",
+    headers,
+    payload: { firstDay: "2026-12-21" },
+  });
+  await before.app.inject({ method: "POST", url: "/sleep/activity", headers, payload: {} });
+  const asked = before.events.find((e) => e.type === "ask.routine_checkin")!;
+  await before.stores.factPersistence.flushAll();
+
+  const after = night();
+  await after.app.ready();
+  await after.app.onReplyReceived({
+    id: "reply-late",
+    type: "notify.reply_received",
+    occurredAt: "2026-12-21T23:30:00Z",
+    userId: "u1",
+    schemaVersion: 1,
+    payload: {
+      questionId: (asked.payload as { questionId: string }).questionId,
+      sourceService: "schedule",
+      kind: "routine_checkin",
+      value: "cannot_sleep",
+      answeredAt: "2026-12-21T23:30:00Z",
+      via: "chat",
+    },
+  } as EventEnvelope);
+
+  expect(nightsOn(after.stores.sleepStore, "u1", "2026-12-21")[0]?.lateNightReason).toBe(
+    "cannot_sleep",
+  );
+  expect(db.rows.get("u1/sleep_night/2026-12-21")?.data).toMatchObject({
+    lateNightReason: "cannot_sleep",
+  });
+});

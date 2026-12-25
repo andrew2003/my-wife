@@ -144,6 +144,7 @@ import {
   type WakeDeps,
   type WakeStore,
 } from "./wake";
+import { isLateNightQuestionId, recordLateNightReason } from "./late-night";
 import { answerMealCheckin, type CheckinReply } from "./meal-checkin-reply";
 import { pressWakeButton } from "./wake-button";
 import type { DayTemplateMinutes } from "./day-template";
@@ -1350,6 +1351,17 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const { sourceService, kind, questionId } = (event as EventEnvelope<"notify.reply_received">)
       .payload;
     if (!userId || sourceService !== "schedule" || kind !== "routine_checkin") return;
+    // A quick reason of the late-night reminder: kept on the night, with no answer back.
+    if (isLateNightQuestionId(questionId)) {
+      const { value } = (event as EventEnvelope<"notify.reply_received">).payload;
+      // The tap may be the first thing heard of this user since a restart.
+      await deps.factPersistence?.load(userId);
+      await sleepQueue(async () =>
+        recordLateNightReason(sleepDeps.store, userId, questionId, value),
+      );
+      await deps.factPersistence?.flush(userId);
+      return;
+    }
     const answer = await routineQueue(() =>
       answerMealCheckin(routineDeps, jobRoutineDeps, event, now()),
     );

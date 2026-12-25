@@ -75,8 +75,9 @@ async function setup(
   const reminders = () =>
     events.filter(
       (e) =>
-        e.type === "routine.reminder_due" &&
-        (e.payload as { messageKey: string }).messageKey === "routine.late_night_reminder",
+        e.type === "ask.routine_checkin" &&
+        (e.payload as { params: Record<string, unknown> }).params.messageKey ===
+          "routine.late_night_question",
     );
   return { report, faults, reminders };
 }

@@ -150,6 +150,43 @@ describe("DashboardView acceptance", () => {
     expect(render({ status: "ready", tasks: [] })).toContain(en["dashboard.empty.title"]);
   });
 
+  it("names an answer button by the label notify sends, never by its raw value", () => {
+    const html = render({
+      now: new Date("2026-11-26T02:30:00.000Z"),
+      onAnswer: () => {},
+      messages: {
+        status: "ready",
+        items: [
+          {
+            id: "question-q1",
+            class: "question",
+            messageKey: "routine.late_night_question",
+            params: { time: "23:10" },
+            createdAt: "2026-11-25T16:10:00.000Z",
+            text: "You were still up at 23:10. What kept you up?",
+            question: {
+              id: "q1",
+              sourceService: "schedule",
+              kind: "routine_checkin",
+              state: "delivered",
+              expiresAt: "2026-11-27T00:00:00.000Z",
+              options: [
+                {
+                  value: "urgent_work",
+                  labelKey: "routine.late_night.reason.urgent_work",
+                  label: "Urgent work",
+                },
+              ],
+            },
+          } as never,
+        ],
+      },
+    });
+    expect(html).toContain("You were still up at 23:10.");
+    expect(html).toContain("Urgent work");
+    expect(html).not.toContain("urgent_work");
+  });
+
   it("falls back to the fixed sentence when the remark fails", () => {
     expect(render({ remark: { status: "error" } })).toContain(en["companion.fallback"]);
   });
