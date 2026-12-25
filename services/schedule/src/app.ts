@@ -1402,25 +1402,33 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const at = sentAt.data
       ? new Date(Math.min(Date.parse(sentAt.data), received.getTime()))
       : received;
+    // The reply goes out after the queue is free: a slow chat send must not stall check-in jobs
+    // and the taps behind (#1716).
+    const replies: MessageRef[] = [];
+    let data: { recorded: boolean };
     try {
-      return {
-        ok: true,
-        data: await routineQueue(() =>
-          pressWakeButton(
-            {
-              ...routineDeps,
-              sendReply: deps.sendReply ?? (async () => undefined),
-              judge: jobRoutineDeps,
-            },
-            userId,
-            day.data,
-            at,
-          ),
+      data = await routineQueue(() =>
+        pressWakeButton(
+          {
+            ...routineDeps,
+            sendReply: async (_userId, message) => void replies.push(message),
+            judge: jobRoutineDeps,
+          },
+          userId,
+          day.data,
+          at,
         ),
-      };
+      );
     } catch {
       return fail(reply, 503, "schedule.publish_failed");
     }
+    // The check-in is saved whether or not the chat takes the answer.
+    for (const message of replies) {
+      await deps
+        .sendReply?.(userId, message)
+        .catch((err: unknown) => app.log.warn({ err }, "could not answer the wake button"));
+    }
+    return { ok: true, data };
   });
   /** Cancels a pending lowering from `commit`. */
   app.delete("/routines/level-changes/:routineId", async (req, reply) => {
