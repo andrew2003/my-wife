@@ -39,8 +39,8 @@ export interface EvidenceReadServiceOptions {
   model: EvidenceReadModel;
   /** Whether the user gave the `evidence` consent; throws when that cannot be told. */
   hasConsent: (userId: string) => Promise<boolean>;
-  /** Whether one more file of this fault type may go to the model (the daily token cap). */
-  mayRead?: (userId: string, faultType: EvidenceFaultType) => Promise<boolean>;
+  /** Whether one more file of the answered fault may go to the model (the daily token cap). */
+  mayRead?: (userId: string, faultType: EvidenceFaultType, faultId?: string) => Promise<boolean>;
   /** Counts the tokens of a reading towards the user's day. */
   recordUsage?: (userId: string, tokens: number) => Promise<void>;
   /** File-free diagnostics only. */
@@ -60,6 +60,7 @@ export class EvidenceReadService {
     file: Buffer,
     mimeType: string,
     faultType: EvidenceFaultType,
+    faultId?: string,
   ): Promise<EvidenceReadResult> {
     try {
       if (file.length === 0) throw new EvidenceReadError("empty_file");
@@ -67,7 +68,7 @@ export class EvidenceReadService {
         throw new EvidenceReadError("consent_unchecked");
       });
       if (!granted) throw new EvidenceReadError("consent_required");
-      if (this.o.mayRead && !(await this.o.mayRead(userId, faultType)))
+      if (this.o.mayRead && !(await this.o.mayRead(userId, faultType, faultId)))
         throw new EvidenceReadError("token_cap");
       let raw: unknown;
       let tokens = 0;

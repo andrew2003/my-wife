@@ -134,8 +134,13 @@ async function setup(
     draft: async () => (await post("/faults/f1/draft-answer")).data,
     challenge: async () => (await post("/wake/challenges")).data,
     photo: async (id: string) => post(`/wake/challenges/${id}/photo`, { imageBase64: JPEG }),
-    evidence: async () =>
-      post("/evidence/read", { faultType: "late_start", mimeType: "image/jpeg", fileBase64: JPEG }),
+    evidence: async (faultId: string | null = "f1") =>
+      post("/evidence/read", {
+        ...(faultId === null ? {} : { faultId }),
+        faultType: "late_start",
+        mimeType: "image/jpeg",
+        fileBase64: JPEG,
+      }),
     summaries: async () => {
       for (const text of ["one", "two", "three"])
         await conversations.append({ userId: "u1", role: "user", text, at: now });
@@ -230,9 +235,39 @@ describe("over the daily cap", () => {
     const faults = Array.from({ length: open }, (_, i) => fault(`f${i}`, "under_review"));
     const t = await setup({ readsOverCap, faults: async () => faults });
     await t.chat();
-    const results = await Promise.all(Array.from({ length: allowed + 2 }, () => t.evidence()));
+    const results = await Promise.all(
+      Array.from({ length: allowed + 2 * open }, (_, i) => t.evidence(`f${i % open}`)),
+    );
     expect(results.filter((r) => r.ok)).toHaveLength(allowed);
     expect(t.reading.calls).toHaveLength(allowed);
+  });
+
+  // Newest first, as `rules` lists them.
+  const TWO_OPEN = [fault("new"), fault("old", "under_review")];
+
+  it.each([
+    ["the older fault", "old", "new"],
+    ["the newest fault", "new", "old"],
+  ])("charges a read to %s being answered", async (_name, answered, other) => {
+    const t = await setup({ readsOverCap: 1, faults: async () => TWO_OPEN });
+    await t.chat();
+    expect((await t.evidence(answered)).ok).toBe(true);
+    // Its one read is used up, and the other fault still has its own.
+    expect((await t.evidence(answered)).error).toBe("token_cap");
+    expect((await t.evidence(other)).ok).toBe(true);
+    expect(t.reading.calls).toHaveLength(2);
+  });
+
+  it.each([
+    ["no fault id", null, [fault("f1")]],
+    ["the id of no fault of the user", "f9", [fault("f1")]],
+    ["the id of a final fault", "f1", [fault("f1", "final"), fault("f2")]],
+    ["the id of a fault of another type", "f1", [fault("f1", "recorded", "no_face"), fault("f2")]],
+  ])("makes no paid evidence read with %s", async (_name, faultId, faults) => {
+    const t = await setup({ faults: async () => faults });
+    await t.chat();
+    expect((await t.evidence(faultId)).error).toBe("token_cap");
+    expect(t.reading.calls).toHaveLength(0);
   });
 
   it("does not use up the reads of a fault while under the cap", async () => {

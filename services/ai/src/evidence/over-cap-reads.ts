@@ -28,14 +28,16 @@ export interface OverCapReadGateOptions {
 }
 
 /**
- * True when the model may be called for one more evidence file of this fault type. Under the cap
- * that is always so; over it only an open fault of that type with reads left allows it, and the
- * read is taken from that fault. Fails closed when the faults cannot be asked.
+ * True when the model may be called for one more evidence file of the fault being answered. Under
+ * the cap that is always so; over it that fault has to be an open fault of the user, of this type,
+ * with reads left, and the read is taken from it. Fails closed without a fault id or when the
+ * faults cannot be asked.
  */
 export function createEvidenceReadGate(o: OverCapReadGateOptions) {
   const used = new Map<string, number>();
-  return async (userId: string, faultType: string): Promise<boolean> => {
+  return async (userId: string, faultType: string, faultId?: string): Promise<boolean> => {
     if (!(await o.isOverCap(userId))) return true;
+    if (!faultId) return false;
     let faults;
     try {
       faults = await o.faults(userId);
@@ -46,15 +48,13 @@ export function createEvidenceReadGate(o: OverCapReadGateOptions) {
       );
       return false;
     }
+    const fault = faults.find((f) => f.id === faultId);
+    if (!fault || fault.type !== faultType || fault.status === "final") return false;
     // No await from here on, so parallel requests cannot take the same read twice.
-    for (const fault of faults) {
-      if (fault.type !== faultType || fault.status === "final") continue;
-      const key = `${userId}:${fault.id}`;
-      const taken = used.get(key) ?? 0;
-      if (taken >= o.limits.readsOverCapPerFault) continue;
-      used.set(key, taken + 1);
-      return true;
-    }
-    return false;
+    const key = `${userId}:${fault.id}`;
+    const taken = used.get(key) ?? 0;
+    if (taken >= o.limits.readsOverCapPerFault) return false;
+    used.set(key, taken + 1);
+    return true;
   };
 }
