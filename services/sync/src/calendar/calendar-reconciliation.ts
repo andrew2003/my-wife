@@ -107,6 +107,9 @@ export const comparedRow = (
   found: ProviderVerification,
 ): ProviderReconciliation => ({ ...rowFrom(provider, found, found), repaired: 0 });
 
+/** Brand names, not translatable; they fill the titles of the calendar action items. */
+const PROVIDER_NAMES: Record<CalendarProvider, string> = { google: "Google", apple: "Apple" };
+
 /**
  * The action items for a report (spec: a failure is never silent). A failed provider and
  * a provider still differing after the repair each give one item; the item exists only
@@ -121,10 +124,13 @@ export function actionItemsFor(report: ReconciliationReport): ActionItemReport[]
         ownerService: "sync",
         ref: `calendar:${row.provider}`,
         title: row.failed
-          ? { key: "sync.calendar.action.failed", params: { provider: row.provider } }
+          ? {
+              key: "sync.calendar.action.failed",
+              params: { provider: PROVIDER_NAMES[row.provider] },
+            }
           : {
               key: "sync.calendar.action.mismatch",
-              params: { provider: row.provider, count: row.remaining },
+              params: { provider: PROVIDER_NAMES[row.provider], count: row.remaining },
             },
         dueAt: null,
         link: "/schedule/calendar",
@@ -132,9 +138,6 @@ export function actionItemsFor(report: ReconciliationReport): ActionItemReport[]
     ];
   });
 }
-
-/** Brand names, not translatable; they fill the title of the not-connected item. */
-const PROVIDER_NAMES: Record<CalendarProvider, string> = { google: "Google", apple: "Apple" };
 
 export function notConnectedItem(provider: CalendarProvider): ActionItemReport {
   return {

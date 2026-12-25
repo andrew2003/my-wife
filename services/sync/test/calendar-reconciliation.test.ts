@@ -166,7 +166,7 @@ describe("never silent", () => {
       ref: "calendar:google",
     });
     expect(item.title.key).toBe("sync.calendar.action.mismatch");
-    expect(item.title.params).toMatchObject({ provider: "google", count: 2 });
+    expect(item.title.params).toMatchObject({ provider: "Google", count: 2 });
   });
 
   it("a failed provider creates an action item and the other is unaffected", async () => {
@@ -175,8 +175,18 @@ describe("never silent", () => {
     const items = c.actionItems("u1");
     expect(items.map((i) => i.ref)).toEqual(["calendar:apple"]);
     expect(items[0]!.title.key).toBe("sync.calendar.action.failed");
+    expect(items[0]!.title.params).toEqual({ provider: "Apple" });
     expect(c.reconciliation("u1")!.providers.apple).toMatchObject({ failed: true, inSync: false });
     expect(c.reconciliation("u1")!.inSync).toBe(false);
+  });
+
+  it("a calendar failure for Google names it as the brand", async () => {
+    const c = setup({ google: store(web(), { failReconcile: true }) }, ["google"]);
+    await c.syncNow("u1", undefined, T0);
+    expect(c.actionItems("u1")[0]!.title).toEqual({
+      key: "sync.calendar.action.failed",
+      params: { provider: "Google" },
+    });
   });
 
   it("a provider that cannot read its events is a failure, not a pass", async () => {
