@@ -17,7 +17,8 @@ export type CarryOverAnswer = (typeof CARRY_OVER_ANSWERS)[number];
 export const DEFAULT_ASK_EXPIRY_MS = 86_400_000;
 
 /**
- * A session stops holding back the carry this long after the task's local day ended (#1778).
+ * A session stops holding back the carry this long after the task's local day ended (#1778),
+ * or after an unanswered carry-over question expired (#1811).
  * Longer than the longest session plus a day's pauses at their defaults.
  * No settings key yet, so it is an injected option.
  */
@@ -159,6 +160,7 @@ async function endOpenSession(deps: PlanDeps, task: PlanTask, sessions?: Session
  * A running or paused session defers its task, so the session can still be finished (#1297), but
  * no longer than `maxSessionDeferMs` past the task's day, however often it is restarted (#1778).
  * A session still open then ends with the carry or the question.
+ * An expired question is deferred the same way, with the limit counted from its expiry (#1811).
  * Idempotent: a carried task sits on a later day, an asked task holds its open question.
  */
 export async function runDayEndJob(
@@ -181,16 +183,18 @@ export async function runDayEndJob(
       }
       const today = todayOf(now, settings.zone);
       if (task.day >= today) continue;
-      // True while less than `deferMs` has passed since the local midnight that ended the day.
-      const mayDefer = todayOf(new Date(now.getTime() - deferMs), settings.zone) <= task.day;
-      if (mayDefer && options.sessions?.activeForTask(task.userId, task.id)) continue;
+      const open = options.sessions?.activeForTask(task.userId, task.id);
       if (task.pendingAsk) {
-        if (Date.parse(task.pendingAsk.expiresAt) > now.getTime()) continue;
+        const expiredMs = now.getTime() - Date.parse(task.pendingAsk.expiresAt);
+        if (expiredMs < 0 || (open && expiredMs < deferMs)) continue;
         await carry(deps, task, false, today);
         await endOpenSession(deps, task, options.sessions);
         result.carried.push(task.id);
         continue;
       }
+      // True while less than `deferMs` has passed since the local midnight that ended the day.
+      const mayDefer = todayOf(new Date(now.getTime() - deferMs), settings.zone) <= task.day;
+      if (open && mayDefer) continue;
       // A task still running is stopped by the server (it returns to `planned`) only together
       // with the carry or the question, so a failed publish leaves it untouched.
       if (settings.rule === "ask" || task.carriedCount >= settings.maxTimes) {
