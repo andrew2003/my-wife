@@ -99,6 +99,18 @@ export interface EndSound {
   cancel(): void;
 }
 
+/**
+ * What a change of session or switch does to the end tone. The read that brings the break arrives
+ * just as the tone starts, so the break leaves it alone and it plays in full.
+ */
+export function endSoundAction(
+  session: { phase: "work" | "break" | "done"; pause: object | null } | null,
+  soundOn: boolean,
+): "schedule" | "keep" | "cancel" {
+  if (!soundOn || !session || session.pause || session.phase === "done") return "cancel";
+  return session.phase === "work" ? "schedule" : "keep";
+}
+
 function browserContext(): AudioContextLike | null {
   if (typeof window === "undefined") return null;
   const w = window as unknown as { AudioContext?: new () => AudioContextLike };

@@ -169,8 +169,10 @@ export function sessionClock(
 
 /** The server rounds the remaining time to whole seconds, so two reads can differ by this much. */
 const END_ROUNDING_MS = 1000;
-/** Wait before asking again when the server still reports a pause that should be over. */
-const PAUSE_REREAD_MS = 5000;
+/** Wait before asking again after a failed read, or while a pause that should be over goes on. */
+const REREAD_MS = 5000;
+/** Wait before asking again when the countdown is at zero and the server still has time left. */
+const END_REREAD_MS = 1000;
 
 function sameClock(a: SessionClock, b: SessionClock): boolean {
   if (a.pause || b.pause) {
@@ -202,8 +204,9 @@ export interface FollowOptions<S extends SessionClock> {
 }
 
 /**
- * Shows the clock of a session. Running, it counts down to the end; paused, the number stands still
- * and the session is read again when the pause ends on the server clock or the tab turns visible.
+ * Shows the clock of a session. Running, it counts down to the end and reads the session again
+ * there; paused, the number stands still and the session is read again when the pause ends on the
+ * server clock. Both also read when the tab turns visible.
  */
 export function followSessionClock<S extends SessionClock>(
   opts: FollowOptions<S>,
@@ -211,18 +214,29 @@ export function followSessionClock<S extends SessionClock>(
   const { session, onTick, visibility } = opts;
   const clock = opts.clock ?? systemClock;
   let stopped = false;
+  const delay = opts.delay ?? timeoutDelay;
+  let cancel = () => {};
   /** Reports a changed clock; otherwise returns the fresh read, if there is one. */
   const reread = async (): Promise<S | null> => {
     const fresh = await opts.read().catch(() => null);
     if (stopped || !fresh) return null;
-    if (sameClock(session, fresh)) return fresh;
+    // Reaching zero is a change even within the rounding of the end: the work phase is over.
+    const ranOut = session.remainingSeconds > 0 && fresh.remainingSeconds === 0 && !fresh.pause;
+    if (!ranOut && sameClock(session, fresh)) return fresh;
     stopped = true;
+    cancel();
     opts.onChange(fresh);
     return null;
   };
 
   const { pause } = session;
   if (!pause) {
+    /** Asks until the server says the work time is over, or shows another clock. */
+    const readAtEnd = () => {
+      void reread().then((fresh) => {
+        if (!stopped) cancel = delay(readAtEnd, fresh ? END_REREAD_MS : REREAD_MS);
+      });
+    };
     const countdown = createCountdown({
       endsAtMs: session.endsAtMs,
       serverOffsetMs: session.serverOffsetMs,
@@ -231,22 +245,23 @@ export function followSessionClock<S extends SessionClock>(
       visibility,
       resync: async () => (await reread())?.serverOffsetMs ?? null,
       onTick,
+      // A session followed from zero (the break itself) has no end left to wait for.
+      onEnd: session.remainingSeconds > 0 ? readAtEnd : undefined,
     });
     return {
       stop: () => {
         stopped = true;
+        cancel();
         countdown.stop();
       },
     };
   }
 
   onTick(session.remainingSeconds);
-  const delay = opts.delay ?? timeoutDelay;
-  let cancel = () => {};
   const wait = (ms: number) => {
     cancel = delay(() => {
       void reread().then(() => {
-        if (!stopped) wait(PAUSE_REREAD_MS);
+        if (!stopped) wait(REREAD_MS);
       });
     }, ms);
   };

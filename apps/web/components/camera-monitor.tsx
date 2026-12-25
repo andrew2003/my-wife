@@ -107,6 +107,8 @@ export function CameraMonitor(props: {
         video.current.srcObject = stream;
         await video.current.play();
       }
+      // A break may have taken the camera off the screen while the video was starting.
+      if (!mounted.current) return stopTracks();
       // Covered and ended cameras are detected from the start; the face model joins when loaded.
       const analyzer = createDeviceAnalyzer({
         readVariance: canvasVariance(),
@@ -137,13 +139,17 @@ export function CameraMonitor(props: {
         isPaused: () => paused.current,
         send: (() => {
           const sender = httpHeartbeatSender(createFrameGuardedFetch());
+          // An answer that arrives after the camera is gone says nothing about the screen.
+          const report = (ok: boolean) => {
+            if (mounted.current) onHeartbeat?.(ok);
+          };
           return async (body: string) => {
             try {
               const res = await sender(body);
-              onHeartbeat?.((res as Response | undefined)?.ok ?? false);
+              report((res as Response | undefined)?.ok ?? false);
               return res;
             } catch (error) {
-              onHeartbeat?.(false);
+              report(false);
               throw error;
             }
           };

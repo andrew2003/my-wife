@@ -22,7 +22,15 @@ import {
 import { createCameraMonitor, httpHeartbeatSender } from "../lib/camera-monitor";
 import { createFrameGuardedFetch } from "../lib/frame-guard";
 import { createCountdown, followSessionClock } from "../lib/countdown";
-import { cameraView, clockHalt, focusState, stateView } from "../lib/focus-screen";
+import {
+  cameraView,
+  cardNumbers,
+  clockHalt,
+  focusState,
+  stateView,
+  timerPicture,
+} from "../lib/focus-screen";
+import { endSoundAction } from "../lib/end-sound";
 
 const SID = "0190a0a0-0000-7000-8000-000000000001";
 const START = Date.parse("2026-11-28T08:00:00.000Z");
@@ -512,5 +520,127 @@ describe("signal rows while the analysis is held", () => {
       presence: "yes",
       tabOpen: "no",
     });
+  });
+});
+
+describe("the end of a pomodoro on an open screen", () => {
+  const END = SESSION.endsAtMs;
+  /** What the server answers from the planned end on. */
+  const BREAK: FocusSession = { ...SESSION, phase: "break", remainingSeconds: 0 };
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const follow = (session: FocusSession, answers: (FocusSession | null)[]) => {
+    const t = fakeTime(END - 2000);
+    const changes: FocusSession[] = [];
+    const read = vi.fn(async () => (answers.length > 1 ? answers.shift()! : answers[0]!));
+    const followed = followSessionClock({
+      session,
+      read,
+      onChange: (s) => changes.push(s),
+      onTick: () => {},
+      ...t,
+    });
+    return { t, changes, read, followed };
+  };
+
+  it("reads at zero and reports the break although its end is within 1 s", async () => {
+    const { t, changes, read } = follow(SESSION, [BREAK]);
+    t.advance(1000);
+    expect(read).not.toHaveBeenCalled();
+    t.advance(1000);
+    await flush();
+    expect(changes).toEqual([BREAK]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(t.timerMs()).toBeNull();
+  });
+  it("asks again after a second while the server still has time left", async () => {
+    const almost = { ...SESSION, remainingSeconds: 1, endsAtMs: END + 500 };
+    const { t, changes } = follow(SESSION, [almost, BREAK]);
+    t.advance(2000);
+    await flush();
+    expect(changes).toEqual([]);
+    expect(t.timerMs()).toBe(1000);
+    await t.fire();
+    expect(changes).toEqual([BREAK]);
+  });
+  it("asks again five seconds after a failed read, until the server answers", async () => {
+    const { t, changes, read } = follow(SESSION, [null, null, BREAK]);
+    t.advance(2000);
+    await flush();
+    expect(t.timerMs()).toBe(5000);
+    await t.fire();
+    expect(t.timerMs()).toBe(5000);
+    await t.fire();
+    expect(changes).toEqual([BREAK]);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(t.timerMs()).toBeNull();
+  });
+  it("stops asking once stopped during the wait", async () => {
+    const { t, changes, followed } = follow(SESSION, [null, BREAK]);
+    t.advance(2000);
+    await flush();
+    followed.stop();
+    expect(t.timerMs()).toBeNull();
+    expect(changes).toEqual([]);
+  });
+  it("reads nothing for a session followed from zero", async () => {
+    const { t, read } = follow({ ...BREAK, endsAtMs: END - 2000 }, [BREAK]);
+    t.advance(60_000);
+    await flush();
+    expect(read).not.toHaveBeenCalled();
+    expect(t.timerMs()).toBeNull();
+  });
+  it("reports one change when the tab turns visible at the same moment", async () => {
+    const { t, changes } = follow(SESSION, [BREAK]);
+    t.advance(2000);
+    t.show();
+    await flush();
+    expect(changes).toEqual([BREAK]);
+  });
+});
+
+describe("the break picture", () => {
+  const onBreak: FocusSession = { ...SESSION, phase: "break", remainingSeconds: 0 };
+
+  it("stands at the full next pomodoro with a full ring and the finished part on the bar", () => {
+    // the session ran 25 minutes; the setting of the next one is 30
+    expect(timerPicture(onBreak, 0, 30)).toEqual({ clockSeconds: 1800, fraction: 1, percent: 33 });
+  });
+  it("follows the clock while working and shows the full length without a running session", () => {
+    expect(timerPicture(SESSION, 750, 30)).toEqual({
+      clockSeconds: 750,
+      fraction: 0.5,
+      percent: 17,
+    });
+    expect(timerPicture(null, 0, 30)).toEqual({ clockSeconds: 1800, fraction: 1, percent: 0 });
+    expect(timerPicture({ ...SESSION, phase: "done", unworkedSeconds: 0 }, 0, 30)).toEqual({
+      clockSeconds: 1800,
+      fraction: 1,
+      percent: 33,
+    });
+  });
+  it.each([
+    [1, 3, "2 / 3"],
+    [2, 3, "3 / 3"],
+    [3, 3, "3 / 3"],
+    [1, 1, "1 / 1"],
+  ])("names the next pomodoro after %i of %i", (pomodoroIndex, pomodoroCount, text) => {
+    const session = { ...onBreak, pomodoroIndex, pomodoroCount };
+    expect(cardNumbers("break", session, null, null).pomodoroText).toBe(text);
+    expect(cardNumbers("away", session, null, null).pomodoroText).toBe(text);
+  });
+});
+
+describe("end sound on a session change", () => {
+  const onBreak: FocusSession = { ...SESSION, phase: "break", remainingSeconds: 0 };
+  it.each([
+    ["schedules while working", SESSION, true, "schedule"],
+    ["lets the tone play on into the break", onBreak, true, "keep"],
+    ["cancels on a pause", { ...SESSION, pause: { endsAtMs: START } }, true, "cancel"],
+    ["cancels on an early stop", { ...SESSION, phase: "done" as const }, true, "cancel"],
+    ["cancels without a session", null, true, "cancel"],
+    ["cancels with the switch off", SESSION, false, "cancel"],
+    ["cancels with the switch off in the break", onBreak, false, "cancel"],
+  ])("%s", (_name, session, on, action) => {
+    expect(endSoundAction(session, on)).toBe(action);
   });
 });

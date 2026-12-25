@@ -37,6 +37,8 @@
   flex: 1;
   min-width: 0;
   margin: 0;
+  /* The inherited `anywhere` would break words at 390 px. */
+  overflow-wrap: normal;
   font-family: var(--mw-font-title);
   font-size: 22px;
   font-weight: 600;
@@ -66,6 +68,11 @@
 .focus-state-success {
   background: var(--mw-color-ok-bg);
   color: var(--mw-color-ok-ink);
+}
+/* Break and pause: the canvas gold, translucent in dark mode unlike the shared gold tokens. */
+.focus-state-warning {
+  background: light-dark(var(--mw-gold-bg), rgb(217 181 110 / 0.14));
+  color: light-dark(var(--mw-gold-ink), rgb(232 203 142));
 }
 .focus-state-danger {
   background: var(--mw-late-bg);

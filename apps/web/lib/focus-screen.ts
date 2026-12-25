@@ -16,6 +16,8 @@ import { localDayAndTime } from "./dashboard";
 import {
   findRunningSession,
   loadFocusSession,
+  ringFraction,
+  sessionPercent,
   toFocusSession,
   type FocusSession,
 } from "./focus-session";
@@ -443,10 +445,36 @@ export function cardNumbers(
     return { pomodoroText: "–", distractions: null, faultPoints: null };
   }
   const place = session ?? block ?? { pomodoroIndex: 1, pomodoroCount: 1 };
+  // A break already names the pomodoro that comes next.
+  const index =
+    session?.phase === "break"
+      ? Math.min(place.pomodoroIndex + 1, place.pomodoroCount)
+      : place.pomodoroIndex;
   return {
-    pomodoroText: `${place.pomodoroIndex} / ${place.pomodoroCount}`,
+    pomodoroText: `${index} / ${place.pomodoroCount}`,
     distractions: summary?.distractions ?? 0,
     faultPoints: summary?.faultPoints ?? 0,
+  };
+}
+
+/**
+ * The clock, the ring and the Pomodoro bar. In a break the clock stands at the full length of the
+ * next pomodoro (`schedule.pomodoro_work_minutes`), and the bar keeps the finished part.
+ */
+export function timerPicture(
+  session: FocusSession | null,
+  remainingSeconds: number,
+  workMinutes: number,
+): { clockSeconds: number; fraction: number; percent: number } {
+  const full = { clockSeconds: workMinutes * 60, fraction: 1 };
+  if (!session) return { ...full, percent: 0 };
+  if (session.phase === "break") return { ...full, percent: sessionPercent(session, 0) };
+  const percent = sessionPercent(session, remainingSeconds);
+  if (session.phase === "done") return { ...full, percent };
+  return {
+    clockSeconds: remainingSeconds,
+    fraction: ringFraction(remainingSeconds, session.durationMinutes),
+    percent,
   };
 }
 
