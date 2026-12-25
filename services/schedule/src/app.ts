@@ -85,6 +85,7 @@ import {
 import {
   createMemoryRoutineDefStore,
   ensureRoutineDefs,
+  readingStoredWakeMethod,
   seedRoutineDefs,
   isDeleted,
   orderRoutines,
@@ -319,7 +320,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     nats: deps.nats,
   });
   const now = deps.now ?? (() => new Date());
-  const routineDefs = deps.routineDefStore ?? createMemoryRoutineDefStore();
+  const routineDefs = readingStoredWakeMethod(
+    deps.routineDefStore ?? createMemoryRoutineDefStore(),
+  );
   const routineStore = deps.routineStore ?? createMemoryRoutineStore();
   const baseSettings = deps.readSettings ?? defaultReader;
   /**
