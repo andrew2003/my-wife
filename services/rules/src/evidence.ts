@@ -253,6 +253,8 @@ export type ExtractedEvidence = {
 /** Whose file it is and what it should prove; the reader needs both to read it. */
 export type EvidenceContext = {
   userId: string;
+  /** The fault being answered; `ai` charges reads over the daily token cap to it. */
+  faultId: string;
   faultType: FaultType;
   /** Aborted when the time for reading is over; the answer of the read is then not used. */
   signal?: AbortSignal;
@@ -604,13 +606,18 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         if (input.files.length > 0 && !deps.sealKey) {
           return { ok: false, error: "rules.evidence_storage_unavailable" };
         }
-        const context = { userId, faultType: fault.type, signal: deadline.signal };
+        const context = { userId, faultId, faultType: fault.type, signal: deadline.signal };
         checked = await Promise.all(input.files.map((f) => readFile(f, context, chosen)));
       } finally {
         deadline.stop();
       }
       const prepared: Omit<EvidenceRecord, "sealed" | "userId" | "faultId" | "uploadedAt">[] = [];
       const clear: Buffer[] = [];
+      // Over the daily token cap only some files are read; the cap is then the reason to tell,
+      // whatever the files that were read gave.
+      if (checked.some((c) => !c.ok && c.error === "rules.evidence_token_cap")) {
+        return { ok: false, error: "rules.evidence_token_cap" };
+      }
       for (const [i, result] of checked.entries()) {
         if (!result.ok) return { ok: false, error: result.error };
         prepared.push({ id: newId(), ...result.facts });

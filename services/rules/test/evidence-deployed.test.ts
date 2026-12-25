@@ -89,6 +89,7 @@ describe("evidence reading in the deployed service", () => {
     expect(call!.url).toBe("http://ai:4007/evidence/read");
     expect((call!.init!.headers as Record<string, string>)["x-user-id"]).toBe(USER);
     expect(JSON.parse(String(call!.init!.body))).toEqual({
+      faultId: expect.any(String),
       faultType: "camera_off",
       mimeType: "image/png",
       fileBase64: PNG.toString("base64"),

@@ -90,6 +90,7 @@ export function createAiEvidenceReader(opts: {
           method: "POST",
           headers: { "x-user-id": context.userId, "content-type": "application/json" },
           body: JSON.stringify({
+            faultId: context.faultId,
             faultType: context.faultType,
             mimeType: file.mimeType,
             fileBase64: file.bytes.toString("base64"),
