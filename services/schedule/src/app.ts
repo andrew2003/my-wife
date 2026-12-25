@@ -33,7 +33,7 @@ import { answerCarryOver, runDayEndJob, todayOf } from "./carry-over";
 import { deriveDayOutcome } from "./day-outcome";
 import { LunarRangeError } from "./lunar";
 import { lunarOccurrences, materializeWeekRecurrences, type StoredRecurrence } from "./recurrence";
-import { resolvePomodoroSettings } from "./pomodoro";
+import { DEFAULT_SESSION_MAX_MINUTES, resolvePomodoroSettings } from "./pomodoro";
 import { createServiceApp, type ServiceDeps } from "@my-wife/service-kit";
 import {
   approveWeek,
@@ -56,7 +56,6 @@ import {
 } from "./week-plan";
 import { createMemoryLeaveStore, requestLeave, type LeaveStore } from "./leave";
 import {
-  DEFAULT_SESSION_MAX_MINUTES,
   createMemorySessionStore,
   finishEarly,
   runSessionJob,
@@ -494,7 +493,15 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       });
     let res;
     try {
-      res = await answerCarryOver(plan, userId, taskId.data, questionId.data, b.value, read);
+      res = await answerCarryOver(
+        plan,
+        userId,
+        taskId.data,
+        questionId.data,
+        b.value,
+        read,
+        sessionDeps.sessions,
+      );
     } catch (err) {
       if (unreadable) return fail(reply, 503, "schedule.settings_unavailable");
       throw err;
@@ -851,6 +858,7 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     sessionsOf: (u: string, taskId: string) =>
       sessionDeps.sessions.all().filter((s) => s.userId === u && s.taskId === taskId),
     leaves: (u: string) => leaveDeps.leaves.all(u),
+    sessionMaxMinutes: deps.sessionMaxMinutes,
     routineStore,
     wakeStore: wakeDeps.store,
     ...(deps.outages ? { outages: deps.outages } : {}),
@@ -1126,12 +1134,12 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (!userId) return fail(reply, 401, "schedule.unauthenticated");
     const parsed = parseStartSession(req.body);
     if (!parsed) return fail(reply, 400, "schedule.invalid_request");
-    const pomodoro = resolvePomodoroSettings(await readSettings(userId));
     const maxMinutes = deps.sessionMaxMinutes ?? DEFAULT_SESSION_MAX_MINUTES;
+    // The user's own pomodoro length is cut to the limit, so starting never fails on it.
+    const pomodoro = resolvePomodoroSettings(await readSettings(userId), maxMinutes);
     if ((parsed.durationMinutes ?? 0) > maxMinutes)
       return fail(reply, 400, "schedule.invalid_request");
-    // The user's own pomodoro length is cut to the limit, so starting never fails on it.
-    const minutes = parsed.durationMinutes ?? Math.min(pomodoro.workMinutes, maxMinutes);
+    const minutes = parsed.durationMinutes ?? pomodoro.workMinutes;
     const res = await startSession(sessionDeps, userId, parsed.taskId, minutes, pomodoro);
     if (res.ok) return { ok: true, data: { session: viewSession(res.session, now()) } };
     if (res.error === "not_in_plan") return fail(reply, 404, "schedule.task_not_in_plan");

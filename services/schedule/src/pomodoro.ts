@@ -15,6 +15,12 @@ export interface BreakPlan {
   minutes: number;
 }
 
+/** Longest session a start may ask for; no settings key yet, so it is an injected option. */
+export const DEFAULT_SESSION_MAX_MINUTES = 240;
+
+/** Technical ceiling of a break or pause: a day. Far longer ones overflow a date (#1789). */
+export const MAX_BREAK_MINUTES = 1440;
+
 /** Pure: the break that follows the `completedCount`-th completed pomodoro (1-based). */
 export function planBreak(
   completedCount: number,
@@ -38,16 +44,22 @@ const KEYS = {
   longEvery: "schedule.pomodoro_long_break_every",
 } as const;
 
-/** Reads each value from the answers; invalid or missing values fall back to the registry default. */
-export function resolvePomodoroSettings(answers: Record<string, unknown>): PomodoroSettings {
+/**
+ * Reads each value from the answers; invalid or missing values fall back to the registry default.
+ * Lengths are cut to what a session can hold, so the pomodoro count matches the real length.
+ */
+export function resolvePomodoroSettings(
+  answers: Record<string, unknown>,
+  maxWorkMinutes = DEFAULT_SESSION_MAX_MINUTES,
+): PomodoroSettings {
   const pick = (key: (typeof KEYS)[keyof typeof KEYS]): number => {
     const v = answers[key];
     return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : SETTINGS[key].default;
   };
   return {
-    workMinutes: pick(KEYS.workMinutes),
-    shortMinutes: pick(KEYS.shortMinutes),
-    longMinutes: pick(KEYS.longMinutes),
+    workMinutes: Math.min(pick(KEYS.workMinutes), maxWorkMinutes),
+    shortMinutes: Math.min(pick(KEYS.shortMinutes), MAX_BREAK_MINUTES),
+    longMinutes: Math.min(pick(KEYS.longMinutes), MAX_BREAK_MINUTES),
     longEvery: pick(KEYS.longEvery),
   };
 }

@@ -81,6 +81,8 @@ export function deriveBlockState(i: StateInput): { state: BlockState; minutesLat
 export interface DayBlocksDeps {
   tasksOn(userId: string, day: string): PlanTask[];
   sessionsOf(userId: string, taskId: string): WorkSession[];
+  /** Longest work session; the pomodoro count uses the length a session really gets. */
+  sessionMaxMinutes?: number;
   leaves(userId: string): LeaveRecord[];
   routineStore: RoutineStore;
   wakeStore: WakeStore;
@@ -342,7 +344,10 @@ export function buildDayBlocks(
       task && index !== null
         ? Math.max(
             index,
-            pomodoroCount(task.estimatedMinutes, resolvePomodoroSettings(raw).workMinutes),
+            pomodoroCount(
+              task.estimatedMinutes,
+              resolvePomodoroSettings(raw, deps.sessionMaxMinutes).workMinutes,
+            ),
           )
         : null;
     return {
