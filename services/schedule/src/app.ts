@@ -553,6 +553,15 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     return { ok: true, data: { checkIns } };
   });
 
+  /** One task of any day, for a screen that knows only its id (ADR 0161). */
+  app.get("/tasks/:id", async (req, reply) => {
+    const userId = userOf(req.headers);
+    if (!userId) return fail(reply, 401, "schedule.unauthenticated");
+    const task = plan.store.getTask(userId, (req.params as { id: string }).id);
+    if (!task) return fail(reply, 404, "schedule.task_not_in_plan");
+    return { ok: true, data: { task: taskView(task) } };
+  });
+
   const subtaskView = ({ userId: _userId, ...s }: PlanSubtask) => s;
 
   app.post("/tasks/subtasks", async (req, reply) => {
