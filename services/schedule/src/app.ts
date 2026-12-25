@@ -29,7 +29,7 @@ import {
   DayOffRequestSchema,
 } from "@my-wife/contracts";
 import { lateTaskItems } from "./action-items";
-import { answerCarryOver, runDayEndJob, todayOf } from "./carry-over";
+import { answerCarryOver, applyCarryOverReply, runDayEndJob, todayOf } from "./carry-over";
 import { deriveDayOutcome } from "./day-outcome";
 import { LunarRangeError } from "./lunar";
 import { lunarOccurrences, materializeWeekRecurrences, type StoredRecurrence } from "./recurrence";
@@ -263,7 +263,7 @@ declare module "fastify" {
     runSleepJob: (now: Date) => Promise<{ checked: number; failed: string[] }>;
     /** Sends the meal reminders whose window opened; the caller passes `now`. */
     runRoutineJob: (now: Date) => Promise<{ checked: number; failed: string[] }>;
-    /** Consumer of `notify.reply_received` (check-in buttons); wired by main.ts and dev runner. */
+    /** Consumer of `notify.reply_received` (check-in and carry-over buttons); wired by main.ts and dev runner. */
     onReplyReceived: (event: EventEnvelope) => Promise<void>;
     /** Proposes lower routine levels after stable streaks; the caller passes `now`. */
     runTaperingReview: (
@@ -1382,7 +1382,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     const { userId } = event;
     const { sourceService, kind, questionId } = (event as EventEnvelope<"notify.reply_received">)
       .payload;
-    if (!userId || sourceService !== "schedule" || kind !== "routine_checkin") return;
+    if (!userId || sourceService !== "schedule") return;
+    if (kind === "carry_over") return onCarryOverReply(userId, event);
+    if (kind !== "routine_checkin") return;
     // A quick reason of the late-night reminder: kept on the night, with no answer back.
     if (isLateNightQuestionId(questionId)) {
       const { value } = (event as EventEnvelope<"notify.reply_received">).payload;
@@ -1409,6 +1411,23 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
       .sendCheckinReply?.(userId, reply.id, reply.message)
       .catch((err: unknown) => app.log.warn({ err }, "could not answer a check-in button"));
   });
+  /** In the day-end queue, so the job cannot apply the question while the answer does. */
+  const onCarryOverReply = async (userId: string, event: EventEnvelope) => {
+    const reply = (event as EventEnvelope<"notify.reply_received">).payload;
+    const task = await dayEndQueue(() =>
+      applyCarryOverReply({ ...plan, now }, userId, reply, readJobSettings, {
+        maxSessionDeferMs: deps.carryOverMaxSessionDeferMs,
+        sessions: sessionDeps.sessions,
+      }),
+    );
+    const message: MessageRef = task
+      ? { key: "schedule.carry_over.answer.applied", params: { title: task.title } }
+      : { key: "schedule.carry_over.answer.not_applied", params: {} };
+    // One id per question: a redelivered answer is not reported a second time.
+    void deps
+      .sendCheckinReply?.(userId, `carry-reply-${reply.questionId}`, message)
+      .catch((err: unknown) => app.log.warn({ err }, "could not answer a carry-over reply"));
+  };
   app.post("/jobs/routines", async () => ({ ok: true, data: await runRoutines(now()) }));
   /** The button check-in of a routine; the server time is the hard fact. */
   app.post("/routines/checkins", async (req, reply) => {
