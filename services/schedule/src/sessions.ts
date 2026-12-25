@@ -36,6 +36,8 @@ export interface WorkSession {
   pomodoroCount?: number;
   /** Why the user stopped early (Q-0029); unset on a natural end and on a stop with no reason. */
   stopReason?: ReasonKind;
+  /** UTC ISO time the user stopped the session during its break; that break is gone (#1793). */
+  breakLeftAt?: string;
   /** User pauses of the work clock, oldest first. */
   pauses?: SessionPause[];
 }
@@ -139,10 +141,10 @@ export function viewSession(s: WorkSession, now: Date): SessionView {
   const breakEndMs = breakStartMs + s.pomodoroBreak.minutes * MINUTE_MS;
   const reached = clockMs >= breakStartMs;
   const stoppedEarly = s.endedAt !== null && !completedNaturally(s);
-  const hasBreak = reached && !stoppedEarly;
+  const hasBreak = reached && !stoppedEarly && !s.breakLeftAt;
   const onBreak = hasBreak && now.getTime() < breakEndMs;
   return {
-    phase: onBreak ? "break" : hasBreak || stoppedEarly ? "done" : "work",
+    phase: onBreak ? "break" : reached || stoppedEarly ? "done" : "work",
     monitoringPaused: onBreak || pause !== undefined,
     pause: pause ? { startedAt: pause.startedAt, endsAt: pause.endsAt } : null,
     break: hasBreak
@@ -253,7 +255,10 @@ async function announceEnd(deps: SessionDeps, s: WorkSession): Promise<boolean> 
   }
 }
 
-/** The user stops early; the end is the server time, not a client-supplied one. */
+/**
+ * The user stops early, or leaves the break that follows a completed pomodoro. The end is the
+ * server time, not a client-supplied one.
+ */
 export async function stopSession(
   deps: SessionDeps,
   userId: string,
@@ -262,8 +267,13 @@ export async function stopSession(
 ): Promise<{ ok: true; session: WorkSession } | { ok: false; error: "not_found" }> {
   const s = deps.sessions.get(userId, id);
   if (!s) return { ok: false, error: "not_found" };
+  const now = deps.plan.now();
+  if (viewSession(s, now).phase === "break") {
+    s.breakLeftAt = now.toISOString();
+    if (reason) s.stopReason = reason;
+  }
   if (s.endedAt === null) {
-    const nowMs = deps.plan.now().getTime();
+    const nowMs = now.getTime();
     const pause = runningPause(s, nowMs);
     if (pause) pause.endedAt = new Date(nowMs).toISOString();
     s.endedAt = new Date(Math.min(nowMs, plannedEndMs(s, nowMs))).toISOString();
