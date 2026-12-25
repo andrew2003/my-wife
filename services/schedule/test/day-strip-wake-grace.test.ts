@@ -150,6 +150,25 @@ describe("day strip and week strip: wake morning with nothing sent", () => {
   });
 });
 
+describe("day strip and week strip: wake check-in with nothing sent", () => {
+  it.each([
+    ["commit with the button method", "commit", "button"],
+    ["track", "track", "photo_challenge"],
+  ])("agree on a check-in two hours late: %s", async (_n, level, method) => {
+    const t = await setup({
+      "routine.wake.level": level,
+      "routine.commit.wake": { method, grace_minutes: 30 },
+    });
+    await t.row("06:00", "06:15");
+    t.setNow(120);
+    expect((await t.post("/routines/checkins", { routineId: "wake" })).statusCode).toBe(200);
+    expect(await t.weekMark()).toBe("none");
+    const d = await t.day();
+    expect(d.block).toMatchObject({ state: "done", minutesLate: null });
+    expect(d.outcome).toBe("all_done");
+  });
+});
+
 describe("day strip: meal block", () => {
   const meal = {
     "routine.breakfast.level": "commit",

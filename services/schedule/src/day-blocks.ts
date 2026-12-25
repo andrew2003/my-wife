@@ -154,7 +154,10 @@ function matchRoutine(
 ): RoutineMatch | null {
   const store = deps.routineStore;
   const plan = planRoutineBlocks(raw, date, []);
-  const rs = buildStarterRoutines(raw);
+  // A routine at `off` is not in the schedule (spec 22 section 1), so no block stands for it.
+  const rs = buildStarterRoutines(raw).filter(
+    (r) => effectiveLevel(store, userId, r, at) !== "off",
+  );
   const start = toMinutes(row.start);
   const end = toMinutes(row.end);
   const isMeal = (r: (typeof rs)[number]) => r.kind !== "wake" && r.kind !== "sleep";
@@ -179,7 +182,6 @@ function matchRoutine(
     );
   if (!found) return own[0]?.match ?? null;
   const level = effectiveLevel(store, userId, found, at);
-  if (level === "off") return null;
   const placed = plan.blocks.find((x) => x.id === found.id);
   let reminderMinutes: number | null = null;
   if (found.kind === "wake") reminderMinutes = toMinutes(wakeTimeOf(raw, date));
@@ -298,7 +300,7 @@ export function buildDayBlocks(
       }
       const confirms = routine.checkinKind === "wake_photo" || routine.checkinKind === "button";
       // A wake-up nothing was sent for asked nothing, as the routine week reads it.
-      const unasked = isWake && !challenge && !ask && checkinMs === null;
+      const unasked = isWake && !challenge && !ask;
       let state: BlockState;
       let minutesLate: number | null = null;
       if (checkinMs !== null) {

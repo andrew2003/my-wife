@@ -141,4 +141,26 @@ describe("day strip: block of a routine the user added", () => {
     await t.row("Breakfast", "06:30", "08:00");
     expect((await t.day()).blocks[0]).toMatchObject({ routine: { routineId: "breakfast" } });
   });
+
+  it.each([
+    ["overlapping meal", "lunch", "12:00", "11:30", "12:30"],
+    ["meal window starting with the block", "lunch", "11:45", "11:30", "12:30"],
+    ["wake-up starting with the block", "wake", "06:15", "06:00", "06:30"],
+    ["bedtime starting with the block", "sleep", "23:15", "23:00", "23:30"],
+  ])("ignores a starter routine at off: %s", async (_n, starter, time, start, end) => {
+    const t = await setup({
+      [`routine.${starter}.level`]: "off",
+      "routine.meal.lunch_window": { from: "11:30", to: "13:00", durationMinutes: 30 },
+      "routine.wake.time": "06:00",
+      "routine.sleep.start": "23:00",
+    });
+    const id = await t.routine("Walk", time);
+    await t.row("Health", start, end);
+    t.setNow(time);
+    await t.checkIn(id);
+    t.setNow("23:45");
+    const d = await t.day();
+    expect(d.blocks[0]).toMatchObject({ state: "done", routine: { routineId: id } });
+    expect(d.outcome).toBe("all_done");
+  });
 });
