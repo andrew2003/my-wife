@@ -10,6 +10,7 @@ import {
 } from "../lib/countdown";
 import { loadEndSoundSettings, createEndSound, type EndSound } from "../lib/end-sound";
 import {
+  cardNumbers,
   clockHalt,
   finishEarlyTask,
   focusState,
@@ -308,9 +309,6 @@ export function FocusSessionScreen(props: {
   held.current = frozenRemaining(held.current, away, remaining);
   const clockRemaining = held.current ?? remaining;
   const shownRemaining = session && !ended ? clockRemaining : workMinutes * 60;
-  const idleBlock = block ?? { pomodoroIndex: 1, pomodoroCount: 1 };
-  const index = session?.pomodoroIndex ?? idleBlock.pomodoroIndex;
-  const count = session?.pomodoroCount ?? idleBlock.pomodoroCount;
   const cameraOn = settings !== null && usesCamera(settings.supervision, monitored);
   const camLive = running && camera.running;
   const rows = signalRows({
@@ -341,9 +339,7 @@ export function FocusSessionScreen(props: {
       fraction={session && !ended ? ringFraction(clockRemaining, workMinutes) : 1}
       workMinutes={workMinutes}
       pomodoroPercent={session ? sessionPercent(session, clockRemaining) : 0}
-      pomodoroText={`${index} / ${count}`}
-      distractions={summary?.distractions ?? 0}
-      faultPoints={summary?.faultPoints ?? 0}
+      {...cardNumbers(state, session, block, summary)}
       summaryFailed={summaryFailed}
       log={summary?.log ?? []}
       urgent={

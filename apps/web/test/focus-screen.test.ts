@@ -13,6 +13,7 @@ import en from "../locales/en.json";
 import vi_ from "../locales/vi.json";
 import {
   cameraView,
+  cardNumbers,
   clockHalt,
   finishEarlyTask,
   focusState,
@@ -813,6 +814,38 @@ describe("Pomodoro bar of a session", () => {
     const session = await read({ phase: "work", remainingSeconds: 20 * 60 }, 5);
     expect(sessionPercent(session, 20 * 60)).toBe(10);
     expect(sessionPercent(session, 10 * 60)).toBe(30);
+  });
+});
+
+describe("numbers of the left card", () => {
+  const picked = { pomodoroIndex: 2, pomodoroCount: 3 };
+  const counted = { distractions: 4, faultPoints: 5 };
+  const unknown = { pomodoroText: "–", distractions: null, faultPoints: null };
+
+  it("shows none for an ended card whose session cannot be read", () => {
+    expect(cardNumbers("ended", null, picked, null)).toEqual(unknown);
+  });
+  it("keeps the block's place and zeros before a start", () => {
+    expect(cardNumbers("idle", null, picked, null)).toEqual({
+      pomodoroText: "2 / 3",
+      distractions: 0,
+      faultPoints: 0,
+    });
+    expect(cardNumbers("idle", null, null, null).pomodoroText).toBe("1 / 1");
+  });
+  it("reads a session that was read, ended or not", () => {
+    for (const state of ["focusing", "ended"] as const) {
+      expect(cardNumbers(state, SESSION, picked, counted)).toEqual({
+        pomodoroText: "1 / 3",
+        ...counted,
+      });
+    }
+  });
+  it("draws the dash in the row and both tiles, with no new alert", () => {
+    const html = render({ state: "ended", startAllowed: false, ...unknown });
+    expect(html).toContain("<strong>–</strong>");
+    expect(html.match(/<span class="focus-tile-value">–<\/span>/g)).toHaveLength(2);
+    expect(html).not.toContain(en["focus.summary_unavailable"]);
   });
 });
 

@@ -393,6 +393,27 @@ export async function loadFocusTarget(
   return found.status === "ready" ? { ...found, session } : found;
 }
 
+/**
+ * Pomodoro n / m and the two tiles. Null and "–" mean unknown: an ended card whose session cannot
+ * be read has no number to show, while a block that has not started has simply counted nothing.
+ */
+export function cardNumbers(
+  state: FocusState,
+  session: FocusSession | null,
+  block: Pick<FocusBlock, "pomodoroIndex" | "pomodoroCount"> | null,
+  summary: { distractions: number; faultPoints: number } | null,
+): { pomodoroText: string; distractions: number | null; faultPoints: number | null } {
+  if (state === "ended" && !session) {
+    return { pomodoroText: "–", distractions: null, faultPoints: null };
+  }
+  const place = session ?? block ?? { pomodoroIndex: 1, pomodoroCount: 1 };
+  return {
+    pomodoroText: `${place.pomodoroIndex} / ${place.pomodoroCount}`,
+    distractions: summary?.distractions ?? 0,
+    faultPoints: summary?.faultPoints ?? 0,
+  };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Summary and log
 // ---------------------------------------------------------------------------------------------
