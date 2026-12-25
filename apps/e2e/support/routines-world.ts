@@ -143,7 +143,7 @@ export async function startRoutinesWorld(opts: {
     heldMessages: held,
     telegramBots: botsOf("telegram"),
     // No interaction route is driven here: the parts above are all a question needs.
-    discordBots: botsOf("discord") as DiscordBotService,
+    discordBots: botsOf("discord") as unknown as DiscordBotService,
     now,
     userLocale: async () => "en",
     dispatchSettings: {
