@@ -1,5 +1,6 @@
 /** The plain message of a routine that asks for no check-in (spec 22 section 1). */
 import type { EventEnvelope } from "@my-wife/contracts";
+import { followMoveDuringSend } from "./routine-moved";
 import type { RoutineDeps } from "./routines";
 
 export interface RoutineMessage {
@@ -12,6 +13,8 @@ export interface RoutineMessage {
   startMs?: number;
   /** At `remind`: the message is remembered, so that a later time gets its own. */
   belowCommit: boolean;
+  /** The settings the message was built from. */
+  raw: Record<string, unknown>;
   payload: EventEnvelope<"routine.reminder_due">["payload"];
 }
 
@@ -51,4 +54,5 @@ export async function sendRoutineMessage(
     messageOnly: true,
     ...(startMs === undefined ? {} : { startMs }),
   });
+  await followMoveDuringSend(deps, userId, message.raw, routineId, date);
 }

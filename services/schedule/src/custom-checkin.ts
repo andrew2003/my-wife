@@ -82,6 +82,7 @@ export async function runCustomCheckinsForUser(
         await remindCustom(deps, userId, def.id, date, dueMs, params, {
           level,
           graceMinutes: c.graceMinutes,
+          raw,
         });
         continue;
       }
@@ -107,7 +108,11 @@ async function remindCustom(
   date: string,
   dueMs: number,
   params: Record<string, string>,
-  { level, graceMinutes }: { level: RoutineLevel; graceMinutes: number },
+  {
+    level,
+    graceMinutes,
+    raw,
+  }: { level: RoutineLevel; graceMinutes: number; raw: Record<string, unknown> },
 ): Promise<void> {
   await sendRoutineMessage(deps, userId, {
     routineId,
@@ -115,6 +120,7 @@ async function remindCustom(
     dueMs,
     graceMinutes,
     belowCommit: level !== "commit",
+    raw,
     payload: {
       routine: "custom",
       dueAt: new Date(dueMs).toISOString(),

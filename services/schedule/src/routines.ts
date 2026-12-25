@@ -417,6 +417,7 @@ export async function runRoutineRemindersForUser(
       dueMs: endMs,
       graceMinutes: resolveCommitSettings(raw, r.id, startMs).graceMinutes,
       belowCommit: level !== "commit",
+      raw,
       payload: {
         routine: r.kind,
         dueAt: new Date(startMs).toISOString(),
