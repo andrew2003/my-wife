@@ -365,8 +365,15 @@ export function sealBytes(key: Buffer, plain: Buffer, aad: string): Buffer {
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(Buffer.from(aad));
-  const body = Buffer.concat([cipher.update(plain), cipher.final()]);
-  return Buffer.concat([nonce, cipher.getAuthTag(), body]);
+  // Written into place piece by piece, so the file is not copied a second time.
+  const sealed = Buffer.allocUnsafe(28 + plain.length);
+  nonce.copy(sealed, 0);
+  for (let at = 0; at < plain.length; at += MB) {
+    cipher.update(plain.subarray(at, at + MB)).copy(sealed, 28 + at);
+  }
+  cipher.final();
+  cipher.getAuthTag().copy(sealed, 12);
+  return sealed;
 }
 
 export function openBytes(key: Buffer, sealed: Buffer, aad: string): Buffer {
@@ -395,6 +402,11 @@ export type EvidenceRecord = {
 export interface EvidenceStore {
   put(record: EvidenceRecord): Awaitable<void>;
   listByFault(userId: string, faultId: string): Awaitable<readonly EvidenceRecord[]>;
+  /** The same without the file bytes, which a review does not need and which are large. */
+  factsByFault(
+    userId: string,
+    faultId: string,
+  ): Awaitable<readonly Omit<EvidenceRecord, "sealed">[]>;
   /** Every stored file of every user, for the purge job; the bytes are not needed. */
   all(): Awaitable<readonly Pick<EvidenceRecord, "id" | "userId" | "faultId">[]>;
   delete(userId: string, id: string): Awaitable<void>;
@@ -407,6 +419,9 @@ export class InMemoryEvidenceStore implements EvidenceStore {
   }
   listByFault(userId: string, faultId: string) {
     return [...this.records.values()].filter((r) => r.userId === userId && r.faultId === faultId);
+  }
+  factsByFault(userId: string, faultId: string) {
+    return this.listByFault(userId, faultId).map(({ sealed: _sealed, ...facts }) => facts);
   }
   all() {
     return [...this.records.values()];
@@ -455,6 +470,8 @@ export type SubmitInput = {
   files: readonly EvidenceFileInput[];
   /** The typed answer: the reason text and the kind the user chose (null for none). */
   typed?: { reasonText: string; evidenceKind: EvidenceKind | null };
+  /** Time already spent on the request; it counts in the time for reading the files. */
+  elapsedMs?: number;
 };
 
 /** What checking one read file gave: the facts to store, or why it is refused. */
@@ -529,7 +546,7 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
     if (!fault) return { ok: false, error: "rules.fault_not_found" } as const;
     if (fault.status !== "under_review")
       return { ok: false, error: "rules.fault_not_under_review" } as const;
-    const files = await deps.store.listByFault(userId, faultId);
+    const files = await deps.store.factsByFault(userId, faultId);
     if (files.length === 0) return { ok: false, error: "rules.evidence_missing" } as const;
     const occurredAt = new Date(fault.occurredAt);
     const faultSettings =
@@ -591,7 +608,8 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
         return { ok: false, error: "rules.evidence_too_many_files" };
       }
       // Started here, so that everything the request does before the files are read counts.
-      const deadline = startDeadline(deps.readBudgetMs ?? EVIDENCE_READ_BUDGET_MS);
+      const budgetMs = deps.readBudgetMs ?? EVIDENCE_READ_BUDGET_MS;
+      const deadline = startDeadline(Math.max(0, budgetMs - (input.elapsedMs ?? 0)));
       let checked: Checked[];
       try {
         const settings = await readSettings(userId);
@@ -611,40 +629,47 @@ export function createEvidenceService(deps: EvidenceServiceDeps) {
       } finally {
         deadline.stop();
       }
-      const prepared: Omit<EvidenceRecord, "sealed" | "userId" | "faultId" | "uploadedAt">[] = [];
-      const clear: Buffer[] = [];
       // Over the daily token cap only some files are read; the cap is then the reason to tell,
       // whatever the files that were read gave.
       if (checked.some((c) => !c.ok && c.error === "rules.evidence_token_cap")) {
         return { ok: false, error: "rules.evidence_token_cap" };
       }
+      const prepared: { clear: Buffer; facts: Extract<Checked, { ok: true }>["facts"] }[] = [];
       for (const [i, result] of checked.entries()) {
         if (!result.ok) return { ok: false, error: result.error };
-        prepared.push({ id: newId(), ...result.facts });
-        clear.push(input.files[i]!.bytes);
+        prepared.push({ clear: input.files[i]!.bytes, facts: result.facts });
       }
-      const records: EvidenceRecord[] = prepared.map((p, i) => ({
-        ...p,
-        userId,
-        faultId,
-        uploadedAt: now.toISOString(),
-        sealed: sealBytes(deps.sealKey!, clear[i]!, aad(userId, p.id)),
-      }));
-      // Stored first: a crash must not leave a fault under review without its files.
-      for (const r of records) await deps.store.put(r);
+      // Stored first: a crash must not leave a fault under review without its files. One file at a
+      // time, so only one sealed copy is held.
+      const stored: string[] = [];
+      globalThis.gc?.();
+      for (const { clear, facts } of prepared) {
+        const id = newId();
+        await deps.store.put({
+          id,
+          ...facts,
+          userId,
+          faultId,
+          uploadedAt: now.toISOString(),
+          sealed: sealBytes(deps.sealKey!, clear, aad(userId, id)),
+        });
+        stored.push(id);
+        // The sealed copy is large and the runtime frees it late.
+        globalThis.gc?.();
+      }
       const answered = await deps.faults.answer(
         userId,
         faultId,
         {
           reasonRef: input.reasonRef,
-          evidenceCount: records.length,
+          evidenceCount: stored.length,
           ...(input.typed
             ? { reasonText: input.typed.reasonText, evidenceKind: input.typed.evidenceKind }
             : {}),
         },
         now,
       );
-      if (!answered.ok) for (const r of records) await deps.store.delete(userId, r.id);
+      if (!answered.ok) for (const id of stored) await deps.store.delete(userId, id);
       return answered;
     },
 

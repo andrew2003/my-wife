@@ -547,6 +547,9 @@ describe.skipIf(!url)("rules records (PostgreSQL)", () => {
     const stored = await second.stores.evidenceStore.listByFault(user, faults[0].id);
     expect(stored).toMatchObject([{ kind: "device_error", mimeType: "image/png" }]);
     expect(stored[0]!.sealed.includes(Buffer.from("secret-bytes"))).toBe(false);
+    // A review reads the facts alone; the file bytes stay in the database.
+    const facts = await second.stores.evidenceStore.factsByFault(user, faults[0].id);
+    expect(facts).toEqual(stored.map(({ sealed: _sealed, ...rest }) => rest));
     await second.post(
       "/events/incident",
       event(

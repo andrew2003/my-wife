@@ -793,6 +793,14 @@ function evidenceStore({ asUser, asJob }: Scope): EvidenceStore {
           .where(and(eq(evidence.userId, userId), eq(evidence.faultId, faultId)));
         return rows.map((r) => ({ ...r.record, sealed: r.sealed }));
       }),
+    factsByFault: (userId, faultId) =>
+      asUser(userId, async (tx) => {
+        const rows = await tx
+          .select({ record: evidence.record })
+          .from(evidence)
+          .where(and(eq(evidence.userId, userId), eq(evidence.faultId, faultId)));
+        return rows.map((r) => r.record);
+      }),
     all: () =>
       asJob("rules", (tx) =>
         tx

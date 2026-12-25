@@ -21,6 +21,36 @@ import {
  */
 export const EVIDENCE_READ_TIMEOUT_MS = WEB_PROXY_TIMEOUT_MS;
 
+/** From this size on the file is streamed, so its base64 is never held whole. */
+const STREAM_FROM_BYTES = 64 * 1024;
+/** A multiple of 3, so the pieces join into the base64 of the whole file. */
+const STREAM_PIECE_BYTES = 48 * 1024;
+
+/** The request for one file: `fields` and `fileBase64`, as one JSON body. */
+function readRequest(fields: Record<string, string>, bytes: Buffer) {
+  if (bytes.length < STREAM_FROM_BYTES) {
+    return { body: JSON.stringify({ ...fields, fileBase64: bytes.toString("base64") }) };
+  }
+  const head = Buffer.from(`${JSON.stringify(fields).slice(0, -1)},"fileBase64":"`);
+  const tail = Buffer.from('"}');
+  let at = 0;
+  const body = new ReadableStream<Uint8Array>({
+    start: (out) => out.enqueue(head),
+    pull(out) {
+      if (at < bytes.length) {
+        const piece = bytes.subarray(at, (at += STREAM_PIECE_BYTES));
+        out.enqueue(Buffer.from(piece.toString("base64")));
+        return;
+      }
+      out.enqueue(tail);
+      out.close();
+    },
+  });
+  // `ai` sizes its upload budget by the declared length.
+  const length = head.length + 4 * Math.ceil(bytes.length / 3) + tail.length;
+  return { body, duplex: "half", headers: { "content-length": String(length) } };
+}
+
 const textOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
 
 /** The refusals of `ai` the user can act on; any other failure is just a failed reading. */
@@ -83,18 +113,21 @@ export function createAiEvidenceReader(opts: {
       ? (u, i) => doFetch(u, { ...i, signal: AbortSignal.any([signal, i!.signal!]) })
       : doFetch;
     try {
+      const sent = readRequest(
+        { faultId: context.faultId, faultType: context.faultType, mimeType: file.mimeType },
+        file.bytes,
+      );
       // Not idempotent: each call spends the user's tokens.
       const res = await fetchWithPolicy(
         `${opts.aiUrl()}/evidence/read`,
         {
+          ...sent,
           method: "POST",
-          headers: { "x-user-id": context.userId, "content-type": "application/json" },
-          body: JSON.stringify({
-            faultId: context.faultId,
-            faultType: context.faultType,
-            mimeType: file.mimeType,
-            fileBase64: file.bytes.toString("base64"),
-          }),
+          headers: {
+            ...sent.headers,
+            "x-user-id": context.userId,
+            "content-type": "application/json",
+          },
         },
         { timeoutMs: EVIDENCE_READ_TIMEOUT_MS, fetchFn },
       );
