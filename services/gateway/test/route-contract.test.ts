@@ -161,6 +161,7 @@ import {
   DaysOffResponseSchema,
   DaysResponseSchema,
   FinishEarlyResponseSchema,
+  GetTaskResponseSchema,
   LeaveResponseSchema,
   PauseSessionResponseSchema,
   ResumeSessionResponseSchema,
@@ -1822,6 +1823,7 @@ const WEB_ROUTES: WebRoute[] = [
     request: { schema: CompleteTaskRequestSchema, body: { taskId: "t1" } },
     errors: [...taskErrors, { status: 409, error: { code: "schedule.task_subtasks_open" } }],
   },
+  r("GET", "/api/tasks/:id", "schedule", GetTaskResponseSchema, { task }),
   r("POST", "/api/tasks/:id/finish-early", "schedule", FinishEarlyResponseSchema, {
     task: { ...task, state: "done" },
     session: null,
