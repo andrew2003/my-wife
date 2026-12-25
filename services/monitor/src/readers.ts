@@ -63,6 +63,8 @@ export interface SessionOutcome {
   pomodoroIndex: number;
   pomodoroCount: number;
   stopReason: string | null;
+  /** The day-end job or a carry-over answer ended it, not the user (ADR 0162). */
+  endedByCarryOver?: boolean;
 }
 
 /** `schedule` answered that it does not have the session, so it cannot say when it ended. */
@@ -91,6 +93,7 @@ export function createSessionOutcomeReader(scheduleUrl: ServiceUrl, fetchFn: typ
       pomodoroIndex: s.pomodoroIndex,
       pomodoroCount: s.pomodoroCount,
       stopReason: s.stopReason ?? null,
+      ...(s.endedByCarryOver ? { endedByCarryOver: true } : {}),
     };
   };
 }
