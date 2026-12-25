@@ -41,12 +41,18 @@ export const EVIDENCE_WAIT_MS = 15_000;
  * only one is at that stage at a time, and the memory of earlier uploads is collected first.
  */
 const LARGE_FROM_BYTES = 1024 * 1024;
+/** Set to `own` on a `busy` answer when the caller's other uploads were in the way. */
+export const BUSY_CAUSE_HEADER = "x-busy-cause";
 /** Told to a refused caller, in seconds. */
 const RETRY_AFTER_SECONDS = 5;
 
 interface Reservation {
   bytes: number;
   wake: boolean;
+  /** Whose upload it is, by the header the calling service sets. */
+  user: string | undefined;
+  /** Set when this user's other uploads were what kept it from its room, at any time (#1737). */
+  blockedByOwn: boolean;
   /** A large body that is not decoded yet. */
   reading: boolean;
   held: boolean;
@@ -70,7 +76,9 @@ export interface UploadRoom {
 
 /**
  * One memory budget for every route that takes a file, over all users. A request that does not fit
- * waits before it is read, and is answered 503 `busy` when no room comes in time.
+ * waits before it is read, and is answered 503 `busy` when no room comes in time. The answer carries
+ * `BUSY_CAUSE_HEADER` when the caller's other uploads were in the way, which a platform load is not
+ * (#1737).
  *
  * The budget alone does not bound the container: the runtime frees the large buffers and strings of
  * a finished upload late, so back-to-back uploads pile up past 256 MB. `collect` frees them first;
@@ -85,16 +93,42 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
   let heldAlone = 0;
   const waiting = new Set<Waiter>();
   const reservations = new WeakMap<FastifyRequest, Reservation>();
+  const holding = new Set<Reservation>();
 
-  const fits = (r: Reservation) =>
-    heldAlone === 0 &&
-    heldCount < HELD_COUNT_LIMIT &&
-    !(r.alone && heldCount > 0) &&
-    inFlightBytes + r.bytes <= HELD_LIMIT &&
-    (!r.wake || wakeBytes + r.bytes <= WAKE_PHOTO_HELD_LIMIT) &&
-    !(r.reading && largeReading);
+  const load = () => ({
+    alone: heldAlone,
+    count: heldCount,
+    bytes: inFlightBytes,
+    wakeBytes,
+    reading: largeReading,
+  });
+  const fits = (r: Reservation, held = load()) =>
+    held.alone === 0 &&
+    held.count < HELD_COUNT_LIMIT &&
+    !(r.alone && held.count > 0) &&
+    held.bytes + r.bytes <= HELD_LIMIT &&
+    (!r.wake || held.wakeBytes + r.bytes <= WAKE_PHOTO_HELD_LIMIT) &&
+    !(r.reading && held.reading);
+  /** Marks a request that does not get in now, but would without its user's other uploads. */
+  const noteOwnBlock = (r: Reservation) => {
+    if (r.blockedByOwn || r.user === undefined) return;
+    const rest = load();
+    for (const other of holding) {
+      if (other.user !== r.user) continue;
+      if (other.alone) rest.alone -= 1;
+      rest.count -= 1;
+      rest.bytes -= other.bytes;
+      if (other.wake) rest.wakeBytes -= other.bytes;
+      if (other.reading) rest.reading = false;
+    }
+    const othersAloneWaiting = [...waiting].some(
+      ({ reservation: w }) => w !== r && w.alone && w.user !== r.user,
+    );
+    r.blockedByOwn = !othersAloneWaiting && fits(r, rest);
+  };
   const hold = (r: Reservation) => {
     r.held = true;
+    holding.add(r);
     heldCount += 1;
     if (r.alone) heldAlone += 1;
     inFlightBytes += r.bytes;
@@ -106,6 +140,7 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
   const admitWaiting = () => {
     for (const waiter of waiting) {
       if (!fits(waiter.reservation)) {
+        noteOwnBlock(waiter.reservation);
         if (waiter.reservation.alone) break;
         continue;
       }
@@ -122,6 +157,7 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
   const release = (r: Reservation) => {
     if (!r.held) return;
     r.held = false;
+    holding.delete(r);
     heldCount -= 1;
     if (r.alone) heldAlone -= 1;
     inFlightBytes -= r.bytes;
@@ -135,6 +171,7 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
       hold(r);
       return Promise.resolve(true);
     }
+    noteOwnBlock(r);
     return new Promise((resolve) => {
       const settle = (admitted: boolean) => {
         clearTimeout(timer);
@@ -144,7 +181,10 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
         // Those waiting behind it need not wait for another upload to end.
         if (!admitted && r.alone) admitWaiting();
       };
-      const giveUp = () => settle(false);
+      const giveUp = () => {
+        noteOwnBlock(r);
+        settle(false);
+      };
       const waiter: Waiter = {
         reservation: r,
         admit: () => {
@@ -184,7 +224,10 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
           // Over the route limit nothing is kept: the body is refused with 413.
           if (bytes > UPLOAD_BODY_LIMIT || reply.raw.destroyed) return;
           const large = bytes >= LARGE_FROM_BYTES;
+          const user = req.headers["x-user-id"];
           const reservation = {
+            user: typeof user === "string" && user !== "" ? user : undefined,
+            blockedByOwn: false,
             bytes,
             wake,
             reading: large,
@@ -192,11 +235,13 @@ export function createUploadBudget(collect: (() => void) | undefined = globalThi
             held: false,
             started: false,
           };
-          if (!(await room(reservation, reply, maxWaitMs)))
+          if (!(await room(reservation, reply, maxWaitMs))) {
+            if (reservation.blockedByOwn) reply.header(BUSY_CAUSE_HEADER, "own");
             return reply
               .code(503)
               .header("retry-after", String(RETRY_AFTER_SECONDS))
               .send({ ok: false, error: "busy" });
+          }
           reservations.set(req, reservation);
           if (collect && large) {
             // One turn later the finished request before this one is no longer referenced.
