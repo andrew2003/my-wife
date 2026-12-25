@@ -8,7 +8,12 @@ import {
   formatRemaining,
   systemClock,
 } from "../lib/countdown";
-import { loadEndSoundSettings, createEndSound, type EndSound } from "../lib/end-sound";
+import {
+  createEndSound,
+  endSoundAction,
+  loadEndSoundSettings,
+  type EndSound,
+} from "../lib/end-sound";
 import {
   cardNumbers,
   clockHalt,
@@ -23,6 +28,7 @@ import {
   sessionLog,
   startSession,
   stopWithReason,
+  timerPicture,
   usesCamera,
   type ActionId,
   type FocusBlock,
@@ -38,8 +44,6 @@ import {
   signalRows,
   pauseSession,
   resumeSession,
-  ringFraction,
-  sessionPercent,
   urgentSecondsLeft,
   type ClockChange,
   type FocusSession,
@@ -207,9 +211,9 @@ export function FocusSessionScreen(props: {
     return () => sound.current?.cancel();
   }, []);
   useEffect(() => {
-    if (!session || session.phase !== "work" || session.pause || !switches.sound) {
-      return sound.current?.cancel();
-    }
+    const action = endSoundAction(session, switches.sound);
+    if (action === "cancel") return sound.current?.cancel();
+    if (action === "keep" || !session) return;
     sound.current?.schedule(session.endsAtMs, {
       now: () => systemClock.now() + session.serverOffsetMs,
     });
@@ -354,6 +358,11 @@ export function FocusSessionScreen(props: {
     });
   };
 
+  // The camera is gone in a break, so a heartbeat that failed around the end says nothing now.
+  useEffect(() => {
+    if (session?.phase === "break") setConnection("stable");
+  }, [session]);
+
   const away = ticket !== null && running;
   const state = focusState({ session, away, blockEnded: block?.ended ?? false });
   const halt = clockHalt(session);
@@ -366,9 +375,13 @@ export function FocusSessionScreen(props: {
   const held = useRef<number | null>(null);
   held.current = frozenRemaining(held.current, away, remaining);
   const clockRemaining = held.current ?? remaining;
-  const shownRemaining = session && !ended ? clockRemaining : workMinutes * 60;
+  // The next pomodoro of a break takes its length from the setting, not from the finished session.
+  const nextMinutes = session?.phase === "break" ? settings?.workMinutes : undefined;
+  const timer = timerPicture(session, clockRemaining, nextMinutes ?? workMinutes);
   const cameraOn = settings !== null && usesCamera(settings.supervision, monitored);
-  const camLive = running && camera.running;
+  // `monitor` ends its session with the work time, and a resume starts a new one with a new id.
+  const working = session?.phase === "work";
+  const camLive = working && camera.running;
   const rows = signalRows({
     running,
     held: session !== null && analysisHeld(session, remaining),
@@ -393,10 +406,10 @@ export function FocusSessionScreen(props: {
       startAllowed={ended ? restartFor === sessionId : startAllowed}
       block={block}
       reducedMonitoring={reduced}
-      clockText={formatRemaining(shownRemaining)}
-      fraction={session && !ended ? ringFraction(clockRemaining, workMinutes) : 1}
+      clockText={formatRemaining(timer.clockSeconds)}
+      fraction={timer.fraction}
       workMinutes={workMinutes}
-      pomodoroPercent={session ? sessionPercent(session, clockRemaining) : 0}
+      pomodoroPercent={timer.percent}
       {...cardNumbers(state, session, block, summary)}
       summaryFailed={summaryFailed}
       log={summary?.log ?? []}
@@ -421,14 +434,15 @@ export function FocusSessionScreen(props: {
       switches={switches}
       cameraLive={camLive && cameraOn}
       camera={
-        running && session && cameraOn ? (
+        working && session && cameraOn ? (
           <CameraMonitor
+            key={session.id}
             embedded
             locale={locale}
             sessionId={session.id}
             heartbeatEverySeconds={props.heartbeatEverySeconds}
             forcedDelegate={props.forcedDelegate}
-            // The end of the work phase starts a break even before the session is read again.
+            // Nothing is analysed from zero on, even before the session is read again.
             paused={analysisHeld(session, remaining)}
             onState={setCamera}
             onHeartbeat={(ok) => setConnection(ok ? "stable" : "unstable")}
