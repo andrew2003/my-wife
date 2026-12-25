@@ -2,7 +2,7 @@
  * What `monitor` asks other services. Both readers throw when there is no answer: a fault is never
  * judged by default values or guessed session state while a service of ours is down.
  */
-import { SETTINGS, type SettingKey } from "@my-wife/contracts";
+import { SETTINGS, type SettingKey, type SupervisionLevel } from "@my-wife/contracts";
 
 /** What `schedule` says about a focus session now. */
 export type FocusSessionStatus = "running" | "paused" | "over";
@@ -36,6 +36,23 @@ export function createSettingsReader(identityUrl: ServiceUrl, fetchFn: typeof fe
     );
     if (!body.ok || !body.data?.values) throw new Error(`settings unavailable: ${status}`);
     return body.data.values;
+  };
+}
+
+/** Saves an accepted supervision level as the user's own setting (`PUT /settings` in identity). */
+export function createSupervisionLevelWriter(
+  identityUrl: ServiceUrl,
+  fetchFn: typeof fetch = fetch,
+) {
+  return async (userId: string, level: SupervisionLevel): Promise<void> => {
+    const res = await fetchFn(`${urlOf(identityUrl)}/settings`, {
+      method: "PUT",
+      headers: { "x-user-id": userId, "content-type": "application/json" },
+      body: JSON.stringify({ key: "monitor.supervision_level", value: level }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const body = (await res.json()) as Reply<unknown>;
+    if (!body.ok) throw new Error(`supervision level not saved: ${res.status}`);
   };
 }
 
