@@ -40,6 +40,8 @@ export interface WorkSession {
   breakLeftAt?: string;
   /** A forced carry cut the pomodoro short: the user did not finish it early (#1795). */
   endedByCarryOver?: boolean;
+  /** Stopped early with no reason while the task stayed open: not finished early (#1813). */
+  stoppedTaskOpen?: boolean;
   /** User pauses of the work clock, oldest first. */
   pauses?: SessionPause[];
 }
@@ -113,7 +115,7 @@ export interface SessionView {
   pomodoroIndex: number;
   pomodoroCount: number;
   stopReason: ReasonKind | null;
-  /** Present when a forced carry ended the session before its planned end. */
+  /** Present when an early end is not "finished early": a forced carry, or a bare stop (#1813). */
   endedByCarryOver?: boolean;
   /** Server time of this response; clients use it to correct their own clock offset. */
   serverNow: string;
@@ -169,7 +171,7 @@ export function viewSession(s: WorkSession, now: Date): SessionView {
     pomodoroIndex: s.pomodoroIndex ?? 1,
     pomodoroCount: s.pomodoroCount ?? 1,
     stopReason: s.stopReason ?? null,
-    ...(s.endedByCarryOver ? { endedByCarryOver: true } : {}),
+    ...(s.endedByCarryOver || s.stoppedTaskOpen ? { endedByCarryOver: true } : {}),
     remainingSeconds: s.endedAt ? 0 : Math.max(0, Math.ceil((breakStartMs - clockMs) / 1000)),
   };
 }
@@ -295,7 +297,11 @@ export async function stopSession(
     if (pause) pause.endedAt = new Date(nowMs).toISOString();
     s.endedAt = new Date(Math.min(nowMs, plannedEndMs(s, nowMs))).toISOString();
     if (reason) s.stopReason = reason;
-    if (byCarryOver && nowMs < plannedEndMs(s, nowMs)) s.endedByCarryOver = true;
+    const early = nowMs < plannedEndMs(s, nowMs);
+    if (byCarryOver && early) s.endedByCarryOver = true;
+    // "Finished early" completes the task before it stops the session, so a done task is not marked.
+    const taskOpen = deps.plan.store.getTask(userId, s.taskId)?.state !== "done";
+    if (!reason && early && taskOpen) s.stoppedTaskOpen = true;
   }
   await announceEnd(deps, s);
   return { ok: true, session: s };
