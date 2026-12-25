@@ -42,6 +42,11 @@ async function setup(settings: Record<string, unknown>) {
         monitored: false,
         repeatDays: ["tuesday"],
       }),
+    weekMark: async () => {
+      const res = await app.inject({ method: "GET", url: "/routines", headers: H });
+      const card = res.json().data.routines.find((r: { id: string }) => r.id === "wake");
+      return card.week.find((d: { date: string }) => d.date === DATE).mark as string;
+    },
     sendChallenge: async () => {
       now = at(0);
       expect((await post("/jobs/wake", {})).statusCode).toBe(200);
@@ -126,6 +131,21 @@ describe("day strip: wake block", () => {
     expect((await t.post("/wake/up", { day: DATE })).statusCode).toBe(200);
     const d = await t.day();
     expect(d.block).toMatchObject({ state: "done", routine: { checkinKind: "button" } });
+    expect(d.outcome).toBe("all_done");
+  });
+});
+
+describe("day strip and week strip: wake morning with nothing sent", () => {
+  it.each(["commit", "track"])("agree at the %s level: neither marks it late", async (level) => {
+    const t = await setup({
+      "routine.wake.level": level,
+      "routine.commit.wake": { grace_minutes: 30 },
+    });
+    await t.row("06:00", "06:15");
+    t.setNow(120);
+    expect(await t.weekMark()).toBe("none");
+    const d = await t.day();
+    expect(d.block).toMatchObject({ state: "done", minutesLate: null });
     expect(d.outcome).toBe("all_done");
   });
 });
