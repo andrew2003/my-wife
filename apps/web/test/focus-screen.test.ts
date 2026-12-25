@@ -1377,4 +1377,70 @@ describe("loadRestart: what Start a new session shows", () => {
   it("is an error when a task that is no block of today cannot be read", async () => {
     expect(await restart({ blocks: [], fails: "/api/tasks/" })).toEqual({ status: "error" });
   });
+
+  describe("the same screen opened by a task link on a missed block (#1794)", () => {
+    const missed = [block({}, { state: "missed", pomodoroIndex: 2 })];
+    const open = async (answers: Answers) => {
+      const f = server({ blocks: missed, ...answers });
+      const result = await loadFocusTarget(
+        { sessionId: "", taskId: TASK },
+        new Date(NOW),
+        settings,
+        f,
+      );
+      expect(f.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+      return result;
+    };
+
+    it("offers Start while the task is planned, as after asking for a new session", async () => {
+      const got = await open({ task: "planned" });
+      expect(got).toMatchObject({
+        status: "ready",
+        session: null,
+        startAllowed: true,
+        block: {
+          taskId: TASK,
+          range: "09:00 – 10:30",
+          pomodoroIndex: 2,
+          pomodoroCount: 3,
+          ended: false,
+        },
+      });
+      expect(got).toEqual(await restart({ blocks: missed, task: "planned" }));
+    });
+
+    it.each(["skipped", "cancelled", "carried"])(
+      "stays ended with no action when the task is %s",
+      async (task) => {
+        expect(await open({ task })).toMatchObject({
+          session: null,
+          startAllowed: false,
+          block: { ended: true },
+        });
+      },
+    );
+
+    it("stays ended with no action when the task cannot be read", async () => {
+      expect(await open({ fails: "/api/tasks/" })).toMatchObject({
+        status: "ready",
+        session: null,
+        startAllowed: false,
+        block: { ended: true },
+      });
+    });
+
+    it("shows the active session first", async () => {
+      expect(await open({ task: "planned", running: true })).toMatchObject({
+        session: { id: SID, taskId: TASK },
+      });
+    });
+
+    it.each(["done", "finished_early"])("keeps a %s block ended", async (state) => {
+      expect(await open({ blocks: [block({}, { state })], task: "done" })).toMatchObject({
+        session: null,
+        startAllowed: false,
+        block: { ended: true },
+      });
+    });
+  });
 });
