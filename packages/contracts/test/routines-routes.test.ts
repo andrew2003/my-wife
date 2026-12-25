@@ -32,6 +32,8 @@ const routine = {
   level: "commit",
   commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
   pendingChange: { to: "track", effectiveFrom: "2026-11-29T17:00:00.000Z" },
+  inForce: { time: "06:30", method: "photo_challenge", graceMinutes: 15, faultWeight: 2 },
+  heldChanges: [{ field: "faultWeight", effectiveFrom: "2026-11-29T17:00:00.000Z" }],
   week: days,
   streak: 5,
 };
@@ -55,6 +57,11 @@ describe("ListRoutinesResponseSchema", () => {
     ["level", { ...routine, level: "strict" }],
     ["negative grace", { ...routine, commit: { ...routine.commit, graceMinutes: -1 } }],
     ["time", { ...routine, time: "6:30" }],
+    ["missing values in force", { ...routine, inForce: undefined }],
+    ["missing held changes", { ...routine, heldChanges: undefined }],
+    ["time in force", { ...routine, inForce: { ...routine.inForce, time: "6:30" } }],
+    ["held field", { ...routine, heldChanges: [{ ...routine.heldChanges[0], field: "name" }] }],
+    ["held date", { ...routine, heldChanges: [{ field: "time", effectiveFrom: "2026-11-30" }] }],
   ])("rejects a bad %s", (_n, bad) => {
     const body = { ok: true, data: { today: "2026-11-27", routines: [bad] } };
     expect(ListRoutinesResponseSchema.safeParse(body).success).toBe(false);

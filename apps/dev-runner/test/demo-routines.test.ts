@@ -36,6 +36,8 @@ interface Card {
   commit: { method: string; graceMinutes: number; faultWeight: number };
   week: { date: string; mark: string }[];
   streak: number;
+  inForce: { time: string; method: string; graceMinutes: number; faultWeight: number };
+  heldChanges: { field: string; effectiveFrom: string }[];
 }
 
 describe("demo seed of the Routines artboard", () => {
@@ -125,6 +127,11 @@ describe("demo seed of the Routines artboard", () => {
       level: "commit",
       commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
     });
+  });
+
+  it("holds no change on any card, so wake-up enforces what it shows", () => {
+    expect(cards.wake!.inForce.faultWeight).toBe(1);
+    expect(order.map((id) => cards[id]!.heldChanges)).toEqual(order.map(() => []));
   });
 
   it("puts bedtime at track with web activity and a reminder 30 minutes before", () => {

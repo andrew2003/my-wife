@@ -11,6 +11,8 @@ export const DEMO_ROUTINE_SETTINGS = {
   "routine.wake.level": "commit",
   "routine.sleep.level": "track",
   "routine.meals.level": "remind",
+  // Set before wake-up is seeded: lowering it on a committed routine would only be held.
+  "fault.weight.wake_late": 1,
 } as const;
 
 type SleepStore = NonNullable<ScheduleDeps["sleepStore"]>;
@@ -100,7 +102,6 @@ type Text = Record<"vi" | "en", string>;
 const EXERCISE: Text = { vi: "Tập thể dục", en: "Exercise" };
 const EXERCISE_TIME = "17:30";
 const EXERCISE_LEAD_MINUTES = 10;
-const WAKE_FAULT_WEIGHT = 1;
 /** Every card but wake-up shows no grace on the artboard. */
 const NO_GRACE = { commit: { graceMinutes: 0 } };
 const MEAL_TIMES = { lunch: "12:00", dinner: "19:00" } as const;
@@ -108,7 +109,7 @@ const MEAL_TIMES = { lunch: "12:00", dinner: "19:00" } as const;
 /**
  * Gives the routine cards their artboard values through the schedule routes: the starter routines
  * are seeded on the first read and breakfast, which the artboard does not draw, is deleted. Then
- * lunch and dinner times, the wake fault weight, no grace for the other cards and the user's
+ * lunch and dinner times, no grace for the other cards and the user's
  * Exercise routine (created at remind, then lowered to off) are set. The demo user's `wake_photo`
  * consent comes first: without it wake-up is not seeded at `commit`. Idempotent.
  */
@@ -144,7 +145,6 @@ export async function seedDemoRoutineCards(deps: {
     if (cards.find((c) => c.id === id)?.time !== time)
       await call("PUT", `/routines/${id}`, { time });
   }
-  await call("PUT", "/routines/wake", { commit: { faultWeight: WAKE_FAULT_WEIGHT } });
   for (const id of ["sleep", ...Object.keys(MEAL_TIMES)]) {
     await call("PUT", `/routines/${id}`, NO_GRACE);
   }

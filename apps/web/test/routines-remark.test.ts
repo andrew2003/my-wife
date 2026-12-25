@@ -13,6 +13,8 @@ const routine = (over: Record<string, unknown>) => ({
   level: "commit",
   commit: { method: "button", graceMinutes: 15, faultWeight: 1 },
   pendingChange: null,
+  inForce: { time: "06:30", method: "button", graceMinutes: 15, faultWeight: 1 },
+  heldChanges: [],
   week: Array.from({ length: 7 }, (_, i) => ({ date: `2026-11-0${i + 2}`, mark: "none" })),
   streak: 0,
   ...over,
