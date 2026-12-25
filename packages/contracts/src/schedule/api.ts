@@ -35,6 +35,8 @@ export const StartTaskRequestSchema = z.object({ taskId: IdSchema });
 /** Ticking done never triggers a chat message. */
 export const CompleteTaskRequestSchema = z.object({ taskId: IdSchema });
 
+/** `GET /tasks/:id`: the caller's task of any day (ADR 0161); else 404 `schedule.task_not_in_plan`. */
+export const GetTaskResponseSchema = okOrError(z.object({ task: TaskSchema }));
 /** `POST /tasks/start`: the task after the change, now `in_progress`. */
 export const StartTaskResponseSchema = okOrError(z.object({ task: TaskSchema }));
 /** `POST /tasks/complete`: the task after the change, now `done`. */
