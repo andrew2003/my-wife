@@ -62,6 +62,7 @@ import { inboxKey, InMemoryInbox, type Inbox, type InboxEntry } from "./dispatch
 import {
   closeResolvedQuestion,
   InMemoryQuestionStore,
+  isCarryOverQuestion,
   QuestionService,
   type QuestionStore,
 } from "./questions/question-service";
@@ -347,8 +348,8 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
         topic,
         createdAt: stamp.toISOString(),
       });
-      // `schedule` answers a check-in itself: only it knows whether the tap was in time.
-      if (isCheckinQuestion(record?.question)) return;
+      // `schedule` answers a check-in or a carry-over itself: only it knows whether it counted.
+      if (isCheckinQuestion(record?.question) || isCarryOverQuestion(record?.question)) return;
       await recordThread(userId, {
         id: `thread-confirm-${id}`,
         author: "bot",
@@ -840,7 +841,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
     }
     return reply.code(409).send({ ok: false, error: { code: "notify.not_linked" } });
   });
-  // schedule's answer to a check-in button: listed in Messages once and sent to the chat.
+  // schedule's answer to a check-in or carry-over button: listed in Messages once and sent to the chat.
   app.post("/internal/routine/replies", async (req, reply) => {
     const userId = req.headers["x-user-id"];
     if (typeof userId !== "string" || userId === "") {
@@ -857,7 +858,7 @@ export function createApp(config: AppConfig, deps: NotifyDeps = {}) {
       id: id.data,
       author: "bot",
       text: renderMessage(ref.data, message.locale),
-      topic: "routine",
+      topic: ref.data.key.startsWith("schedule.carry_over.") ? "task" : "routine",
       createdAt: message.createdAt,
       key: ref.data.key,
       params: ref.data.params,

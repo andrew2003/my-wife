@@ -1,6 +1,7 @@
 /**
- * `notify.reply_received` of the deployed service: the check-in buttons (spec 22 section 6). A lost
- * tap would cost the user a fault, so the replies are kept in JetStream until they are handled.
+ * `notify.reply_received` of the deployed service: the check-in buttons (spec 22 section 6) and the
+ * carry-over question. A lost tap would cost the user a fault, so the replies are kept in JetStream
+ * until they are handled.
  */
 import { parseEvent } from "@my-wife/contracts";
 import type { EventEnvelope } from "@my-wife/contracts";

@@ -119,5 +119,10 @@
   "monitor.urgent.tab_away": "You were away from your focus window for {seconds} seconds or more. Tell me what happened.",
   "rules.question.wake_late": "You did not check in for your wake-up on time on {date} at {time}. Tell me why on the fault card in the app.",
   "rules.question.bedtime_missed": "You missed your bedtime on {date} at {time}. Tell me why on the fault card in the app.",
-  "rules.question.routine_missed": "You missed a routine on {date} at {time}. Tell me why on the fault card in the app."
+  "rules.question.routine_missed": "You missed a routine on {date} at {time}. Tell me why on the fault card in the app.",
+  "schedule.carry_over.option.roll_forward": "Move to tomorrow",
+  "schedule.carry_over.option.lower_priority": "Move and lower its priority",
+  "schedule.carry_over.option.skip": "Skip it",
+  "schedule.carry_over.answer.applied": "Done, your answer for \"{title}\" is applied.",
+  "schedule.carry_over.answer.not_applied": "That question is already closed, so your answer was not applied."
 }

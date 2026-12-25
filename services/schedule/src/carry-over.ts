@@ -230,7 +230,9 @@ export async function answerCarryOver(
   if (!task) return { ok: false, error: "not_in_plan" };
   if (!CARRY_OVER_ANSWERS.includes(value as CarryOverAnswer))
     return { ok: false, error: "invalid_answer" };
-  if (!task.pendingAsk || task.pendingAsk.questionId !== questionId)
+  // A task finished or given up in the meantime is not reopened by an answer.
+  const open = task.state === "planned" || task.state === "in_progress";
+  if (!open || !task.pendingAsk || task.pendingAsk.questionId !== questionId)
     return { ok: false, error: "no_open_question" };
   const pending = task.pendingAsk;
   if (value === "skip") {
@@ -248,4 +250,38 @@ export async function answerCarryOver(
   }
   await endOpenSession(deps, task, sessions);
   return { ok: true, task };
+}
+
+/**
+ * An answer given in chat or Messages (`notify.reply_received`, #1818). `schedule` decides whether
+ * it still counts: before the expiry it does; after it only while the day-end job is deferring the
+ * question, that is with an open session and within `maxSessionDeferMs` of the expiry.
+ * Returns the answered task, or undefined when nothing was changed.
+ */
+export async function applyCarryOverReply(
+  deps: PlanDeps,
+  userId: string,
+  reply: { questionId: string; value: string; answeredAt: string },
+  readSettings: (userId: string) => Promise<Record<string, unknown>>,
+  options: CarryOverOptions = {},
+): Promise<PlanTask | undefined> {
+  const { questionId, value, answeredAt } = reply;
+  const task = deps.store
+    .allTasks()
+    .find((t) => t.userId === userId && t.pendingAsk?.questionId === questionId);
+  if (!task?.pendingAsk) return;
+  const lateMs = Date.parse(answeredAt) - Date.parse(task.pendingAsk.expiresAt);
+  const deferMs = options.maxSessionDeferMs ?? DEFAULT_MAX_SESSION_DEFER_MS;
+  const open = options.sessions?.activeForTask(userId, task.id);
+  if (lateMs >= 0 && !(open && lateMs < deferMs)) return;
+  const res = await answerCarryOver(
+    deps,
+    userId,
+    task.id,
+    questionId,
+    value,
+    readSettings,
+    options.sessions,
+  );
+  return res.ok ? res.task : undefined;
 }

@@ -76,6 +76,9 @@ export interface QuestionServiceDeps {
 
 const OPEN_STATES: QuestionState[] = ["delivered", "delivered_inbox_only"];
 
+export const isCarryOverQuestion = (question: Question | undefined): boolean =>
+  question?.sourceService === "schedule" && question.kind === "carry_over";
+
 /**
  * Cancels the pending question about an anomaly that `budget` reports as resolved, for example
  * answered on the web, so a later tap is refused. Answered and expired questions are kept.
@@ -178,7 +181,9 @@ export class QuestionService {
 
   /**
    * Records a reply. Returns true only for the reply that answered the question. A check-in button
-   * counts by the time of the tap, also when the expiry sweep ran before it was processed.
+   * counts by the time of the tap, also when the expiry sweep ran before it was processed. A
+   * carry-over button stays usable in the chat after its expiry: `schedule` may still be deferring
+   * the question, and only it knows whether the answer still counts (#1818).
    */
   async answer(
     userId: string,
@@ -195,8 +200,9 @@ export class QuestionService {
     const byTap = isCheckinQuestion(question);
     const now = this.deps.clock.now().getTime();
     const at = byTap ? Math.min(Date.parse(answeredAt), now) : now;
-    if (at >= Date.parse(question.expiresAt)) return false;
-    const from: QuestionState[] = byTap ? [...OPEN_STATES, "expired"] : OPEN_STATES;
+    const lateAllowed = via === "chat" && isCarryOverQuestion(question);
+    if (!lateAllowed && at >= Date.parse(question.expiresAt)) return false;
+    const from: QuestionState[] = byTap || lateAllowed ? [...OPEN_STATES, "expired"] : OPEN_STATES;
     if (!(await this.deps.store.transition(questionId, from, "answered"))) return false;
     try {
       await this.deps.publish({
