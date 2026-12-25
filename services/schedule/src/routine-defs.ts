@@ -152,6 +152,26 @@ export function createMemoryRoutineDefStore(): RoutineDefStore {
   };
 }
 
+/**
+ * `store` with a wake-up saved as `web_activity`, from before that was refused, read as the
+ * photo challenge: web activity proves nothing about getting up.
+ */
+export function readingStoredWakeMethod(store: RoutineDefStore): RoutineDefStore {
+  const read = (d: RoutineDef): RoutineDef =>
+    d.id === "wake" && d.commit.method === "web_activity"
+      ? { ...d, commit: { ...d.commit, method: "photo_challenge" } }
+      : d;
+  return {
+    list: (userId) => store.list(userId).map(read),
+    get: (userId, id) => {
+      const d = store.get(userId, id);
+      return d && read(d);
+    },
+    put: (def) => store.put(def),
+    remove: (userId, id) => store.remove(userId, id),
+  };
+}
+
 const minutesOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const timeOf = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 
