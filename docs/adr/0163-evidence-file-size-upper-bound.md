@@ -9,11 +9,12 @@ Status: accepted (2026-12-25). #1522.
 ## Decision
 
 - The registry schema of `evidence.max_file_mb` is `1..10`. The default stays 10.
-- `identity` refuses a higher value on write. `rules` treats a higher value stored earlier as invalid and applies the registry default, which is 10.
+- `identity` refuses a higher value on write. Its settings read does not return a higher value stored earlier, but the registry default, which is 10.
+- `rules` treats a higher value as invalid too and applies the registry default.
 
 ## Consequences
 
-- The limit shown from the setting is the limit enforced per file. No web change.
-- `identity` returns stored values as they are, so a value over 10 stored before this change is still shown until the admin sets it again. No web screen writes this key.
+- The limit shown from the setting is the limit enforced per file, also for a value stored before this change. `apps/web` is unchanged because it takes the number from the settings read.
+- The higher value stays in storage until the admin writes a lower one; writing 10 changes nothing, as 10 is already in force. Raising the bound later would bring an old stored value back into force.
 - A larger limit needs `ai` to take larger files first; raise both together.
 - The bound is per file. The total body of one answer is still capped separately (48 MiB).
