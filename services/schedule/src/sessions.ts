@@ -200,6 +200,10 @@ export async function startSession(
 ): Promise<StartSessionResult> {
   const task = deps.plan.store.getTask(userId, taskId);
   if (!task) return { ok: false, error: "not_in_plan" };
+  // The break shows from the planned end, so a start may come before the session job (#1799).
+  const open = deps.sessions.activeForTask(userId, taskId);
+  if (open && endIfDue(open, deps.plan.now().getTime())) await announceEnd(deps, open);
+  // Checked after the await above, so two starts at once cannot both pass.
   if (deps.sessions.activeForTask(userId, taskId)) return { ok: false, error: "already_active" };
   if (task.state === "planned") {
     const started = await startTask(deps.plan, userId, taskId);
@@ -235,6 +239,13 @@ export async function startSession(
     }),
   );
   return { ok: true, session };
+}
+
+/** Ends an open session whose planned end is at or before `atMs`; true when it did. */
+function endIfDue(s: WorkSession, atMs: number): boolean {
+  if (s.endedAt !== null || runningPause(s, atMs) || plannedEndMs(s, atMs) > atMs) return false;
+  s.endedAt = new Date(plannedEndMs(s, atMs)).toISOString();
+  return true;
 }
 
 async function announceEnd(deps: SessionDeps, s: WorkSession): Promise<boolean> {
@@ -293,10 +304,7 @@ export async function runSessionJob(
 ): Promise<{ ended: string[]; failed: string[] }> {
   const result = { ended: [] as string[], failed: [] as string[] };
   for (const s of deps.sessions.all()) {
-    const at = now.getTime();
-    if (s.endedAt === null && !runningPause(s, at) && plannedEndMs(s, at) <= at) {
-      s.endedAt = new Date(plannedEndMs(s, at)).toISOString();
-    }
+    endIfDue(s, now.getTime());
     if (s.endedAt === null || s.endAnnounced) continue;
     try {
       if (await announceEnd(deps, s)) result.ended.push(s.id);
