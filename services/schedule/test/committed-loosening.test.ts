@@ -95,6 +95,11 @@ async function setup(level = "commit", extra: Record<string, unknown> = {}) {
       await call("GET", "/routines");
       routineDefStore.put({ ...routineDefStore.get("u1", id)!, ...patch });
     },
+    create: async (payload: object) => {
+      const res = await call("POST", "/routines", payload);
+      expect(res.statusCode).toBe(200);
+      return res.json().data.routine as RoutineView;
+    },
     put: async (id: string, payload: object) => {
       const res = await call("PUT", `/routines/${id}`, payload);
       expect(res.statusCode).toBe(200);
@@ -566,7 +571,13 @@ describe("a bedtime moved across midnight keeps a night for every evening (#1735
 // The card says what is enforced now and when an edited value takes over (MW-758, ADR 0159).
 describe("the routine view shows what is held (#1741)", () => {
   const weekStart = local(30, "00:00");
-  const chosen = { method: "button", graceMinutes: 15, faultWeight: 2, time: "11:30" };
+  const chosen = {
+    method: "button",
+    graceMinutes: 15,
+    faultWeight: 2,
+    time: "11:30",
+    dueTime: "13:30",
+  };
   const held = (...fields: string[]) =>
     fields.map((field) => ({ field, effectiveFrom: weekStart }));
 
@@ -593,7 +604,7 @@ describe("the routine view shows what is held (#1741)", () => {
     { name: "an earlier time already past today", edits: [{ time: "09:00" }], editAt: "12:00", inForce: {}, heldChanges: [{ field: "time", effectiveFrom: local(24, "00:00") }] },
     { name: "several fields, in order", edits: [{ time: "14:00", commit: { graceMinutes: 90, faultWeight: 1 } }], inForce: {}, heldChanges: held("time", "graceMinutes", "faultWeight") },
     { name: "two different days", edits: [{ time: "09:00", commit: { graceMinutes: 90 } }], editAt: "12:00", inForce: {}, heldChanges: [{ field: "time", effectiveFrom: local(24, "00:00") }, ...held("graceMinutes")] },
-    { name: "at track", level: "track", edits: [{ time: "14:00", commit: { graceMinutes: 90, faultWeight: 1 } }], inForce: { time: "14:00", graceMinutes: 90, faultWeight: 1 }, heldChanges: [] },
+    { name: "at track", level: "track", edits: [{ time: "14:00", commit: { graceMinutes: 90, faultWeight: 1 } }], inForce: { time: "14:00", dueTime: "16:00", graceMinutes: 90, faultWeight: 1 }, heldChanges: [] },
   ];
 
   it.each(rows)("$name", async ({ edits, inForce, heldChanges, level, editAt }) => {
@@ -626,6 +637,38 @@ describe("the routine view shows what is held (#1741)", () => {
     const card = await t.card("lunch", weekStart);
     expect(card.inForce.graceMinutes).toBe(90);
     expect(card.heldChanges).toEqual([]);
+  });
+
+  // Grace counts from the window end of a meal, from the routine time otherwise (MW-766).
+  it("gives the window end of a meal as the time grace counts from", async () => {
+    const t = await setup();
+    const card = await t.card("lunch");
+    expect(card.inForce).toMatchObject({ time: "11:30", dueTime: "13:30" });
+  });
+
+  it.each(["wake", "sleep", "user"])("counts grace from the time of a %s routine", async (id) => {
+    const t = await setup();
+    let routineId = id;
+    if (id === "user") {
+      const res = await t.create({ name: "Exercise", time: "17:30", level: "commit" });
+      routineId = res.id;
+    }
+    const card = await t.card(routineId);
+    expect(card.inForce.dueTime).toBe(card.inForce.time);
+  });
+
+  it("keeps the old window end while a moved meal time is held", async () => {
+    const t = await setup();
+    await t.put("lunch", { time: "14:00" });
+    expect((await t.card("lunch")).inForce).toMatchObject({ time: "11:30", dueTime: "13:30" });
+    const next = await t.card("lunch", weekStart);
+    expect(next.inForce).toMatchObject({ time: "14:00", dueTime: "16:00" });
+  });
+
+  it("moves the window end at once below commit", async () => {
+    const t = await setup("track");
+    const card = await t.put("lunch", { time: "14:00" });
+    expect(card.inForce).toMatchObject({ time: "14:00", dueTime: "16:00" });
   });
 
   it("returns both for a new routine", async () => {
