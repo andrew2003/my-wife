@@ -372,7 +372,8 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
   const { timetablePersistence } = deps;
   const onboard = createOnboardingHandler({
     timetableRows,
-    readSettings,
+    // Seeded only once, so never from defaults while the settings cannot be read.
+    readSettings: readJobSettings,
     locale: config.uiLanguage,
     now,
     templateMinutes: deps.templateMinutes,

@@ -19,6 +19,10 @@ vi.mock("@my-wife/service-kit", async (original) => ({
   }),
   createDb: () => ({ db: {}, close: async () => undefined }),
 }));
+vi.mock("../src/onboarding-consumer", async (original) => ({
+  ...(await original<typeof import("../src/onboarding-consumer")>()),
+  startOnboardingConsumer: async () => ({ stop: async () => undefined }),
+}));
 vi.mock("../src/reply-consumer", () => ({
   createReplyDrainCheck: () => async () => true,
   startReplyConsumer: async () => ({ stop: async () => undefined }),

@@ -13,6 +13,7 @@ import {
   type DeliveryLog,
   type RedeliveryPolicy,
 } from "@my-wife/service-kit";
+import { ensureDeadLetterStream } from "./dead-letters";
 
 type NatsConnection = Parameters<typeof ensureStream>[0];
 
@@ -31,10 +32,7 @@ export async function startReplyConsumer(opts: {
   const { nats, prefix, handler, log, policy } = opts;
   const filterSubject = subject(prefix, REPLY_RECEIVED_SUBJECT);
   await ensureStream(nats, { name: replyStream(prefix), subjects: [filterSubject] });
-  await ensureStream(nats, {
-    name: jetstreamName("SCHEDULE_REPLIES_DEAD", prefix),
-    subjects: [subject(prefix, "dead.schedule.>")],
-  });
+  await ensureDeadLetterStream(nats, prefix);
   return startDurableConsumer({
     nats,
     stream: replyStream(prefix),
