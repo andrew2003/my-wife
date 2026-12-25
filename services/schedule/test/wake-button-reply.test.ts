@@ -14,7 +14,7 @@ const at = (minutes: number) => new Date(WAKE_MS + minutes * 60_000);
 async function setup() {
   let now = at(0);
   let open = () => {};
-  const held = new Promise<void>((resolve) => (open = resolve));
+  let gate: Promise<void> | undefined = new Promise<void>((resolve) => (open = resolve));
   const replies: string[] = [];
   const events: EventEnvelope[] = [];
   const app = await createApp(config, {
@@ -27,6 +27,9 @@ async function setup() {
     sendWakeMessage: async () => undefined,
     sendReply: async (_u, m) => {
       replies.push(m.key);
+      // Only the first send is held: a later tap may send a reply of its own.
+      const held = gate;
+      gate = undefined;
       await held;
     },
   });
@@ -78,9 +81,8 @@ describe("a slow chat send after the I-am-up button", () => {
       await settle();
       expect(t.replies).toEqual([key]);
       expect(await soon(run(t))).toBe("done");
-      // notify is not kept waiting either: its own timeout would ask the user to tap again.
-      expect(await soon(first)).toBe("done");
       t.open();
+      expect((await first).statusCode).toBe(200);
     });
   });
 

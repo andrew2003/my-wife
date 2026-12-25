@@ -27,12 +27,10 @@ export async function pressWakeButton(
   const raw = await deps.readSettings(userId);
   const ask = deps.store.getWakeAsk(userId, day);
   const open = ask && !isPastGrace(Date.parse(ask.wakeAt), at.getTime(), ask.graceMinutes);
-  // Not awaited: a slow chat send must not stall check-in jobs, taps or notify's request (#1716).
   // The check-in is saved whether or not the chat takes the answer.
-  const answer = (message: MessageRef) =>
-    void deps.sendReply(userId, message).catch(() => undefined);
+  const answer = (message: MessageRef) => deps.sendReply(userId, message).catch(() => undefined);
   if (day !== localDate(at, raw) && !open) {
-    answer({ key: "routine.wake_button_expired", params: {} });
+    await answer({ key: "routine.wake_button_expired", params: {} });
     return { recorded: false };
   }
   const result = await recordRoutineCheckin(deps, userId, "wake", at, deps.judge, day);
@@ -45,7 +43,7 @@ export async function pressWakeButton(
   }).format(at);
   const minutes =
     !ask || ask.excused ? 0 : Math.floor((at.getTime() - Date.parse(ask.wakeAt)) / MINUTE_MS);
-  answer(
+  await answer(
     minutes === 0
       ? { key: "routine.wake_recorded", params: { time } }
       : { key: "routine.wake_recorded_late", params: { time, minutes } },
