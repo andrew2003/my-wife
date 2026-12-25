@@ -82,7 +82,11 @@ export interface CheckinAsk {
  * False when the question is asked in quiet hours that do not end before the deadline: `notify`
  * holds it until they end (spec 31 section 1) and drops it once expired.
  */
-function reachesChat(raw: Record<string, unknown>, askedAt: Date, deadlineMs: number): boolean {
+export function reachesChat(
+  raw: Record<string, unknown>,
+  askedAt: Date,
+  deadlineMs: number,
+): boolean {
   const quiet = SETTINGS["notify.quiet_hours"].schema.safeParse(raw["notify.quiet_hours"]);
   const seenAt = questionDeadline(
     askedAt,
@@ -96,8 +100,8 @@ function reachesChat(raw: Record<string, unknown>, askedAt: Date, deadlineMs: nu
 /**
  * Asks once for the check-in of this routine and day, and keeps what was said: the day is judged
  * by that deadline, whatever is edited later. Only a question asked at `track` is followed by
- * another, when the routine is committed since. A late tap is not accepted: the question ends
- * with the deadline.
+ * another, when the routine is committed since or moved later (#1751). A late tap is not
+ * accepted: the question ends with the deadline.
  */
 export async function askCheckin(
   deps: RoutineDeps,
@@ -108,7 +112,8 @@ export async function askCheckin(
   const { routineId, date, dueMs, graceMinutes } = ask;
   if (deps.store.getCheckin(userId, routineId, date)) return;
   const asked = deps.store.getAsked(userId, routineId, date);
-  if (asked && !(asked.trackOnly && !ask.trackOnly)) return;
+  const askAgain = asked?.trackOnly && (!ask.trackOnly || asked.sent !== undefined);
+  if (asked && !asked.messageOnly && !askAgain) return;
   const deadlineMs = dueMs + graceMinutes * MINUTE_MS;
   const questionId = checkinQuestionId(userId, routineId, date, deadlineMs, ask.trackOnly);
   if (deps.store.hasReminded(userId, questionId)) return;

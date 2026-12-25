@@ -103,6 +103,7 @@ import {
   type RoutineDefStore,
 } from "./routine-defs";
 import type { RoutinePersistence, RoutineUnit } from "./routine-persistence";
+import { followMovedTime } from "./routine-moved";
 import type { FactPersistence } from "./fact-persistence";
 import type { Outage, OutageDeps } from "./outages";
 import {
@@ -1602,6 +1603,9 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
         : def;
     routineDefs.put(saved);
     const fresh = await routineDeps.readSettings(userId);
+    if (saved.time !== before.time) {
+      followMovedTime(routineDeps.store, userId, saved, fresh, at);
+    }
     return {
       ok: true,
       data: { routine: routineView(routineDeps.store, saved, fresh, at, weekFacts()) },
