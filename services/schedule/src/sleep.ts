@@ -1,6 +1,7 @@
 import { isPastGrace } from "./checkin-lateness";
 import type { EventEnvelope } from "@my-wife/contracts";
 import { RoutineLevelSchema, SETTINGS, type SleepNightStateSchema } from "@my-wife/contracts";
+import { LATE_NIGHT_QUICK_REASONS, lateNightQuestion, type LateNightReason } from "./late-night";
 import type { PlanDeps } from "./plan";
 import { wakeTimeOf } from "./routine-blocks";
 import { committedAfter, resolveCommitSettings } from "./routine-commit";
@@ -38,6 +39,8 @@ export interface SleepNight {
   remindedAt: string | null;
   /** UTC ISO time of the first web activity after bedtime, when the soft `late_night` label was set. */
   lateNightLabelledAt?: string | null;
+  /** The quick reason the user chose for being up, if any; informational only. */
+  lateNightReason?: LateNightReason;
   /** Set once `routine.late_detected` (`bedtime_missed`) was emitted for the night. */
   bedtimeMissedAt?: string | null;
 }
@@ -209,9 +212,6 @@ function reminderEvent(
   } as EventEnvelope;
 }
 
-/** Quick reasons offered with the late-night label (locale keys `routine.late_night.reason.<id>`). */
-export const LATE_NIGHT_QUICK_REASONS = ["urgent_work", "cannot_sleep"] as const;
-
 export interface LateNightResult {
   labelled: boolean;
   label: "late_night" | null;
@@ -249,7 +249,7 @@ export async function recordWebActivity(
     });
     if (!night) continue;
     if (!night.lateNightLabelledAt) {
-      await deps.plan.publish(lateNightReminderEvent(deps.plan, night, at));
+      await deps.plan.publish(lateNightQuestion(raw, night, at, deps.plan.now()));
       night.lateNightLabelledAt = at.toISOString();
       deps.store.put(night);
     }
@@ -340,22 +340,6 @@ function wakeAfter(
     if (wakeMs > bedtimeMs) return wakeMs;
   }
   return bedtimeMs + NIGHT_SPAN_MS;
-}
-
-function lateNightReminderEvent(plan: PlanDeps, night: SleepNight, at: Date): EventEnvelope {
-  return {
-    id: `routine-late-night-${nightRef(night)}`,
-    type: "routine.reminder_due",
-    occurredAt: plan.now().toISOString(),
-    userId: night.userId,
-    schemaVersion: 1,
-    payload: {
-      routine: "sleep",
-      dueAt: at.toISOString(),
-      messageKey: "routine.late_night_reminder",
-      params: {},
-    },
-  } as EventEnvelope;
 }
 
 /**

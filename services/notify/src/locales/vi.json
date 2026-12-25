@@ -108,6 +108,8 @@
   "routine.bedtime_reminder": "{bedtime} là giờ đi ngủ, còn {minutes} phút nữa. Bạn thu xếp nghỉ nhé.",
   "routine.bedtime_now_reminder": "Đến {bedtime} rồi, đi ngủ thôi.",
   "routine.late_night_reminder": "Quá giờ đi ngủ rồi. Bạn gác việc lại và đi ngủ nhé.",
+  "routine.late_night.reason.urgent_work": "Việc gấp",
+  "routine.late_night.reason.cannot_sleep": "Không ngủ được",
   "schedule.review_ready": "Bản tổng kết tuần bắt đầu ngày {date} đã sẵn sàng. Bạn mở lịch để xem nhé.",
   "monitor.urgent.heartbeat_lost": "Mình không thấy cửa sổ tập trung của bạn trong {seconds} giây. Cho mình biết có chuyện gì nhé.",
   "monitor.urgent.late_start": "Bạn chưa bắt đầu phiên tập trung cho khối việc sau {minutes} phút kể từ lúc khối bắt đầu. Hãy bắt đầu ngay và cho mình biết có chuyện gì nhé.",

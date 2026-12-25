@@ -85,9 +85,11 @@ const activity = async (userId: string) =>
     .data;
 const lateNightEvents = () =>
   world
-    .ofType("routine.reminder_due")
+    .ofType("ask.routine_checkin")
     .filter(
-      (e) => (e.payload as { messageKey: string }).messageKey === "routine.late_night_reminder",
+      (e) =>
+        (e.payload as { params: Record<string, unknown> }).params.messageKey ===
+        "routine.late_night_reminder",
     );
 
 it("routines extended: levels, late-night label, quiet hours, unclear photo and late wake", async () => {

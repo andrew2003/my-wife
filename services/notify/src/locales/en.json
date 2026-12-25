@@ -108,6 +108,8 @@
   "routine.bedtime_reminder": "Bedtime is at {bedtime}, {minutes} minutes from now. Time to wrap up.",
   "routine.bedtime_now_reminder": "It is {bedtime}, time for bed.",
   "routine.late_night_reminder": "It is past your bedtime. Put things down and get some sleep.",
+  "routine.late_night.reason.urgent_work": "Urgent work",
+  "routine.late_night.reason.cannot_sleep": "Cannot sleep",
   "schedule.review_ready": "Your weekly review for the week of {date} is ready. Open the schedule to read it.",
   "monitor.urgent.heartbeat_lost": "No sign of your focus window for {seconds} seconds. Tell me what happened.",
   "monitor.urgent.late_start": "You have not started the focus session for your block {minutes} minutes after it began. Start it now and tell me what happened.",

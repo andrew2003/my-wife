@@ -124,8 +124,15 @@ export async function startRoutinesWorld(opts: {
       readSettings: async () => settings,
       publish: async (e) => {
         events.push(e);
-        if (e.type === "routine.reminder_due") {
-          const p = e.payload as { messageKey: string; params: Record<string, string | number> };
+        // The late-night reminder is asked as a question (#1484); quiet hours hold it the same.
+        const asked =
+          e.type === "ask.routine_checkin"
+            ? (e.payload as { params: { messageKey?: string } }).params.messageKey
+            : undefined;
+        if (e.type === "routine.reminder_due" || asked === "routine.late_night_reminder") {
+          const p = asked
+            ? { messageKey: asked, params: {} }
+            : (e.payload as { messageKey: string; params: Record<string, string | number> });
           await dispatcher.send(e.userId, {
             id: randomUUID(),
             class: "timed",
