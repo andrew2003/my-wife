@@ -70,6 +70,34 @@ describe("breaks and pauses", () => {
     expect((await s.gap(120 + DEFAULT_GAP)).tickets).toHaveLength(1);
   });
 
+  // 1440 minutes is the safety ceiling recorded in docs/decisions.md.
+  it.each([
+    { setting: 1439, capped: 1439 },
+    { setting: 1440, capped: 1440 },
+    { setting: 1441, capped: 1440 },
+    { setting: 1e12, capped: 1440 },
+    { setting: Number.MAX_SAFE_INTEGER, capped: 1440 },
+  ])("bounds a break_max_minutes of $setting to $capped", async ({ setting, capped }) => {
+    const s = await setup({ "monitor.break_max_minutes": setting });
+    const sessionId = await s.start();
+    const res = await s.post("/breaks/start", { sessionId });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.allowedUntil).toBe(new Date(T0 + capped * 60_000).toISOString());
+    expect(s.events.find((e) => e.type === "break.started")?.payload).toMatchObject({
+      maxMinutes: capped,
+    });
+  });
+
+  it("bounds a very large planned length of a scheduled break", async () => {
+    const s = await setup();
+    const sessionId = await s.start();
+    const res = await s.app.startScheduledBreak("u1", sessionId, Number.MAX_SAFE_INTEGER);
+    expect(res).toMatchObject({
+      ok: true,
+      break: { allowedUntil: new Date(T0 + 1440 * 60_000).toISOString() },
+    });
+  });
+
   it("refuses a break beyond breaks_per_day with break.quota_exceeded", async () => {
     const s = await setup({ "monitor.breaks_per_day": 1 });
     const sessionId = await s.start();

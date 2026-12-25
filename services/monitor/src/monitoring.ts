@@ -882,6 +882,8 @@ async function positiveSetting(
     : SETTINGS[key].default;
 }
 const MINUTE_MS = 60 * SECOND_MS;
+/** A safety ceiling, not a user setting: a huge length would overflow the date. */
+const MAX_BREAK_MINUTES = 1440;
 
 /** The breaks not yet closed; one may be past its allowed end (the gap check needs that case). */
 export const openBreaks = (deps: MonitorDeps, sessionId: string) =>
@@ -905,7 +907,8 @@ export type BreakResult =
  * Starts a pause. A manual pause lasts up to `monitor.break_max_minutes` and at most
  * `monitor.breaks_per_day` start per day (beyond that: `break.quota_exceeded`, normal monitoring
  * continues). A scheduled pause (pomodoro break, meal block) lasts its planned `minutes` and
- * uses no quota. Announced as `break.started`; state changes after the event is published.
+ * uses no quota. Either length is cut to `MAX_BREAK_MINUTES`. Announced as `break.started`;
+ * state changes after the event is published.
  */
 export async function startBreak(
   deps: MonitorDeps,
@@ -942,6 +945,7 @@ export async function startBreak(
   } else {
     minutes = input.minutes ?? maxMinutes;
   }
+  minutes = Math.min(minutes, MAX_BREAK_MINUTES);
   const b: Break = {
     id: randomUUID(),
     userId,
