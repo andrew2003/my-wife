@@ -395,7 +395,7 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
   });
   app.decorate("runEvidencePurge", (now: Date) => evidence.purge(now));
 
-  const EVIDENCE_BODY_LIMIT = deps.evidenceBodyLimitBytes ?? 48 * 1024 * 1024;
+  const EVIDENCE_BODY_LIMIT = deps.evidenceBodyLimitBytes ?? 54 * 1024 * 1024;
   const uploads = createEvidenceUploads({
     bodyLimit: EVIDENCE_BODY_LIMIT,
     waitMs: deps.evidenceUploadWaitMs,

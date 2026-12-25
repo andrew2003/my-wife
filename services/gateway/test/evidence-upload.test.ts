@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import { SETTINGS } from "@my-wife/contracts";
+import { SETTINGS, validateSettingValue } from "@my-wife/contracts";
 import { createApp, SESSION_COOKIE } from "../src/index";
 
 const config = loadConfig({ SESSION_SECRET: "x".repeat(32), LOG_LEVEL: "silent" });
@@ -21,7 +21,7 @@ function setup({ rulesDown = false, gate = Promise.resolve() } = {}) {
     calls.push({
       url,
       headers: (init.headers ?? {}) as Record<string, string>,
-      body: init.body as string | undefined,
+      body: init.body ? await new Response(init.body).text() : undefined,
     });
     await gate;
     return Response.json({ ok: true, data: { seen: 1 } });
@@ -88,9 +88,22 @@ describe("gateway evidence upload", () => {
     expect(calls[0]?.body === body).toBe(true);
   });
 
+  it("passes the largest answer the settings allow: 4 files at the largest size (#1821)", async () => {
+    let largestMb = 1;
+    while (validateSettingValue("evidence.max_file_mb", largestMb + 1).success) largestMb += 1;
+    const { app, calls } = setup();
+    const dataBase64 = Buffer.alloc(largestMb * MIB).toString("base64");
+    const file = { name: "proof.png", mimeType: "image/png", dataBase64 };
+    // 4 is the default of the deployment setting `EVIDENCE_MAX_FILES` of rules.
+    const body = JSON.stringify({ reasonRef: null, files: [file, file, file, file] });
+    const res = await post(app, ANSWER, body);
+    expect(res.statusCode).toBe(200);
+    expect(calls[0]?.body === body).toBe(true);
+  });
+
   it("refuses a body over the transport limit of rules", async () => {
     const { app, calls } = setup();
-    const res = await post(app, ANSWER, "x".repeat(48 * MIB + 1));
+    const res = await post(app, ANSWER, "x".repeat(54 * MIB + 1));
     expect(res.statusCode).toBe(413);
     expect(calls).toHaveLength(0);
   });
@@ -101,7 +114,7 @@ describe("gateway evidence upload", () => {
   ])("answers 401 to %s before reading the body", async (_name, token) => {
     const { app, calls } = setup();
     // Over every limit: a 413 here would mean the body was read for an unknown sender.
-    const res = await post(app, ANSWER, "x".repeat(48 * MIB + 1), token);
+    const res = await post(app, ANSWER, "x".repeat(54 * MIB + 1), token);
     expect(res.statusCode).toBe(401);
     expect(res.json()).toEqual({ ok: false, error: { code: "gateway.unauthorized" } });
     expect(calls).toHaveLength(0);
@@ -143,7 +156,7 @@ describe("gateway evidence upload", () => {
 });
 
 describe("gateway evidence upload memory budget", () => {
-  const big = answer(22 * MIB); // about 29 MiB of body: two do not fit in 48 MiB
+  const big = answer(22 * MIB); // about 29 MiB of body: two do not fit in 54 MiB
 
   function held() {
     let open = () => {};

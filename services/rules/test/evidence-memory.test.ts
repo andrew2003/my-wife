@@ -1,5 +1,5 @@
 /**
- * The largest answers the body limit admits, on a `rules` process with the heap of the container
+ * The largest answers the settings allow, on a `rules` process with the heap of the container
  * (192 MB), must fit under its 256 MB memory limit (#1822). The process is measured by how much it
  * grows: what it holds when idle depends on the machine and Node, the growth much less. The idle
  * container uses under 100 MB of the limit, which leaves more than the 128 MB allowed here.
@@ -86,12 +86,12 @@ describe("memory of the largest evidence answers", () => {
     ["one answer", 1],
     ["three answers at once", 3],
   ])(
-    "stores %s of 4 files filling the body limit under 256 MB",
+    "stores %s of 4 files at the largest size under 256 MB",
     async (_name, answers) => {
       const ai = await startAi();
       const rules = await startRules(ai.url);
       try {
-        const file = Buffer.alloc(9 * MIB - 1024, 7);
+        const file = Buffer.alloc(10 * MIB, 7);
         file.set([0x89, 0x50, 0x4e, 0x47]);
         const dataBase64 = file.toString("base64");
         const body = JSON.stringify({

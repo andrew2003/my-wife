@@ -2120,7 +2120,8 @@ function build(fixture?: unknown, refusal?: Refusal, noContent?: boolean, admin?
         headers: { "content-type": "application/json" },
       });
     if (url === "http://identity/sessions/verify") return json(200, { ok: true, data: session });
-    const body = init.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
+    const sent = init.body ? await new Response(init.body).text() : "";
+    const body = sent ? (JSON.parse(sent) as unknown) : undefined;
     calls.push({ url, method: init.method ?? "GET", body });
     if (refusal) return json(refusal.status, { ok: false, error: refusal.error });
     if (noContent) return new Response(null, { status: 204 });
