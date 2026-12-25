@@ -499,12 +499,15 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     return fail(reply, 409, "schedule.no_open_question");
   });
 
+  const sessionDeps = { plan, sessions: deps.sessionStore ?? createMemorySessionStore() };
+
   /** Internal entry for the scheduler; safe to run any number of times. */
   const dayEndQueue = oneAtATime();
   const dayEnd = (at: Date) =>
     dayEndQueue(() =>
       runDayEndJob({ ...plan, now: () => at }, readJobSettings, {
         askExpiryMs: deps.carryOverAskExpiryMs,
+        sessions: sessionDeps.sessions,
       }),
     );
   app.decorate("runDayEndJob", dayEnd);
@@ -1100,8 +1103,6 @@ export function createApp(config: AppConfig, deps: ScheduleDeps = {}) {
     if (res.status === "not_found") return fail(reply, 404, "schedule.task_not_in_plan");
     return { ok: true, data: res };
   });
-
-  const sessionDeps = { plan, sessions: deps.sessionStore ?? createMemorySessionStore() };
 
   /** The start time is always the server time; the body only carries the task and length. */
   app.post("/sessions/start", async (req, reply) => {

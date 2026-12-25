@@ -3,6 +3,7 @@ import { addDays } from "./week-plan";
 import { zoneParts, zoneSetting } from "./review";
 import { envelope, type PlanDeps, type PlanTask, type TaskPriority } from "./plan";
 import { questionDeadline } from "./quiet-deadline";
+import type { SessionStore } from "./sessions";
 
 type CarryOverRule = "roll_forward" | "lower_priority" | "ask";
 export const CARRY_OVER_ANSWERS = ["roll_forward", "lower_priority", "skip"] as const;
@@ -17,6 +18,8 @@ export const DEFAULT_ASK_EXPIRY_MS = 86_400_000;
 
 export interface CarryOverOptions {
   askExpiryMs?: number;
+  /** A task with a session that has not ended is left to a later run. */
+  sessions?: Pick<SessionStore, "activeForTask">;
 }
 
 const DEMOTE: Record<TaskPriority, TaskPriority> = { high: "normal", normal: "low", low: "low" };
@@ -129,6 +132,7 @@ async function ask(deps: PlanDeps, task: PlanTask, settings: CarryOverSettings, 
  * Day-end job. Every task of a past day still `planned` or `in_progress` is handled by the
  * carry-over rule; once `carry_over_max_times` is reached the bot asks regardless of the rule.
  * A task with an open question is left alone until it expires, then it rolls forward.
+ * A running or paused session defers its task, so the session can still be finished (#1297).
  * Idempotent: a carried task sits on a later day, an asked task holds its open question.
  */
 export async function runDayEndJob(
@@ -150,6 +154,7 @@ export async function runDayEndJob(
       }
       const today = todayOf(now, settings.zone);
       if (task.day >= today) continue;
+      if (options.sessions?.activeForTask(task.userId, task.id)) continue;
       if (task.pendingAsk) {
         if (Date.parse(task.pendingAsk.expiresAt) > now.getTime()) continue;
         await carry(deps, task, false, today);
