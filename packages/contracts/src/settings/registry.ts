@@ -142,7 +142,8 @@ export const SETTINGS = {
     "rules",
   ),
   /** Evidence upload limits and retention (docs/spec/12-rules.md, "Evidence"). */
-  "evidence.max_file_mb": def(posInt, 10, "rules", "admin"),
+  /** At most 10: `ai` reads no larger file, so a higher limit would not be in force (ADR 0163). */
+  "evidence.max_file_mb": def(posInt.max(10), 10, "rules", "admin"),
   "evidence.review_max_hours": def(posInt, 24, "rules", "admin"),
   "evidence.retention_days": def(posInt, 30, "rules", "admin"),
   /** Maximum of the weekly fault scale shown in the weekly review (ADR 0048). */

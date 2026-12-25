@@ -1,4 +1,4 @@
-import { SETTINGS } from "@my-wife/contracts";
+import { SETTINGS, validateSettingValue } from "@my-wife/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
 import { createDrizzleStores } from "../src/drizzle-stores";
@@ -103,7 +103,7 @@ describe("evidence reading in the deployed service", () => {
   const answered = (data: unknown) => () => json(200, { ok: true, data });
   const tooLarge = "rules.evidence_too_large";
   it.each([
-    // `ai` takes a smaller file than a raised `evidence.max_file_mb` may allow.
+    // The transport limit of `ai` still answers for itself.
     ["a file over what ai takes", refusal(413, "file_too_large"), tooLarge],
     ["ai busy", refusal(503, "busy"), failed],
     ["consent not checked", refusal(403, "consent_unchecked"), failed],
@@ -165,13 +165,27 @@ describe("configured evidence settings in the deployed service", () => {
   const DAY_MS = 24 * 3_600_000;
   const values = (v: Record<string, unknown>) => () => json(200, { ok: true, data: { values: v } });
   const pngOf = (bytes: number) => Buffer.concat([PNG, Buffer.alloc(bytes - PNG.length)]);
-  const maxMb = SETTINGS["evidence.max_file_mb"].default;
+  it.each([
+    { name: "a lowered limit", value: 1, allowed: true },
+    { name: "the most ai reads", value: 10, allowed: true },
+    { name: "one over it", value: 11, allowed: false },
+    { name: "far over it", value: 36, allowed: false },
+  ])("evidence.max_file_mb may be set to $name: $allowed", ({ value, allowed }) => {
+    expect(validateSettingValue("evidence.max_file_mb", value).success).toBe(allowed);
+  });
   const keepDays = SETTINGS["evidence.retention_days"].default;
 
   it.each([
     { name: "a lowered limit refuses", limit: 1, bytes: MB + 1, status: 422 },
     { name: "a lowered limit accepts up to it", limit: 1, bytes: MB, status: 200 },
-    { name: "a raised limit accepts", limit: maxMb + 2, bytes: maxMb * MB + 1, status: 200 },
+    { name: "the largest limit accepts up to it", limit: 10, bytes: 10 * MB, status: 200 },
+    // `ai` reads no more than 10 MiB, so a larger value stored earlier is not in force (ADR 0163).
+    {
+      name: "a value over what ai reads is not applied",
+      limit: 12,
+      bytes: 10 * MB + 1,
+      status: 422,
+    },
   ])("evidence.max_file_mb: $name", async ({ limit, bytes, status }) => {
     const t = await deployed(read, values({ "evidence.max_file_mb": limit }));
     const res = await t.upload(pngOf(bytes));
