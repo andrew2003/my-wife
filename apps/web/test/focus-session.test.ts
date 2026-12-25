@@ -16,6 +16,8 @@ import {
   pauseSession,
   resumeSession,
   ringFraction,
+  SESSION_READ_TIMEOUT_MS,
+  stillOpen,
   urgentSecondsLeft,
   type FocusSession,
 } from "../lib/focus-session";
@@ -147,7 +149,10 @@ describe("loading the session", () => {
       return json(200, sessionBody(START + 5000));
     });
     const s = await loadFocusSession(SID, clock, doFetch);
-    expect(doFetch).toHaveBeenCalledWith(`/api/sessions/${SID}`, { cache: "no-store" });
+    expect(doFetch).toHaveBeenCalledWith(`/api/sessions/${SID}`, {
+      cache: "no-store",
+      signal: expect.any(AbortSignal),
+    });
     expect(s?.endsAtMs).toBe(START + 25 * 60_000);
     expect(s?.remainingSeconds).toBe(1495);
     expect(s?.breakMinutes).toBe(5);
@@ -814,5 +819,159 @@ describe("a session changed elsewhere, noticed on an open screen", () => {
     const { t } = follow({ ...onBreak, endsAtMs: START }, read);
     await run(t, 60);
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+/** Replaces the platform timeout with a signal the test fires; fake timers do not drive it. */
+function stubTimeout() {
+  const pending: { ms: number; abort: () => void }[] = [];
+  const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    pending.push({ ms, abort: () => controller.abort(new DOMException("", "TimeoutError")) });
+    return controller.signal;
+  });
+  return {
+    /** Lets the timeout of the oldest unfinished read pass. */
+    async pass() {
+      const next = pending.shift();
+      expect(next?.ms).toBe(SESSION_READ_TIMEOUT_MS);
+      next?.abort();
+      await new Promise((r) => setTimeout(r, 0));
+    },
+    restore: () => spy.mockRestore(),
+  };
+}
+
+/** A request that only ends when its signal aborts. */
+const hung = (signal?: AbortSignal | null) =>
+  new Promise<Response>((_resolve, reject) =>
+    signal?.addEventListener("abort", () => reject(signal.reason)),
+  );
+
+describe("a session read that gets no full answer", () => {
+  const POLL = 15_000;
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const DONE_BODY = viewBody({
+    remainingSeconds: 0,
+    phase: "done",
+    endedAt: new Date(START + 60_000).toISOString(),
+  });
+  const PAUSED: FocusSession = {
+    ...SESSION,
+    remainingSeconds: 900,
+    pause: { endsAtMs: START + 5 * 60_000 },
+  };
+  /** Follows `session` with the real loader; the first read hangs, later ones get `later`. */
+  const follow = (session: FocusSession, later: unknown, startMs = START) => {
+    const timeout = stubTimeout();
+    const t = fakeTime(startMs);
+    let calls = 0;
+    const doFetch = vi.fn((_url: string, init?: RequestInit) =>
+      calls++ === 0 ? hung(init?.signal) : Promise.resolve(json(200, later)),
+    );
+    const changes: FocusSession[] = [];
+    const seen: number[] = [];
+    const followed = followSessionClock({
+      session,
+      read: () => loadFocusSession(SID, t.clock, doFetch),
+      onChange: (s) => changes.push(s),
+      onTick: (n) => seen.push(n),
+      pollMs: POLL,
+      ...t,
+    });
+    const run = async (seconds: number) => {
+      for (let i = 0; i < seconds; i++) {
+        t.advance(1000);
+        await flush();
+      }
+    };
+    const stop = () => {
+      followed.stop();
+      timeout.restore();
+    };
+    return { t, timeout, doFetch, changes, seen, run, stop };
+  };
+
+  it("has a limit of 5 seconds", () => {
+    expect(SESSION_READ_TIMEOUT_MS).toBe(5000);
+  });
+
+  it("gives up a hung poll, keeps counting and reads again at the next poll", async () => {
+    const f = follow(SESSION, DONE_BODY);
+    await f.run(20);
+    await f.timeout.pass();
+    expect(f.changes).toEqual([]);
+    expect(f.seen.at(-1)).toBe(25 * 60 - 20);
+    await f.run(9);
+    expect(f.doFetch).toHaveBeenCalledTimes(1);
+    await f.run(1);
+    expect(f.doFetch).toHaveBeenCalledTimes(2);
+    expect(f.changes.map((s) => s.phase)).toEqual(["done"]);
+    f.stop();
+  });
+
+  it("returns null when the headers arrive and the body never does", async () => {
+    const timeout = stubTimeout();
+    const read = loadFocusSession(SID, undefined, async (_url, init) => {
+      const body = new ReadableStream({
+        start(stream) {
+          init?.signal?.addEventListener("abort", () => stream.error(init.signal?.reason));
+        },
+      });
+      return new Response(body, { status: 200 });
+    });
+    await flush();
+    await timeout.pass();
+    expect(await read).toBeNull();
+    timeout.restore();
+  });
+
+  it.each(["break", "done"])("reads again 5 s after a hung read at zero (%s)", async (phase) => {
+    const almost = { ...SESSION, remainingSeconds: 1, endsAtMs: START + 25 * 60_000 };
+    const later = viewBody({ remainingSeconds: 0, phase });
+    const f = follow(almost, later, almost.endsAtMs - 1000);
+    await f.run(1);
+    expect(f.doFetch).toHaveBeenCalledTimes(1);
+    await f.timeout.pass();
+    expect(f.t.timerMs()).toBe(5000);
+    await f.t.fire();
+    expect(f.changes.map((s) => s.phase)).toEqual([phase]);
+    f.stop();
+  });
+
+  it("starts no second read on tab visible while one hangs, then polls again", async () => {
+    const f = follow(SESSION, DONE_BODY);
+    await f.run(15);
+    f.t.show();
+    await flush();
+    expect(f.doFetch).toHaveBeenCalledTimes(1);
+    await f.timeout.pass();
+    await f.run(15);
+    expect(f.doFetch).toHaveBeenCalledTimes(2);
+    expect(f.changes.map((s) => s.phase)).toEqual(["done"]);
+    f.stop();
+  });
+
+  it.each([
+    ["the next poll", START, 15_000],
+    ["the pause end", START + 5 * 60_000 - 20_000, 5000],
+  ])("goes on with a paused session until %s", async (_name, startMs, nextMs) => {
+    const f = follow(PAUSED, DONE_BODY, startMs);
+    await f.t.fire();
+    expect(f.t.timerMs()).toBeNull();
+    await f.timeout.pass();
+    expect(f.t.timerMs()).toBe(nextMs);
+    await f.t.fire();
+    expect(f.changes.map((s) => s.phase)).toEqual(["done"]);
+    f.stop();
+  });
+});
+
+describe("a late answer to an action", () => {
+  it("speaks only to the session it was sent for, while that one is open", () => {
+    expect(stillOpen({ id: SID, ended: false }, SID)).toBe(true);
+    expect(stillOpen({ id: SID, ended: true }, SID)).toBe(false);
+    expect(stillOpen({ id: "another", ended: false }, SID)).toBe(false);
+    expect(stillOpen(null, SID)).toBe(false);
   });
 });
