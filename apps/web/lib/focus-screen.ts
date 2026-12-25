@@ -409,6 +409,26 @@ export async function loadFocusTarget(
   return found.status === "ready" ? { ...found, session } : found;
 }
 
+export type RestartResult =
+  Extract<FocusTarget, { status: "ready" }> | { status: "closed" } | { status: "error" };
+
+/**
+ * "Start a new session": reads the task again and starts nothing. An open task reads "Not started"
+ * with Start, even when its window has passed; a session started elsewhere is shown as it is.
+ */
+export async function loadRestart(
+  taskId: string,
+  now: Date,
+  settings: FocusSettings,
+  doFetch: FetchLike = fetch,
+): Promise<RestartResult> {
+  const target = await loadFocusTarget({ sessionId: "", taskId }, now, settings, doFetch);
+  if (target.status !== "ready") return { status: "error" };
+  if (target.session) return target;
+  if (!(await loadTaskOpen(taskId, doFetch))) return { status: "closed" };
+  return { ...target, startAllowed: true, block: { ...target.block, ended: false } };
+}
+
 /**
  * Pomodoro n / m and the two tiles. Null and "–" mean unknown: an ended card whose session cannot
  * be read has no number to show, while a block that has not started has simply counted nothing.

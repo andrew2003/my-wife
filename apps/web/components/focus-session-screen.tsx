@@ -17,6 +17,7 @@ import {
   frozenRemaining,
   loadFocusSettings,
   loadFocusTarget,
+  loadRestart,
   loadSummary,
   loadTaskOpen,
   sessionLog,
@@ -91,6 +92,9 @@ export function FocusSessionScreen(props: {
   const [tabVisible, setTabVisible] = useState(true);
   const pip = useRef<CountdownPip | null>(null);
   const sound = useRef<EndSound | null>(null);
+  // The session on the screen, so that a late summary of an earlier one is dropped.
+  const shownSession = useRef<string | null>(null);
+  shownSession.current = session?.id ?? null;
 
   const show = useCallback((s: FocusSession) => setSession(s), []);
 
@@ -130,6 +134,7 @@ export function FocusSessionScreen(props: {
   const readSummary = useCallback(
     async (id: string) => {
       const data = await loadSummary(id);
+      if (shownSession.current !== id) return;
       setSummaryFailed(data === null);
       if (!data || !settings) return;
       setSummary({
@@ -159,6 +164,15 @@ export function FocusSessionScreen(props: {
       alive = false;
     };
   }, [ended, sessionId, taskId]);
+  // A pending "Start a new session"; dropped when the session or the task changes, or on leaving.
+  const restarting = useRef<object | null>(null);
+  useEffect(
+    () => () => {
+      restarting.current = null;
+    },
+    [sessionId, taskId],
+  );
+
   useEffect(() => {
     if (!sessionId || !settings) return;
     let alive = true;
@@ -268,16 +282,43 @@ export function FocusSessionScreen(props: {
     show(res.session);
   };
 
+  /** "Start a new session": back to what the server says of the task; Start starts the clock. */
+  const restart = async () => {
+    if (!block || !settings || restarting.current) return;
+    const press = {};
+    restarting.current = press;
+    const found = await loadRestart(block.taskId, new Date(systemClock.now()), settings);
+    if (restarting.current !== press) return;
+    restarting.current = null;
+    if (found.status === "error") return setNotice("focus.action_failed");
+    if (found.status === "closed") return setRestartFor(null);
+    shownSession.current = found.session?.id ?? null;
+    setBlock(found.block);
+    setStartAllowed(found.startAllowed);
+    setSession(found.session);
+    setSummary(null);
+    setSummaryFailed(false);
+    setTicket(null);
+    setNotice(null);
+    setLeaveOpen(false);
+    setLeaveReason("");
+    setConnection("stable");
+    // A reload must show this task, not the old session or the block of the hour.
+    window.history.replaceState(
+      null,
+      "",
+      `/schedule/focus?taskId=${encodeURIComponent(found.block.taskId)}`,
+    );
+  };
+
   const onAction = (action: ActionId) => {
     // Any press is a user gesture: it allows the sound to play later.
     void sound.current?.unlock();
     setNotice(null);
-    const starting =
-      action === "start" ||
-      action === "restart" ||
-      (action === "resume" && session?.phase === "break");
+    const starting = action === "start" || (action === "resume" && session?.phase === "break");
     if (starting && switches.pip) openPip((settings?.workMinutes ?? 0) * 60);
-    if (action === "start" || action === "restart") return void startNew();
+    if (action === "start") return void startNew();
+    if (action === "restart") return void restart();
     if (action === "leave") return setLeaveOpen(true);
     if (!session) return;
     if (action === "pause") return changeClock(pauseSession(session.id));
