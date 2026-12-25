@@ -14,12 +14,14 @@ import {
   WakeTodayResponseSchema,
   type FaultEntry,
   type RoutineCheckinMethod,
+  type RoutineHeldField,
   type RoutineLevel,
   type RoutineView,
 } from "@my-wife/contracts";
 import type { z } from "zod";
 import { loadTimeZone } from "./budget-overview";
 import { loadFaultList } from "./budget-penalties";
+import { localDayAndTime } from "./dashboard";
 import type { RemarkFacts } from "./companion-facts";
 import { shiftDay } from "./schedule-screen";
 
@@ -193,6 +195,19 @@ export function faultSummary(data: RoutinesData): FaultSummaryView {
     .filter((f) => f.weekFirstDay === newest)
     .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
   return { weekPoints, earlier: { firstDay: newest, faults } };
+}
+
+/** The held fields by the local day their new values take effect, earliest first. */
+export function heldByDay(
+  routine: RoutineView,
+  timeZone: string,
+): { day: string; fields: RoutineHeldField[] }[] {
+  const days = new Map<string, RoutineHeldField[]>();
+  for (const { field, effectiveFrom } of routine.heldChanges) {
+    const { day } = localDayAndTime(new Date(effectiveFrom), timeZone);
+    days.set(day, [...(days.get(day) ?? []), field]);
+  }
+  return [...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, fields]) => ({ day, fields }));
 }
 
 export type LevelAction =
@@ -376,7 +391,7 @@ export function routinesRemarkFacts(routines: readonly RoutineView[]): RemarkFac
   if (!sleep || sleep.level === "off") return null;
   return {
     wakeStreak: routines.find((r) => r.id === "wake")?.streak ?? 0,
-    bedtimeReminder: minutesBefore(sleep.time, sleep.leadMinutes),
+    bedtimeReminder: minutesBefore(sleep.inForce.time, sleep.leadMinutes),
   };
 }
 

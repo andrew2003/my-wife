@@ -27,21 +27,24 @@ const signed = {
   penaltySavingsUnlock: { kind: "goal" as const, value: "5000000" },
 };
 const cell = (field: string, value: string) => ({ field, value, editable: false });
-const routine = (over: Record<string, unknown>) => ({
-  id: "wake",
-  kind: "wake",
-  name: null,
-  time: "06:30",
-  leadMinutes: 0,
-  level: "commit",
-  commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
-  pendingChange: null,
-  inForce: { time: "06:30", method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
-  heldChanges: [],
-  week: [],
-  streak: 0,
-  ...over,
-});
+const routine = (over: Record<string, unknown>) => {
+  const chosen = {
+    id: "wake",
+    kind: "wake",
+    name: null,
+    time: "06:30",
+    leadMinutes: 0,
+    level: "commit",
+    commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
+    pendingChange: null,
+    heldChanges: [],
+    week: [],
+    streak: 0,
+    ...over,
+  };
+  // Nothing is held unless a test says otherwise.
+  return { inForce: { time: chosen.time, ...chosen.commit }, ...chosen, ...over };
+};
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const data: CommitmentData = {
   contract: signed,
@@ -95,6 +98,17 @@ const texts = (d: CommitmentData, locale: "en" | "vi" = "en") =>
   commitmentModel(d, locale).rows.map((r) => r.text);
 
 describe("commitment model", () => {
+  it("shows the committed values in force, not a held choice", () => {
+    const held = routine({
+      time: "07:00",
+      commit: { method: "button", graceMinutes: 30, faultWeight: 1 },
+      inForce: { time: "06:30", method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
+      heldChanges: [{ field: "time", effectiveFrom: "2026-11-29T17:00:00.000Z" }],
+    });
+    const rows = texts({ ...data, routines: [held] as CommitmentData["routines"] });
+    expect(rows[7]).toBe("Wake up 06:30, confirmed by photo, 15 minutes of grace.");
+  });
+
   it("writes the eight rows of the artboard", () => {
     const model = commitmentModel(data, "en");
     expect(model.title).toBe("Commitment for cycle 16/11 – 13/12");

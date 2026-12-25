@@ -4,21 +4,24 @@ import { loadRemark } from "../lib/companion";
 import { readRemarkFacts, screenNeedsFacts } from "../lib/companion-facts";
 import { loadRoutinesRemarkFacts, routinesRemarkFacts } from "../lib/routines";
 
-const routine = (over: Record<string, unknown>) => ({
-  id: "wake",
-  kind: "wake",
-  name: null,
-  time: "06:30",
-  leadMinutes: 0,
-  level: "commit",
-  commit: { method: "button", graceMinutes: 15, faultWeight: 1 },
-  pendingChange: null,
-  inForce: { time: "06:30", method: "button", graceMinutes: 15, faultWeight: 1 },
-  heldChanges: [],
-  week: Array.from({ length: 7 }, (_, i) => ({ date: `2026-11-0${i + 2}`, mark: "none" })),
-  streak: 0,
-  ...over,
-});
+const routine = (over: Record<string, unknown>) => {
+  const chosen = {
+    id: "wake",
+    kind: "wake",
+    name: null,
+    time: "06:30",
+    leadMinutes: 0,
+    level: "commit",
+    commit: { method: "button", graceMinutes: 15, faultWeight: 1 },
+    pendingChange: null,
+    heldChanges: [],
+    week: Array.from({ length: 7 }, (_, i) => ({ date: `2026-11-0${i + 2}`, mark: "none" })),
+    streak: 0,
+    ...over,
+  };
+  // Nothing is held unless a test says otherwise.
+  return { inForce: { time: chosen.time, ...chosen.commit }, ...chosen, ...over };
+};
 const wake = (over: Record<string, unknown> = {}) => routine({ streak: 5, ...over });
 const sleep = (over: Record<string, unknown> = {}) =>
   routine({
@@ -45,6 +48,17 @@ describe("routinesRemarkFacts", () => {
       "no lead",
       [wake({ streak: 0 }), sleep({ leadMinutes: 0 })],
       { wakeStreak: 0, bedtimeReminder: "23:00" },
+    ],
+    [
+      "a held bedtime: the reminder follows the time in force",
+      [
+        wake(),
+        sleep({
+          time: "23:45",
+          inForce: { time: "23:00", method: "web_activity", graceMinutes: 0, faultWeight: 1 },
+        }),
+      ],
+      { wakeStreak: 5, bedtimeReminder: "22:30" },
     ],
     ["no wake routine", [sleep()], { wakeStreak: 0, bedtimeReminder: "22:30" }],
     ["sleep routine off, so no reminder goes out", [wake(), sleep({ level: "off" })], null],
