@@ -186,13 +186,16 @@ export interface FocusBlock {
   monitored: boolean;
   pomodoroIndex: number;
   pomodoroCount: number;
-  /** The occurrence is done, finished early or missed: its session is over. */
+  /**
+   * The occurrence is done, finished early or missed: its session is over. A task link to a
+   * missed block whose task is still open reads false.
+   */
   ended: boolean;
 }
 
 export interface PickedBlock {
   block: DayBlock;
-  /** The named block already ended: Start is hidden and the screen reads "Ended". */
+  /** The named block already ended by its state; the task is not asked here. */
   ended: boolean;
   /** False when the block shown is only the next one: Start is hidden (Q-0029). */
   startAllowed: boolean;
@@ -407,6 +410,11 @@ export async function loadFocusTarget(
     const own = await loadTaskBlock(link.taskId, null, doFetch);
     if (!own) return { status: "error" };
     found = own;
+  } else if (!session && link.taskId && found.status === "ready" && found.block.ended) {
+    // A missed block says only that its time is over: an open task can still be started.
+    if (await loadTaskOpen(link.taskId, doFetch)) {
+      found = { ...found, startAllowed: true, block: { ...found.block, ended: false } };
+    }
   }
   return found.status === "ready" ? { ...found, session } : found;
 }
