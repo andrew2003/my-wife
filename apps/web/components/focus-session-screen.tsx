@@ -28,7 +28,6 @@ import {
 } from "../lib/focus-screen";
 import { loadFocusSwitches, saveFocusSwitches, type FocusSwitches } from "../lib/focus-switches";
 import {
-  blockPercent,
   analysisHeld,
   giveReason,
   loadFocusSession,
@@ -37,6 +36,7 @@ import {
   pauseSession,
   resumeSession,
   ringFraction,
+  sessionPercent,
   urgentSecondsLeft,
   type ClockChange,
   type FocusSession,
@@ -340,7 +340,7 @@ export function FocusSessionScreen(props: {
       clockText={formatRemaining(shownRemaining)}
       fraction={session && !ended ? ringFraction(clockRemaining, workMinutes) : 1}
       workMinutes={workMinutes}
-      pomodoroPercent={session ? blockPercent(index, count, clockRemaining, workMinutes) : 0}
+      pomodoroPercent={session ? sessionPercent(session, clockRemaining) : 0}
       pomodoroText={`${index} / ${count}`}
       distractions={summary?.distractions ?? 0}
       faultPoints={summary?.faultPoints ?? 0}

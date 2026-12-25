@@ -24,6 +24,7 @@ import {
   logLine,
   pickBlock,
   sessionLog,
+  type FocusTarget,
   stateView,
   startSession,
   stopWithReason,
@@ -32,7 +33,12 @@ import {
 } from "../lib/focus-screen";
 import { hasOwnHeader } from "../lib/nav";
 import { FocusSessionView } from "../components/focus-session-view";
-import { signalRows, type FocusSession } from "../lib/focus-session";
+import {
+  loadFocusSession,
+  sessionPercent,
+  signalRows,
+  type FocusSession,
+} from "../lib/focus-session";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -715,8 +721,98 @@ describe("loadFocusTarget: which block and running session the screen follows", 
       expect(usesCamera("full", got.block.monitored)).toBe(false);
     });
   });
+  describe("a link naming a task that is no block of today, with no running session", () => {
+    const named = (f: ReturnType<typeof server>) => load(f, "", OTHER);
+
+    it("shows that task as ended once it is done, never another block", async () => {
+      const done = { ...own, state: "done", window: { start: "23:30", end: "00:30" } };
+      for (const blocks of [[], [block()]]) {
+        const got = await named(server(blocks, [done], null));
+        expect(got).toMatchObject({
+          status: "ready",
+          session: null,
+          startAllowed: false,
+          block: {
+            taskId: OTHER,
+            title: "Read the report",
+            range: "23:30 – 00:30",
+            pomodoroIndex: 1,
+            pomodoroCount: 1,
+            ended: true,
+          },
+        });
+        const ready = got as Extract<FocusTarget, { status: "ready" }>;
+        const state = focusState({ session: null, away: false, blockEnded: ready.block.ended });
+        expect(state).toBe("ended");
+      }
+    });
+
+    it("never takes the running session of the other block", async () => {
+      const got = await named(server([block()], [{ ...own, state: "done" }], TASK));
+      expect(got).toMatchObject({ session: null, block: { taskId: OTHER, ended: true } });
+    });
+
+    it("can be started while the task is still open", async () => {
+      const got = await named(server([block()], [{ ...own, state: "planned" }], null));
+      expect(got).toMatchObject({ startAllowed: true, block: { taskId: OTHER, ended: false } });
+    });
+
+    it("is an error when the task cannot be read", async () => {
+      expect(await named(server([block()], [], null))).toEqual({ status: "error" });
+      expect(await named(server([], [], null))).toEqual({ status: "error" });
+    });
+  });
   it("is an error for a session that cannot be read", async () => {
     expect(await load(server([block()], [], null), SID)).toEqual({ status: "error" });
+  });
+});
+
+describe("Pomodoro bar of a session", () => {
+  /** 25 minutes of work started at NOW, as `GET /sessions/:id` answers `later` minutes on. */
+  const read = async (over: Record<string, unknown>, later = 600) => {
+    const view = {
+      id: SID,
+      taskId: TASK,
+      startedAt: new Date(NOW).toISOString(),
+      durationMinutes: 25,
+      endedAt: null,
+      plannedEndAt: new Date(NOW + 25 * 60_000).toISOString(),
+      serverNow: new Date(NOW + later * 60_000).toISOString(),
+      remainingSeconds: 0,
+      phase: "done",
+      monitoringPaused: false,
+      break: null,
+      pause: null,
+      pomodoroIndex: 1,
+      pomodoroCount: 2,
+      stopReason: null,
+      ...over,
+    };
+    const session = await loadFocusSession(SID, { now: () => NOW }, async () =>
+      json(200, { ok: true, data: { session: view } }),
+    );
+    return session!;
+  };
+  const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString();
+
+  it("stays at the time worked when a session was ended early", async () => {
+    const session = await read({ endedAt: at(3) });
+    expect(sessionPercent(session, 0)).toBe(6);
+    // A remaining time left over from the last tick does not move it either.
+    expect(sessionPercent(session, 22 * 60)).toBe(6);
+  });
+  it("leaves pauses out of the time worked", async () => {
+    // Five minutes of pause moved the planned end to 00:30.
+    const session = await read({ endedAt: at(8), plannedEndAt: at(30) });
+    expect(sessionPercent(session, 0)).toBe(6);
+  });
+  it("counts the whole pomodoro after a natural end", async () => {
+    expect(sessionPercent(await read({ endedAt: at(25) }), 0)).toBe(50);
+  });
+  it("follows the clock while the session is open", async () => {
+    const session = await read({ phase: "work", remainingSeconds: 20 * 60 }, 5);
+    expect(sessionPercent(session, 20 * 60)).toBe(10);
+    expect(sessionPercent(session, 10 * 60)).toBe(30);
   });
 });
 

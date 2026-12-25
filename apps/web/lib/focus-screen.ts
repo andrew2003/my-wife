@@ -299,15 +299,16 @@ export async function loadFocusBlock(
 }
 
 /**
- * The card of a task that is no block of today: planned outside the timetable, or left on an
- * earlier day by a session that runs past midnight. Null when the task cannot be read.
+ * The card of a task that is no block of today: planned outside the timetable, or on another day,
+ * as after a session that ran past midnight. Null when the task cannot be read.
  */
 async function loadTaskBlock(
-  session: FocusSession,
+  taskId: string,
+  session: FocusSession | null,
   doFetch: FetchLike,
 ): Promise<Extract<BlockResult, { status: "ready" }> | null> {
   try {
-    const res = await doFetch(`/api/tasks/${encodeURIComponent(session.taskId)}`, {
+    const res = await doFetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
       cache: "no-store",
     });
     const parsed = GetTaskResponseSchema.safeParse(await res.json());
@@ -322,8 +323,8 @@ async function loadTaskBlock(
         range: task.window ? `${task.window.start} – ${task.window.end}` : "",
         taskId: task.id,
         monitored: task.monitoringProfile === "camera",
-        pomodoroIndex: session.pomodoroIndex,
-        pomodoroCount: session.pomodoroCount,
+        pomodoroIndex: session?.pomodoroIndex ?? 1,
+        pomodoroCount: session?.pomodoroCount ?? 1,
         ended: !open,
       },
     };
@@ -358,7 +359,7 @@ export async function loadFocusTarget(
   if (!session) {
     const blockTask = found.status === "ready" ? found.block.taskId : null;
     // null looks through every task in progress today; a link that names a task keeps to it.
-    const asked = link.taskId ? [link.taskId, blockTask] : [blockTask, null];
+    const asked = link.taskId ? [link.taskId] : [blockTask, null];
     for (const taskId of new Set(asked)) {
       const running = await findRunningSession(taskId, now, doFetch);
       if (running.status === "error") return { status: "error" };
@@ -374,11 +375,20 @@ export async function loadFocusTarget(
     const other = await loadFocusBlock(session.taskId, now, settings, doFetch);
     if (other.status === "ready" && other.block.taskId === session.taskId) found = other;
     else {
-      const own = await loadTaskBlock(session, doFetch);
+      const own = await loadTaskBlock(session.taskId, session, doFetch);
       // Another block must never stand in for the task the session belongs to.
       if (!own) return { status: "error" };
       found = own;
     }
+  } else if (
+    !session &&
+    link.taskId &&
+    (found.status !== "ready" || found.block.taskId !== link.taskId)
+  ) {
+    // Nor for the task the link names.
+    const own = await loadTaskBlock(link.taskId, null, doFetch);
+    if (!own) return { status: "error" };
+    found = own;
   }
   return found.status === "ready" ? { ...found, session } : found;
 }

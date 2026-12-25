@@ -38,6 +38,11 @@ export interface FocusSession extends SessionClock {
   breakMinutes: number;
   /** The server's word that monitoring is paused; it survives a reload of the page. */
   monitoringPaused: boolean;
+  /**
+   * Work time never done by a session the server has ended; 0 after a natural end. Absent while it
+   * is open. Its `remainingSeconds` is 0 either way, so it cannot say how much was worked.
+   */
+  unworkedSeconds?: number;
 }
 
 /**
@@ -98,6 +103,19 @@ export function blockPercent(
   const elapsed = 1 - ringFraction(remainingSeconds, durationMinutes);
   const done = (Math.max(1, pomodoroIndex) - 1 + elapsed) / Math.max(1, pomodoroCount);
   return Math.round(Math.min(1, done) * 100);
+}
+
+/**
+ * The Pomodoro bar of a session: an ended one stays at the time worked, an open one follows the
+ * clock of the screen.
+ */
+export function sessionPercent(session: FocusSession, remainingSeconds: number): number {
+  return blockPercent(
+    session.pomodoroIndex,
+    session.pomodoroCount,
+    session.unworkedSeconds ?? remainingSeconds,
+    session.durationMinutes,
+  );
 }
 
 /** Whole seconds left to answer an urgent prompt; never negative. */
@@ -162,7 +180,13 @@ export function toFocusSession(
   afterMs: number,
 ): FocusSession {
   const breakMs = view.break ? Date.parse(view.break.endsAt) - Date.parse(view.break.startedAt) : 0;
+  // The planned end already carries every pause, so the gap to the real end is work not done.
+  const unworkedSeconds =
+    view.endedAt === null
+      ? undefined
+      : Math.max(0, Math.round((Date.parse(view.plannedEndAt) - Date.parse(view.endedAt)) / 1000));
   return {
+    ...(unworkedSeconds === undefined ? {} : { unworkedSeconds }),
     id: view.id,
     taskId: view.taskId,
     pomodoroIndex: view.pomodoroIndex,
