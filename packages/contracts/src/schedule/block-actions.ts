@@ -29,6 +29,8 @@ export const SessionViewSchema = z.object({
   pomodoroCount: z.number().int().positive().default(1),
   /** Why the user stopped early (ADR 0094); null while running, on a natural end and with no reason. */
   stopReason: ReasonKindSchema.nullable().default(null),
+  /** True when a forced carry ended the session before its planned end; else absent (ADR 0162). */
+  endedByCarryOver: z.boolean().optional(),
   serverNow: IsoDateTimeSchema,
 });
 
