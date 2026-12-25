@@ -10,6 +10,7 @@ import {
   createSessionOutcomeReader,
   createSessionFaultsReader,
   createSettingsReader,
+  createSupervisionLevelWriter,
   createUserIdsReader,
 } from "./readers";
 import { createUrgentSender } from "./urgent-sender";
@@ -58,6 +59,7 @@ export function createProductionDeps(opts: {
       }
     },
     readSettings,
+    saveSupervisionLevel: createSupervisionLevelWriter(identityUrl, opts.fetchFn),
     sendUrgent: createUrgentSender(notifyUrl, opts.fetchFn),
     readAccountStanding: createAccountStandingReader(identityUrl, rulesUrl, opts.fetchFn),
     listMonitoredBlocks: createMonitoredBlocksReader({

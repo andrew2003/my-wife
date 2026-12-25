@@ -15,7 +15,7 @@ import {
   type MonitoringProfileSchema,
   type ReasonTicketStateSchema,
 } from "@my-wife/contracts";
-import type { SupervisionStore } from "./tapering";
+import { supervisionLevelOf, type SupervisionStore } from "./tapering";
 import type { OpenSignal, SignalStore } from "./signals";
 import {
   noteSessionTime,
@@ -330,6 +330,8 @@ export interface MonitorDeps {
   /** Reads the user's settings; every answer falls back to its registry default. */
   readSettings: (userId: string) => Promise<Partial<Record<SettingKey, unknown>>>;
   locale: Locale;
+  /** Saves the level the user accepted as their setting; throws unless identity stored it. */
+  saveSupervisionLevel?: (userId: string, level: SupervisionLevel) => Promise<void>;
   /** Hands an urgent message to notify; throws unless notify reports it delivered. */
   sendUrgent: (message: OutboundMessage, to: UrgentRecipient) => Promise<void>;
   /** Declared incidents and platform outages that apply to the user; none until wired. */
@@ -387,17 +389,6 @@ function envelope(
 export type StartResult =
   | { ok: true; session: MonitoringSession }
   | { ok: false; error: "session.already_active" | "camera.permission_blocked" };
-
-/** The level in force: the reviewed record, else the user's setting, else the registry default. */
-async function supervisionLevelOf(deps: MonitorDeps, userId: string): Promise<SupervisionLevel> {
-  const stored = deps.state.supervision.get(userId)?.level;
-  if (stored) return stored;
-  const def = SETTINGS["monitor.supervision_level"];
-  const parsed = def.schema.safeParse(
-    (await deps.readSettings(userId))["monitor.supervision_level"],
-  );
-  return parsed.success ? parsed.data : def.default;
-}
 
 /** Only one session per user is active; a second device is refused. */
 export async function startMonitoring(

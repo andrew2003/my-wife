@@ -66,7 +66,16 @@ function envelope(
   } as EventEnvelope;
 }
 
-async function readLevel(deps: MonitorDeps, userId: string): Promise<SupervisionLevel> {
+/**
+ * The level in force. It is the user's setting, which the web also follows, so a later change by
+ * the user counts at once. Where nothing can save the setting, the reviewed record holds it.
+ */
+export async function supervisionLevelOf(
+  deps: MonitorDeps,
+  userId: string,
+): Promise<SupervisionLevel> {
+  const stored = deps.saveSupervisionLevel ? null : deps.state.supervision.get(userId)?.level;
+  if (stored) return stored;
   const answer = (await deps.readSettings(userId))["monitor.supervision_level"];
   const parsed = SETTINGS["monitor.supervision_level"].schema.safeParse(answer);
   return parsed.success ? parsed.data : SETTINGS["monitor.supervision_level"].default;
@@ -106,7 +115,7 @@ export async function reviewWeek(deps: MonitorDeps, event: EventEnvelope): Promi
   const stored = deps.state.supervision.get(userId);
   if (stored?.reviewedWeeks.includes(weekId)) return;
   const record: SupervisionRecord = {
-    level: stored?.level ?? (await readLevel(deps, userId)),
+    level: await supervisionLevelOf(deps, userId),
     cleanWeeks: stored?.cleanWeeks ?? 0,
     pending: stored?.pending ?? null,
     reviewedWeeks: [...(stored?.reviewedWeeks ?? []), weekId],
@@ -186,7 +195,14 @@ export async function answerTaper(deps: MonitorDeps, event: EventEnvelope): Prom
     return;
 
   if (value === "accept") {
-    // Announce first, then commit: a failed publish leaves the question open for a retry.
+    const current = await supervisionLevelOf(deps, userId);
+    // The user changed the level since the question: never skip a step on an outdated proposal.
+    if (current !== pending.from && current !== pending.to) {
+      deps.state.supervision.set(userId, { ...record, pending: null, cleanWeeks: 0 });
+      return;
+    }
+    // Save, announce, then commit: a failure leaves the question open for a retry.
+    await deps.saveSupervisionLevel?.(userId, pending.to);
     const effectiveFrom = new Date(
       Math.max(Date.parse(pending.effectiveFrom), deps.now().getTime()),
     );

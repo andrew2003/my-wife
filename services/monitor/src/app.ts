@@ -70,6 +70,8 @@ export type MonitorServiceDeps = ServiceDeps & {
   /** Faults of one focus session from rules (`GET /faults?sessionId=`); the summary is unavailable without it. */
   readSessionFaults?: MonitorDeps["readSessionFaults"];
   readSessionOutcome?: MonitorDeps["readSessionOutcome"];
+  /** Saves an accepted supervision level in identity; only the record keeps it without one. */
+  saveSupervisionLevel?: MonitorDeps["saveSupervisionLevel"];
   /** Storage ports; in memory unless given. Production keeps `signals`, `starts`,
    * `tickets`, `urgent` and `breaks` in PostgreSQL. */
   state?: Partial<MonitorState>;
@@ -132,6 +134,7 @@ export function createApp(config: AppConfig, deps: MonitorServiceDeps = {}) {
     bootedAt: (deps.now ?? (() => new Date()))().getTime(),
     publish: deps.publish ?? (() => undefined),
     readSettings: deps.readSettings ?? (async () => ({})),
+    saveSupervisionLevel: deps.saveSupervisionLevel,
     locale: config.uiLanguage,
     listOutages: deps.listOutages ?? (async () => []),
     readFocusSession: deps.readFocusSession,
