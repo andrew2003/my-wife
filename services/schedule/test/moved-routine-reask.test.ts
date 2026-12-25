@@ -24,6 +24,7 @@ afterEach(async () => {
 async function setup() {
   const events: EventEnvelope[] = [];
   let clock = BEFORE;
+  let meanwhile: (() => Promise<void>) | undefined;
   const raw: Record<string, unknown> = {
     "routine.breakfast.level": "off",
     "routine.lunch.level": "off",
@@ -31,7 +32,13 @@ async function setup() {
     "routine.wake_grace_minutes": 15,
   };
   const app = await createApp(config, {
-    publish: (e: EventEnvelope) => void events.push(e),
+    publish: async (e: EventEnvelope) => {
+      events.push(e);
+      if (e.type !== "ask.routine_checkin" && e.type !== "routine.reminder_due") return;
+      const run = meanwhile;
+      meanwhile = undefined;
+      await run?.();
+    },
     readSettings: async () => raw,
     now: () => new Date(clock),
     routineStore: createMemoryRoutineStore(),
@@ -91,12 +98,15 @@ async function setup() {
     };
     return { mark: r.week.find((d) => d.date === DATE)!.mark, streak: r.streak };
   };
+  /** Runs `run` while the next question or message is being sent. */
+  const whileSending = (run: () => Promise<void>) => void (meanwhile = run);
   const of = (type: string) => events.filter((e) => e.type === type);
   return {
     create,
     level,
     tick,
     move,
+    whileSending,
     checkIn,
     view,
     asks: () => of("ask.routine_checkin").map((e) => e.payload as { expiresAt: string }),
@@ -229,5 +239,84 @@ describe("a starter meal below commit moved later after it was sent", () => {
     expect(t.messages()).toHaveLength(messages);
     expect(t.asks()).toHaveLength(questions);
     expect(t.faults()).toEqual([]);
+  });
+});
+
+describe("a routine moved while its question or message is being sent", () => {
+  const SENDING = "2026-11-23T10:00:30.000Z";
+
+  it("at track is asked again at the new time and judged by the new deadline", async () => {
+    const t = await setup();
+    const id = await t.create("track");
+    t.whileSending(() => t.move(id, SENDING, "19:00"));
+    await t.tick(AT_17);
+    expect((await t.view(id, AFTER_17)).mark).toBe("none");
+    await t.tick(AT_19);
+    await t.tick("2026-11-23T12:05:00.000Z");
+    expect(t.asks()).toHaveLength(2);
+    expect(t.asks()[1]!.expiresAt).toBe("2026-11-23T12:16:00.000Z");
+    expect((await t.view(id, AFTER_19)).mark).toBe("late");
+    expect(t.faults()).toEqual([]);
+  });
+
+  it("at remind is reminded again at the new time", async () => {
+    const t = await setup();
+    const id = await t.create("remind");
+    t.whileSending(() => t.move(id, SENDING, "19:00"));
+    await t.tick(AT_17);
+    await t.tick(AT_19);
+    await t.tick("2026-11-23T12:05:00.000Z");
+    expect(t.messages()).toHaveLength(2);
+    expect(t.messages()[1]!.payload).toMatchObject({ dueAt: "2026-11-23T12:00:00.000Z" });
+  });
+
+  it("keeps a second move saved while the second question is being sent", async () => {
+    const t = await setup();
+    const id = await t.create("track");
+    await t.tick(AT_17);
+    await t.move(id, "2026-11-23T10:05:00.000Z", "19:00");
+    t.whileSending(() => t.move(id, "2026-11-23T12:00:30.000Z", "20:00"));
+    await t.tick(AT_19);
+    expect((await t.view(id, AFTER_19)).mark).toBe("none");
+    await t.tick("2026-11-23T13:00:30.000Z");
+    await t.tick("2026-11-23T13:05:00.000Z");
+    expect(t.asks()).toHaveLength(3);
+    expect(t.asks()[2]!.expiresAt).toBe("2026-11-23T13:16:00.000Z");
+  });
+
+  it.each([
+    ["remind", 2, 0],
+    ["track", 0, 2],
+  ])("as a starter meal at %s is sent again", async (level, messages, questions) => {
+    const t = await setup();
+    await t.level("lunch", level);
+    await t.move("lunch", BEFORE, "12:00");
+    t.whileSending(() => t.move("lunch", "2026-11-23T05:00:30.000Z", "15:00"));
+    await t.tick("2026-11-23T05:00:30.000Z");
+    await t.tick("2026-11-23T08:00:30.000Z");
+    await t.tick("2026-11-23T08:05:00.000Z");
+    expect(t.messages()).toHaveLength(messages);
+    expect(t.asks()).toHaveLength(questions);
+    expect(t.faults()).toEqual([]);
+  });
+
+  it.each(["track", "remind"])("at %s is not sent twice when the time stays", async (level) => {
+    const t = await setup();
+    const id = await t.create(level);
+    t.whileSending(() => t.move(id, SENDING, "17:00"));
+    await t.tick(AT_17);
+    await t.tick("2026-11-23T10:05:00.000Z");
+    expect(t.asks().length + t.messages().length).toBe(1);
+  });
+
+  it("as a committed meal keeps the deadline it was asked with", async () => {
+    const t = await setup();
+    await t.level("lunch", "commit");
+    await t.move("lunch", BEFORE, "12:00");
+    t.whileSending(() => t.move("lunch", "2026-11-23T05:00:30.000Z", "15:00"));
+    await t.tick("2026-11-23T05:00:30.000Z");
+    const [asked] = t.asks();
+    await t.tick("2026-11-23T08:00:30.000Z");
+    expect(t.asks()).toEqual([asked]);
   });
 });

@@ -9,6 +9,7 @@ import { lateFromMs } from "./checkin-lateness";
 import { questionDeadline } from "./quiet-deadline";
 import { zoneSetting } from "./review";
 import { resolveCommitSettings } from "./routine-commit";
+import { followMoveDuringSend } from "./routine-moved";
 import type { RoutineDeps, StarterRoutine } from "./routines";
 
 const MINUTE_MS = 60_000;
@@ -144,6 +145,7 @@ export async function askCheckin(
     ...(ask.startMs === undefined ? {} : { startMs: ask.startMs }),
     ...(ask.trackOnly ? { trackOnly: true } : {}),
   });
+  if (ask.trackOnly) await followMoveDuringSend(deps, userId, raw, routineId, date);
 }
 
 /** The question of a meal; a meal raised to `commit` after its plain reminder gets one too. */
