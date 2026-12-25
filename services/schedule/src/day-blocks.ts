@@ -330,7 +330,9 @@ export function buildDayBlocks(
       .filter((x) => x.endedAt !== null)
       .sort((x, y) => Date.parse(y.endedAt as string) - Date.parse(x.endedAt as string))[0];
     // A late completion reads as done, whatever happened to the session given up before it.
-    const finishedEarly = !task?.completedLate && !!latest && !completedNaturally(latest);
+    // Nor does a session that a forced carry cut short.
+    const finishedEarly =
+      !task?.completedLate && !!latest && !latest.endedByCarryOver && !completedNaturally(latest);
     const { state, minutesLate } = deriveBlockState({
       nowMs,
       startMs,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@my-wife/config";
-import type { EventEnvelope } from "@my-wife/contracts";
+import { WeekdaySchema, type EventEnvelope } from "@my-wife/contracts";
 import { createApp, createMemorySessionStore, type ScheduleDeps } from "../src/index";
 
 /** A task the day-end job carries or asks about never keeps an open session (#1789). */
@@ -196,5 +196,82 @@ describe("publish failures during a forced carry", () => {
     s.failing.clear();
     await s.app.runSessionJob(new Date(LIMIT));
     expect(s.endedOf(sessionId)).toHaveLength(1);
+  });
+});
+
+describe("a session ended by a forced carry is not finished early (#1795)", () => {
+  /** A task with a time window, so that the day has a block for it. */
+  async function cutSession(settings: Record<string, unknown>) {
+    const s = await setup(settings);
+    const window = { start: "22:00", end: "23:00" };
+    const row = await s.post("/timetable-rows", {
+      name: "Write report",
+      ...window,
+      type: "task",
+      repeatDays: WeekdaySchema.options,
+    });
+    expect(row.statusCode).toBe(201);
+    const created = await s.post("/tasks", {
+      title: "Write report",
+      day: "2026-11-23",
+      window,
+      kind: "desk",
+      estimatedMinutes: 30,
+      monitoringProfile: "none",
+    });
+    const id = created.json().data.task.id as string;
+    const start = async () =>
+      (await s.post("/sessions/start", { taskId: id })).json().data.session.id as string;
+    const first = await start();
+    s.setNow(LIMIT - 5 * MINUTE_MS);
+    await s.post(`/sessions/${first}/stop`);
+    const sessionId = await start();
+    s.setNow(LIMIT);
+    await s.dayEnd();
+    const session = async (sid: string) => (await s.get(`/sessions/${sid}`)).session;
+    const block = async (day: string) =>
+      (await s.get(`/timetable-rows/day/${day}`)).blocks.find(
+        (r: { occurrence: { id: string | null } }) => r.occurrence.id === id,
+      ).occurrence;
+    return { ...s, id, first, sessionId, session, block };
+  }
+
+  it("marks the session the carry cut short, and not one the user stopped", async () => {
+    const s = await cutSession({ "schedule.carry_over_rule": "roll_forward" });
+
+    expect((await s.session(s.sessionId)).endedByCarryOver).toBe(true);
+    expect((await s.session(s.first)).endedByCarryOver).toBeUndefined();
+  });
+
+  it("shows the carried task ticked done later as done", async () => {
+    const s = await cutSession({ "schedule.carry_over_rule": "roll_forward" });
+    s.setNow(LIMIT + 10 * MINUTE_MS);
+
+    expect((await s.post("/tasks/complete", { taskId: s.id })).statusCode).toBe(200);
+
+    expect((await s.block("2026-11-24")).state).toBe("done");
+  });
+
+  it("shows the asked task finished after the answer as done", async () => {
+    const s = await cutSession({ "schedule.carry_over_rule": "ask" });
+    await s.post("/tasks/carry-over-answer", {
+      taskId: s.id,
+      questionId: `carry-${s.id}-0`,
+      value: "roll_forward",
+    });
+
+    await s.post("/tasks/complete", { taskId: s.id });
+
+    expect((await s.block("2026-11-24")).state).toBe("done");
+  });
+
+  it("does not mark a session that had reached its planned end", async () => {
+    const s = await setup();
+    const { sessionId } = await s.openPastLimit();
+    s.setNow(LIMIT + 60 * MINUTE_MS);
+
+    await s.dayEnd();
+
+    expect((await s.get(`/sessions/${sessionId}`)).session.endedByCarryOver).toBeUndefined();
   });
 });

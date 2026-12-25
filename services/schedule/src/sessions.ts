@@ -38,6 +38,8 @@ export interface WorkSession {
   stopReason?: ReasonKind;
   /** UTC ISO time the user stopped the session during its break; that break is gone (#1793). */
   breakLeftAt?: string;
+  /** A forced carry cut the pomodoro short: the user did not finish it early (#1795). */
+  endedByCarryOver?: boolean;
   /** User pauses of the work clock, oldest first. */
   pauses?: SessionPause[];
 }
@@ -111,6 +113,8 @@ export interface SessionView {
   pomodoroIndex: number;
   pomodoroCount: number;
   stopReason: ReasonKind | null;
+  /** Present when a forced carry ended the session before its planned end. */
+  endedByCarryOver?: boolean;
   /** Server time of this response; clients use it to correct their own clock offset. */
   serverNow: string;
 }
@@ -165,6 +169,7 @@ export function viewSession(s: WorkSession, now: Date): SessionView {
     pomodoroIndex: s.pomodoroIndex ?? 1,
     pomodoroCount: s.pomodoroCount ?? 1,
     stopReason: s.stopReason ?? null,
+    ...(s.endedByCarryOver ? { endedByCarryOver: true } : {}),
     remainingSeconds: s.endedAt ? 0 : Math.max(0, Math.ceil((breakStartMs - clockMs) / 1000)),
   };
 }
@@ -268,13 +273,14 @@ async function announceEnd(deps: SessionDeps, s: WorkSession): Promise<boolean> 
 
 /**
  * The user stops early, or leaves the break that follows a completed pomodoro. The end is the
- * server time, not a client-supplied one.
+ * server time, not a client-supplied one. `byCarryOver` marks an end the user did not ask for.
  */
 export async function stopSession(
   deps: SessionDeps,
   userId: string,
   id: string,
   reason?: ReasonKind,
+  byCarryOver = false,
 ): Promise<{ ok: true; session: WorkSession } | { ok: false; error: "not_found" }> {
   const s = deps.sessions.get(userId, id);
   if (!s) return { ok: false, error: "not_found" };
@@ -289,6 +295,7 @@ export async function stopSession(
     if (pause) pause.endedAt = new Date(nowMs).toISOString();
     s.endedAt = new Date(Math.min(nowMs, plannedEndMs(s, nowMs))).toISOString();
     if (reason) s.stopReason = reason;
+    if (byCarryOver && nowMs < plannedEndMs(s, nowMs)) s.endedByCarryOver = true;
   }
   await announceEnd(deps, s);
   return { ok: true, session: s };
