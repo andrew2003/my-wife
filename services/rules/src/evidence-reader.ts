@@ -28,7 +28,7 @@ const AI_REFUSALS = {
   token_cap: "rules.evidence_token_cap",
   key_unusable: "rules.evidence_no_key",
   reading_timeout: "rules.evidence_read_timeout",
-  // Its transport limit, which a raised `evidence.max_file_mb` does not move.
+  // Its transport limit; `evidence.max_file_mb` cannot be set above it.
   file_too_large: "rules.evidence_too_large",
 } as const;
 

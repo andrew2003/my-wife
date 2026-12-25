@@ -148,6 +148,27 @@ describe("admin settings are platform-wide", () => {
     expect(await valueFor(app, "admin1", key)).toBe(value);
   });
 
+  // A value stored before the upper bound existed must not be shown (ADR 0163).
+  it.each([
+    { stored: 20, served: SETTINGS["evidence.max_file_mb"].default },
+    { stored: 11, served: SETTINGS["evidence.max_file_mb"].default },
+    { stored: 10, served: 10 },
+    { stored: 3, served: 3 },
+  ])("serves a stored evidence.max_file_mb of $stored as $served", async ({ stored, served }) => {
+    const { app, store } = setup();
+    await store.saveSetting("platform", "evidence.max_file_mb", stored, {
+      id: "a1",
+      userId: "platform",
+      actorId: "admin1",
+      key: "evidence.max_file_mb",
+      before: SETTINGS["evidence.max_file_mb"].default,
+      after: stored,
+      at: NOW.toISOString(),
+    });
+    expect(await valueFor(app, "u1", "evidence.max_file_mb")).toBe(served);
+    expect(await valueFor(app, "admin1", "evidence.max_file_mb")).toBe(served);
+  });
+
   it("lets another admin change it again, with an audit record naming the actor", async () => {
     const { app, store } = setup();
     await putAs(app, ADMIN, "evidence.retention_days", 7);

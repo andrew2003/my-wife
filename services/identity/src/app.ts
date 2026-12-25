@@ -535,9 +535,12 @@ export function createApp(config: AppConfig, deps: IdentityDeps = {}) {
     const values: Record<string, unknown> = {};
     for (const key of SETTING_KEYS) {
       const overrides = SETTINGS[key].scope === "admin" ? platform : own;
-      values[key] = Object.prototype.hasOwnProperty.call(overrides, key)
-        ? overrides[key]
-        : SETTINGS[key].default;
+      // A file limit stored before its upper bound existed is not in force, so it is not served
+      // either: what is shown is what `rules` enforces (ADR 0163).
+      const stored =
+        Object.prototype.hasOwnProperty.call(overrides, key) &&
+        (key !== "evidence.max_file_mb" || SETTINGS[key].schema.safeParse(overrides[key]).success);
+      values[key] = stored ? overrides[key] : SETTINGS[key].default;
     }
     return values;
   }
