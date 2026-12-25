@@ -111,6 +111,30 @@ const outcomes: [string, Outcome, string, Record<string, string | number>][] = [
     "stopped_with_reason",
     { reasonKind: "interruption" },
   ],
+  [
+    "leave is asked in the break, more follow",
+    {
+      endedAt: planned,
+      plannedEndAt: planned,
+      pomodoroIndex: 1,
+      pomodoroCount: 3,
+      stopReason: "interruption",
+    },
+    "pomodoro_finished",
+    { pomodoroIndex: 1, pomodoroCount: 3 },
+  ],
+  [
+    "leave is asked in the break after the last pomodoro",
+    {
+      endedAt: planned,
+      plannedEndAt: planned,
+      pomodoroIndex: 3,
+      pomodoroCount: 3,
+      stopReason: "interruption",
+    },
+    "all_pomodoros_finished",
+    { pomodoroIndex: 3, pomodoroCount: 3 },
+  ],
 ];
 
 describe("session end entry", () => {
