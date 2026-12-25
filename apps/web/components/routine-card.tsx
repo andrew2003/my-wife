@@ -2,7 +2,13 @@ import type { RoutineLevel, RoutineView } from "@my-wife/contracts";
 import { useEffect, useId, useRef, type RefObject } from "react";
 import { translate, type Locale } from "../lib/i18n";
 import { localDayAndTime } from "../lib/dashboard";
-import { checkinMethodsFor, LEVEL_ORDER, type EditDraft, type RoutinesUi } from "../lib/routines";
+import {
+  checkinMethodsFor,
+  heldByDay,
+  LEVEL_ORDER,
+  type EditDraft,
+  type RoutinesUi,
+} from "../lib/routines";
 import { weekdayKey } from "../lib/schedule-screen";
 import { isPhotoWake, needsWakeConsent } from "../lib/wake-consent";
 
@@ -30,16 +36,41 @@ type T = (key: string, params?: Record<string, string | number>) => string;
 export const routineName = (t: T, routine: RoutineView) =>
   routine.name ?? t(`routines.name.${routine.id}`);
 
+/** Weekday and `DD/MM` of a local `YYYY-MM-DD` day. */
+const dayParams = (t: T, day: string) => ({
+  weekday: t(`routines.weekday_long.${weekdayKey(day)}`),
+  date: `${day.slice(8, 10)}/${day.slice(5, 7)}`,
+});
+
+/** One sentence for each day on which held values take effect; empty when nothing is held. */
+function heldText(t: T, r: RoutineView, timeZone: string): string {
+  const change = {
+    time: () => t("routines.held.time", { time: r.time }),
+    method: () => t(`routines.held.method.${r.commit.method}`),
+    graceMinutes: () => t("routines.held.graceMinutes", { grace: r.commit.graceMinutes }),
+    faultWeight: () => t("routines.held.faultWeight", { weight: r.commit.faultWeight }),
+  };
+  return heldByDay(r, timeZone)
+    .map(({ day, fields }, i) =>
+      t(i === 0 ? "routines.held" : "routines.held.more", {
+        ...dayParams(t, day),
+        changes: fields.map((field) => change[field]()).join(", "),
+      }),
+    )
+    .join(" ");
+}
+
+/** Describes what is enforced now, which a held change leaves on the earlier values. */
 function levelNote(t: T, r: RoutineView): string {
-  const how = t(`routines.how.${r.commit.method}`);
+  const how = t(`routines.how.${r.inForce.method}`);
   let note: string;
   if (r.level === "track") note = t("routines.note.track", { how });
   else if (r.level === "commit") {
     note = t("routines.note.commit", {
       how,
-      time: r.time,
-      grace: r.commit.graceMinutes,
-      weight: r.commit.faultWeight,
+      time: r.inForce.time,
+      grace: r.inForce.graceMinutes,
+      weight: r.inForce.faultWeight,
     });
   } else note = t(`routines.legend.${r.level}`);
   return r.level !== "off" && r.leadMinutes > 0
@@ -124,10 +155,11 @@ function ConfirmPanel({
       <p className="routine-note">{t("routines.legend.commit")}</p>
       <p className="routine-note">
         {t("routines.confirm.detail", {
-          grace: r.commit.graceMinutes,
-          weight: r.commit.faultWeight,
+          grace: r.inForce.graceMinutes,
+          weight: r.inForce.faultWeight,
         })}
       </p>
+      <p className="routine-note">{t("routines.confirm.loosening")}</p>
       <ConsentStep t={t} ask={ask} busy={ui.busy} panel={panel} />
       <div className="routines-actions">
         {ask ? (
@@ -271,7 +303,7 @@ function EditPanel({
   );
 }
 
-/** One routine: level switch, note, pending change, edit panel and the week's marks. */
+/** One routine: level switch, note, pending and held changes, edit panel and the week's marks. */
 export function RoutineCard({ locale, timeZone, routine: r, ui, actions }: CardProps) {
   const t: T = (key, params) => translate(locale, key, params);
   const name = routineName(t, r);
@@ -281,17 +313,17 @@ export function RoutineCard({ locale, timeZone, routine: r, ui, actions }: CardP
   if (pending) {
     const { day } = localDayAndTime(new Date(pending.effectiveFrom), timeZone);
     pendingText = t("routines.pending", {
-      weekday: t(`routines.weekday_long.${weekdayKey(day)}`),
-      date: `${day.slice(8, 10)}/${day.slice(5, 7)}`,
+      ...dayParams(t, day),
       level: t(`routines.level.${pending.to}`),
     });
   }
+  const held = heldText(t, r, timeZone);
   return (
     <section className="routine-card" data-routine={r.id}>
       <div className="routine-head">
         <h2 className="routine-name">{name}</h2>
         <span className="routine-head-side">
-          <span className="routine-time">{r.time}</span>
+          <span className="routine-time">{r.inForce.time}</span>
           <button
             type="button"
             className="routines-button routines-button-line"
@@ -325,6 +357,11 @@ export function RoutineCard({ locale, timeZone, routine: r, ui, actions }: CardP
           <button type="button" disabled={ui.busy} onClick={() => actions.cancelPending(r.id)}>
             {t("routines.pending.cancel")}
           </button>
+        </div>
+      ) : null}
+      {held ? (
+        <div className="routine-pending" role="status">
+          <span>{held}</span>
         </div>
       ) : null}
       {draft ? (

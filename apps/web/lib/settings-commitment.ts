@@ -288,9 +288,9 @@ export function commitmentModel(data: CommitmentData, locale: Locale): Commitmen
           r.name ?? (byId === `settings.contract.${key}` ? t(`routine_name.${r.kind}`) : byId);
         return t("routines.item", {
           name,
-          time: r.time,
-          method: t(`method.${r.commit.method}`),
-          grace: count("minutes", r.commit.graceMinutes),
+          time: r.inForce.time,
+          method: t(`method.${r.inForce.method}`),
+          grace: count("minutes", r.inForce.graceMinutes),
         });
       })
       .join(" ");

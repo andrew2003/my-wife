@@ -33,21 +33,24 @@ type Wake = NonNullable<
 const ZONE = "Asia/Ho_Chi_Minh";
 const WEEK = [23, 24, 25, 26, 27, 28, 29].map((d) => `2026-11-${d}`);
 
-const routine = (over: Partial<RoutineView> = {}): RoutineView => ({
-  id: "wake",
-  kind: "wake",
-  name: null,
-  time: "06:30",
-  leadMinutes: 0,
-  level: "commit",
-  commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
-  pendingChange: null,
-  inForce: { time: "06:30", method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
-  heldChanges: [],
-  week: WEEK.map((date, i) => ({ date, mark: i === 3 ? "late" : i < 6 ? "kept" : "none" })),
-  streak: 2,
-  ...over,
-});
+const routine = (over: Partial<RoutineView> = {}): RoutineView => {
+  const chosen: Omit<RoutineView, "inForce"> = {
+    id: "wake",
+    kind: "wake",
+    name: null,
+    time: "06:30",
+    leadMinutes: 0,
+    level: "commit",
+    commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
+    pendingChange: null,
+    heldChanges: [],
+    week: WEEK.map((date, i) => ({ date, mark: i === 3 ? "late" : i < 6 ? "kept" : "none" })),
+    streak: 2,
+    ...over,
+  };
+  // Nothing is held unless a test says otherwise.
+  return { inForce: { time: chosen.time, ...chosen.commit }, ...chosen, ...over };
+};
 const sleep = routine({
   id: "sleep",
   kind: "sleep",
@@ -253,6 +256,137 @@ describe("routines screen: cards", () => {
     const html = card(render({ ui: { errorId: "wake" } }), "wake");
     expect(html).toContain('role="alert"');
     expect(html).toContain(en["routines.error.save"]);
+  });
+});
+
+describe("held values of a committed routine", () => {
+  const NEXT_WEEK = "2026-11-29T17:00:00.000Z"; // Monday 30/11, 00:00 in the user's zone
+  const TOMORROW = "2026-11-27T17:00:00.000Z"; // Saturday 28/11
+  const inForce = {
+    time: "06:30",
+    method: "photo_challenge" as const,
+    graceMinutes: 15,
+    faultWeight: 2,
+  };
+  /** Grace 15 to 30, weight 2 to 1, photo to button and 06:30 to 07:00, as far as listed. */
+  const held = (heldChanges: RoutineView["heldChanges"], over: Partial<RoutineView> = {}) => {
+    const has = (field: string) => heldChanges.some((c) => c.field === field);
+    return routine({
+      time: has("time") ? "07:00" : "06:30",
+      commit: {
+        method: has("method") ? "button" : "photo_challenge",
+        graceMinutes: has("graceMinutes") ? 30 : 15,
+        faultWeight: has("faultWeight") ? 1 : 2,
+      },
+      inForce,
+      heldChanges,
+      ...over,
+    });
+  };
+  const show = (r: RoutineView, locale: "en" | "vi" = "en", ui: Partial<RoutinesUi> = {}) =>
+    card(render({ data: data({ routines: [r] }), ui }, locale), "wake");
+  const box = (html: string) =>
+    [...html.matchAll(/<div class="routine-pending" role="status"><span>([^<]*)<\/span>/g)].map(
+      (m) => m[1],
+    );
+
+  it("shows the value enforced now and the date the new one takes effect", () => {
+    const grace = held([{ field: "graceMinutes", effectiveFrom: NEXT_WEEK }]);
+    const html = show(grace);
+    expect(html).toContain("plus 15 minutes of grace records 2 fault points");
+    expect(box(html)).toEqual([
+      "The earlier setting still applies. From Monday 30/11: grace period 30 min.",
+    ]);
+    expect(box(show(grace, "vi"))).toEqual([
+      "Hiện vẫn áp dụng cài đặt cũ. Từ thứ Hai 30/11: ân hạn 30 phút.",
+    ]);
+    // A held box has nothing to cancel.
+    expect(html).not.toContain(">Cancel change<");
+  });
+
+  it.each([
+    ["faultWeight", "fault points when late: 1", "records 2 fault points"],
+    ["method", "check-in with the “Done” button", "with a challenge and you send a photo"],
+    ["time", "time 07:00", "Later than 06:30"],
+  ] as const)("keeps %s on the earlier value", (field, change, note) => {
+    const html = show(held([{ field, effectiveFrom: NEXT_WEEK }]));
+    expect(html).toContain(note);
+    expect(box(html)).toEqual([`The earlier setting still applies. From Monday 30/11: ${change}.`]);
+  });
+
+  it("keeps the header on the time in force", () => {
+    const html = show(held([{ field: "time", effectiveFrom: TOMORROW }]));
+    expect(html).toContain('<span class="routine-time">06:30</span>');
+  });
+
+  it("writes one sentence per effective day, earliest first", () => {
+    const html = show(
+      held([
+        { field: "time", effectiveFrom: TOMORROW },
+        { field: "graceMinutes", effectiveFrom: NEXT_WEEK },
+        { field: "faultWeight", effectiveFrom: NEXT_WEEK },
+      ]),
+    );
+    expect(box(html)).toEqual([
+      "The earlier setting still applies. From Saturday 28/11: time 07:00. From Monday 30/11: grace period 30 min, fault points when late: 1.",
+    ]);
+    const reversed = show(
+      held([
+        { field: "time", effectiveFrom: NEXT_WEEK },
+        { field: "graceMinutes", effectiveFrom: TOMORROW },
+      ]),
+    );
+    expect(box(reversed)[0]).toMatch(/From Saturday 28\/11: grace.*From Monday 30\/11: time/);
+  });
+
+  it("dates the change in the user's time zone", () => {
+    const r = held([{ field: "graceMinutes", effectiveFrom: NEXT_WEEK }]);
+    const html = card(render({ data: data({ routines: [r], timeZone: "UTC" }) }), "wake");
+    expect(box(html)[0]).toContain("From Sunday 29/11");
+  });
+
+  it("shows no box while nothing is held", () => {
+    expect(box(show(routine()))).toEqual([]);
+  });
+
+  it("follows the box of a pending level", () => {
+    const html = show(
+      held([{ field: "graceMinutes", effectiveFrom: NEXT_WEEK }], {
+        pendingChange: { to: "track", effectiveFrom: NEXT_WEEK },
+      }),
+    );
+    expect(box(html)).toHaveLength(2);
+    expect(box(html)[0]).toContain("This week is still");
+    expect(box(html)[1]).toContain("grace period 30 min");
+    expect(html.match(/>Cancel change</g)).toHaveLength(1);
+  });
+
+  it("keeps the chosen values in the edit panel and saves no held field", () => {
+    const r = held(
+      (["time", "method", "graceMinutes", "faultWeight"] as const).map((field) => ({
+        field,
+        effectiveFrom: NEXT_WEEK,
+      })),
+    );
+    const draft = editDraftOf(r, "Wake up");
+    expect(draft).toMatchObject({ time: "07:00", method: "button", grace: "30", weight: "1" });
+    expect(editRequest(r, "Wake up", draft)).toEqual({});
+    expect(editRequest(r, "Wake up", { ...draft, name: "Early" })).toEqual({ name: "Early" });
+    const html = show(r, "en", { editId: "wake", editDraft: draft });
+    expect(html).toContain('value="30"');
+  });
+
+  it("confirms Commit with the values in force and says later loosening waits", () => {
+    const r = held([{ field: "graceMinutes", effectiveFrom: NEXT_WEEK }], { level: "track" });
+    const html = show(r, "en", { confirmId: "wake" });
+    expect(html).toContain("15 minutes of grace, 2 fault points when late.");
+    expect(html).toContain(
+      "Once committed, loosening (longer grace, fewer fault points, a later time or an easier check-in method) applies only from next week.",
+    );
+    const vietnamese = show(r, "vi", { confirmId: "wake" });
+    expect(vietnamese).toContain("chỉ có hiệu lực từ tuần sau");
+    const consent = show(r, "en", { confirmId: "wake", consent: { errorKey: null } });
+    expect(consent).toContain(en["routines.confirm.loosening"]);
   });
 });
 
