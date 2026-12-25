@@ -303,9 +303,18 @@ export async function loadFocusBlock(
   };
 }
 
-/** A session can be started only for these task states; a finished block takes no more work. */
-function isOpenTask(state: string): boolean {
-  return state === "planned" || state === "in_progress";
+/**
+ * Whether the server still takes a session for the task: one in progress, or one planned that was
+ * not left behind with its window on an earlier local day. The time of the window does not count.
+ */
+function isOpenTask(
+  task: { state: string; day: string; window: unknown },
+  now: Date,
+  timeZone: string,
+): boolean {
+  if (task.state === "in_progress") return true;
+  if (task.state !== "planned") return false;
+  return task.window === null || task.day >= localDayAndTime(now, timeZone).day;
 }
 
 /** The task as the server holds it now; null when it cannot be read. */
@@ -322,9 +331,14 @@ async function loadTask(taskId: string, doFetch: FetchLike) {
 }
 
 /** Whether a new session may follow one that is over; false when the task cannot be read. */
-export async function loadTaskOpen(taskId: string, doFetch: FetchLike = fetch): Promise<boolean> {
+export async function loadTaskOpen(
+  taskId: string,
+  now: Date,
+  timeZone: string,
+  doFetch: FetchLike = fetch,
+): Promise<boolean> {
   const task = await loadTask(taskId, doFetch);
-  return task !== null && isOpenTask(task.state);
+  return task !== null && isOpenTask(task, now, timeZone);
 }
 
 /**
@@ -334,11 +348,13 @@ export async function loadTaskOpen(taskId: string, doFetch: FetchLike = fetch): 
 async function loadTaskBlock(
   taskId: string,
   session: FocusSession | null,
+  now: Date,
+  timeZone: string,
   doFetch: FetchLike,
 ): Promise<Extract<BlockResult, { status: "ready" }> | null> {
   const task = await loadTask(taskId, doFetch);
   if (!task) return null;
-  const open = isOpenTask(task.state);
+  const open = isOpenTask(task, now, timeZone);
   return {
     status: "ready",
     startAllowed: open,
@@ -396,7 +412,7 @@ export async function loadFocusTarget(
     const other = await loadFocusBlock(session.taskId, now, settings, doFetch);
     if (other.status === "ready" && other.block.taskId === session.taskId) found = other;
     else {
-      const own = await loadTaskBlock(session.taskId, session, doFetch);
+      const own = await loadTaskBlock(session.taskId, session, now, settings.timeZone, doFetch);
       // Another block must never stand in for the task the session belongs to.
       if (!own) return { status: "error" };
       found = own;
@@ -407,12 +423,12 @@ export async function loadFocusTarget(
     (found.status !== "ready" || found.block.taskId !== link.taskId)
   ) {
     // Nor for the task the link names.
-    const own = await loadTaskBlock(link.taskId, null, doFetch);
+    const own = await loadTaskBlock(link.taskId, null, now, settings.timeZone, doFetch);
     if (!own) return { status: "error" };
     found = own;
   } else if (!session && link.taskId && found.status === "ready" && found.block.ended) {
     // A missed block says only that its time is over: an open task can still be started.
-    if (await loadTaskOpen(link.taskId, doFetch)) {
+    if (await loadTaskOpen(link.taskId, now, settings.timeZone, doFetch)) {
       found = { ...found, startAllowed: true, block: { ...found.block, ended: false } };
     }
   }
@@ -435,7 +451,7 @@ export async function loadRestart(
   const target = await loadFocusTarget({ sessionId: "", taskId }, now, settings, doFetch);
   if (target.status !== "ready") return { status: "error" };
   if (target.session) return target;
-  if (!(await loadTaskOpen(taskId, doFetch))) return { status: "closed" };
+  if (!(await loadTaskOpen(taskId, now, settings.timeZone, doFetch))) return { status: "closed" };
   return { ...target, startAllowed: true, block: { ...target.block, ended: false } };
 }
 
