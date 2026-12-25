@@ -546,7 +546,7 @@ const customRoutine = {
   level: "off",
   commit: { method: "button", graceMinutes: 0, faultWeight: 1 },
   pendingChange: null,
-  inForce: { time: "17:30", method: "button", graceMinutes: 0, faultWeight: 1 },
+  inForce: { time: "17:30", dueTime: "17:30", method: "button", graceMinutes: 0, faultWeight: 1 },
   heldChanges: [],
   week: [
     "2026-11-23",
@@ -1935,7 +1935,13 @@ const WEB_ROUTES: WebRoute[] = [
         level: "commit",
         commit: { method: "photo_challenge", graceMinutes: 15, faultWeight: 1 },
         pendingChange: { to: "track", effectiveFrom: "2026-11-29T17:00:00.000Z" },
-        inForce: { time: "06:30", method: "photo_challenge", graceMinutes: 15, faultWeight: 2 },
+        inForce: {
+          time: "06:30",
+          dueTime: "06:30",
+          method: "photo_challenge",
+          graceMinutes: 15,
+          faultWeight: 2,
+        },
         heldChanges: [{ field: "faultWeight", effectiveFrom: "2026-11-29T17:00:00.000Z" }],
         week: [
           "2026-11-23",
