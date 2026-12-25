@@ -334,7 +334,7 @@
 }
 .routine-day[data-mark="late"] {
   background: var(--mw-mark-late);
-  color: var(--mw-gold-ink);
+  color: var(--mw-mark-late-ink);
 }
 .routines-faults {
   font-size: 14px;
