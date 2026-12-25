@@ -17,9 +17,10 @@ import {
   loadFocusSettings,
   loadFocusTarget,
   loadSummary,
-  logLine,
+  sessionLog,
   startSession,
   stopWithReason,
+  usesCamera,
   type ActionId,
   type FocusBlock,
   type FocusSettings,
@@ -123,7 +124,7 @@ export function FocusSessionScreen(props: {
     return c.stop;
   }, [session, show]);
 
-  const unmonitored = block?.monitored === false;
+  const monitored = block?.monitored !== false;
   const readSummary = useCallback(
     async (id: string) => {
       const data = await loadSummary(id);
@@ -132,12 +133,10 @@ export function FocusSessionScreen(props: {
       setSummary({
         distractions: data.distractionCount,
         faultPoints: data.faultPoints,
-        log: data.log
-          .map((e) => logLine(e, locale, settings.timeZone, settings.breakMinutes, unmonitored))
-          .reverse(),
+        log: sessionLog(data.log, locale, settings, monitored),
       });
     },
-    [locale, settings, unmonitored],
+    [locale, settings, monitored],
   );
 
   const sessionId = session?.id ?? null;
@@ -312,6 +311,7 @@ export function FocusSessionScreen(props: {
   const idleBlock = block ?? { pomodoroIndex: 1, pomodoroCount: 1 };
   const index = session?.pomodoroIndex ?? idleBlock.pomodoroIndex;
   const count = session?.pomodoroCount ?? idleBlock.pomodoroCount;
+  const cameraOn = settings !== null && usesCamera(settings.supervision, monitored);
   const camLive = running && camera.running;
   const rows = signalRows({
     running,
@@ -365,9 +365,9 @@ export function FocusSessionScreen(props: {
       presence={rows.presence}
       tabOpen={rows.tabOpen}
       switches={switches}
-      cameraLive={camLive && !reduced && block?.monitored !== false}
+      cameraLive={camLive && cameraOn}
       camera={
-        running && session && !reduced && block?.monitored !== false ? (
+        running && session && cameraOn ? (
           <CameraMonitor
             embedded
             locale={locale}

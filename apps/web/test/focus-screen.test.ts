@@ -23,9 +23,11 @@ import {
   loadSummary,
   logLine,
   pickBlock,
+  sessionLog,
   stateView,
   startSession,
   stopWithReason,
+  usesCamera,
   type FocusBlock,
 } from "../lib/focus-screen";
 import { hasOwnHeader } from "../lib/nav";
@@ -452,6 +454,32 @@ describe("session log lines", () => {
       logLine(entry("break_started", { breakKind: "manual" }) as never, "en", "UTC").text,
     ).toBe("A break started.");
   });
+  it.each([
+    ["full", true, true],
+    ["full", false, false],
+    ["no_camera", true, false],
+    ["checklist_only", true, false],
+    ["graduated", true, false],
+  ])("level %s, monitored %s: the log claims a camera only if %s", (level, monitored, camera) => {
+    expect(usesCamera(level, monitored)).toBe(camera);
+    const settings = { timeZone: "UTC", supervision: level, workMinutes: 25, breakMinutes: 5 };
+    for (const [locale, table] of [
+      ["en", en],
+      ["vi", vi_],
+    ] as const) {
+      const lines = sessionLog(
+        [entry("session_started"), entry("finished_early")] as never[],
+        locale,
+        settings,
+        monitored,
+      );
+      // Newest first, and only the start line depends on the camera.
+      expect(lines.map((l) => l.text)).toEqual([
+        table["monitor.log.finished_early"],
+        table[camera ? "monitor.log.session_started" : "focus.log.session_started_no_camera"],
+      ]);
+    }
+  });
   it("every log key the monitor writes has text in both languages", () => {
     const keys = readFileSync(
       new URL("../../../services/monitor/src/locales/en.json", import.meta.url),
@@ -529,12 +557,32 @@ describe("loadFocusTarget: which block and running session the screen follows", 
     stopReason: null,
     serverNow: new Date(NOW).toISOString(),
   });
+  /** A whole task of the contract; its day is before today, as past midnight. */
+  const fullTask = (task: object) => ({
+    day: "2026-11-27",
+    window: null,
+    estimatedMinutes: 75,
+    energyLevel: null,
+    definitionOfDone: null,
+    monitoringProfile: "camera",
+    kind: "desk",
+    carriedCount: 0,
+    parentRecurrenceId: null,
+    ...task,
+  });
   /** A day with `blocks`, one checklist task per entry of `tasks` and a session on `running`. */
   const server = (blocks: unknown[], tasks: object[], running: string | null) =>
     vi.fn(async (url: string) => {
       const u = new URL(url, "http://web");
       if (u.pathname.startsWith("/api/timetable-rows/day/")) return json(200, dayBody(blocks));
       if (u.pathname === "/api/checklist") return json(200, { ok: true, data: { tasks } });
+      if (u.pathname.startsWith("/api/tasks/")) {
+        const id = u.pathname.slice("/api/tasks/".length);
+        const task = (tasks as { id: string }[]).find((t) => t.id === id);
+        return task
+          ? json(200, { ok: true, data: { task: fullTask(task) } })
+          : json(404, { ok: false, error: { code: "schedule.task_not_in_plan", message: "x" } });
+      }
       if (u.pathname === "/api/settings") {
         return json(200, { ok: true, data: { values: { "calendar.time_zone": "UTC" } } });
       }
@@ -591,13 +639,81 @@ describe("loadFocusTarget: which block and running session the screen follows", 
     const unreadable = () => {
       const ok = absent();
       return vi.fn(async (url: string) =>
-        url.startsWith("/api/checklist") ? json(500, {}) : ok(url),
+        url.startsWith("/api/tasks/") ? json(500, {}) : ok(url),
       );
     };
     for (const f of [absent, unreadable]) {
       expect(await load(f(), SID)).toEqual({ status: "error" });
       expect(await load(f(), "", OTHER)).toEqual({ status: "error" });
     }
+  });
+  describe("a session whose task is on neither of today's lists (past midnight)", () => {
+    const task = { ...own, window: { start: "23:30", end: "00:30" } };
+    /** Neither the timetable nor the checklist of today holds the task. */
+    const pastMidnight = () => {
+      const known = server([block()], [task], OTHER);
+      return vi.fn(async (url: string) =>
+        url.startsWith("/api/checklist")
+          ? json(200, { ok: true, data: { tasks: [] } })
+          : known(url),
+      );
+    };
+    const links: [string, string, string | null][] = [
+      ["session id", SID, null],
+      ["task id", "", OTHER],
+    ];
+
+    it.each(links)("is opened by %s with its own title and times", async (_, sid, taskId) => {
+      const f = pastMidnight();
+      const got = await load(f, sid, taskId);
+      expect(got).toMatchObject({
+        status: "ready",
+        startAllowed: true,
+        session: { id: SID, taskId: OTHER },
+        block: {
+          title: "Read the report",
+          range: "23:30 – 00:30",
+          taskId: OTHER,
+          monitored: true,
+          ended: false,
+        },
+      });
+      expect(f.mock.calls.map(([url]) => url)).toContain(`/api/tasks/${OTHER}`);
+    });
+
+    it.each(links)("opened by %s can be paused, resumed and finished", async (_, sid, taskId) => {
+      const got = await load(pastMidnight(), sid, taskId);
+      if (got.status !== "ready" || !got.session) throw new Error("no session");
+      const draw = (session: FocusSession) =>
+        render({
+          state: focusState({ session, away: false }),
+          halt: clockHalt(session),
+          block: got.block,
+        });
+      const has = (html: string, action: "pause" | "resume" | "finish") =>
+        html.includes(`>${en[`focus.action.${action}`]}</button>`);
+      const focusing = draw(got.session);
+      expect(has(focusing, "pause")).toBe(true);
+      expect(has(focusing, "finish")).toBe(true);
+      const paused = draw({ ...got.session, pause: { endsAtMs: NOW + 60_000 } });
+      expect(paused).toContain(en["focus.state.paused"]);
+      expect(paused).toContain("focus-time-paused");
+      expect(has(paused, "resume")).toBe(true);
+      const finished = draw({ ...got.session, phase: "done" });
+      expect(finished).toContain(en["focus.state.ended"]);
+      expect(has(finished, "pause")).toBe(false);
+    });
+
+    it("has no time range for a task without a window", async () => {
+      const got = await load(server([], [own], OTHER), SID);
+      expect(got).toMatchObject({ status: "ready", block: { range: "" } });
+    });
+
+    it("never turns the camera on for an unmonitored one", async () => {
+      const got = await load(server([], [{ ...own, monitoringProfile: "none" }], OTHER), SID);
+      if (got.status !== "ready") throw new Error("not ready");
+      expect(usesCamera("full", got.block.monitored)).toBe(false);
+    });
   });
   it("is an error for a session that cannot be read", async () => {
     expect(await load(server([block()], [], null), SID)).toEqual({ status: "error" });

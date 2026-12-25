@@ -1,6 +1,7 @@
 import {
   FinishEarlyResponseSchema,
   GetSettingsResponseSchema,
+  GetTaskResponseSchema,
   SessionSummaryResponseSchema,
   SETTINGS,
   StartSessionResponseSchema,
@@ -10,7 +11,6 @@ import {
   type TicketSignal,
 } from "@my-wife/contracts";
 import type { z } from "zod";
-import { loadChecklist, utcDate } from "./checklist";
 import { systemClock, type Clock } from "./countdown";
 import { localDayAndTime } from "./dashboard";
 import {
@@ -229,6 +229,14 @@ export interface FocusSettings {
   breakMinutes: number;
 }
 
+/**
+ * Whether the screen uses the camera: the task is monitored and the supervision level is `full`.
+ * The camera and the session log both ask here, so they cannot disagree.
+ */
+export function usesCamera(supervision: string, monitored: boolean): boolean {
+  return monitored && supervision === "full";
+}
+
 /** The three settings of the screen, each with its registry default when unreadable. */
 export async function loadFocusSettings(doFetch: FetchLike = fetch): Promise<FocusSettings> {
   const fallback: FocusSettings = {
@@ -290,25 +298,28 @@ export async function loadFocusBlock(
   };
 }
 
-/** The card of a task that is not a block of today (planned outside the timetable). */
+/**
+ * The card of a task that is no block of today: planned outside the timetable, or left on an
+ * earlier day by a session that runs past midnight. Null when the task cannot be read.
+ */
 async function loadTaskBlock(
   session: FocusSession,
-  now: Date,
-  settings: FocusSettings,
   doFetch: FetchLike,
 ): Promise<Extract<BlockResult, { status: "ready" }> | null> {
-  // Checklist days are UTC dates, timetable days dates in the user's zone: read both.
-  for (const day of new Set([utcDate(now), localDayAndTime(now, settings.timeZone).day])) {
-    const list = await loadChecklist(day, doFetch);
-    const task = list.tasks.find((t) => t.id === session.taskId);
-    if (!task) continue;
+  try {
+    const res = await doFetch(`/api/tasks/${encodeURIComponent(session.taskId)}`, {
+      cache: "no-store",
+    });
+    const parsed = GetTaskResponseSchema.safeParse(await res.json());
+    if (!res.ok || !parsed.success || !parsed.data.ok) return null;
+    const { task } = parsed.data.data;
     const open = task.state === "planned" || task.state === "in_progress";
     return {
       status: "ready",
       startAllowed: open,
       block: {
         title: task.title,
-        range: "",
+        range: task.window ? `${task.window.start} – ${task.window.end}` : "",
         taskId: task.id,
         monitored: task.monitoringProfile === "camera",
         pomodoroIndex: session.pomodoroIndex,
@@ -316,8 +327,9 @@ async function loadTaskBlock(
         ended: !open,
       },
     };
+  } catch {
+    return null;
   }
-  return null;
 }
 
 export type FocusTarget =
@@ -362,7 +374,7 @@ export async function loadFocusTarget(
     const other = await loadFocusBlock(session.taskId, now, settings, doFetch);
     if (other.status === "ready" && other.block.taskId === session.taskId) found = other;
     else {
-      const own = await loadTaskBlock(session, now, settings, doFetch);
+      const own = await loadTaskBlock(session, doFetch);
       // Another block must never stand in for the task the session belongs to.
       if (!own) return { status: "error" };
       found = own;
@@ -432,7 +444,7 @@ export function logLine(
   locale: Locale,
   zone: string,
   breakMinutes: number = SETTINGS["schedule.pomodoro_break_minutes"].default,
-  /** The task has no monitoring: no line may say the camera is used. */
+  /** The camera is not used: no line may say it is. */
   noCamera = false,
 ): LogLine {
   const params: Record<string, string | number> = { ...entry.params, minutes: breakMinutes };
@@ -456,6 +468,19 @@ export function logLine(
     text: translate(locale, key, params),
     tone: TONES[entry.kind] ?? "info",
   };
+}
+
+/** The log of a session as the screen lists it: newest first. */
+export function sessionLog(
+  entries: readonly SummaryEntry[],
+  locale: Locale,
+  settings: FocusSettings,
+  monitored: boolean,
+): LogLine[] {
+  const noCamera = !usesCamera(settings.supervision, monitored);
+  return entries
+    .map((e) => logLine(e, locale, settings.timeZone, settings.breakMinutes, noCamera))
+    .reverse();
 }
 
 // ---------------------------------------------------------------------------------------------
