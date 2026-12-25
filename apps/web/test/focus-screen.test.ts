@@ -22,6 +22,7 @@ import {
   loadFocusBlock,
   loadFocusTarget,
   loadFocusSettings,
+  loadRestart,
   loadSummary,
   loadTaskOpen,
   logLine,
@@ -1229,5 +1230,143 @@ describe("video never leaves the device", () => {
     const src = readFileSync(new URL("../components/camera-monitor.tsx", import.meta.url), "utf8");
     expect(src).toContain("createFrameGuardedFetch");
     expect(src).not.toMatch(/MediaRecorder|toDataURL|toBlob|captureStream|FormData/);
+  });
+});
+
+describe("loadRestart: what Start a new session shows", () => {
+  const settings = { timeZone: "UTC", supervision: "full", workMinutes: 25, breakMinutes: 5 };
+  const taskBody = (state: string) => ({
+    ok: true,
+    data: {
+      task: {
+        id: TASK,
+        title: "Deep work block",
+        day: "2026-11-28",
+        window: { start: "09:00", end: "10:30" },
+        estimatedMinutes: 90,
+        energyLevel: null,
+        definitionOfDone: null,
+        monitoringProfile: "camera",
+        kind: "desk",
+        state,
+        carriedCount: 0,
+        parentRecurrenceId: null,
+      },
+    },
+  });
+  const sessionBody = {
+    ok: true,
+    data: {
+      session: {
+        id: SID,
+        taskId: TASK,
+        startedAt: new Date(NOW).toISOString(),
+        durationMinutes: 25,
+        endedAt: null,
+        plannedEndAt: new Date(NOW + 25 * 60_000).toISOString(),
+        remainingSeconds: 25 * 60,
+        phase: "work",
+        monitoringPaused: false,
+        break: null,
+        pause: null,
+        pomodoroIndex: 2,
+        pomodoroCount: 3,
+        stopReason: null,
+        serverNow: new Date(NOW).toISOString(),
+      },
+    },
+  };
+  interface Answers {
+    blocks?: unknown[];
+    task?: string;
+    running?: boolean;
+    fails?: string;
+  }
+  const server = (answers: Answers) =>
+    vi.fn(async (url: string, _init?: RequestInit) => {
+      const { blocks = [block()], task = "in_progress", running = false, fails } = answers;
+      if (fails && url.startsWith(fails)) return json(500, {});
+      if (url.startsWith("/api/timetable-rows/day/")) return json(200, dayBody(blocks));
+      if (url.startsWith("/api/tasks/")) return json(200, taskBody(task));
+      if (url.startsWith("/api/sessions/active")) {
+        return json(200, running ? sessionBody : { ok: true, data: { session: null } });
+      }
+      return running ? json(200, sessionBody) : json(404, {});
+    });
+  const restart = async (answers: Answers) => {
+    const f = server(answers);
+    const result = await loadRestart(TASK, new Date(NOW), settings, f);
+    // Asking for a new session never starts one.
+    expect(f.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+    expect(f.mock.calls.map(([url]) => url)).not.toContain("/api/sessions/start");
+    return result;
+  };
+
+  it("shows the session of the task that is already active", async () => {
+    expect(await restart({ running: true })).toMatchObject({
+      status: "ready",
+      session: { id: SID, taskId: TASK },
+      block: { taskId: TASK },
+    });
+  });
+
+  it("is Not started with Start while no session is active and the task is open", async () => {
+    const got = await restart({});
+    expect(got).toMatchObject({
+      status: "ready",
+      session: null,
+      startAllowed: true,
+      block: { taskId: TASK, range: "09:00 – 10:30", ended: false },
+    });
+    expect(focusState({ session: null, away: false, blockEnded: false })).toBe("idle");
+    expect(stateView("idle", true).actions).toEqual(["start"]);
+  });
+
+  it("allows Start for a carried task whose window has passed", async () => {
+    const blocks = [block({}, { state: "missed" })];
+    expect(await restart({ blocks, task: "planned" })).toMatchObject({
+      status: "ready",
+      session: null,
+      startAllowed: true,
+      block: { taskId: TASK, ended: false },
+    });
+  });
+
+  it("reads the pomodoro place again, so it names the next pomodoro", async () => {
+    const got = await restart({ blocks: [block({}, { pomodoroIndex: 2 })] });
+    expect(got).toMatchObject({ block: { pomodoroIndex: 2, pomodoroCount: 3 } });
+  });
+
+  it("works for a task that is no block of today", async () => {
+    expect(await restart({ blocks: [] })).toMatchObject({
+      status: "ready",
+      session: null,
+      startAllowed: true,
+      block: { taskId: TASK, title: "Deep work block", ended: false },
+    });
+  });
+
+  it.each(["done", "cancelled", "carried", "skipped"])(
+    "is closed when the task is %s",
+    async (task) => {
+      for (const blocks of [[block()], []]) {
+        expect(await restart({ blocks, task })).toEqual({ status: "closed" });
+      }
+    },
+  );
+
+  it("is closed when the task of a block of today cannot be read", async () => {
+    expect(await restart({ fails: "/api/tasks/" })).toEqual({ status: "closed" });
+  });
+
+  it.each(["/api/timetable-rows/day/", "/api/sessions/active"])(
+    "is an error when %s fails",
+    async (fails) => {
+      expect(await restart({ fails })).toEqual({ status: "error" });
+    },
+  );
+
+  it("is an error when a task that is no block of today cannot be read", async () => {
+    expect(await restart({ blocks: [], fails: "/api/tasks/" })).toEqual({ status: "error" });
   });
 });
