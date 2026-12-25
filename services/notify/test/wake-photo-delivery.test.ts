@@ -260,3 +260,58 @@ describe("ai stays busy with a photo it would have to downscale", () => {
     expect(renderMessage(BUSY_TOO_LARGE, locale)).not.toContain("routine.");
   });
 });
+
+// #1737: a user's own uploads that keep ai busy must not excuse the morning.
+describe("ai stays busy because of the user's own uploads", () => {
+  const BUSY_OWN = { key: "routine.wake_photo_busy_own", params: {} };
+  const ownBusy = () => {
+    const res = busy();
+    res.headers.set("x-busy-cause", "own");
+    return res;
+  };
+  const down = () => respond(503, { ok: false, error: "consent_unavailable" });
+  const big = () => photo({ bytes: new Uint8Array(8 * 1024 * 1024) });
+  const refused = { challengeId: CID, reason: "photo_too_large", sentAt: SENT };
+
+  it.each([
+    ["a small photo", photo, [ownBusy]],
+    ["a large photo", big, [ownBusy]],
+    ["only the first answer says so", photo, [ownBusy, busy]],
+    ["only the last answer says so", photo, [busy, busy, ownBusy]],
+  ])("excuses nothing: %s", async (_name, make, answers) => {
+    vi.useFakeTimers();
+    const s = services(...answers);
+    const outcome = handler()(make());
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(outcome).resolves.toEqual(BUSY_OWN);
+    expect(s.paths()).toEqual(["/wake/photos", "ai", "ai", "ai", "/wake/photos/refused"]);
+    expect(s.calls.at(-1)!.body).toEqual(refused);
+  });
+
+  it.each([
+    ["ai is busy with other users", [busy]],
+    ["ai is down", [down]],
+    ["ai goes down after a busy answer", [ownBusy, down]],
+  ])("still excuses a platform outage: %s", async (_name, answers) => {
+    vi.useFakeTimers();
+    const s = services(...answers);
+    const outcome = expect(handler()(photo())).rejects.toBeInstanceOf(UserToldError);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await outcome;
+    expect(s.paths().at(-1)).toBe("/wake/photos/failed");
+    expect(s.paths()).not.toContain("/wake/photos/refused");
+  });
+
+  it("is graded when a retry gets through", async () => {
+    vi.useFakeTimers();
+    const s = services(ownBusy, done);
+    const outcome = handler()(photo());
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(outcome).resolves.toBeUndefined();
+    expect(s.paths()).toEqual(["/wake/photos", "ai", "ai"]);
+  });
+
+  it.each(["en", "vi"] as const)("says why in %s", (locale) => {
+    expect(renderMessage(BUSY_OWN, locale)).not.toContain("routine.");
+  });
+});

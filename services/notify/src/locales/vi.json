@@ -79,6 +79,7 @@
   "routine.wake_photo_expired": "Ảnh của bạn đến sau thời gian mình còn kiểm tra được, nên bạn không cần gửi lại. Nếu bạn gửi ảnh trong thời gian cho phép trễ thì sáng nay không bị tính là trễ.",
   "routine.wake_photo_too_large": "Tệp ảnh này quá lớn nên mình không kiểm tra được, gửi lại đúng tệp đó cũng không được. Bạn gửi một ảnh nhẹ hơn nhé.",
   "routine.wake_photo_too_large_busy": "Lúc này mình không kiểm tra được tệp ảnh lớn như vậy. Bạn gửi một ảnh nhẹ hơn nhé.",
+  "routine.wake_photo_busy_own": "Mình chưa kiểm tra được ảnh này vì các tệp khác bạn tải lên còn đang được xử lý. Khi các tệp đó xong, bạn gửi lại ảnh nhé. Ảnh chưa được kiểm tra thì chưa được tính là điểm danh.",
   "routine.wake_photo_late": "Ảnh này gửi sau thời gian quy định nên không được tính là bằng chứng thức dậy.",
   "routine.wake_photo_pending": "Mình đang kiểm tra ảnh đầu tiên của bạn. Vui lòng chờ kết quả.",
   "routine.wake_photo_unclear": "Mình chưa nhìn rõ ảnh này. Bạn gửi thêm một ảnh nữa nhé.",

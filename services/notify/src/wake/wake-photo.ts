@@ -80,6 +80,13 @@ export class AiPhotoTooLargeError extends Error {
   }
 }
 
+/** ai stayed busy because of the user's own uploads: it was not judged, and we lost nothing. */
+class AiBusyOwnError extends Error {
+  constructor() {
+    super("ai is busy with the user's own uploads");
+  }
+}
+
 /** A failed hand-off for which schedule already asked the user to send the photo again. */
 export class UserToldError extends Error {
   constructor(cause: unknown) {
@@ -92,6 +99,8 @@ class RequestError extends Error {
     readonly status: number,
     readonly code: unknown,
     readonly grade?: unknown,
+    /** ai blames its `busy` on the user's own uploads. */
+    readonly own = false,
   ) {
     super(`request failed with status ${status}`);
   }
@@ -105,6 +114,8 @@ const REFUSAL_MESSAGES: Record<AiRefusal, MessageRef> = {
 };
 
 const TOO_LARGE_MESSAGE: MessageRef = { key: "routine.wake_photo_too_large", params: {} };
+
+const BUSY_OWN_MESSAGE: MessageRef = { key: "routine.wake_photo_busy_own", params: {} };
 
 const TOO_LARGE_BUSY_MESSAGE: MessageRef = {
   key: "routine.wake_photo_too_large_busy",
@@ -175,6 +186,8 @@ export type DetachGrading = (grading: Promise<MessageRef | undefined>) => boolea
  * An oversize photo is not lost by us: schedule takes it back without excusing anything, and the
  * returned message asks for a smaller one (#1697). The same goes for a photo large enough to be
  * held alone by ai that stays busy: anyone can make ai busy, so that must excuse nothing (#1708).
+ * So must a photo of any size when ai says the user's own uploads keep it busy (#1737); schedule
+ * takes it back the same way, on the one route that drops a photo and excuses nothing.
  *
  * Otherwise the photo is released only when our side lost it. When ai refuses it for a reason of the user,
  * schedule is told it was refused and the returned message says why. An error means the photo did not get through; unless it is a
@@ -293,11 +306,14 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
       throw new Error("schedule does not know of an earlier photo yet");
     }
     await gradeApplied(userId, challengeId);
-    // Never reported as lost, which would excuse the morning: the same file fails again.
-    const tooLarge = async (message = TOO_LARGE_MESSAGE) => {
+    // `photo_too_large` is how schedule drops a photo without excusing anything. Reporting it as
+    // lost would excuse the morning.
+    const takeBack = async (message: MessageRef) => {
       await report(challengeId, { ...lost, refusal: "photo_too_large" });
       return message;
     };
+    // The same file fails again.
+    const tooLarge = () => takeBack(TOO_LARGE_MESSAGE);
     let verdict: { accepted: boolean; challengeKey: string } | null;
     try {
       verdict = await deps.schedule.reportPhoto(userId, challengeId, sentAt);
@@ -342,8 +358,9 @@ export function createWakePhotoHandler(deps: { schedule: ScheduleWakePort; ai: A
         await report(challengeId, { ...lost, refusal: "limit_reached" });
         return { key: "routine.wake_photo_expired", params: {} };
       }
+      if (error instanceof AiBusyOwnError) return takeBack(BUSY_OWN_MESSAGE);
       if (error instanceof AiPhotoTooLargeError)
-        return tooLarge(error.busy ? TOO_LARGE_BUSY_MESSAGE : TOO_LARGE_MESSAGE);
+        return takeBack(error.busy ? TOO_LARGE_BUSY_MESSAGE : TOO_LARGE_MESSAGE);
       const outcome = await report(challengeId, lost);
       throw outcome === "told" || outcome === "unchanged" ? new UserToldError(error) : error;
     }
@@ -386,7 +403,8 @@ async function postJson(
       error?: unknown;
       grade?: unknown;
     } | null;
-    throw new RequestError(res.status, failure?.error, failure?.grade);
+    const own = res.headers.get("x-busy-cause") === "own";
+    throw new RequestError(res.status, failure?.error, failure?.grade, own);
   }
   return res.json();
 }
@@ -470,6 +488,8 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
       gradePhoto: async (userId, request) => {
         const url = `${urls.ai}/wake/challenges/${request.challengeId}/photo`;
         const body = { imageBase64: request.imageBase64, sentAt: request.sentAt };
+        // One busy answer blamed on the user's uploads is enough, however the retries end.
+        let busyOwn = false;
         for (let attempt = 0; ; attempt++) {
           try {
             const json = (await postJson(url, userId, body, { timeoutMs: AI_GRADE_WAIT_MS })) as {
@@ -479,12 +499,14 @@ export function createWakeRestClients(urls: { schedule: string; ai: string }): {
           } catch (error) {
             if (!(error instanceof RequestError)) throw error;
             const { status, code } = error;
+            busyOwn ||= error.own;
             // ai refused the upload before reading it, so asking again cannot grade it twice.
             const wait = BUSY_RETRY_MS[attempt];
             if (status === 503 && code === "busy" && wait !== undefined) {
               await new Promise((resolve) => setTimeout(resolve, wait));
               continue;
             }
+            if (status === 503 && code === "busy" && busyOwn) throw new AiBusyOwnError();
             const heldAlone = request.imageBase64.length > AI_HELD_ALONE_FROM_BASE64;
             if (status === 503 && code === "busy" && heldAlone)
               throw new AiPhotoTooLargeError(true);
