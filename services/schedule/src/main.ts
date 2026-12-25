@@ -7,7 +7,7 @@ import { createDrizzleScheduleStores } from "./drizzle-facts";
 import { createDrizzleTimetableRows } from "./drizzle-timetable";
 import { createDrizzleUptimeBackend } from "./drizzle-uptime";
 import { migrate } from "./migrate";
-import { runOnboardingConsumer } from "./onboarding-consumer";
+import { startOnboardingConsumer } from "./onboarding-consumer";
 import { createReplyDrainCheck, startReplyConsumer } from "./reply-consumer";
 import { startScheduledJobs } from "./scheduler";
 import { createSettingsReader } from "./settings";
@@ -45,7 +45,7 @@ const app = await createApp(config, {
     nats.publish(subject(config.natsSubjectPrefix, event.type), JSON.stringify(event));
   },
 });
-void runOnboardingConsumer({
+const onboarding = await startOnboardingConsumer({
   nats,
   prefix: config.natsSubjectPrefix,
   handler: app.onOnboardingStepCompleted,
@@ -77,6 +77,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     stopScheduledJobs();
     clearInterval(heartbeat);
     void beat()
+      .then(() => onboarding.stop())
       .then(() => replies.stop())
       .then(() => app.close())
       .then(() => nats.drain())
