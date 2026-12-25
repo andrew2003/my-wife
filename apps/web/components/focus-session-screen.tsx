@@ -10,6 +10,7 @@ import {
 } from "../lib/countdown";
 import { loadEndSoundSettings, createEndSound, type EndSound } from "../lib/end-sound";
 import {
+  cardNumbers,
   clockHalt,
   finishEarlyTask,
   focusState,
@@ -17,9 +18,10 @@ import {
   loadFocusSettings,
   loadFocusTarget,
   loadSummary,
-  logLine,
+  sessionLog,
   startSession,
   stopWithReason,
+  usesCamera,
   type ActionId,
   type FocusBlock,
   type FocusSettings,
@@ -27,7 +29,6 @@ import {
 } from "../lib/focus-screen";
 import { loadFocusSwitches, saveFocusSwitches, type FocusSwitches } from "../lib/focus-switches";
 import {
-  blockPercent,
   analysisHeld,
   giveReason,
   loadFocusSession,
@@ -36,6 +37,7 @@ import {
   pauseSession,
   resumeSession,
   ringFraction,
+  sessionPercent,
   urgentSecondsLeft,
   type ClockChange,
   type FocusSession,
@@ -123,7 +125,7 @@ export function FocusSessionScreen(props: {
     return c.stop;
   }, [session, show]);
 
-  const unmonitored = block?.monitored === false;
+  const monitored = block?.monitored !== false;
   const readSummary = useCallback(
     async (id: string) => {
       const data = await loadSummary(id);
@@ -132,12 +134,10 @@ export function FocusSessionScreen(props: {
       setSummary({
         distractions: data.distractionCount,
         faultPoints: data.faultPoints,
-        log: data.log
-          .map((e) => logLine(e, locale, settings.timeZone, settings.breakMinutes, unmonitored))
-          .reverse(),
+        log: sessionLog(data.log, locale, settings, monitored),
       });
     },
-    [locale, settings, unmonitored],
+    [locale, settings, monitored],
   );
 
   const sessionId = session?.id ?? null;
@@ -309,9 +309,7 @@ export function FocusSessionScreen(props: {
   held.current = frozenRemaining(held.current, away, remaining);
   const clockRemaining = held.current ?? remaining;
   const shownRemaining = session && !ended ? clockRemaining : workMinutes * 60;
-  const idleBlock = block ?? { pomodoroIndex: 1, pomodoroCount: 1 };
-  const index = session?.pomodoroIndex ?? idleBlock.pomodoroIndex;
-  const count = session?.pomodoroCount ?? idleBlock.pomodoroCount;
+  const cameraOn = settings !== null && usesCamera(settings.supervision, monitored);
   const camLive = running && camera.running;
   const rows = signalRows({
     running,
@@ -340,10 +338,8 @@ export function FocusSessionScreen(props: {
       clockText={formatRemaining(shownRemaining)}
       fraction={session && !ended ? ringFraction(clockRemaining, workMinutes) : 1}
       workMinutes={workMinutes}
-      pomodoroPercent={session ? blockPercent(index, count, clockRemaining, workMinutes) : 0}
-      pomodoroText={`${index} / ${count}`}
-      distractions={summary?.distractions ?? 0}
-      faultPoints={summary?.faultPoints ?? 0}
+      pomodoroPercent={session ? sessionPercent(session, clockRemaining) : 0}
+      {...cardNumbers(state, session, block, summary)}
       summaryFailed={summaryFailed}
       log={summary?.log ?? []}
       urgent={
@@ -365,9 +361,9 @@ export function FocusSessionScreen(props: {
       presence={rows.presence}
       tabOpen={rows.tabOpen}
       switches={switches}
-      cameraLive={camLive && !reduced && block?.monitored !== false}
+      cameraLive={camLive && cameraOn}
       camera={
-        running && session && !reduced && block?.monitored !== false ? (
+        running && session && cameraOn ? (
           <CameraMonitor
             embedded
             locale={locale}

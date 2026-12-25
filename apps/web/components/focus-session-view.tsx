@@ -44,8 +44,9 @@ export interface FocusSessionViewProps {
   workMinutes: number;
   pomodoroPercent: number;
   pomodoroText: string;
-  distractions: number;
-  faultPoints: number;
+  /** Null when unknown, shown as "–". */
+  distractions: number | null;
+  faultPoints: number | null;
   /** The summary route could not answer: no number is shown. */
   summaryFailed: boolean;
   /** Newest first. */
@@ -202,13 +203,13 @@ export function FocusSessionView(props: FocusSessionViewProps) {
                   <div className="focus-tile">
                     <span className="focus-label focus-label-small">{t("focus.distractions")}</span>
                     <span className="focus-tile-value">
-                      {props.summaryFailed ? "–" : props.distractions}
+                      {props.summaryFailed ? "–" : (props.distractions ?? "–")}
                     </span>
                   </div>
                   <div className="focus-tile">
                     <span className="focus-label focus-label-small">{t("focus.fault_points")}</span>
                     <span className="focus-tile-value">
-                      {props.summaryFailed ? "–" : props.faultPoints}
+                      {props.summaryFailed ? "–" : (props.faultPoints ?? "–")}
                     </span>
                   </div>
                 </div>

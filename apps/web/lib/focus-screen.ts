@@ -1,6 +1,7 @@
 import {
   FinishEarlyResponseSchema,
   GetSettingsResponseSchema,
+  GetTaskResponseSchema,
   SessionSummaryResponseSchema,
   SETTINGS,
   StartSessionResponseSchema,
@@ -10,7 +11,6 @@ import {
   type TicketSignal,
 } from "@my-wife/contracts";
 import type { z } from "zod";
-import { loadChecklist, utcDate } from "./checklist";
 import { systemClock, type Clock } from "./countdown";
 import { localDayAndTime } from "./dashboard";
 import {
@@ -229,6 +229,14 @@ export interface FocusSettings {
   breakMinutes: number;
 }
 
+/**
+ * Whether the screen uses the camera: the task is monitored and the supervision level is `full`.
+ * The camera and the session log both ask here, so they cannot disagree.
+ */
+export function usesCamera(supervision: string, monitored: boolean): boolean {
+  return monitored && supervision === "full";
+}
+
 /** The three settings of the screen, each with its registry default when unreadable. */
 export async function loadFocusSettings(doFetch: FetchLike = fetch): Promise<FocusSettings> {
   const fallback: FocusSettings = {
@@ -290,34 +298,39 @@ export async function loadFocusBlock(
   };
 }
 
-/** The card of a task that is not a block of today (planned outside the timetable). */
+/**
+ * The card of a task that is no block of today: planned outside the timetable, or on another day,
+ * as after a session that ran past midnight. Null when the task cannot be read.
+ */
 async function loadTaskBlock(
-  session: FocusSession,
-  now: Date,
-  settings: FocusSettings,
+  taskId: string,
+  session: FocusSession | null,
   doFetch: FetchLike,
 ): Promise<Extract<BlockResult, { status: "ready" }> | null> {
-  // Checklist days are UTC dates, timetable days dates in the user's zone: read both.
-  for (const day of new Set([utcDate(now), localDayAndTime(now, settings.timeZone).day])) {
-    const list = await loadChecklist(day, doFetch);
-    const task = list.tasks.find((t) => t.id === session.taskId);
-    if (!task) continue;
+  try {
+    const res = await doFetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
+      cache: "no-store",
+    });
+    const parsed = GetTaskResponseSchema.safeParse(await res.json());
+    if (!res.ok || !parsed.success || !parsed.data.ok) return null;
+    const { task } = parsed.data.data;
     const open = task.state === "planned" || task.state === "in_progress";
     return {
       status: "ready",
       startAllowed: open,
       block: {
         title: task.title,
-        range: "",
+        range: task.window ? `${task.window.start} – ${task.window.end}` : "",
         taskId: task.id,
         monitored: task.monitoringProfile === "camera",
-        pomodoroIndex: session.pomodoroIndex,
-        pomodoroCount: session.pomodoroCount,
+        pomodoroIndex: session?.pomodoroIndex ?? 1,
+        pomodoroCount: session?.pomodoroCount ?? 1,
         ended: !open,
       },
     };
+  } catch {
+    return null;
   }
-  return null;
 }
 
 export type FocusTarget =
@@ -346,7 +359,7 @@ export async function loadFocusTarget(
   if (!session) {
     const blockTask = found.status === "ready" ? found.block.taskId : null;
     // null looks through every task in progress today; a link that names a task keeps to it.
-    const asked = link.taskId ? [link.taskId, blockTask] : [blockTask, null];
+    const asked = link.taskId ? [link.taskId] : [blockTask, null];
     for (const taskId of new Set(asked)) {
       const running = await findRunningSession(taskId, now, doFetch);
       if (running.status === "error") return { status: "error" };
@@ -362,13 +375,43 @@ export async function loadFocusTarget(
     const other = await loadFocusBlock(session.taskId, now, settings, doFetch);
     if (other.status === "ready" && other.block.taskId === session.taskId) found = other;
     else {
-      const own = await loadTaskBlock(session, now, settings, doFetch);
+      const own = await loadTaskBlock(session.taskId, session, doFetch);
       // Another block must never stand in for the task the session belongs to.
       if (!own) return { status: "error" };
       found = own;
     }
+  } else if (
+    !session &&
+    link.taskId &&
+    (found.status !== "ready" || found.block.taskId !== link.taskId)
+  ) {
+    // Nor for the task the link names.
+    const own = await loadTaskBlock(link.taskId, null, doFetch);
+    if (!own) return { status: "error" };
+    found = own;
   }
   return found.status === "ready" ? { ...found, session } : found;
+}
+
+/**
+ * Pomodoro n / m and the two tiles. Null and "–" mean unknown: an ended card whose session cannot
+ * be read has no number to show, while a block that has not started has simply counted nothing.
+ */
+export function cardNumbers(
+  state: FocusState,
+  session: FocusSession | null,
+  block: Pick<FocusBlock, "pomodoroIndex" | "pomodoroCount"> | null,
+  summary: { distractions: number; faultPoints: number } | null,
+): { pomodoroText: string; distractions: number | null; faultPoints: number | null } {
+  if (state === "ended" && !session) {
+    return { pomodoroText: "–", distractions: null, faultPoints: null };
+  }
+  const place = session ?? block ?? { pomodoroIndex: 1, pomodoroCount: 1 };
+  return {
+    pomodoroText: `${place.pomodoroIndex} / ${place.pomodoroCount}`,
+    distractions: summary?.distractions ?? 0,
+    faultPoints: summary?.faultPoints ?? 0,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -432,7 +475,7 @@ export function logLine(
   locale: Locale,
   zone: string,
   breakMinutes: number = SETTINGS["schedule.pomodoro_break_minutes"].default,
-  /** The task has no monitoring: no line may say the camera is used. */
+  /** The camera is not used: no line may say it is. */
   noCamera = false,
 ): LogLine {
   const params: Record<string, string | number> = { ...entry.params, minutes: breakMinutes };
@@ -456,6 +499,19 @@ export function logLine(
     text: translate(locale, key, params),
     tone: TONES[entry.kind] ?? "info",
   };
+}
+
+/** The log of a session as the screen lists it: newest first. */
+export function sessionLog(
+  entries: readonly SummaryEntry[],
+  locale: Locale,
+  settings: FocusSettings,
+  monitored: boolean,
+): LogLine[] {
+  const noCamera = !usesCamera(settings.supervision, monitored);
+  return entries
+    .map((e) => logLine(e, locale, settings.timeZone, settings.breakMinutes, noCamera))
+    .reverse();
 }
 
 // ---------------------------------------------------------------------------------------------
