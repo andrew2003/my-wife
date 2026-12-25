@@ -159,15 +159,15 @@ export function FocusSessionScreen(props: {
   const [restartFor, setRestartFor] = useState<string | null>(null);
   useEffect(() => {
     setRestartFor(null);
-    if (!ended || !sessionId || !taskId) return;
+    if (!ended || !sessionId || !taskId || !settings) return;
     let alive = true;
-    void loadTaskOpen(taskId).then((open) => {
+    void loadTaskOpen(taskId, new Date(systemClock.now()), settings.timeZone).then((open) => {
       if (alive && open) setRestartFor(sessionId);
     });
     return () => {
       alive = false;
     };
-  }, [ended, sessionId, taskId]);
+  }, [ended, sessionId, taskId, settings]);
   // A pending "Start a new session"; dropped when the session or the task changes, or on leaving.
   const restarting = useRef<object | null>(null);
   useEffect(

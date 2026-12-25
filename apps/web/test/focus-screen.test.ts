@@ -441,12 +441,12 @@ describe("loadTaskOpen: may a finished session be followed by a new one", () => 
 
   it.each(TaskStateSchema.options)("state %s", async (state) => {
     const f = vi.fn(async () => json(200, task(state)));
-    expect(await loadTaskOpen(TASK, f)).toBe(open[state]);
+    expect(await loadTaskOpen(TASK, new Date(NOW), "UTC", f)).toBe(open[state]);
   });
 
   it("reads the task route", async () => {
     const f = vi.fn(async (_url: string) => json(200, task("in_progress")));
-    await loadTaskOpen(TASK, f);
+    await loadTaskOpen(TASK, new Date(NOW), "UTC", f);
     expect(f.mock.calls[0]?.[0]).toBe(`/api/tasks/${TASK}`);
   });
 
@@ -466,7 +466,7 @@ describe("loadTaskOpen: may a finished session be followed by a new one", () => 
       },
     ],
   ])("is false on %s", async (_name, f) => {
-    expect(await loadTaskOpen(TASK, f)).toBe(false);
+    expect(await loadTaskOpen(TASK, new Date(NOW), "UTC", f)).toBe(false);
   });
 });
 
@@ -824,6 +824,78 @@ describe("loadFocusTarget: which block and running session the screen follows", 
     it("is an error when the task cannot be read", async () => {
       expect(await named(server([block()], [], null))).toEqual({ status: "error" });
       expect(await named(server([], [], null))).toEqual({ status: "error" });
+    });
+  });
+  describe("a planned task with a window on an earlier day cannot be started (#1802)", () => {
+    const window = { start: "09:00", end: "10:30" };
+    const linked = (task: object, zone = "UTC", now = NOW, blocks: unknown[] = []) =>
+      loadFocusTarget(
+        { sessionId: "", taskId: OTHER },
+        new Date(now),
+        { ...settings, timeZone: zone },
+        server(blocks, [{ ...own, ...task }], null),
+      );
+    const earlier = { state: "planned", day: "2026-11-27", window };
+
+    it.each([
+      ["planned", "2026-11-27", window, false],
+      ["planned", "2026-11-27", null, true],
+      ["planned", "2026-11-28", window, true],
+      ["planned", "2026-11-29", window, true],
+      ["in_progress", "2026-11-27", window, true],
+      ["done", "2026-11-28", window, false],
+      ["skipped", "2026-11-28", window, false],
+      ["carried", "2026-11-27", window, false],
+      ["cancelled", "2026-11-28", null, false],
+    ])("%s task of %s with window %o: Start %s", async (state, day, win, open) => {
+      expect(await linked({ state, day, window: win })).toMatchObject({
+        status: "ready",
+        session: null,
+        startAllowed: open,
+        block: { taskId: OTHER, title: "Read the report", ended: !open },
+      });
+    });
+
+    it("takes today from the user's time zone, not from UTC", async () => {
+      // 01:00 on the 28th in Ho Chi Minh City, still the 27th in UTC.
+      const now = Date.parse("2026-11-27T18:00:00.000Z");
+      expect(await linked(earlier, "Asia/Ho_Chi_Minh", now)).toMatchObject({
+        startAllowed: false,
+        block: { ended: true },
+      });
+      expect(await linked(earlier, "UTC", now)).toMatchObject({
+        startAllowed: true,
+        block: { ended: false },
+      });
+    });
+
+    it("draws Ended with neither Start nor Start a new session", async () => {
+      const got = await linked(earlier, "UTC", NOW, [block()]);
+      if (got.status !== "ready") throw new Error("not ready");
+      expect(got.block.range).toBe("09:00 – 10:30");
+      const state = focusState({ session: null, away: false, blockEnded: got.block.ended });
+      const html = render({ state, block: got.block, startAllowed: got.startAllowed });
+      expect(html).toContain(en["focus.state.ended"]);
+      expect(html).not.toContain(`>${en["focus.action.start"]}<`);
+      expect(html).not.toContain(`>${en["focus.action.restart"]}<`);
+    });
+
+    it("offers no new session after an ended one", async () => {
+      const f = server([], [{ ...own, ...earlier }], null);
+      expect(await loadTaskOpen(OTHER, new Date(NOW), "UTC", f)).toBe(false);
+      expect(await loadRestart(OTHER, new Date(NOW), settings, f)).toEqual({ status: "closed" });
+    });
+
+    it("keeps the actions of an active session on such a task", async () => {
+      const f = server([], [{ ...own, ...earlier }], OTHER);
+      expect(await load(f, "", OTHER)).toMatchObject({
+        startAllowed: false,
+        session: { id: SID, taskId: OTHER },
+      });
+      const got = await load(f, "", OTHER);
+      if (got.status !== "ready" || !got.session) throw new Error("no session");
+      const state = focusState({ session: got.session, away: false, blockEnded: got.block.ended });
+      expect(state).toBe("focusing");
     });
   });
   it("is an error for a session that cannot be read", async () => {
