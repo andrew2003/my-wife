@@ -39,6 +39,7 @@ import {
   type EvidenceStore,
   buildEvidenceCatalogue,
 } from "./evidence";
+import { createEvidenceUploads } from "./evidence-upload";
 import {
   countsTowardWeek,
   countsTowardWeekPoints,
@@ -205,6 +206,8 @@ export type RulesDeps = ServiceDeps & {
   evidenceMaxFiles?: number;
   /** Transport guard for the JSON upload body, in bytes; the size limit itself is `evidence.max_file_mb`. */
   evidenceBodyLimitBytes?: number;
+  /** How long a large upload waits for the one before it, in ms. */
+  evidenceUploadWaitMs?: number;
   /**
    * The user's week: `calendar.time_zone` and `calendar.week_start_day` (identity `GET /settings`),
    * with the latest zone switch-over (identity `GET /settings/time-zone-switch`).
@@ -393,44 +396,74 @@ export function createApp(config: AppConfig, deps: RulesDeps = {}) {
   app.decorate("runEvidencePurge", (now: Date) => evidence.purge(now));
 
   const EVIDENCE_BODY_LIMIT = deps.evidenceBodyLimitBytes ?? 48 * 1024 * 1024;
-  /** The reason and the evidence files in one action on the fault's card. */
-  app.post("/faults/:id/answer", { bodyLimit: EVIDENCE_BODY_LIMIT }, async (req, reply) => {
-    const userId = req.headers["x-user-id"];
-    if (typeof userId !== "string" || userId === "") {
-      return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
-    }
-    const rawBody = req.body as Record<string, unknown> | null;
-    const typedBody =
-      typeof rawBody === "object" && rawBody !== null && "reasonText" in rawBody
-        ? parseTypedAnswerBody(rawBody)
-        : undefined;
-    const body = typedBody ?? (typedBody === undefined ? parseAnswerBody(req.body) : null);
-    if (!body) {
-      return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
-    }
-    const now = (deps.now ?? (() => new Date()))();
-    const result = await evidence.submit(
-      userId,
-      (req.params as { id: string }).id,
-      {
-        reasonRef: "reasonRef" in body ? body.reasonRef : null,
-        ...(typedBody
-          ? { typed: { reasonText: typedBody.reasonText, evidenceKind: typedBody.evidenceKind } }
-          : {}),
-        files: body.files.map((f) => ({
-          name: f.name,
-          mimeType: f.mimeType,
-          bytes: Buffer.from(f.dataBase64, "base64"),
-        })),
-      },
-      now,
-    );
-    if (!result.ok) {
-      const status = result.error === "rules.fault_not_found" ? 404 : 422;
-      return reply.code(status).send({ ok: false, error: { code: result.error } });
-    }
-    return { ok: true, data: { fault: toPublicFault(result.fault) } };
+  const uploads = createEvidenceUploads({
+    bodyLimit: EVIDENCE_BODY_LIMIT,
+    waitMs: deps.evidenceUploadWaitMs,
+    // The web shows this one as "try again, nothing was saved".
+    busy: { ok: false, error: { code: "rules.evidence_read_timeout" } },
   });
+  /** The reason and the evidence files in one action on the fault's card. */
+  app.post(
+    "/faults/:id/answer",
+    {
+      bodyLimit: EVIDENCE_BODY_LIMIT,
+      // Before the body is read: a sender without a user never takes the upload room.
+      onRequest: async (req, reply) => {
+        const userId = req.headers["x-user-id"];
+        if (typeof userId !== "string" || userId === "") {
+          return reply.code(401).send({ ok: false, error: { code: "unauthorized" } });
+        }
+      },
+      preParsing: uploads.preParsing,
+      onResponse: uploads.onResponse,
+    },
+    async (req, reply) => {
+      const userId = req.headers["x-user-id"] as string;
+      // `dataBase64` in the parsed body is the index of the decoded file here.
+      const upload = uploads.start(req);
+      try {
+        const rawBody = req.body as Record<string, unknown> | null;
+        const typedBody =
+          typeof rawBody === "object" && rawBody !== null && "reasonText" in rawBody
+            ? parseTypedAnswerBody(rawBody)
+            : undefined;
+        const body = typedBody ?? (typedBody === undefined ? parseAnswerBody(req.body) : null);
+        if (!body) {
+          return reply.code(400).send({ ok: false, error: { code: "invalid_request" } });
+        }
+        const now = (deps.now ?? (() => new Date()))();
+        const result = await evidence.submit(
+          userId,
+          (req.params as { id: string }).id,
+          {
+            reasonRef: "reasonRef" in body ? body.reasonRef : null,
+            ...(typedBody
+              ? {
+                  typed: {
+                    reasonText: typedBody.reasonText,
+                    evidenceKind: typedBody.evidenceKind,
+                  },
+                }
+              : {}),
+            files: body.files.map((f) => ({
+              name: f.name,
+              mimeType: f.mimeType,
+              bytes: upload.files[Number(f.dataBase64)]!,
+            })),
+            elapsedMs: upload.elapsedMs,
+          },
+          now,
+        );
+        if (!result.ok) {
+          const status = result.error === "rules.fault_not_found" ? 404 : 422;
+          return reply.code(status).send({ ok: false, error: { code: result.error } });
+        }
+        return { ok: true, data: { fault: toPublicFault(result.fault) } };
+      } finally {
+        upload.release();
+      }
+    },
+  );
 
   const penaltyStore = deps.penaltyStore ?? new InMemoryPenaltyStore();
   const penaltyDebtStore = deps.penaltyDebtStore ?? new InMemoryPenaltyDebtStore();
